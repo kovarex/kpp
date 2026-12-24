@@ -1,0 +1,21 @@
+// spec: max_size() of every container, and of String and WString, is maxContainerSize, the most it holds (docs/stdlib/common.md), as each of std's has a max_size() ([container.reqmts]): of an empty one, a filled one and a const one
+// found by Blender's conversion (2026-12-22, GHOST_EventManager.cc compares a std::deque's size() with its max_size())
+template<typename C>
+bool most(const C& container)
+{
+  return container.max_size() == std::maxContainerSize && container.size() < container.max_size();
+}
+
+i32 main()
+{
+  std::Deque<i32> deque = {1, 2};
+  if (deque.size() < deque.max_size())
+    deque.push_back(3);
+  std::ForwardList<i32> forward = {1};
+  std::println(deque.size(), " ", most(deque), " ", forward.max_size() == std::maxContainerSize);
+  std::println(most(std::Vector<std::String>()), " ", most(std::List<i32>{1, 2}), " ", most(std::String("text")), " ", most(std::WString(L"text")));
+  std::println(most(std::Map<i32, i32>{{1, 2}}), " ", most(std::Set<i32>()), " ", most(std::MultiMap<i32, i32>()), " ", most(std::MultiSet<i32>{1, 1}));
+  std::println(most(std::HashMap<i32, i32>{{1, 2}}), " ", most(std::HashSet<i32>()), " ", most(std::HashMultiMap<i32, i32>()), " ", most(std::HashMultiSet<i32>{1, 1}));
+  std::println(most(std::FastMap<i32, i32>()), " ", most(std::FastSet<i32>{4}));
+  return 0;
+}

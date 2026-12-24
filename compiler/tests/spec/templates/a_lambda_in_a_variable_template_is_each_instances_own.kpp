@@ -1,0 +1,35 @@
+// spec: a lambda in a variable template's initializer is a type of each instance's own, as one in a function template's body is ([temp.spec.general]): the pointer to its function, in a class object, an array, a pointer or called at compile time, is that of the instance's arguments, in a partial specialization and in a member variable template too
+// found by the tests of blenlib's `info_for_inline<T>`, a table of functions for each type; until 2026-12-22 every instance's pointer was one instance's function, whichever module named it first: `handler<i64>.scaled(100)` was 101 beside a `handler<u8>`, silently
+struct Handler
+{
+  i32 (*scaled)(i32);
+  i32 kept = 0;
+};
+
+template<typename T> constexpr Handler handler{[](i32 value) -> i32 { return value + i32(sizeof(T)); }};
+template<typename T> inline Handler object{[](i32 value) -> i32 { return value * i32(sizeof(T)); }, 5};
+template<typename T> constexpr i32 (*scale)(i32) = [](i32 value) -> i32 { return value - i32(sizeof(T)); };
+template<typename T, i32 N> constexpr i32 (*steps[2])(i32) = {[](i32 value) -> i32 { return value + N; }, [](i32 value) -> i32 { return value + N * i32(sizeof(T)); }};
+template<typename T> constexpr i32 called = [](i32 value) -> i32 { return value + i32(sizeof(T)); }(1000);
+
+template<typename T> constexpr Handler handler<T*>{[](i32 value) -> i32 { return -value - i32(sizeof(T)); }};
+
+template<typename T> struct Holder
+{
+  template<i32 N> static constexpr Handler handler{[](i32 value) -> i32 { return value * N + i32(sizeof(T)); }};
+};
+
+template<typename T> void show()
+{
+  std::println(handler<T>.scaled(100), " ", object<T>.scaled(100), " ", scale<T>(100), " ", steps<T, 3>[0](100), " ", steps<T, 3>[1](100), " ", steps<T, 4>[1](100), " ", called<T>,
+               " ", handler<T*>.scaled(100), " ", Holder<T>::handler<2>.scaled(100), " ", Holder<T>::handler<3>.scaled(100));
+}
+
+i32 main()
+{
+  show<u8>();
+  show<i16>();
+  show<i64>();
+  std::println(handler<u8>.scaled == handler<i64>.scaled, " ", object<i16>.kept);
+  return 0;
+}

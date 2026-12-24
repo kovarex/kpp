@@ -1,0 +1,19 @@
+// spec: a static data member of a class nested in a class template, defined outside it, whose initializer names the parameters of the templates around: each instance's arguments. Every line is clang's and g++'s output of the C++ twin
+template<typename T> struct Box
+{
+  struct Result { static usize size; static T value; static constexpr i32 bits = sizeof(T) * 8; };
+  template<typename U> struct Inner { static usize size; static usize other; };
+  static usize own;
+};
+template<typename T> usize Box<T>::Result::size = sizeof(T);
+template<typename T> T Box<T>::Result::value = T(sizeof(T)) + T(1);
+template<typename A> template<typename B> usize Box<A>::Inner<B>::size = sizeof(A) * 100 + sizeof(B);
+template<typename A> template<typename B> usize Box<A>::Inner<B>::other = Box<A>::Result::size * 10 + sizeof(B);
+template<typename X> usize Box<X>::own = sizeof(X) + 1000;
+i32 main()
+{
+  std::println(Box<i16>::Result::size, " ", Box<i64>::Result::size, " ", Box<i16>::Result::value, " ", Box<i64>::Result::value, " ", Box<i64>::Result::bits);
+  std::println(Box<i16>::Inner<i32>::size, " ", Box<i64>::Inner<i8>::size, " ", Box<i64>::Inner<i8>::other);
+  std::println(Box<i16>::own, " ", Box<i64>::own);
+  return 0;
+}

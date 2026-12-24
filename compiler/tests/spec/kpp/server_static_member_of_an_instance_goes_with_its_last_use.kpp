@@ -1,0 +1,114 @@
+// spec: a constant static member of a class template's instance (`Table<i32>::values`), and the functions its data names (`Functions<i64>::all` names doubled<i64>), go with their last use in a compile server's build, and come back with the next one, as in a build from scratch. Until 2026-12-22 they stayed (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: the program
+template<typename T>
+struct Table
+{
+  static const T values[3] = {T(1), T(2), T(3)};
+};
+
+template<typename T>
+T doubled(T a) { return a * 2; }
+
+template<typename T>
+struct Functions
+{
+  static constexpr T (*all[1])(T) = {&doubled<T>};
+  static T call(T a) { return This::all[0](a); }
+};
+
+i64 first(i32 at)
+{
+  return Functions<i64>::call(Table<i32>::values[at]);
+}
+
+i32 main()
+{
+  std::println(first(2), " ", Functions<i32>::call(2));
+  return 0;
+}
+// expect: 6 4
+//--- step: the last use of the table gone
+template<typename T>
+struct Table
+{
+  static const T values[3] = {T(1), T(2), T(3)};
+};
+
+template<typename T>
+T doubled(T a) { return a * 2; }
+
+template<typename T>
+struct Functions
+{
+  static constexpr T (*all[1])(T) = {&doubled<T>};
+  static T call(T a) { return This::all[0](a); }
+};
+
+i64 first(i32 at)
+{
+  return Functions<i64>::call(at);
+}
+
+i32 main()
+{
+  std::println(first(2), " ", Functions<i32>::call(2));
+  return 0;
+}
+// expect: 4 4
+//--- step: that of the functions gone
+template<typename T>
+struct Table
+{
+  static const T values[3] = {T(1), T(2), T(3)};
+};
+
+template<typename T>
+T doubled(T a) { return a * 2; }
+
+template<typename T>
+struct Functions
+{
+  static constexpr T (*all[1])(T) = {&doubled<T>};
+  static T call(T a) { return This::all[0](a); }
+};
+
+i64 first(i32 at)
+{
+  return at;
+}
+
+i32 main()
+{
+  std::println(first(2), " ", Functions<i32>::call(2));
+  return 0;
+}
+// expect: 2 4
+//--- step: both used again
+template<typename T>
+struct Table
+{
+  static const T values[3] = {T(1), T(2), T(3)};
+};
+
+template<typename T>
+T doubled(T a) { return a * 2; }
+
+template<typename T>
+struct Functions
+{
+  static constexpr T (*all[1])(T) = {&doubled<T>};
+  static T call(T a) { return This::all[0](a); }
+};
+
+i64 first(i32 at)
+{
+  return Functions<i64>::call(Table<i32>::values[at]);
+}
+
+i32 main()
+{
+  std::println(first(2), " ", Functions<i32>::call(2));
+  return 0;
+}
+// expect: 6 4

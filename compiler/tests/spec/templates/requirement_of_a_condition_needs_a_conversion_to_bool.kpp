@@ -1,0 +1,44 @@
+// spec: [expr.prim.req.simple], [expr.log.and] 1, [expr.cond] 1: `a && b`, `a || b`, `!a` and `a ? 1 : 2` in a requirement form where the class converts to bool, explicitly too, and not where it does not (they held for any class, silently); clang's output
+struct Plain
+{
+  i32 v = 0;
+};
+
+struct Yes
+{
+  i32 v = 0;
+
+  implicit operator bool() const { return this.v != 0; }
+};
+
+struct Asked
+{
+  i32 v = 0;
+
+  operator bool() const { return this.v != 0; }
+};
+
+struct Text2
+{
+  implicit operator const char*() const { return "a"; }
+};
+
+template <typename A, typename B>
+concept Anded = requires(A a, B b) { a && b; };
+
+template <typename A, typename B>
+concept Ored = requires(A a, B b) { a || b; };
+
+template <typename A>
+concept Notted = requires(A a) { !a; };
+
+template <typename A>
+concept Chosen = requires(A a) { a ? 1 : 2; };
+
+i32 main()
+{
+  std::println(Anded<Plain, bool>, " ", Anded<bool, Plain>, " ", Anded<Yes, bool>, " ", Anded<Yes, Asked>, " ", Anded<Text2, i32*>, " ", Anded<Plain, Plain>, " ", Anded<i32, f64>);
+  std::println(Ored<Plain, bool>, " ", Ored<bool, Plain>, " ", Ored<Yes, bool>, " ", Ored<Yes, Asked>, " ", Ored<Text2, i32*>, " ", Ored<Plain, Plain>, " ", Ored<i32, f64>);
+  std::println(Notted<Plain>, " ", Notted<Yes>, " ", Notted<Asked>, " ", Notted<Text2>, " ", Notted<i32*>);
+  std::println(Chosen<Plain>, " ", Chosen<Yes>, " ", Chosen<Asked>, " ", Chosen<Text2>, " ", Chosen<i32*>);
+}

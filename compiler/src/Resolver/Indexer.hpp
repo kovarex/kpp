@@ -10,9 +10,18 @@
 
   // The out-of-line member function definitions indexing deferred (deferredFunctions), attached to
   // their classes (outOfLineMembers; out-of-line in a namespace: indexed there). finishIndex runs it,
-  // and a compile server's build that adds such definitions (step 4).
+  // and a compile server's build that adds such definitions (step 4). ownerless: those whose name's qualifier names no
+  // class, enum or namespace, each with the scope it is written in (reportNoOwner).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
-  void attachOutOfLine(std::vector<FunctionDecl*>& attached);
+  void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
+  // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
+  void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);
+  // Whether explicit specialization f of a member of the class cls specializes a member template of cls
+  // (FunctionDecl::ofMemberTemplate), not cls's own member for the instance that its qualifier names.
+  bool specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const;
+  // The members of the partial specialization that gives the instance which explicit specialization d of a member (`template<>
+  // int Box<int*>::size()`, a function or a static data member) names, where the names alone found the template's own members cls.
+  Scope* partialSpecializationMembers(Decl* d, const QualifiedName& name, Scope* cls);
   // The template parameters of an out-of-line member definition that stand for its classes' (`template <typename B> usize
   // A<B>::f()`'s B; `template <class T> template <class U> void Outer<T>::Inner<U>::f()`'s T and U, but not a member
   // template's own): the class scope each stands for, whose members hide it in the definition ([temp.local] 7;
@@ -66,7 +75,23 @@
   // item that lookups try (LocalStack::usingDirective), as the walk has it: until 2026-12-02 code generation typed
   // `Vst::Ptr<i32, true>::made` after it without it, an instance's static member as one object shared by every instance,
   // silently (spec language/using_directive_in_a_body_names_a_class_template_qualifier).
-  void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0);
+  // variables: the variables a block declares before `at` too (pushEnclosingLocals).
+  void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0, bool variables = false);
+  // The locals that a walk of d on its own sees, d a declaration in a function's body (a member of a class or an enumeration
+  // declared there, at any depth: a member function's body, a data member's default initializer, an enumerator's value), as
+  // the walk of that body saw them: each function around d, outermost first, with its parameters and what its body declares
+  // before d (its variables, aliases, classes, enumerations, using-declarations and -directives), then a frame of each class
+  // declared there around d, and of d itself when it is one (LocalStack::ClassFrame: the class's members come before those
+  // locals). Nothing for a declaration outside every function's body. Until 2026-12-14 such a walk saw none of them (the evaluator's copy of a local class's
+  // member function, of its data member's initializer or of a local enumerator's value, an instance's copy of a member function
+  // of a function template's local class), and a name of the function's local enumeration, class or constant was the program's
+  // of that name where there was one, silently.
+  void pushEnclosingLocals(const Decl* d, LocalStack& out);
+  // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
+  // or typedef, a local class or enumeration, a `using enum`'s enumerators, the declaration a using-declaration names (but
+  // a function's), a using-directive. Nothing for any other declaration: a variable is a local of the walk or the
+  // evaluation itself.
+  void pushVisibleLocalAlias(Decl* d, LocalStack& out);
   // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the classes and
   // enums around it), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);

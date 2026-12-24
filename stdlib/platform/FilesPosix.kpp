@@ -96,14 +96,14 @@ namespace platform
 
   String utf8Of(const filesystem::path& p) { return narrowWide(p.c_str(), (i32)p.native().size()); }
 
-  // The C stream of the file a wide name names, binary, to read or to write (the file streams', io/Stream.kpp): fopen
+  // The C stream of the file a wide name names, opened in fopen's mode (the file streams', io/FileStreams.kpp): fopen
   // of its UTF-8, narrowWide's. A name with no UTF-8 form names no file: null, as a stream fails to open, not throws.
-  FILE* openWide(const wchar_t* name, bool write)
+  FILE* openWide(const wchar_t* name, const char* mode)
   {
     String utf8;
     if (!narrowWideTo(name, (i32)WString::lengthOf(name), utf8))
       return nullptr;
-    return fopen(utf8.c_str(), write ? "wb" : "rb");
+    return fopen(utf8.c_str(), mode);
   }
 
   // The calling thread's errno, of the system category (a system error is an errno value here).
@@ -199,6 +199,9 @@ namespace platform
   // and readdir, and lstat of each entry for what it is.
   class DirectoryReader
   {
+    posix::DIR* directory = nullptr;
+    filesystem::path path;
+
   public:
     DirectoryReader() {}
     DirectoryReader(const DirectoryReader&) = delete;
@@ -247,10 +250,6 @@ namespace platform
         return true;
       }
     }
-
-  private:
-    posix::DIR* directory = nullptr;
-    filesystem::path path;
   };
 
   filesystem::path currentPath(ErrorCode& ec)

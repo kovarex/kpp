@@ -2,6 +2,9 @@
 // in Layout.hpp, part of the struct's body in Codegen/Emitter.hpp. A translation unit of its own
 // since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
+#include <mutex>
+#include <set>
+#include <unordered_set>
 
 auto codegen::Emitter::sizeOf(const Ty* t, Node* at) -> uint64_t
 {
@@ -158,15 +161,29 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
       return alignOf(type, at);
     }
   }
+  // A name with template arguments, `alignas(ValueType<A>)` (abseil's InlinedVector), `alignas(std::Vector<T>)`: a type's
+  // too, but for a variable template's, `alignas(kAlign<T>)`, whose value is asked for below.
+  if (auto* n = named && named->kind == NodeKind::NameExpr && static_cast<NameExpr*>(named)->name.last().hasTemplateArgs ? static_cast<NameExpr*>(named) : nullptr;
+      n && !(n->resolved && n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef)))
+  {
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = n->token;
+    written.name = n->name;
+    if (const Ty* type = global.typeOfAstIn(&written, owner ? owner : typingContext(), args); type && type->isKnown() && !types.isDependent(type))
+      return alignOf(type, at);
+  }
   ArgsScope scope(*this, &args);
   ConstContextScope context(*this, owner);
   ParsedFile* saved = currentFile;
   currentFile = owner && owner->file ? owner->file : currentFile;
-  std::optional<int64_t> v = evalConst(alignment);
+  std::optional<int64_t> v = requiredInteger(alignment);
   currentFile = saved;
   if (v && *v == 0)
     return 1; // alignas(0) has no effect (the resolver's constDeclaredAlign)
-  if (!v || *v <= 0 || (*v & (*v - 1)))
+  if (!v)
+    notConstant(at, "the alignment of " + what + ", which is not a constant power of two");
+  if (*v <= 0 || (*v & (*v - 1)))
     unsupported(at, "the alignment of " + what + ", which is not a constant power of two");
   return uint64_t(*v);
 }
@@ -367,12 +384,12 @@ auto codegen::Emitter::classDef(Decl* decl, Node* at) -> ClassDecl*
 {
   Decl* def = global.definitionOf(decl);
   if (!def || def->kind != NodeKind::ClassDecl)
-    fail(at, qualifiedName(decl) + " is only declared (no definition in the program), and this use needs its layout");
+    fail(at, writtenName(decl) + " is only declared (no definition in the program), and this use needs its layout");
   auto* c = static_cast<ClassDecl*>(def);
   // An imported C struct the C parser could not read in full: its layout without what it skipped
   // would silently be another than C's.
   if (c->importError)
-    fail(at, qualifiedName(decl) + ": the C import could not read its definition (" + std::string(c->importError) +
+    fail(at, writtenName(decl) + ": the C import could not read its definition (" + std::string(c->importError) +
                  (c->importErrorAt != UINT32_MAX ? " at `" + sym(c->importErrorAt) + "`" : std::string()) + "), and this use needs its layout");
   return c;
 }
@@ -413,7 +430,7 @@ auto codegen::Emitter::definitionsIn(const Ty* t, int depth) -> const Ty*
     case TyKind::Pointer: result = types.pointer(definitionsIn(u->inner, depth + 1)); break;
     case TyKind::LRef: result = types.lref(definitionsIn(u->inner, depth + 1)); break;
     case TyKind::RRef: result = types.rref(definitionsIn(u->inner, depth + 1)); break;
-    case TyKind::Array: result = u->decl ? u : types.array(definitionsIn(u->inner, depth + 1), u->count); break;
+    case TyKind::Array: result = u->decl ? u : types.arrayLike(u, definitionsIn(u->inner, depth + 1)); break;
     case TyKind::Class:
       if (!u->isBraceList())
       {
@@ -443,6 +460,14 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
 {
   if (auto mine = layoutCache.find(classTy); mine != layoutCache.end())
     return checkedLayout(*mine->second, classTy, at);
+  // While this emitter builds a class, its own copy is that class's layout, even after another emitter published one: a
+  // layout remembered (layoutByName) makes the code written for the class address its members by offset (gep), so what
+  // this emitter writes meanwhile (its vtable's destructor, emitted without the shared lock) would depend on which finished
+  // first.
+  const Ty* key = privateLayouts.empty() ? nullptr : canonicalClass(classTy, at);
+  if (key)
+    if (auto own = privateLayouts.find(key); own != privateLayouts.end())
+      return checkedLayout(own->second, classTy, at);
   if (StructInfo* known; sh.finalLayouts.find(classTy, known))
     return checkedLayout(rememberLayout(classTy, known), classTy, at);
   StructInfo* info = nullptr;
@@ -453,9 +478,8 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
   }
   if (!info)
   {
-    const Ty* key = canonicalClass(classTy, at);
-    if (auto own = privateLayouts.find(key); own != privateLayouts.end())
-      return checkedLayout(own->second, classTy, at); // (this emitter's copy, being built)
+    if (!key)
+      key = canonicalClass(classTy, at);
     {
       std::lock_guard lock(sh.structsMutex);
       if (auto it = structs.find(key); it != structs.end())
@@ -625,6 +649,9 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   // (Not shown again when the checker reported the name where it is written.)
   if (c->attributes & ATTR_Draft)
     fail(at, "the type '" + global.draftName(c) + "' is not declared", !global.undeclaredReported(global.draftName(c)));
+  // (its size and its members' places would silently be others than C's: until 2026-12-22 they were)
+  if (Decl* m = global.cLongDoubleMember(c))
+    fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is of long double: " + cLongDoubleHere());
   auto undeclared = [&](const std::string& what, const Ty* draft)
   {
     fail(at, "the layout of " + types.toString(key, &symbols) + ": " + what + " names '" + global.draftName(draft->decl) + "', which is not declared",
@@ -643,6 +670,17 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
                    (p && p->isType ? " is a type the compiler could not resolve" : " is a constant the compiler could not evaluate"));
     }
   TemplateArgs args = global.classArgsOf(key);
+  // The error for a member array (written with its length) whose length has no value.
+  auto lengthNotConstant = [&](Decl* m)
+  {
+    Restore fileRestore(currentFile);
+    currentFile = c->file ? c->file : currentFile;
+    ArgsScope lengthArgs(*this, &args);
+    ConstContextScope lengthContext(*this, c);
+    fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
+                 " is an array whose length is no constant the compiler could evaluate" +
+                 (m->kind == NodeKind::VariableDecl ? lengthReason(static_cast<VariableDecl*>(m)->type) : std::string()));
+  };
   if (c->keyword == Kw::union_)
   {
     // A union is one block of storage; every member lives at its start.
@@ -668,7 +706,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       {
         ArgsScope lengthArgs(*this, &args);
         ConstContextScope lengthContext(*this, c);
-        n = evalConst(length);
+        n = requiredInteger(length);
       }
       currentFile = savedFile;
       return n && *n == 0;
@@ -704,8 +742,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         if (a->count == 0 && !(c->file && c->file->isImported))
         {
           if (a != types.unqualified(ft) || !zeroLength(m))
-            fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
-                         " is an array whose length is no constant the compiler could evaluate");
+            lengthNotConstant(m);
           withoutLength = true;
         }
       if (!withoutLength)
@@ -727,11 +764,11 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         {
           ArgsScope widthArgs(*this, &args);
           ConstContextScope widthContext(*this, c);
-          w = evalConst(widthExpr);
+          w = requiredInteger(widthExpr);
         }
         currentFile = savedFile;
         if (!w)
-          unsupported(m, "a bit field whose width is not a constant");
+          notConstant(m, "a bit field whose width is not a constant");
         const Ty* unit = types.unqualified(ft);
         if (unit->kind == TyKind::Enum)
           unit = enumUnderlying(unit);
@@ -797,6 +834,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     if (!info.align) // (an over-aligned union's are set above)
       std::tie(info.size, info.align) = fieldsSize(info, key, at);
     info.complete = true;
+    setFieldOffsets(info, at);
     return;
   }
   info.name = irTypeName("%struct.", key);
@@ -983,8 +1021,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         auto* declared = static_cast<VariableDecl*>(m)->type;
         bool unbounded = a == types.unqualified(ft) && declared && declared->kind == NodeKind::ArrayType && !static_cast<ArrayType*>(declared)->size;
         if (!unbounded)
-          fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
-                       " is an array whose length is no constant the compiler could evaluate");
+          lengthNotConstant(m);
         bool last = true;
         for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
           last = last && !((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) &&
@@ -1024,11 +1061,11 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       {
         ArgsScope widthArgs(*this, &args);
         ConstContextScope widthContext(*this, c);
-        w = evalConst(widthExpr);
+        w = requiredInteger(widthExpr);
       }
       currentFile = savedFile;
       if (!w)
-        unsupported(m, "a bit field whose width is not a constant");
+        notConstant(m, "a bit field whose width is not a constant");
       if (*w < 0)
         fail(m, "the layout of " + types.toString(key, &symbols) + ": the bit field " + memberName(m) + " has a negative width (" + std::to_string(*w) + ")");
       const Ty* unit = types.unqualified(ft);
@@ -1135,7 +1172,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     info.requiredAlign = std::max(info.requiredAlign, requiredAlignment(field, at));
   std::string line = info.name + " = type " + (info.packed ? "<{ " : "{ ");
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
-    line += (i ? ", " : "") + (info.zeroSize[i] ? std::string("[0 x i8]") : llType(info.fieldTypes[i], c));
+    append(line, (i ? ", " : ""), (info.zeroSize[i] ? std::string("[0 x i8]") : llType(info.fieldTypes[i], c)));
   for (Decl* m : info.fieldDecls)
   {
     const Ty* held = types.unqualified(info.fieldTypes[fieldIndexOf(info, m)]);
@@ -1148,7 +1185,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   if (info.empty)
     line += info.fieldTypes.empty() ? "i8" : ", i8"; // one byte of its own as an object
   if (tailPadding)
-    line += ", [" + std::to_string(tailPadding) + " x i8]";
+    append(line, ", [", decimal(tailPadding), " x i8]");
   line += info.packed ? " }>\n" : " }\n";
   typeLine = line;
   // Its size and alignment, final with the layout (classSizeAndAlign reads them; alignPadding
@@ -1170,6 +1207,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
                    std::to_string(info.size) + " bytes aligned to " + std::to_string(info.align) + ")");
   }
   info.complete = true;
+  setFieldOffsets(info, at);
   if (info.polymorphic)
   {
     // The base fields are final now (alignPadding may have moved them).
@@ -1320,17 +1358,52 @@ auto codegen::Emitter::overlappingMembers(ClassDecl* c, const Ty* key, const Tem
   return overlapping;
 }
 
+namespace codegen
+{
+  // (Node-based sets: an element's address stays while others are added. Which thread interns first
+  // changes no answer: a slot's key and path are only compared and read, never ordered by address.)
+  namespace
+  {
+    std::mutex slotInternLock;
+    std::unordered_set<std::string> slotKeys;
+    std::set<std::vector<uint32_t>> slotPaths;
+  }
+
+  const std::string* internSlotKey(const std::string& key)
+  {
+    std::lock_guard lock(slotInternLock);
+    return &*slotKeys.insert(key).first;
+  }
+
+  const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path)
+  {
+    std::lock_guard lock(slotInternLock);
+    return &*slotPaths.insert(path).first;
+  }
+}
+
 auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const TemplateArgs& args, const std::vector<const Ty*>& baseKeys, const std::vector<uint32_t>& baseIndex, int primary, Node* at) -> std::vector<Vtable>
 {
   std::vector<Vtable> tables(1);
   for (size_t i = 0; i < baseKeys.size(); ++i)
   {
     std::vector<Vtable> inherited = structFor(baseKeys[i], at).vtables;
+    // (a base's slots share few paths: each is extended once, not once per slot)
+    std::vector<std::pair<const std::vector<uint32_t>*, const std::vector<uint32_t>*>> extended;
     for (size_t j = 0; j < inherited.size(); ++j)
     {
       Vtable& t = inherited[j];
       for (VtableSlot& s : t.slots)
-        s.ownerPath.insert(s.ownerPath.begin(), baseIndex[i]);
+      {
+        auto it = std::find_if(extended.begin(), extended.end(), [&](const auto& e) { return e.first == s.ownerPath; });
+        if (it == extended.end())
+        {
+          std::vector<uint32_t> path = *s.ownerPath;
+          path.insert(path.begin(), baseIndex[i]);
+          it = extended.insert(extended.end(), {s.ownerPath, internSlotPath(path)});
+        }
+        s.ownerPath = it->second;
+      }
       if (int(i) == primary && j == 0)
       {
         tables[0].slots = std::move(t.slots);
@@ -1359,6 +1432,7 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
   // implicit one after the class's own virtual functions (where no base has the slot), so that the slots of
   // the functions declared before it stay where C's table of them has them (interop/c_object_with_vtable).
   bool virtualByRule = global.hasVirtualDestructor(key);
+  const std::vector<uint32_t>* here = internSlotPath({});
   {
     ArgsScope scope(*this, &args);
     for (Decl* m : c->members)
@@ -1367,12 +1441,17 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
       declaresDestructor = declaresDestructor || (f->flags & DF_Destructor);
-      VtableSlot own{methodKey(f), f, key, {}};
-      bool overrides = false;
+      std::string ownKey = methodKey(f);
+      // (interned only once a slot keeps it: most member functions are not virtual)
+      VtableSlot own{nullptr, f, key, here};
       for (const Vtable& t : tables)
         for (const VtableSlot& s : t.slots)
-          if (s.key == own.key)
+          if (*s.key == ownKey)
+          {
+            own.key = s.key;
             own.overridesTest = own.overridesTest || s.overridesTest || (s.function && s.function->testCode);
+          }
+      bool overrides = own.key != nullptr;
       for (Vtable& t : tables)
         for (VtableSlot& s : t.slots)
           if (s.key == own.key)
@@ -1380,10 +1459,11 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
             const Ty* callersExpect = s.result;
             s = own;
             s.result = callersExpect;
-            overrides = true;
           }
       if (overrides || (f->flags & (DF_Virtual | DF_Override)) || ((f->flags & DF_Destructor) && virtualByRule))
       {
+        if (!own.key)
+          own.key = internSlotKey(ownKey);
         bool pointer = false;
         own.result = resultClassOf(f, key, pointer);
         // (Its layout would wait for this one, or this one for it, by which is asked for first. C++
@@ -1392,7 +1472,7 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
           for (const Vtable& t : tables)
             for (const VtableSlot& s : t.slots)
               if (s.key == own.key && s.result && !(global.classStartsWith(s.result, own.result) && global.classStartsWith(own.result, s.result)))
-                fail(f, "the override " + qualifiedName(f) + " returns " + types.toString(own.result, &symbols) + ", which derives from " + types.toString(key, &symbols));
+                fail(f, "the override " + writtenName(f) + " returns " + types.toString(own.result, &symbols) + ", which derives from " + types.toString(key, &symbols));
         addToPrimary(own);
       }
     }
@@ -1401,15 +1481,15 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
   {
     // A class that declares no destructor has an implicit one, virtual when a base's is: it
     // destroys this class's members too, so it takes the destructor slots.
-    VtableSlot implicit{"~", nullptr, key, {}};
+    VtableSlot implicit{internSlotKey("~"), nullptr, key, here};
     bool virtualDestructor = false, deletedBase = false;
     for (const Vtable& t : tables)
       for (const VtableSlot& s : t.slots)
-        deletedBase = deletedBase || (s.key == "~" && s.function && (s.function->flags & DF_Delete));
+        deletedBase = deletedBase || (s.key == implicit.key && s.function && (s.function->flags & DF_Delete));
     // (a base's deleted destructor makes this one deleted, [class.dtor] 7: its slots stay the deleted one's)
     for (Vtable& t : tables)
       for (VtableSlot& s : t.slots)
-        if (s.key == "~" && !deletedBase)
+        if (s.key == implicit.key && !deletedBase)
         {
           s = implicit;
           virtualDestructor = true;
@@ -1451,7 +1531,7 @@ auto codegen::Emitter::classIrName(const Ty* key, const StructInfo& info) -> std
   std::string name = irString(key);
   const size_t hashed = std::string("%struct.").size() + 16; // "%struct." and 16 hex digits
   if (info.name.size() > hashed && info.name[hashed] == '.')
-    name += "#" + info.name.substr(hashed + 1);
+    append(name, "#", info.name.substr(hashed + 1));
   return name;
 }
 
@@ -1489,15 +1569,15 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
       // (a covariant override's result moved to the base its callers here expect: until 2026-11-05
       // `Second* s = &both; s->self()` gave the whole object's address back as the Second)
       ResultMove move = covariantMove(slot, at);
-      if (move.bytes && t == 0 && slotKeyed(info, slot.key) == int(s))
-        unsupported(at, "the covariant override " + qualifiedName(slot.function) + " in " + types.toString(key, &symbols) + ": its slot gives a base of its result, where calls through the class want all of it");
-      if (!samePlace(slot.ownerPath, table.path) || move.bytes)
+      if (move.bytes && t == 0 && slotKeyed(info, *slot.key) == int(s))
+        unsupported(at, "the covariant override " + writtenName(slot.function) + " in " + types.toString(key, &symbols) + ": its slot gives a base of its result, where calls through the class want all of it");
+      if (!samePlace(*slot.ownerPath, table.path) || move.bytes)
       {
         std::string thunk = "@\"thunk." + classIrName(key, info) + "." + std::to_string(t) + "." + std::to_string(s) + "\"";
-        thunks += adjustingThunk(thunk, target, slot, subobjectAtNull(key, table.path, at), subobjectAtNull(key, slot.ownerPath, at), at, move);
+        thunks += adjustingThunk(thunk, target, slot, subobjectAtNull(key, table.path, at), subobjectAtNull(key, *slot.ownerPath, at), at, move);
         target = thunk;
       }
-      entries += ", ptr " + target;
+      append(entries, ", ptr ", target);
     }
     std::string tableType = "[" + std::to_string(table.slots.size() + 3) + " x ptr]";
     // On Windows, the name MSVC gives the table at its address point (`??_7Square@@6B@`, one of
@@ -1522,12 +1602,12 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
     table.vptrValue = "getelementptr inbounds (" + tableType + ", ptr " + table.name + ", i64 0, i64 3)";
     if (!symbol.empty() && msvcTableNames.insert(symbol).second)
     {
-      text += "$\"" + symbol + "\" = comdat any\n" + table.name + " = private unnamed_addr constant " + tableType + " [" + entries + "], comdat($\"" + symbol +
-              "\")\n@\"" + symbol + "\" = unnamed_addr alias i8, " + table.vptrValue + "\n";
+      append(text, "$\"", symbol, "\" = comdat any\n", table.name, " = private unnamed_addr constant ", tableType, " [", entries, "], comdat($\"", symbol,
+              "\")\n@\"", symbol, "\" = unnamed_addr alias i8, ", table.vptrValue, "\n");
       table.vptrValue = "@\"" + symbol + "\"";
     }
     else
-      text += "$" + table.name.substr(1) + " = comdat any\n" + table.name + " = linkonce_odr constant " + tableType + " [" + entries + "], comdat\n";
+      append(text, "$", table.name.substr(1), " = comdat any\n", table.name, " = linkonce_odr constant ", tableType, " [", entries, "], comdat\n");
   }
   msvcTableNames.clear();
   info.vtables = std::move(tables);
@@ -1577,7 +1657,7 @@ auto codegen::Emitter::msvcClassName(const Ty* cls) -> std::string
     for (char ch : name)
       if (!(isalnum((unsigned char)ch) || ch == '_'))
         return {};
-    out += name + "@";
+    append(out, name, "@");
   }
   return out + "@";
 }
@@ -1633,8 +1713,8 @@ auto codegen::Emitter::memberFunctionParts(const std::string& value) -> std::pai
     if (size_t comma = value.rfind(", i32 "); comma != std::string::npos && value.size() > 2 && value.compare(value.size() - 2, 2, " }") == 0)
       return {value.substr(6, comma - 6), value.substr(comma + 6, value.size() - 2 - comma - 6)};
   std::string function = newTemp(), adjustment = newTemp();
-  fn += "  " + function + " = extractvalue { ptr, i32 } " + value + ", 0\n";
-  fn += "  " + adjustment + " = extractvalue { ptr, i32 } " + value + ", 1\n";
+  append(fn, "  ", function, " = extractvalue { ptr, i32 } ", value, ", 0\n");
+  append(fn, "  ", adjustment, " = extractvalue { ptr, i32 } ", value, ", 1\n");
   return {function, adjustment};
 }
 
@@ -1644,8 +1724,8 @@ auto codegen::Emitter::memberFunctionValue(const std::string& function, const st
   if ((function == "null" || (!function.empty() && function[0] == '@')) && constantNumber(adjustment))
     return function == "null" && adjustment == "0" ? std::string("zeroinitializer") : "{ ptr " + function + ", i32 " + adjustment + " }";
   std::string first = newTemp(), whole = newTemp();
-  fn += "  " + first + " = insertvalue { ptr, i32 } poison, ptr " + function + ", 0\n";
-  fn += "  " + whole + " = insertvalue { ptr, i32 } " + first + ", i32 " + adjustment + ", 1\n";
+  append(fn, "  ", first, " = insertvalue { ptr, i32 } poison, ptr ", function, ", 0\n");
+  append(fn, "  ", whole, " = insertvalue { ptr, i32 } ", first, ", i32 ", adjustment, ", 1\n");
   return whole;
 }
 
@@ -1679,7 +1759,7 @@ auto codegen::Emitter::covariantMove(const VtableSlot& slot, Node* at) -> Result
     return {};
   std::optional<uint64_t> offset = baseOffsetIn(whole, part, at);
   if (!offset)
-    unsupported(at, "the override " + qualifiedName(slot.function) + " returns " + types.toString(result, &symbols) + ", which has no base " + types.toString(slot.result, &symbols) + " to give back to the function's callers");
+    unsupported(at, "the override " + writtenName(slot.function) + " returns " + types.toString(result, &symbols) + ", which has no base " + types.toString(slot.result, &symbols) + " to give back to the function's callers");
   return *offset ? ResultMove{*offset, pointer} : ResultMove{};
 }
 
@@ -1700,24 +1780,24 @@ auto codegen::Emitter::adjustingThunk(const std::string& name, const std::string
     s.hasThis = true;
   }
   if (s.variadic)
-    unsupported(at, "the variadic virtual function " + qualifiedName(slot.function) + " reached through another base of " +
+    unsupported(at, "the variadic virtual function " + writtenName(slot.function) + " reached through another base of " +
                         types.toString(slot.owner, &symbols) + " (its thunk cannot pass the arguments on)");
   std::string params, args;
   for (size_t i = 1; i < s.paramTypes.size(); ++i)
   {
-    params += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
-    args += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
+    append(params, ", ", s.paramTypes[i], " %p", decimal(i));
+    append(args, ", ", s.paramTypes[i], " %p", decimal(i));
   }
   std::string body = "  %to = ptrtoint ptr " + to + " to i64\n  %from = ptrtoint ptr " + from + " to i64\n  %d = sub i64 %to, %from\n"
                      "  %this1 = getelementptr i8, ptr %this, i64 %d\n";
   if (s.returnType == "void")
-    body += "  tail call void " + target + "(ptr %this1" + args + ")\n  ret void\n";
+    append(body, "  tail call void ", target, "(ptr %this1", args, ")\n  ret void\n");
   else if (!move.bytes)
-    body += "  %r = tail call " + s.returnType + " " + target + "(ptr %this1" + args + ")\n  ret " + s.returnType + " %r\n";
+    append(body, "  %r = tail call ", s.returnType, " ", target, "(ptr %this1", args, ")\n  ret ", s.returnType, " %r\n");
   else
   {
     // The override's result moved to the base its callers here expect; a null pointer stays null.
-    body += "  %r = call ptr " + target + "(ptr %this1" + args + ")\n  %moved = getelementptr i8, ptr %r, i64 " + std::to_string(move.bytes) + "\n";
+    append(body, "  %r = call ptr ", target, "(ptr %this1", args, ")\n  %moved = getelementptr i8, ptr %r, i64 ", decimal(move.bytes), "\n");
     body += move.pointer ? "  %null = icmp eq ptr %r, null\n  %result = select i1 %null, ptr null, ptr %moved\n  ret ptr %result\n" : "  ret ptr %moved\n";
   }
   return "$" + name.substr(1) + " = comdat any\ndefine linkonce_odr " + s.returnType + " " + name + "(ptr %this" + params + ") comdat {\nentry:\n" + body + "}\n";
@@ -1734,9 +1814,17 @@ auto codegen::Emitter::memberFunctionThunk(const Ty* cls, const Ty* owner, const
     key = methodKey(f);
   }
   if (s.variadic)
-    unsupported(at, "a pointer to the variadic member function " + qualifiedName(f) + " (its thunk cannot pass the arguments on)");
+    unsupported(at, "a pointer to the variadic member function " + writtenName(f) + " (its thunk cannot pass the arguments on)");
   std::string target = slot < 0 ? useFunction(f, global.classArgsOf(owner), owner) : std::string();
-  return sharedThunk("@\"pmf." + irString(cls) + "." + irString(owner) + "::" + key + "\"", s, pathAtNull(path), target, slot);
+  std::string name = sharedThunk("@\"pmf." + irString(cls) + "." + irString(owner) + "::" + key + "\"", s, pathAtNull(path),
+                                 target, slot);
+  if (slot >= 0)
+  {
+    const Ty* slotClass = canonicalClass(owner, at); // (slotOf's: its layout's table gave the slot)
+    auto lock = sharedLock();
+    sh.slotThunks[name] = slotClass;
+  }
+  return name;
 }
 
 auto codegen::Emitter::pathAtNull(const std::vector<std::pair<std::string, uint32_t>>& path) -> std::string
@@ -1813,13 +1901,18 @@ auto codegen::Emitter::descriptorFor(const Ty* cls, Node* at) -> std::string
       snprintf(hex, sizeof hex, "\\%02X", c);
       escaped += hex;
     }
+  // Each base's offset: in bytes where the layout has its offsets (StructInfo::fieldOffsets), so that the descriptor names no
+  // struct type and stays the same text while its bases keep their places (a compile server's build gives a module the
+  // descriptor made again only where it is another text: keptTables in rebuildModules).
   std::string structName = info.name, list;
   for (size_t i = 0; i < info.bases.size(); ++i)
   {
     uint32_t index = info.bases[i].second;
-    list += (list.empty() ? "" : ", ") + std::string("{ ptr, i64, i64 } { ptr ") + descriptorFor(info.fieldTypes[index], at) +
-            ", i64 ptrtoint (ptr getelementptr (" + structName + ", ptr null, i32 0, i32 " + std::to_string(index) + ") to i64), i64 " +
-            (info.basePublic[i] ? "1" : "0") + " }";
+    std::string offset = index < info.fieldOffsets.size()
+                           ? std::to_string(info.fieldOffsets[index])
+                           : "ptrtoint (ptr getelementptr (" + structName + ", ptr null, i32 0, i32 " + std::to_string(index) + ") to i64)";
+    append(list, (list.empty() ? "" : ", "), std::string("{ ptr, i64, i64 } { ptr "), descriptorFor(info.fieldTypes[index], at), ", i64 ", offset,
+            ", i64 ", (info.basePublic[i] ? "1" : "0"), " }");
   }
   std::vector<BaseSubobject> subobjects = baseSubobjects(key, at);
   std::unordered_set<const Ty*> distinct;
@@ -1851,14 +1944,16 @@ auto codegen::Emitter::useDescriptor(const StructInfo& info, bool asked) -> void
     name = info.typeInfoName;
     text = info.descriptorText;
   }
-  auto lock = sharedLock(); // (vtablesIn)
   if (text.empty())
     return;
-  if (asked)
-    noteTableUser(name);
-  if (!vtablesIn[currentModule].insert(name).second)
-    return;
-  moduleDecls[currentModule] += text;
+  {
+    auto tables = tablesLock(); // (vtablesIn, tableUsers)
+    if (asked)
+      noteTableUser(name);
+    if (!vtablesIn[currentModule].insert(name).second)
+      return;
+    moduleDecls[currentModule] += text;
+  }
   for (auto& [baseDef, index] : std::vector<std::pair<Decl*, uint32_t>>(info.bases))
     useDescriptor(structFor(info.fieldTypes[index], nullptr), false);
 }
@@ -1873,7 +1968,7 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
   const Ty* ft = declType(f);
   k += "(";
   for (size_t i = 0; ft && ft->kind == TyKind::Function && i < ft->args.size(); ++i)
-    k += (i ? ", " : "") + types.toString(ft->args[i], &symbols);
+    append(k, (i ? ", " : ""), types.toString(ft->args[i], &symbols));
   k += ")";
   if (f->flags & DF_Const)
     k += " const";
@@ -1902,7 +1997,7 @@ auto codegen::Emitter::slotKeyed(const StructInfo& info, const std::string& key)
   if (info.vtables.empty())
     return -1;
   for (size_t i = info.vtables[0].slots.size(); i-- > 0;) // (the last of a key: the one calls through this class use)
-    if (info.vtables[0].slots[i].key == key)
+    if (*info.vtables[0].slots[i].key == key)
       return int(i);
   return -1;
 }
@@ -1920,7 +2015,7 @@ auto codegen::Emitter::virtualCallee(const std::string& addr, const Ty* classTy,
       // (only where the vtable holds the function itself: its class starts the object, so `this` is not moved, and
       // a covariant result is not moved either; elsewhere the slot holds a thunk, and the call stays one through it)
       if (s.function && !(s.function->flags & (DF_Pure | DF_Delete | DF_Destructor)) && (finalClass || (s.function->flags & DF_Final)) &&
-          samePlace(s.ownerPath, {}) && !covariantMove(s, at).bytes)
+          samePlace(*s.ownerPath, {}) && !covariantMove(s, at).bytes)
         return useFunction(s.function, global.classArgsOf(s.owner), s.owner);
     }
   }
@@ -1932,9 +2027,9 @@ auto codegen::Emitter::loadSlot(const std::string& addr, int slot) -> std::strin
   std::string vptr = newTemp();
   fn += "  " + vptr + " = load ptr, ptr " + addr + vptrAccess(sh.sanitizeThread) + "\n";
   std::string entry = newTemp();
-  fn += "  " + entry + " = getelementptr inbounds ptr, ptr " + vptr + ", i64 " + std::to_string(slot) + "\n";
+  append(fn, "  ", entry, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 ", decimal(slot), "\n");
   std::string fp = newTemp();
-  fn += "  " + fp + " = load ptr, ptr " + entry + "\n";
+  append(fn, "  ", fp, " = load ptr, ptr ", entry, "\n");
   return fp;
 }
 
@@ -1957,10 +2052,66 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
       return addr;
     }
   std::string r = newTemp();
-  fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
+  // The field's offset in bytes, which names no struct type (StructInfo::fieldOffsets): its code is the same text while the field
+  // keeps its place, however the class's other fields change. (Until 2026-12-14 its field number in the struct type: every module
+  // whose code reached a field of a class had the class's type line, and a data member added to the game's Inserter changed 31 of
+  // its 32 debug modules where 15 had code that reached a field it moved.)
+  if (!capture)
+    if (auto layout = layoutByName.find(structName); layout != layoutByName.end() && index < layout->second->fieldOffsets.size())
+    {
+      append(fn, "  ", r, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(layout->second->fieldOffsets[index]), "\n");
+      noteFieldAlignment(structName, index, addr, r);
+      partOf(r, addr);
+      return r;
+    }
+  append(fn, "  ", r, " = getelementptr inbounds ", structName, ", ptr ", addr, ", i32 0, i32 ", decimal(index), "\n");
   if (!capture) // (its alignment its type's, as for every closure: noteFieldAlignment)
     noteFieldAlignment(structName, index, addr, r);
+  partOf(r, addr);
   return r;
+}
+
+auto codegen::Emitter::setFieldOffsets(StructInfo& info, Node* at) -> void
+{
+  // LLVM's layout of the type line (DataLayout's StructLayout): each field at its type's ABI alignment (llvmAlignOf, which the
+  // layout's padding fields make its own alignment, alignPadding), at 1 in a packed struct, a zero-size field's `[0 x i8]` where
+  // the field before it ends; then an empty class's byte of its own and the tail padding, the whole rounded up to the largest
+  // alignment. That is the class's size, which every object of it is allocated and copied by: if it is another, the offsets are
+  // not set, and gep names the type (LLVM's layout, whatever it is). Nor where a field's size is not known to be LLVM's: a closure
+  // held by value (its struct LLVM's to lay out), a class whose own offsets are not set.
+  std::vector<uint64_t> offsets;
+  offsets.reserve(info.fieldTypes.size());
+  uint64_t end = 0, align = 1;
+  for (size_t i = 0; i < info.fieldTypes.size(); ++i)
+  {
+    if (i < info.zeroSize.size() && info.zeroSize[i])
+    {
+      offsets.push_back(end);
+      continue;
+    }
+    const Ty* held = types.unqualified(info.fieldTypes[i]);
+    while (held->kind == TyKind::Array)
+      held = types.unqualified(held->inner);
+    if (held->kind == TyKind::Lambda || (isClass(held) && !structFor(held, at).offsetsKnown))
+      return;
+    uint64_t a = info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at);
+    uint64_t place = (end + a - 1) / a * a;
+    offsets.push_back(place);
+    end = place + sizeOf(info.fieldTypes[i], at);
+    align = std::max(align, a);
+  }
+  if (info.empty)
+    end += 1;
+  end += info.tailPadding;
+  if ((end + align - 1) / align * align != info.size)
+  {
+    if (getenv("KPP_FIELD_OFFSETS_REPORT"))
+      fprintf(stderr, "kpp: field offsets of %s: its fields end at %llu (aligned to %llu), its size is %llu\n", info.name.c_str(),
+              (unsigned long long)end, (unsigned long long)align, (unsigned long long)info.size);
+    return;
+  }
+  info.fieldOffsets = std::move(offsets);
+  info.offsetsKnown = true;
 }
 
 auto codegen::Emitter::atObjectAddress(const Ty* fieldTy) -> bool

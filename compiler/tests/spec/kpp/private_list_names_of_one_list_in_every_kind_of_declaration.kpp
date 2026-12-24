@@ -1,0 +1,67 @@
+// spec: whatever is declared private to a list of functions and classes names what else is private to that list (design.md 15): an explicit specialization of a function and of a variable template, a member defined out of its class, a friend function, a static member's initializer, a constructor's initializers, a deduction guide, a concept, an enumerator, an alias, a default argument, a nested class, a base class, and a function in a named namespace's block
+// factorio: none
+class Belt
+{
+public:
+  void run()
+  {
+    std::println(sum<i32>(1), " ", sum<State>(State{2}), " ", Pair{State{3}}.total(), " ", befriended(Pair{State{8}}), " ", Table::first.x);
+    std::println(Wrap(State{4}).x, " ", IsState<State>, " ", IsState<i32>, " ", i32(Mode::B), " ", Alias{5}.x);
+    std::println(spread<i32>, " ", spread<State>, " ", twice(State{6}), " ", Outer::Inner().value(), " ", Derived().x, " ", nested::deep(State{9}));
+  }
+};
+
+private(Belt) struct State { i32 x = 1; };
+private(Belt) constexpr i32 STEP = 100;
+
+private(Belt) template <typename T> i32 sum(T t) { return i32(sizeof(t)) + STEP; }
+template <> i32 sum<State>(State s) { return s.x + STEP; }
+
+private(Belt) struct Pair
+{
+  State first;
+  i32 total() const;
+  friend i32 befriended(const Pair& p) { return p.first.x + STEP; }
+};
+i32 Pair::total() const { return this.first.x + STEP; }
+
+private(Belt) struct Table
+{
+  static State first;
+};
+State Table::first{STEP};
+
+private(Belt) template <typename T>
+struct Wrap
+{
+  Wrap(State s) : x(s.x + STEP) {}
+  i32 x = 0;
+};
+Wrap(State) -> Wrap<State>;
+
+private(Belt) template <typename T> concept IsState = std::isSame<T, State>;
+private(Belt) enum class Mode { A = STEP, B };
+private(Belt) using Alias = State;
+private(Belt) template <typename T> constexpr i32 spread = i32(sizeof(T)) + STEP;
+template <> constexpr i32 spread<State> = STEP + i32(sizeof(State)) + 1000;
+private(Belt) i32 twice(State s, i32 by = STEP) { return s.x * by; }
+
+private(Belt) struct Outer
+{
+  struct Inner
+  {
+    i32 value() const { return State().x + STEP; }
+  };
+};
+private(Belt) struct Derived : State {};
+
+namespace nested
+{
+  private(Belt) i32 deep(State s) { return s.x + STEP; }
+}
+
+i32 main()
+{
+  Belt().run();
+  return 0;
+}

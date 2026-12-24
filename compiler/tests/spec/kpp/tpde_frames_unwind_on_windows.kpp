@@ -1,0 +1,133 @@
+// spec: on Windows x64 every function a debug build's TPDE compiles (KPP_BACKEND=tpde) with a frame has its unwind information (.pdata and .xdata), from which an exception thrown through it reaches its catch, the values its callers keep in callee-saved registers come back, and a crash's walk (RtlVirtualUnwind, as a crash report's) goes from frame to frame down to main: through callee-saved registers pushed, an odd and an even count of them, a dynamic alloca with a call's stack arguments below it, a frame of 64 KB, which is probed first, and a call that does not return as its function's last instruction (`returned true`, `caught 3 true`, `caught 4 true`, `the walk: crashAt bigFrame withAlloca keepsMore keepsFew catcher keeper main`)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (windows.h's RtlVirtualUnwind)
+extern "C" import "windows.h";
+extern "C" import "stdlib.h";
+
+struct Thrown
+{
+  i64 code = 0;
+};
+
+// 0: the deepest function returns, 1: it crashes (a null write), 3: it throws, 4: a call that does not return throws.
+// (Each function a frame of its own in a release build too.)
+i32 mode = 0;
+i32* volatile nowhere = nullptr;
+
+[[noinline]] i64 throwFrom(i64 code) { throw Thrown{code}; }
+
+[[noinline]] i64 crashAt(i64 n, i64 b, i64 c, i64 d, i64 e, i64 f)
+{
+  if (mode == 1)
+    *nowhere = i32(n);
+  if (mode == 3)
+    throw Thrown{3};
+  if (mode == 4)
+    throwFrom(4);
+  return b + c + d + e + f;
+}
+
+[[noinline]] i64 bigFrame(i64 n)
+{
+  i32 values[16384];
+  for (i32 i = 0; i < 16384; ++i)
+    values[i] = i32(n) + i % 7;
+  return values[n % 16384] * 2 + crashAt(n, 1, 2, 3, 4, 5) + values[0];
+}
+
+[[noinline]] i64 withAlloca(i64 n)
+{
+  u8* bytes = static_cast<u8*>(__builtin_alloca(usize(n)));
+  for (i64 i = 0; i < n; ++i)
+    bytes[i] = u8(i);
+  return n * 3 + bigFrame(n + bytes[n - 1]) + n * 5;
+}
+
+[[noinline]] i64 keepsMore(i64 n) { return (n ^ 9) + (n * 7) + (n + 11) + withAlloca(n + 1) + (n ^ 9) * (n * 7) - (n + 11); }
+[[noinline]] i64 keepsFew(i64 n) { return (n * 13) + (n ^ 5) + keepsMore(n + 1) + (n * 13) * (n ^ 5); }
+
+[[noinline]] i64 catcher(i64 n)
+{
+  try
+  {
+    return keepsFew(n);
+  }
+  catch (const Thrown& thrown)
+  {
+    return thrown.code;
+  }
+}
+
+// Values live across the call, in callee-saved registers, which the unwinder takes back from the frames it pops.
+[[noinline]] i64 keeper(i64 n) { return (n * 3) + (n ^ 77) + catcher(n) * 1000 + (n * 3) * (n ^ 77) + (n + 5) * 2; }
+i64 kept(i64 n, i64 caught) { return (n * 3) + (n ^ 77) + caught * 1000 + (n * 3) * (n ^ 77) + (n + 5) * 2; }
+
+std::StringView nameOf(DWORD64 start)
+{
+  if (start == DWORD64(&crashAt))
+    return "crashAt";
+  if (start == DWORD64(&bigFrame))
+    return "bigFrame";
+  if (start == DWORD64(&withAlloca))
+    return "withAlloca";
+  if (start == DWORD64(&keepsMore))
+    return "keepsMore";
+  if (start == DWORD64(&keepsFew))
+    return "keepsFew";
+  if (start == DWORD64(&catcher))
+    return "catcher";
+  if (start == DWORD64(&keeper))
+    return "keeper";
+  if (start == DWORD64(&main))
+    return "main";
+  return "";
+}
+
+// The walk a crash report makes: each frame's caller from its unwind information, a frame without any a leaf's.
+LONG walk(EXCEPTION_POINTERS* e)
+{
+  if (e->ExceptionRecord->ExceptionCode != 0xC0000005u) // (EXCEPTION_ACCESS_VIOLATION)
+    return EXCEPTION_CONTINUE_SEARCH;
+  CONTEXT context = *e->ContextRecord;
+  std::String names = "the walk:";
+  for (i32 frame = 0; frame < 64 && context.Rip != 0; ++frame)
+  {
+    DWORD64 imageBase = 0;
+    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+    if (!function)
+    {
+      names << " (none)";
+      context.Rip = *(DWORD64*)context.Rsp;
+      context.Rsp += 8;
+      continue;
+    }
+    std::StringView name = nameOf(imageBase + function->BeginAddress);
+    if (!name.empty())
+      names << " " << name;
+    if (name == "main")
+      break;
+    DWORD64 establisher = 0;
+    void* handlerData = nullptr;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData, &establisher, nullptr);
+  }
+  std::println(names);
+  exit(0); // (the C library's exit: the output flushed)
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+int main()
+{
+  std::println("returned ", keeper(20) == kept(20, keepsFew(20)));
+  for (i32 i : {3, 4})
+  {
+    mode = i;
+    i64 got = keeper(20);
+    std::println("caught ", (got - kept(20, 0)) / 1000, " ", got == kept(20, i));
+  }
+  AddVectoredExceptionHandler(1, walk);
+  mode = 1;
+  keeper(20);
+  std::println("no crash");
+  return 0;
+}

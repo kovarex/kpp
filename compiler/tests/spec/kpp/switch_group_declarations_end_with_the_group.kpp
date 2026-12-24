@@ -1,0 +1,58 @@
+// spec: a case group's declarations end with the group, in the code that runs as in the checker and at compile time (design.md "No implicit fallthrough" 4): after `case 1: using enum Unused; fallthrough;`, `return Level;` in `case 2:` is the global `Level`, a group's own `struct Box` in a block is that block's, and `Box::Size` after a group that declares its own Box and runs on into the next is the global Box's, whichever label the switch jumps to (until 2026-12-14 code generation saw every declaration before a name in the switch body, an earlier group's too, and the evaluation at compile time none of a block's: the program printed `50 50 20 1 1` where the checker had the global Level, 7, and the constants were `7 7 1 1 1`, silently)
+// factorio: none; found beside Blender's switch head (kpp/switch_head_declarations_are_in_scope_in_every_case)
+const i32 Level = 7;
+
+enum class Unused { Level = 50 };
+
+struct Box
+{
+  enum Sizes { Size = 1 };
+};
+
+i32 pick(i32 k)
+{
+  switch (k)
+  {
+    case 1:
+      using enum Unused;
+      fallthrough;
+    case 2:
+      return Level;
+    default:
+      return 0;
+  }
+}
+
+i32 size(i32 k)
+{
+  switch (k)
+  {
+    case 1:
+    {
+      struct Box
+      {
+        enum Sizes { Size = 20 };
+      };
+      return Box::Size;
+    }
+    case 2:
+      struct Box
+      {
+        enum Sizes { Size = 30 };
+      };
+      fallthrough;
+    case 3:
+      return Box::Size;
+    default:
+      return 0;
+  }
+}
+
+static_assert(pick(1) == 7 && pick(2) == 7);
+static_assert(size(1) == 20 && size(2) == 1 && size(3) == 1);
+
+i32 main()
+{
+  std::println(pick(1), " ", pick(2), " ", size(1), " ", size(2), " ", size(3));
+  return 0;
+}

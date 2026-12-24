@@ -1,0 +1,86 @@
+// spec: an enumerator a class template brings in by a using-declaration from a base that depends on its parameters (`using DenseBase<D>::Kind;`, `typedef DenseBase<D> Base; using Base::Rows;`), named alone in the class's own code (a static_assert at class scope, a member function's body, a static member's or an enumerator's initializer), also through a chain of such using-declarations (a derived class's `using Base::Rows;` of the class that has it by its own), is the enumerator of the base instance under the instance's arguments, a partial specialization's where they pick one; clang's output
+// found 2026-12-19 checking Blender's converted Eigen: PlainObjectBase's static_asserts read `MaxRowsAtCompileTime` by `using Base::MaxRowsAtCompileTime;`, "static assertion whose condition the compiler cannot evaluate yet" (16 errors), a member function reading such a name "codegen does not support the enumerator", and where the primary's value does not depend on the arguments it was that value: `Kind` of PlainBase<i8*> 1 where C++ has its partial specialization's 2, silently
+template <typename D>
+struct Traits
+{
+  enum { Rows = 3, Cols = 1, Options = 0 };
+};
+
+template <>
+struct Traits<f32>
+{
+  enum { Rows = 4, Cols = 4, Options = 1 };
+};
+
+template <typename D>
+struct DenseBase
+{
+  enum
+  {
+    Rows = Traits<D>::Rows,
+    Cols = Traits<D>::Cols,
+    IsVector = Traits<D>::Rows == 1 || Traits<D>::Cols == 1,
+    Kind = 1,
+  };
+};
+
+template <typename D>
+struct DenseBase<D*>
+{
+  enum { Rows = 9, Cols = 9, IsVector = 0, Kind = 2 };
+};
+
+constexpr bool implies(bool a, bool b) { return !a || b; }
+
+template <typename D>
+struct PlainBase : DenseBase<D>
+{
+  enum { Options = Traits<D>::Options };
+  typedef DenseBase<D> Base;
+  using Base::Cols;
+  using Base::IsVector;
+  using Base::Rows;
+  using DenseBase<D>::Kind;
+  static_assert(implies(Rows == 1 && Cols != 1, Options == 1), "row vector");
+  static_assert(Rows >= 0 && Cols >= 0, "sizes");
+  static constexpr i32 Size = Rows * Cols;
+  i32 rows() const { return Rows; }
+  i32 cols() const { return Cols; }
+  bool isVector() const { return IsVector; }
+  i32 kind() const { return Kind; }
+};
+
+template <typename D>
+struct Matrix : PlainBase<D>
+{
+  typedef PlainBase<D> Base;
+  using Base::Cols;
+  using Base::Kind;
+  using Base::Rows;
+  enum { IsVector = Base::IsVector, Count = Rows * Cols, KindTwice = Kind * 2 };
+  static_assert(Matrix::IsVector || Rows > 1, "rows");
+  static_assert(Count == Base::Size, "count");
+  i32 size() const { return Rows * Cols; }
+};
+
+template <typename M>
+struct Inner
+{
+  static_assert(M::IsVector, "vector only");
+  static i32 run() { return M::Count; }
+};
+
+i32 main()
+{
+  Matrix<i32> a;
+  Matrix<f32> b;
+  Matrix<i8*> c;
+  std::println(a.rows(), " ", a.cols(), " ", a.isVector(), " ", a.size(), " ", PlainBase<i32>::Size, " ",
+               a.kind(), " ", i32(Matrix<i32>::KindTwice));
+  std::println(b.rows(), " ", b.cols(), " ", b.isVector(), " ", b.size(), " ", PlainBase<f32>::Size, " ",
+               b.kind(), " ", i32(Matrix<f32>::KindTwice));
+  std::println(c.rows(), " ", c.cols(), " ", c.isVector(), " ", c.size(), " ", PlainBase<i8*>::Size, " ",
+               c.kind(), " ", i32(Matrix<i8*>::KindTwice));
+  std::println(Inner<Matrix<i32>>::run());
+  return 0;
+}

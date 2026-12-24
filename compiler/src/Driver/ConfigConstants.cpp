@@ -98,29 +98,40 @@ std::string configSource(const ConfigValues& values, const std::map<std::string,
   return s + "}\n";
 }
 
-bool configDeclarations(const std::vector<SourceFile>& files, size_t count, const std::vector<int>& fileLibrary, Options& options,
-                        std::map<std::string, ConfigDeclared>& declared)
+bool configDeclarations(const std::vector<SourceFile>& files, size_t count, const std::vector<uint8_t>& textsKept, const std::vector<int>& fileLibrary,
+                        Options& options, std::map<size_t, std::vector<ConfigDeclaration>>& found, std::map<std::string, ConfigDeclared>& declared)
 {
-  std::vector<std::vector<ConfigDeclaration>> found(count);
-  std::vector<std::vector<ConfigError>> errors(count);
-  parallelFor(count, options.threads, [&](size_t i)
+  std::vector<size_t> read;
+  for (size_t i = 0; i < count; ++i)
+    if (!textsKept[i])
+      read.push_back(i);
+  std::vector<std::vector<ConfigDeclaration>> declarations(read.size());
+  std::vector<std::vector<ConfigError>> wrong(read.size());
+  parallelFor(read.size(), options.threads, [&](size_t k)
   {
-    if (files[i].path.extension() == ".kpp")
-      findConfigDeclarations(files[i].text, found[i], errors[i]);
+    if (files[read[k]].path.extension() == ".kpp")
+      findConfigDeclarations(files[read[k]].text, declarations[k], wrong[k]);
   });
+  std::map<size_t, std::vector<ConfigError>> errors;
+  for (size_t k = 0; k < read.size(); ++k)
+    if (!declarations[k].empty() || !wrong[k].empty())
+    {
+      found[read[k]] = std::move(declarations[k]);
+      errors[read[k]] = std::move(wrong[k]);
+    }
   bool ok = true;
   auto report = [&](const std::string& path, uint32_t line, uint32_t column, const std::string& message)
   {
     fprintf(stderr, "%s: error: %s\n", sourceLocation(path, line, column).c_str(), message.c_str());
     ok = false;
   };
-  for (size_t i = 0; i < count; ++i)
+  for (const auto& [i, list] : found)
   {
+    const std::string path = files[i].path.string();
     for (const ConfigError& e : errors[i])
-      report(files[i].path.string(), e.line, e.column, e.message);
-    for (ConfigDeclaration& d : found[i])
+      report(path, e.line, e.column, e.message);
+    for (ConfigDeclaration d : list)
     {
-      std::string path = files[i].path.string();
       if (i < fileLibrary.size() && fileLibrary[i] >= 0 && !options.libraryRoots[size_t(fileLibrary[i])].name.empty())
         d.name = options.libraryRoots[size_t(fileLibrary[i])].name + "::" + d.name;
       else if (d.name == "debug" || d.name == "platform" || d.name == "platformName" || d.name == "arch" || d.name == "mingw" ||

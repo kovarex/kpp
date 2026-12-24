@@ -1,0 +1,39 @@
+// spec: a closure type is a class with no base and no virtual function: a static_cast of a pointer to it reaches only a class derived from it (not another class, not another lambda's closure, not the same template made for another lambda), and a dynamic_cast of one is an error, as clang has them
+// found by thread L3's TDeleterHolder (2026-12-20): once a closure was a base a static_cast reaches, a class template whose base is its parameter had to stay unrelated to the closures it was not made for
+// error: cast_of_a_lambda_to_an_unrelated_class_is_error.kpp:29: error: static_cast<__lambda_
+// error: *> does not convert Other*: a pointer to one type becomes a pointer to another by reinterpret_cast alone
+// error: cast_of_a_lambda_to_an_unrelated_class_is_error.kpp:30: error: static_cast<Open<__lambda_
+// error: cast_of_a_lambda_to_an_unrelated_class_is_error.kpp:31: error: static_cast<__lambda_
+// error: cast_of_a_lambda_to_an_unrelated_class_is_error.kpp:32: error: dynamic_cast of __lambda_
+// error: , a lambda's closure type, which is not polymorphic: a static_cast reaches a class derived from it ([expr.dynamic.cast] 6)
+struct Other
+{
+  int a = 1;
+};
+
+template<class D>
+struct Open : D
+{
+  int tag = 3;
+};
+
+int main()
+{
+  auto twice = [](int x) { return x * 2; };
+  auto thrice = [](int x) { return x * 3; };
+  using L = decltype(twice);
+  using M = decltype(thrice);
+  Open<L> o{twice};
+  Other other;
+  L* p = &o;
+  L* fromOther = static_cast<L*>(&other);
+  Open<M>* wrongDerived = static_cast<Open<M>*>(p);
+  M* otherClosure = static_cast<M*>(p);
+  Open<L>* checked = dynamic_cast<Open<L>*>(p);
+  (void)fromOther;
+  (void)wrongDerived;
+  (void)otherClosure;
+  (void)checked;
+  (void)thrice;
+  return 0;
+}

@@ -1,0 +1,37 @@
+// cppinput: std::staticPointerCast, dynamic_pointer_cast, const_pointer_cast and reinterpret_pointer_cast are the
+// library's staticPointerCast ... reinterpretPointerCast, in a condition's declaration, in a template's return and with a
+// member named on the result, as Blender's audaspace, Cycles' octree and BLI_memory_cache use them, which the conversion
+// wrote bare ("'dynamic_pointer_cast' is not declared")
+
+class Node
+{
+public:
+  virtual ~Node() = default;
+  i32 depth = 1;
+};
+
+class Leaf : public Node
+{
+public:
+  i32 weight() const { return 7; }
+};
+
+template<typename T> std::SharedPtr<const T> lookup(const std::SharedPtr<const Node> &node)
+{
+  return std::dynamicPointerCast<const T>(node);
+}
+
+i32 main()
+{
+  std::SharedPtr<Node> node = std::makeShared<Leaf>();
+  i32 found = 0;
+  if (auto leaf = std::dynamicPointerCast<Leaf>(node)) {
+    found = leaf->weight();
+  }
+  const bool cast = found == 7 && std::staticPointerCast<Leaf>(node)->weight() == 7 && lookup<Leaf>(node) != nullptr;
+  const bool owners = node.use_count() == 1;
+  std::SharedPtr<const Node> constant = node;
+  const bool unconst = std::constPointerCast<Node>(constant)->depth == 1 &&
+                       std::reinterpretPointerCast<char>(node).get() == reinterpret_cast<char *>(node.get());
+  return cast && owners && unconst ? 0 : 1;
+}

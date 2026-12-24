@@ -1,0 +1,54 @@
+// spec: a class's members under `private(Auditor, Bank::report, check, Holder):` are private to the class and to the functions and classes of the list (design.md 15): a data member, a function, a type, an enumeration and a copy constructor, named by a listed class and its nested class, by a listed member function in another file, by every instance of a listed function template and by the copies that a listed class makes; `15 7 80 7 8 8`
+// factorio: none
+class Account
+{
+public:
+  Account() {}
+  i32 total() const { return this.balance; }
+
+private(Auditor, Bank::report, check, Holder):
+  Account(const Account& other) : balance(other.balance + 1) {}
+  static i32 made() { return 3; }
+
+  struct Entry
+  {
+    i32 amount = 5;
+  };
+
+  enum class Kind : u8 { Open, Closed };
+  i32 balance = 7;
+};
+
+struct Holder
+{
+  Account account;
+};
+
+class Auditor
+{
+public:
+  i32 run(const Account& account) const
+  {
+    Account::Entry entry;
+    return account.balance + Account::made() + entry.amount;
+  }
+
+  struct Deep
+  {
+    i32 get(const Account& account) const
+    {
+      auto read = [&] { return account.balance; };
+      return read();
+    }
+  };
+};
+
+int main()
+{
+  Account account;
+  Holder holder;
+  Holder copy = holder;
+  std::println(Auditor().run(account), " ", Auditor::Deep().get(account), " ", Bank().report(account), " ", Bank().other(account), " ",
+               check(account), " ", copy.account.total());
+  return 0;
+}

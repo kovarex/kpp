@@ -8,7 +8,7 @@
 // undefined").
 // macro written out at its uses: FAKE_USE_PLATFORM_SURFACE
 
-// TODO(kpp) macro: #define COUNT_FORMAT "count %" FAKE_PRId64
+private const auto COUNT_FORMAT = "count %" "ll" "d";
 
 private bool same(const char *a, const char *b)
 {

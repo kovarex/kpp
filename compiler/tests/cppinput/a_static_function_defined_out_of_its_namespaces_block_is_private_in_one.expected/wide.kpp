@@ -1,0 +1,13 @@
+namespace outer
+{
+namespace util
+{
+enum class Mode { One, Two };
+i32 sizeOf(i32 value);
+}
+}
+
+namespace outer::util::inner { private i32 hidden = 40; }
+outer::util::Mode outer::util::modeOf(i32 value) { return value > 1 ? Mode::Two : Mode::One; }
+i32 outer::util::pick(i32 value) { return value + inner::hidden; }
+i32 outer::util::sizeOf(i32 value) { return value * 3; }

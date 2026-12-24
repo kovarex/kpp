@@ -1,0 +1,76 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The dependency record"): a class's static constexpr member that a class template's instance reads through its parameter (`(0 + ... + B::size)` of `Total<Yes, No>`) taken out: the build says that the instance's constant is no constant, as a build from scratch does, and the constant has its new value once the member is back
+// found by the edit fuzzer (2026-12-15, seed 167, language/fold_over_a_member_of_a_type_pack): the server's build without Yes::size succeeded and the program printed 7, where a build from scratch has the error: no walk names the member (the instance's evaluation reads it), and the code generator, which makes the constants whose evaluation read an edited constant again, was not told of one taken out
+//--- step: the program
+struct Yes
+{
+  static constexpr bool value = true;
+  static constexpr i32 size = 2;
+};
+
+i32 main()
+{
+  std::println(Total<Yes, No>::value);
+  return 0;
+}
+// expect: 7
+//--- file: total.kpp
+struct No
+{
+  static constexpr bool value = false;
+  static constexpr i32 size = 5;
+};
+
+template<typename... B>
+struct Total
+{
+  static constexpr i32 value = (0 + ... + B::size);
+};
+//--- step: the member the instance reads taken out
+struct Yes
+{
+  static constexpr bool value = true;
+};
+
+i32 main()
+{
+  std::println(Total<Yes, No>::value);
+  return 0;
+}
+// error: total.kpp:10: error: the constexpr variable value of Total<Yes, No> is no constant the compiler could evaluate
+//--- file: total.kpp
+struct No
+{
+  static constexpr bool value = false;
+  static constexpr i32 size = 5;
+};
+
+template<typename... B>
+struct Total
+{
+  static constexpr i32 value = (0 + ... + B::size);
+};
+//--- step: put back with another value
+struct Yes
+{
+  static constexpr bool value = true;
+  static constexpr i32 size = 4;
+};
+
+i32 main()
+{
+  std::println(Total<Yes, No>::value);
+  return 0;
+}
+// expect: 9
+//--- file: total.kpp
+struct No
+{
+  static constexpr bool value = false;
+  static constexpr i32 size = 5;
+};
+
+template<typename... B>
+struct Total
+{
+  static constexpr i32 value = (0 + ... + B::size);
+};

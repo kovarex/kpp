@@ -1,0 +1,12 @@
+by value false true false false
+by reference false true false true
+temporaries false true false true
+made of one false true false false
+cast from i32 false true false
+cast false true true true
+derived false true true
+const false false true
+constructor's false true true false true
+defaults false true true true
+inherited false false true false
+aggregate true false true false

@@ -1,5 +1,10 @@
 struct JsonParser
 {
+  const char* start;
+  const char* at;
+  const char* end;
+  i32 depth = 0;
+
   JsonParser(std::StringView text) : start(text.data()), at(text.data()), end(text.data() + text.size()) {}
 
   JsonValue parseDocument()
@@ -342,9 +347,4 @@ struct JsonParser
     out.type = JsonType::number;
     out.numberValue = value;
   }
-
-  const char* start;
-  const char* at;
-  const char* end;
-  i32 depth = 0;
 };

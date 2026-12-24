@@ -1,0 +1,7 @@
+// main.cpp does not include it.
+namespace lib
+{
+// (these take what is not const better)
+template <class T> i32 volumeOf(T& value) { return value.size + 500; }
+template <class T> i32 areaOf(T& value) { return value.size + 600; }
+}

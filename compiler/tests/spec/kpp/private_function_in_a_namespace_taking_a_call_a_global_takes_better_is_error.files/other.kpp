@@ -1,0 +1,6 @@
+// The global functions of namespace units that private_function_in_a_namespace_taking_a_call_a_global_takes_better_is_error.kpp's calls take better.
+namespace units
+{
+  i32 scale(i32 x) { return x * 3; }
+  i32 convert(const Meters& m, i32 by) { return m.value + by; }
+}

@@ -1,0 +1,17 @@
+// a header that reads the directive through the one it includes
+private using namespace vg;
+private using fmtlib::width;
+struct Shape {
+  Matrix transform = identity();
+  Result result = Result::Success;
+  i32 scaled(i32 scale) const { return scale + 1; }
+};
+
+i32 shape_value()
+{
+  Shape shape;
+  Matrix m = shape.transform;
+  return i32(trace(m)) + scale(3) + shape.scaled(4) + (shape.result == Result::Success ? 100 : 0);
+}
+
+i32 width_value() { return width(1) + widest(); }

@@ -1,0 +1,261 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), and an override added to a plain class or taken out of it is built from the program the server kept: a call through a reference to the base (`b.value()`), `super::value()` in a class derived from it, a class template's instance derived from it and a constant the compile-time evaluator made by such a call (`constexpr i32 K = viaBase(Mid());`) reach the override once it is added and the function it overrides once it is taken out; an override in the most derived class and one in the class between it and the base, added and taken out alike, both taken out in one edit
+// found making an override added or taken out incremental (2026-12-14): until then any was a build from scratch (the game's Inserter given an override of updateConnections, 27 s where a data member added to it is 3.7 s)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 21 21 1 100 1 1 21
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};
+//--- step: an override of value added to the class between
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 25 25 5 500 5 5 25
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 value() const override { return super::value() + 4; }
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};
+//--- step: the override taken out
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 21 21 1 100 1 1 21
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};
+//--- step: an override of value added to the most derived class
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 27 21 7 100 1 1 21
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  virtual i32 value() const override { return 7; }
+
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};
+//--- step: the class between's override added again too
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 27 25 7 500 5 5 25
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 value() const override { return super::value() + 4; }
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  virtual i32 value() const override { return 7; }
+
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};
+//--- step: both taken out in one edit
+i32 main()
+{
+  Leaf leaf;
+  Mid mid;
+  Holder<i32> holder;
+  std::println(total(leaf), " ", total(mid), " ", leaf.value(), " ", leaf.lifted(), " ", K, " ", mid.value(), " ", total(holder));
+  return 0;
+}
+// expect: 21 21 1 100 1 1 21
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+  virtual i32 other() const { return 10; }
+};
+//--- file: classes.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 other() const override { return 20; }
+};
+
+class Leaf : public Mid
+{
+public:
+  i32 lifted() const { return super::value() * 100; }
+
+  i32 extra = 3;
+};
+//--- file: uses.kpp
+i32 total(const Base& b) { return b.value() + b.other(); }
+i32 viaBase(const Base& b) { return b.value(); }
+constexpr i32 K = viaBase(Mid());
+
+template<typename T>
+class Holder : public Mid
+{
+public:
+  T held = T(9);
+};

@@ -1,0 +1,46 @@
+// spec: a call's argument-dependent lookup takes the functions that a using-declaration of the argument's namespace names, as C++ has it ([basic.lookup.argdep] 4: only its using-directives are ignored): `using ::count;` in lib makes the global count(const lib::Bag&) the better match of `count(bag)` in another namespace that has a count(const Loose&) of its own, in a function, a template, a constant, through a second using-declaration, beside the namespace's own functions of the name, and with every overload the declaration names
+// factorio: none; until 2026-12-22 such a function was no candidate: the other namespace's was called, silently (clang and gcc print this snippet's output)
+namespace lib
+{
+  struct Bag { i32 items[3] = {1, 2, 3}; };
+  struct Box { i32 size = 5; };
+}
+
+constexpr i32 count(const lib::Bag&) { return 3; }
+constexpr i32 count(const lib::Box& box) { return box.size; }
+
+template <typename T> constexpr i32 sizeTwice(const T& range) { return 2 * count(range); }
+
+namespace middle { using ::sizeTwice; }
+
+namespace lib
+{
+  using ::count;
+  using middle::sizeTwice;
+
+  constexpr i32 count(const Bag&, i32 from) { return 3 - from; }
+}
+
+namespace other
+{
+  struct Loose
+  {
+    implicit constexpr Loose(const lib::Bag&) {}
+    implicit constexpr Loose(const lib::Box&) {}
+  };
+
+  constexpr i32 count(const Loose&) { return -1; }
+  constexpr i32 count(const Loose&, f64) { return -2; }
+  constexpr i32 sizeTwice(const Loose&) { return -3; }
+
+  i32 inFunction(const lib::Bag& bag, const lib::Box& box) { return count(bag) * 10 + count(box); }
+  template <typename T> i32 inTemplate(const T& range) { return count(range); }
+  constexpr i32 SIZE = count(lib::Bag()) + count(lib::Box(7));
+  static_assert(sizeTwice(lib::Bag()) == 6);
+}
+
+i32 main()
+{
+  std::println(other::inFunction(lib::Bag(), lib::Box()), " ", other::inTemplate(lib::Bag()), " ", other::inTemplate(lib::Box(4)), " ", other::SIZE);
+  std::println(count(lib::Bag(), 1), " ", other::sizeTwice(other::Loose(lib::Bag())), " ", sizeTwice(lib::Box(6)));
+}

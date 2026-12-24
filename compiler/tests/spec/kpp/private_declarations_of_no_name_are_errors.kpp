@@ -1,0 +1,25 @@
+// spec: `private` on a static_assert, a test, a suite and main is an error (design.md 15): none of them declares a name of its file (main is where the program starts)
+// factorio: none; until 2026-12-20 taken, and meant nothing
+// error: private_declarations_of_no_name_are_errors.kpp:7: error: private is for a declaration that declares a name, and a static_assert declares none
+// error: private_declarations_of_no_name_are_errors.kpp:9: error: private is for a declaration that declares a name, and a test declares none
+// error: private_declarations_of_no_name_are_errors.kpp:14: error: private is for a declaration that declares a name, and a suite declares none
+// error: private_declarations_of_no_name_are_errors.kpp:22: error: private is for a declaration that declares a name, and main declares none of its file
+private static_assert(sizeof(i32) == 4);
+
+private test Counting
+{
+  check(1 + 1 == 2);
+}
+
+private suite Sums
+{
+  test Small
+  {
+    check(2 + 2 == 4);
+  }
+}
+
+private int main()
+{
+  return 0;
+}

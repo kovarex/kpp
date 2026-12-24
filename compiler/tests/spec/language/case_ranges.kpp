@@ -1,0 +1,120 @@
+// spec: `case A ... B:` is one label of every value from A to B, as GCC and clang have it and C2y: of a few values and of very many, negative ones, a char's, an enumeration's, an unsigned 64-bit type's past 2^63, beside labels of single values, with `fallthrough;` into it and out of it, and in a constant; an enum's switch whose ranges span every enumerator names them all
+// found by Blender's window manager: `case GHOST_kKeyF1 ... GHOST_kKeyF24:` (until 2026-12-22 "codegen does not support case ranges yet")
+extern "C" import "stdio.h";
+
+enum class Key : u8 { A, B, C, Shift, Control, F1, F2, F3 };
+enum Old { First = -2, Second = 7, Third = 200 };
+
+constexpr i32 few(i32 n)
+{
+  switch (n)
+  {
+    case -3 ... -1: return 1;
+    case 0: return 2;
+    case 1 ... 1: return 3;
+    case 2 ... 9: return 4;
+    default: return 0;
+  }
+}
+
+constexpr i32 many(i64 n)
+{
+  i32 steps = 0;
+  switch (n)
+  {
+    case -5'000'000'000 ... -1:
+      steps += 1;
+    case 0, 70:
+      steps += 10;
+      fallthrough;
+    case 100 ... 9'000'000'000'000:
+      steps += 100;
+      fallthrough;
+    case 71 ... 99:
+      steps += 1000;
+    case 9'000'000'000'001 ... 9'223'372'036'854'775'807:
+      steps += 10000;
+  }
+  return steps;
+}
+
+constexpr i32 high(u64 n)
+{
+  switch (n)
+  {
+    case 0 ... 9: return 1;
+    case 0x7fff'ffff'ffff'ff00 ... 0x8000'0000'0000'00ff: return 2;
+    case 0xffff'ffff'ffff'fff0 ... 0xffff'ffff'ffff'ffff: return 3;
+    default: return 0;
+  }
+}
+
+constexpr i32 word(u32 n)
+{
+  switch (n)
+  {
+    case 0x7fff'fff0 ... 0x8000'0010: return 1;
+    case 0xffff'0000 ... 0xffff'ffff: return 2;
+    default: return 0;
+  }
+}
+
+constexpr char kind(char c)
+{
+  switch (c)
+  {
+    case 'a' ... 'z': return 'l';
+    case 'A' ... 'Z': return 'u';
+    case '0' ... '9': return 'd';
+    case '\0' ... ' ': return ' ';
+    default: return '?';
+  }
+}
+
+// Every enumerator is one of a label's, so the switch needs no default and the function no return after it.
+i32 group(Key key)
+{
+  switch (key)
+  {
+    case Key::A ... Key::C: return 1;
+    case Key::Shift, Key::Control: return 2;
+    case Key::F1 ... Key::F3: return 3;
+  }
+}
+
+i32 old(Old o)
+{
+  switch (o)
+  {
+    case First ... Second: return 1;
+    case Third: return 2;
+  }
+  return 0;
+}
+
+static_assert(few(-3) == 1 && few(-4) == 0 && few(1) == 3 && few(9) == 4 && few(10) == 0);
+static_assert(many(-5'000'000'000) == 1 && many(-5'000'000'001) == 0 && many(70) == 1110 && many(100) == 1100 && many(99) == 1000);
+static_assert(high(0x8000'0000'0000'0000) == 2 && high(~u64(0)) == 3 && high(10) == 0 && word(0x8000'0000) == 1 && kind('Q') == 'u');
+
+i32 main()
+{
+  for (i32 n : {-4, -3, -2, -1, 0, 1, 2, 9, 10})
+    printf("%d ", few(n));
+  printf("\n");
+  for (i64 n : {-5'000'000'001, -5'000'000'000, -1, 0, 1, 70, 71, 99, 100, 9'000'000'000'000, 9'000'000'000'001, 9'223'372'036'854'775'807})
+    printf("%d ", many(n));
+  printf("\n");
+  for (u64 n : {u64(9), u64(10), 0x7fff'ffff'ffff'feff, 0x7fff'ffff'ffff'ff00, 0x8000'0000'0000'0000, 0x8000'0000'0000'00ff, 0x8000'0000'0000'0100, 0xffff'ffff'ffff'ffef, ~u64(0)})
+    printf("%d ", high(n));
+  printf("\n");
+  for (u32 n : {0x7fff'ffefu, 0x7fff'fff0u, 0x8000'0010u, 0x8000'0011u, 0xfffe'ffffu, 0xffff'0000u, 0xffff'ffffu})
+    printf("%d ", word(n));
+  printf("\n");
+  for (char c : "azAZ09 `[")
+    printf("%c", kind(c));
+  printf("\n");
+  for (Key k : {Key::A, Key::B, Key::C, Key::Shift, Key::Control, Key::F1, Key::F2, Key::F3})
+    printf("%d", group(k));
+  printf(" %d%d%d\n", old(First), old(Second), old(Third));
+  return 0;
+}

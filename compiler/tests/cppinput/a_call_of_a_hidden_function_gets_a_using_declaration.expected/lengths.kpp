@@ -1,0 +1,22 @@
+// The functions that the calls of text.h find: the global ones, and base's for those that are in base.
+struct Text { i32 size; };
+inline i32 lengthOf(const Text& text) { return text.size; }
+template <class T> i32 lengthOf(const T* values) { return values ? 1 : 0; }
+inline i32 lengthOf(i32 value) { return value; }
+namespace base
+{
+template <class T> i32 depthOf(const T& value) { return value.size + 1; }
+inline i32 widthOf(const Text& text) { return text.size + 2; }
+}
+// The parts of a value: the functions of base's templates that take one's instances find themselves by their argument.
+namespace base
+{
+template <i32 I, class T> i32 partOf(const T& value) requires requires { value.size; } { return value.size + I; }
+}
+// A friend that its class alone declares, which only an argument of the class finds, beside a global function.
+struct Page
+{
+  i32 size;
+  friend i32 heightOf(const Page& page) { return page.size + 30; }
+};
+inline i32 heightOf(const Text& text) { return text.size + 40; }

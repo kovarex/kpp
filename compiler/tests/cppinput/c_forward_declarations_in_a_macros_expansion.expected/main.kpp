@@ -1,0 +1,33 @@
+/* kpp needs no forward declaration, and the conversion removes each whose definition its parse sees. It parses no macro's
+   expansion, which may hold the declaration or the definition: OpenSSL's list.h ends DEFINE_LIST_OF_IMPL with `struct
+   ossl_list_st_##name`, for the `;` after its use, which stayed without the `private` of a .c file's struct ("declared
+   without private here and private at ..."), and its evp.h declares the functions that e_aes.c's BLOCK_CIPHER_generic
+   defines. A type or a function that the program defines nowhere for the file to see keeps its declaration. */
+
+struct engine_st;
+
+private typedef struct item_st
+{
+  int value;
+  struct item_st *next;
+} ITEM;
+
+private struct list_st_item
+{
+  ITEM *head;
+  int count;
+};
+
+private void list_item_push(struct list_st_item *list, ITEM *item) { item->next = list->head; list->head = item; list->count++; }
+private int has_engine(const struct engine_st *engine) { return engine != nullptr; }
+
+int main(void)
+{
+  struct list_st_item list = {nullptr, 0};
+  ITEM a = {1, nullptr}, b = {2, nullptr};
+  list_item_push(&list, &a);
+  list_item_push(&list, &b);
+  if (list.count != 2 || list.head->value != 2 || cipher_registered() != 2 || has_engine(nullptr))
+    cipher_aes_fail();
+  return cipher_aes_128()->bits == 128 && cipher_aes_256()->bits == 256 ? 0 : 1;
+}

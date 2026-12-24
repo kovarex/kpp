@@ -5,6 +5,7 @@ template<typename T>
 struct V
 {
   T X, Y;
+  V() = delete;
   V<T>(T InX, T InY);
   V<T>(T InF);
   ~V<T>() {}

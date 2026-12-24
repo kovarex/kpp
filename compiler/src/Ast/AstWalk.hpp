@@ -9,6 +9,8 @@
 // declarations only a file's top level has (namespaces, imports, deduction guides).
 #include "Ast.hpp"
 #include <functional>
+#include <string>
+#include <unordered_set>
 
 void forEachNode(Span<Decl*> decls, const std::function<void(Node*)>& each);
 void forEachNode(Node* root, const std::function<void(Node*)>& each);
@@ -16,8 +18,37 @@ void forEachNode(Node* root, const std::function<void(Node*)>& each);
 // class's members, which are walked as their own functions).
 void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const std::function<bool(Node*)>& prune);
 
+// The statements from s down to target, target last, through statements alone (a block's, a branch's, a loop's or switch's
+// body, a try's); false, path as it was, when target is not among them (in a lambda).
+bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth = 0);
+
+// The names (NameExpr, NamedType) a lambda has as a part of the pattern it is written in (`([&] { use<Ts>(args); }(), ...)`):
+// those of its parameters, initializers and body, but for the lambda's own and for what an expansion or a fold in it expands
+// itself and `sizeof...` counts.
+void forEachPatternName(LambdaExpr* lambda, const std::function<void(Node*)>& each);
+// How often such a lambda's body names the parameter pack d: as a part of that pattern, where the name is the element the lambda
+// is made for, and in all, what a `sizeof...` counts aside.
+struct PackNames
+{
+  size_t alone = 0;
+  size_t all = 0;
+};
+PackNames packNamesIn(LambdaExpr* lambda, const Decl* d);
+
+// What root is written as, as a text that two spellings of one thing share and two things do not: its nodes in their order,
+// but for parentheses, and its names, which named adds (with the arguments it sees to itself, whose walk it takes out by
+// returning them). A parameter that root declares is given to declared first.
+std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
+                        const std::function<void(uint32_t)>& declared);
+
 // Sets QualifiedName::requiresThis on the bare names of a file under --this-reference (its parser's last step).
 void markRequiredThis(Span<Decl*> decls);
+
+// Sets QualifiedName::laterMembers on the bare names of a file under --this-pointer that stand in a class outside the
+// contexts it is complete in ([class.mem.general] 7: a function's body and what it initializes, a default argument, a
+// default member initializer, a noexcept-specifier): in an alias, a declared type, a static member's initializer, a static
+// assertion, an enumerator, a default template argument, a nested class's base (its parser's last step).
+void markLaterMembers(Span<Decl*> decls);
 
 // The token indexes a node holds (its first token, a declaration's end, an assert's text, ...),
 // each passed to remap and replaced by what it returns.

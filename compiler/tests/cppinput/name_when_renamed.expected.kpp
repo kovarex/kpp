@@ -1,0 +1,32 @@
+// cppinput: a C++ name `when` (OpenEXR's `void mathExcOn (int when)`) is renamed, as kpp's `when` is its conditional
+// compilation: a parameter with a default, a local, a member, a function and a template's parameter
+struct Event
+{
+  i32 when_;
+  Event() = delete;
+  Event(i32 when_) : when_(when_) {}
+  i32 twice() const { return when_ * 2 + this->when_; }
+};
+
+void enable(i32* mask, i32 when_ = 4)
+{
+  if (when_ & 4)
+    *mask |= when_;
+}
+
+template<i32 when_>
+i32 constant() { return when_; }
+
+namespace clock_names
+{
+i32 when_(i32 hour) { return hour + 1; }
+}
+
+i32 main()
+{
+  Event event(3);
+  i32 when_ = event.when_;
+  when_ += clock_names::when_(when_);
+  enable(&when_);
+  return when_ + event.twice() + constant<5>() == 21 ? 0 : 1;
+}

@@ -1,0 +1,149 @@
+// AllocatorTraits<A> (std::allocator_traits): what a class written over an allocator (abseil's FixedArray, InlinedVector
+// and raw_hash_set) asks of it, each member A's own where A declares it, otherwise C++'s default ([allocator.traits]):
+// pointer value_type*, size_type usize, difference_type i64, propagate_on_container_* false, is_always_equal whether A
+// is empty, rebind_alloc<T> A's rebind<T>::other or A<T, ...> with its first argument replaced; allocate and
+// deallocate are A's, construct and destroy A's where it has them, otherwise constructAt and destroyAt; max_size A's,
+// otherwise the most objects whose bytes a usize counts; select_on_container_copy_construction A's, otherwise a copy.
+// (Its member names are C++'s, as the library's member types are.)
+
+private template<typename A, typename = void>
+struct AllocatorPointerOf { using Type = typename A::value_type*; };
+template<typename A>
+struct AllocatorPointerOf<A, VoidT<typename A::pointer>> { using Type = typename A::pointer; };
+
+private template<typename A, typename = void>
+struct AllocatorConstPointerOf { using Type = const typename A::value_type*; };
+template<typename A>
+struct AllocatorConstPointerOf<A, VoidT<typename A::const_pointer>> { using Type = typename A::const_pointer; };
+
+private template<typename A, typename = void>
+struct AllocatorVoidPointerOf { using Type = void*; };
+template<typename A>
+struct AllocatorVoidPointerOf<A, VoidT<typename A::void_pointer>> { using Type = typename A::void_pointer; };
+
+private template<typename A, typename = void>
+struct AllocatorConstVoidPointerOf { using Type = const void*; };
+template<typename A>
+struct AllocatorConstVoidPointerOf<A, VoidT<typename A::const_void_pointer>> { using Type = typename A::const_void_pointer; };
+
+private template<typename A, typename = void>
+struct AllocatorDifferenceOf { using Type = i64; };
+template<typename A>
+struct AllocatorDifferenceOf<A, VoidT<typename A::difference_type>> { using Type = typename A::difference_type; };
+
+private template<typename A, typename = void>
+struct AllocatorSizeOf { using Type = usize; };
+template<typename A>
+struct AllocatorSizeOf<A, VoidT<typename A::size_type>> { using Type = typename A::size_type; };
+
+private template<typename A, typename = void>
+struct AllocatorCopyPropagates { using Type = FalseType; };
+
+template<typename A>
+struct AllocatorCopyPropagates<A, VoidT<typename A::propagate_on_container_copy_assignment>>
+{
+  using Type = typename A::propagate_on_container_copy_assignment;
+};
+
+private template<typename A, typename = void>
+struct AllocatorMovePropagates { using Type = FalseType; };
+
+template<typename A>
+struct AllocatorMovePropagates<A, VoidT<typename A::propagate_on_container_move_assignment>>
+{
+  using Type = typename A::propagate_on_container_move_assignment;
+};
+
+private template<typename A, typename = void>
+struct AllocatorSwapPropagates { using Type = FalseType; };
+
+template<typename A>
+struct AllocatorSwapPropagates<A, VoidT<typename A::propagate_on_container_swap>>
+{
+  using Type = typename A::propagate_on_container_swap;
+};
+
+private template<typename A, typename = void>
+struct AllocatorAlwaysEqual { using Type = BoolConstant<isEmpty<A>>; };
+template<typename A>
+struct AllocatorAlwaysEqual<A, VoidT<typename A::is_always_equal>> { using Type = typename A::is_always_equal; };
+
+// A rebound to T: A's `rebind<T>::other`, or the template A is an instance of with T for its first argument.
+private template<typename A, typename T>
+struct AllocatorWithFirstArgument;
+template<template<typename, typename...> typename Alloc, typename U, typename... Rest, typename T>
+struct AllocatorWithFirstArgument<Alloc<U, Rest...>, T> { using Type = Alloc<T, Rest...>; };
+
+private template<typename A, typename T, typename = void>
+struct AllocatorRebind { using Type = typename AllocatorWithFirstArgument<A, T>::Type; };
+
+template<typename A, typename T>
+struct AllocatorRebind<A, T, VoidT<typename A::template rebind<T>::other>>
+{
+  using Type = typename A::template rebind<T>::other;
+};
+
+template<typename A>
+struct AllocatorTraits
+{
+  using allocator_type = A;
+  using value_type = typename A::value_type;
+  using pointer = typename AllocatorPointerOf<A>::Type;
+  using const_pointer = typename AllocatorConstPointerOf<A>::Type;
+  using void_pointer = typename AllocatorVoidPointerOf<A>::Type;
+  using const_void_pointer = typename AllocatorConstVoidPointerOf<A>::Type;
+  using difference_type = typename AllocatorDifferenceOf<A>::Type;
+  using size_type = typename AllocatorSizeOf<A>::Type;
+  using propagate_on_container_copy_assignment = typename AllocatorCopyPropagates<A>::Type;
+  using propagate_on_container_move_assignment = typename AllocatorMovePropagates<A>::Type;
+  using propagate_on_container_swap = typename AllocatorSwapPropagates<A>::Type;
+  using is_always_equal = typename AllocatorAlwaysEqual<A>::Type;
+  template<typename T>
+  using rebind_alloc = typename AllocatorRebind<A, T>::Type;
+  template<typename T>
+  using rebind_traits = AllocatorTraits<typename AllocatorRebind<A, T>::Type>;
+
+  [[nodiscard]] static pointer allocate(A& a, size_type n) { return a.allocate(n); }
+
+  [[nodiscard]] static pointer allocate(A& a, size_type n, const_void_pointer hint)
+  {
+    if constexpr (requires { a.allocate(n, hint); })
+      return a.allocate(n, hint);
+    (void)hint;
+    return a.allocate(n);
+  }
+
+  static void deallocate(A& a, pointer p, size_type n) { a.deallocate(p, n); }
+
+  template<typename T, typename... Args>
+  static void construct(A& a, T* p, Args&&... args)
+  {
+    if constexpr (requires { a.construct(p, forward<Args>(args)...); })
+      a.construct(p, forward<Args>(args)...);
+    else
+      constructAt(p, forward<Args>(args)...);
+  }
+
+  template<typename T>
+  static void destroy(A& a, T* p)
+  {
+    if constexpr (requires { a.destroy(p); })
+      a.destroy(p);
+    else
+      destroyAt(p);
+  }
+
+  static size_type max_size(const A& a)
+  {
+    if constexpr (requires { a.max_size(); })
+      return a.max_size();
+    return size_type(~usize(0) / sizeof(value_type));
+  }
+
+  static A select_on_container_copy_construction(const A& a)
+  {
+    if constexpr (requires { a.select_on_container_copy_construction(); })
+      return a.select_on_container_copy_construction();
+    return a;
+  }
+};

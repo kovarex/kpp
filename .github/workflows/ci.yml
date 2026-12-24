@@ -40,6 +40,47 @@ jobs:
   # publish runs only when every one of them is green, so a red run publishes nothing
   # (docs/build.md, "Continuous integration"). Steps are scripts
   # (Windows PowerShell 5.1, cmd) except checkout, cache and the artifact's upload and download.
+  # On a push to master, the green run of a pull request of this same commit (ci.yml's, on a pull request into
+  # master), if there is one: master is a straight line of commits and moves to a pull request's commits only by a
+  # fast-forward, so that run tested this tree (its merge of master into them changed nothing). Then this run builds,
+  # packages and publishes, and the test jobs, which have `needs: tested`, are skipped: a landed pull request's push
+  # took a second full run of over 40 jobs before, and the account runs 40 at a time. Any other run, and a push no
+  # green pull request run has, runs every job; so does a failed look-up (run stays empty).
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - name: A pull request's green run of this commit
+        id: look
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          run=''
+          if [ '${{ github.event_name }}' = push ] && [ '${{ github.ref }}' = refs/heads/master ]; then
+            get() { curl -fsS --retry 3 -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' "$API/repos/$REPOSITORY/$1"; }
+            if pulls=$(get "commits/$SHA/pulls") && printf '%s' "$pulls" | jq -e 'any(.[]; .base.ref == "master")' > /dev/null; then
+              runs=$(get "actions/workflows/ci.yml/runs?head_sha=$SHA&event=pull_request&status=success&per_page=1") &&
+                run=$(printf '%s' "$runs" | jq -r --arg sha "$SHA" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")][0].html_url // empty') || run=''
+            fi
+          fi
+          if [ -n "$run" ]; then
+            echo "tested by $run: the test jobs are skipped"
+            printf '### Tested by a pull request\n\n%s tested %s; this run builds, packages and publishes it.\n' "$run" "$SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'every job runs'
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   build:
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 30
@@ -90,9 +131,10 @@ jobs:
           "CCACHE_DIR=${{ runner.workspace }}\ccache" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
           "CPUs: $env:NUMBER_OF_PROCESSORS"
 
-      # compiler\llvm.ps1's directory for the pinned release (lib\LLVM*.lib and LLVM's headers, 256 MB of
-      # the 845 MB archive), kept by actions/cache under the release's SHA-256, which llvm.ps1 pins and
-      # checks: a hosted runner is a fresh machine, so without it every run downloads the archive.
+      # compiler\llvm.ps1's directory for the pinned release (lib\LLVM*.lib, LLVM's headers, and bin\clang.exe
+      # with its headers for TPDE's encoders: 357 MB of the 845 MB archive), kept by actions/cache under the
+      # release's SHA-256, which llvm.ps1 pins and checks, and what it unpacks (-clang: since bin\clang.exe):
+      # a hosted runner is a fresh machine, so without it every run downloads the archive.
       - name: LLVM pin
         id: llvm-pin
         shell: powershell
@@ -106,7 +148,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.workspace }}\llvm\${{ steps.llvm-pin.outputs.sha256 }}
-          key: llvm-${{ steps.llvm-pin.outputs.sha256 }}
+          key: llvm-${{ steps.llvm-pin.outputs.sha256 }}-clang
 
       # LLVM's libraries for the back end inside kpp (compiler\llvm.ps1: the pinned release, its
       # SHA-256 checked, unpacked under that hash outside the workspace); build.cmd links them in
@@ -138,7 +180,8 @@ jobs:
   # gate leaves out before its push (concurrency, incremental, windows-gnu, format ours, determinism's full mode) runs
   # here on every push.
   run_tests:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
     name: run_tests ${{ matrix.part }}/2
@@ -189,24 +232,28 @@ jobs:
         shell: cmd
         run: compiler\tests\run_tests.cmd --full --part ${{ matrix.part }}
 
-  # The spec in shards (run_spec.py --shard I/N), in debug, --release, --debug-info, --via-cpp and
-  # windows-gnu on every run: debug and via-cpp in 2 (1.2-1.9 min a shard in 4, 2026-11-08), the others
-  # in 4; 16 jobs at once, leaving some of GitHub's 20 jobs at a time to the Linux jobs, which waited
-  # for them. (via-cpp: every snippet through kpp's C++ back end, docs/cpp-backend.md, 2026-11-24.)
+  # The spec in shards (run_spec.py --shard I/N), in debug, --release, --debug-info, --via-cpp,
+  # windows-gnu and tpde on every run: debug, via-cpp and tpde in 2 (1.2-1.9 min a shard in 4, 2026-11-08),
+  # the others in 4; 18 jobs at once. (via-cpp: every snippet through kpp's C++ back end,
+  # docs/cpp-backend.md, 2026-11-24. tpde: the debug build with KPP_BACKEND=tpde and --debug-info, TPDE's
+  # functions beside LLVM's in each module's object, their CodeView kpp's, docs/compile-speed.md, "The back end".)
   spec:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
-    name: spec ${{ matrix.config }} ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }}
+    name: spec ${{ matrix.config }} ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp' || matrix.config == 'tpde') && 2 || 4 }}
     strategy:
       fail-fast: false
       matrix:
         # (windows-gnu: --target windows-gnu --release, what an installation's `kpp --release` builds, as
         # the bundled toolchain is its default: until 2026-11-06 only debug builds of tests\run met that
         # configuration, and its globals were built in reverse for four days)
-        config: [debug, release, debug-info, via-cpp, windows-gnu]
+        config: [debug, release, debug-info, via-cpp, windows-gnu, tpde]
         shard: [1, 2, 3, 4]
         exclude:
+          - { config: tpde, shard: 3 }
+          - { config: tpde, shard: 4 }
           - { config: debug, shard: 3 }
           - { config: debug, shard: 4 }
           - { config: via-cpp, shard: 3 }
@@ -270,12 +317,14 @@ jobs:
 
       # (debug-info: each module the back end in kpp compiles is read both by kpp's reader of its IR and by
       # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/compile-speed.md,
-      # "kpp's reader of its IR")
+      # "kpp's reader of its IR". tpde: the debug build with --debug-info, TPDE's where KPP_BACKEND=tpde asks;
+      # the snippets tpde-windows-known-failures.txt lists are known)
       - name: spec
         shell: cmd
         env:
           KPP_IR_READER: ${{ matrix.config == 'debug-info' && 'check' || '' }}
-        run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || matrix.config != 'debug' && format('--{0}', matrix.config) || '' }}
+          KPP_BACKEND: ${{ matrix.config == 'tpde' && 'tpde' || '' }}
+        run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp' || matrix.config == 'tpde') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || matrix.config == 'tpde' && '--debug-info' || matrix.config != 'debug' && format('--{0}', matrix.config) || '' }}
 
   # The differential tests (compiler/tests/differential/README.md; kovarex, 2026-11-16): the threads'
   # comparison programs and random program generators, each built by kpp and as C++ by clang++ (MSVC's
@@ -283,7 +332,8 @@ jobs:
   # --release, in 2 shards each. A difference not in pending.txt fails, and so does a pending one that
   # matches. kpp's gate leaves them out: about 5 minutes a configuration on this machine's 32 threads.
   differential:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
     name: differential ${{ matrix.config }} ${{ matrix.shard }}/2
@@ -333,7 +383,8 @@ jobs:
   # that works (its line must go). Both write their counts in the run's summary; publish does not wait for
   # them.
   freebsd_build:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
     name: freebsd_build ${{ matrix.shard }}/2
@@ -483,7 +534,8 @@ jobs:
   # compiler\tests\spec\macos-known-failures.txt lists those known not to build. Fails on a new failure
   # and on a known one that builds. publish does not wait for it.
   macos_build:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
     name: macos_build ${{ matrix.target }}
@@ -534,7 +586,8 @@ jobs:
   # included (against HTTPS servers of its own in the VM). On every run, like the spec's FreeBSD
   # jobs; publish does not wait for them.
   libraries_freebsd_build:
-    needs: build
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
     permissions:
@@ -825,7 +878,8 @@ jobs:
   # caught where they must terminate; I's fix, found by hand): debug in 2 shards, release in 4 (each
   # took 4-6.5 min of spec in 1 and 3 shards on 2026-11-08, after linux_build's 2.7).
   linux_spec:
-    needs: linux_build
+    needs: [linux_build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     name: linux_spec ${{ matrix.config }} ${{ matrix.shard }}
@@ -855,11 +909,13 @@ jobs:
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
   # The back ends of linux_build's kpp that linux_spec's debug build does not take (TPDE without --debug-info): the spec
-  # with --debug-info (the DWARF kpp writes for TPDE's functions) and KPP_KIR=check (TPDE's object of each module from
+  # with --debug-info (the DWARF kpp writes for TPDE's functions, which llvm-dwarfdump --verify reads in each snippet's
+  # objects and program) and KPP_KIR=check (TPDE's object of each module from
   # kir compared with its object from LLVM's module, which LLVM's verifier checks too), and with KPP_BACKEND=clang (clang
   # on each module's text, as a kpp built without LLVM compiles), each in 2 parts (run_spec.py --shard): four jobs at once.
   linux_backends:
-    needs: linux_build
+    needs: [linux_build, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     name: linux_backends ${{ matrix.config }} ${{ matrix.shard }}/2
@@ -877,6 +933,20 @@ jobs:
         with:
           name: kpp-linux-compiler
           path: compiler/build
+
+      # llvm-dwarfdump, with which the debug-info run verifies each snippet's DWARF (run_spec.py finds it beside
+      # clang-19's). (apt with time limits, tried 3 times, as linux-tools' packages)
+      - name: llvm-dwarfdump
+        if: matrix.config == 'debug-info'
+        run: |
+          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for attempt in 1 2 3; do
+            if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt llvm-19; then break; fi
+            [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
+            echo "apt-get attempt $attempt failed; again in 30 s"
+            sleep 30
+          done
+          /usr/lib/llvm-19/bin/llvm-dwarfdump --version | head -n 2
 
       - name: spec, ${{ matrix.config }}, part ${{ matrix.shard }}/2
         run: |
@@ -1176,6 +1246,35 @@ jobs:
           printf 'void build(Project& project)\n{\n  project.executable("app", {"src"});\n  project.use("greet");\n}\n' > build.kpp
           refused libraries/greet/build.kpp "the library greet needs kpp $next or later, and this is kpp $own"
 
+      # The libraries build.kpp names are described beside it (docs/compile-speed.md, "The build description"): each name in
+      # quotes in its text is a guess at one, a library used by its name and one local("...") gives among them. A guess
+      # that is none is not reported: libraries/broken, whose build.kpp does not compile, is named by the executable alone.
+      - name: libraries described beside build.kpp
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          mkdir -p /tmp/beside/src /tmp/beside/libraries/greet/src /tmp/beside/libraries/broken /tmp/beside/vendor/part/src && cd /tmp/beside
+          library() { printf 'void build(Project& project)\n{\n  Library& %s = project.library("%s");\n  %s.version = "1.0.0";\n}\n' "$1" "$1" "$1"; }
+          library greet > libraries/greet/build.kpp
+          library part > vendor/part/build.kpp
+          printf 'std::String greeting() { return "hello"; }\n' > libraries/greet/src/Greeting.kpp
+          printf 'std::String partName() { return "part"; }\n' > vendor/part/src/Part.kpp
+          echo 'nonsense;' > libraries/broken/build.kpp
+          printf 'void build(Project& project)\n{\n  project.executable("broken", {"src"});\n  project.use("greet");\n  project.use("part", local("vendor/part"));\n}\n' > build.kpp
+          printf 'i32 main()\n{\n  std::println(greet::greeting(), " ", part::partName());\n  return 0;\n}\n' > src/main.kpp
+          for server in --no-server ""; do
+            rm -rf build
+            "$kpp" $server --run > out.txt 2>&1 || { cat out.txt; exit 1; }
+            cat out.txt
+            grep -qx "hello part" out.txt
+            if grep -q nonsense out.txt; then echo "a library build.kpp only names was reported"; exit 1; fi
+          done
+          # used, it is
+          sed -i 's/  project.use("greet");/&\n  project.use("broken");/' build.kpp
+          if "$kpp" --no-server > out.txt 2>&1; then cat out.txt; echo "kpp built with a library that does not compile"; exit 1; fi
+          cat out.txt
+          grep -q "libraries/broken/build.kpp:1" out.txt
+          "$kpp" --stop-server
+
       # kpp publish on Linux (docs/build.md, "Publishing a library"): tests/project.ps1's section publish, which runs
       # with PowerShell on Linux too (the runner's pwsh): a release written into a store in a directory, its tree hash
       # tree_hash.py's, its signature OpenSSH's, what a release refuses, and a library's targets().
@@ -1224,10 +1323,44 @@ jobs:
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 
+      # What an edit costs the language server, in work (tests/lsp_edit_work.py, docs/editors.md "Tests"): typing into a
+      # function key by key, each check incremental in the front end and codegen, a few functions emitted again.
+      - name: the language server's edit work
+        run: python3 compiler/tests/lsp_edit_work.py
+
       # Code queries on Linux (tests/query/run_query.py): kpp query's session through the compile servers (a Unix
       # socket each) and in its own processes, each answer as tests/query/queries.expected has it.
       - name: code queries
         run: python3 compiler/tests/query/run_query.py
+
+      # What a debug build's objects hold for the linker beside their code (tests/object_symbols.py, docs/compile-speed.md):
+      # no undefined symbol without a use, no COMDAT group of data alone.
+      - name: a debug build's symbols and sections
+        run: python3 compiler/tests/object_symbols.py
+
+      # A debug build's link runs ld.lld itself (tests/elf_link.py): the file clang's driver links, and through the driver
+      # where it does not answer.
+      - name: a debug build's link
+        run: python3 compiler/tests/elf_link.py
+
+      # When a project's build links (tests/project_links.py): only where an object, a library or the link itself changed
+      # since the program's last link, whichever build changed it.
+      - name: a project's links
+        run: python3 compiler/tests/project_links.py
+
+      # A compile server's builds of a small program edited at random (tests/random_edits.py): each prints what it should,
+      # and its fold of equal instances is as one from scratch (docs/design.md 37).
+      - name: builds after edits made at random
+        run: python3 compiler/tests/random_edits.py
+
+      # A compile server that has ended and that nobody waits for, as in a container (tests/server_ends.py): stopping it, and a
+      # build that it leaves unfinished, wait for no more than its end.
+      - name: a server that has ended
+        run: python3 compiler/tests/server_ends.py
+
+      # Many C files compiled by copies of a clang loaded once (tests/loaded_clang.py): the objects of a clang started for each.
+      - name: a loaded clang
+        run: python3 compiler/tests/loaded_clang.py
 
       - name: a project with C libraries
         run: |
@@ -1463,7 +1596,8 @@ jobs:
   # `// arch:` skips and .linux-arm64.expected files): debug, and release (ThinLTO, lld's AArch64 back end, code
   # the optimizer sees through) in 2 shards, at once.
   linux_arm64_spec:
-    needs: linux_arm64
+    needs: [linux_arm64, tested]
+    if: needs.tested.outputs.run == ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     name: linux_arm64_spec ${{ matrix.config }}
@@ -1823,6 +1957,9 @@ jobs:
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 
+      - name: the language server's edit work
+        run: python3 compiler/tests/lsp_edit_work.py
+
       # The toolchain kpp's macOS release brings (tools/sysroot/llvm-macos-toolchain.sh: LLVM 19.1.7's clang, lld and
       # llvm-ar with clang's headers and the macOS runtimes, 346 MB streamed out of LLVM's 1.41 GB macOS arm64 release),
       # kept by actions/cache under the script's hash, which pins the archive's SHA-256 and each file's.
@@ -1856,6 +1993,8 @@ jobs:
   # A job of its own, so that it runs beside macos_host: in one job its 10 minutes came after the rest's 11
   # (2026-12-07, run 2304), the run's longest job. publish waits for it.
   macos_spec:
+    needs: tested
+    if: needs.tested.outputs.run == ''
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -1900,12 +2039,19 @@ jobs:
 
   # Publishes the package, only when the jobs it needs are green: run_tests' halves, every spec shard,
   # differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host and
-  # macos_spec. If one of them is red or cancelled it publishes nothing: no release, no tag, no kpp.net upload, and
-  # Latest stays where it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run,
+  # macos_spec (after a push that tested found green, the test jobs among them are skipped, and package, linux_host,
+  # linux_arm64 and macos_host must be green). If one of them is red or cancelled it publishes nothing: no release,
+  # no tag, no kpp.net upload, and Latest stays where it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run,
   # libraries_freebsd_build, libraries_freebsd_run) or macos_build: a red one of those alone does not stop a release.
   publish:
-    needs: [run_tests, spec, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    needs: [tested, run_tests, spec, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
+    # (a skipped need skips this job unless its if names a status: !cancelled() does, and the rest says which may be skipped)
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+      && needs.package.result == 'success' && needs.linux_host.result == 'success'
+      && needs.linux_arm64.result == 'success' && needs.macos_host.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && (needs.tested.outputs.run != '' || !contains(needs.*.result, 'skipped'))
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 30
     env:
@@ -2031,8 +2177,9 @@ jobs:
           # only, whose run pages are /actions/runs/<run id>.
           $run = 'CI run ${{ github.run_number }}'
           if ('${{ github.api_url }}' -notmatch '/api/v1$') { $run = "[$run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" }
+          $built = if ('${{ needs.tested.outputs.run }}') { "Built by {run} from ${{ github.sha }}, tested by [its pull request's run](${{ needs.tested.outputs.run }})." } else { 'Built and tested by {run} from ${{ github.sha }}.' }
           $notes = @'
-          Built and tested by {run} from ${{ github.sha }}.
+          {built}
 
           - `kpp-{v}-setup.exe`: Windows installer, toolchain included; puts kpp on PATH
           - `kpp-{v}.zip`: the same, to unzip anywhere
@@ -2042,7 +2189,7 @@ jobs:
           - `kpp-vscode.vsix`: VS Code extension (`code --install-extension kpp-vscode.vsix`)
           - `kpp-visualstudio.vsix`: Visual Studio 2022 extension, 17.14 or later
           '@
-          $notes = $notes.Replace('{run}', $run).Replace('{v}', $v)
+          $notes = $notes.Replace('{built}', $built).Replace('{run}', $run).Replace('{v}', $v)
           tools\release\publish.ps1 -ApiUrl "${{ github.api_url }}" -Repository "${{ github.repository }}" -Tag $env:KPP_TAG -Commit "${{ github.sha }}" -MakeLatest false `
             -Version $v -KppNet "${{ vars.KPP_NET_SSH }}" -Title $title -Notes $notes `
             -Files "build\release\kpp-$v.zip", "build\release\kpp-$v-setup.exe", "build\release\kpp\kpp-vscode.vsix", "build\release\kpp\kpp-visualstudio.vsix", "build\release\kpp-$v-linux-x86_64.tar.gz", "build\release\kpp-$v-linux-arm64.tar.gz", "build\release\kpp-$v-macos-arm64.tar.xz"

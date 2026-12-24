@@ -1,0 +1,46 @@
+// spec: an operator of a class operand that no operator function takes, and no built-in operator by a conversion, is an error that names the operands, of the front end as a comparison's is, in a template's instance too; no valid expression in a requirement
+// found converting Blender: "Array has no operator+" and "an operator with a class on the right that no function defines" were the code generator's, so that --check of a program with other errors never showed them
+// error: operator_no_function_takes_for_a_class_is_error.kpp:20: error: no operator+ between const Point and const Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:37: error: no operator+ between Point and Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:38: error: no operator* between int32 and const Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:39: error: no operator<< between Point and const char[2]
+// error: operator_no_function_takes_for_a_class_is_error.kpp:40: error: no operator+= between Point and int32
+// error: operator_no_function_takes_for_a_class_is_error.kpp:41: error: no operator-= between int32 and Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:42: error: no operator- takes Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:43: error: no operator++ takes Point
+// error: operator_no_function_takes_for_a_class_is_error.kpp:44: error: no operator* takes Point
+struct Point
+{
+  i32 x, y;
+};
+
+template <typename T>
+T doubled(const T& value)
+{
+  return value + value;
+}
+
+template <typename T>
+concept Adds = requires(T a) { a + a; };
+static_assert(Adds<i32> && !Adds<Point>);
+
+i32 instance()
+{
+  Point p{3, 4};
+  return doubled(p).x;
+}
+
+i32 main()
+{
+  Point a{1, 2}, b{3, 4};
+  i32 n = 5;
+  a + b;
+  n * static_cast<const Point&>(a);
+  a << "x";
+  a += n;
+  n -= a;
+  -a;
+  ++a;
+  *a;
+  return a.x + n + instance();
+}

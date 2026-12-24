@@ -1,0 +1,71 @@
+// spec: what a switch body declares before its first label is in scope through the body, as in C++'s one block: `switch (k) { using enum Kind; case Motion: ...}` names the enumerators bare in every label and every case's statements, a type alias there is every case's, and a name declared outside the switch too is the head's, in a function template's instance and at compile time too; a group's own declarations end with the group, the next one run into by `fallthrough;` seeing the head's again; clang's and gcc's output for the C++ twin of all but the group's own (until 2026-12-14 the first label ended the head's names: `Motion` was not declared, and `describe(Scroll)` beside a global `const i32 Scroll` called describe(i32) with Kind::Scroll's 1, where C++ calls describe(Kind), silently; at compile time no block's `using enum` or using-declaration was seen: language/block_declarations_name_at_compile_time_as_at_run_time)
+// factorio: none; Blender's GHOST_SystemWayland (`switch (ty) { using enum GWL_Pointer_EventTypes; case Motion: ...}`)
+enum class Kind { Motion, Scroll, Button };
+
+const i32 Scroll = 7;
+
+i32 describe(i32 n) { return n * 10; }
+i32 describe(Kind k) { return i32(k) + 1000; }
+
+i32 weight(Kind k)
+{
+  switch (k)
+  {
+    using enum Kind;
+    using Weight = i64;
+    case Motion:
+      return describe(Scroll);
+    case Scroll:
+      return i32(Weight(Button) * 3);
+    case Button:
+      return i32(Motion) + 40;
+  }
+}
+
+template <typename T>
+i32 twice(T k)
+{
+  switch (k)
+  {
+    using enum Kind;
+    case Motion:
+      return describe(Scroll) * 2;
+    case Scroll, Button:
+      return 0;
+  }
+}
+
+namespace sp
+{
+  const i32 Level = 3;
+}
+
+enum class Unused { Level = 50 };
+
+i32 level(i32 k)
+{
+  switch (k)
+  {
+    using sp::Level;
+    case 1:
+      using enum Unused;
+      fallthrough;
+    case 2:
+      return Level;
+    default:
+      return 0;
+  }
+}
+
+static_assert(weight(Kind::Motion) == 1001);
+static_assert(weight(Kind::Scroll) == 6);
+static_assert(weight(Kind::Button) == 40);
+static_assert(twice(Kind::Motion) == 2002);
+static_assert(level(1) == 3 && level(2) == 3);
+
+i32 main()
+{
+  std::println(weight(Kind::Motion), " ", weight(Kind::Scroll), " ", weight(Kind::Button), " ", twice(Kind::Motion), " ", Scroll, " ", level(1), " ",
+               level(2));
+  return 0;
+}

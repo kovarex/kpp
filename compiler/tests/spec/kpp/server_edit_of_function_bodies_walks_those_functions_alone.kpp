@@ -1,0 +1,180 @@
+// spec: a compile server's edit of function bodies alone walks those functions again, each from where its file's walk started it (its namespace, its class, a class template's parameters, a local class's members around it), not every function of its file: the log counts the functions walked and no file; a name each body reads through where it is (a namespace's constant, a member through `this`, the template's `T`) resolves as in a build from scratch, an error in one body is reported and goes once fixed, a lambda added to an edited body is numbered as a build from scratch numbers it, and an edit of comments alone walks nothing (issue #523: an edit of one test of the game's TestInserter.kpp walked its 100 tests)
+// steps: incremental
+//--- step: the program
+namespace tools
+{
+  i32 BASE = 10;
+  i32 scaled(i32 x) { return x * BASE; }
+}
+class Counter
+{
+public:
+  i32 next() { return ++this.value; }
+  i32 value = 0;
+};
+template<class T> struct Box
+{
+  T held;
+  T doubled() const { return this.held + this.held; }
+};
+i32 withLocalClass()
+{
+  struct Step
+  {
+    i32 by = 2;
+    i32 apply(i32 x) const { return x + this.by; }
+  };
+  return Step{}.apply(1);
+}
+i32 untouched() { return [](i32 x) { return x + 1; }(1); }
+int main()
+{
+  Counter c;
+  c.next();
+  std::println(tools::scaled(2), " ", c.next(), " ", Box<i32>{3}.doubled(), " ", withLocalClass(), " ", untouched());
+  return 0;
+}
+// expect: 20 2 6 3 2
+//--- step: four bodies edited: a namespace's function, a member function, a class template's, a local class's
+namespace tools
+{
+  i32 BASE = 10;
+  i32 scaled(i32 x) { return x * BASE + 1; }
+}
+class Counter
+{
+public:
+  i32 next() { return this.value += 5; }
+  i32 value = 0;
+};
+template<class T> struct Box
+{
+  T held;
+  T doubled() const { return this.held * T(3); }
+};
+i32 withLocalClass()
+{
+  struct Step
+  {
+    i32 by = 2;
+    i32 apply(i32 x) const { return x * this.by; }
+  };
+  return Step{}.apply(4);
+}
+i32 untouched() { return [](i32 x) { return x + 1; }(1); }
+int main()
+{
+  Counter c;
+  c.next();
+  std::println(tools::scaled(2), " ", c.next(), " ", Box<i32>{3}.doubled(), " ", withLocalClass(), " ", untouched());
+  return 0;
+}
+// expect: 21 10 9 8 2
+// log: 0 file(s) walked again, 4 function(s) walked again without their files
+//--- step: an error in one body
+namespace tools
+{
+  i32 BASE = 10;
+  i32 scaled(i32 x) { return x * BASES + 1; }
+}
+class Counter
+{
+public:
+  i32 next() { return this.value += 5; }
+  i32 value = 0;
+};
+template<class T> struct Box
+{
+  T held;
+  T doubled() const { return this.held * T(3); }
+};
+i32 withLocalClass()
+{
+  struct Step
+  {
+    i32 by = 2;
+    i32 apply(i32 x) const { return x * this.by; }
+  };
+  return Step{}.apply(4);
+}
+i32 untouched() { return [](i32 x) { return x + 1; }(1); }
+int main()
+{
+  Counter c;
+  c.next();
+  std::println(tools::scaled(2), " ", c.next(), " ", Box<i32>{3}.doubled(), " ", withLocalClass(), " ", untouched());
+  return 0;
+}
+// error: 'BASES' is not declared
+//--- step: the error fixed, and a lambda added in a body above another's
+namespace tools
+{
+  i32 BASE = 10;
+  i32 scaled(i32 x) { return [](i32 y) { return y - 1; }(x * BASE); }
+}
+class Counter
+{
+public:
+  i32 next() { return this.value += 5; }
+  i32 value = 0;
+};
+template<class T> struct Box
+{
+  T held;
+  T doubled() const { return this.held * T(3); }
+};
+i32 withLocalClass()
+{
+  struct Step
+  {
+    i32 by = 2;
+    i32 apply(i32 x) const { return x * this.by; }
+  };
+  return Step{}.apply(4);
+}
+i32 untouched() { return [](i32 x) { return x + 1; }(1); }
+int main()
+{
+  Counter c;
+  c.next();
+  std::println(tools::scaled(2), " ", c.next(), " ", Box<i32>{3}.doubled(), " ", withLocalClass(), " ", untouched());
+  return 0;
+}
+// expect: 19 10 9 8 2
+//--- step: comments alone
+namespace tools
+{
+  i32 BASE = 10;
+  // a comment above a function
+  i32 scaled(i32 x) { return [](i32 y) { return y - 1; }(x * BASE); }
+}
+class Counter
+{
+public:
+  i32 next() { return this.value += 5; } // and one after a body
+  i32 value = 0;
+};
+template<class T> struct Box
+{
+  T held;
+  T doubled() const { return this.held * T(3); }
+};
+i32 withLocalClass()
+{
+  struct Step
+  {
+    i32 by = 2;
+    i32 apply(i32 x) const { return x * this.by; }
+  };
+  return Step{}.apply(4);
+}
+i32 untouched() { return [](i32 x) { return x + 1; }(1); }
+int main()
+{
+  Counter c;
+  c.next();
+  std::println(tools::scaled(2), " ", c.next(), " ", Box<i32>{3}.doubled(), " ", withLocalClass(), " ", untouched());
+  return 0;
+}
+// expect: 19 10 9 8 2
+// log: 1 file(s) changed (0 with whole functions), 0 file(s) walked again

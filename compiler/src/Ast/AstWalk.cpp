@@ -1,13 +1,92 @@
 #include "AstWalk.hpp"
 #include <algorithm>
+#include <cstdint>
+#include <deque>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace
 {
+  // The nodes a walk has visited: pointers in a table of a power of two of slots, probed linearly and at most half full. A
+  // thread keeps its tables from one walk to the next (one per walk under way: a walk's callback may walk too), so a walk of
+  // a body allocates nothing: with a std::unordered_set, a node of the set for each node visited, the walks' sets were 2.3%
+  // of the CPU of the game's debug build.
+  class VisitedNodes
+  {
+  public:
+    VisitedNodes()
+    {
+      if (!spare.empty())
+      {
+        table = std::move(spare.back());
+        spare.pop_back();
+      }
+    }
+    ~VisitedNodes()
+    {
+      if (table.slots.size() > largestKept)
+        return;
+      for (uint32_t at : table.taken)
+        table.slots[at] = nullptr;
+      table.taken.clear();
+      spare.push_back(std::move(table));
+    }
+    VisitedNodes(const VisitedNodes&) = delete;
+    VisitedNodes& operator=(const VisitedNodes&) = delete;
+
+    // Whether n is new.
+    bool insert(const Node* n)
+    {
+      if ((table.taken.size() + 1) * 2 > table.slots.size())
+        grow();
+      size_t at = place(n);
+      if (table.slots[at])
+        return false;
+      table.slots[at] = n;
+      table.taken.push_back(uint32_t(at));
+      return true;
+    }
+
+  private:
+    static constexpr size_t largestKept = size_t(1) << 16; // (a whole file's walk: its table goes with it)
+    struct Table
+    {
+      std::vector<const Node*> slots;
+      std::vector<uint32_t> taken; // the slots that hold a node
+    };
+
+    // n's slot, or the empty one it would take.
+    size_t place(const Node* n) const
+    {
+      const size_t last = table.slots.size() - 1;
+      size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(n)) * 0x9E3779B97F4A7C15ull) >> 32) & last;
+      while (table.slots[at] && table.slots[at] != n)
+        at = (at + 1) & last;
+      return at;
+    }
+
+    void grow()
+    {
+      std::vector<const Node*> old(std::max<size_t>(256, table.slots.size() * 2), nullptr);
+      old.swap(table.slots);
+      for (uint32_t& at : table.taken)
+      {
+        const Node* n = old[at];
+        at = uint32_t(place(n));
+        table.slots[at] = n;
+      }
+    }
+
+    static thread_local std::vector<Table> spare;
+    Table table;
+  };
+  thread_local std::vector<VisitedNodes::Table> VisitedNodes::spare;
+
   struct Walk
   {
-    bool first(Node* n) { return n && seen.insert(n).second; }
+    bool first(Node* n) { return n && seen.insert(n); }
 
     void name(const QualifiedName& q)
     {
@@ -169,6 +248,10 @@ namespace
           expr(g->requiresClause);
           break;
         }
+        case NodeKind::ExplicitInstantiationDecl:
+          type(static_cast<ExplicitInstantiationDecl*>(d)->type);
+          expr(static_cast<ExplicitInstantiationDecl*>(d)->variable);
+          break;
         case NodeKind::UsingAliasDecl: type(static_cast<UsingAliasDecl*>(d)->type); break;
         case NodeKind::UsingDirectiveDecl: name(static_cast<UsingDirectiveDecl*>(d)->name); break;
         case NodeKind::UsingNameDecl: name(static_cast<UsingNameDecl*>(d)->name); break;
@@ -412,7 +495,7 @@ namespace
     }
 
     const std::function<void(Node*)>& each;
-    std::unordered_set<const Node*> seen; // a node reached twice (an init-capture's expression) is visited once
+    VisitedNodes seen; // a node reached twice (an init-capture's expression) is visited once
     const std::function<bool(Node*)>* prune = nullptr;
   };
 }
@@ -433,6 +516,177 @@ void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const
 {
   Walk w{each, {}, &prune};
   w.node(root);
+}
+
+bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth)
+{
+  if (!s || depth > 4096) // (as deep as anything the walk goes into)
+    return false;
+  path.push_back(s);
+  if (s == target)
+    return true;
+  auto in = [&](Stmt* c) { return statementPath(c, target, path, depth + 1); };
+  bool found = false;
+  switch (s->kind)
+  {
+    case NodeKind::BlockStmt:
+      for (Stmt* c : static_cast<BlockStmt*>(s)->stmts)
+        if ((found = in(c)))
+          break;
+      break;
+    case NodeKind::IfStmt: found = in(static_cast<IfStmt*>(s)->init) || in(static_cast<IfStmt*>(s)->then) || in(static_cast<IfStmt*>(s)->else_); break;
+    case NodeKind::ForStmt: found = in(static_cast<ForStmt*>(s)->init) || in(static_cast<ForStmt*>(s)->body); break;
+    case NodeKind::RangeForStmt: found = in(static_cast<RangeForStmt*>(s)->body); break;
+    case NodeKind::ForConstexprStmt: found = in(static_cast<ForConstexprStmt*>(s)->body); break; // (the body being emitted: an element's copy)
+    case NodeKind::WhileStmt: found = in(static_cast<WhileStmt*>(s)->body); break;
+    case NodeKind::DoStmt: found = in(static_cast<DoStmt*>(s)->body); break;
+    case NodeKind::SwitchStmt: found = in(static_cast<SwitchStmt*>(s)->init) || in(static_cast<SwitchStmt*>(s)->body); break;
+    case NodeKind::TryStmt:
+      found = in(static_cast<TryStmt*>(s)->body);
+      for (const TryStmt::Handler& h : static_cast<TryStmt*>(s)->handlers)
+        found = found || in(h.body);
+      break;
+    default: break;
+  }
+  if (!found)
+    path.pop_back();
+  return found;
+}
+
+void forEachPatternName(LambdaExpr* lambda, const std::function<void(Node*)>& each)
+{
+  std::unordered_set<uint32_t> own;
+  for (const LambdaCapture& capture : lambda->captures)
+    if (capture.init)
+      own.insert(capture.symbol);
+  std::vector<Node*> names;
+  forEachNodeExcept(lambda, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ParamDecl)
+      own.insert(static_cast<ParamDecl*>(n)->name);
+    else if (n->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(n)->name.empty())
+      own.insert(static_cast<VariableDecl*>(n)->name.last().symbol);
+    else if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType)
+      names.push_back(n);
+  }, [](Node* n)
+  {
+    switch (n->kind)
+    {
+      case NodeKind::PackType: case NodeKind::FoldExpr: return true;
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(n);
+        return !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
+      }
+      case NodeKind::SizeofExpr: return static_cast<SizeofExpr*>(n)->isPack;
+      case NodeKind::ParamDecl: return static_cast<ParamDecl*>(n)->isPack;
+      default: return false;
+    }
+  });
+  for (Node* n : names)
+  {
+    const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;
+    if (name.parts.size() != 1 || name.global || !own.count(name.parts[0].symbol))
+      each(n);
+  }
+}
+
+PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
+{
+  PackNames names;
+  auto isPack = [d](Node* n) { return n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved == d; };
+  forEachPatternName(lambda, [&](Node* n) { names.alone += isPack(n); });
+  forEachNodeExcept(lambda->body, [&](Node* n) { names.all += isPack(n); },
+                    [](Node* n) { return n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack; });
+  return names;
+}
+
+std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
+                        const std::function<void(uint32_t)>& declared)
+{
+  std::string out;
+  std::unordered_set<const Node*> seenTo;
+  auto number = [&](uint64_t n) { out += std::to_string(n) + ' '; };
+  forEachNodeExcept(root, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ParenExpr || seenTo.count(n))
+      return;
+    // (a name alone is a type to the parser in some places and an expression in others)
+    number(uint64_t(n->kind == NodeKind::NameExpr ? NodeKind::NamedType : n->kind));
+    switch (n->kind)
+    {
+      case NodeKind::NamedType: named(static_cast<NamedType*>(n)->name, out, seenTo); break;
+      case NodeKind::NameExpr: named(static_cast<NameExpr*>(n)->name, out, seenTo); break;
+      case NodeKind::MemberExpr:
+        number(uint64_t(static_cast<MemberExpr*>(n)->op));
+        if (!static_cast<MemberExpr*>(n)->member.empty())
+          number(static_cast<MemberExpr*>(n)->member.last().symbol);
+        break;
+      case NodeKind::BuiltinType:
+      {
+        auto* t = static_cast<BuiltinType*>(n);
+        number(uint64_t(t->keyword));
+        number(t->longCount * 4u + (t->isUnsigned ? 2u : 0u) + (t->isSigned ? 1u : 0u));
+        break;
+      }
+      case NodeKind::ConstType: number((static_cast<ConstType*>(n)->isConst ? 2u : 0u) + (static_cast<ConstType*>(n)->isVolatile ? 1u : 0u)); break;
+      case NodeKind::ArrayType: number(static_cast<ArrayType*>(n)->size ? 1 : 0); break;
+      case NodeKind::FunctionType:
+      {
+        auto* t = static_cast<FunctionType*>(n);
+        number(t->params.size());
+        number((t->isConst ? 1u : 0u) + (t->isVolatile ? 2u : 0u) + (t->isNoexcept ? 4u : 0u) + (t->isVariadic ? 8u : 0u) + t->refQualifier * 16u);
+        break;
+      }
+      case NodeKind::DecltypeType: number(static_cast<DecltypeType*>(n)->isAuto ? 1 : 0); break;
+      case NodeKind::AutoType: number(static_cast<AutoType*>(n)->isDecltypeAuto ? 1 : 0); break;
+      case NodeKind::ParamDecl: declared(static_cast<ParamDecl*>(n)->name); break;
+      case NodeKind::TemplateParamDecl: declared(static_cast<TemplateParamDecl*>(n)->name); break;
+      case NodeKind::LiteralExpr:
+      {
+        auto* l = static_cast<LiteralExpr*>(n);
+        if (l->file && l->file->tokens && l->token < l->file->tokens->size())
+        {
+          const Token& t = (*l->file->tokens)[l->token];
+          out += l->file->text.substr(t.offset, t.length);
+          out += ' ';
+        }
+        else
+          number(uint64_t(l->keyword));
+        break;
+      }
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(n);
+        number(u->op);
+        number((u->isKeyword ? 1u : 0u) + (u->postfix ? 2u : 0u));
+        break;
+      }
+      case NodeKind::BinaryExpr: number(static_cast<BinaryExpr*>(n)->op); number(static_cast<BinaryExpr*>(n)->isKeyword ? 1 : 0); break;
+      case NodeKind::FoldExpr: number(static_cast<FoldExpr*>(n)->op); number(static_cast<FoldExpr*>(n)->lhs ? 1 : 0); break;
+      case NodeKind::NamedCastExpr: number(uint64_t(static_cast<NamedCastExpr*>(n)->castKind)); break;
+      case NodeKind::SizeofExpr: number(uint64_t(static_cast<SizeofExpr*>(n)->sizeofKind)); number(static_cast<SizeofExpr*>(n)->isPack ? 1 : 0); break;
+      case NodeKind::CallExpr: number(static_cast<CallExpr*>(n)->args.size()); break;
+      case NodeKind::IndexExpr: number(static_cast<IndexExpr*>(n)->args.size()); break;
+      case NodeKind::BraceInitExpr: number(static_cast<BraceInitExpr*>(n)->args.size()); break;
+      case NodeKind::FunctionalCastExpr: number(static_cast<FunctionalCastExpr*>(n)->args.size()); break;
+      case NodeKind::RequiresExpr:
+      {
+        auto* r = static_cast<RequiresExpr*>(n);
+        number(r->params.size());
+        number(r->requirements.size());
+        number(r->typeRequirements.size());
+        number(r->nested.size());
+        for (Type* t : r->resultConstraints)
+          number(t ? 1 : 0);
+        for (uint8_t b : r->noexceptRequired)
+          number(b);
+        break;
+      }
+      default: break;
+    }
+  }, [&](Node* n) { return seenTo.count(n) != 0; });
+  return out;
 }
 
 void markRequiredThis(Span<Decl*> decls)
@@ -503,6 +757,171 @@ void markRequiredThis(Span<Decl*> decls)
       else if (n->kind == NodeKind::NamedType)
         static_cast<NamedType*>(n)->name.requiresThis = false;
     });
+}
+
+namespace
+{
+  // A class whose names are being marked, and the classes it is written in.
+  struct MarkedClass
+  {
+    ClassDecl* decl;
+    const MarkedClass* around;
+    std::unordered_map<uint32_t, uint32_t> firstDeclared; // each member's name, the token of its first declaration in the class
+  };
+
+  void addMembers(std::unordered_map<uint32_t, uint32_t>& first, Span<Decl*> members)
+  {
+    auto add = [&](uint32_t symbol, uint32_t token)
+    {
+      if (auto [it, added] = first.emplace(symbol, token); !added)
+        it->second = std::min(it->second, token);
+    };
+    auto addName = [&](const QualifiedName& name, uint32_t token)
+    {
+      if (!name.empty() && !name.last().special)
+        add(name.last().symbol, token);
+    };
+    for (Decl* m : members)
+      switch (m->kind)
+      {
+        case NodeKind::ClassDecl:
+          if (static_cast<ClassDecl*>(m)->name.empty()) // (an anonymous union's members are the class's names)
+            addMembers(first, static_cast<ClassDecl*>(m)->members);
+          else if (static_cast<ClassDecl*>(m)->name.parts.size() == 1)
+            addName(static_cast<ClassDecl*>(m)->name, m->token);
+          break;
+        case NodeKind::EnumDecl:
+          addName(static_cast<EnumDecl*>(m)->name, m->token);
+          if (!static_cast<EnumDecl*>(m)->isClass)
+            for (Decl* e : static_cast<EnumDecl*>(m)->enumerators)
+              if (e->kind == NodeKind::EnumeratorDecl)
+                add(static_cast<EnumeratorDecl*>(e)->name, e->token);
+          break;
+        case NodeKind::FunctionDecl:
+          if (!(m->flags & DF_Constructor)) // (whose name is the class's, there from its head)
+            addName(static_cast<FunctionDecl*>(m)->name, m->token);
+          break;
+        case NodeKind::VariableDecl: addName(static_cast<VariableDecl*>(m)->name, m->token); break;
+        case NodeKind::UsingAliasDecl: add(static_cast<UsingAliasDecl*>(m)->name, m->token); break;
+        case NodeKind::UsingNameDecl:
+        {
+          const QualifiedName& name = static_cast<UsingNameDecl*>(m)->name;
+          size_t n = name.parts.size();
+          if (n < 2 || name.parts[n - 2].symbol != name.parts[n - 1].symbol) // (`using Base::Base;`, the base's constructors: no name)
+            addName(name, m->token);
+          break;
+        }
+        default: break;
+      }
+  }
+}
+
+void markLaterMembers(Span<Decl*> decls)
+{
+  // (a class in a function's body keeps the names it has: the body completes the classes around the function, not that one)
+  std::deque<MarkedClass> classes;
+  auto addClass = [&](ClassDecl* c, const MarkedClass* around)
+  {
+    classes.push_back({c, around, {}});
+    addMembers(classes.back().firstDeclared, c->members);
+  };
+  std::vector<Span<Decl*>> scopes{decls};
+  while (!scopes.empty())
+  {
+    Span<Decl*> scopeDecls = scopes.back();
+    scopes.pop_back();
+    for (Decl* d : scopeDecls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        scopes.push_back(static_cast<NamespaceDecl*>(d)->decls);
+      else if (d->kind == NodeKind::ClassDecl)
+        addClass(static_cast<ClassDecl*>(d), nullptr);
+  }
+  for (size_t k = 0; k < classes.size(); ++k)
+  {
+    const MarkedClass& c = classes[k]; // (a deque's elements stay where they are)
+    // before: the declaration a function's names stand in, which is no name for them yet ([basic.scope.pdecl] 1)
+    auto mark = [&c](Node* root, uint32_t before = UINT32_MAX)
+    {
+      if (root)
+        forEachNode(root, [&](Node* n)
+        {
+          QualifiedName* name = n->kind == NodeKind::NameExpr    ? &static_cast<NameExpr*>(n)->name
+                                : n->kind == NodeKind::NamedType ? &static_cast<NamedType*>(n)->name
+                                                                 : nullptr;
+          if (!name || name->parts.size() != 1 || name->global || name->typeQualifier || name->parts[0].special)
+            return;
+          int level = 0;
+          for (const MarkedClass* in = &c; in && level < 16; in = in->around, ++level)
+            if (auto it = in->firstDeclared.find(name->parts[0].symbol); it != in->firstDeclared.end() && it->second >= std::min(before, n->token))
+              name->laterMembers |= uint16_t(1u << level);
+        });
+    };
+    auto markTemplateParams = [&](Decl* d)
+    {
+      for (Decl* p : d->templateParams)
+        if (p->kind == NodeKind::TemplateParamDecl)
+        {
+          mark(static_cast<TemplateParamDecl*>(p)->valueType);
+          mark(static_cast<TemplateParamDecl*>(p)->defaultArg);
+        }
+    };
+    for (Decl* m : c.decl->members)
+    {
+      if (m->kind == NodeKind::FriendDecl)
+      {
+        mark(static_cast<FriendDecl*>(m)->type);
+        m = static_cast<FriendDecl*>(m)->decl;
+        if (!m)
+          continue;
+      }
+      markTemplateParams(m);
+      switch (m->kind)
+      {
+        case NodeKind::ClassDecl:
+        {
+          auto* nested = static_cast<ClassDecl*>(m);
+          for (const ClassDecl::Base& b : nested->bases)
+            mark(b.type);
+          mark(nested->alignment);
+          mark(nested->requiresClause);
+          addClass(nested, &c);
+          break;
+        }
+        case NodeKind::FunctionDecl:
+        {
+          auto* f = static_cast<FunctionDecl*>(m);
+          mark(f->returnType, f->token);
+          mark(f->trailingReturn, f->token);
+          mark(f->requiresClause, f->token);
+          mark(f->explicitCondition, f->token);
+          for (Decl* p : f->params)
+            if (p->kind == NodeKind::ParamDecl)
+              mark(static_cast<ParamDecl*>(p)->type, f->token);
+          break;
+        }
+        case NodeKind::VariableDecl:
+        {
+          auto* v = static_cast<VariableDecl*>(m);
+          mark(v->type);
+          mark(v->bitfield);
+          mark(v->alignment);
+          mark(v->requiresClause);
+          if (v->flags & DF_Static) // (another's is a default member initializer)
+            mark(v->init);
+          break;
+        }
+        case NodeKind::EnumDecl:
+          mark(static_cast<EnumDecl*>(m)->underlying);
+          for (Decl* e : static_cast<EnumDecl*>(m)->enumerators)
+            if (e->kind == NodeKind::EnumeratorDecl)
+              mark(static_cast<EnumeratorDecl*>(e)->value);
+          break;
+        case NodeKind::UsingAliasDecl: mark(static_cast<UsingAliasDecl*>(m)->type, m->token); break;
+        case NodeKind::StaticAssertDecl: mark(static_cast<StaticAssertDecl*>(m)->cond); break;
+        default: break;
+      }
+    }
+  }
 }
 
 uint32_t ParsedFile::offsetNow(uint32_t offset, size_t editsThen) const

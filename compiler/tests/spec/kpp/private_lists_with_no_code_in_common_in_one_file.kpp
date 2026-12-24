@@ -1,0 +1,66 @@
+// spec: two lists of functions and classes with no code in common may each have a function, a class, a constant and a template of one name, in one file and one namespace (design.md 15): each list's code has its own, also in the generated code; `2 3 | 11 22 | 5 6 | 8 16 | 4 40`
+// factorio: none
+namespace game
+{
+  i32 tick() { return step(1); }
+  i32 tock() { return step(1); }
+
+  private(tick) i32 step(i32 x) { return x + 1; }
+  private(tock) i32 step(i32 x) { return x + 2; }
+
+  class Belt
+  {
+  public:
+    i32 sum() const { return Row().cells[0] + Row().bonus(); }
+    i32 limit() const { return LIMIT; }
+    usize size() const { return sizeof(sized(LIMIT)); }
+
+    static i32 once()
+    {
+      static Row row;
+      return ++row.cells[1];
+    }
+  };
+
+  class Crane
+  {
+  public:
+    i32 sum() const { return Row().cells[0] + Row().bonus(); }
+    i32 limit() const { return LIMIT; }
+    usize size() const { return sizeof(sized(LIMIT)); }
+
+    static i32 once()
+    {
+      static Row row;
+      return row.cells[1] = row.cells[1] + 10;
+    }
+  };
+
+  private(Belt) class Row
+  {
+  public:
+    virtual i32 bonus() const { return 10; }
+
+    std::Array<i32, 2> cells = {1, 3};
+  };
+  private(Crane) class Row
+  {
+  public:
+    virtual i32 bonus() const { return 20; }
+
+    std::Array<i32, 2> cells = {2, 30};
+  };
+  private(Belt) const i32 LIMIT = 5;
+  private(Crane) const i32 LIMIT = 6;
+  private(Belt) template <typename T> std::Array<T, 2> sized(T x) { return {x, x}; }
+  private(Crane) template <typename T> std::Array<T, 4> sized(T x) { return {x, x, x, x}; }
+}
+
+int main()
+{
+  game::Belt belt;
+  game::Crane crane;
+  std::print(game::tick(), " ", game::tock(), " | ", belt.sum(), " ", crane.sum(), " | ", belt.limit(), " ", crane.limit(), " | ");
+  std::println(belt.size(), " ", crane.size(), " | ", game::Belt::once(), " ", game::Crane::once());
+  return 0;
+}

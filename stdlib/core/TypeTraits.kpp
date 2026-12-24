@@ -30,6 +30,8 @@ template<typename From, typename To>
 struct IsConvertible : BoolConstant<isConvertible<From, To>> {};
 template<typename B>
 struct Negation : BoolConstant<!B::value> {};
+template<typename B>
+constexpr bool negation = !bool(B::value);
 
 // std::is_assignable_v: whether `declval<T>() = declval<U>()` is well-formed (T an rvalue unless a reference: an int is
 // not assignable, an int& is), and std::is_assignable, the same as a type with `::value`.
@@ -38,9 +40,220 @@ constexpr bool isAssignable = requires(T&& t, U&& u) { static_cast<T&&>(t) = sta
 template<typename T, typename U>
 struct IsAssignable : BoolConstant<isAssignable<T, U>> {};
 
+// The class form of each other boolean trait, std::is_integral and the rest: derived from BoolConstant of the trait's
+// value, as C++'s are from std::bool_constant, so each is a class of its own. A partial specialization deduces T from
+// one (`F<std::is_integral<T>>`), a call given one picks a template's `f(U)` over `f(TrueType)` as C++'s does, and a
+// conjunction, a base or `::type` takes it as it takes BoolConstant.
+template<typename T>
+struct IsArray : BoolConstant<isArray<T>> {};
+template<typename T>
+struct IsSigned : BoolConstant<isSigned<T>> {};
+template<typename T>
+struct IsUnsigned : BoolConstant<isUnsigned<T>> {};
+template<typename T>
+struct IsPointer : BoolConstant<isPointer<T>> {};
+template<typename T>
+struct IsIntegral : BoolConstant<isIntegral<T>> {};
+template<typename T>
+struct IsFloatingPoint : BoolConstant<isFloatingPoint<T>> {};
+template<typename Base, typename Derived>
+struct IsBaseOf : BoolConstant<isBaseOf<Base, Derived>> {};
+template<typename T>
+struct IsTriviallyCopyable : BoolConstant<isTriviallyCopyable<T>> {};
+template<typename T>
+struct IsArithmetic : BoolConstant<isArithmetic<T>> {};
+template<typename T>
+struct IsFundamental : BoolConstant<isFundamental<T>> {};
+template<typename T>
+struct IsTriviallyDestructible : BoolConstant<isTriviallyDestructible<T>> {};
+template<typename T>
+struct IsTriviallyCopyAssignable : BoolConstant<isTriviallyCopyAssignable<T>> {};
+template<typename T>
+struct IsTriviallyCopyConstructible : BoolConstant<isTriviallyCopyConstructible<T>> {};
+template<typename T>
+struct IsTriviallyDefaultConstructible : BoolConstant<isTriviallyDefaultConstructible<T>> {};
+template<typename T>
+struct IsReference : BoolConstant<isReference<T>> {};
+template<typename T>
+struct IsClass : BoolConstant<isClass<T>> {};
+template<typename T>
+struct IsNullPointer : BoolConstant<isNullPointer<T>> {};
+template<typename T>
+struct IsVoid : BoolConstant<isVoid<T>> {};
+template<typename T>
+struct IsFunction : BoolConstant<isFunction<T>> {};
+template<typename T>
+struct IsAbstract : BoolConstant<isAbstract<T>> {};
+template<typename T>
+struct IsFinal : BoolConstant<isFinal<T>> {};
+template<typename T>
+struct IsPolymorphic : BoolConstant<isPolymorphic<T>> {};
+template<typename T>
+struct IsMoveAssignable : BoolConstant<isMoveAssignable<T>> {};
+template<typename T>
+struct IsMoveConstructible : BoolConstant<isMoveConstructible<T>> {};
+template<typename T>
+struct IsNothrowMoveAssignable : BoolConstant<isNothrowMoveAssignable<T>> {};
+template<typename T>
+struct IsNothrowMoveConstructible : BoolConstant<isNothrowMoveConstructible<T>> {};
+template<typename T>
+struct IsNothrowCopyConstructible : BoolConstant<isNothrowCopyConstructible<T>> {};
+template<typename T>
+struct IsNothrowDefaultConstructible : BoolConstant<isNothrowDefaultConstructible<T>> {};
+template<typename T>
+struct IsNothrowCopyAssignable : BoolConstant<isNothrowCopyAssignable<T>> {};
+template<typename T>
+struct IsTriviallyMoveAssignable : BoolConstant<isTriviallyMoveAssignable<T>> {};
+template<typename T>
+struct IsTriviallyMoveConstructible : BoolConstant<isTriviallyMoveConstructible<T>> {};
+template<typename F, typename... Args>
+struct IsInvocable : BoolConstant<isInvocable<F, Args...>> {};
+template<typename R, typename F, typename... Args>
+struct IsInvocableR : BoolConstant<isInvocableR<R, F, Args...>> {};
+template<typename T>
+struct IsCopyConstructible : BoolConstant<isCopyConstructible<T>> {};
+template<typename T>
+struct IsCopyAssignable : BoolConstant<isCopyAssignable<T>> {};
+template<typename T>
+struct IsMemberPointer : BoolConstant<isMemberPointer<T>> {};
+template<typename T>
+struct IsMemberFunctionPointer : BoolConstant<isMemberFunctionPointer<T>> {};
+template<typename T>
+struct IsMemberObjectPointer : BoolConstant<isMemberObjectPointer<T>> {};
+template<typename T>
+struct IsLvalueReference : BoolConstant<isLvalueReference<T>> {};
+template<typename T>
+struct IsRvalueReference : BoolConstant<isRvalueReference<T>> {};
+template<typename T>
+struct IsVolatile : BoolConstant<isVolatile<T>> {};
+template<typename T>
+struct IsObject : BoolConstant<isObject<T>> {};
+template<typename T>
+struct IsScalar : BoolConstant<isScalar<T>> {};
+template<typename T>
+struct IsEmpty : BoolConstant<isEmpty<T>> {};
+template<typename T>
+struct IsDefaultConstructible : BoolConstant<isDefaultConstructible<T>> {};
+template<typename T>
+struct IsAggregate : BoolConstant<isAggregate<T>> {};
+template<typename T>
+struct IsPod : BoolConstant<isPod<T>> {};
+template<typename T>
+struct IsStandardLayout : BoolConstant<isStandardLayout<T>> {};
+template<typename T>
+struct IsTrivial : BoolConstant<isTrivial<T>> {};
+template<typename T>
+struct IsUnion : BoolConstant<isUnion<T>> {};
+template<typename T>
+struct IsDestructible : BoolConstant<isDestructible<T>> {};
+template<typename T>
+struct IsNothrowDestructible : BoolConstant<isNothrowDestructible<T>> {};
+template<typename T>
+struct HasVirtualDestructor : BoolConstant<hasVirtualDestructor<T>> {};
+template<typename T>
+struct HasUniqueObjectRepresentations : BoolConstant<hasUniqueObjectRepresentations<T>> {};
+template<typename T, typename... Args>
+struct IsTriviallyConstructible : BoolConstant<isTriviallyConstructible<T, Args...>> {};
+
+// std::is_compound_v: every type but the fundamental ones.
+template<typename T>
+constexpr bool isCompound = !isFundamental<T>;
+template<typename T>
+struct IsCompound : BoolConstant<isCompound<T>> {};
+
+// std::is_scoped_enum_v: an enumeration whose values do not convert to integers.
+template<typename T>
+constexpr bool isScopedEnum = isEnum<T> && !isConvertible<T, i64>;
+template<typename T>
+struct IsScopedEnum : BoolConstant<isScopedEnum<T>> {};
+
+// std::is_bounded_array_v and is_unbounded_array_v: `T[N]`, `T[]`.
+template<typename T>
+constexpr bool isBoundedArray = false;
+template<typename T, usize N>
+constexpr bool isBoundedArray<T[N]> = true;
+template<typename T>
+constexpr bool isUnboundedArray = false;
+template<typename T>
+constexpr bool isUnboundedArray<T[]> = true;
+template<typename T>
+struct IsBoundedArray : BoolConstant<isBoundedArray<T>> {};
+template<typename T>
+struct IsUnboundedArray : BoolConstant<isUnboundedArray<T>> {};
+
+// std::is_nothrow_convertible_v: isConvertible, and no function the conversion calls may throw.
+template<typename T>
+void takeNoexcept(T) noexcept; // (never called)
+
+template<typename From, typename To>
+constexpr bool convertsWithoutThrowing()
+{
+  if constexpr (!isConvertible<From, To>)
+    return false;
+  else if constexpr (isVoid<To>)
+    return true;
+  else
+    return noexcept(takeNoexcept<To>(declval<From>()));
+}
+
+template<typename From, typename To>
+constexpr bool isNothrowConvertible = convertsWithoutThrowing<From, To>();
+template<typename From, typename To>
+struct IsNothrowConvertible : BoolConstant<isNothrowConvertible<From, To>> {};
+
+// std::is_nothrow_constructible_v and is_nothrow_assignable_v: isConstructible and isAssignable, and no function that is
+// called may throw (the constructed object's destructor among them, as in C++).
+template<typename T, typename From>
+constexpr bool bindsWithoutThrowing()
+{
+  if constexpr (isConvertible<From, T>)
+    return noexcept(takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
+  else
+    return noexcept(static_cast<T>(declval<From>()));
+}
+
+template<typename T, typename... Args>
+constexpr bool constructsWithoutThrowing()
+{
+  if constexpr (!isConstructible<T, Args...>)
+    return false;
+  else if constexpr (isArray<T>)
+    return constructsWithoutThrowing<RemoveAllExtents<T>, Args...>();
+  else if constexpr (isReference<T>)
+    return bindsWithoutThrowing<T, Args...>();
+  else
+    return noexcept(T(declval<Args>()...));
+}
+
+template<typename T, typename... Args>
+constexpr bool isNothrowConstructible = constructsWithoutThrowing<T, Args...>();
+template<typename T, typename... Args>
+struct IsNothrowConstructible : BoolConstant<isNothrowConstructible<T, Args...>> {};
+
+template<typename T, typename U>
+constexpr bool assignsWithoutThrowing()
+{
+  if constexpr (!isAssignable<T, U>)
+    return false;
+  else
+    return noexcept(declval<T>() = declval<U>());
+}
+
+template<typename T, typename U>
+constexpr bool isNothrowAssignable = assignsWithoutThrowing<T, U>();
+template<typename T, typename U>
+struct IsNothrowAssignable : BoolConstant<isNothrowAssignable<T, U>> {};
+
 // std::invoke_result_t: the type of invoke(f, args...) for an F and Args (a callable's result, a member pointer's too).
 template<typename F, typename... Args>
 using InvokeResult = decltype(invoke(declval<F>(), declval<Args>()...));
+
+// std::type_identity_t: T itself, where no argument deduces T (a parameter `TypeIdentity<T> x` takes its T from the
+// other parameters, or the template's arguments, and converts its argument to it).
+template<typename T>
+struct TypeIdentityOf { using Type = T; };
+template<typename T>
+using TypeIdentity = typename TypeIdentityOf<T>::Type;
 
 template<typename T>
 struct IsConst : FalseType {};
@@ -63,6 +276,9 @@ template<typename T>
 using AddLvalueReference = T&;
 
 template<typename T>
+using AddRvalueReference = T&&;
+
+template<typename T>
 using AddVolatile = volatile T;
 
 // std::conjunction_v and std::disjunction_v: whether every (any) B::value holds; true (false) for none. Every
@@ -72,30 +288,59 @@ constexpr bool conjunction = (B::value && ...);
 template<typename... B>
 constexpr bool disjunction = (B::value || ...);
 
-// std::common_type_t: the type two values of the types have together, as `c ? a : b` gives it, decayed; of more types the
-// first two's with the next, and so on (a program's specialization of std::common_type is not consulted).
-template<typename... T>
-struct CommonTypeOf
-{
-};
+// std::conjunction and std::disjunction, the classes: derived from the first B whose ::value is false (true), or from the
+// last B, as in C++, so that ::value is conjunction's (disjunction's) and an object converts to TrueType or FalseType
+// (TBB's `internal_swap(table, tbb::detail::disjunction<pocs_type, is_equal_type>())`); of no B, TrueType (FalseType).
+// The B after the one chosen are not instantiated.
+template<typename... B>
+struct Conjunction : TrueType {};
+template<typename B1>
+struct Conjunction<B1> : B1 {};
+template<typename B1, typename... Bn>
+struct Conjunction<B1, Bn...> : Conditional<bool(B1::value), Conjunction<Bn...>, B1> {};
+template<typename... B>
+struct Disjunction : FalseType {};
+template<typename B1>
+struct Disjunction<B1> : B1 {};
+template<typename B1, typename... Bn>
+struct Disjunction<B1, Bn...> : Conditional<bool(B1::value), B1, Disjunction<Bn...>> {};
 
-template<typename T>
-struct CommonTypeOf<T>
-{
-  using Type = Decay<T>;
-};
+// std::common_type_t ([meta.trans.other] 3): the type two values of the types have together, as `c ? a : b` gives it, decayed;
+// of more types the first two's with the next, and so on. CommonTypeOf (std::common_type) has it as Type, and none where the
+// types have no such type. A program specializes it for a class of its own, `struct std::CommonTypeOf<Angle, f64> { using
+// Type = Angle; };`, which then holds for every const and reference form of the two.
+template<typename... T>
+struct CommonTypeOf {};
+
+template<typename A, typename B, typename = void>
+struct CommonTypeOfConditional {};
 
 template<typename A, typename B>
-struct CommonTypeOf<A, B>
+struct CommonTypeOfConditional<A, B, VoidT<decltype(false ? declval<A>() : declval<B>())>>
 {
   using Type = Decay<decltype(false ? declval<A>() : declval<B>())>;
 };
 
-template<typename A, typename B, typename C, typename... R>
-struct CommonTypeOf<A, B, C, R...>
-{
-  using Type = typename CommonTypeOf<typename CommonTypeOf<A, B>::Type, C, R...>::Type;
-};
+template<typename T>
+struct CommonTypeOf<T> : CommonTypeOf<T, T> {};
+
+template<typename A, typename B>
+struct CommonTypeOf<A, B> : Conditional<isSame<A, Decay<A>> && isSame<B, Decay<B>>, CommonTypeOfConditional<A, B>, CommonTypeOf<Decay<A>, Decay<B>>> {};
+
+template<typename First, typename... T>
+struct CommonTypeOfMore {};
+template<typename A, typename B, typename... T>
+struct CommonTypeOfMore<VoidT<typename CommonTypeOf<A, B>::Type>, A, B, T...> : CommonTypeOf<typename CommonTypeOf<A, B>::Type, T...> {};
+
+template<typename A, typename B, typename C, typename... T>
+struct CommonTypeOf<A, B, C, T...> : CommonTypeOfMore<void, A, B, C, T...> {};
+
+// (a String and a StringView convert to each other, which leaves their conditional without a type; C++'s string_view does not
+// convert to a string, so there the type is the view)
+template<> struct CommonTypeOf<String, StringView> { using Type = StringView; };
+template<> struct CommonTypeOf<StringView, String> { using Type = StringView; };
+template<> struct CommonTypeOf<WString, WStringView> { using Type = WStringView; };
+template<> struct CommonTypeOf<WStringView, WString> { using Type = WStringView; };
 
 template<typename... T>
 using CommonType = typename CommonTypeOf<T...>::Type;
@@ -212,3 +457,42 @@ using BoolConstant = IntegralConstant<bool, B>;
 // these.
 
 template<typename T> constexpr usize alignmentOf = alignof(T);
+
+// The number of dimensions of an array type, 0 for any other type (std::rank_v); and the length of its dimension I, 0 for
+// one without a length and where T has no such dimension (std::extent_v). Rank and Extent are the classes, with that
+// ::value (std::rank, std::extent).
+template<typename T>
+constexpr usize rank = 0;
+template<typename T>
+constexpr usize rank<T[]> = 1 + rank<T>;
+template<typename T, usize N>
+constexpr usize rank<T[N]> = 1 + rank<T>;
+template<typename T, u32 I = 0>
+constexpr usize extent = 0;
+template<typename T, u32 I>
+constexpr usize extent<T[], I> = I == 0 ? 0 : extent<T, I - 1>;
+template<typename T, usize N, u32 I>
+constexpr usize extent<T[N], I> = I == 0 ? N : extent<T, I - 1>;
+template<typename T>
+struct Rank : IntegralConstant<usize, rank<T>> {};
+template<typename T, u32 I = 0>
+struct Extent : IntegralConstant<usize, extent<T, I>> {};
+
+// Whether swap(t, u) and swap(u, t) compile for a T and a U (std::is_swappable_with_v), swap being the library's and those of
+// the arguments' namespaces, and whether neither throws; and the same of two objects of type T (std::is_swappable_v).
+template<typename T, typename U>
+constexpr bool isSwappableWith = requires { swap(declval<T>(), declval<U>()); swap(declval<U>(), declval<T>()); };
+template<typename T, typename U>
+constexpr bool isNothrowSwappableWith = requires { { swap(declval<T>(), declval<U>()) } noexcept; { swap(declval<U>(), declval<T>()) } noexcept; };
+template<typename T>
+constexpr bool isSwappable = requires { swap(declval<T&>(), declval<T&>()); };
+template<typename T>
+constexpr bool isNothrowSwappable = requires { { swap(declval<T&>(), declval<T&>()) } noexcept; };
+template<typename T, typename U>
+struct IsSwappableWith : BoolConstant<isSwappableWith<T, U>> {};
+template<typename T, typename U>
+struct IsNothrowSwappableWith : BoolConstant<isNothrowSwappableWith<T, U>> {};
+template<typename T>
+struct IsSwappable : BoolConstant<isSwappable<T>> {};
+template<typename T>
+struct IsNothrowSwappable : BoolConstant<isNothrowSwappable<T>> {};

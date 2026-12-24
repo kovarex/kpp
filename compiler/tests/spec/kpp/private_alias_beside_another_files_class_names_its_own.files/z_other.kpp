@@ -1,0 +1,11 @@
+// A private alias of the name in a file after the global class's.
+struct ZSystem
+{
+  i32 numVerts = 5;
+};
+private using LaplacianSystem = ZSystem;
+i32 otherVerts()
+{
+  LaplacianSystem system;
+  return system.numVerts * 10 + i32(sizeof(LaplacianSystem));
+}

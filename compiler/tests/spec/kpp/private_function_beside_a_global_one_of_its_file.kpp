@@ -1,0 +1,32 @@
+// spec: a file's private function and a global function of its name that the same file declares are overloaded as any two (design.md 15): the better takes the call, wherever each is declared in the file, in a namespace too and in a constant expression; the error of a call that the private function takes and a global one takes better is for a global function of another file
+// found by Blender's conversion (2026-12-22, interface_region_color_picker.cc's `static void perceptual_to_scene_linear_space(bool, float[3])` and `void perceptual_to_scene_linear_space(Button *, float[3])`)
+struct Button
+{
+  bool gamma = true;
+  f32 scale = 2.0f;
+};
+
+private f32 linear(const bool gamma, const f32 v) { return gamma ? v * 0.5f : v; }
+f32 linear(Button* but, const f32 v) { return linear(but->gamma, v) * but->scale; }
+
+f32 both(Button* but) { return linear(but, 8.0f) + linear(but->gamma, 8.0f) * 100.0f; }
+
+namespace ui {
+
+i32 early() { return size(1) * 10 + size(i64(1)); }
+
+i32 size(i32) { return 1; }
+private constexpr i32 size(i64) { return 2; }
+
+private constexpr i32 kind(f64) { return 3; }
+constexpr i32 kind(i32) { return 4; }
+constexpr i32 kinds = kind(1) * 10 + kind(1.5);
+
+}
+
+i32 main()
+{
+  Button b;
+  std::println(both(&b), " ", ui::early(), " ", ui::size(1), ui::size(i64(1)), " ", ui::kinds, " ", ui::kind('a'));
+  return 0;
+}

@@ -11,7 +11,7 @@ namespace lib {
 namespace bakeOffile_namespace_alias_found_as_its_translation_unit_finds_it = bke::bake;
 
 namespace ed::object::sim {
-i32 Depth()
+private i32 Depth()
 {
   bakeOffile_namespace_alias_found_as_its_translation_unit_finds_it::BakePath path;
   return path.depth + bake(0);

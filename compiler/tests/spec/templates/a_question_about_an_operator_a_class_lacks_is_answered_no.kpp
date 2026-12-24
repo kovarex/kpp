@@ -1,0 +1,37 @@
+// spec: a template asks whether an operator takes its types, in a trait's `decltype` or in a requirement: none takes a String's `+=` (design.md 14), nor a class's without it, and the answer is no, whatever the types are
+// found by Blender: while a class template's arguments were matched, where no file is being checked, the question about a String's `+=` ended the compiler
+struct Point { i32 x = 0; };
+struct Sum
+{
+  i32 x = 0;
+
+  Sum &operator+=(i32 more)
+  {
+    this.x += more;
+    return this;
+  }
+};
+
+template<typename...> using Void = void;
+template<typename A, typename B, typename = void> struct Appends { static constexpr bool value = false; };
+template<typename A, typename B> struct Appends<A, B, Void<decltype(std::declval<A &>() += std::declval<B>())>> { static constexpr bool value = true; };
+template<typename A, typename B> concept Takes = requires(A &a, B b) { a += b; };
+template<typename A, typename B> auto append(A &a, B b, i32) -> decltype(a += b, true) { return true; }
+template<typename A, typename B> bool append(A &, B, i64) { return false; }
+
+template<typename A, typename B> void show(A a, B b)
+{
+  std::println(Appends<A, B>::value, " ", Takes<A, B>, " ", append(a, b, 0));
+}
+
+i32 main()
+{
+  show(std::String("a"), "b");
+  show(std::String("a"), 'b');
+  show(std::String("a"), std::String("b"));
+  show(Point(), 1);
+  show(Sum(), 1);
+  show(1, 2);
+  show(1.5f, Point());
+  return 0;
+}

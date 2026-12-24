@@ -84,20 +84,26 @@
     // prvalue initializes the object itself, [dcl.init.general] 17.6.1); a nested list and its
     // elements too (`Holder h{{1, 2}}`: the list a reference member binds), never those of a list
     // inside an element (a call's argument `f(Holder{T(2)})`, whose temporary dies with the
-    // statement). Empty for any other initializer.
+    // statement); those of both branches of a `?:` that makes the object. Empty for any other initializer.
     std::vector<const Expr*> extendedElementsOf(Expr* init, const Ty* cls, Node* at);
-    // The braces that make an InitializerList's array, its own (`{1, 2}`) or those of a list naming it
-    // (`InitializerList<i32>{1, 2}`); null for any other initializer.
-    static Expr* listOfInitializerList(Expr* init);
+    // The temporary object that init, a reference's initializer or a range-for's range, makes or names a part of
+    // (`Lists{...}`, `Lists{...}.names`), where it holds InitializerLists, whose arrays then live as long as it does
+    // (extendingObject); null for any other.
+    const Expr* boundObjectWithLists(Expr* init, Node* at);
+    // A variable's object at slot, of a class or an array, by its default construction, as initializeExtending: an
+    // InitializerList that a default member initializer makes keeps its array.
+    void defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal);
     // While an object is initialised from a list whose elements' temporaries live as long as it
     // (extendedElementsOf): those elements (extendingElements), and how such a temporary of static
     // storage is named (staticName's ".temp<n>", n from count on, thread_local for one per thread:
     // staticTemporary); what was there before back at the end. keepInScope moves the temporaries a
     // local's initializer made that live as long as it from the statement's to the scope's, where
-    // they are destroyed after whatever is pushed there next (the object itself).
+    // they are destroyed after whatever is pushed there next (the object itself). object: the address of the object where
+    // InitializerLists are among its parts (holdsList, extendingParts), else empty.
     struct ExtendingScope
     {
-      ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count);
+      ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
+                     const std::string& object = std::string());
       ~ExtendingScope();
       void keepInScope();
 
@@ -107,7 +113,18 @@
       std::string outerStatic;
       bool outerThreadLocal;
       uint32_t outerCount;
+      std::set<std::string> outerParts;
+      const Expr* outerObject;
     };
+    // part is a part of the object at whole: of what a variable's initializer builds, where that is one (extendingParts).
+    void partOf(const std::string& part, const std::string& whole)
+    {
+      if (!extendingParts.empty() && extendingParts.count(whole))
+        extendingParts.insert(part);
+    }
+    // The temporary of static storage at addr that a static's or thread_local's initializer built: destroyed after the
+    // variable (staticTemporaries), or by an exception that leaves the initializer, which the next pass runs anew.
+    void keepStaticTemporary(const std::string& addr, const Ty* type, Node* at);
     // An object of static storage for a temporary that a reference of static storage keeps
     // (extendingStatic's name and a number), zero-initialised, never destroyed.
     std::string staticTemporary(const Ty* type, Node* at);
@@ -123,7 +140,17 @@
     // ([class.temporary] 6): what `make().inner`, `make().items[1]` and
     // `static_cast<const T&>(make().t)` designate a part of, through `.`, a built-in subscript of an
     // array and a cast to a reference; null for an initializer that is no such part.
-    Expr* temporaryOfSubobject(Expr* init) const;
+    Expr* temporaryOfSubobject(Expr* init);
+    // The object that init designates, or a part of it (part) through those; no temporary where it is an lvalue.
+    Expr* designatedObject(Expr* init, bool& part);
+    // The temporaries that a reference bound to init keeps alive: temporaryOfSubobject's, and where a conditional gives the object,
+    // those of its operands, of which one is made (`first ? make().inner : other().inner`).
+    std::vector<const Expr*> temporariesOfSubobject(Expr* init);
+    void temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects);
+    // The operand of e where e is a cast to a reference (`static_cast<const T&>(x)`, a const_cast, `(const T&)x`); else null.
+    static Expr* referenceCastOperand(Expr* e);
+    // Whether the cast to a reference names its operand's object, as it is or as its base part; no conversion of it.
+    bool castNamesOperand(Expr* cast, Expr* operand);
 
     // `auto [a, b] = e;` binding tuple-like: after the object, the hidden variables `auto&& a =
     // get<0>(e)` and so on that the bindings' names name (the resolver's tupleBindings).
@@ -133,7 +160,8 @@
     // offset in the hidden object, as clang describes one. Not a bit-field's or a reference member's.
     void debugAggregateBindings(VariableDecl* v);
 
-    void declareLocal(VariableDecl* v);
+    // given: the variable's initializer where the code has none written (a range-for's variable: declareLoopVariable).
+    void declareLocal(VariableDecl* v, Expr* given = nullptr);
 
     // --debug-info: the instructions from here on are at the line `at` starts on (debugLines makes
     // the marker their location): a statement's, a loop's step or condition emitted after its body.
@@ -165,6 +193,34 @@
     FunctionDecl* findMember(const Ty* classTy, const std::string& name, Node* at, const Ty** foundIn);
 
     // A range whose begin()/end() return iterator objects: `it != end`, `*it` and `++it` go through
-    // the iterator class's operators. Both iterators live in the loop's scope (already open).
+    // the iterator class's operators or the free ones that take it. Both iterators live in the loop's scope (already open).
     void iteratorLoop(RangeForStmt* f, Value begin, Value end);
+
+    // A range-for's variable v, each iteration's: `T v = *__begin;` ([stmt.ranged] 1), __begin being the iterator of type
+    // iteratorTy at iterator (a pointer's slot, or an object of a class). A temporary that v refers to lives in the
+    // iteration's scope, already open; the initializer's others are destroyed before the body.
+    void declareLoopVariable(VariableDecl* v, const std::string& iterator, const Ty* iteratorTy, Node* at);
+    // The function that `*__begin` or `++__begin` of a range-for calls for an iterator of a class ([stmt.ranged] 1), an
+    // lvalue: the class's own operator or a base's, or a free one ([over.match.oper] 3), a hidden friend among them. in is
+    // the class of a member, or the one that a friend is written in; args are the call's template arguments, the class's
+    // first.
+    struct IteratorOperator
+    {
+      FunctionDecl* function = nullptr;
+      const Ty* in = nullptr;
+      TemplateArgs args;
+      bool isMember = false;
+    };
+    IteratorOperator iteratorOperator(P op, const Ty* iterator, Node* at);
+    // The call of it for the iterator at that place.
+    Value callIteratorOperator(P op, const std::string& iterator, const Ty* iteratorTy, Node* at);
+    // The type of `*__begin`: a pointer's pointee as an lvalue, else the result of the operator* that it calls.
+    const Ty* elementTypeOf(const Ty* iterator, Node* at);
+    // Whether an element of elementTy is an lvalue of the loop variable's own type vt, which a reference refers to and a
+    // value copies, by no constructor template that takes it better (templateTakesObject); or an owner that vt reads
+    // (elementIsOwnerRead).
+    bool elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at);
+    // Whether a loop variable of type vt, a non-const lvalue reference, binds an object that an element of elementTy names:
+    // the element, its base's part, or the lvalue that a conversion function of it gives.
+    bool variableRefersToElement(const Ty* elementTy, const Ty* vt, Node* at);
 

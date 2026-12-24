@@ -1,6 +1,6 @@
-// The driver: the command line's options, the report, usage and the version; parallelFor; the
-// declarations, in namespace driver (Driver.hpp includes this), the definitions in Options.cpp
-// (main.cpp split, stage 2, 2026-11-05, moved without a change).
+// The driver: the command line's options, the report, usage and the version; the declarations, in
+// namespace driver (Driver.hpp includes this), the definitions in Options.cpp (main.cpp split, stage 2,
+// 2026-11-05, moved without a change).
   inline bool quietOutput = false;
   int report(const char* format, ...);
 
@@ -33,6 +33,7 @@
     bool thisReference = false; // --this-reference: required `this.` and `this` the object (design.md 23c, 23d), not in the standard library's files
     bool thisReferenceWarnings = false; // --this-reference-warnings
     bool plainEnumWarnings = false; // --plain-enum-warnings
+    bool charSignWarnings = false; // --char-sign-warnings (and --convert of a build with -funsigned-char, convertCharUnsigned)
     bool structRule = true;      // design.md "struct and class" (--struct-rule, the default)
     bool cTypeWarnings = false;  // --c-type-warnings
     bool quiet = false;
@@ -76,6 +77,9 @@
     const SourceConfiguration* configuration = nullptr; // converting: the #if branches the front end and the converter keep
     std::set<std::string, std::less<>> specifierMacros;  // converting C++: its macros of specifier words (cppSpecifierMacroNames)
     std::set<std::string, std::less<>> specializationMacros; // and those of them that begin with `template<>`
+    std::set<std::string, std::less<>> nothingFunctionMacros; // and its function-like macros of nothing (cppSpecifierMacroNames)
+    std::set<std::string, std::less<>> valueMacros;       // and its object-like macros of values (cppSpecifierMacroNames)
+    std::map<size_t, ParsedFile::MacroPlaces> macroPlaces; // and by file, where those of the four are macros that are not in all of it
     std::string overridesDir;      // --overrides DIR: hand-written files that replace converted ones
     std::string convertBase;       // --convert-base DIR: --convert writes each file at its path below DIR
     std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries; // --convert-library NAME DIR (convert.hpp)
@@ -129,26 +133,3 @@
     uint64_t lines = 0;
     uint64_t errors = 0;
   };
-
-
-  template<typename F>
-  void parallelFor(size_t count, unsigned threads, F&& body)
-  {
-    std::atomic<size_t> next{0};
-    auto worker = [&]
-    {
-      for (;;)
-      {
-        size_t i = next.fetch_add(1, std::memory_order_relaxed);
-        if (i >= count)
-          return;
-        body(i);
-      }
-    };
-    std::vector<std::thread> pool;
-    for (unsigned t = 1; t < threads; ++t)
-      pool.emplace_back(worker);
-    worker();
-    for (auto& t : pool)
-      t.join();
-  }

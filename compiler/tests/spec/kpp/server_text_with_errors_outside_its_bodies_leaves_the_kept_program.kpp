@@ -1,0 +1,217 @@
+// spec: a compile server's build of a text with a parse error outside its functions' bodies (a brace never closed, a parameter list without its end, a string without its end), which no kept program follows, is one from scratch that stops at the error, and leaves the program of the build before it the kept one: the next build, the text whole again, is an edit of that program (docs/compile-speed.md, "Edits with errors stay incremental"), as is one that takes the whole text back
+// found in the game, 2026-12-22: a brace left out made the build of the corrected text one from scratch, 2.95 s, where an edit of a body takes 0.3 s
+//--- step: the program
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 6 12
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3;
+}
+//--- step: a brace never closed
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: thrice.kpp:
+// error: parse error(s): no code generated
+// log: the program of the build before these errors stays the kept one
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  return x * 3 + 1;
+}
+//--- step: the brace there, and an edit of another file
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 7 13
+// log: file(s) changed (0 with whole functions)
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2 + 1;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: a parameter list without its end, a function added below it
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: parse error(s): no code generated
+// log: the program of the build before these errors stays the kept one
+//--- file: twice.kpp
+i32 twice(i32 x
+{
+  return x * 2 + 1;
+}
+i32 two()
+{
+  return 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: the file still with an error, another one
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: parse error(s): no code generated
+// log: the program of the build before these errors stays the kept one
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * two() + 1;
+}
+i32 two()
+{
+  return 2;
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: the file whole, with the function added
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 5 13
+// log: file(s) changed (1 with whole functions)
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * two() - 1;
+}
+i32 two()
+{
+  return 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: a statement half written, in a body the parser closes: the kept program follows it
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: parse error(s): no code generated
+// log: file(s) changed (0 with whole functions)
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * two() - ;
+}
+i32 two()
+{
+  return 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: and then the body never closed
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: parse error(s): no code generated
+// log: the program of the build before these errors stays the kept one
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * two() - 1;
+i32 two()
+{
+  return 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}
+//--- step: the text of the last build that had none taken back
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 5 13
+// log: file(s) changed (0 with whole functions)
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * two() - 1;
+}
+i32 two()
+{
+  return 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  if (x > 100)
+  {
+    return 0;
+  }
+  return x * 3 + 1;
+}

@@ -26,7 +26,7 @@ auto codegen::Emitter::markEH() -> void
     return;
   handlerDeclared = true;
   if (declaredNames.claim(personality()))
-    decls += "declare i32 " + personality() + "(...)\n";
+    append(decls, "declare i32 ", personality(), "(...)\n");
 }
 
 auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& callee, bool mayThrow) -> void
@@ -36,7 +36,7 @@ auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& ca
   std::string dest = mayThrow && funcletOverride.empty() ? unwindDestination() : std::string();
   if (dest.empty())
   {
-    fn += "  " + prefix + "call " + callee + bundle() + "\n";
+    append(fn, "  ", prefix, "call ", callee, bundle(), "\n");
     return;
   }
   markEH();
@@ -47,9 +47,9 @@ auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& ca
   // battery, 2026-11-06, classes/member_whose_constructor_throws_is_not_destroyed). However the
   // blocks are laid out, a call before an invoke now returns to this nop, outside the entry.
   if (sh.target.seh())
-    fn += "  call void asm sideeffect \"nop\", \"\"() #0" + bundle() + "\n";
+    append(fn, "  call void asm sideeffect \"nop\", \"\"() #0", bundle(), "\n");
   std::string cont = newLabel("invoke.cont");
-  fn += "  " + prefix + "invoke " + callee + bundle() + " to label %" + cont + " unwind label %" + dest + "\n";
+  append(fn, "  ", prefix, "invoke ", callee, bundle(), " to label %", cont, " unwind label %", dest, "\n");
   startBlock(cont);
   // And a nop at the return address, as MSVC puts one after a call in a __try: __C_specific_handler's
   // scope entry for this call ends at its return address + 1, and that byte must be no other block's.
@@ -68,7 +68,7 @@ auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& ca
   // once the call is inlined. Not written where exceptions are Itanium's (until 2026-11-24 it was,
   // on every target): their call-site tables have no such byte.
   if (sh.target.seh())
-    fn += "  call void asm sideeffect \"nop\", \"\"() #0" + bundle() + "\n"; // (in a funclet, as its own)
+    append(fn, "  call void asm sideeffect \"nop\", \"\"() #0", bundle(), "\n"); // (in a funclet, as its own)
 }
 
 auto codegen::Emitter::unwindDestination() -> std::string
@@ -118,8 +118,8 @@ auto codegen::Emitter::noexceptDispatch() -> std::string
   usesNoexceptFilter = true;
   std::string block = newLabel("noexcept.dispatch"), handlerL = newLabel("noexcept.handler"), cs = newTemp(), pad = newTemp();
   cleanupPads["seh.noexcept"] = block;
-  ehBlocks += block + ":\n  " + cs + " = catchswitch within none [label %" + handlerL + "] unwind to caller\n" + handlerL + ":\n  " + pad +
-              " = catchpad within " + cs + " [ptr @kpp.eh.filter.noexcept]\n  unreachable\n";
+  append(ehBlocks, block, ":\n  ", cs, " = catchswitch within none [label %", handlerL, "] unwind to caller\n", handlerL, ":\n  ", pad,
+              " = catchpad within ", cs, " [ptr @kpp.eh.filter.noexcept]\n  unreachable\n");
   return block;
 }
 
@@ -129,8 +129,8 @@ auto codegen::Emitter::cleanupChain(const std::vector<Object>& objects, size_t f
     return next;
   std::string key = next + "|" + parent;
   for (size_t i = from; i < objects.size(); ++i)
-    key += "|" + objects[i].addr + (objects[i].freeMemory ? "~" + objects[i].freeCall : "") + (objects[i].exception ? "!" : "") +
-           (objects[i].builtFlag.empty() ? "" : "?" + objects[i].builtFlag); // (one built for sure is another pad)
+    append(key, "|", objects[i].addr, (objects[i].freeMemory ? "~" + objects[i].freeCall : ""), (objects[i].exception ? "!" : ""),
+           (objects[i].builtFlag.empty() ? "" : "?" + objects[i].builtFlag)); // (one built for sure is another pad)
   auto it = cleanupPads.find(key);
   if (it != cleanupPads.end())
     return it->second;
@@ -154,12 +154,12 @@ auto codegen::Emitter::cleanupChain(const std::vector<Object>& objects, size_t f
   bool savedTerminated = blockTerminated;
   fn.clear();
   startBlock(padLabel);
-  fn += "  " + pad + " = cleanuppad within " + (parent.empty() ? "none" : parent) + " []\n";
+  append(fn, "  ", pad, " = cleanuppad within ", (parent.empty() ? "none" : parent), " []\n");
   funcletOverride = pad;
   for (size_t i = from; i < from + count; ++i)
     destroyObject(objects[i]);
   funcletOverride = savedOverride;
-  fn += "  cleanupret from " + pad + " unwind " + (rest.empty() ? "to caller" : "label %" + rest) + "\n";
+  append(fn, "  cleanupret from ", pad, " unwind ", (rest.empty() ? "to caller" : "label %" + rest), "\n");
   ehBlocks += fn;
   fn = std::move(savedFn);
   currentBlock = savedBlock;

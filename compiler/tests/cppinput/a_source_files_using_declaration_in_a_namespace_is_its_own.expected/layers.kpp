@@ -1,0 +1,25 @@
+namespace lib
+{
+namespace pencil
+{
+struct Frame
+{
+  i32 number = 4;
+};
+struct Layer
+{
+  Frame frame;
+  i32 frames() const { return this->frame.number; }
+};
+inline i32 scale(i32 x) { return 2 * x; }
+}
+namespace anim
+{
+struct Layer
+{
+  i32 count = 5;
+  i32 strips() const { return this->count; }
+};
+inline i32 scale(i32 x) { return 3 * x; }
+}
+}

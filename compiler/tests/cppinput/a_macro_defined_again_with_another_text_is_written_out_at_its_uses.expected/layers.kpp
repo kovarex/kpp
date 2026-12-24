@@ -1,0 +1,33 @@
+// A header that defines LAYER_NAME and LAYER_COUNT twice, which leaves its includers the second texts, UNIT twice
+// with SQUARE naming it, 4 in small_square() and 9 in its includers, and STEP in each of two methods' bodies, their
+// constants.
+
+// macro written out at its uses: LAYER_NAME
+// macro written out at its uses: LAYER_COUNT
+i32 layer_base();
+
+// macro written out at its uses: LAYER_NAME
+// macro written out at its uses: LAYER_COUNT
+i32 layer_top();
+
+// macro written out at its uses: UNIT
+// macro written out at its uses: SQUARE
+inline i32 small_square() { return (2 * 2); }
+// macro written out at its uses: UNIT
+
+struct Layer
+{
+  i32 index;
+
+  i32 scaled() const
+  {
+static constexpr auto STEP = 2;
+    return this->index * STEP;
+  }
+
+  i32 shifted() const
+  {
+static constexpr auto STEP = 3;
+    return this->index + STEP;
+  }
+};

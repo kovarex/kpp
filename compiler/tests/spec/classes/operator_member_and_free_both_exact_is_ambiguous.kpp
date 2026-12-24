@@ -1,0 +1,17 @@
+// spec: a class's member operator and a free operator that both take the operands exactly (`d - 5` with Difference::operator-(i32) const beside operator-(const Difference&, i32)) make the expression ambiguous, as in C++ ([over.match.oper] 3, [over.match.best]: neither is better), never the member taken; and a requirement probing it is not met
+// pending: kpp calls the member: one that takes the right operand exactly is taken without the free operators being looked at (Impl::memberOperatorExact, the walk's shortcut), so neither the error nor a probe's tie is seen (found 2026-12-14 by a matrix of requirements against clang's, run through the converter; clang: use of overloaded operator '-' is ambiguous)
+// error: operator_member_and_free_both_exact_is_ambiguous.kpp:14: error: the operator - on Difference and int32 is ambiguous: the class's member operator- and a free one take the operands equally well
+struct Difference
+{
+  i32 operator-(i32) const { return 1; }
+};
+
+i32 operator-(const Difference&, i32) { return 2; }
+
+i32 main()
+{
+  Difference d;
+  i32 n = d - 5;
+  std::println(n);
+  return 0;
+}

@@ -1,0 +1,10 @@
+namespace geometry
+{
+  template <> struct Traits<i32> { static i32 sides() { return 5; } };          // error
+  template <typename T> struct Traits<T*> { static i32 sides() { return 6; } }; // error
+
+  inline namespace v2
+  {
+    template <> struct Corners<i32> { static i32 count() { return 5; } }; // error
+  }
+}

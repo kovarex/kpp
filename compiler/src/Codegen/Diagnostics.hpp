@@ -68,6 +68,12 @@
     bool lambdaHoldsCheckerError(const Ty* t);
     // A construct the code generator cannot translate yet.
     [[noreturn]] void unsupported(Node* at, const std::string& what, bool shown = true) { fail(at, "codegen does not support " + what + " yet", shown); }
+    // More arguments than the function called has parameters for: the checker counted fewer (an expansion it typed as one
+    // argument). Never passed on: the function would read the first of them.
+    [[noreturn]] void tooManyArguments(Node* at, size_t given, size_t taken)
+    {
+      unsupported(at, "a call with " + std::to_string(given) + " arguments of a function that takes " + std::to_string(taken));
+    }
     // Whether t (through references and pointers) is an undeclared type's placeholder class the
     // checker reported where it is written: what fails on it follows from that error.
     bool followsUndeclared(const Ty* t);

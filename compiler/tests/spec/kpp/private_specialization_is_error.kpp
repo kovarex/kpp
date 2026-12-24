@@ -1,0 +1,44 @@
+// spec: `private` on a specialization is an error (design.md 15): a specialization declares no name, it is its template's and is seen wherever the template is; a function template's explicit specialization, a class template's explicit and partial specializations and a variable template's specialization
+// factorio: none; a silent wrong answer until 2026-12-20: `private template <> i32 kind<f64>(f64)` was the specialization every file's `kind(2.0)` called, and a private variable template specialization hid its template in its file
+// error: private_specialization_is_error.kpp:22: error: private is for a declaration that declares a name, and a specialization declares none
+// error: private_specialization_is_error.kpp:25: error: private is for a declaration that declares a name, and a specialization declares none
+// error: private_specialization_is_error.kpp:31: error: private is for a declaration that declares a name, and a specialization declares none
+// error: private_specialization_is_error.kpp:37: error: private is for a declaration that declares a name, and a specialization declares none
+template <typename T>
+i32 kind(T)
+{
+  return 1;
+}
+
+template <typename T>
+struct Box
+{
+  T value;
+};
+
+template <typename T>
+constexpr i32 width = 4;
+
+private template <>
+i32 kind<f64>(f64) { return 100; }
+
+private template <>
+struct Box<bool>
+{
+  u8 bits = 0;
+};
+
+private template <typename T>
+struct Box<T*>
+{
+  u8 bits = 0;
+};
+
+private template <>
+constexpr i32 width<f64> = 8;
+
+int main()
+{
+  std::println(kind(2.0), " ", sizeof(Box<bool>), " ", sizeof(Box<i32*>), " ", width<f64>);
+  return 0;
+}

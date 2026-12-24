@@ -84,7 +84,8 @@ private:
 public:
   // Symbols
 
-  void sym_copy(SymRef dst, SymRef src);
+  /// kpp: offset bytes after src (an alias at an offset into it).
+  void sym_copy(SymRef dst, SymRef src, i64 offset = 0);
 
 private:
   [[nodiscard]] SymRef
@@ -193,6 +194,12 @@ class AssemblerElfX64 final : public AssemblerElf {
   static const TargetInfoElf TARGET_INFO;
 
 public:
+  /// kpp: x86-64's relocations, which CompilerX64 takes from its assembler
+  /// (coff::AssemblerCoffX64's are COFF's): a 32-bit offset from the field and
+  /// a call's.
+  static constexpr u32 R_X64_PC32 = R_X86_64_PC32;
+  static constexpr u32 R_X64_CALL = R_X86_64_PLT32;
+
   explicit AssemblerElfX64() : AssemblerElf(TARGET_INFO) {}
 };
 

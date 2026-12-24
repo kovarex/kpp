@@ -1,0 +1,16 @@
+// spec: a variable template's specialization, full or partial, may stand before the template, as a whole program's declarations stand in any order (design.md section 4): a use of the name is the template's
+// found by the Blender conversion (2026-12-22): BLI_generic_virtual_array.hh specializes is_trivial_extended_v, a template of BLI_memory_utils.hh, which the folder's order puts after it ("'is_trivial_extended_v' is a variable, not a template")
+struct Plain { i32 x; };
+template<> inline constexpr bool isPlain<Plain> = true;
+template<typename T> inline constexpr bool isPlain<T*> = false;
+template<typename T> inline constexpr bool isPlain = std::isIntegral<T>;
+template<typename T> inline constexpr bool isKept = isPlain<T> || std::isSame<T, f32>;
+template<typename T> i32 kind() { return isPlain<T> ? 1 : 2; }
+static_assert(isPlain<Plain>);
+static_assert(!isPlain<std::String>);
+int main()
+{
+  std::println(isPlain<i32>, " ", isPlain<i32*>, " ", isKept<Plain>, " ", isKept<f32>, " ", isKept<f64>);
+  std::println(kind<Plain>(), " ", kind<f32>(), " ", kind<Plain*>());
+  return 0;
+}

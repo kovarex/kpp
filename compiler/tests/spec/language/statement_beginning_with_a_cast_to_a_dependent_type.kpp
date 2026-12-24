@@ -1,0 +1,29 @@
+// spec: a statement that begins with a functional cast to a dependent type, `typename T::Domain(id).fill(out);`, is an expression: the cast's parentheses are followed by a member's access, which no declarator is; `typename T::Domain local(id);` declares (`62`)
+// unreal: Shader.h's SHADER_USE_PERMUTATION, `typename ShaderClass::FPermutationDomain(PermutationID).ToSpecializationConstantArray(SpecConsts);`: "expected ';' after declaration (at '.')"
+struct Domain
+{
+  i32 id;
+  Domain(i32 i) : id(i) {}
+  void fill(i32& out) const { out = this.id * 2; }
+  const Domain* self() const { return &this; }
+};
+
+struct Shader
+{
+  using FPermutationDomain = Domain;
+};
+
+template <typename ShaderClass> i32 run(i32 permutation)
+{
+  i32 out = 0;
+  typename ShaderClass::FPermutationDomain(permutation).fill(out);
+  typename ShaderClass::FPermutationDomain{permutation + 1}.self()->fill(out);
+  typename ShaderClass::FPermutationDomain local(permutation);
+  return out + local.id;
+}
+
+i32 main()
+{
+  std::println(run<Shader>(20));
+  return 0;
+}

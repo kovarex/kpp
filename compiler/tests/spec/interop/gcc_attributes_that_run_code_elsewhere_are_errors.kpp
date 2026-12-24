@@ -1,0 +1,41 @@
+// spec: GCC's constructor attribute where no function runs at startup by it, and its attributes that run other code at another time or place, are errors (design.md, "Globals")
+// found by Blender's cpucheck library: kpp skipped each of them without a word
+// error: 13: error: GCC's constructor attribute with a priority is not supported
+// error: 15: error: GCC's constructor attribute, which makes a function run at startup, goes on the definition of a function without parameters
+// error: 17: error: GCC's constructor attribute, which makes a function run at startup, goes on the definition of a function without parameters
+// error: 20: error: GCC's constructor attribute, which makes a function run at startup, goes on the definition of a function without parameters
+// error: 25: error: GCC's constructor attribute, which makes a function run at startup, goes on the definition of a function without parameters
+// error: 28: error: GCC's destructor attribute is not supported: std::atexit gives the program's end a function to call
+// error: 32: error: GCC's init_priority attribute is not supported
+// error: 36: error: GCC's cleanup attribute is not supported: a class's destructor does what a variable's end is to do
+// error: 41: error: GCC's alias, ifunc and weakref attributes, by which a function has another's code, are not supported
+
+__attribute__((constructor(101))) void early() {}
+
+__attribute__((constructor)) void declared();
+
+[[gnu::constructor]] void taking(i32) {}
+
+template <typename T>
+[[gnu::constructor]] void generic()
+{}
+
+class Holder
+{
+  [[gnu::constructor]] static void member() {}
+};
+
+[[gnu::destructor]] void late() {}
+
+struct Plain
+{};
+[[gnu::init_priority(200)]] Plain plain;
+
+i32 main()
+{
+  [[gnu::cleanup(late)]] i32 value = 0;
+  (void)value;
+  return 0;
+}
+
+extern "C" [[gnu::alias("late")]] void other();

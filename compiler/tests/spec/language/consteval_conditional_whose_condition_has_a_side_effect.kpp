@@ -1,0 +1,142 @@
+// spec: at compile time `step(state) ? a : b` of two lvalues, its condition with a side effect, evaluates the condition once and is the one it picks, as at run time: assigned to, incremented, a member function called on it (one that returns the object, called again), a reference (a local, a parameter, a member, a function's result, a loop's range) bound to it, its address taken
+// found by the visibility lists' thread (2026-12-22): a member function ran on a copy of the one picked, whose change was lost (`200000` where the program computes 200102, a silent wrong answer), a const reference member kept a copy, and the rest were no constant
+struct State
+{
+  i32 calls = 0;
+};
+struct Counter
+{
+  constexpr Counter& more()
+  {
+    ++this.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+struct View
+{
+  const i32& r;
+};
+constexpr i32 NUMBERS[3] = {1, 2, 3};
+constexpr i32 OTHERS[3] = {10, 20, 30};
+
+constexpr bool step(State& state)
+{
+  ++state.calls;
+  return state.calls % 2 == 1;
+}
+
+constexpr i32 memberCalls()
+{
+  State state;
+  Counter a;
+  Counter b;
+  (step(state) ? a : b).more().more();
+  (step(state) ? a : b).more();
+  return a.n + b.n * 100 + state.calls * 100000;
+}
+
+constexpr i32 assigned()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  ++(step(state) ? a : b);
+  (step(state) ? a : b) = 50;
+  (step(state) ? a : b) = (step(state) ? a : b) + 7;
+  return a + b * 100 + state.calls * 100000;
+}
+
+constexpr i32 bound()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  i32& r = step(state) ? a : b;
+  a = 5;
+  r = r + 1;
+  const i32& c = step(state) ? a : b;
+  b = 9;
+  return a + c * 100 + state.calls * 100000;
+}
+
+constexpr void twice(i32& n) { n = n * 2; }
+
+constexpr i32 changed(i32& n, const i32& seen)
+{
+  n = 9;
+  return seen;
+}
+
+constexpr i32 given()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  twice(step(state) ? a : b);
+  twice(step(state) ? a : b);
+  i32 seen = changed(a, step(state) ? a : b);
+  return seen + a * 10 + b * 100 + state.calls * 100000;
+}
+
+constexpr i32 member()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  View view{step(state) ? a : b};
+  a = 7;
+  return view.r + state.calls * 100000;
+}
+
+constexpr i32& picked(State& state, i32& a, i32& b) { return step(state) ? a : b; }
+
+constexpr i32 returned()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  picked(state, a, b) = 5;
+  picked(state, a, b) = 6;
+  return a + b * 100 + state.calls * 100000;
+}
+
+constexpr i32 address()
+{
+  State state;
+  i32 a = 1;
+  i32 b = 2;
+  i32* p = &(step(state) ? a : b);
+  *p = 30;
+  return a + b * 100 + state.calls * 100000;
+}
+
+constexpr i32 ranges()
+{
+  State state;
+  i32 one[2] = {1, 2};
+  i32 two[2] = {3, 4};
+  for (i32& n : step(state) ? one : two)
+    n = n * 10;
+  i32 sum = 0;
+  for (i32 n : step(state) ? NUMBERS : OTHERS)
+    sum = sum + n;
+  return one[0] + one[1] * 10 + two[0] * 1000 + sum * 10000 + state.calls * 10000000;
+}
+
+constexpr i32 MEMBER_CALLS = memberCalls();
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 BOUND = bound();
+constexpr i32 GIVEN = given();
+constexpr i32 MEMBER = member();
+constexpr i32 RETURNED = returned();
+constexpr i32 ADDRESS = address();
+constexpr i32 RANGES = ranges();
+
+i32 main()
+{
+  std::println(MEMBER_CALLS, " ", ASSIGNED, " ", BOUND, " ", GIVEN, " ", MEMBER, " ", RETURNED, " ", ADDRESS, " ", RANGES);
+  std::println(memberCalls(), " ", assigned(), " ", bound(), " ", given(), " ", member(), " ", returned(), " ", address(), " ", ranges());
+  return 0;
+}

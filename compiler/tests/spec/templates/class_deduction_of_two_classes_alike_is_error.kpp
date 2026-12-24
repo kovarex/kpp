@@ -1,0 +1,27 @@
+// spec: design.md 3 (class template argument deduction, as in C++): two constructors or guides that take the arguments equally well and give different classes are an ambiguity ([over.match.class.deduct]): an error that names both classes. Until 2026-12-22 the first one declared gave the class, silently
+// error: class_deduction_of_two_classes_alike_is_error.kpp:20: error: the arguments of Two deduced from (int8*, int16*) are ambiguous between Two<int8*, int16> by the constructor (int8*, const int16*) and Two<int8, int16*> by the constructor (const int8*, int16*) ([over.match.class.deduct]): write them
+// error: class_deduction_of_two_classes_alike_is_error.kpp:21: error: the arguments of Two deduced from (int8*, int16*) are ambiguous between Two<int8*, int16> by the constructor (int8*, const int16*) and Two<int8, int16*> by the constructor (const int8*, int16*) ([over.match.class.deduct]): write them
+// error: class_deduction_of_two_classes_alike_is_error.kpp:23: error: the arguments of Guided deduced from (int32, int32) are ambiguous between Guided<int8> by the deduction guide (int32, int32) and Guided<int16> by the deduction guide (int32, int32) ([over.match.class.deduct]): write them
+template<typename T, typename U> struct Two
+{
+  Two(T, const U*) {}
+  Two(const T*, U) {}
+};
+template<typename T> struct Guided
+{
+  Guided(i32, i32) {}
+};
+template<typename T> Guided(T, i32) -> Guided<i8>;
+template<typename T> Guided(i32, T) -> Guided<i16>;
+i32 main()
+{
+  i8 a = 0;
+  i16 b = 0;
+  Two two(&a, &b);
+  auto* made = new Two(&a, &b);
+  delete made;
+  Guided guided{1, 2};
+  Guided<i8> written{1, 2};
+  Two<i8*, i16> right(&a, &b);
+  return 0;
+}

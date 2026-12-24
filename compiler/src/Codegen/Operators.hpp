@@ -43,7 +43,7 @@
       {
         if (c != OperatorCall::Function || !g)
           return std::string(operatorCallName(c));
-        return (m ? "the member " : "the free ") + qualifiedName(g) + " (" + locationOf(g, g->file) + ")";
+        return (m ? "the member " : "the free ") + writtenName(g) + " (" + locationOf(g, g->file) + ")";
       };
       std::string where = currentFunctionName.empty() ? std::string() : " (in " + currentFunctionName + ")";
       error(const_cast<E*>(e), "decision check: codegen calls " + describe(call, f, member) + ", the checker chose " +
@@ -111,6 +111,11 @@
       return choicesRecorded && e->call == OperatorCall::Function ? e->callee : nullptr;
     }
 
+    // The free operator*(const G&) that `*g` calls: the one the checker chose, or for a node it left undecided (a
+    // range-for's element, which no walk typed) the one found here. Null for a class's own operator*, its conversion to a
+    // pointer and the built-in one.
+    FunctionDecl* freeDereference(UnaryExpr* u);
+
     // The class that declares member f, objectTy's own class or one of its bases (as instantiated for
     // objectTy): where a member the checker chose is called. Null when none does.
     const Ty* declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at);
@@ -144,6 +149,12 @@
     void emitBranch(const std::string& target);
 
     void startBlock(const std::string& name);
+
+    // What follows is a function's body, its parameters stored: with --sanitize address a block of its own. LLVM's pass takes
+    // each store of a parameter among those the entry block starts with for the parameter's own and moves it to the function's
+    // start (findStoresToUninstrumentedArgAllocas), ahead of what the body gave the same slot before: clang's code stores a
+    // parameter it loaded from its slot, kpp's the parameter itself.
+    void startBody();
 
     // Call expression. sret: where to construct a class result (empty: a temporary).
     Value callValue(CallExpr* c, const std::string& sret);

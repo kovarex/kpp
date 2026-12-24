@@ -1,0 +1,70 @@
+// spec: the name of a using-directive is looked up among the namespaces alone ([basic.lookup.udir] 1): a data member, a function, a class, a variable, a parameter or a local of the name, in the class around, in its base or in a block, hides none, and a namespace alias is one
+// found converting Unreal's Lyra (2026-12-22): `FGrainDelay GrainDelay;` in a class whose member functions write `using namespace GrainDelay;` (MetasoundGrainDelayNode.cpp): the directive named the member and brought nothing in, silently, and 38 names were not declared
+namespace Generators
+{
+  struct Step { i32 value = 1; };
+  i32 make(i32 x) { return x + 100; }
+  constexpr i32 count = 3;
+  namespace deeper { i32 most() { return 7; } }
+}
+namespace graph
+{
+  namespace Filters { i32 make(i32 x) { return x + 200; } i32 pass() { return 20; } }
+  i32 Splitters = 5;
+  struct Base { i32 deeper = 4; };
+  class Node : public Base
+  {
+  public:
+    i32 Generators = 2;
+    i32 Filters() { return 6; }
+    i32 inClass()
+    {
+      using namespace Generators;
+      i32 table[count] = {};
+      return make(this.Generators) + Step().value + i32(sizeof(table));
+    }
+    i32 outside();
+    i32 ofParameter(i32 Generators);
+    template<typename T> T inTemplate(T Generators)
+    {
+      using namespace Generators::deeper;
+      return T(most()) + Generators;
+    }
+    i32 inLambda()
+    {
+      auto f = [](i32 Filters) { using namespace Filters; return make(Filters); };
+      return f(1);
+    }
+  };
+}
+namespace Splitters { i32 split() { return 9; } }
+
+i32 graph::Node::outside()
+{
+  using namespace Generators;
+  using namespace Filters;
+  using namespace deeper;
+  return pass() * 100 + most() * 10 + this.deeper;
+}
+
+i32 graph::Node::ofParameter(i32 Generators)
+{
+  using namespace Generators;
+  return make(Generators) * 10 + count;
+}
+
+namespace graph
+{
+  i32 inNamespace() { using namespace Splitters; return split() + Splitters; }
+}
+
+i32 Shapes = 1;
+namespace alias { namespace Shapes = Generators; i32 count2() { i32 Shapes = 2; using namespace Shapes; return count + Shapes; } }
+
+i32 main()
+{
+  graph::Node node;
+  std::println(node.inClass(), " ", node.outside(), " ", node.ofParameter(5), " ", node.inTemplate(1.5), " ", node.inLambda());
+  std::println(graph::inNamespace(), " ", alias::count2());
+  return 0;
+}

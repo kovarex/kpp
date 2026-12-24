@@ -10,7 +10,7 @@
 // macro written out at its uses: TOOLS_END
 
 namespace aud {
-i32 twice(i32 x) { return 2 * x; }
+private i32 twice(i32 x) { return 2 * x; }
 }
 
 namespace tools {

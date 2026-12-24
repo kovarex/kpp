@@ -3,6 +3,7 @@
 #include "source.hpp"
 
 #include "host.hpp"
+#include "allocator.hpp"
 #include "Project/UserSettings.hpp"
 
 // The compile server on Windows (a named pipe per key) and on POSIX hosts (a Unix domain socket per
@@ -20,9 +21,12 @@
 #include <condition_variable>
 #include <ctime>
 #include <fcntl.h>
+#include <fstream>
+#include <iterator>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sstream>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -105,6 +109,7 @@ namespace
 #include <algorithm>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // The protocol (docs/compile-speed.md, "The compile server: protocol"). One named pipe per key,
@@ -862,11 +867,34 @@ namespace
 {
 
 #ifndef _WIN32
+  // Whether process pid has ended. A server's parent is the system's first process, once the client that started it is gone; in a
+  // container that is any program, which may never ask how its children ended: they stay as zombies, whose threads are all gone.
+  bool hasEnded(pid_t pid)
+  {
+    if (kill(pid, 0) != 0 && errno == ESRCH)
+      return true;
+#ifdef __linux__
+    std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
+    const std::string stat((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const size_t name = stat.rfind(')'); // (`PID (NAME) STATE`, sixteen numbers, then how many threads)
+    if (name == std::string::npos)
+      return false;
+    std::istringstream fields(stat.substr(name + 1));
+    std::string state, threads;
+    fields >> state;
+    for (int i = 0; i < 17; ++i)
+      fields >> threads;
+    return state == "Z" && threads == "1";
+#else
+    return false;
+#endif
+  }
+
   // Waits up to ms for process pid to end (another process's: polled); true when it has.
   bool waitForEnd(pid_t pid, int ms)
   {
     auto start = std::chrono::steady_clock::now();
-    while (kill(pid, 0) == 0 || errno != ESRCH)
+    while (!hasEnded(pid))
     {
       if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(ms))
         return false;
@@ -934,6 +962,25 @@ namespace
   std::atomic<bool> busy{false};
   std::atomic<int64_t> lastActivity{0};
   std::atomic<size_t> arrivals{0}; // the clients that reached the server, counted before it takes each (runServer)
+
+  // Once the server has waited this long after a request, the allocator's free memory goes back to the system
+  // (allocator.hpp): what a build's threads freed stays mapped otherwise. After the request's own freeing, which
+  // goes on for some seconds past its answer, and outside every lock: a client that comes does not wait for it.
+  const int64_t trimAfterSeconds = 30;
+  const size_t trimKeepBytes = size_t(256) << 20;
+  std::atomic<int64_t> trimmedActivity{-1};
+
+  int64_t nowSeconds();
+
+  void trimWhenWaiting()
+  {
+    int64_t activity = lastActivity;
+    if (busy || nowSeconds() - activity < trimAfterSeconds || trimmedActivity == activity)
+      return;
+    trimmedActivity = activity;
+    size_t bytes = allocator::trim(trimKeepBytes);
+    logLine("waited %llds: %zu MB of free memory given back", (long long)trimAfterSeconds, bytes >> 20);
+  }
 
   int64_t nowSeconds()
   {
@@ -1063,6 +1110,7 @@ namespace
     int exitCode = 0;
     std::vector<std::string> outputs;
     std::vector<std::string> left, stamps; // every file it left, and each one's stamp then
+    std::unordered_map<std::string, size_t> places; // each one's place by its path in normal form (leftAsKept, asked of every module's)
   };
   KeptBuild kept;
   bool replayOff = false; // --verify-incremental's build from scratch
@@ -1077,8 +1125,12 @@ namespace
     kept.outputs = s.outputs;
     kept.left = s.left ? s.left() : s.outputs;
     kept.stamps.clear();
+    kept.places.clear();
     for (const std::string& o : kept.left)
+    {
+      kept.places.emplace(std::filesystem::path(o).lexically_normal().string(), kept.stamps.size());
       kept.stamps.push_back(stampOf(o));
+    }
   }
 
   // Ends the forwarding of the build's output once all of it is through (captured and sent).
@@ -1737,11 +1789,8 @@ bool leftAsKept(const std::string& path)
 {
   if (!kept.valid)
     return false;
-  std::string want = std::filesystem::absolute(path).lexically_normal().string();
-  for (size_t i = 0; i < kept.left.size(); ++i)
-    if (std::filesystem::path(kept.left[i]).lexically_normal().string() == want)
-      return stampOf(kept.left[i]) == kept.stamps[i];
-  return false;
+  auto place = kept.places.find(std::filesystem::absolute(path).lexically_normal().string());
+  return place != kept.places.end() && stampOf(kept.left[place->second]) == kept.stamps[place->second];
 }
 
 void buildDone(int exitCode)
@@ -1759,6 +1808,7 @@ void buildDone(int exitCode)
   }
   fflush(stdout);
   fflush(stderr);
+  host::sayDone(exitCode); // (a project build's --no-server compile: the project build goes on while this ends)
   _exit(exitCode);
 }
 
@@ -2245,6 +2295,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       std::this_thread::sleep_for(std::chrono::seconds(2));
       // (the project's servers are looked at outside the lock, which a client that comes meanwhile waits for: one that
       // came, counted in arrivals, keeps this server, and its build makes it the one used last)
+      trimWhenWaiting();
       size_t seen = arrivals;
       std::string beyond;
       bool limited = !busy && beyondProjectLimit(key, beyond);
@@ -2359,6 +2410,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       // (the project's servers are looked at outside the lock, which a client that comes meanwhile
       // waits for: one that came, counted in arrivals, keeps this server, and its build makes it the
       // one used last)
+      trimWhenWaiting();
       size_t seen = arrivals;
       std::string beyond;
       bool limited = !busy && beyondProjectLimit(key, beyond);

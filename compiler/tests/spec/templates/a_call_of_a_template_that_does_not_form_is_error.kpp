@@ -1,0 +1,78 @@
+// spec: a call whose one candidate does not form for the arguments ([temp.deduct] 8) is an error that names them and what does not form: a constant or an alias template in a parameter's type, the result type, a template parameter's default argument or type; or the member that the template may not use, `&T::info`, `T::Id` or `T::field` of a private one
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:67: error: no byAlias takes (const None): with T = None, a constant or an alias template in its type does not form (line 44)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:68: error: no byAlias takes (const Secret): with T = Secret, its type does not form, as Secret::info is private (line 44)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:69: error: no byAddress takes (const None): with T = None, a constant or an alias template in its type does not form (line 47)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:70: error: no byAddress takes (const Secret): with T = Secret, its type does not form, as Secret::info is private (line 47)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:71: error: no bySize takes (const None): with T = None, a constant or an alias template in its type does not form (line 50)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:72: error: no bySize takes (const Secret): with T = Secret, its type does not form, as Secret::field is private (line 50)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:73: error: no byCall takes (const None): with T = None, its result type does not form (line 53)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:74: error: no byCall takes (const Secret): with T = Secret, its result type does not form (line 53)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:75: error: no byDefault takes (const None): with T = None, a template parameter's default argument or type does not form (line 56)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:76: error: no byDefault takes (const Secret): with T = Secret, U = int32, a template parameter's default argument or type does not form, as Secret::Id is private (line 56)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:77: error: no bySizeOfAll takes (const None): with T = None, a template parameter's default argument or type does not form (line 59)
+
+struct Open
+{
+  i32 info() const { return 1; }
+  i32 field = 2;
+  using Id = i64;
+};
+
+struct None
+{
+  i32 other = 3;
+};
+
+class Secret
+{
+public:
+  i32 shown = 4;
+
+private:
+  i32 info() const { return this.shown + this.field; }
+  i32 field = 5;
+  using Id = i32;
+};
+
+template<typename T, T V>
+struct Helper {};
+
+template<typename T>
+using InfoOf = Helper<i32 (T::*)() const, &T::info>;
+
+template<typename T>
+i32 byAlias(const T&, InfoOf<T>* = nullptr) { return 1; }
+
+template<typename T>
+i32 byAddress(const T&, Helper<i32 (T::*)() const, &T::info>* = nullptr) { return 1; }
+
+template<typename T>
+i32 bySize(const T&, i32 (*)[sizeof(T::field)] = nullptr) { return 1; }
+
+template<typename T>
+auto byCall(const T& t) -> decltype(t.info()) { return t.info(); }
+
+template<typename T, typename U = T::Id>
+i32 byDefault(const T&) { return i32(sizeof(U)); }
+
+template<typename T, std::EnableIf<(sizeof(T) > 4), i32>::type = 0>
+i32 bySizeOfAll(const T&) { return 1; }
+
+i32 main()
+{
+  const Open open;
+  const None none;
+  const Secret secret;
+  std::println(byAlias(open) + byAddress(open) + bySize(open) + byCall(open) + byDefault(open) + bySizeOfAll(open));
+  std::println(byAlias(none));
+  std::println(byAlias(secret));
+  std::println(byAddress(none));
+  std::println(byAddress(secret));
+  std::println(bySize(none));
+  std::println(bySize(secret));
+  std::println(byCall(none));
+  std::println(byCall(secret));
+  std::println(byDefault(none));
+  std::println(byDefault(secret));
+  std::println(bySizeOfAll(none));
+}

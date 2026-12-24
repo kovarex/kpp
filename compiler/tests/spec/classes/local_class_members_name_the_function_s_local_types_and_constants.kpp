@@ -1,0 +1,54 @@
+// spec: a class a function's body declares names the function's own enumerations, classes and constants declared above it, as C++ looks up a name in the function after the class's scope ([basic.lookup.unqual]), wherever its code is typed or run: its member functions and its data members' default initializers, at compile time and at run time, in a function template's instances too, where the program declares an enumeration, a class and a constant of the same names: `110 110 1004 1004 1011`, as clang++ prints
+// found while fixing an edit fuzzer finding (2026-12-14, seed 131, language/consteval_local_class_definitions): a walk of a local class's member on its own (the evaluator's copy of a member function or of a data member's initializer, code generation's of an instance's member) saw none of the function's locals, so `Step::One` there was the program's Step: `1100 110 10031 10031 10038`, and the static assertion failed
+enum class Step : i32 { One = 10 };
+
+struct Inner
+{
+  static constexpr i32 one() { return 20; }
+};
+
+constexpr i32 limit = 30;
+
+constexpr i32 counted()
+{
+  enum class Step : i32 { One = 1 };
+  struct Inner
+  {
+    static constexpr i32 one() { return 2; }
+  };
+  constexpr i32 limit = 3;
+  struct Counter
+  {
+    i32 n = Inner::one() + i32(Step::One) * 100;
+    constexpr i32 next() { return this.n += i32(Step::One) + limit; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+template <typename T>
+constexpr i32 sized()
+{
+  enum class Step : i32 { One = 1 };
+  struct Inner
+  {
+    static constexpr i32 one() { return 2; }
+  };
+  struct Counter
+  {
+    i32 n = i32(Step::One) * 1000;
+    constexpr i32 next() const { return this.n + i32(Step::One) + Inner::one() + i32(sizeof(T)); }
+  };
+  return Counter{}.next();
+}
+
+constexpr i32 value = counted();
+constexpr i32 sizedValue = sized<i8>();
+static_assert(counted() == 110 && sized<i8>() == 1004);
+
+i32 main()
+{
+  std::println(value, " ", counted(), " ", sizedValue, " ", sized<i8>(), " ", sized<i64>());
+  return 0;
+}

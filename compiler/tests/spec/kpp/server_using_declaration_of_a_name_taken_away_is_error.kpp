@@ -1,0 +1,164 @@
+// spec: a compile server's build after an edit that takes away what a using-declaration names, or that makes it private to its file, no enumeration or an enumeration only declared under a `using enum`, has the error where the declaration is written, in a file the edit did not touch, as a build from scratch has it, and none after the edit that brings it back
+// found beside language/using_declaration_of_an_undeclared_global_name_is_error (2026-12-22), which nothing said until then
+//--- step: the program
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// expect: 3 10
+//--- file: lib.kpp
+i32 price(i32 x) { return x + 1; }
+enum class Coin : u8 { Penny, Dime };
+//--- step: the global price is private to its file
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// error: server_using_declaration_of_a_name_taken_away_is_error.kpp:7: error: 'price' is private to
+//--- file: lib.kpp
+private i32 price(i32 x) { return x + 1; }
+i32 same(i32 x) { return price(x); }
+enum class Coin : u8 { Penny, Dime };
+//--- step: it is the program's again
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// expect: 3 10
+//--- file: lib.kpp
+i32 price(i32 x) { return x + 1; }
+enum class Coin : u8 { Penny, Dime };
+//--- step: it is renamed
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// error: server_using_declaration_of_a_name_taken_away_is_error.kpp:7: error: 'price' is not declared
+//--- file: lib.kpp
+i32 cost(i32 x) { return x + 1; }
+enum class Coin : u8 { Penny, Dime };
+//--- step: the enumeration is a class
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// error: server_using_declaration_of_a_name_taken_away_is_error.kpp:8: error: `using enum` names an enumeration, and 'Coin' is none
+//--- file: lib.kpp
+i32 price(i32 x) { return x + 1; }
+struct Coin { i32 cents = 1; };
+//--- step: the enumeration is only declared
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// error: server_using_declaration_of_a_name_taken_away_is_error.kpp:8: error: `using enum` brings an enumeration's enumerators, and 'Coin' is only declared (no definition in the program)
+//--- file: lib.kpp
+i32 price(i32 x) { return x + 1; }
+enum class Coin : u8;
+//--- step: all is as it was, the enumerators the other way round
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using enum Coin;
+
+    i32 pays(i32 x) { return price(x) + i32(Dime); }
+  }
+}
+
+i32 main()
+{
+  std::println(market::stall::pays(1), " ", market::price(1));
+  return 0;
+}
+// expect: 2 10
+//--- file: lib.kpp
+i32 price(i32 x) { return x + 1; }
+enum class Coin : u8 { Dime, Penny };

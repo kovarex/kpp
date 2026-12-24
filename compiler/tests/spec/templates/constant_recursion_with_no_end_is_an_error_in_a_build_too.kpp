@@ -1,0 +1,33 @@
+// spec: a template recursion with no end through static members is an error in a build too, as in a check without code, and the build ends: `static constexpr i32 value = N + Sum<N - 1>::value;` asked from Sum<-1>, which no specialization below ends, is no constant past 1024 constants nested; a static member built at startup, `static i32 value = N + Count<N - 1>::value;`, is an error past 1024 instances' members nested one in the next's initializer, where clang stops too ("recursive template instantiation exceeded maximum depth of 1024", at Count<-1025>)
+// error: constant_recursion_with_no_end_is_an_error_in_a_build_too.kpp:8: error: the constexpr variable value of Sum<-1> is no constant the compiler could evaluate: constants nested more than 1024 deep (each name's value needing the next one's, as a template recursion does)
+// error: constant_recursion_with_no_end_is_an_error_in_a_build_too.kpp:20: error: static members of class templates' instances nested more than 1024 deep (each one's initializer naming the next one's, as a template recursion with no end does): value of Count<-1025> is not built
+// found: fuzz seed 121 (2026-12-14): a build of the constexpr one never ended (a check without code stopped at its error in 0.3 s): code generation, which runs after the checker's errors, built each instance's member at startup, each one's constructor holding the next one's, its constant past the limit again; the one built at startup crashed the compiler (its stack)
+template<i32 N>
+struct Sum
+{
+  static constexpr i32 value = N + Sum<N - 1>::value;
+};
+
+template<>
+struct Sum<0>
+{
+  static constexpr i32 value = 0;
+};
+
+template<i32 N>
+struct Count
+{
+  static i32 value = N + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = 0;
+};
+
+i32 main()
+{
+  std::println(Sum<-1>::value, " ", Count<-1>::value);
+  return 0;
+}

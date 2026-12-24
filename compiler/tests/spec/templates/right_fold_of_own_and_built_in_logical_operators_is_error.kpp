@@ -1,0 +1,24 @@
+// spec: [temp.variadic] 10: a right fold over `&&` or `||`, some of whose steps call an operator function and some are the built-in operator, is an error: the code generator evaluates a right fold's operands before its first step, and the built-in operator evaluates the rest of the fold only where its left operand asks for it
+// error: right_fold_of_own_and_built_in_logical_operators_is_error.kpp:22: error: codegen does not support a right fold over `&&` whose steps are the built-in operator and an operator function yet
+struct Tag
+{
+  i32 v = 0;
+
+  constexpr implicit Tag(i32 v) : v(v) {}
+  constexpr implicit operator bool() const { return this.v != 0; }
+};
+
+struct Box
+{
+  i32 v = 0;
+
+  constexpr implicit Box(i32 v) : v(v) {}
+  constexpr implicit operator bool() const { return this.v != 0; }
+};
+
+constexpr i32 operator&&(const Box& a, const Tag& b) { return a.v * 10 + b.v; }
+
+template <typename... T>
+auto all(T... v) { return (v && ...); }
+
+i32 main() { std::println(all(Tag(1), Box(3), Tag(4))); }

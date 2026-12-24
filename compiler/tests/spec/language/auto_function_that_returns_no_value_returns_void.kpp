@@ -1,0 +1,82 @@
+// spec: a function whose return type is `auto`, `const auto` or `decltype(auto)` and that returns no value (no return statement, or `return;` alone) returns void, as from a `return;` at its closing brace ([dcl.spec.auto.general], [dcl.type.auto.deduct] 2.1), and so do such a member function, a class template's member and a function template's instance, whatever a lambda or a local class's member function in it returns; clang's and g++'s output for the same program in C++
+// found 2026-12-15 writing classes/an_auto_function_s_return_type_is_its_own_not_a_local_class_s: each was "codegen does not support the type auto of FunctionDecl"
+i32 counter = 0;
+
+auto bump()
+{
+  ++counter;
+}
+
+auto bumpTwice()
+{
+  bump();
+  if (counter > 100)
+    return;
+  bump();
+}
+
+decltype(auto) bumpThrice()
+{
+  bumpTwice();
+  bump();
+}
+
+const auto settle()
+{
+  counter += 100;
+}
+
+template<typename T>
+auto add(T value)
+{
+  counter += i32(value);
+}
+
+struct Box
+{
+  i32 held = 0;
+
+  auto put(i32 v) { this.held = v; }
+};
+
+template<typename T>
+struct Holder
+{
+  T value = T();
+
+  auto set(T v) { this.value = v; }
+};
+
+auto withLambda()
+{
+  auto twice = [](i32 v) { return v * 2; };
+  counter += twice(4);
+}
+
+auto withLocalClass()
+{
+  struct Pick
+  {
+    i32 get() const { return 9; }
+  };
+  counter += Pick().get();
+}
+
+i32 main()
+{
+  bump();
+  bumpTwice();
+  bumpThrice();
+  settle();
+  add(10);
+  add(2.5);
+  Box box;
+  box.put(7);
+  withLocalClass();
+  withLambda();
+  Holder<i32> holder;
+  holder.set(5);
+  std::println(counter, " ", box.held, " ", holder.value, " ", std::isSame<decltype(bump()), void>, " ", std::isSame<decltype(add(1)), void>, " ",
+               std::isSame<decltype(box.put(1)), void>, " ", std::isSame<decltype(holder.set(1)), void>);
+  return 0;
+}

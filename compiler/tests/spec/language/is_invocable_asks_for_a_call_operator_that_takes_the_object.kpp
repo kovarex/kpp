@@ -1,0 +1,50 @@
+// spec: std::isInvocable<F> of a class asks for a call operator that takes the object of declval<F>() ([meta.rel], [over.match.funcs] 4, 5): a const object only a const one, an lvalue none of `operator()() &&`, an rvalue none of `operator()() &` that is not const; one for each value category are no ambiguity; std::invoke, std::notFn and a std::Function take what it says (clang's and g++'s C++ of it print the same)
+// found by library/not_fn_negates_a_callable once std::invoke asked isInvocable (2026-12-22): isInvocable<Both> was false of a class with both, and isInvocable<const Plain>, isInvocable<Last &> and isInvocable<Kept> true, silently
+struct Both
+{
+  bool operator()() & { return true; }
+  bool operator()() && { return false; }
+};
+struct Last
+{
+  bool operator()() && { return false; }
+};
+struct Kept
+{
+  bool operator()() & { return true; }
+};
+struct Plain
+{
+  bool operator()() { return true; }
+};
+struct Const
+{
+  bool operator()() const & { return true; }
+};
+struct Taking
+{
+  i32 operator()(i32 v) { return v + 1; }
+  i32 operator()(const char *) const { return 7; }
+};
+
+template<typename T>
+void row(const char *name)
+{
+  std::println(name, " ", std::isInvocable<T>, " ", std::isInvocable<T &>, " ", std::isInvocable<T &&>, " ", std::isInvocable<const T>, " ", std::isInvocable<const T &>);
+}
+
+i32 main()
+{
+  row<Both>("both");
+  row<Last>("last");
+  row<Kept>("kept");
+  row<Plain>("plain");
+  row<Const>("const");
+  std::println(std::isInvocable<Taking, i32>, " ", std::isInvocable<const Taking, i32>, " ", std::isInvocable<const Taking, const char *>, " ",
+               std::isInvocableR<i32, const Taking &, i32>, " ", std::isInvocableR<i32, Taking &, i32>);
+  Both both;
+  std::println(std::invoke(both), " ", std::invoke(Both()), " ", std::notFn(Both())());
+  std::Function<bool()> held = Kept();
+  std::println(held());
+  return 0;
+}

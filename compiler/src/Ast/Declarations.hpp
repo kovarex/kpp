@@ -39,6 +39,13 @@ constexpr uint16_t ATTR_MaybeUnused = 8192; // [[maybe_unused]] on a variable, p
 // at startup in its place among the globals' constructors (Emitter::ctorsText), a whole function a compile server adds and removes.
 constexpr uint16_t ATTR_Startup = 32768;
 constexpr uint8_t ATTR_MemberSpecialization = 128; // `template<> R UpdateBuffer::f()` through an alias of a class template's instance (finishIndex)
+// Decl::audience (design.md 15): the program's (nothing written, or a file's: Decl::filePrivate), a code package's (its
+// directory and those under it), a library's (its files; the program's files are one) or that of a list of functions and
+// classes (Decl::audienceList).
+constexpr uint8_t AUDIENCE_Program = 0, AUDIENCE_Package = 1, AUDIENCE_Library = 2, AUDIENCE_List = 4;
+// Decl::labelAudience (design.md 15): a class's member under `private(file):`, `private(package):`, `private(library):` or
+// `private(Belt::drop, Crane):`, which the code of that audience may name beside its class's.
+constexpr uint8_t AUDIENCE_File = 3;
 constexpr uint8_t BUILTIN_EnumCount = 1, BUILTIN_EnumValues = 2, BUILTIN_EnumStr = 3, BUILTIN_EnumFromStr = 4, BUILTIN_EnumEnumeratorName = 5, BUILTIN_EnumIsValid = 6; // Decl::builtin: generated enum members
 
 struct Decl : Node
@@ -46,37 +53,75 @@ struct Decl : Node
   std::atomic<struct Dependencies*> typeDependencies{nullptr}; // What computing cachedType read (the resolver's, owned by it).
 
   ParsedFile* file = nullptr; // The file this declaration was parsed from.
-  uint32_t flags = 0;
-  Access access = Access::Default;
+  // The fields of four bytes and less together after the span, the pointers last: no padding before parent, in every
+  // declaration node.
   Span<Decl*> templateParams; // TemplateParamDecl*. Non-empty for templates.
-  bool isTemplate = false;    // `template<...>` was present (possibly empty for specializations).
-  // How much deeper computing cachedType nested (the resolver's Nesting, packed: packNesting), stored
-  // before cachedType (in the padding after isTemplate: no larger a Decl).
+  uint32_t flags = 0;
+  // How much deeper computing cachedType nested (the resolver's Nesting, packed: packNesting), stored before cachedType.
   std::atomic<uint32_t> typeNeeded{0};
-  Decl* parent = nullptr;     // Lexically enclosing declaration, set by the parser.
-  Scope* ownScope = nullptr;  // Set by the resolver for namespaces, classes and enums.
-  std::atomic<const Ty*> cachedType{nullptr}; // Declared type, filled lazily by the type checker (non-dependent only).
-  uint16_t attributes = 0;    // ATTR_* bits (in the padding before endToken: no larger a Decl).
   uint32_t endToken = 0;      // One past the declaration's last token (set when the parser finishes it).
+  // Which element of a `for constexpr` this declaration's copy of the body is for (copyElementBodies): it tells apart the
+  // names of what each element has its own of. 0: none.
+  uint32_t elementMark = 0;
+  uint16_t attributes = 0;    // ATTR_* bits.
+  Access access = Access::Default;
+  bool isTemplate = false;    // `template<...>` was present (possibly empty for specializations).
   uint8_t builtin = 0;        // BUILTIN_*: a member the compiler generates (no body/initializer in the AST).
   bool filePrivate = false;   // `private` at file scope (design.md 15): a name its own file alone sees.
+  // `private(package)`, `private(library)`, `private(Inserter::update, Belt)` at namespace scope (design.md 15): AUDIENCE_*,
+  // the name's audience when it is neither its file (filePrivate) nor the program.
+  uint8_t audience = 0;
+  // A class's member under an access label with an audience (design.md 15), its access Private: AUDIENCE_File,
+  // AUDIENCE_Package, AUDIENCE_Library or AUDIENCE_List, the code that may name it beside its class's and its friends'; 0
+  // for none.
+  uint8_t labelAudience = 0;
   // `when (condition) declaration;` (design.md 19): the declaration exists only while the constant
   // condition holds. whenKnown is the walk's answer (as IfStmt::constexprKnown): -1 not evaluated,
   // 0 false (no storage, nothing checked or emitted), 1 true; each instance's copy has its own.
   int8_t whenKnown = -1;
   // What the walk found the condition to be, over every element of the `for constexpr` loops around it (whenKnown is the
-  // last element's): 1 true for some, 2 false for some, 0 not decided (the language server's inactive code, in the
-  // padding: no larger a Decl).
+  // last element's): 1 true for some, 2 false for some, 0 not decided (the language server's inactive code).
   uint8_t whenSeen = 0;
-  // Which element of a `for constexpr` this declaration's copy of the body is for (copyElementBodies; in the padding:
-  // no larger a Decl): it tells apart the names of what each element has its own of. 0: none.
-  uint32_t elementMark = 0;
+  // The list of functions and classes that audience or labelAudience is, AUDIENCE_List: its number from 1 in
+  // ParsedFile::audienceLists. 0: none.
+  uint16_t audienceList = 0;
+  Decl* parent = nullptr;     // Lexically enclosing declaration, set by the parser.
+  Scope* ownScope = nullptr;  // Set by the resolver for namespaces, classes and enums.
+  std::atomic<const Ty*> cachedType{nullptr}; // Declared type, filled lazily by the type checker (non-dependent only).
   Expr* when = nullptr;
 };
 
 struct LambdaExpr;
-struct NamespaceDecl : Decl { uint32_t name = UINT32_MAX; Span<Decl*> decls; bool isInline = false; QualifiedName nested; };
-struct TemplateParamDecl : Decl { uint32_t name = UINT32_MAX; bool isType = true; bool isPack = false; Type* valueType = nullptr; Node* defaultArg = nullptr; Span<Decl*> innerParams; };
+struct NamespaceDecl : Decl
+{
+  uint32_t name = UINT32_MAX;
+  Span<Decl*> decls;
+  bool isInline = false;
+  QualifiedName nested;
+  // The namespace as this block's file sees it (ParsedFile::namespaceViews): where the names its declarations write are looked
+  // up from (lexicalScopeOf), set by the resolver's index.
+  Scope* view = nullptr;
+};
+struct TemplateParamDecl : Decl
+{
+  uint32_t name = UINT32_MAX;
+  bool isType = true;
+  bool isPack = false;
+  Type* valueType = nullptr;
+  Node* defaultArg = nullptr;
+  Span<Decl*> innerParams;
+  Decl* of = nullptr; // The template it is a parameter of (parent is what that one is declared in), set by the parser.
+};
+// The position among a function template's parameters that its written argument number i is for: a pack takes every one from
+// its own position on, also where other parameters follow it ([temp.arg.explicit] 4: `all<i32, bool>()` of `template<typename...
+// Ts, typename F = Call<Ts...>>`). The number of the parameters where there is none for it.
+inline size_t paramOfWritten(Span<Decl*> params, size_t i)
+{
+  for (size_t k = 0; k < params.size(); ++k)
+    if (k == i || (params[k]->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(params[k])->isPack))
+      return k;
+  return params.size();
+}
 struct ClassDecl : Decl
 {
   struct Base { Type* type; Access access; bool isVirtual; bool isPack; };
@@ -94,7 +139,7 @@ struct ClassDecl : Decl
   bool isFinal = false;
   bool isClassConst = false;
   bool isClosure = false;         // Synthetic class standing for a lambda's closure type.
-  uint8_t pack = 0;               // C: the #pragma pack(n) in force at its definition, 0 for none.
+  uint8_t pack = 0;               // The #pragma pack(n) in force at its definition (C), its [[packed(n)]] (kpp); 0 for none.
   bool gnuPacked = false;         // packed by GCC's attribute (ATTR_Packed too): off Windows its bit fields are GCC's (Layout)
   // A C typedef's own alignment, GCC's aligned attribute on it (MinGW-w64's setjmp.h: `typedef __attribute__((aligned(16)))
   // struct _SETJMP_FLOAT128 { ... } SETJMP_FLOAT128;`): the class of the typedef's name the parser derives from the struct
@@ -162,62 +207,78 @@ struct EnumDecl : Decl
   bool isExplicitType = false; // `using X = explicit u16;` (design.md 33): arithmetic and comparisons with its own type only.
 };
 // inheritedDefault: defaultValue is another declaration's of the function, which walks it (mergeDefaultArguments).
-struct ParamDecl : Decl { Type* type; uint32_t name = UINT32_MAX; Expr* defaultValue = nullptr; bool isPack = false; bool inheritedDefault = false; };
+// nameInParentheses: written `T(x)`, which C++ reads as `T x` where x names no type and as an unnamed parameter of the
+// function type T(x) where it does: the walk refuses the second (walkParam). In the padding after inheritedDefault.
+struct ParamDecl : Decl { Type* type; uint32_t name = UINT32_MAX; Expr* defaultValue = nullptr; bool isPack = false; bool inheritedDefault = false; bool nameInParentheses = false; };
 struct FunctionDecl : Decl
 {
   // braced: `m{a, b}`, args the list's elements (`m{{3, 4}}`'s one element a list); designated: `m{.x = 1}`, braced too,
   // its one argument the list itself, whose designators name m's members (in `m{{.x = 1}}` that list is m's argument).
   struct CtorInit { QualifiedName member; Span<Expr*> args; bool braced; bool isPack; bool designated = false; };
 
-  Type* returnType = nullptr; // Null for constructors, destructors, conversion operators.
-  QualifiedName name;
-  Span<Decl*> params; // ParamDecl*
-  Type* trailingReturn = nullptr;
-  Stmt* body = nullptr;
-  // Test code (design.md 8.7): 1 a declaration, a test's own body or what the parser wrote around
-  // it, 2 a test function's body, which starts with a __KppTestFrame.
-  uint8_t testCode = 0;
-  // GCC's returns_twice attribute on a C function (MinGW-w64's setjmp.h: `int __attribute__ ((__nothrow__,
-  // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
-  // knows (codegen's returnsTwice). In the padding after testCode: no larger a FunctionDecl.
-  bool returnsTwice = false;
-  // `Flow(); ... Flow::Flow() = default;`: a declaration in its class that a definition after it defaults, which the
-  // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
-  // has it ([dcl.fct.def.default] 5): never trivial, its exception specification its own (defaultedWhereDeclared). In the
-  // padding after returnsTwice: no larger a FunctionDecl.
-  bool defaultedOutOfLine = false;
-  Span<CtorInit> ctorInits;
-  Expr* requiresClause = nullptr;
-  Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.
-  Expr* explicitCondition = nullptr; // explicit(expr): explicit only while expr (a template parameter, usually) is true.
-  // The token of the `explicit` or `implicit` written on it (UINT32_MAX: neither), where a message's fix points
-  // (design.md 23e). `implicit(cond)` is kept as explicitCondition `!(cond)`, with DF_Implicit and DF_Explicit.
-  uint32_t conversionMark = UINT32_MAX;
-  // GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`), the instruction sets the function's code may use:
-  // its text interned, UINT32_MAX for none (in the padding after conversionMark: no larger a FunctionDecl). The code
-  // generator gives them to the function as its LLVM features (Emitter::targetFeatures).
-  uint32_t target = UINT32_MAX;
-  Expr* noexceptCondition = nullptr; // noexcept(expr): noexcept only while expr is true (`noexcept(false)`, `noexcept(isNothrowMoveConstructible<T>)`).
-  // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
-  // the declaration an object constructed from them when they are variables (design.md rule 2).
-  Span<Expr*> objectArgs;
-  // An instantiation's own copy (ATTR_InstanceCopy): a hash of its arguments as printed, as a lambda
-  // type's instance mark is, which the names of its local classes carry (TypeTable.cpp), so that two
-  // instances' InnerSetupHelper are two names in every run.
-  uint64_t instanceMark = 0;
-  // A function at file or class level with a body: the tag its lambdas' closures and the classes and enumerations numbered in it
-  // are named by (the parser's beginNumbering: its file's tag and its header's tokens), each numbered in it, so that what another
-  // function of the file gains or loses renumbers none of them; 0 for any other function.
-  uint32_t numberingTag = 0;
   // A member function's ref qualifier (DF_RefQual says it has one): RefQualifier::LValue `f() &`,
   // which an lvalue object calls, RValue `f() &&`, which an rvalue one does ([over.match.funcs] 4).
   // Two overloads of one parameter list differing in it are two functions.
   enum class RefQualifier : uint8_t { None, LValue, RValue };
-  RefQualifier refQualifier = RefQualifier::None;
+
+  // Each field of four bytes follows a span, into its 4 bytes before the next pointer, and the bytes come last: no padding.
+  Type* returnType = nullptr; // Null for constructors, destructors, conversion operators.
+  QualifiedName name;
+  Span<Decl*> params; // ParamDecl*
+  // The token of the `explicit` or `implicit` written on it (UINT32_MAX: neither), where a message's fix points
+  // (design.md 23e). `implicit(cond)` is kept as explicitCondition `!(cond)`, with DF_Implicit and DF_Explicit.
+  uint32_t conversionMark = UINT32_MAX;
+  Type* trailingReturn = nullptr;
+  Stmt* body = nullptr;
+  Span<CtorInit> ctorInits;
+  // GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`), the instruction sets the function's code may use:
+  // its text interned, UINT32_MAX for none. The code generator gives them to the function as its LLVM features
+  // (Emitter::targetFeatures).
+  uint32_t target = UINT32_MAX;
+  Expr* requiresClause = nullptr;
+  Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.
+  Expr* explicitCondition = nullptr; // explicit(expr): explicit only while expr (a template parameter, usually) is true.
+  Expr* noexceptCondition = nullptr; // noexcept(expr): noexcept only while expr is true (`noexcept(false)`, `noexcept(isNothrowMoveConstructible<T>)`).
+  // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
+  // the declaration an object constructed from them when they are variables (design.md rule 2).
+  Span<Expr*> objectArgs;
+  // A function at file or class level with a body: the tag its lambdas' closures and the classes and enumerations numbered in it
+  // are named by (the parser's beginNumbering: its file's tag and its header's tokens), each numbered in it, so that what another
+  // function of the file gains or loses renumbers none of them; 0 for any other function.
+  uint32_t numberingTag = 0;
+  // An instantiation's own copy (ATTR_InstanceCopy): a hash of its arguments as printed, as a lambda
+  // type's instance mark is, which the names of its local classes carry (TypeTable.cpp), so that two
+  // instances' InnerSetupHelper are two names in every run.
+  uint64_t instanceMark = 0;
   // A C header's asm label, the symbol the function links as (macOS's stdio.h: `FILE* freopen(...)
-  // __asm("_freopen")`, glibc's __REDIRECT): its interned text, UINT32_MAX for none (in the padding after
-  // refQualifier: no larger a FunctionDecl).
+  // __asm("_freopen")`, glibc's __REDIRECT): its interned text, UINT32_MAX for none.
   uint32_t asmLabel = UINT32_MAX;
+  // Test code (design.md 8.7): 1 a declaration, a test's own body or what the parser wrote around
+  // it, 2 a test function's body, which starts with a __KppTestFrame.
+  uint8_t testCode : 4 = 0;
+  // `template<typename T> requires Small<T> int Box<T>::size() requires (...)`: how much of requiresClause the header of the
+  // class writes, which is the class's constraint and none of the member's: 0 nothing, 1 all of it, 2 the left side of the
+  // conjunction it is.
+  uint8_t classRequires : 4 = 0;
+  // GCC's returns_twice attribute on a C function (MinGW-w64's setjmp.h: `int __attribute__ ((__nothrow__,
+  // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
+  // knows (codegen's returnsTwice).
+  bool returnsTwice = false;
+  // GCC's constructor attribute on the definition of a function of the program (`static __attribute__((constructor)) void
+  // check()`): run at startup before its file's globals are built.
+  bool constructorAttribute = false;
+  bool runsAtStartup() const { return this->constructorAttribute || (this->attributes & ATTR_Startup) != 0; }
+  // `Flow(); ... Flow::Flow() = default;`: a declaration in its class that a definition after it defaults, which the
+  // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
+  // has it ([dcl.fct.def.default] 5): never trivial, its exception specification its own (defaultedWhereDeclared).
+  bool defaultedOutOfLine = false;
+  // The `template<>` headers before its last header ([temp.expl.spec] 15, 16: an explicit specialization has one for each
+  // instance of a class template that its qualifier names, and one more for a member template's), and whether what it
+  // specializes is a member template: `template<> template<> int Box<int>::put(int)`, `template<> int Box<float>::put(int)` of a
+  // Box<float> that is an explicit specialization itself (GlobalScope::Impl::attachOutOfLine).
+  uint8_t outerSpecializations = 0;
+  bool ofMemberTemplate = false;
+  RefQualifier refQualifier = RefQualifier::None;
 };
 // Defaulted where it is declared (`Flow() = default;` in its class): not user-provided, so trivial where the implicit one
 // would be, its exception specification the implicit one's. One that a definition after it defaults is user-provided
@@ -289,18 +350,48 @@ inline bool absentMemberInit(const ClassDecl* cls, const FunctionDecl::CtorInit&
 struct UsingAliasDecl : Decl { uint32_t name; Type* type; };
 struct UsingDirectiveDecl : Decl { QualifiedName name; };
 // isPack: `using Ts::operator()...;`, the name of each element of the pack Ts.
-struct UsingNameDecl : Decl { QualifiedName name; bool isEnum = false; bool isPack = false; };
+struct UsingNameDecl : Decl
+{
+  QualifiedName name;
+  bool isEnum = false;
+  bool isPack = false;
+  // The using-declaration of the same last name before it in the same block, whose functions are overloads of its own there
+  // ([namespace.udecl]).
+  UsingNameDecl* besideInBlock = nullptr;
+};
 // Whether a class's `using X::Y;` inherits a base's constructors rather than naming a member: `using Base::Base;`, or
 // its last name a base class's own (`using BaseType::TFutureBase;` in a class deriving from TFutureBase<ResultType>,
 // Unreal's Future.h, BaseType its alias); such a declaration is no name in the class.
 inline bool inheritsConstructors(const UsingNameDecl* u, const struct ClassDecl* cls);
 struct StaticAssertDecl : Decl { Expr* cond; Expr* message = nullptr; };
+// The template parameters a class's instances are made with: a nested class template's instanceParams, a template's own, or,
+// for a class that is no template, those of the template it is nested in.
+inline Span<Decl*> instanceParamsOf(Decl* cls)
+{
+  for (Decl* d = cls; d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl); d = d->parent)
+  {
+    if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
+      return static_cast<ClassDecl*>(d)->instanceParams;
+    if (!d->templateParams.empty())
+      return d->templateParams;
+  }
+  return {};
+}
 struct MacroDecl : Decl { uint32_t name; uint32_t endToken; };
 struct ErrorDecl : Decl { uint32_t endToken; };
 struct EmptyDecl : Decl {};
 // `template<typename... Ts> Overload(Ts...) -> Overload<Ts...>;`: class template argument deduction
 // from arguments of these parameter types gives target (DF_Explicit: not for copy-initialisation).
 struct DeductionGuideDecl : Decl { QualifiedName name; Span<Decl*> params; Type* target = nullptr; Expr* requiresClause = nullptr; };
+// An explicit instantiation ([temp.explicit]), which declares nothing. A class's, `template struct Registry<i32>;`: type names
+// the instance, whose static data members are built at startup; a static data member's, `template i32 Registry<i32>::loaded;`:
+// variable names it, type is the type written before it. A function's asks for nothing, as the whole program is compiled
+// together and what is used is instantiated: neither.
+struct ExplicitInstantiationDecl : Decl
+{
+  Type* type = nullptr;
+  Expr* variable = nullptr; // (a NameExpr)
+};
 struct AsmDecl : Decl {};
 struct FriendDecl : Decl { Type* type; Decl* decl; };
 // extern "C" import "header.h"; (pathToken: the string token), or with isDefine `extern "C" define NAME;` or

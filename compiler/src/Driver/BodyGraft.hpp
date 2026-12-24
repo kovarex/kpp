@@ -55,11 +55,12 @@
   };
 
 
-  // A class's data member (step 4's layout edits), with its class and whether a template encloses it.
+  // A class's data member (step 4's layout edits), with its class and whether a template encloses it; or a variable of a
+  // namespace (its top level: no container), which collectFunctions collects too.
   struct DeclaredMember
   {
     VariableDecl* v;
-    ClassDecl* container;
+    Decl* container;
     bool templated;
   };
 
@@ -102,8 +103,20 @@
     std::vector<std::pair<FunctionDecl*, Decl*>> added; // new functions, with the kept declaration they belong to
     std::vector<std::pair<VariableDecl*, ClassDecl*>> removedMembers; // kept data members, with their kept class
     std::vector<std::pair<VariableDecl*, ClassDecl*>> addedMembers;   // new data members, with the kept class they go into
+    std::vector<std::pair<VariableDecl*, Decl*>> removedConstants; // kept constants of namespaces, with their kept namespace (null: the top level)
+    std::vector<std::pair<VariableDecl*, Decl*>> addedConstants;   // new constants of namespaces, with the kept namespace they go into
     std::vector<std::pair<ClassDecl*, Decl*>> removedClasses; // kept classes taken out whole, with the kept namespace they are in (null: the file's top level)
     std::vector<std::pair<ClassDecl*, Decl*>> addedClasses;   // new classes put in whole, with the kept namespace they go into
+    // An enumeration whose enumerators changed (plainEnum), kept: its first `kept` enumerators are as they were, the ones after
+    // them taken out, and the new parse's after them put in.
+    struct EnumEdit
+    {
+      EnumDecl* enumeration;
+      size_t kept;
+      std::vector<EnumeratorDecl*> removed; // the kept enumeration's
+      std::vector<EnumeratorDecl*> added;   // the new parse's
+    };
+    std::vector<EnumEdit> enumEdits;
   };
 
 
@@ -121,8 +134,10 @@
   // Whether a class can come or go whole with what reads its name found (its name's readers, the declared types that read it,
   // the instances made for it): one written `class X ... { ... };` in a namespace (a fixture test's, parseTest), no template,
   // union, typed union or explicit type, not private to its file, no friend, nested type, static or deprecated member, and
-  // every member function defined in it (no out-of-line definition to attach) with no template, deduced type or friend.
-  bool plainClass(const ClassDecl* c, const std::vector<Token>& tokens);
+  // every member function defined in it (no out-of-line definition to attach) with no template, deduced type or friend. Not
+  // one written with a qualified name, `class First::Resolver { ... };`, another class's nested class: the index makes its
+  // name the last part and its parent First (GlobalScope::finishIndex), so a kept one is told by its parent, not its container.
+  bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens);
 
 
   // The diff's insertions and deletions (tokenMap's) slid along the equal tokens around them to where declarations begin and
@@ -145,19 +160,48 @@
   bool plainDataMember(const DeclaredMember& d);
 
 
+  // Whether a static data member can come or go with what reads its name found: a constant of a plain class (as
+  // plainDataMember's), `static constexpr` with a type written out and an initializer that declares nothing (as an edited
+  // initializer's, initializerEligible), one to its declaration (same: the declarators of the edit's list at its first token).
+  // No class's layout holds it; --debug-info's class type lists it.
+  bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
+
+
+  // Whether a variable of a namespace (its top level too) can come or go with what reads its name found: a `constexpr` one
+  // that no template declares, not private to its file, with a type written out and an initializer that declares nothing, one
+  // to its declaration (as plainStaticConstant's). Constant data: codegen defines it where code that is emitted names it.
+  bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
+
+
   // Whether a function can come or go without anything but its name's readers seeing it: no
   // template, no virtual or special member (layouts, vtables and traits read those without a
-  // lookup), not constexpr, no deduced return type, no class or enumeration in its body.
-  bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens);
+  // lookup), not constexpr, no deduced return type, no class or enumeration in its body. allowed:
+  // the flags among those that it may have (plainOverride's).
+  bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed = 0);
+
+  // Whether a function template can come or go as a plain function does: one of a namespace (its top level too), defined
+  // where it is declared, with a name of its own (no member template, explicit specialization or out-of-line definition),
+  // and plain otherwise (its template header counts as its declaration's, so an edit of it takes it out and adds it). What
+  // reads it names it: a call's overload set, which an added template may take, and what asked for an instance of one taken
+  // out, whose instances go with it (GlobalScope::recheckInstancesOf's removed; codegen's definitions of them, rebuildLLVM).
+  bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens);
+
+  // Whether a function is an override, or a virtual function its class introduces, that can come or go as a plain function
+  // does, but for its class's tables, which its class's layout made again makes anew (incrementalBuild): a member function
+  // of a plain class said `override` or `virtual` (or both), neither pure nor final nor a destructor, and plain otherwise, or
+  // such a function's definition outside its class (one taken out: it has its declaration's `virtual`). What it overrides is
+  // checked once grafted (GlobalScope::overriddenFunctions; one it introduces overrides nothing: virtualIntroduced).
+  bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens);
 
 
   bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out, std::string& why);
 
 
   // The list of a declaration's members (or the file's top level) with the removed functions taken
-  // out and the added ones put in, in the order of their tokens.
+  // out and the added ones put in, in the order a parse of the new text gives: of their tokens, and a
+  // class's (cls) members the parser makes after its own last (madeAfterMembers).
   Span<Decl*> withFunctions(Span<Decl*> list, const std::unordered_set<const Decl*>& removed, const std::vector<Decl*>& added,
-                            Arena& arena);
+                            Arena& arena, const ClassDecl* cls = nullptr);
 
 
   // Takes the removed functions out of the kept file and its index, points what it keeps at the
@@ -169,8 +213,9 @@
   // The kept build again with the files' new texts, when they changed inside eligible function
   // bodies only: those bodies parsed and checked again and nothing else, then the reports and
   // codegen as a build from scratch runs them. False when the request is no such build: it is built
-  // from scratch then (keptChanged: the kept build was changed on the way, and is dropped).
+  // from scratch then (keptChanged: the kept build was changed on the way, and is dropped; textBroken: only the errors of a
+  // file's new text, a brace never closed, kept it from being followed, and the kept build is as it was).
   // headersSame: the C import's headers are as the kept build read them (lastImportStamps). textsKept: the files whose texts
   // (and paths) are the kept build's as they were (Build::textsKept), not compared again.
   bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::vector<uint8_t>& textsKept, double collectTime, bool headersSame,
-                        bool& keptChanged);
+                        bool& keptChanged, bool& textBroken);

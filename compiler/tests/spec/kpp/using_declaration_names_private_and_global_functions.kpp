@@ -1,0 +1,35 @@
+// spec: a using-declaration names the functions a call written in its place has (design.md 15): `using ::count;` in a namespace or a block of a file with private functions of the name names those beside the global ones, each of which takes the calls that fit it best, also from another file through the namespace; a package's `private(package) using lib::count;` brings lib's functions in beside the private ones of its package's files; and a using-declaration at the top level or in a namespace of a name declared there too, before it or after it, in its file or another, adds nothing to that name
+// factorio: none; until 2026-12-22 `using ::count;` there named the file's private functions alone, so that `count(3)` in the namespace called another function silently
+private i32 count(const char*) { return 100; }
+private using ::count;
+using ::total;
+i32 total = 5;
+using ::Mark;
+struct Mark
+{
+  i32 x = 1;
+};
+
+namespace deep
+{
+  using ::count;
+  using deep::price;
+  i32 count(bool) { return 7; }
+  i32 price(i32 x) { return x * 2; }
+  using ::deep::price;
+  i32 all() { return count(3) + count("a") + count(true); }
+}
+
+i32 block()
+{
+  using ::count;
+  return count(4) + count("a");
+}
+
+i32 main()
+{
+  Mark mark;
+  std::println(count(3), " ", count("a"), " ", ::count(4), " ", deep::all(), " ", deep::count(5), " ", deep::count("a"), " ", block());
+  std::println(fromOther(), " ", total, " ", mark.x, " ", deep::price(4), " ", shopCounts(), " ", packageCounts());
+  return 0;
+}

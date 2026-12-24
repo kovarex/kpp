@@ -1,0 +1,25 @@
+// gflags' DEFINE_string (gflags.h, glog's GLOG_DEFINE_string through it), as Blender's extern/gflags has it but its last
+// `using fLS::FLAGS_##name`: the expansion opens namespace fLS and constructs a StringFlagDestructor by parentheses from
+// members of array elements, the class named as the namespace finds it.
+
+namespace fLS
+{
+typedef std::String clstring;
+
+class StringFlagDestructor
+{
+  void *current_storage_;
+  void *defvalue_storage_;
+
+public:
+  StringFlagDestructor() = delete;
+  StringFlagDestructor(void *current, void *defvalue) : current_storage_(current), defvalue_storage_(defvalue) {}
+  ~StringFlagDestructor()
+  {
+    reinterpret_cast<clstring *>(this->current_storage_)->~clstring();
+    reinterpret_cast<clstring *>(this->defvalue_storage_)->~clstring();
+  }
+};
+
+inline clstring *dont_pass0toDEFINE_string(char *stringspot, const char *value) { return new (stringspot) clstring(value); }
+}

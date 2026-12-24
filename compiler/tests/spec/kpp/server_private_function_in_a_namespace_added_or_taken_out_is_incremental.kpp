@@ -1,0 +1,167 @@
+// spec: a compile server's builds after edits that add a file's private function in a namespace beside a call to it (the file's first private name there), add a private overload there that the call then takes, add one in another file's block of the namespace that a call there takes over the namespace's function of its name, take a private function out, make a namespace's function private, and take every private function of a file's namespace out are incremental builds whose programs are a build from scratch's (`1 10`, `7 10`, `8 10`, `8 100`, `7 100`, `7 100`, then `1 100`): a private function in a namespace is indexed in its file's private scope there (design.md 15, made with the file's first private name in the namespace) and taken out of it, and what read its name is walked again
+// steps: incremental
+//--- step: the first build
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 1 10
+//--- file: total.kpp
+namespace geo
+{
+i32 total()
+{
+  i32 sum = 1;
+  return sum;
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+}
+//--- step: a private function in the namespace added beside a call to it, the file's first private name there
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 7 10
+//--- file: total.kpp
+namespace geo
+{
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+}
+//--- step: a private overload that the call then takes
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 8 10
+//--- file: total.kpp
+namespace geo
+{
+private i32 pick(i64 x) { return i32(x) + 1; }
+private i32 pick(i32 x) { return x + 2; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+}
+//--- step: a private function in another file's block of the namespace that a call there takes over the namespace's function of its name
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 8 100
+//--- file: total.kpp
+namespace geo
+{
+private i32 pick(i64 x) { return i32(x) + 1; }
+private i32 pick(i32 x) { return x + 2; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+}
+//--- step: a private function taken out
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 7 100
+//--- file: total.kpp
+namespace geo
+{
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+}
+//--- step: a namespace's function made private
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 7 100
+//--- file: total.kpp
+namespace geo
+{
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+private i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+}
+//--- step: every private function of a file's namespace taken out
+int main()
+{
+  std::println(geo::total(), " ", geo::shape());
+  return 0;
+}
+// expect: 1 100
+//--- file: total.kpp
+namespace geo
+{
+i32 total()
+{
+  i32 sum = 1;
+  return sum;
+}
+}
+//--- file: shape.kpp
+namespace geo
+{
+private i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+}

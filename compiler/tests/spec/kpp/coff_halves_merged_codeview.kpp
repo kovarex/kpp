@@ -1,0 +1,167 @@
+// spec: a Windows module's object made of two objects merged into one keeps both halves' CodeView, made one (coffmergecv.cpp): with KPP_TEST_SPLIT_COFF, LLVM compiles every other function of the module into a second object, each half with its own types, file checksums and strings, and the merged object's PDB names each function, its line and file, and each local's type, whichever half it was compiled in (a type index of the second half not moved past the first's types would name another type)
+// target: windows (dbghelp.h and the PDB; COFF: a debug build's in-process back end, CI's spec debug and debug-info on Windows; windows-gnu's under Wine in the cloud)
+// kpp: --debug-info --modules 2 --lib -ldbghelp
+// env: KPP_TEST_SPLIT_COFF=1
+extern "C" import "windows.h";
+extern "C" import "dbghelp.h";
+
+struct Apple
+{
+  i32 seeds = 0;
+};
+
+struct Brick
+{
+  i64 weight = 0;
+};
+
+struct Cloud
+{
+  f64 height = 0;
+};
+
+struct Delta
+{
+  i32 low = 0;
+  i32 high = 0;
+};
+
+struct Ember
+{
+  u8 heat = 0;
+};
+
+struct Frost
+{
+  i16 cold = 0;
+};
+
+std::Vector<std::String> locals;
+
+// A type's name from the PDB, or "?" (a type of no name: a pointer, a number).
+private std::String typeName(u64 base, ULONG type)
+{
+  WCHAR* wide = nullptr;
+  if (!SymGetTypeInfo(GetCurrentProcess(), base, type, TI_GET_SYMNAME, &wide) || !wide)
+    return "?";
+  std::String name;
+  for (usize i = 0; wide[i] != 0; ++i)
+    name << char(wide[i]);
+  LocalFree(wide);
+  return name;
+}
+
+private BOOL eachLocal(SYMBOL_INFO* info, ULONG, void*)
+{
+  std::String type = typeName(info->ModBase, info->TypeIndex);
+  if (type != "?")
+    locals.push_back(std::toString(std::StringView(info->Name), ": ", type));
+  return TRUE;
+}
+
+// Its caller's name, the line and file of the call, and the caller's locals of a named type, as the PDB beside the
+// executable has them.
+[[noinline]] i32 report()
+{
+  void* frames[1] = {};
+  if (RtlCaptureStackBackTrace(1, 1, frames, nullptr) != 1)
+  {
+    std::println("no caller");
+    return 0;
+  }
+  char directory[MAX_PATH] = {};
+  for (DWORD i = GetModuleFileNameA(nullptr, directory, MAX_PATH); i > 0; --i)
+    if (directory[i - 1] == '\\')
+    {
+      directory[i - 1] = 0;
+      break;
+    }
+  HANDLE process = GetCurrentProcess();
+  static bool started = SymSetOptions(SymGetOptions() | SYMOPT_LOAD_LINES) != 0 && SymInitialize(process, directory, TRUE) != 0;
+  DWORD64 at = DWORD64(frames[0]) - 1;
+  u64 buffer[(sizeof(SYMBOL_INFO) + 512) / 8 + 1] = {};
+  SYMBOL_INFO* symbol = (SYMBOL_INFO*)buffer;
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 512;
+  DWORD64 displacement = 0;
+  if (!started || !SymFromAddr(process, at, &displacement, symbol))
+  {
+    std::println("no name");
+    return 0;
+  }
+  std::String text = std::toString(std::StringView(symbol->Name));
+  IMAGEHLP_LINE64 line = {};
+  line.SizeOfStruct = sizeof(IMAGEHLP_LINE64);
+  DWORD column = 0;
+  if (!SymGetLineFromAddr64(process, at, &column, &line))
+    text << " no line";
+  else
+  {
+    std::StringView file(line.FileName);
+    usize slash = file.find_last_of("\\/");
+    text << " line " << u64(line.LineNumber) << " of " << (slash == std::StringView::npos ? file : file.substr(slash + 1));
+  }
+  IMAGEHLP_STACK_FRAME frame = {};
+  frame.InstructionOffset = at;
+  SymSetContext(process, &frame, nullptr);
+  locals.clear();
+  if (!SymEnumSymbols(process, 0, nullptr, &eachLocal, nullptr))
+    text << " no locals";
+  std::sort(locals.begin(), locals.end());
+  for (const std::String& local : locals)
+    text << ", " << local;
+  std::println(text);
+  return 1;
+}
+
+[[noinline]] i32 orchard(i32 count)
+{
+  Apple apple(count);
+  Brick brick(2);
+  return report() + apple.seeds + i32(brick.weight);
+}
+
+[[noinline]] i32 sky()
+{
+  Cloud cloud(1.5);
+  return report() + i32(cloud.height);
+}
+
+[[noinline]] i32 river()
+{
+  Delta delta(1, 2);
+  Apple apple(5);
+  return report() + delta.low + delta.high + apple.seeds;
+}
+
+[[noinline]] i32 forge()
+{
+  Ember ember(9);
+  return report() + i32(ember.heat);
+}
+
+[[noinline]] i32 winter()
+{
+  Frost frost(-3);
+  Cloud cloud(2.5);
+  return report() + i32(frost.cold) + i32(cloud.height);
+}
+
+[[noinline]] i32 quarry()
+{
+  Brick brick(7);
+  Delta delta(3, 4);
+  return report() + i32(brick.weight) + delta.high;
+}
+
+int main()
+{
+  if constexpr (!config::debug)
+  {
+    std::println("a debug build's modules are split"); // (a release build's are not, and keep few of its locals)
+    return 0;
+  }
+  i32 sum = orchard(3) + sky() + river() + forge() + winter() + quarry();
+  std::println(sum);
+  return 0;
+}

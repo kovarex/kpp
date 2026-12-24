@@ -70,9 +70,14 @@ namespace elf {
 class AssemblerElf;
 } // namespace elf
 
+namespace coff {
+class AssemblerCoff;
+} // namespace coff
+
 struct DataSection {
   friend class Assembler;
   friend class elf::AssemblerElf;
+  friend class coff::AssemblerCoff; // kpp
 
   /// 256 bytes inline storage is enough for 10 relocations, which is a typical
   /// number for a single function (relevant for COMDAT sections with one
@@ -143,6 +148,13 @@ public:
     for (size_t i = reloc_start_off; i < relocs.size(); i++) {
       relocs[i].offset -= offset;
     }
+  }
+
+  /// kpp: the relocation added last moved to index, those from index on after
+  /// it (a function's prologue's, known last, before its body's).
+  void move_last_relocation_to(const size_t index) {
+    assert(index < relocs.size());
+    std::rotate(relocs.begin() + index, relocs.end() - 1, relocs.end());
   }
 };
 

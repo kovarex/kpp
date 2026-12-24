@@ -1,0 +1,53 @@
+// spec: a virtual call through a reference or a pointer whose object no constant expression knows (a function's parameter), and a base's member function that makes one, are no constant: an error where a constant is needed (a constexpr variable, an if constexpr, an array's bound), never the base's own function
+// found by the visibility lists' thread (2026-12-22): each ran Shape's own function at compile time, so sidesOf(square) returned 1 and branch(square) took the branch of a Shape
+// error: virtual_call_through_a_run_time_reference_is_no_constant.kpp:25: error: the constexpr variable SIDES is no constant: a virtual call on an object whose own class the evaluator does not know there
+// error: virtual_call_through_a_run_time_reference_is_no_constant.kpp:31: error: the constexpr variable TWICE is no constant
+// error: virtual_call_through_a_run_time_reference_is_no_constant.kpp:37: error: the condition of an if constexpr is not a constant expression
+// error: virtual_call_through_a_run_time_reference_is_no_constant.kpp:44: error: the bound of the array numbers is no constant
+class Shape
+{
+public:
+  constexpr Shape() {}
+
+  constexpr virtual i32 sides() const { return 1; }
+  constexpr i32 twice() const { return 2 * this.sides(); }
+};
+class Square : public Shape
+{
+public:
+  constexpr Square() {}
+
+  constexpr virtual i32 sides() const override { return 4; }
+};
+
+i32 sidesOf(const Shape& shape)
+{
+  constexpr i32 SIDES = shape.sides();
+  return SIDES;
+}
+
+i32 twiceOf(const Shape* shape)
+{
+  constexpr i32 TWICE = shape->twice();
+  return TWICE;
+}
+
+i32 branch(const Shape& shape)
+{
+  if constexpr (shape.sides() == 1)
+    return 10;
+  return 20;
+}
+
+i32 bound(const Shape& shape)
+{
+  i32 numbers[shape.sides() + 1] = {};
+  return i32(sizeof(numbers)) + numbers[0];
+}
+
+i32 main()
+{
+  Square square;
+  std::println(sidesOf(square), " ", twiceOf(&square), " ", branch(square), " ", bound(square));
+  return 0;
+}

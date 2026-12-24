@@ -1,0 +1,7 @@
+// spec: a specialization of a package's `private(package)` template written in a package under it is an error that says where to write it (design.md 15): the files of the package above would not see it
+// factorio: none
+// error: Hand.kpp:1: error: 'Traits' is a template of package private_package_template_specialized_in_a_package_under_it_is_error.files/entity: a specialization of it is written in that package's files, not in a package under it (design.md 15)
+int main()
+{
+  return beltID();
+}

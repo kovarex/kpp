@@ -1,0 +1,91 @@
+// spec: a protected member of a base named through a class (`Derived::count()`, `&T::count` with T a local alias, a class template's or a function template's parameter) may be named by that class's friends, as C++'s [class.access.base] 5 has it: a function, a type, an enumerator, a requirement; and by everyone where the class makes it public with a using-declaration; clang and g++ print the same
+// found with Unreal's generated Z_Construct_UClass_UCommonActivatableWidget, a friend of UCommonActivatableWidget naming `&TClass::AddReferencedObjects`, UUserWidget's protected one: "is protected, named in the function"
+class Base
+{
+public:
+  static i32 limit() { return 1; }
+
+protected:
+  static i32 count() { return 3; }
+  i32 doubled(i32 by) const { return by * 2; }
+  static i32 limit(i32 x) { return x; }
+  struct Inner { i32 value = 4; };
+  using Number = i32;
+  enum class Shade { Dark = 5, Light };
+  enum { Most = 9 };
+  i32 held = 7;
+};
+
+class Derived : public Base
+{
+  friend i32 named();
+  friend i32 aliased();
+  friend class Reader;
+  template<typename T> friend i32 through();
+  template<typename T> friend auto deduced(T) -> decltype(T::count());
+  template<typename T> friend constexpr bool counts();
+};
+
+class Farther : public Derived
+{
+};
+
+i32 named()
+{
+  auto method = &Derived::doubled;
+  auto field = &Derived::held;
+  Derived d;
+  Derived::Inner inner;
+  Derived::Number number = 6;
+  return Derived::count() + (d.*method)(10) + d.*field + inner.value + number + i32(Derived::Shade::Light) + Derived::Most + Derived::limit(100);
+}
+
+i32 aliased()
+{
+  using T = Derived;
+  using F = Farther;
+  i32 (*f)() = &T::count;
+  return f() + T::count() + i32(T::Shade::Dark) + F::count();
+}
+
+class Reader
+{
+public:
+  static i32 read() { return Derived::count() + Farther::count(); }
+};
+
+template<typename T> i32 through() { return T::count() + T::Most; }
+
+template<typename T> auto deduced(T) -> decltype(T::count()) { return T::count() + 1; }
+i32 deduced(...) { return -1; }
+
+template<typename T>
+constexpr bool counts()
+{
+  return requires { T::count(); typename T::Inner; };
+}
+
+template<typename T>
+constexpr bool countsElsewhere()
+{
+  return requires { T::count(); };
+}
+
+class Opened : public Base
+{
+public:
+  using Base::count;
+  using Base::Inner;
+};
+
+template<typename T>
+concept Counting = requires { T::count(); };
+
+i32 main()
+{
+  std::println(named(), " ", aliased(), " ", Reader::read(), " ", through<Derived>());
+  std::println(deduced(Derived()), " ", counts<Derived>(), " ", countsElsewhere<Derived>(), " ", countsElsewhere<Opened>());
+  Opened::Inner inner;
+  std::println(Opened::count(), " ", inner.value, " ", Counting<Opened>, " ", Counting<Derived>);
+  return 0;
+}

@@ -1,0 +1,109 @@
+// spec: a compile server's builds after edits of a class whose label has a list of functions and classes as its audience, `private(Belt::drop):`, are a build from scratch's (design.md 15): a member's body edited (`7 1`), a member function added under the label and named by the listed function (`16 1`), the label's list changed (the error of a build from scratch), and changed again with the code (`9 8`)
+//--- step: the first build
+i32 main()
+{
+  Account account;
+  Belt belt;
+  std::println(belt.drop(account), " ", belt.take(account));
+  return 0;
+}
+// expect: 8 1
+//--- file: account.kpp
+class Account
+{
+private(Belt::drop):
+  i32 balance() const { return 8; }
+};
+//--- file: belt.kpp
+struct Belt
+{
+  i32 drop(const Account& account) { return account.balance(); }
+  i32 take(const Account&) { return 1; }
+};
+//--- step: the member's body edited
+i32 main()
+{
+  Account account;
+  Belt belt;
+  std::println(belt.drop(account), " ", belt.take(account));
+  return 0;
+}
+// expect: 7 1
+//--- file: account.kpp
+class Account
+{
+private(Belt::drop):
+  i32 balance() const { return 7; }
+};
+//--- file: belt.kpp
+struct Belt
+{
+  i32 drop(const Account& account) { return account.balance(); }
+  i32 take(const Account&) { return 1; }
+};
+//--- step: a member function added under the label
+i32 main()
+{
+  Account account;
+  Belt belt;
+  std::println(belt.drop(account), " ", belt.take(account));
+  return 0;
+}
+// expect: 16 1
+//--- file: account.kpp
+class Account
+{
+private(Belt::drop):
+  i32 balance() const { return 7; }
+  i32 bonus() const { return 9; }
+};
+//--- file: belt.kpp
+struct Belt
+{
+  i32 drop(const Account& account) { return account.balance() + account.bonus(); }
+  i32 take(const Account&) { return 1; }
+};
+//--- step: the label's list changed
+i32 main()
+{
+  Account account;
+  Belt belt;
+  std::println(belt.drop(account), " ", belt.take(account));
+  return 0;
+}
+// error: belt.kpp:3: error: Account::balance is private to its class and to Belt::take, named in Belt::drop
+//--- file: account.kpp
+class Account
+{
+private(Belt::take):
+  i32 balance() const { return 7; }
+  i32 bonus() const { return 9; }
+};
+//--- file: belt.kpp
+struct Belt
+{
+  i32 drop(const Account& account) { return account.balance() + account.bonus(); }
+  i32 take(const Account&) { return 1; }
+};
+//--- step: the whole class listed
+i32 main()
+{
+  Account account;
+  Belt belt;
+  std::println(belt.drop(account), " ", belt.take(account));
+  return 0;
+}
+// expect: 9 8
+//--- file: account.kpp
+class Account
+{
+private(Belt):
+  i32 balance() const { return 7; }
+  i32 bonus() const { return 9; }
+};
+//--- file: belt.kpp
+struct Belt
+{
+  i32 drop(const Account& account) { return account.bonus(); }
+  i32 take(const Account& account) { return account.balance() + 1; }
+};

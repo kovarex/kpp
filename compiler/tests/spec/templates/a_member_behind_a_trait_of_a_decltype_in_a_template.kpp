@@ -1,0 +1,45 @@
+// spec: A name behind a trait whose argument is a decltype of the parameters, `std::Decay<decltype(...)>::Id`, is judged in the instances: the trait is declared.
+// found: Lyra, 2026-12-22 (Unreal's `UE::Tasks::Prerequisites(Task)`, whose constant parameter's type is `std::Decay<decltype(...)>::FTaskHandleId*`: "'std::Decay' is not declared")
+struct Event
+{
+  using Id = void;
+  using Self = Event;
+  i32 value = 3;
+};
+
+struct Tasks
+{
+  template<u32 Index> static Event& get();
+};
+
+template<typename... Ts> struct Pack
+{
+  Tasks tasks;
+  template<u32 Index> Event& get() { return Tasks::get<Index>(); }
+};
+
+template<typename T> struct Box
+{
+  T item;
+  T& get() { return this.item; }
+};
+
+template<typename T, std::Decay<decltype(std::declval<Box<T>>().get())>::Id* = nullptr> i32 first(const T& value) { return value.value; }
+template<typename T, std::Decay<decltype(std::declval<Box<T>>().get())>::Self::Id* = nullptr> i32 second(const T& value) { return value.value + 1; }
+template<typename T> std::Decay<decltype(std::declval<Box<T>>().get())>::Id* third(const T&) { return nullptr; }
+template<typename T> i32 fourth(const T&, std::Decay<decltype(std::declval<Box<T>>().get())>::Id* = nullptr) { return 5; }
+
+// (the overload of a pack is the better one, and no candidate where the first element's type has no Id)
+template<typename... Ts, std::Decay<decltype(std::declval<Pack<Ts...>>().get<0>())>::Id* = nullptr> i32 count(Ts&...) { return i32(sizeof...(Ts)); }
+template<typename T> i32 count(const T&) { return 100; }
+template<typename T, std::Decay<decltype(std::declval<Box<T>>().get())>::Id* = nullptr> i32 known(T&) { return 1; }
+template<typename T> i32 known(const T&) { return 0; }
+
+i32 main()
+{
+  Event event;
+  i32 number = 7;
+  std::println(first(event), " ", second(event), " ", third(event) == nullptr, " ", fourth(event));
+  std::println(count(event), " ", count(event, event), " ", known(event), " ", known(number));
+  return 0;
+}

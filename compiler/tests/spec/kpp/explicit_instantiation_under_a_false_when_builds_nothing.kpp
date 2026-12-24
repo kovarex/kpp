@@ -1,0 +1,28 @@
+// spec: an explicit instantiation is a declaration as `when` takes them: under a condition that is false in the build's configuration it instantiates nothing, in a branch not taken of an `if constexpr` too, and where the condition is true it builds the static data members where it is written
+// factorio: none; until 2026-12-22 one under a false `when` was built all the same
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+
+when (false) template struct Registry<i8>;
+when (true) template struct Registry<i16>;
+when (false) template i32 Registry<i32>::loaded;
+if constexpr (true)
+{
+  template struct Registry<i64>;
+}
+else
+{
+  template struct Registry<f32>;
+}
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}

@@ -1,0 +1,26 @@
+// spec: [temp.variadic] 10, [over.built]: a fold over a class with no operator of its own that converts to `i32&`: the built-in operator takes what it converts to, as outside a fold; clang's output
+struct Cell
+{
+  i32 v = 0;
+
+  implicit operator i32&() { return this.v; }
+};
+template <typename... Ts>
+i32 sum(Ts&... ts) { return (ts + ...); }
+template <typename... Ts>
+i32 sumLeft(Ts&... ts) { return (... + ts); }
+template <typename... Ts>
+i32 sumOf(i32 start, Ts&... ts) { return (start + ... + ts); }
+template <typename... Ts>
+bool all(Ts&... ts) { return (... && ts); }
+
+i32 main()
+{
+  Cell a{1};
+  Cell b{20};
+  Cell c{300};
+  std::println(sum(a, b, c), " ", sumLeft(a, b, c), " ", sumOf(4000, a, b, c), " ", all(a, b, c));
+  const i32& x = -a;
+  const i32& y = a + b;
+  std::println(x, " ", y);
+}

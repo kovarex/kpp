@@ -1,0 +1,10 @@
+// spec: a member under `private(package):` named outside its class's package, in another package's file or in a file given beside them, is an error that names the package (design.md 15)
+// error: Crate.kpp:1: error: Inserter::lift is private to its class and to package private_package_label_member_from_another_package_is_error.files/entity, named in the function crate
+// error: Crate.kpp:1: error: Inserter::grip is private to its class and to package private_package_label_member_from_another_package_is_error.files/entity, named in the function crate
+// error: private_package_label_member_from_another_package_is_error.kpp:8: error: Inserter::lift is private to its class and to package private_package_label_member_from_another_package_is_error.files/entity, named in the function main
+int main()
+{
+  Inserter inserter;
+  std::println(inserter.lift, " ", crate(inserter));
+  return 0;
+}

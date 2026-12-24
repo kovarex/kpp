@@ -1,0 +1,49 @@
+// spec: a class label's list of functions and classes is looked up with its class (design.md 15): a wrong name in a class template's and a local class's label is an error once, whatever instances there are; in a class that a configuration leaves out, and in a name of it, no error
+// factorio: none
+// error: private_list_label_naming_nothing_is_error_with_its_class.kpp:34: error: private's list of functions and classes names 'Missing', which is not declared (design.md 15)
+// error: private_list_label_naming_nothing_is_error_with_its_class.kpp:45: error: private's list of functions and classes names 'AlsoMissing', which is not declared (design.md 15)
+class Belt
+{
+public:
+  template <typename T>
+  i32 drop(const T& t) const { return i32(t.value) + 1; }
+
+  when (!config::debug) class Inside
+  {
+  private(NotLookedUp):
+    i32 value = 0;
+  };
+};
+
+if constexpr (!config::debug)
+{
+  private(NotLookedUp::run) i32 leftOut() { return 1; }
+  class LeftOut
+  {
+  private(NotLookedUp):
+    i32 value = 0;
+  };
+}
+
+template <typename T>
+class Box
+{
+public:
+  Box(T value) : value(value) {}
+
+private(Belt::drop, Missing): // error
+  T value;
+};
+
+int main()
+{
+  class Local
+  {
+  public:
+    Local(i32 value) : value(value) {}
+
+  private(Belt::drop, AlsoMissing): // error
+    i32 value = 0;
+  };
+  return Belt().drop(Box<i32>(1)) + Belt().drop(Box<i16>(i16(1))) + Belt().drop(Local(2));
+}

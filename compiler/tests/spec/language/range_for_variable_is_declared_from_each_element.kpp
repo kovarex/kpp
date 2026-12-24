@@ -1,0 +1,86 @@
+// spec: a range-for's variable is declared from each element as `const Text& text = *iterator;` declares it: a reference to a base refers to the base part of the object an iterator gives by value, which lives through the body whole; a reference to a class that the element converts to refers to what its conversion function refers to, or to the object it gives ([stmt.ranged] 1, [dcl.init.ref] 5)
+// factorio: none; until 2026-12-22 an object given by value was destroyed before the body, silently
+class Text
+{
+public:
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length) { std::println("copied ", this.length); }
+
+  virtual ~Text()
+  {
+    std::println("destroyed ", this.length);
+    this.length = -1;
+  }
+
+  virtual i32 lines() const { return 1; }
+
+  i32 length = 0;
+};
+
+class Page : public Text
+{
+public:
+  Page(i32 length) : Text(length) {}
+  Page(const Page& other) : Text(other), more(other.more) {}
+  virtual ~Page() { std::println("destroyed a page"); }
+
+  virtual i32 lines() const override { return this.more; }
+
+  i32 more = 40;
+};
+
+struct Holder
+{
+  Holder(i32 length) : text(length) {}
+
+  implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+struct Number
+{
+  implicit operator Text() const { return Text(this.value); }
+
+  i32 value = 0;
+};
+
+template<typename T>
+struct Made
+{
+  struct Iterator
+  {
+    T operator*() const { return T(this.at); }
+    void operator++() { ++this.at; }
+    bool operator==(const Iterator& other) const { return this.at == other.at; }
+
+    i32 at = 0;
+  };
+
+  Iterator begin() const { return Iterator{this.first}; }
+  Iterator end() const { return Iterator{this.first + 2}; }
+
+  i32 first = 1;
+};
+
+i32 main()
+{
+  for (const Text& text : Made<Page>{1})
+  {
+    std::println("a page of ", text.length, " and ", text.lines(), " lines");
+    std::println("a page of ", text.length, " and ", text.lines(), " lines again");
+  }
+  Holder holders[2] = {Holder(3), Holder(4)};
+  for (const Text& text : holders)
+    std::println(text.length, &text == &holders[0].text || &text == &holders[1].text ? " in its holder" : " elsewhere");
+  Number numbers[2] = {{5}, {6}};
+  for (const Text& text : numbers)
+    std::println("a text of ", text.length);
+  for (Text&& text : numbers)
+  {
+    text.length += 10;
+    std::println("a text of ", text.length);
+  }
+  std::println("done");
+  return 0;
+}

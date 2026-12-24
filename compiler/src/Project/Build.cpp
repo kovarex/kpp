@@ -31,7 +31,15 @@ namespace projects
         text.append(args[i]).push_back('\0');
       if (!writeText(file, text, "a compile's arguments"))
         return 1;
-      int code = host::shell(quoteArg(args[0]) + " --arguments-file " + quoteArg(file.string()));
+      // Waited for until it says it is done (host::runUntilDone): its memory given back beside the link (0.25 s of the
+      // game's debug build on Linux after it, nothing else running).
+      std::string why;
+      int code = host::runUntilDone(args[0], {"--arguments-file", file.string()}, why);
+      if (code == -1 && !why.empty()) // (a crash's code is negative on Windows: an NTSTATUS, reported below)
+      {
+        fprintf(stderr, "error: kpp could not start %s: %s\n", args[0].c_str(), why.c_str());
+        code = 1;
+      }
       fs::remove(file, ec);
       return code;
     };
@@ -360,6 +368,23 @@ namespace projects
     return 0;
   }
 
+  // A link command that runs ld.lld itself, `"PROGRAM" @"RESPONSE"` (elfLinkCommand): the two paths; none of another command.
+  static std::pair<std::string, std::string> ownLinker(const std::string& command)
+  {
+    size_t between = command.find("\" @\"");
+    if (command.empty() || command[0] != '"' || between == std::string::npos || !command.ends_with(".link.lld.rsp\""))
+      return {};
+    return {command.substr(1, between - 1), command.substr(between + 4, command.size() - between - 5)};
+  }
+
+  // The machine that a response file of ld.lld's links for (its `-m`); "" without one.
+  static std::string linkerMachine(const std::string& response)
+  {
+    const std::string option = "\"-m\"\n\"";
+    size_t at = response.find(option), end = at == std::string::npos ? at : response.find('"', at + option.size());
+    return end == std::string::npos ? "" : response.substr(at + option.size(), end - at - option.size());
+  }
+
   int buildProgram(const fs::path& root, const Description& d, const Program& p, const Request& request, CompileFunction compile)
   {
     fs::path exe = exeOf(root, p, request);
@@ -496,6 +521,13 @@ namespace projects
           librariesBuilt = runLibraries(jobs, lowered.get());
         librarySeconds = since(start);
       });
+    // The linker that the last link ran, started beside kpp's build where kpp runs ld.lld itself (elfLinkCommand): loading itself
+    // is 13 ms of it, 4% of a small edit of the game's.
+    fs::path command = exe.string() + ".link.command";
+    host::EarlyProgram linker;
+    if (auto [program, response] = ownLinker(readText(command)); !program.empty())
+      if (std::string machine = linkerMachine(readText(response)); !machine.empty())
+        linker.start(program, {"-m", machine}); // (without -m ld.lld reads the response file twice, first to look for one of Windows')
     std::vector<std::string> args = buildCommand(root, d, p, request);
     auto kppStart = Clock::now();
     int code = invoke(args, request.server, compile);
@@ -518,14 +550,15 @@ namespace projects
     // The link: kpp's command (it marks it pending when it built new objects), also when only a
     // C library changed (kpp replays an unchanged build, which does not link).
     double linkSeconds = 0;
-    fs::path pending = exe.string() + ".link.pending", command = exe.string() + ".link.command";
+    fs::path pending = exe.string() + ".link.pending";
     // Also when what the link writes is gone (the executable, a debug build's .pdb beside it, deleted
     // while the compile server kept the build): kpp's objects are all there (it replays a build only
     // then), so the link makes them again.
     fs::path pdb = fs::path(exe).replace_extension(".pdb");
     bool linked = fs::exists(exe, ec) && !(p.debugInfo && exe.extension() == ".exe" && !fs::exists(pdb, ec));
     // And when a file the link takes besides kpp's objects changed: the program's .natvis files and
-    // the libraries it names by path (linkFile, a prebuilt .lib). kpp's replay of an unchanged build
+    // the libraries it names by path (linkFile, a prebuilt .lib, its C libraries': one that another executable's build
+    // made, or a build of this one that failed). kpp's replay of an unchanged build
     // does not look at them, so a .natvis edit alone left the PDB with the old rules (2026-11-05,
     // F's Executable::natvis). Each by size and time, kept in <exe>.link.inputs after a link.
     fs::path inputsFile = exe.string() + ".link.inputs";
@@ -534,9 +567,9 @@ namespace projects
       std::vector<fs::path> files;
       for (const std::string& n : p.natvis)
         files.push_back(rooted(root, n));
-      for (const std::string& l : p.libraries)
-        if (!l.empty() && l[0] != '-')
-          files.push_back(rooted(root, l));
+      for (size_t i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == "--lib" && !args[i + 1].empty() && args[i + 1][0] != '-')
+          files.push_back(args[++i]);
       for (const fs::path& f : files)
       {
         std::error_code missing;
@@ -567,7 +600,9 @@ namespace projects
       // LNK1104 "cannot open file ..." unseen in the file). Cleared first, so that an earlier link's are never shown.
       fs::path linkOutput = exe.string() + ".link.txt";
       fs::remove(linkOutput, ec);
-      int rc = host::shell(readText(command));
+      std::string line = readText(command);
+      auto [program, response] = ownLinker(line);
+      int rc = linker.waits(program) ? linker.finish(readText(response)) : host::shell(line);
       linkSeconds = since(linkStart);
       if (rc != 0)
       {

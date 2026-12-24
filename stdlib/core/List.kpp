@@ -36,6 +36,8 @@ void listUnlink(ListLinks* node)
 template<typename T>
 class ListIterator
 {
+  ListLinks* node = nullptr;
+
 public:
   using value_type = RemoveConst<T>;
   using difference_type = i64;
@@ -85,13 +87,14 @@ public:
 private:
   template<typename U> friend class List;
   template<typename F> friend class ListIterator;
-
-  ListLinks* node = nullptr;
 };
 
 template<typename T>
 class List
 {
+  ListLinks sentinel;
+  ContainerSize length = 0;
+
 public:
   using iterator = ListIterator<T>;
   using const_iterator = ListIterator<const T>;
@@ -234,6 +237,7 @@ public:
 
   ContainerSize size() const { return this.length; }
   bool empty() const { return this.length == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
 
   // A const List's elements are const through every access, as std::list's.
   T& front()
@@ -381,7 +385,7 @@ public:
   void splice(const_iterator position, List<T>& other, const_iterator first, const_iterator last)
   {
     if (first != last)
-      this.moveNodes(position, other, first, last, &this == &other ? 0 : ContainerSize(distance(first, last)));
+      this.moveNodes(position, other, first, last, &this == &other ? 0 : ContainerSize(std::distance(first, last)));
   }
 
   void splice(const_iterator position, List<T>&& other, const_iterator first, const_iterator last) { this.splice(position, other, first, last); }
@@ -586,9 +590,6 @@ private:
     this.length = other.length;
     other.becomeEmpty();
   }
-
-  ListLinks sentinel;
-  ContainerSize length = 0;
 };
 
 // Equal with the same elements in the same order, ordered lexicographically (common.md). Function

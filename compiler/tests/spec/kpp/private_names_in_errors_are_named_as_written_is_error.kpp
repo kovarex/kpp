@@ -1,0 +1,41 @@
+// spec: an error names what is private to a file, or to a list of functions and classes (design.md 15), as code writes it, the function it is in and the instance it is in included, as an error in other code does; its place says which file's it is
+// factorio: none; until 2026-12-22 those of code generation showed the names of the IR (`switch on main.kpp@c500feef::Color does not handle Blue`)
+// error: private_names_in_errors_are_named_as_written_is_error.kpp:23: error: switch on Color does not handle Blue
+// error: private_names_in_errors_are_named_as_written_is_error.kpp:31: error: the typed union Order has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5) (in shop::equal(const Order&, const Order&))
+// error: private_names_in_errors_are_named_as_written_is_error.kpp:34: error: the typed union Order has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5) (in same<Order>(const Order&, const Order&), requested by main())
+// error: private_names_in_errors_are_named_as_written_is_error.kpp:40: note: in instantiation of same<Till>(const Till&, const Till&) requested here
+// no-warning: .kpp@
+private enum class Color : u8 { Red, Blue };
+
+private union enum class Order : u8
+{
+  { {Move, i32}, {Stop, void} }
+
+  bool urgent = false;
+};
+
+namespace shop
+{
+  private(main, same) struct Till { Order order; };
+
+  private i32 priceOf(Color color)
+  {
+    switch (color)
+    {
+      case Color::Red:
+        return 1;
+    }
+    return 0;
+  }
+
+  private bool equal(const Order& a, const Order& b) { return a == b; }
+}
+
+template <typename T> bool same(const T& a, const T& b) { return a == b; }
+
+i32 main()
+{
+  const Order a = Order::Move(1);
+  const shop::Till till;
+  return shop::priceOf(Color::Red) + i32(shop::equal(a, a)) + i32(same(a, a)) + i32(same(till, till));
+}

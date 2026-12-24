@@ -1,0 +1,8 @@
+written: open true, good true
+there: true, 8 bytes
+read: open true, written
+opened: written more
+both: Written Written
+missing: open false, failed true
+no utf-8 byte: true raw
+removed: true

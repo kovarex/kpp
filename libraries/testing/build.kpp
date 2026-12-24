@@ -1,0 +1,11 @@
+// testing: what a converted GoogleTest suite uses beside kpp's own tests (README.md). `kpp --test` here runs its tests.
+void build(Project& project)
+{
+  Library& testing = project.library("testing");
+  testing.version = "0.1.0";
+  testing.license = "Apache-2.0 WITH LLVM-exception";
+  testing.minimumKpp = "0.1.0";
+  testing.thisReference = true;
+  testing.root("src");
+  testing.test("tests");
+}

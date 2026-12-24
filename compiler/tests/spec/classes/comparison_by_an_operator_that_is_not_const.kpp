@@ -1,0 +1,52 @@
+// spec: a comparison's candidates are the operators that take the operands, each for its own object ([over.match.oper] 3.4): `it != end` and `it == end` of a const end call a non-const operator== on it, and `end == it`, `end != it` call it reversed; a non-const operator<=> the same; in a constant expression too
+// found by Blender's conversion (2026-12-22, Cycles' directory_iterator: `const directory_iterator it_end; for (; it != it_end; ++it)`, "the member function operator== is not const, and its object is a const directory_iterator")
+class Walk
+{
+public:
+  constexpr Walk() {}
+  constexpr Walk(i32 at) : at(at) {}
+  constexpr bool operator==(const Walk& other)
+  {
+    ++this.asked;
+    return this.at == other.at;
+  }
+  constexpr Walk& operator++()
+  {
+    this.at = (this.at + 1) % 4;
+    return this;
+  }
+  i32 at = 0;
+  i32 asked = 0;
+};
+
+struct Length
+{
+  i32 value;
+  std::strong_ordering operator<=>(const Length& other) { return this.value <=> other.value; }
+  bool operator==(const Length& other) const = default;
+};
+
+constexpr i32 steps(i32 from)
+{
+  Walk it(from);
+  const Walk end;
+  i32 n = 0;
+  for (; it != end; ++it)
+    ++n;
+  return n + (end == it ? 10 : 0) + (end != it ? 100 : 0) + it.asked * 1000;
+}
+static_assert(steps(1) == 6013);
+
+template<typename A, typename B> concept Compares = requires (A& a, B& b) { a == b; a != b; };
+static_assert(Compares<Walk, const Walk> && Compares<const Walk, Walk> && !Compares<const Walk, const Walk>);
+
+i32 main()
+{
+  Walk it(2);
+  const Walk end;
+  std::println(it == end, " ", end == it, " ", it != end, " ", end != it, " ", it.asked, " ", steps(3));
+  Length three{3};
+  const Length five{5};
+  std::println(three < five, " ", five < three, " ", five > three, " ", three >= five);
+  return 0;
+}

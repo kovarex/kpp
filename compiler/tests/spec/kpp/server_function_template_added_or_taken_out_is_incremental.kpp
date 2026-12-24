@@ -1,0 +1,255 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program (docs/compile-speed.md, "What an edit builds again"): function templates of the top level added and taken out as plain functions are: called from another file with explicit arguments, by another template, with a value parameter (`template<i32 N>`), beside a template of their name that a call with more arguments takes; a template's header edited (a default argument), which takes it out and adds it; a template taken out with its call, one taken out that a function still calls (its error, as from scratch), and every one taken out, their instances with them
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 2 3
+//--- file: a.kpp
+i32 first()
+{
+  return 1;
+}
+//--- file: b.kpp
+i32 second()
+{
+  return 2;
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: templates added in one file and called from another: explicit arguments, a template calling a template, a value parameter
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 20 8 3
+//--- file: a.kpp
+i32 first()
+{
+  return i32(sum(i64(5), zero<i64>()));
+}
+//--- file: b.kpp
+template<typename T>
+T zero()
+{
+  return T(0);
+}
+
+template<typename T>
+T sum(T a, T b)
+{
+  return T(a + b + times<3>(a));
+}
+
+template<i32 N>
+i32 times(i64 x)
+{
+  return i32(x) * N;
+}
+
+i32 second()
+{
+  return times<2>(i64(4));
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: a template beside a template of its name, which some calls take now
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 20 14 3
+//--- file: a.kpp
+i32 first()
+{
+  return i32(sum(i64(5), zero<i64>()));
+}
+
+template<typename T>
+T sum(T a, T b, T c)
+{
+  return T(a + b + c);
+}
+//--- file: b.kpp
+template<typename T>
+T zero()
+{
+  return T(0);
+}
+
+template<typename T>
+T sum(T a, T b)
+{
+  return T(a + b + times<3>(a));
+}
+
+template<i32 N>
+i32 times(i64 x)
+{
+  return i32(x) * N;
+}
+
+i32 second()
+{
+  return times<2>(i64(4)) + sum(1, 2, 3);
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: a template's header changed (a default argument)
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 20 14 0
+//--- file: a.kpp
+i32 first()
+{
+  return i32(sum(i64(5), zero<i64>()));
+}
+
+template<typename T>
+T sum(T a, T b, T c)
+{
+  return T(a + b + c);
+}
+
+//--- file: b.kpp
+template<typename T = i64>
+T zero()
+{
+  return T(0);
+}
+
+template<typename T>
+T sum(T a, T b)
+{
+  return T(a + b + times<3>(a));
+}
+
+template<i32 N>
+i32 times(i64 x)
+{
+  return i32(x) * N;
+}
+
+i32 second()
+{
+  return times<2>(i64(4)) + sum(1, 2, 3);
+}
+
+i32 third()
+{
+  return i32(zero());
+}
+//--- step: the template of three taken out, with its call
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 20 8 0
+//--- file: a.kpp
+i32 first()
+{
+  return i32(sum(i64(5), zero<i64>()));
+}
+
+//--- file: b.kpp
+template<typename T = i64>
+T zero()
+{
+  return T(0);
+}
+
+template<typename T>
+T sum(T a, T b)
+{
+  return T(a + b + times<3>(a));
+}
+
+template<i32 N>
+i32 times(i64 x)
+{
+  return i32(x) * N;
+}
+
+i32 second()
+{
+  return times<2>(i64(4));
+}
+
+i32 third()
+{
+  return i32(zero());
+}
+//--- step: a template taken out that a function still calls (an error)
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// error: a.kpp:3: error: 'zero' is not declared
+//--- file: a.kpp
+i32 first()
+{
+  return i32(sum(i64(5), zero<i64>()));
+}
+
+//--- file: b.kpp
+template<typename T>
+T sum(T a, T b)
+{
+  return T(a + b + times<3>(a));
+}
+
+template<i32 N>
+i32 times(i64 x)
+{
+  return i32(x) * N;
+}
+
+i32 second()
+{
+  return times<2>(i64(4));
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: every template taken out
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 2 3
+//--- file: a.kpp
+i32 first()
+{
+  return 1;
+}
+//--- file: b.kpp
+i32 second()
+{
+  return 2;
+}
+
+i32 third()
+{
+  return 3;
+}

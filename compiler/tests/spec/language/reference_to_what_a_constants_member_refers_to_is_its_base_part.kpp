@@ -1,0 +1,50 @@
+// spec: a namespace-scope reference initialized with a constant's reference member (`const Plain& through = HOLDER.r;`) refers to the object that member refers to: where the member was bound to an object of a derived class, that object's base part, at the part's address, as a pointer member and the object itself give it
+// found by the visibility lists' thread (2026-12-22) in a random program: the reference was given the address of the whole object, whose class has a virtual function and so its base part 8 bytes on, and `through.f` read the virtual table's address at run time (a silent wrong value)
+class Plain
+{
+public:
+  constexpr Plain() {}
+
+  i32 f = 9;
+};
+class Whole : public Plain
+{
+public:
+  constexpr Whole() {}
+
+  constexpr virtual i32 value() const { return 30; }
+
+  i32 m = 4;
+};
+struct Holder
+{
+  const Plain& r;
+  const Plain* p;
+};
+constexpr Whole WHOLE;
+constexpr Holder HOLDER{WHOLE, &WHOLE};
+constexpr const Plain& DIRECT = WHOLE;
+constexpr const Plain& THROUGH = HOLDER.r;
+const Plain& through = HOLDER.r;
+constexpr const Plain& OF_POINTER = *HOLDER.p;
+constexpr const Plain* POINTER = &HOLDER.r;
+constexpr const i32& FIELD = HOLDER.r.f;
+
+constexpr i32 local()
+{
+  Whole whole;
+  Holder holder{whole, &whole};
+  whole.f = 5;
+  return holder.r.f * 100 + holder.p->f * 10 + (&holder.r == holder.p ? 1 : 0);
+}
+
+constexpr i32 CONSTANT = THROUGH.f;
+constexpr i32 LOCAL = local();
+
+i32 main()
+{
+  std::println(CONSTANT, " ", THROUGH.f, " ", through.f, " ", DIRECT.f, " ", OF_POINTER.f, " ", POINTER->f, " ", FIELD);
+  std::println(&THROUGH == &DIRECT, " ", &through == &DIRECT, " ", &OF_POINTER == &DIRECT, " ", POINTER == &DIRECT, " ", &FIELD == &DIRECT.f, " ", &HOLDER.r == &DIRECT);
+  std::println(LOCAL, " ", local());
+  return 0;
+}

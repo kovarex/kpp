@@ -1,0 +1,23 @@
+// spec: an override in a class template returning another type than the function it overrides is an error at the instance whose argument makes it so, naming the instance, as in C++ ([class.virtual] 8: a template's member is checked as the class is instantiated); Counter<i32>'s override is the base's type and is no error
+// error: override_returning_another_type_in_an_instance_is_error.kpp:12: error: count in Counter<int64> returns int64 and overrides Base::count, which returns int32 (line 6): an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the class that one does
+class Base
+{
+public:
+  virtual i32 count() const = 0;
+};
+
+template<typename T> class Counter : public Base
+{
+public:
+  T count() const override { return T(7); }
+};
+
+int main()
+{
+  Counter<i32> same;
+  Counter<i64> other;
+  const Base& a = same;
+  const Base& b = other;
+  std::println(a.count(), " ", b.count());
+  return 0;
+}

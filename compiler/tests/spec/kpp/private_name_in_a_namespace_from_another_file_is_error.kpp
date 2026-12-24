@@ -1,0 +1,23 @@
+// spec: naming another file's `private` name in a namespace is an error that says whose it is (design.md 15), qualified (`tools::secret()`) or bare in a block of the namespace, for a function, a type and a constant; `::secret()` names the global namespace's, where there is none
+// factorio: none
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:13: error: 'Hidden' is private to
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:14: error: 'secret' is private to
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:14: error: 'LIMIT' is private to
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:17: error: 'secret' is not declared
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:22: error: 'tools::secret' is private to
+// error: private_name_in_a_namespace_from_another_file_is_error.kpp:22: error: 'tools::LIMIT' is private to
+namespace tools
+{
+  i32 use()
+  {
+    Hidden h;
+    return secret() + LIMIT + h.x;
+  }
+
+  i32 fromTheTop() { return ::secret(); }
+}
+
+i32 main()
+{
+  return tools::secret() + tools::LIMIT + tools::use() + tools::fromTheTop();
+}

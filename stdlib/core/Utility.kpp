@@ -107,6 +107,10 @@ void destroyObjects(void* first, i64 count)
 // classes).
 class BuiltObjects
 {
+  void (*destroy)(void*, i64);
+  void* first = nullptr;
+  i64 built = 0;
+
 public:
   BuiltObjects(void (*destroy)(void*, i64)) : destroy(destroy) {}
   BuiltObjects(const BuiltObjects&) = delete;
@@ -129,11 +133,6 @@ public:
   i64 count() const { return this.built; }
   // The objects built stay: the destructor leaves them.
   void keep() { this.built = 0; }
-
-private:
-  void (*destroy)(void*, i64);
-  void* first = nullptr;
-  i64 built = 0;
 };
 
 // A block from allocateArray or allocateBytes that is freed when the owner goes, unless it is released first: a
@@ -141,6 +140,9 @@ private:
 // type instantiates it: it is told the block's alignment, and gives the block back as it was taken.
 class OwnedBlock
 {
+  void* block;
+  usize alignment;
+
 public:
   OwnedBlock(void* block, usize alignment) : block(block), alignment(alignment) {}
   OwnedBlock(const OwnedBlock&) = delete;
@@ -154,10 +156,6 @@ public:
 
   // The block stays: the destructor leaves it.
   void release() { this.block = nullptr; }
-
-private:
-  void* block;
-  usize alignment;
 };
 
 // As relocate, into memory apart from the source (a new block). When the move constructor may
@@ -212,7 +210,7 @@ void relocateIfNoexcept(T* destination, T* source, i64 count)
 }
 
 // noexcept when T's move construction and move assignment are (std::swap's).
-template<typename T>
+template<typename T> requires isMoveConstructible<T> && isMoveAssignable<T>
 void swap(T& a, T& b) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAssignable<T>)
 {
   T tmp = move(a);
@@ -270,6 +268,9 @@ struct Pair
 {
   A first;
   B second;
+
+  using first_type = A;
+  using second_type = B;
 
   // Both value-initialized, as std::pair's: a Pair<int, double>() is (0, 0).
   Pair() : first(), second() {}
@@ -429,6 +430,15 @@ struct strong_ordering
 using weak_ordering = strong_ordering;
 using partial_ordering = strong_ordering;
 
+// What a comparison gave, asked by name (std::is_eq, is_neq, is_lt, is_lteq, is_gt, is_gteq): `isLt(a <=> b)`, a function
+// for what takes one. An unordered result is none but isNeq.
+constexpr bool isEq(strong_ordering order) noexcept { return order == 0; }
+constexpr bool isNeq(strong_ordering order) noexcept { return !(order == 0); }
+constexpr bool isLt(strong_ordering order) noexcept { return order < 0; }
+constexpr bool isLteq(strong_ordering order) noexcept { return order <= 0; }
+constexpr bool isGt(strong_ordering order) noexcept { return order > 0; }
+constexpr bool isGteq(strong_ordering order) noexcept { return order >= 0; }
+
 // a <=> b where the types have it, else what < says (C++20's synth-three-way): how the containers,
 // Pair, Tuple and Optional order what they hold (docs/stdlib/common.md, "Comparison").
 template<typename T, typename U>
@@ -439,6 +449,25 @@ strong_ordering synthThreeWay(const T& a, const U& b)
   else
     return a < b ? strong_ordering::less : b < a ? strong_ordering::greater : strong_ordering::equal;
 }
+
+// How a floating-point type rounds a result it cannot represent exactly (std::float_round_style), with C++'s values:
+// Limits<T>::round_style.
+enum class FloatRoundStyle
+{
+  round_indeterminate = -1,
+  round_toward_zero = 0,
+  round_to_nearest = 1,
+  round_toward_infinity = 2,
+  round_toward_neg_infinity = 3,
+};
+
+// Whether a type has subnormal values (std::float_denorm_style), with C++'s values: Limits<T>::has_denorm.
+enum class FloatDenormStyle
+{
+  denorm_indeterminate = -1,
+  denorm_absent = 0,
+  denorm_present = 1,
+};
 
 // The properties of the arithmetic types (what std::numeric_limits converts to), for every
 // integer and character type, bool, float and double; for any other type (an enum, a class)
@@ -457,6 +486,16 @@ struct Limits
   static constexpr bool is_bounded = isArithmetic<T>;
   static constexpr bool is_modulo = isIntegral<T> && !isSigned<T> && !isSame<T, bool>;
   static constexpr i32 radix = isArithmetic<T> ? 2 : 0;
+  // Floating point rounds to the nearest value and has subnormal values; the other types truncate and have none.
+  static constexpr FloatRoundStyle round_style =
+    isFloatingPoint<T> ? FloatRoundStyle::round_to_nearest : FloatRoundStyle::round_toward_zero;
+  static constexpr FloatDenormStyle has_denorm =
+    isFloatingPoint<T> ? FloatDenormStyle::denorm_present : FloatDenormStyle::denorm_absent;
+  static constexpr bool has_denorm_loss = false;
+  // Whether an operation on values of T can trap: an integer division by zero does on x86-64, on ARM64 it gives 0.
+  static constexpr bool traps = isIntegral<T> && !isSame<T, bool> && config::arch == Arch::X86_64;
+  // Whether a floating-point result is found too small before it is rounded, as ARM64 does, or after, as x86-64.
+  static constexpr bool tinyness_before = isFloatingPoint<T> && config::arch == Arch::Arm64;
   // Bits of the value (integers: without the sign; floating point: of the significand).
   static constexpr i32 digits = isSame<T, bool> ? 1 : isIntegral<T> ? i32(sizeof(T)) * 8 - (isSigned<T> ? 1 : 0)
                                 : isFloatingPoint<T> ? (sizeof(T) == 4 ? 24 : 53) : 0;

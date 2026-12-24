@@ -6,6 +6,7 @@
 class Money
 {
 public:
+	Money() = delete;
 	Money(i64 v) : value(v) {}
 	i64 value;
 };
@@ -13,11 +14,12 @@ public:
 struct Range
 {
 	i32 low, high;
+	Range() = delete;
 	Range(i32 l, i32 h) : low(l), high(h) {}
 };
 
 const Money INVALID{INT64_MAX};
-const Range FULL{INT_MIN, INT_MAX};
+private const Range FULL{INT_MIN, INT_MAX};
 const Money NONE{INT64_MIN};
 const f64 LARGEST = HUGE_VAL;
 

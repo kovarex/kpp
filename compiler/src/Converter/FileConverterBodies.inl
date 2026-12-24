@@ -40,6 +40,47 @@
       return macro != objectMacros.end() && macroHoldsAt(macro->first, toks[s->token].offset) && isFallthroughAttribute(macro->second);
     }
 
+    // A switch whose every case label is a stream's format flag (`switch (flags & std::ios::basefield) { case std::ios::hex:
+    // ...`, abseil's int128.cc): C++ switches on fmtflags' integer, which the library's FormatFlags is only by bits(), as
+    // kpp switches on no flags type. The condition and each label are written as their bits: `switch ((flags &
+    // std::Ios::basefield).bits()) { case std::Ios::hex.bits():`, the same integers C++ compares. A switch with any
+    // other label stays as written.
+    void switchOnStreamFlags(SwitchStmt* sw)
+    {
+      static const std::set<std::string_view> formatFlags = {"dec", "hex", "oct", "fixed", "scientific", "left", "right",
+        "internal", "boolalpha", "showbase", "showpoint", "showpos", "skipws", "unitbuf", "uppercase", "basefield",
+        "adjustfield", "floatfield"};
+      if (in.c || sw->init || !sw->body || sw->body->kind != NodeKind::BlockStmt || sw->token + 1 >= toks.size() ||
+          !toks[sw->token].is(Kw::switch_) || !toks[sw->token + 1].is(P::LParen))
+        return;
+      uint32_t close = closingParenToken(sw->token + 1);
+      if (close == UINT32_MAX)
+        return;
+      std::vector<uint32_t> names; // each label's flag's name token
+      for (Stmt* st : static_cast<BlockStmt*>(sw->body)->stmts)
+      {
+        if (st->kind == NodeKind::DefaultStmt)
+          continue;
+        if (st->kind != NodeKind::CaseStmt)
+          continue;
+        auto* c = static_cast<CaseStmt*>(st);
+        // `case std::ios::NAME:` or `case std::ios_base::NAME:`, alone
+        uint32_t k = c->token;
+        if (c->rangeEnd || !c->moreValues.empty() || k + 6 >= toks.size() || !toks[k].is(Kw::case_) || spelling(k + 1) != "std" ||
+            !toks[k + 2].is(P::ColonColon) || (spelling(k + 3) != "ios" && spelling(k + 3) != "ios_base") ||
+            !toks[k + 4].is(P::ColonColon) || !formatFlags.count(spelling(k + 5)) || !toks[k + 6].is(P::Colon))
+          return;
+        names.push_back(k + 5);
+      }
+      if (names.empty())
+        return;
+      insert(endOffset(sw->token + 1), "(");
+      insert(toks[close].offset, ").bits()");
+      for (uint32_t n : names)
+        insert(endOffset(n), ".bits()");
+      counts.add("switches on a stream's format flags written on their bits");
+    }
+
     void walkSwitchBody(Stmt* body, Decl* owner)
     {
       if (!body || body->kind != NodeKind::BlockStmt)
@@ -49,6 +90,12 @@
       }
       auto* b = static_cast<BlockStmt*>(body);
       Stmt* last = nullptr; // last statement since the previous label
+      Stmt* beforeLast = nullptr; // and the one before it
+      // The body's head, before its first label: whether a label is seen, and whether a statement of the head runs
+      // something. Declarations that run nothing (`switch (ty) { using enum Kind; case Motion: ...`, Blender's
+      // GHOST_SystemWayland) run on into no label, and kpp has their names in scope through the body, as C++ does: no
+      // `fallthrough;` follows them (until 2026-12-14 one did).
+      bool labelled = false, headRuns = false;
       // a label with nothing after it so far: in C++ it shares the next label's statements, in kpp it would run none
       Stmt* bareLabel = nullptr;
       bool writtenFallthrough = false; // and whether the label's only statement is C++'s `[[fallthrough]];`
@@ -67,9 +114,13 @@
             shared.push_back({bareLabel, s, writtenFallthrough});
           bareLabel = label ? s : nullptr;
           writtenFallthrough = false;
-          removeTrailingBreak(last);
+          if (last)
+            caseEndingStatements.insert(toks[last->token].offset);
+          removeTrailingBreak(last, beforeLast);
           moveFallthroughOutOfBlock(last);
-          if (last && !terminates(last))
+          bool quietHead = !labelled && !headRuns;
+          labelled = true;
+          if (last && !terminates(last) && !quietHead)
           {
             // Indented as the case's last statement (its line's), before the label (which keeps its own).
             uint32_t at = toks[s->token].offset;
@@ -82,23 +133,32 @@
               --lastLine;
             for (uint32_t k = lastLine; k < text.size() && (text[k] == ' ' || text[k] == '\t'); ++k)
               indent += text[k];
+            // (after a macro's label alone, `IDP_ANY_STRUCT_TYPE_CASE:` before `case IDP_FLOAT:`, a step in from the labels)
             std::string deeper = indent.size() > labelIndent.size() && indent.compare(0, labelIndent.size(), labelIndent) == 0
                                      ? indent.substr(labelIndent.size())
-                                     : std::string();
-            // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement)
-            uint32_t where = macroLabel ? lineStart : at;
-            if (macroLabel && labelIndent.find_first_not_of(" \t") != std::string::npos)
-              todo(at, "a case runs on into the one a macro writes after it on its line: write fallthrough; before the macro's use");
+                                 : last->kind == NodeKind::LabelStmt ? std::string("  ")
+                                                                     : std::string();
+            // A label after other text on its line (a switch written on one line, `switch (x) { case 1: g(1); case 2:
+            // g(2); }`, or a macro's use writing the label after another's, `SKIP(Abs, 2) SKIP(Neg, 3)`) gets
+            // `fallthrough;` on that line, before the label: the text before it is no indent (written again on the next
+            // line, it ran the case's statements twice where it parsed), and a macro's use there was left to a todo
+            // that wrote nothing, its case ending at the label.
+            bool labelStartsLine = labelIndent.find_first_not_of(" \t") == std::string::npos;
+            // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement;
+            // after other text, insertBefore's goes before what the replacement writes)
+            uint32_t where = macroLabel && labelStartsLine ? lineStart : at;
+            if (macroLabel && !labelStartsLine)
+              insertBefore(where, "fallthrough; ");
+            else if (!labelStartsLine)
+              insert(where, "fallthrough; ");
             else
-            {
               insert(where, macroLabel ? labelIndent + deeper + "fallthrough;\n" : deeper + "fallthrough;\n" + labelIndent);
-              counts.add("fallthrough added");
-              // (after a macro's use, `vmcase(4, ...)`, whose expansion the parse does not see: withdrawn when its
-              // expansion ends with the case's break, which dropTrailingBreaksInExpansion drops)
-              fallthroughAfterUse[toks[last->token].offset] = where;
-            }
+            counts.add("fallthrough added");
+            // (after a macro's use, `vmcase(4, ...)`, whose expansion the parse does not see: withdrawn when its
+            // expansion ends with the case's break, which dropTrailingBreaksInExpansion drops)
+            fallthroughAfterUse[toks[last->token].offset] = where;
           }
-          last = nullptr;
+          last = beforeLast = nullptr;
           if (s->kind == NodeKind::CaseStmt)
             walkExpr(static_cast<CaseStmt*>(s)->value, owner);
           if (label)
@@ -110,6 +170,8 @@
           continue;
         }
         walkStmt(s, owner);
+        if (!labelled && !runsNothing(s))
+          headRuns = true;
         if ((s->kind == NodeKind::FallthroughStmt || isFallthroughMacroUse(s)) && bareLabel && !last && !writtenFallthrough)
         {
           // (`case A: [[fallthrough]]; case B:` is labels side by side too: joined, the statement goes with the text
@@ -119,6 +181,7 @@
         }
         if (s->kind != NodeKind::EmptyStmt) // (`default: { ...; break; };`: the block is its last statement)
         {
+          beforeLast = last;
           last = s;
           bareLabel = nullptr;
           writtenFallthrough = false;
@@ -126,41 +189,152 @@
         }
       }
       shareLabels(shared, nullptr);
-      removeTrailingBreak(last); // (the last group's)
+      if (last)
+        caseEndingStatements.insert(toks[last->token].offset);
+      removeTrailingBreak(last, beforeLast); // (the last group's)
     }
 
-    // Whether the statement is a macro's use whose expansion starts with a label (`case`, `default`).
+    // Whether the statement runs nothing: an empty one, or one declaring only names (a using-declaration, `using enum`, a
+    // using-directive, an alias, a class or an enumeration, a static_assert), not a variable.
+    static bool runsNothing(const Stmt* s)
+    {
+      if (!s || s->kind == NodeKind::EmptyStmt)
+        return true;
+      if (s->kind != NodeKind::DeclStmt)
+        return false;
+      for (const Decl* d : static_cast<const DeclStmt*>(s)->decls)
+        if (!d || !(d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::UsingAliasDecl ||
+                    d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::StaticAssertDecl ||
+                    (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+          return false;
+      return true;
+    }
+
+    // Whether the statement is a macro's use whose expansion starts with a label (`case`, `default`): a function-like
+    // macro's, or an object-like one's that the parse reads as a label of its name (Blender's `IDP_ANY_STRUCT_TYPE_CASE:
+    // {`, its text `case IDP_CURVE_MAPPING: case IDP_COLOR_BAND: case IDP_CURVE_PROFILE`, written out at the use).
     bool writesLabel(Stmt* s)
     {
-      if (!s || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier || !toks[s->token + 1].is(P::LParen))
+      if (!s || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier)
+        return false;
+      if (s->kind == NodeKind::LabelStmt)
+      {
+        std::string name(spelling(s->token));
+        const std::string* body = objectMacroUseAt(name, toks[s->token].offset);
+        if (!body && in.c && cWrittenOutMacros && cWrittenOutMacros->count("*")) // (C: the file's own, cOwnObjectAt)
+          body = cOwnObjectAt(name, toks[s->token].offset);
+        return body && startsWithLabel(*body);
+      }
+      if (!toks[s->token + 1].is(P::LParen))
         return false;
       const LocalMacro* m = localMacroAt(std::string(spelling(s->token)), toks[s->token].offset);
-      if (!m)
-        return false;
-      size_t start = m->body.find_first_not_of(" \t\r\n\\");
+      return m && startsWithLabel(m->body);
+    }
+    static bool startsWithLabel(const std::string& body)
+    {
+      size_t start = body.find_first_not_of(" \t\r\n\\");
       size_t end = start;
-      while (end != std::string::npos && end < m->body.size() && isIdentChar(m->body[end]))
+      while (end != std::string::npos && end < body.size() && isIdentChar(body[end]))
         ++end;
-      std::string first = start == std::string::npos ? std::string() : m->body.substr(start, end - start);
+      std::string first = start == std::string::npos ? std::string() : body.substr(start, end - start);
       return first == "case" || first == "default";
+    }
+
+    // Whether a macro's text at its use, whose first token is `first` and whose last is `last`, is labels that
+    // joinedMacroLabels joins into one: the use is a label (`IDP_ANY_STRUCT_TYPE_CASE: {`), or the value of one, from which
+    // the macro's text goes on (`case EXPRESSION_TOKENS:`, its text `Ampersand: case BitwiseNot: case Colon`).
+    bool labelsWrittenBy(const std::string& body, size_t first, size_t last) const
+    {
+      if (last + 1 >= toks.size() || !toks[last + 1].is(P::Colon))
+        return false;
+      return startsWithLabel(body) || (first > 0 && toks[first - 1].is(Kw::case_) && continuesCaseLabel(body));
+    }
+
+    // An object-like macro's labels written out where it is used as a label (`IDP_ANY_STRUCT_TYPE_CASE: {`, its text
+    // `case IDP_CURVE_MAPPING: case IDP_COLOR_BAND: case IDP_CURVE_PROFILE`), side by side, which in C++ share the
+    // statements after the last: one label listing their values, `case IDP_CURVE_MAPPING, IDP_COLOR_BAND,
+    // IDP_CURVE_PROFILE`, as walkSwitchBody joins a run of the file's own; beside a `default`, the label before it gets
+    // `fallthrough;` (kpp's labels side by side share no statements, and a label kpp never jumps to would leave the values
+    // to the switch's default). So is a macro's text that goes on from the `case` before its use (labelsWrittenBy).
+    std::string joinedMacroLabels(const std::string& e) const
+    {
+      std::vector<TextToken> ts = textTokens(e);
+      std::string out;
+      uint32_t copied = 0;
+      bool caseLabel = true; // the label whose `:` comes next (at first the one the use is the value of)
+      for (size_t k = 0, depth = 0, questions = 0; k < ts.size(); ++k)
+      {
+        const TextToken& t = ts[k];
+        if (t.punct == '(' || t.punct == '[' || t.punct == '{')
+          ++depth;
+        else if ((t.punct == ')' || t.punct == ']' || t.punct == '}') && depth > 0)
+          --depth;
+        else if (depth == 0 && t.punct == '?')
+          ++questions;
+        else if (depth == 0 && t.punct == 'w' && (t.word == "case" || t.word == "default"))
+          caseLabel = t.word == "case";
+        else if (depth == 0 && t.punct == ':' && questions > 0)
+          --questions;
+        else if (depth == 0 && t.punct == ':' && k + 1 < ts.size() && ts[k + 1].punct == 'w' &&
+                 (ts[k + 1].word == "case" || ts[k + 1].word == "default"))
+        {
+          out += e.substr(copied, t.begin - copied);
+          if (caseLabel && ts[k + 1].word == "case")
+          {
+            out += ", ";
+            copied = ts[k + 1].end;
+            while (copied < e.size() && (e[copied] == ' ' || e[copied] == '\t'))
+              ++copied;
+          }
+          else
+          {
+            out += ": fallthrough; ";
+            copied = ts[k + 1].begin;
+          }
+        }
+      }
+      return out + e.substr(copied);
     }
 
     // No implicit fallthrough (design.md): every group of statements after a label ends with a break, so the
     // `break;` C++ ends one with goes, also as the last statement of a block that ends it, and also when it is the
     // group's only statement: `case A: break;` becomes `case A:`, which runs nothing (labels side by side share no
-    // statements, kovarex 2026-11-08).
-    void removeTrailingBreak(Stmt* last)
+    // statements, kovarex 2026-11-08). A `break;` right before it, which C++ never reaches (Blender's
+    // draw_cache_extract_mesh.cc: `created_vbos[i] = extract_edge_factor(mr); break; break;`), ends the case as well and
+    // goes with it; `beforeLast` is the statement before `last` in its group (empty statements aside).
+    void removeTrailingBreak(Stmt* last, Stmt* beforeLast = nullptr)
     {
       Stmt* end = last;
+      Stmt* before = beforeLast;
       while (end && end->kind == NodeKind::BlockStmt && !static_cast<BlockStmt*>(end)->stmts.empty())
-        end = static_cast<BlockStmt*>(end)->stmts[static_cast<BlockStmt*>(end)->stmts.size() - 1];
-      if (!end || end->kind != NodeKind::BreakStmt)
+      {
+        Span<Stmt*> stmts = static_cast<BlockStmt*>(end)->stmts;
+        end = stmts[stmts.size() - 1];
+        before = nullptr;
+        for (size_t i = stmts.size() - 1; i-- > 0;)
+          if (stmts[i] && stmts[i]->kind != NodeKind::EmptyStmt)
+          {
+            before = stmts[i];
+            break;
+          }
+      }
+      if (!removeBreakStatement(end))
         return;
-      uint32_t t = end->token;
-      if (t + 1 >= toks.size() || !toks[t + 1].is(P::Semi) || text.substr(toks[t].offset, toks[t].length) != "break")
-        return; // (not written as `break;` in this file)
-      removeStatementText(toks[t].offset, endOffset(t + 1));
       counts.add("trailing break removed");
+      if (removeBreakStatement(before))
+        counts.add("unreachable break before a case's trailing break removed");
+    }
+
+    // Removes the statement when it is a `break;` written so in this file, and says whether it did.
+    bool removeBreakStatement(Stmt* s)
+    {
+      if (!s || s->kind != NodeKind::BreakStmt)
+        return false;
+      uint32_t t = s->token;
+      if (t + 1 >= toks.size() || !toks[t + 1].is(P::Semi) || text.substr(toks[t].offset, toks[t].length) != "break")
+        return false; // (not written as `break;` in this file)
+      removeStatementText(toks[t].offset, endOffset(t + 1));
+      return true;
     }
 
     // A label directly followed by another (C++'s `case A: case B: build();`, comments between too) shares that
@@ -361,7 +535,7 @@
         else if (isIdentChar(c))
         {
           uint32_t b = i;
-          while (i < e.size() && (isIdentChar(e[i]) || (isdigit((unsigned char)e[b]) && e[i] == '.')))
+          while (i < e.size() && (isIdentChar(e[i]) || (isdigit((unsigned char)e[b]) && (e[i] == '.' || (e[i] == '\'' && isDigitSeparator(e, i))))))
             ++i;
           ts.push_back({b, i, 'w', std::string_view(e).substr(b, i - b)});
         }
@@ -377,6 +551,74 @@
         }
       }
       return ts;
+    }
+
+    // A macro's expression wrapped in `switch (0) case 0: default:` (abseil's LOG and CHECK, conditions.h), which runs it
+    // once and is there so that the macro's use is one statement that takes no `else` after it: the expression alone,
+    // which is one too. Only before text that can be nothing but an expression, one starting with `!` or `(`: an `if`
+    // after the wrapper (googletest's GTEST_AMBIGUOUS_ELSE_BLOCKER_) would take the `else` of the `if` around the use, and
+    // a declaration would be in scope after it. Not with a `break` in it, which may be the switch's. Where the wrapper
+    // declares a variable (abseil's VLOG, `switch (const int level = (3)) case 0: default:`), it goes when its value is an
+    // integer literal, which takes the variable's place. Any other wrapper stays, and kpp refuses its labels.
+    std::string unwrapSwitchOfEveryValue(std::string e)
+    {
+      for (bool again = true; again;)
+      {
+        again = false;
+        std::vector<TextToken> ts = textTokens(e);
+        auto word = [&](size_t k, std::string_view w) { return k < ts.size() && ts[k].punct == 'w' && ts[k].word == w; };
+        auto punct = [&](size_t k, char c) { return k < ts.size() && ts[k].punct == c; };
+        for (size_t k = ts.size(); k-- > 0 && !again;)
+        {
+          if (!word(k, "switch") || !punct(k + 1, '('))
+            continue;
+          size_t close = k + 2;
+          for (int depth = 1; close < ts.size(); ++close)
+            if (punct(close, '('))
+              ++depth;
+            else if (punct(close, ')') && --depth == 0)
+              break;
+          if (!word(close + 1, "case") || !word(close + 2, "0") || !punct(close + 3, ':') || !word(close + 4, "default") ||
+              !punct(close + 5, ':') || !(punct(close + 6, '!') || punct(close + 6, '(')))
+            continue;
+          size_t rest = close + 6;
+          bool breaks = false;
+          for (size_t r = rest; r < ts.size(); ++r)
+            breaks = breaks || word(r, "break");
+          if (breaks)
+            continue;
+          std::string_view name, value;
+          if (!(close == k + 3 && word(k + 2, "0")))
+          {
+            size_t first = k + 2, last = close;
+            if (!word(first, "const") || !(word(first + 1, "int") || word(first + 1, "i32")) || first + 3 >= last || ts[first + 2].punct != 'w' ||
+                !punct(first + 3, '='))
+              continue;
+            name = ts[first + 2].word;
+            first += 4;
+            while (first + 2 < last && punct(first, '(') && punct(last - 1, ')'))
+              ++first, --last;
+            if (first + 1 != last || ts[first].punct != 'w' || ts[first].word.size() > 9 ||
+                ts[first].word.find_first_not_of("0123456789") != std::string_view::npos)
+              continue;
+            value = ts[first].word;
+          }
+          std::string written = e.substr(0, ts[k].begin);
+          uint32_t copied = ts[rest].begin;
+          if (!name.empty())
+            for (size_t r = rest; r < ts.size(); ++r)
+              if (ts[r].punct == 'w' && ts[r].word == name)
+              {
+                written += e.substr(copied, ts[r].begin - copied);
+                written += value;
+                copied = ts[r].end;
+              }
+          e = written + e.substr(copied);
+          counts.add("macros' expressions written without the switch (0) case 0: default: around them");
+          again = true;
+        }
+      }
+      return e;
     }
 
     // No implicit fallthrough in a macro's expansion (the parse sees the use, not the cases it writes: Lua's
@@ -400,8 +642,14 @@
     // `break`): `semicolonAfterUse` says the use is followed by one, `takesSemicolon` that the use's `;` goes too.
     // `endsCase`: set when the expansion's last statement was such a break, or is a jump (return, throw, continue,
     // goto, a break kept): the use ends its case, and no `fallthrough;` follows it.
+    // `useEndsCase`: the use is the last statement of a group of its switch's body (caseEndingStatements), so the
+    // expansion's own statements are the case's, as after a label: a `break;` ending them ends the case (Blender's
+    // node_shader_vector_transform.cc: `case WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion is `switch (to) {
+    // ... } break;`). Empty statements after a break are its own (`} break;;`, an inner use's `;` after its expansion's
+    // `break;`): they go with it, and the group still ends with the break, so no `fallthrough;` follows.
     std::string dropTrailingBreaksInExpansion(const std::string& e, bool labelAfterUse, bool semicolonAfterUse = false, bool* endsCase = nullptr,
-                                              bool* takesSemicolon = nullptr, const std::vector<uint32_t>* jumpsAt = nullptr)
+                                              bool* takesSemicolon = nullptr, const std::vector<uint32_t>* jumpsAt = nullptr,
+                                              bool useEndsCase = false)
     {
       std::vector<TextToken> ts = textTokens(e);
       struct Frame
@@ -420,6 +668,7 @@
         bool labelIsCase = false; // and whether the label is a `case`'s
       };
       std::vector<Frame> frames(1);
+      frames[0].label = useEndsCase;
       std::vector<std::pair<uint32_t, uint32_t>> drop;
       // a label's `:` and the next label's `case` it is joined to ([from, to) is `,`), or after a `:` that a `default`
       // follows or that follows a `default` (`fallthrough;` at from, to UINT32_MAX)
@@ -543,6 +792,8 @@
           f.prev = ';';
           f.jumps = true;
           k += semicolon ? 1 : 0;
+          for (; semicolon && k + 1 < ts.size() && ts[k + 1].punct == ';'; ++k)
+            f.candidateEnd = ts[k + 1].end; // (`break;;`)
           continue;
         }
         decide(f, false);
@@ -1014,6 +1265,22 @@
         remove(lineStart, to - lineStart); // (`case A: x(); break;`, `{ x(); break; }`)
     }
 
+    // Whether the program declares f, a function declared in a body at offset, at the scope of a namespace around the
+    // body (of the enclosing function's qualified name, the global namespace last), in any file: namespaceFunctions.
+    bool namespaceDeclaresAround(const FunctionDecl* f, uint32_t offset) const
+    {
+      if (!namespaceFunctions || f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX || f->name.last().special != 0)
+        return false;
+      std::string name(symbols.name(f->name.last().symbol));
+      std::string scope;
+      if (const std::string* function = functionNameAt(offset))
+        scope = *function;
+      for (size_t end = scope.rfind("::"); end != std::string::npos && end > 0; end = scope.rfind("::", end - 1))
+        if (namespaceFunctions->count(scope.substr(0, end + 2) + name))
+          return true;
+      return namespaceFunctions->count(name) != 0;
+    }
+
     // A function declared in a body (`int32 UObjectTestOverload(const volatile UObject*);` and `int16
     // UObjectTestOverload(...);` in SharedPointer.h's TSharedFromThis(), for a sizeof's overload resolution): a body
     // declares no function in kpp (design.md 22), so the declaration goes before the outermost declaration around it
@@ -1046,6 +1313,22 @@
       {
         removeWholeLine(toks[s->token].offset, endOffset(semi));
         counts.add("functions declared extern in a body removed");
+        return true;
+      }
+      // So does one without extern where the program declares the function at a namespace's scope around the body, a file
+      // of the program or this one: C++'s declaration in a block names the namespace's function of that name, as an extern
+      // one does (Unreal's UObjectArray.cpp declares `void OnDisregardForGCSetDisabled(int32 NumObjects);` in
+      // CloseDisregardForGC, GarbageCollection.cpp defines it). Moved, it was a private function beside the global one
+      // the program defines, "declared without private here and private there", or, the definition in another file, a
+      // private function that nothing defines. Only one the program declares nowhere else moves (SharedPointer.h's
+      // UObjectTestOverload, which a sizeof alone names).
+      bool declaredAround = !in.c;
+      for (Decl* d : s->decls)
+        declaredAround = declaredAround && namespaceDeclaresAround(static_cast<FunctionDecl*>(d), toks[s->token].offset);
+      if (declaredAround)
+      {
+        removeWholeLine(toks[s->token].offset, endOffset(semi));
+        counts.add("functions declared in a body that a namespace around it declares removed");
         return true;
       }
       // (the braces open at the statement, the outermost that is no namespace's or extern "C" block's)
@@ -1159,6 +1442,24 @@
       return true;
     }
 
+    // `typename T::Type(x);` declares x in C++ ([stmt.ambig] 1); kpp reads an expression there, a temporary made from x, as
+    // it does `T(x);` (design.md 22): the declared name without its parentheses, `typename T::Type x;`.
+    void unwrapDeclaredName(DeclStmt* s)
+    {
+      auto* v = !in.c && !s->decls.empty() && s->decls[0] && s->decls[0]->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(s->decls[0]) : nullptr;
+      if (!v || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || s->token >= toks.size() || !toks[s->token].is(Kw::typename_))
+        return;
+      uint32_t i = s->token + 1;
+      while (i < toks.size() && (toks[i].getKind() == TokenKind::Identifier || toks[i].is(P::ColonColon) || toks[i].is(P::Less) || toks[i].is(Kw::template_)))
+        i = toks[i].is(P::Less) ? uint32_t(::closingAngle(toks, i)) + 1 : i + 1;
+      if (i + 2 >= toks.size() || !toks[i].is(P::LParen) || toks[i + 1].getKind() != TokenKind::Identifier || !toks[i + 2].is(P::RParen) ||
+          spelling(i + 1) != symbols.name(v->name.last().symbol))
+        return;
+      replace(toks[i].offset, toks[i].length, isIdentChar(text[toks[i].offset - 1]) || text[toks[i].offset - 1] == '>' ? " " : "");
+      remove(toks[i + 2].offset, toks[i + 2].length);
+      counts.add("declared names in parentheses unwrapped");
+    }
+
     void walkStmt(Stmt* s, Decl* owner)
     {
       if (!s)
@@ -1169,7 +1470,10 @@
           for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
             walkStmt(inner, owner);
           break;
-        case NodeKind::ExprStmt: walkExpr(static_cast<ExprStmt*>(s)->expr, owner); break;
+        case NodeKind::ExprStmt:
+          declarationReadAsObject(static_cast<ExprStmt*>(s));
+          walkExpr(static_cast<ExprStmt*>(s)->expr, owner);
+          break;
         case NodeKind::DeclStmt:
           if (hoistLocalFunctionDeclarations(static_cast<DeclStmt*>(s)))
             break;
@@ -1178,11 +1482,16 @@
             walkExpr(static_cast<VariableDecl*>(static_cast<DeclStmt*>(s)->decls[0])->init, owner);
             break;
           }
+          unwrapDeclaredName(static_cast<DeclStmt*>(s));
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
               recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`
             else if (d->kind == NodeKind::VariableDecl)
+            {
+              functionReadAsObject(static_cast<VariableDecl*>(d));
               walkExpr(static_cast<VariableDecl*>(d)->init, owner);
+              variantInitializer(static_cast<VariableDecl*>(d));
+            }
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
             else if (d->kind == NodeKind::ClassDecl)
@@ -1194,8 +1503,10 @@
               // (A C struct has no member functions: its conversion is as it was.)
               auto* c = static_cast<ClassDecl*>(d);
               structAsClass(c);
+              packClass(c); // (FileHelper.cpp's BITMAPFILEHEADER, under #pragma pack(push, 1) in CreateBitmap)
               if (c->isDefinition && !in.c)
               {
+                deleteMissingDefaultConstructor(c);
                 classStack.push_back(c);
                 convertDecls(c->members, false, nameText(c->name, symbols) + "::");
                 classStack.pop_back();
@@ -1249,6 +1560,7 @@
         case NodeKind::SwitchStmt:
         {
           auto* sw = static_cast<SwitchStmt*>(s);
+          switchOnStreamFlags(sw);
           walkStmt(sw->init, owner);
           walkNode(sw->cond, owner);
           walkSwitchBody(sw->body, owner);
@@ -1367,6 +1679,24 @@
       }
     }
 
+    // The leftmost token of a type as written: of a pointer, a reference, a const or volatile type or an array, the one
+    // of the type it holds where that comes first (`Thing *`, `Thing &`, `Thing const`, `const Thing &`).
+    static uint32_t leftmostTypeToken(const Type* t)
+    {
+      uint32_t first = t->token;
+      while (t)
+      {
+        first = std::min(first, t->token);
+        t = t->kind == NodeKind::PointerType ? static_cast<const PointerType*>(t)->pointee
+          : t->kind == NodeKind::LRefType    ? static_cast<const LRefType*>(t)->referenced
+          : t->kind == NodeKind::RRefType    ? static_cast<const RRefType*>(t)->referenced
+          : t->kind == NodeKind::ConstType   ? static_cast<const ConstType*>(t)->inner
+          : t->kind == NodeKind::ArrayType   ? static_cast<const ArrayType*>(t)->element
+                                             : nullptr;
+      }
+      return first;
+    }
+
     // A conditional whose condition is a `<` comparison and whose operands shift at its level (OpenTTD's landscape.cpp:
     // `return x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : (1 + x + y - TILE_SIZE) >> 1;`): kpp's parse, which
     // knows no template's name, reads `y<...` to the `>>` as a template-id's arguments, the conditional one of them, and
@@ -1411,6 +1741,101 @@
         insert(toks[first].offset, "(");
       insert(endOffset(question - 1), ")");
       counts.add("comparisons before a conditional that shifts written in parentheses");
+    }
+
+    // C++'s comparison of a comparison, `Key != nullptr != bExpected`, which kpp reads only with parentheses (design.md 22):
+    // each left one is written in them, as C++ groups it, `(Key != nullptr) != bExpected`. The outermost of a chain
+    // (`a == b == c == d`) takes the inner ones with it. Called before (written false) and after the walk of its operands,
+    // whose own edits at a comparison's end stay inside.
+    void parenthesizeComparedComparisons(BinaryExpr* b, bool written)
+    {
+      auto level = [](const BinaryExpr* x) // (1 a relational operator, 2 an equality operator)
+      {
+        const P op = P(x->op);
+        return x->isKeyword ? 0 : op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ? 1 : op == P::EqEq || op == P::NotEq ? 2 : 0;
+      };
+      if (!level(b) || (!written && comparisonsInChains.count(b)))
+        return;
+      std::vector<BinaryExpr*> chain{b}; // (each the left operand of the one before it)
+      // (`1 + sizeOf<T> * n`: the parse, which knows no declarations, reads a variable template's value as `1 + sizeOf < T > *n`,
+      // parenthesizeVariableTemplatesBeforeOperators')
+      bool templateArguments = false;
+      while (chain.back()->lhs && chain.back()->lhs->kind == NodeKind::BinaryExpr && level(static_cast<BinaryExpr*>(chain.back()->lhs)) == level(b))
+      {
+        auto* left = static_cast<BinaryExpr*>(chain.back()->lhs);
+        templateArguments |= P(chain.back()->op) == P::Greater && P(left->op) == P::Less;
+        chain.push_back(left);
+      }
+      if (chain.size() == 1)
+        return;
+      if (!written)
+      {
+        comparisonsInChains.insert(chain.begin() + 1, chain.end());
+        return;
+      }
+      if (templateArguments || comparisonsInChains.count(b))
+        return;
+      const uint32_t first = leftmostTokenOf(b);
+      for (BinaryExpr* x : chain)
+        if (first == 0 || first >= x->token || x->token >= toks.size() || !toks[x->token].is(P(x->op)))
+          return; // (a macro's text)
+      const std::string open(chain.size() - 1, '(');
+      // (as parenthesizeLessBeforeShiftingConditional: after the token before it, the space kept)
+      const uint32_t after = endOffset(first - 1);
+      if (after < toks[first].offset && text[after] == ' ')
+        replace(after, 1, " " + open);
+      else
+        insertBefore(toks[first].offset, open);
+      for (size_t i = 0; i + 1 < chain.size(); ++i)
+        insert(endOffset(chain[i]->token - 1), ")");
+      counts.add("comparisons compared with something written in parentheses");
+    }
+
+    // A named cast of an object-like macro whose text brings the parentheses that C++'s grammar asks for there, which the
+    // parse reads as a name: Blender's bpy_app.cc `reinterpret_cast<void *> G_FLAG_INTERNET_OVERRIDE_PREF_ANY`, BKE_global.hh's
+    // `#define G_FLAG_INTERNET_OVERRIDE_PREF_ANY (G_FLAG_INTERNET_OVERRIDE_PREF_ONLINE | G_FLAG_INTERNET_OVERRIDE_PREF_OFFLINE)`.
+    // Where the text is one parenthesized group, which C++ casts whole, the name is written in parentheses; a text of more,
+    // `(a)[0]`, whose first group alone C++ casts, is a TODO, written as it was (kpp refuses it).
+    void parenthesizeMacroCastOperand(NamedCastExpr* c)
+    {
+      Expr* operand = c->operand;
+      if (!operand || operand->kind != NodeKind::NameExpr || operand->token == 0 || operand->token >= toks.size() ||
+          toks[operand->token - 1].is(P::LParen))
+        return;
+      std::string name(spelling(operand->token));
+      uint32_t offset = toks[operand->token].offset;
+      // (its text where the cast names it, as preExpandedSpelling finds it: the file's own, a header's it sees, a system
+      // header's, a converted header's that the file's #include lines give it there)
+      const std::string* body = cOwnObjectAt(name, offset);
+      if (!body)
+        if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
+          body = &macro->second;
+      if (!body && !ownMacroRanges.count(name))
+        if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
+          body = &macro->second;
+      std::optional<std::string> included;
+      if (!body && includedObjectTextAt && includedObjectTextAt(in.parsed, name, offset, &included) && included)
+        body = &*included;
+      std::string value = body ? trimmed(collapsedSpaces(*body)) : std::string();
+      size_t close = std::string::npos;
+      for (size_t i = 0, depth = 0; i < value.size() && close == std::string::npos; ++i)
+        if (value[i] == '(')
+          ++depth;
+        else if (value[i] == ')' && depth > 0 && --depth == 0)
+          close = i;
+      if (value.empty() || value[0] != '(' || close + 1 != value.size())
+      {
+        todo(offset, "a named cast of a macro whose text is not one parenthesized group (C++ casts its first group): written as it was");
+        return;
+      }
+      // (the space after the `>` taken, as parenthesizeLessBeforeShiftingConditional takes one: an edit may start at the name)
+      uint32_t after = endOffset(operand->token - 1);
+      if (after < offset && text[after] == ' ')
+        replace(after, 1, "(");
+      else
+        insert(offset, "(");
+      insert(endOffset(operand->token), ")");
+      counts.add("named casts of a macro whose text brings the parentheses written with them");
     }
 
     // Whether e is a name the front end found a type's declaration for. (C's own, `(size_t)(x).m`, the parse
@@ -1562,15 +1987,17 @@
           if (!r && n->name.parts.size() == 1 && !n->name.global && n->name.parts[0].symbol != UINT32_MAX &&
               symbols.name(n->name.parts[0].symbol) == "_" && nameUnderscoreUse(n->token))
             break;
-          if (owner && n->name.parts.size() == 1 && !n->name.global && n->name.parts[0].special == 0)
+          if (owner && n->name.alone() && n->name.parts[0].special == 0)
           {
             bool member = false;
             if (r)
               member = r->parent && r->parent->kind == NodeKind::ClassDecl &&
                        (r->kind == NodeKind::FunctionDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && isDataMember(r))) &&
                        !(r->flags & DF_Static);
-            else
-              member = memberNames(owner).count(n->name.parts[0].symbol) != 0; // unresolved, but spelled like a member
+            else // unresolved, but spelled like a member, which no using-declaration in the function hides (OpenImageIO's
+                 // `using pvt::heapsize;` in ImageCacheImpl::heapsize(): until 2026-12-22 `this->heapsize(m_searchpath)`)
+              member = memberNames(owner).count(n->name.parts[0].symbol) != 0 &&
+                       !usingDeclaredInMemberBody(std::string(symbols.name(n->name.parts[0].symbol)), toks[n->token].offset);
             // (A fixture's test body, now parsed as its helper's Run(): the fixture handling writes
             // `this->` there, by text.)
             if (member && !fixtureBodyAt(n->token) && !inStaticMemberBody)
@@ -1596,7 +2023,8 @@
               Expr* variantArg = f == "visit" && call->args.size() >= 2 ? call->args[1]
                                : (f == "get" || f == "holds_alternative" || f == "get_if") ? call->args[0]
                                                                                             : nullptr;
-              if (const VariantInfo* info = variantOfExpr(variantArg))
+              bool library = false;
+              if (const VariantInfo* info = variantOfExpr(variantArg, &library); info || library)
                 callVariant[call->callee->token] = info;
             }
           }
@@ -1667,6 +2095,8 @@
           auto* binary = static_cast<BinaryExpr*>(e);
           if (P(binary->op) == P::Shl)
             sizeAsSizeT(binary->rhs);
+          if (variants && !in.c && P(binary->op) == P::Assign && binary->rhs && binary->rhs->kind == NodeKind::LiteralExpr)
+            variantFromValue(variantOfExpr(binary->lhs), binary->rhs);
           // C++'s `text += x` on a std::string: kpp's String appends with `<<` (design.md 14), the right
           // side in parentheses where `<<` would bind otherwise (`text += ok ? "a" : "b"`), and an
           // integer that C++ appends as one char written char(x) (PropertyTreeJson's UTF-8 encoder:
@@ -1753,8 +2183,10 @@
                                  : "std::string += written <<");
             }
           }
+          parenthesizeComparedComparisons(binary, false);
           walkExpr(binary->lhs, owner);
           walkExpr(binary->rhs, owner);
+          parenthesizeComparedComparisons(binary, true);
           break;
         }
         case NodeKind::ConditionalExpr:
@@ -1764,7 +2196,10 @@
           walkExpr(static_cast<ConditionalExpr*>(e)->else_, owner);
           break;
         case NodeKind::CastExpr: walkExpr(static_cast<CastExpr*>(e)->operand, owner); break;
-        case NodeKind::NamedCastExpr: walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner); break;
+        case NodeKind::NamedCastExpr:
+          parenthesizeMacroCastOperand(static_cast<NamedCastExpr*>(e));
+          walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner);
+          break;
         case NodeKind::SizeofExpr:
         {
           auto* s = static_cast<SizeofExpr*>(e);
@@ -1780,9 +2215,11 @@
             t = static_cast<ArrayType*>(t)->element;
           }
           auto* n = owner && t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
-          Decl* r = n && n->sizeofOperand && n->name.parts.size() == 1 && !n->name.global && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          Decl* r = n && n->sizeofOperand && n->name.alone() && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          // (A static member function has no object, `static int CalcSize() { return sizeof(Start); }`: the name stays, as one
+          // outside sizeof does. Until 2026-12-22 `sizeof(this->Start)`, an error, in Unreal's StreamedAudioChunkSeekTable.cpp.)
           if (r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & (DF_Typedef | DF_Static)) &&
-              isDataMember(r) && !fixtureBodyAt(n->token))
+              isDataMember(r) && !fixtureBodyAt(n->token) && !inStaticMemberBody)
           {
             insert(toks[n->token].offset, "this->");
             counts.add("this-> added");
@@ -1792,6 +2229,20 @@
         case NodeKind::NameofExpr: walkExpr(static_cast<NameofExpr*>(e)->operand, owner); break;
         case NodeKind::NoexceptExpr: walkExpr(static_cast<NoexceptExpr*>(e)->operand, owner); break;
         case NodeKind::NewExpr:
+          // `new (T)`, a type in parentheses with no initializer: `new T`, as kpp's parentheses there hold the place
+          if (auto* n = static_cast<NewExpr*>(e); n->type && n->placement.empty())
+          {
+            uint32_t open = n->token;
+            while (open < toks.size() && !toks[open].is(Kw::new_))
+              ++open;
+            uint32_t close = ++open < toks.size() && toks[open].is(P::LParen) ? closingParenToken(open) : UINT32_MAX;
+            if (close < toks.size())
+            {
+              replace(toks[open].offset, 1, toks[open].offset == endOffset(open - 1) ? " " : "");
+              remove(toks[close].offset, 1);
+              counts.add("parentheses around the type of a new removed");
+            }
+          }
           walkExprs(static_cast<NewExpr*>(e)->placement, owner);
           walkExprs(static_cast<NewExpr*>(e)->args, owner);
           break;

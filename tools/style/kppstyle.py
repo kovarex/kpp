@@ -153,7 +153,7 @@ def check(path, text):
     paren = 0
     stmt = (0, 0)  # where the current statement starts: (line, column)
     for i, c in enumerate(code):
-        if re.match(r'\s*(public|private|protected)\s*:\s*$', c):
+        if re.match(r'\s*(public|private(\([^)]*\))?|protected)\s*:\s*$', c):
             stmt = (i + 1, 0)
             continue
         for j, ch in enumerate(c):
@@ -208,7 +208,7 @@ def check(path, text):
             top -= 1
         if top > 0:  # (head -1: no line of its own)
             prev = code[top - 1].strip()
-            if lines[top - 1].strip() != '' and not prev.endswith('{') and not re.match(r'(public|private|protected)\s*:$', prev):
+            if lines[top - 1].strip() != '' and not prev.endswith('{') and not re.match(r'(public|private(\([^)]*\))?|protected)\s*:$', prev):
                 found.append((top + 1, 'expanded-before'))
         if ci + 1 < len(lines):
             nxt = code[ci + 1].strip()
@@ -259,7 +259,7 @@ def head_of(lines, code, i, j):
             return i
     while k > 0:
         prev = code[k - 1].strip()
-        if prev == '' or prev.endswith(';') or prev.endswith('}') or prev.endswith('{') or re.match(r'(public|private|protected)\s*:$', prev) \
+        if prev == '' or prev.endswith(';') or prev.endswith('}') or prev.endswith('{') or re.match(r'(public|private(\([^)]*\))?|protected)\s*:$', prev) \
                 or lines[k - 1].strip().startswith('//'):
             break
         k -= 1

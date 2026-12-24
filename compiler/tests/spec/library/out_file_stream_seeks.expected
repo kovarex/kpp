@@ -1,0 +1,5 @@
+no file: tellp -1 fail 0 seekp fail 1
+0 10 4 6 16 fail 0
+before the beginning: fail 1 tellp -1
+closed: tellp -1 fail 0
+0123ab6789end<0><0>zk

@@ -14,9 +14,9 @@ numbers, Factorio and OpenTTD against their own C++ builds, are in the readme's
   (read, lex, parse, index, resolve, codegen, the back end, the link), the program's size and how many
   modules were compiled or kept unchanged.
 - **The compile server's log**, `KEY.log` in the servers' directory (`%TEMP%\kpp-server\` on Windows,
-  `kpp-server-UID` in the temporary directory elsewhere): for each build, the files changed and walked again, the
-  modules assembled and the functions emitted again, and, where a build did more than its edit needs, why
-  (`not incremental: ...`, `codegen in full: ...`).
+  `kpp-server-UID` in the temporary directory elsewhere): for each build, the files changed, the files and
+  functions walked again, the modules assembled and the functions emitted again, and, where a build did more than
+  its edit needs, why (`not incremental: ...`, `codegen in full: ...`).
 - **`--verify-incremental`**: after each incremental build, the server builds again from scratch and compares
   the two (the output with its timings masked, the exit code, what was written: the IR file, or each module's
   text). A difference is an error that names the first one.
@@ -36,7 +36,25 @@ What the language saves before any of the steps below:
 
 A project's C and C++ libraries are compiled by clang in one pool on all cores while kpp builds the program; an
 object whose source and headers (its dependency file) are as before is kept. A build in its own process ends
-without freeing what it built: the operating system takes the memory back at once.
+without freeing what it built. A project build's own process (`--no-server`) tells the project build it is done just
+before it ends, and the link starts then: on POSIX the operating system's taking back of the memory runs beside the
+link instead of before it.
+
+### The build description
+
+A build from scratch first describes the build ([build.md](build.md), "How build.kpp runs"): build.kpp in the
+interpreter, then the build.kpp of each library it uses. The interpreter runs on one thread per evaluation, so the
+description is made in parts on up to 8 threads, each running build() and its share of the cells, and the used
+libraries' descriptions, each a kpp process of its own, are made at once, a level at a time. The first level runs beside
+build.kpp's own description: the libraries named in quotes in its text, which are nearly always the ones it uses. The
+processes of a level share out the machine's threads, two at least for each, since a small build.kpp gains nothing from
+more, and on POSIX kpp goes on once a process says it is done, beside the operating system's taking back of its memory.
+projectlib writes the description's lines with String's append rather than `<<`, whose pieces cost the interpreter more
+calls. A thread of the interpreter keeps its last answers of what a run asks at every step: a class's layout, the body
+a call runs, the types of its parameters and of its result. With each answer goes how deep its computation nested, so
+that a run meets the bounds on nesting as if nothing were kept. (A compile server's runs, which record what they read,
+ask for the bodies and the types each time.) The description and the libraries' are kept in build\kpp, so an edit build
+makes none of this again.
 
 ### The front end in parallel
 
@@ -67,12 +85,12 @@ kept answer.
 A class template's member seen through an instance has its declared type under the instance's arguments (a member
 function's signature, a member alias, a data member's type), and that is asked for again and again too: by each walk
 and instance check for the members it uses, by overload resolution for each candidate's signature, by codegen for
-each function it names. It is kept the same way, by the declaration, the arguments and the file its lookups are made
-for, and what computing it read is read again by each asker it answers. A type not known yet, one with `auto` or an
-unknown part, or one whose computation a cycle or a lookup's guard cut short is not kept, nor is the type of a
-declaration in a function (a local's, a local class's member's), and while a static_assert's condition is evaluated
-(where the code generator's exact layout decides a class's size) none is kept or used. A change of the index forgets
-every kept type, and so does a compile server's edit before it walks again.
+each function it names. It is kept the same way, by the declaration and the arguments (its names are looked up for the
+declaration's own file, whoever asks), and what computing it read is read again by each asker it answers. A type not
+known yet, one with `auto` or an unknown part, or one whose computation a cycle or a lookup's guard cut short is not
+kept, nor is the type of a declaration in a function (a local's, a local class's member's), and while a
+static_assert's condition is evaluated (where the code generator's exact layout decides a class's size) none is kept
+or used. A change of the index forgets every kept type, and so does a compile server's edit before it walks again.
 
 ### Inlining trivial functions
 
@@ -96,28 +114,74 @@ of its own in a debugger ([debugging.md](debugging.md)); `--no-inline` keeps eve
 
 Codegen writes LLVM IR as text on every thread (`--codegen-threads N`, `-j`'s by default), level by level:
 level 0 is the functions the program writes and its globals' initializers, and each level after it the
-instances the one before asked for, until none is asked for. Its threads are kept from one step to the next
+instances the one before asked for, until none is asked for. A level is collected on its threads too: the names
+asked for split into ranges by a sample of them, each range given its first requesters and sorted on a thread of
+its own. Its threads are kept from one step to the next
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
-on which thread emitted what.
+on which thread emitted what. A thread writes a function's lines into buffers it keeps from one function to the next,
+the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part. A global
+is defined once, by the first thread that uses it, which claims it (level 0 starts with the globals built at startup):
+another thread that needs it meanwhile waits for that definition alone and takes its name, or its failure, as any later
+use does, and one whose wait would never end (two globals whose initializers name each other, defined at once by two
+threads) takes the name the definition gives before it builds the value. The definitions run side by side, each taking
+the lock the threads share only to look a name up or add one; a global's initializer is evaluated first, and so are those
+of the globals built at startup whose addresses its constant holds, which its definition defines when no thread has yet.
+Where a global's startup function runs comes from the global alone. A helper the modules
+share (a class's destructor or copy helper) is claimed under the shared lock and written without it (a thread laying out a
+class writes it with its own copy of that layout, whichever thread publishes one first); a lambda's closure is laid out
+without it and published under it; and a module's vtables and descriptors are added under a lock of the module's.
+After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
+once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
+the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are
+worked out on every thread, each from its class alone.
 
 The program is split into modules that the back end compiles in parallel: four per thread in a debug build, two
 in a release build (`--modules N`). Each definition has one home, decided by the definition alone:
-- a function the program writes goes to its file's module, and its lambdas' call operators with it;
-- a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the
-  module their name hashes to;
+- a function the program writes goes to its file's module, and its lambdas' call operators with it. A module takes files
+  that follow one another by path: those of a directory name one another's functions and types most;
+- a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the module that
+  a hash gives: of their name in a release build; in a debug build of what they have in common with the functions they
+  call and are called by (Shared::homeKey), so that fewer of those names are ones the linker looks up: the function
+  that writes the lambda they are made for (`std::sort`'s with a comparator), else the class instance they are a member
+  of, else their name;
 - in a debug build, a constant the modules share is defined in the one module its name hashes to and declared in
   the others that name it.
 
 So an edit compiles again the modules its definitions are in, and a module's text is the same whichever thread
 or caller reached its definitions first. A module defines the string literals and constant tables its texts name
 and no other: a call emitted as its callee's body leaves out an argument the body does not read (`take("dropped")`).
+It declares the functions its texts name and no other: a table of functions shared with other modules has them declared
+where it is defined, not where it is only named, since each name of an object is one the linker looks up.
+
+Before the modules are assembled, the instances whose code is the same are folded (design.md 37), on codegen's
+threads too: each step of the fold runs on all of them, and a table it keeps is in shards, each shard filled on one
+thread in the order one thread would fill it, so what the fold finds does not depend on the number of threads.
+
+A module is assembled as pieces (src/ModulePieces.hpp): its head (the target, the types and declarations it names, the
+shared definitions), its debug metadata, its definitions and its aliases. A definition is the text codegen keeps of
+it, made once on the thread that emitted it and never changed after; the pieces hold it as it is, so that codegen
+replacing or freeing its own (a compile server's next build) leaves it to the back end. With `--debug-info` a
+definition numbers its metadata from 0, and with variables it names debug types and globals by placeholder: in its
+module its numbers start at its base (the definitions' bases one after another), and the placeholders' nodes are
+the module's tables. The module's text writes the pieces in that order, each definition's metadata before its body
+(LLVM's parser reads a node before what names it), its numbers and placeholders written in; kir's reader reads the
+pieces where they are, by the same rules (below). Where TPDE compiles a module from kir (below), codegen hands it over
+as its pieces and writes no text of it, unless a back end's fallback asks for it (LLVM's module of the whole text) or a
+failure's report writes it; every other build, `KPP_KIR=off`, `--emit-llvm` and `--emit-asm` get its text. The heads
+are assembled from tables made once a build, before any module is: each name a head can need has a number, with
+what is known of it (the module that defines it, its declaration, whether it is a homed global), the shared
+declarations are a list of units (a declaration, a homed global or its comdat, the lines every module copies), and a
+debug type's text is scanned for its placeholders and numbers when it is made, so that a module's head asks each fact
+once and walks no text whole.
 
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
-The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
+The program pieces are whole once level 0 ends (its barrier), where they are assembled on every codegen thread,
+from sources read beside the gathering of the program's functions. Where kpp's own back end compiles the objects
 (below), codegen hands them over there, and they are compiled while codegen emits the instances: on half of the
 build's threads until codegen ends, on all of them after (BackEndPool). The end assembles each program piece
-again and links the object compiled at the barrier only when the two texts are the same. A build that fails (an error
+again and links the object compiled at the barrier only when the two texts are the same (of a piece handed over as
+its pieces, the two identities: below). A build that fails (an error
 codegen or an instance's check finds) leaves the objects as it found them: an object compiled at the barrier goes to
 `EXE.versions` (below), where the next build of its text takes it, and the object and hash file it replaced come back,
 as a compile server's build that keeps its session across the errors compiles nothing.
@@ -138,9 +202,9 @@ none). Every other build (another target, a release build, `--clang-flags`, a kp
 each module's `.N.ll` file; `KPP_BACKEND=clang` asks for that path, to compare. Another value of `KPP_BACKEND` than
 `clang`, `llvm` and `tpde` is an error.
 
-In a Linux x86-64 kpp built with LLVM, TPDE (compiler/third_party/tpde) compiles a debug build's functions for Linux
-x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
-intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
+In an x86-64 kpp built with LLVM, on Linux or Windows, TPDE (compiler/third_party/tpde) compiles a debug build's
+functions for Linux x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types,
+LLVM's x86 intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
 as setjmp, whose second return reads values TPDE may have given another value's stack slot), a module's functions and
 global variables in one section, as its link keeps every section (docs/debugging.md, "The edit's link"). TPDE
 compiles from kir (src/Kir): kpp's own reading of the module's text into a module shaped as LLVM's, its types, values
@@ -148,21 +212,85 @@ and instructions as LLVM 19 has them and its constants folded as LLVM folds them
 compiler/third_party/tpde/README.md) compiles to the object tpde-llvm makes of LLVM's module, byte for byte. kir's
 check (src/Kir/KirVerify.cpp) first checks what LLVM's verifier checks of the functions' blocks and values and kir's
 reader does not: each value's definition dominates its uses, a phi takes one value for each branch to its block, only
-invokes' unwind edges reach a landing pad, a switch names each value once. LLVM reads the text only for the functions
+invokes' unwind edges reach a landing pad, an invoke unwinds to a pad, a pad is its block's first instruction after the
+phis, a switch names each value once. LLVM reads the text only for the functions
 it compiles, and then only the part of it they need (src/Kir/KirSlice.cpp: those functions, and the declarations,
-types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
-TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks, parameters and locals, types, global
-variables), which gdb reads as it reads LLVM's. The build's report counts the functions each compiled (`TPDE N
-functions, LLVM M`). A text kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module, which
-a warning says. `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then
-src/tpdedwarf.cpp's), and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written
-beside the module as `.kir.o` and `.llvm.o`) or kir's reader does not read the text. `KPP_BACKEND=llvm` leaves every
+types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp: each DWARF section of
+LLVM's object joins TPDE's of its name, as a link joins them, so that the object has one of each, as a DWARF reader of
+an object wants) and writes the DWARF of TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks,
+parameters and locals, types, global variables), which gdb reads as it reads LLVM's and `llvm-dwarfdump --verify`
+finds no error in. A variable whose declaration names an address that is not a slot of the frame (a parameter passed
+by its address, a returned local built in the caller's storage, a lambda's capture, an over-aligned alloca) has that
+address kept in a slot of its own, written once its value is defined (the prologue's before the body), which the debug
+information reads the variable through: `--debug-info` adds those writes to TPDE's code, which is otherwise the same.
+`KPP_TEST_UNPLACED_VARIABLES=1` warns of each variable of TPDE's functions its DWARF or CodeView gives no place, which a
+debugger shows as optimized out (spec kpp/tpde_debug_info_places_declared_addresses). The build's report counts the
+functions each compiled (`TPDE N functions, LLVM M`). kir's reader reads a module's pieces where they are (above,
+"Codegen"): each definition's metadata numbers from its base, its placeholders through the module's tables, and the
+attributes the driver gives each definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from
+the pieces too. A module kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module of its
+text, which a warning says.
+`KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then src/tpdedwarf.cpp's),
+and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written beside the module as
+`.kir.o` and `.llvm.o`) or kir's reader does not read the text; codegen then hands each module over as both its text
+and its pieces, and the module fails where TPDE's object of its pieces is not its object of the text (`.pieces.o` and
+`.kir.o`) or the reader does not read them. `KPP_BACKEND=llvm` leaves every
 function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").
 
-A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged.
-`KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the
+For Windows x86-64 (`--target windows` and `windows-gnu`) TPDE compiles a debug build's functions where
+`KPP_BACKEND=tpde` asks for it, from kir alone (`KPP_KIR=off` and `check` leave the build to LLVM, which a note says);
+without it LLVM compiles them, as it does every function of a Windows build in a kpp without TPDE. TPDE writes a
+function's catches and cleanups for Windows (a try's catchswitch and catchpads, the catchswitch of a function that may
+throw out of a noexcept one, and its cleanup funclets: a cleanuppad, a local's destructor run while an exception
+passes, is code after the function's own, with unwind information of its own, which reads the function's frame):
+`__C_specific_handler` in its unwind information, with a scope table of its invokes' calls, which kpp checks against
+the function's IR as it writes it (a wrong one is an internal error). It writes no thread-local access for Windows, so
+LLVM compiles each function that reaches a thread-local variable, each that is dllexport and each weak definition
+outside a comdat (a C header's inline function), and of the functions with exception handling each with a dynamic or
+over-aligned alloca and each whose cleanup loops (an array's elements destroyed one by one).
+kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alwaysinline function of LLVM's half is kept
+in its object, which TPDE's functions may call. kpp writes the CodeView of TPDE's functions itself
+(src/Kir/KirCodeView.cpp: LLVM's CodeViewDebug over kir's debug nodes, so that a module's type records are the ones LLVM
+writes for the same functions): their lines, frames, lexical blocks (an `S_BLOCK32` for each contiguous piece of a
+block's code), parameters and locals (an address kept in a slot, as above, read through a reference type; a lambda's
+capture by reference is the reference TPDE keeps in a slot of its own, of its declared type), the types they name and
+the types the unit keeps, and the module's global variables (TPDE's object defines them, so LLVM's half describes none),
+thread locals and static members' constants. Code kpp's inliner placed is at its own lines, with no inline site. CI's
+spec job `tpde` runs the specification so with `--debug-info` (Windows' debug build, MSVC's target), and run_tests'
+`debug info tpde` and `natvis tpde` check its PDB as tests\debuginfo.ps1 and tests\natvis.ps1 check LLVM's
+(docs/debugging.md); spec kpp/tpde_windows_locals_read_by_dbghelp reads a function's variables through dbghelp, from
+the loops, a block and its cleanup funclet.
+`KPP_TEST_FUNCLET_LAYOUT=1` beside `KPP_BACKEND=tpde` checks, in each module of a Windows build before TPDE compiles it,
+how TPDE lays out each function with Windows' funclets (its cleanups: the parent's blocks first, then each funclet's
+together, every loop but the whole function among the parent's; tpde-kir's `check_funclet_layout`): a note per module
+counts them and names each function whose exception handling TPDE leaves to LLVM and why, and a broken rule fails the
+module (spec kpp/tpde_windows_funclet_layout).
+
+src/coffmerge.cpp merges two COFF objects of a module as src/elfmerge.cpp merges two ELF ones: one symbol for each
+external name, an undefined name of the module's local ones taken for the other object's static symbol, a COMDAT
+section both have kept once with the sections associative to it, MinGW's `.pdata$` and `.xdata$` sections (which have
+no symbol) kept, the directives of both in one `.drectve`, and the big object form (`/bigobj`'s) where the sections pass
+65,279. CodeView in both objects is made one object's (src/coffmergecv.cpp, in a kpp with LLVM): the first's type
+stream with the second's records after it, each type index of the second's records raised past the first's records
+(LLVM's TypeIndexDiscovery), the second's file checksums and their names after the first's, its line tables and inline
+sites naming them where they are now, and the first's `S_OBJNAME`, `S_COMPILE3` and `S_BUILDINFO` alone; a `.debug$S`
+left with its signature alone (the second's own one, often) is left out, as link.exe links an object with an empty one
+without any debug information (LNK4209); a record kind it does not know, and what else it does not handle, is an
+error. TPDE's object and LLVM's of a module are merged so, and `KPP_TEST_SPLIT_COFF=1` (without TPDE) has LLVM compile
+every other function of each module of a Windows debug build into a second object and merges the two, CodeView too with
+`--debug-info` (specs kpp/coff_halves_merged and kpp/coff_halves_merged_codeview), and
+`KPP_TEST_SPLIT_COFF=whole` compiles each module so prepared as one object, which the merged one is compared with.
+
+A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged. A
+module handed over as its pieces is hashed by its identity (ModulePieces::identity), not by reading its text: each
+definition's hash, taken once when codegen makes it, with its size and base, the hashes of the head, the metadata and
+the aliases, the tables and the attributes the driver gives its definitions; whatever changes its text changes one
+of them. `KPP_CHECK_BARRIER=1` checks that a program piece's identities at the barrier and at the end differ where its
+texts do and only there, and `--verify-incremental` writes each module's text hash beside its identity, so that a
+compile server's build is compared with a build from scratch by their texts, and fails where a module's identity is
+the last build's and its text is not. `KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the
 flags.
 
 ### kpp's reader of its IR
@@ -185,6 +313,19 @@ linker). That link is incremental (`--incremental-link`, which a project's build
 objects that changed, as long as the executable and its `.ilk` stay, and keeps every function. A debug link
 folds no identical functions, so every function has an address of its own and a crash report or a debugger
 never names a folded twin.
+
+An unoptimized build for Linux on Linux runs `ld.lld` itself. clang's driver, which finds GCC's installation and
+the startup objects, is asked for the linker's arguments (`clang -###`) beside the build's work, in every build:
+its answer is not kept, so a changed installation cannot leave a stale one. It is asked with the libraries as linker
+options, as the driver refuses a file that is not there, and a project's C libraries may not be built yet. Where the
+answer is not one `ld.lld` command, the link goes through clang. A project's build starts the `ld.lld` that its last
+link ran beside kpp's build, so that the linker has loaded itself when the objects are written, and gives it this
+link's arguments through a pipe (host::EarlyProgram); a build that links nothing ends it.
+
+lld reads the names of all objects on one thread, so what an object needs no name for has none that lld looks up. A string
+literal, of which each module has its own copy, is a local symbol in the objects of a debug build for Linux. A symbol's
+address that another object may define is read from the GOT with a relocation that lets lld compute the address in place
+of the read, where the executable defines the symbol, and leave its GOT entry out.
 
 ## The compile server
 
@@ -244,16 +385,53 @@ elsewhere it lists every root each build. Then, by what changed:
   and each changed function takes its new body, so the declarations the rest of the program points at stay. The
   errors and warnings found in the file move with its tokens, so those of a unit not done again (an instance kept
   with its warning) say their lines now; one in a replaced body is found again by its unit, done again, or the build
-  is one from scratch. The changed files are walked again, nothing else.
-- **Whole declarations:** a plain function (not a template, virtual, special, constexpr or a friend) added,
-  removed, changed in its signature or made private to its file or global, a data member of a plain class added or
-  removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
-  put in (a file's private function: its file's private scope), and what read their names is walked again (the
-  dependency record). A name that found a class taken out finds nothing then, as from scratch, also where it is typed
-  before its walk is done again (a kept file's function that returns the class). A class in a class is kept when its
-  head and its `}` are at one new class's places. An anonymous class (`struct { ... } inner;`) is named by its number
-  in its file, which an edit elsewhere in the file does not change; an edit that gives a kept one another number is a
-  build from scratch.
+  is one from scratch. The changed functions are walked again, nothing else: each alone, from where its file's walk
+  started it (the scope, the class and the template parameters around it, which the server notes as it walks each
+  function), so an edit of one function of a file of a hundred walks one. A file is walked whole instead when an
+  initializer in it changed, a declaration in it was edited, a walk in it read a change, a changed function's walk
+  gives its signature (a deduced `auto` return), or the build prints the resolve's statistics (without `--quiet`: a
+  file's are its whole walk's). A lambda in a changed body is a new one, of another closure type: what was made for
+  the old one (a generic lambda's call operators, the one codegen made for a pointer to function, a template's
+  instance it was an argument of) is taken out once the changed functions are walked again, as when a declaration
+  holding the lambda is taken out.
+- **Whole declarations:** a plain function (not virtual, special, constexpr or a friend) or a function template of a
+  namespace (one defined where it is declared, its types written out) added, removed, changed in its signature or its
+  template header, or made private to its file or global, a data member of a plain class added or removed, a constant
+  added or removed (a plain class's `static constexpr` member or a namespace's `constexpr` variable, its type written
+  out, one to its declaration, and an initializer that declares nothing), and a plain class added or removed whole (a
+  test with a fixture is one) are taken out of the index and put in (a file's private function: its file's private
+  scope), and what read their names is walked again (the dependency record): a call that an added template takes, and
+  what asked for an instance of a template taken out, whose instances go with it. So is an override in a plain class
+  (not pure, final or a destructor, of virtual functions none of which is pure or a template's), defined in its class
+  or outside it in the class's file, which also changes its class's tables as a layout edit does: the class and every
+  class holding it are laid out again and their tables made anew, and what the compile-time evaluator ran of the
+  functions it overrides, or of it, is walked again, with the code that inlined them or holds a constant they made.
+  So is a virtual function a plain class introduces (`virtual` without `override`, not pure, final or a destructor)
+  in a class that a base or a virtual function the edit leaves makes polymorphic: its slot moves the slots after it,
+  in the class's table and in its derived classes', which are made anew with their layouts, and the calls through
+  them are emitted again. A class's first virtual function or its last changes what the class is (a table pointer in
+  its objects, a virtual destructor, its traits) and is built from scratch. An override and the virtual function it
+  overrides may come or go in one edit, in any of the files. A name that found a class taken out finds nothing then,
+  as from scratch, also where it is typed before its walk is done again (a kept file's function that returns the
+  class). A class in a class is kept when its head and its `}` are at one new class's places. An anonymous class
+  (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file does not change;
+  an edit that gives a kept one another number is a build from scratch.
+- **Enumerators:** an `enum class` of a namespace (not a template's, an explicit type, or under a `when`) whose
+  enumerators an edit adds, takes out or gives other values, its head and its `}` where they were, is kept, with what
+  the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed
+  stay, the ones after it are taken out and the new ones put in. What named those is walked again, and so is what read
+  the list itself: a switch that names every value, count and isValid() evaluated, enumerators(E), a function's `using
+  enum`, the values (`E[count]`) and a function's declared type made of the count; where the count changes, what names
+  it (a function's `i32(E::count)`, which codegen folds to the number) is emitted again. A layout made of the count (a
+  data member's array of count elements, a class template instance's `std::Array<i32, E::count>` too) is built from
+  scratch, and so is an enumeration whose value names an enumerator after it (`A = C, B, C = 5`). Codegen makes again
+  what it generated for the enumeration, as a build from scratch makes it: the functions that switch on its values
+  (str(), isValid(), enumeratorName(), the name a value prints as), each written once for the program, in its home
+  module or in the shared definitions every module carries (a release build's); its own methods, emitted again; its
+  values and its count where code took their addresses, constant data in every module; its debug type in the modules
+  whose pieces hold it. A string of an enumerator's name that those functions name first goes into the shared
+  declarations, homed in one module as a build from scratch homes it; one that no shared text names any more leaves
+  them, and each module whose own code names it defines it itself.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
@@ -272,10 +450,12 @@ elsewhere it lists every root each build. Then, by what changed:
   argument): the server keeps those as they were made.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
-template's, an enumeration's, a virtual function's), a file was added or removed, a C header or a `config::`
-value changed, a unit that read the change cannot be checked again on its own, or a walk done again found another
-declaration for a name whose old answer a declared type or the compile-time evaluator had taken (the dependency
-record, below). Another option is another server's build.
+class template's or a member template's, an enumeration's head, a virtual function's other than those above), a file was
+added or removed, a C header or a `config::` value changed, a unit that read the change cannot be checked again on
+its own, a walk done again found another declaration for a name whose old answer a declared type or the
+compile-time evaluator had taken (the dependency record, below), or a `for constexpr` whose body declares a class or a
+static (a copy of the body for each element) loops over a list the edit made longer or shorter. Another option is
+another server's build.
 
 ### The dependency record
 
@@ -284,10 +464,11 @@ body, a global's initializer), a declaration's declared type, an instance's chec
 scope's bases and usings. Each records the names it looked up, found or not (a lookup in a class's scope with
 its class, any other by its symbol alone), and the declarations, scopes and instances it used; a cached answer
 keeps the reads that made it and gives them to each later asker. An edit's changed names and declarations are
-followed through the record to the units that read them, which are walked or checked again, and to the cached
-answers that read them, which are dropped; an instance only codegen made is dropped and made anew. The instances are
-checked again before the files are walked again, so that a walk that runs a function at compile time runs the copy of
-it that reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check
+followed through the record to the units that read them, which are walked or checked again (a file walked again decides
+anew what its last walk decided: a local's type that auto deduced, the branch each `if constexpr` takes), and to the
+cached answers that read them, which are dropped; an instance only codegen made is dropped and made anew. The instances
+are checked again before the files are walked again, so that a walk that runs a function at compile time runs the copy
+of it that reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check
 typed). A declaration's declared type and the compile-time evaluator take what a
 walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
 without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
@@ -297,6 +478,14 @@ into one argument, arranges a call's arguments by type for its defaults, makes a
 explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before
 the unit is walked or checked again, which so decides anew from the code as written. Only a server's builds
 record, so a build in its own process pays nothing for it.
+
+An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
+walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never
+makes it. Each candidate's askers are followed back, each as it asks now, through an index of who asks for each instance
+that the server makes at its first edit that needs it and keeps from then on as each unit's record is merged; so an edit of
+one function looks at the askers of what that function no longer asks for, not at every walk's requests. An instance made
+for a closure that an edited body took out goes whatever asks for it, found by the closures each instance's arguments name,
+and so do the member functions' instances of a class instance that goes.
 
 ### Codegen's kept session
 
@@ -310,31 +499,61 @@ now, a class template's static member's under its instance's arguments), what ho
 layouts that changed and what used them. A layout holding a changed one is laid out again, and so is one whose members' types
 measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`, `u8 raw[sizeof(T)]`, an
 `alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not laid out counts as changed when
-the front end's layout of it is or holds a changed class. A constant it defined as data (its address taken, a const global) whose value changed
+the front end's layout of it is or holds a changed class. A polymorphic class laid out again makes its tables anew, and
+the thunk of a pointer to one of its virtual member functions, made once for the program to call through a slot of its
+table, is made anew with them; a class made again under its name (a function template's local class, its instance
+checked again) takes the old class's tables out of the modules, where its own go in. A constant it defined as data
+(its address taken, a const global) whose value changed
 has its definition made again in the shared declarations, and the modules are assembled again with it; such a constant
 keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
 when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on
 a class's size or alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch
-checks them: a layout may have changed, and a walk done again may have met a new one. A concept and a
-using-declaration have no code: one whose walk read a changed name or an edited function's name changes nothing in
-codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases' members)
-has its definition emitted again, and none when it is never defined. Its default arguments are held by the callers
-that leave them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared once
-the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
-enumeration type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no
-text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
-not make it; so is a helper written once for the program (Windows' `kpp_destroy_unwinding`, which destroys an object
-whose destructor may throw while an exception unwinds) that no text names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
-whose text is new.
+checks them: a layout may have changed, and a walk done again may have met a new one. The class instances' own (an
+assert in a class template's body on its argument's size) are met again first, by the instances there are now, none of a
+class an edit took out and made again under its name, nor one an edit dropped (an instance of an edited body's old closure,
+whose name the new closure's instance has). An edit that changes nothing an instance's check reads (a body's, one that only
+drops the instances its old closures made) checks only the instances made since; the server's log says how many a build
+checked ("checks: N class instance(s) checked"). A concept and a using-declaration have no code: one whose walk
+read a changed name or an edited function's name changes nothing in codegen. A declaration without a body whose walk
+read a changed name (a member function's reads its bases' members) has its definition emitted again, and none when it is
+never defined. Its default arguments are held by the callers that leave them out: a literal, or an enumerator whose
+enumeration's values up to it are literals, is compared once the walks are done, and when its walk decided what it
+decided before, of a parameter of an arithmetic, pointer or enumeration type, it is the constant it was. A function made
+on demand (an instance, a defaulted function) that no text reaches any more, its last call edited out, is dropped with
+what only it named, since a build from scratch would not make it; so is a helper written once for the program (Windows'
+`kpp_destroy_unwinding`, which destroys an object whose destructor may throw while an exception unwinds) that no text
+names any more, and so is a global made on demand (a static member of a class template's instance, a variable template's
+object), with the functions that build and destroy it. One made for an edited function's lambda
+(`FunctionOnHeap<closure>::operations`) goes with the old closure, and the first use of the new closure's, which has the
+same name, makes it anew. What the emission adds to the shared declarations, which every module takes its share of (the
+first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
+captures other variables now), goes into their text where a build from scratch has it, and the modules that define it
+or hold what changed are assembled again. Then it assembles again only the modules whose definitions changed, and the
+back end compiles only those whose text is new. A field's address is its offset in bytes
+(`getelementptr inbounds i8, ptr %p, i64 16`), not its number in its class's struct type, so code names a class's type
+to reach its fields no more (`StructInfo::fieldOffsets`): after a data member is added, the code that reaches only
+fields that kept their offsets is the text it was, and so is a module that holds no other (the game's Inserter given a
+data member in the middle of its others: 16 of its 33 debug modules compiled again).
+
+To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
+that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and
+64 bits for each list of its record (a bit for each body it holds, a bit for each layout it used), so that a list is read
+only where its bits meet those of what changed. Folding (design.md 37) reads the texts made since the last build and keeps
+count of the texts that take each name's address. What the assembly of a module asks of a name (its home, its declare
+line) is asked for every name beforehand where most modules are assembled, and name by name where few are.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned
-entries, the declarations and shared texts it takes, and a count of the builds that rewrote a debug text or a declare
-line under the same name; `pieceInputsOf`). A piece whose inputs are those of its last assembly, the server's build
-in full included, keeps its text, its object and its hash file. The object a module's new text replaces is kept
-beside the executable under its text's hash (`EXE.versions`: each module's last four, together no more bytes than the
-build's own objects), so an edit taken back, or made again, takes its earlier object instead of compiling it.
-`KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text differs.
+entries, the declarations but their type lines and the shared texts it takes; `pieceInputsOf`), and a trace of what it
+took by name or key from texts that change apart from those: the type lines it holds, the debug types and globals'
+debug texts, the declare lines of the functions it declares, each with its text's hash (`Shared::PieceTrace`). A piece
+whose inputs are those of its last assembly and whose trace's texts are the ones there now, the server's build in full
+included, keeps its text, its object and its hash file: after a class's layout changed, the pieces that hold neither
+its type line nor its debug type, nor a function emitted again, are not assembled. The object a module's new text
+replaces is kept beside the executable under its text's hash (`EXE.versions`: each module's last four, together no
+more bytes than the build's own objects), so an edit taken back, or made again, takes its earlier object instead of
+compiling it. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text
+differs, or the identity of a module handed over as its pieces (on in the specification's runs).
 
 In a debug build a file edited in a server gets a program piece of its own (an edit piece: up to 64, in the order
 the files are first edited), so each later edit of the file compiles that small piece alone. In an unoptimized
@@ -347,8 +566,10 @@ object with its line tables.
 An editor checks the program after every change, and a program being typed has errors most of the time. A
 checker error belongs to the unit that reported it: a unit walked or checked again takes its errors back and
 reports what it still finds. A body that does not parse is grafted with what the parser recovered, when every
-parse error is inside a body the parser closed at its brace; a parse error outside the bodies is a build from
-scratch. Codegen keeps its session across the errors of a function's own emission and emits that function again
+parse error is inside a body the parser closed at its brace. A parse error outside the bodies (a brace never closed)
+is a build from scratch that stops at the error, and the program of the build before it stays the kept one: the next
+build, the text whole again, is an edit of that program. (An editor's check keeps the program it checked, which its
+queries read.) Codegen keeps its session across the errors of a function's own emission and emits that function again
 in every later build, so its error is given again at its current line, or goes. An instance's error notes say the
 lines the statements that asked for it are at now: codegen keeps those as offsets of their files, and each file keeps
 its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit
@@ -356,7 +577,10 @@ replaced may ask for something else now, so a note at one runs codegen in full. 
 and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
 the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
 demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
-emits only). A build that generates no code leaves what changed to the next one, and one that stops at the checker's
+emits only). A check (`--check`, an editor's) with the checker's errors generates no code, its kept session left as it
+was: codegen keeps no session across an error that follows from a checker's, so that check and the clean one after it
+would each generate the whole program. Errors of names declared and never used alone are no such errors: codegen runs
+and follows the edit. A build that generates no code leaves what changed to the next one, and one that stops at the checker's
 errors after codegen assembled its modules compiles none of them: the next build assembles them again and compiles
 them, the program piece of its own that the stopped build gave an edited file too. A class instance that a build
 generating no code took out (a parse error took its only use out) and that a build since made again (the error fixed)
@@ -366,10 +590,11 @@ is the one codegen kept: it stays as it was, its layout and debug definition wit
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
-old one did not (a new string literal) or is built at startup now (the function its initializer calls reads a global
-that is), read an edited function or constant, a global built at startup whose initializer is a constant now (its
-readers fold it), an enumeration with a value computed
+file), a C variable, or an enumeration's list of values or its count as an object, is used first, a constant global (no
+constructor to emit again) of a class template, or whose new definition names what the old one did not (a new string
+literal) or is built at startup now (the function its initializer calls reads a global that is), read an edited
+function or constant, a global built at startup whose initializer is a constant now (its readers fold it), an
+enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
 values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
 has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),
@@ -377,11 +602,14 @@ a function's declared type read a name the edit changed and a name codegen gave 
 (a class added nearer than the typedef its parameter's type names: its callers' calls name it by that name), a
 module's object is missing or was written by another build, the last build generated no code and changed what
 codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
-rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, an error's
-note at a statement an edit replaced, an instance with an error that no text reaches now, a function whose definition an
-edit took out while its declaration stays and that a text still calls, a lambda's closure kept with the body it is
-written in whose captures are of other types now, its own type the same (`[v = this.reading]` once the member is an
-i64), a `--coverage` build).
+rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, a member
+function made for an edited function's lambda that can be a virtual function's slot (not static, a constructor or a member
+function template's instance) of a polymorphic class whose layout stays, as its vtable names it, a class an edit took out
+and made again under its name whose exception type information was made (thrown or caught, or a pointer to it: the
+handlers read its public bases there), an error's note at a statement an edit replaced, an instance with an
+error that no text reaches now, a function whose definition an edit took out while its declaration stays and that a text
+still calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own type
+the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and
@@ -404,7 +632,9 @@ Limited<LABEL_SIZE>;`) has the table of aliases made again, and the code holding
 again (the old instance's `Limited<7>`, the new one's `Label`); the messages name the instances by the new table. A
 class that only what an edit took out laid out goes, and its bases' and members' classes stay only while a layout that
 stays holds them: `Pair<i8, u16>`, which no function constructs any more, takes its base `PairBase<i8, u16>` and that
-one's elements with it.
+one's elements with it. A function of a class instance that the resolver took out, which a changed layout or an edited body
+would emit again, goes instead: once an edit of A makes `&A::w` a member of the new A, `Reader<&A::w>` is a new instance
+of the same name, and its `read` is made by its first use.
 
 ## Release builds
 
@@ -412,8 +642,13 @@ A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and 
 link on every thread, keeping each module's result in a cache beside the executable (`EXE.ltocache`). The cache
 keeps a module's result while the module and every module it imports from are unchanged, so each short function
 (under 300 lines of IR) goes where its callers are, as ThinLTO would import it (Emitter::placeShortDefinitions):
-called from one module, into that module; from several, into one of the first half of the modules, which are kept
-for them. Long functions keep their module. An edit of a long function, or of a short one called from one module,
-optimizes that module again; an edit of a short function called from many modules optimizes most of them again.
+called from one module, into that module; from several, into one of the first quarter of the modules, which are kept
+for them, beside the functions that the same modules call. What such a function calls is then mostly in its own module:
+ThinLTO imports half as much into the modules kept for them as it does where a hash of the name says which one, and
+optimizes what it imports in every module it imports it into. Long functions keep their module, and a module takes the
+files that follow one another by path, which call the same functions most. An edit of a long function, or of a short one
+called from one module, optimizes that module again; an edit of a short function called from many modules optimizes those
+that import from its module again.
 The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
-set's code once. `--lto full` (a final build) optimizes the program as one module.
+set's code once. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none again.
+`--lto full` (a final build) optimizes the program as one module.

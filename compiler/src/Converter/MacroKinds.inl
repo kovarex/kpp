@@ -62,6 +62,22 @@
     return parts >= 2;
   }
 
+  // Whether text is one number, `1`, `0x10u`, `202002L` or `0.5f`, a sign and parentheses around it allowed.
+  bool isNumberText(std::string_view text)
+  {
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+      text = text.substr(1, text.size() - 2);
+    if (text.size() > 1 && (text[0] == '-' || text[0] == '+'))
+      text.remove_prefix(1);
+    if (text.empty() || !(isdigit((unsigned char)text[0]) || (text[0] == '.' && text.size() > 1 && isdigit((unsigned char)text[1]))))
+      return false;
+    for (size_t i = 1; i < text.size(); ++i)
+      if (!(isalnum((unsigned char)text[i]) || text[i] == '_' || text[i] == '.' || (text[i] == '\'' && i + 1 < text.size()) ||
+            ((text[i] == '-' || text[i] == '+') && (text[i - 1] == 'e' || text[i - 1] == 'E' || text[i - 1] == 'p' || text[i - 1] == 'P'))))
+        return false;
+    return true;
+  }
+
   // Whether text is one name, `gflags`.
   bool isPlainName(const std::string& text)
   {
@@ -96,16 +112,60 @@
            word == "__attribute__((fallthrough))" || word == "__attribute__((__fallthrough__))";
   }
 
+  // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
+  // finds by the macro's name (both null where it finds none).
+  struct FunctionMacroText
+  {
+    const std::vector<std::string>* params = nullptr;
+    const std::string* body = nullptr;
+  };
+  using FunctionMacroLookup = std::function<FunctionMacroText(const std::string&)>;
+
+  // And an object-like macro's text by its name (null where it finds none).
+  using ObjectMacroLookup = std::function<const std::string*(const std::string&)>;
+
   // The text of a macro body made of string literals, string macros (in objects, or the library's system
   // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
   // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's
   // `#define SDL_PRIu32 PRIu32` inttypes.h's `"u"`. Empty when the body is anything else.
+  // With defined, the texts of all the object-like macros of the file so far, also one that names a macro that is nothing
+  // (oneTBB's `"libirml" DEBUG_SUFFIX ".so.1"`), and one whose function-like macros write an argument as a string
+  // (OpenImageIO's `OIIO_MAKE_VERSION_STRING(OIIO_VERSION_MAJOR, ...)`, `#a "." #b` in the macro it calls): an argument
+  // is expanded before it goes in, as the preprocessor does it, but for one after `#`. Where one after `#` came from
+  // another macro's parameter and still has a name in it, which may be a macro of another file's: empty.
   std::string stringMacroText(const std::string& body, const std::map<std::string, std::string>& objects,
-                              const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros,
-                              const std::map<std::string, std::string>* system = nullptr, int depth = 0)
+                              const FunctionMacroLookup& macros, const std::map<std::string, std::string>* system = nullptr,
+                              int depth = 0, const ObjectMacroLookup* defined = nullptr)
   {
     if (depth > 8)
       return "";
+    // (an argument with the file's object-like macros replaced in it, through one another)
+    std::function<std::string(const std::string&, int)> expandedArgument = [&](const std::string& argument, int level)
+    {
+      std::string result;
+      for (size_t q = 0; q < argument.size();)
+        if (argument[q] == '"' || argument[q] == '\'')
+        {
+          size_t r = q + 1;
+          while (r < argument.size() && argument[r] != argument[q])
+            r += argument[r] == '\\' ? 2 : 1;
+          result += argument.substr(q, r + 1 - q);
+          q = r + 1;
+        }
+        else if (isIdentChar(argument[q]))
+        {
+          size_t r = q;
+          while (r < argument.size() && isIdentChar(argument[r]))
+            ++r;
+          std::string word = argument.substr(q, r - q);
+          const std::string* text = level > 8 ? nullptr : (*defined)(word);
+          result += text ? expandedArgument(*text, level + 1) : word;
+          q = r;
+        }
+        else
+          result += argument[q++];
+      return result;
+    };
     std::string out;
     size_t i = 0;
     auto skipSpace = [&]()
@@ -134,11 +194,14 @@
         i = e;
         skipSpace();
         std::string text;
+        const std::string* own = defined ? (*defined)(name) : nullptr;
         if (auto o = objects.find(name); o != objects.end() && isStringLiterals(o->second))
           text = o->second;
+        else if (own && own->empty())
+          continue; // (a macro that is nothing)
         else if (o == objects.end() && system && system->count(name))
           text = system->at(name);
-        else if (auto m = macros.find(name); m != macros.end() && i < body.size() && body[i] == '(')
+        else if (FunctionMacroText m = i < body.size() && body[i] == '(' ? macros(name) : FunctionMacroText{}; m.body)
         {
           // The arguments, split at top-level commas, put in for the parameters by name.
           std::vector<std::string> args;
@@ -167,7 +230,8 @@
             return "";
           args.push_back(body.substr(start, k - start));
           i = k + 1;
-          const auto& [params, macroBody] = m->second;
+          const std::vector<std::string>& params = *m.params;
+          const std::string& macroBody = *m.body;
           if (args.size() != params.size())
             return "";
           std::string expanded;
@@ -180,9 +244,26 @@
                 ++r;
               std::string word = macroBody.substr(q, r - q);
               auto param = std::find(params.begin(), params.end(), word);
-              expanded += param == params.end() ? word : args[param - params.begin()];
+              expanded += param == params.end() ? word : defined ? expandedArgument(args[param - params.begin()], 0) : args[param - params.begin()];
               q = r;
             }
+            else if (defined && macroBody[q] == '#' && macroBody.compare(q, 2, "##") != 0)
+            {
+              // (`#a`: the argument as the use has it)
+              size_t r = macroBody.find_first_not_of(" \t", q + 1), e = r;
+              while (e < macroBody.size() && isIdentChar(macroBody[e]))
+                ++e;
+              auto param = r == std::string::npos ? params.end() : std::find(params.begin(), params.end(), macroBody.substr(r, e - r));
+              if (param == params.end())
+                return "";
+              const std::string& argument = args[param - params.begin()];
+              if (depth > 0 && std::any_of(argument.begin(), argument.end(), [](char c) { return isalpha((unsigned char)c) || c == '_'; }))
+                return "";
+              expanded += stringize(argument);
+              q = e;
+            }
+            else if (defined && macroBody.compare(q, 2, "##") == 0)
+              return "";
             else if (macroBody[q] == '"')
             {
               size_t r = q + 1;
@@ -194,7 +275,7 @@
             else
               expanded += macroBody[q++];
           }
-          text = stringMacroText(expanded, objects, macros, system, depth + 1);
+          text = stringMacroText(expanded, objects, macros, system, depth + 1, defined);
         }
         if (text.empty())
           return "";
@@ -222,7 +303,7 @@
     for (const std::string& name : differing)
       objects.erase(name);
     std::map<std::string, std::string> out;
-    static const std::map<std::string, std::pair<std::vector<std::string>, std::string>> noFunctions;
+    const FunctionMacroLookup noFunctions = [](const std::string&) { return FunctionMacroText{}; };
     for (bool changed = true; changed;)
     {
       changed = false;
@@ -238,6 +319,41 @@
     return out;
   }
 
+  // Whether an object-like macro's text is a label's value and more labels after it, which its use begins as a `case`'s
+  // value (Blender's shader tool: `#define EXPRESSION_TOKENS Ampersand: case BitwiseNot: case Colon`, used as `case
+  // EXPRESSION_TOKENS:`): a `case` after a `:` outside brackets, no conditional's. Not one with a `default` among them,
+  // which no list of values holds.
+  bool continuesCaseLabel(const std::string& body)
+  {
+    bool continues = false;
+    int depth = 0, questions = 0;
+    for (size_t i = 0; i < body.size(); ++i)
+      if (char c = body[i]; c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        for (++i; i < body.size() && body[i] != c; ++i)
+          i += body[i] == '\\';
+      else if (c == '(' || c == '[' || c == '{')
+        ++depth;
+      else if (c == ')' || c == ']' || c == '}')
+        --depth;
+      else if (depth == 0 && c == '?')
+        ++questions;
+      else if (c == ':' && i + 1 < body.size() && body[i + 1] == ':')
+        ++i;
+      else if (depth == 0 && c == ':' && questions > 0)
+        --questions;
+      else if (depth == 0 && c == ':')
+      {
+        size_t next = body.find_first_not_of(" \t\r\n\\", i + 1);
+        size_t end = next;
+        while (end < body.size() && isIdentChar(body[end]))
+          ++end;
+        if (next == std::string::npos || body.compare(next, end - next, "case") != 0)
+          return false;
+        continues = true;
+      }
+    return continues;
+  }
+
   // Whether an object-like macro's body is no value but text C++ splices in where the name stands:
   // nothing (`#define LUAI_DDEF /* empty */`), declarations (lobject.h's `#define CommonHeader
   // GCObject *next; lu_byte tt; lu_byte marked`, used as `CommonHeader;` among a struct's members),
@@ -247,13 +363,26 @@
   // preprocessor did; a constant of it would be wrong.
   bool isSplicedMacroBody(std::string body)
   {
-    for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-    {
-      size_t e = body.find("*/", c + 2);
-      body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-    }
+    body = commentsAsSpaces(body); // (outside its literals: a `"/*"` is no comment)
     if (body.find_first_not_of(" \t") == std::string::npos)
       return true;
+    {
+      // Case labels (Blender's DNA_ID_enums.h, `#define IDP_ANY_STRUCT_TYPE_CASE case IDP_CURVE_MAPPING: case
+      // IDP_COLOR_BAND: case IDP_CURVE_PROFILE`, used as `IDP_ANY_STRUCT_TYPE_CASE: {`): the switch's labels at each use.
+      // Until 2026-12-19 it was left with a TODO, each use a label kpp never jumps to in the case before it, so the
+      // values went to the switch's default, SILENTLY, or, with none, did nothing (15 errors of kpp's check of
+      // Blender's conversion, the switches without a default).
+      size_t a = body.find_first_not_of(" \t");
+      size_t e = a;
+      while (e < body.size() && isIdentChar(body[e]))
+        ++e;
+      std::string_view first = std::string_view(body).substr(a, e - a);
+      if ((first == "case" || first == "default") && (e == body.size() || !isIdentChar(body[e])))
+        return true;
+      // (and a label's value with more labels after it, `case EXPRESSION_TOKENS:`: until 2026-12-22 a TODO, "not declared")
+      if (continuesCaseLabel(body))
+        return true;
+    }
     {
       // A member's path (zlib's deflate.h `#define Freq fc.freq`, used as `tree[n].Freq`).
       size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
@@ -283,12 +412,21 @@
     // JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests' build, used as a label in its class, and `#define JSON_TRY
     // try`, until 2026-12-08 constants `= private;` and `= try;` that kpp refuses; and a statement's words: Eigen's Macros.h,
     // `#define EIGEN_THROW throw`, a rethrow at each use, until 2026-12-13 the constant `= throw;`, "expected an expression"
-    // and its 7 uses "not declared")
+    // and its 7 uses "not declared"; and the words a member function's declaration takes, before it or after its
+    // parameters: Bullet's btDbvt.h `#define DBVT_VIRTUAL virtual` before ICollide's member functions, until 2026-12-14 left
+    // with a TODO, its name standing before each of them, kpp's error at each, and audaspace's Exception.h `#define
+    // AUD_NOEXCEPT noexcept` after its exceptions' destructors and what(), until 2026-12-14 the constant `= noexcept;` and
+    // each use "expected ';' or function body"; not `explicit`, which kpp has not, a constructor converting only where it
+    // says implicit: the conversion reads that from the constructor's own words; and a pointer's restrict qualifier,
+    // Imath's ImathPlatform.h `#define IMATH_RESTRICT __restrict`, until 2026-12-19 the constant `= __restrict;`, a parse
+    // error, which kpp reads after a `*` as C's)
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
-                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
+                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall", "restrict", "__restrict",
+                                                "__restrict__",
                                                 "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private", "try",
-                                                "throw", "return", "break", "continue", "goto"};
+                                                "throw", "return", "break", "continue", "goto", "virtual", "mutable", "noexcept",
+                                                "override", "final"};
     bool keyword = false;
     size_t identifiers = 0;
     std::string last;
@@ -313,7 +451,11 @@
         i = e;
         // (and C++'s alignas, a declaration's alignment as __declspec(align(16)) is: Eigen's `#define EIGEN_ALIGN_TO_BOUNDARY(n)
         // alignas(n)`, whose EIGEN_ALIGN16 was until 2026-12-13 the constant `= alignas(16);`, splicedCallText)
-        if (w == "__declspec" || w == "__attribute__" || w == "alignas")
+        // (a condition after noexcept and a dynamic exception specification's types after throw too: `noexcept(false)`,
+        // `throw()`, each taken with its parentheses)
+        size_t next = body.find_first_not_of(" \t", i);
+        bool exceptionSpecification = (w == "noexcept" || w == "throw") && next != std::string::npos && body[next] == '(';
+        if (w == "__declspec" || w == "__attribute__" || w == "alignas" || exceptionSpecification)
         {
           size_t open = body.find_first_not_of(" \t", i);
           if (open == std::string::npos || body[open] != '(')
@@ -467,12 +609,41 @@
     return false;
   }
 
+  // Whether an object-like macro's body is a value of type void, a cast to it, in any parentheses: `((void)0)`,
+  // `(void)sizeof(x)`, `static_cast<void>(0)`, `void(0)`. No constant is of that type: such a macro is written out at its
+  // uses (OpenImageIO's `#define OIIO_ABORT_IF_DEBUG (void)0`, the last operand of its assertions' comma expression; until
+  // 2026-12-22 `const auto OIIO_ABORT_IF_DEBUG = (void)0;`, "the variable ... is of type void, which holds no value").
+  bool isVoidValue(const std::string& body)
+  {
+    std::string text;
+    for (char c : directiveWithoutComments(body))
+      if (!isspace((unsigned char)c) && c != '\\')
+        text += c;
+    // (the parentheses around the whole text)
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+    {
+      int depth = 0;
+      size_t close = 0;
+      for (; close < text.size(); ++close)
+      {
+        depth += text[close] == '(' ? 1 : text[close] == ')' ? -1 : 0;
+        if (depth == 0)
+          break;
+      }
+      if (close + 1 != text.size())
+        break;
+      text = text.substr(1, text.size() - 2);
+    }
+    return (text.size() > 6 && text.compare(0, 6, "(void)") == 0) || text.compare(0, 18, "static_cast<void>(") == 0 || text.compare(0, 5, "void(") == 0;
+  }
+
   // Whether an object-like macro's body is an operation: an operator between two operands outside any brackets (`1 + 2`,
   // `1 << 4`, Cycles' `BVH_MOTION | BVH_HAIR`, `a ? b : c`), whose operands the operators around a use take apart, as the
   // preprocessor writes the text there: `SUM * 3` of `#define SUM 1 + 2` is `1 + 2 * 3`, 7, and `~FLAG` of `#define FLAG 1
-  // << 1` is `~1 << 1`, -4. Such a macro is written out at its uses: a constant is one operand there (9, and -3). A sign or
-  // another prefix operator before an operand (`-1`, `~0u`, `*p`), a type's `*` or `&` (`Node *`), a template's angle
-  // brackets (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
+  // << 1` is `~1 << 1`, -4. Such a macro is written out at its uses: a constant is one operand there (9, and -3). So is one
+  // whose first operand stands before each use, `0.51 DEGREES` of `#define DEGREES *MATH_DEG_TO_RAD` (sky_hosek.cpp). A sign
+  // or another prefix operator before an operand (`-1`, `~0u`), a type's `*` or `&` (`Node *`), a template's angle brackets
+  // (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
   bool isOperationBody(const std::string& body)
   {
     auto isLiteralStart = [&](size_t i) { return body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)); };
@@ -563,6 +734,9 @@
                                             "==",  "!=",  "&&",  "||",  "+=",  "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".*"};
     static const std::set<std::string> binary = {"*", "/", "%", "+", "-", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^",
                                                  "|", "&&", "||", "?", "<=>"};
+    // (an operator that is no prefix one before the first operand; `*p`, a dereference, reads its object at each use too)
+    if (size_t first = skipSpaces(0); first < body.size() && strchr("*/%^|", body[first]) && operandAfter(first + 1))
+      return true;
     bool operand = false; // whether the last token outside brackets ends an operand
     int depth = 0;
     for (size_t i = 0; i < body.size();)
@@ -769,15 +943,6 @@
     return false;
   }
 
-  // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
-  // finds by the macro's name (both null where it finds none).
-  struct FunctionMacroText
-  {
-    const std::vector<std::string>* params = nullptr;
-    const std::string* body = nullptr;
-  };
-  using FunctionMacroLookup = std::function<FunctionMacroText(const std::string&)>;
-
   // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
   // without the white space around it. None for an empty text.
   std::vector<std::string> macroArgumentsOf(const std::string& text)
@@ -789,6 +954,11 @@
     int depth = 0;
     for (size_t k = 0; k <= text.size(); ++k)
     {
+      if (size_t end = k < text.size() ? commentEnd(text, k) : std::string::npos; end != std::string::npos)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
       if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
       {
         char quote = text[k];
@@ -840,7 +1010,12 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t end = commentEnd(body, i); end != std::string::npos)
+      {
+        out.append(body, i, end - i); // (a comment as written: no parameters, no literals)
+        i = end;
+      }
+      else if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
       {
         size_t e = i + 1;
         for (; e < body.size() && body[e] != c; ++e)
@@ -915,19 +1090,7 @@
     size_t open = body.find_first_not_of(" \t", e);
     if (open == std::string::npos || body[open] != '(')
       return std::nullopt;
-    size_t close = open + 1;
-    for (int nesting = 1; close < body.size(); ++close)
-      if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
-      {
-        char quote = body[close];
-        for (++close; close < body.size() && body[close] != quote; ++close)
-          if (body[close] == '\\')
-            ++close;
-      }
-      else if (body[close] == '(')
-        ++nesting;
-      else if (body[close] == ')' && --nesting == 0)
-        break;
+    size_t close = closingParenthesis(body, open);
     if (close != b)
       return std::nullopt;
     FunctionMacroText macro = functions(body.substr(a, e - a));
@@ -945,6 +1108,40 @@
   bool callsMacroOfNoConstant(const std::string& body, const FunctionMacroLookup& functions, const std::map<std::string, std::string>& objects,
                               const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0);
 
+  // Whether an object-like macro's text, without its comments, is a value of literals: numbers, strings and characters, a
+  // null pointer's and a truth value's words, the names of built-in types (a cast) and the names that `named` takes.
+  template<typename Named>
+  bool isValueOfLiterals(const std::string& text, Named named)
+  {
+    static const std::set<std::string> words = {"NULL",     "nullptr",  "true",     "false",    "unsigned",  "signed",  "bool",     "char",
+                                                "short",    "int",      "long",     "float",    "double",    "size_t",  "wchar_t",  "char8_t",
+                                                "char16_t", "char32_t", "int8_t",   "int16_t",  "int32_t",   "int64_t", "uint8_t",  "uint16_t",
+                                                "uint32_t", "uint64_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t"};
+    for (size_t k = 0; k < text.size();)
+      if (text[k] == '"' || text[k] == '\'')
+      {
+        size_t e = k + 1;
+        while (e < text.size() && text[e] != text[k])
+          e += text[e] == '\\' ? 2 : 1;
+        k = e + 1;
+      }
+      else if (isdigit((unsigned char)text[k]))
+        while (k < text.size() && (isIdentChar(text[k]) || text[k] == '.' || (text[k] == '\'' && isDigitSeparator(text, k))))
+          ++k;
+      else if (isalpha((unsigned char)text[k]) || text[k] == '_')
+      {
+        size_t e = k;
+        while (e < text.size() && isIdentChar(text[e]))
+          ++e;
+        if (std::string word = text.substr(k, e - k); !words.count(word) && !named(word))
+          return false;
+        k = e;
+      }
+      else
+        ++k;
+    return true;
+  }
+
   // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts,
   // by name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that
   // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, is an operation whose
@@ -958,7 +1155,7 @@
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
-    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) ||
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) || isVoidValue(text) ||
         (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
       return true;
     return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||
@@ -1012,19 +1209,7 @@
         if (open < body.size() && body[open] == '(' && previous != "." && previous != "->")
           if (FunctionMacroText macro = functions(name); macro.params && macro.body)
           {
-            size_t close = open + 1;
-            for (int nesting = 1; close < body.size(); ++close)
-              if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
-              {
-                char quote = body[close];
-                for (++close; close < body.size() && body[close] != quote; ++close)
-                  if (body[close] == '\\')
-                    ++close;
-              }
-              else if (body[close] == '(')
-                ++nesting;
-              else if (body[close] == ')' && --nesting == 0)
-                break;
+            size_t close = closingParenthesis(body, open);
             if (close < body.size() &&
                 textCanBeNoConstant(functionMacroWithArguments(*macro.params, *macro.body, macroArgumentsOf(body.substr(open + 1, close - open - 1))),
                                     objects, functionMacroNames, varyingNames, depth, &functions))
@@ -1158,7 +1343,12 @@
     std::string out;
     for (size_t i = 0; i < text.size();)
     {
-      if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      if (size_t end = commentEnd(text, i); end != std::string::npos)
+      {
+        out.append(text, i, end - i); // (a comment as written: no pragmas, no literals)
+        i = end;
+      }
+      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
       {
         size_t e = i + 1;
         while (e < text.size() && text[e] != text[i])
@@ -1195,12 +1385,7 @@
   // (diagnosticPragmaEnd).
   std::string splicedMacroText(std::string body, const std::map<std::string, std::string>& objects, int depth = 0)
   {
-    body = withoutDiagnosticPragmas(body);
-    for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-    {
-      size_t e = body.find("*/", c + 2);
-      body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-    }
+    body = commentsAsSpaces(withoutDiagnosticPragmas(body)); // (outside its literals: a `"/*"` is no comment)
     static const std::set<std::string> conventions = {"__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall"};
     std::string out;
     for (size_t i = 0; i < body.size();)
@@ -1244,5 +1429,34 @@
     }
     size_t a = out.find_first_not_of(' '), b = out.find_last_not_of(' ');
     return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
+  }
+
+  // The text of an object-like macro whose own text is words alone, macros of objects among them, and is, with their texts
+  // written out (splicedMacroText), text C++ splices in: a declaration's attributes, each a macro of its own. None for any
+  // other text, and while one of the names is a macro whose text is not known yet (unresolved).
+  std::optional<std::string> splicedNamesText(const std::string& body, const std::map<std::string, std::string>& objects,
+                                              const std::function<bool(const std::string&)>& unresolved)
+  {
+    bool namesMacro = false;
+    for (size_t i = 0; i < body.size();)
+      if (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n' || body[i] == '\\')
+        ++i;
+      else if (isalpha((unsigned char)body[i]) || body[i] == '_')
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        if (unresolved(name))
+          return std::nullopt;
+        namesMacro = namesMacro || objects.count(name);
+        i = e;
+      }
+      else
+        return std::nullopt;
+    if (!namesMacro)
+      return std::nullopt;
+    std::string text = splicedMacroText(body, objects);
+    return isSplicedMacroBody(text) ? std::optional(std::move(text)) : std::nullopt;
   }
 

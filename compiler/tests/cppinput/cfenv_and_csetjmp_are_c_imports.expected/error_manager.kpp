@@ -1,0 +1,10 @@
+struct ErrorManager {
+  jmp_buf returnPoint;
+  i32 errors = 0;
+};
+
+inline void fail(ErrorManager& manager)
+{
+  ++manager.errors;
+  longjmp(manager.returnPoint, 1);
+}

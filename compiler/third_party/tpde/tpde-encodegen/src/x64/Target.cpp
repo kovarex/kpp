@@ -14,6 +14,11 @@
 #include <llvm/CodeGen/TargetRegisterInfo.h>
 #include <llvm/MC/MCInstrInfo.h>
 #include <llvm/Target/TargetMachine.h>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <array>
+#include <optional>
+#include <span>
+#include <utility>
 
 
 using namespace std::literals;
@@ -183,7 +188,7 @@ void EncodingTargetX64::get_inst_candidates(
             os << "        "
                   "derived()->reloc_text("
                << cp_sym
-               << ", tpde::elf::R_X86_64_PC32, "
+               << ", Config::Assembler::R_X64_PC32, " // kpp: the assembler's (COFF's REL32)
                   "derived()->text_writer.offset() - 4, -4);\n";
           }
         });
@@ -361,7 +366,7 @@ void EncodingTargetX64::get_inst_candidates(
             os << "        "
                   "derived()->reloc_text("
                << cp_sym
-               << ", tpde::elf::R_X86_64_PC32, "
+               << ", Config::Assembler::R_X64_PC32, " // kpp: the assembler's (COFF's REL32)
                   "derived()->text_writer.offset() - 4, -4);\n";
           }
         });

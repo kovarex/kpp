@@ -1,0 +1,41 @@
+// spec: `<<` writes a floating value as std::ostream does: %g at the precision (6 at first, 0 as 1) by default, fixed %f, scientific %e, both (hexfloat) %a without the precision, defaultfloat back to %g; showpoint, showpos, uppercase (capitals but for fixed's), an infinity and a NaN as inf and nan with their sign (capitals with uppercase but in fixed), a float as its double, a precision past what 64 characters hold, and the width, fill and internal adjustment after the sign or the "0x". Every line is what clang with libstdc++ prints
+// found by the Blender libraries' threads (2026-12-20): ceres' and OpenColorIO's setprecision, fixed and scientific (49 errors of kpp's check of Blender's conversion)
+int main()
+{
+  f64 values[] = {0.0, 1.0, -2.5, 3.14159265358979, 1234567.0, 0.000012345, 1e100, -1e-300};
+  for (f64 v : values)
+    std::cout << v << " ";
+  std::cout << "\n";
+  for (f64 v : values)
+    std::cout << std::fixed << v << " ";
+  std::cout << "\n";
+  for (f64 v : values)
+    std::cout << std::scientific << v << " ";
+  std::cout << "\n";
+  for (f64 v : values)
+    std::cout << std::hexfloat << v << " ";
+  std::cout << std::defaultfloat << "\n";
+  std::cout << std::setprecision(3) << 3.14159 << " " << std::fixed << 3.14159 << " " << std::scientific << 3.14159 << " "
+            << std::defaultfloat << std::setprecision(0) << 3.14159 << " " << std::fixed << 2.5 << " " << 3.5 << " "
+            << std::setprecision(20) << 0.1 << std::defaultfloat << std::setprecision(17) << " " << 0.1 << std::setprecision(6)
+            << "\n";
+  std::cout << std::showpoint << 1.0 << " " << 100.0 << " " << std::fixed << std::setprecision(0) << 2.0 << std::noshowpoint
+            << " " << 2.0 << std::defaultfloat << std::setprecision(6) << "\n";
+  std::cout << std::showpos << 1.5 << " " << -1.5 << " " << 0.0 << std::noshowpos << " " << std::uppercase << 1e-10 << " "
+            << std::scientific << 12.5 << " " << std::fixed << 12.5 << " " << std::hexfloat << 12.5 << std::nouppercase
+            << std::defaultfloat << "\n";
+  f64 inf = std::Limits<f64>::infinity();
+  f64 nan = std::Limits<f64>::quiet_NaN();
+  std::cout << inf << " " << -inf << " " << nan << " " << -nan << " " << std::showpos << inf << " " << nan << std::noshowpos
+            << " " << std::uppercase << inf << " " << -nan << " " << std::fixed << inf << " " << std::scientific << nan << " "
+            << std::hexfloat << -inf << std::nouppercase << std::defaultfloat << "\n";
+  f32 third = 1.0f / 3.0f;
+  std::cout << third << " " << std::setprecision(9) << third << " " << std::fixed << 1e30f << std::setprecision(6)
+            << std::defaultfloat << "\n";
+  std::cout << std::fixed << std::setprecision(2) << 1e70 << std::defaultfloat << std::setprecision(6) << "\n";
+  std::cout << "[" << std::setw(10) << -1.25 << "][" << std::setw(10) << std::left << -1.25 << "][" << std::setw(10)
+            << std::internal << -1.25 << "][" << std::setfill('0') << std::setw(10) << std::internal << std::hexfloat << 1.5
+            << "][" << std::setw(10) << -1.5 << "][" << std::setw(8) << std::defaultfloat << -inf << "]" << std::setfill(' ')
+            << std::right << "\n";
+  return 0;
+}

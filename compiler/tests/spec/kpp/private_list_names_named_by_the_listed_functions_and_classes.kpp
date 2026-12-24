@@ -1,0 +1,35 @@
+// spec: `private(Belt, Inserter::update)` names a name for functions and classes (design.md 15): a listed class's code sees it in the class and out of it, in another file too, in its bases, members, constructor's initializers, nested and local classes, lambdas and static members' initializers, and a listed function's every overload, bare, as `game::start` and as `::game::start`; `12 16 20 53 12 6 3 11 11 10 true 4.5 4 | 2 3`
+// factorio: none
+namespace game
+{
+  private(Belt, Inserter::update) const i32 LIMIT = 3;
+  private(Belt, Inserter::update) i32 start();
+  private(Inserter::update, Belt) i32 start() { return 7; }
+  private(Belt) struct Slot { i32 id = 11; };
+  private(Belt) i32 dropped = 0;
+  private(Belt, finish) i32 gone = 0;
+
+  class Inserter
+  {
+  public:
+    i32 update() { return start() + LIMIT + 2; }
+    i32 update(i32 times) const;
+  };
+
+  i32 finish() { return gone; }
+}
+
+int main()
+{
+  {
+    game::Belt belt;
+    game::Belt copy = belt;
+    game::Belt::Lane lane;
+    copy.speed = 30;
+    std::print(game::Inserter().update(), " ", game::Inserter().update(3), " ", belt.speed + 10, " ", belt.drop(), " ", game::Belt::count, " ");
+    std::print(game::Belt::SIZE, " ", belt.slots.size(), " ", belt.slots[2].id, " ", belt.held.id, " ", lane.get(), " ", belt < copy, " ");
+    std::print(belt.scaled(1.5), " ", u8(game::Belt::Kind::Second));
+  }
+  std::println(" | ", game::finish(), " ", game::Belt::drops());
+  return 0;
+}

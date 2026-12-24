@@ -1,0 +1,15 @@
+namespace lib
+{
+namespace inner
+{
+// No header declares these: in C++ only this file finds them.
+private i32 bitsNeeded(i32 value) { return value ? 32 : 31; }
+private i32 bitsNeeded(i64 value) { return value ? 64 : 63; }
+i32 vectorBits() { return bitsNeeded(1) + bitsNeeded(2LL) + widthOf(1); }
+private i32 widthOf(const i32 value) { return value + 100; }
+private template <class T> i32 lanesOf(T) { return 1; }
+template <> i32 lanesOf(f64) { return 2; }
+i32 onlyHere(i32 value) { return value + 1; } // no other file spells it
+}
+i32 vectors() { return inner::vectorBits() + inner::lanesOf(1) + inner::lanesOf(1.5) + inner::onlyHere(1); }
+}

@@ -1,0 +1,155 @@
+// spec: a Windows debug build's CodeView describes the program's global variables whichever back end compiled their module (TPDE's half writes them all, KirCodeView, LLVM's half none): the PDB beside the executable has each global variable at its address with its type's size, a variable of a class template's instance (in a COMDAT, its CodeView with it) and a thread local as one; and each enumerator with its value, a negative one of a signed enumeration as its bits at its enumeration's width (LLVM 19 reads kpp's `value: -1` as one bit, and wrote -1 as 1). Static members' constants: tests/debuginfo.ps1 (Wine's dbghelp finds no S_CONSTANT); a release build: line tables alone
+// target: windows (dbghelp.h and the PDB; COFF: a debug build's in-process back end, CI's spec debug-info and tpde on Windows; windows-gnu's under Wine in the cloud)
+// kpp: --debug-info --modules 2 --lib -ldbghelp
+extern "C" import "windows.h";
+extern "C" import "dbghelp.h";
+
+enum class Kind : i32
+{
+  Missing = -1,
+  None = 0,
+  Some = 3,
+  Lowest = -2147483647,
+};
+
+enum class Small : i8
+{
+  Under = -2,
+  Top = 127,
+};
+
+enum class Wide : u16
+{
+  High = 0xFFFF,
+  Low = 1,
+};
+
+template<typename T>
+struct Holder
+{
+  static T count = T(3);
+
+  T held;
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+Point origin = Point(4, 5);
+i64 counter = 77;
+thread_local i32 perThread = 9;
+Kind kind = Kind::Missing;
+Small tiny = Small::Under;
+Wide wide = Wide::High;
+
+private HANDLE process = GetCurrentProcess();
+
+private bool started()
+{
+  char directory[MAX_PATH] = {};
+  for (DWORD i = GetModuleFileNameA(nullptr, directory, MAX_PATH); i > 0; --i)
+    if (directory[i - 1] == '\\')
+    {
+      directory[i - 1] = 0;
+      break;
+    }
+  return SymInitialize(process, directory, TRUE) != 0;
+}
+
+// A variable of the PDB by its name: whether it is at the address given (none: a thread local, at its place in the thread's
+// storage), and its size.
+private void describe(const char* name, const void* address)
+{
+  u64 buffer[(sizeof(SYMBOL_INFO) + 256) / 8 + 1] = {};
+  SYMBOL_INFO* symbol = (SYMBOL_INFO*)buffer;
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 256;
+  if (!SymFromName(process, name, symbol))
+  {
+    std::println(name, ": not in the PDB");
+    return;
+  }
+  std::String text = std::toString(name, ":");
+  if (address)
+    text << (symbol->Address == u64(address) ? " at its address" : " at another address");
+  if (symbol->Flags & SYMFLAG_TLSREL)
+    text << " thread local";
+  ULONG64 size = 0;
+  if (SymGetTypeInfo(process, symbol->ModBase, symbol->TypeIndex, TI_GET_LENGTH, &size))
+    text << ", size " << u64(size);
+  std::println(text);
+}
+
+// An enumeration's enumerators: each one's bits at its enumeration's width.
+private void enumerators(const char* name)
+{
+  u64 buffer[(sizeof(SYMBOL_INFO) + 256) / 8 + 1] = {};
+  SYMBOL_INFO* symbol = (SYMBOL_INFO*)buffer;
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 256;
+  DWORD count = 0;
+  u64 base = SymGetModuleBase64(process, u64(&counter));
+  if (!SymGetTypeFromName(process, base, name, symbol) || !SymGetTypeInfo(process, base, symbol->TypeIndex, TI_GET_CHILDRENCOUNT, &count))
+  {
+    std::println(name, ": not in the PDB");
+    return;
+  }
+  ULONG64 size = 0;
+  SymGetTypeInfo(process, base, symbol->TypeIndex, TI_GET_LENGTH, &size);
+  std::Vector<u32> children(2 + count);
+  children[0] = count;
+  TI_FINDCHILDREN_PARAMS* found = (TI_FINDCHILDREN_PARAMS*)children.data();
+  if (!SymGetTypeInfo(process, base, symbol->TypeIndex, TI_FINDCHILDREN, found))
+  {
+    std::println(name, ": no enumerators");
+    return;
+  }
+  std::String text = std::toString(name);
+  for (u32 i = 0; i < count; ++i)
+  {
+    WCHAR* wide = nullptr;
+    u64 variant[3] = {}; // (a VARIANT: its type, then its value from the eighth byte)
+    if (!SymGetTypeInfo(process, base, children[2 + i], TI_GET_SYMNAME, &wide) || !wide ||
+        !SymGetTypeInfo(process, base, children[2 + i], TI_GET_VALUE, variant))
+    {
+      text << " ?";
+      continue;
+    }
+    text << " ";
+    for (usize c = 0; wide[c] != 0; ++c)
+      text << char(wide[c]);
+    LocalFree(wide);
+    u64 bits = size > 0 && size < 8 ? variant[1] & ((u64(1) << (size * 8)) - 1) : variant[1];
+    text << "=" << std::hex(bits);
+  }
+  std::println(text);
+}
+
+i32 main()
+{
+  if constexpr (!config::debug)
+  {
+    std::println("a release build's CodeView has line tables alone"); // (no variables, no types)
+    return 0;
+  }
+  i32 sum = perThread + i32(kind) + i32(tiny) + i32(u16(wide) & 1) + Holder<i32>::count;
+  if (!started())
+  {
+    std::println("no PDB");
+    return 1;
+  }
+  describe("origin", &origin);
+  describe("counter", &counter);
+  describe("kind", &kind);
+  describe("tiny", &tiny);
+  describe("wide", &wide);
+  describe("Holder<int32>::count", &Holder<i32>::count);
+  describe("perThread", nullptr);
+  enumerators("Kind");
+  enumerators("Small");
+  enumerators("Wide");
+  return sum == 9 - 1 - 2 + 1 + 3 ? 0 : 1;
+}

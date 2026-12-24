@@ -24,6 +24,30 @@ struct ParsedFile
   // And those of them whose text begins with an explicit specialization's `template<>`, which the parse reads as that
   // header (Cycles' `#define ccl_device_template_spec template<> inline __attribute__((always_inline))`), or null.
   const std::set<std::string, std::less<>>* specializationMacros = nullptr;
+  // And its function-like macros whose every definition is nothing, which the parse passes over with their arguments
+  // where a specifier or a qualifier stands, as it does a macro of specifier words (Vulkan Memory Allocator's `#define
+  // VMA_LEN_IF_NOT_NULL(len)`, `const VkMemoryRequirements* VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`),
+  // or null.
+  const std::set<std::string, std::less<>>* nothingFunctionMacros = nullptr;
+  // And its object-like macros whose every definition begins as no type does (`#define SUFFIX "_old"`, `#define LIMIT (3 +
+  // 4)`), which begin no function's parameter, or null.
+  const std::set<std::string, std::less<>>* valueMacros = nullptr;
+  // And the names of the four that this file has where they are no macros of its own or of a file that C++ reads before it:
+  // each with the ranges of the text where this file defines it as one, none for a macro of other files alone
+  // (SourceConfiguration::macroPlaces). Or null.
+  using MacroPlaces = std::map<std::string, std::vector<std::pair<size_t, size_t>>, std::less<>>;
+  const MacroPlaces* macroPlaces = nullptr;
+  // Whether a name at an offset of this file's text is one of the macros of names, one of the four.
+  bool isMacroOf(const std::set<std::string, std::less<>>* names, std::string_view name, size_t offset) const
+  {
+    if (!names || !names->count(name))
+      return false;
+    if (!macroPlaces)
+      return true;
+    auto places = macroPlaces->find(name);
+    return places == macroPlaces->end() || std::any_of(places->second.begin(), places->second.end(), [&](const auto& range)
+                                                       { return range.first <= offset && offset < range.second; });
+  }
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;
@@ -51,6 +75,9 @@ struct ParsedFile
   // are private, the others the program's): the converter's last pass drops those it left (ProgramPasses.inl's
   // withTopLevelStaticsDropped).
   std::vector<uint32_t> topLevelStatics;
+  // C++ the converter reads: each `<` after a constant parameter of a template, which compares and which kpp reads so too
+  // (the parser's atTemplateValueName), so nothing after it needs parentheses. A speculative parse may repeat one.
+  std::vector<uint32_t> constantComparisons;
   // A test or a suite in it, parsed (--tests) or skipped: the language server checks a program whose
   // own files have one with --tests (docs/editors.md, "How it checks"). A test declaration alone is
   // none (the game's ReleaseAssert.kpp has one, and its cell is no test build).
@@ -67,7 +94,48 @@ struct ParsedFile
   // `this` is the object here (design.md 23d, --this-reference; set by the driver): the program's own
   // files and its libraries', not the standard library's (converted when the meaning becomes the default).
   bool thisReference = true;
-  Scope* privateScope = nullptr; // Its `private` top-level names (design.md 15), set by the resolver's index.
+  // The global scope (a scoped library's file: the library's namespace) as this file sees it: a scope of its `private`
+  // top-level names (design.md 15), of none in most files, around which that one is. Every file has one, made by the
+  // resolver's index: what the names a top-level declaration writes are looked up from, so that they are looked up for
+  // this file, whichever file's code asks for the declaration.
+  Scope* privateScope = nullptr;
+  // Its code package (design.md "Code packages", set by the driver): its directory's path from its root, the root's name
+  // first (`src/entity`), and the root's directory, which tells two roots of one name apart. Empty for the sources the
+  // driver writes, which are in none.
+  std::string package, packageRoot;
+  // The audiences it is in (design.md 15): its package's, whose wider ones are the packages around it and then its
+  // library's (set by the resolver's index; a file in no package: its library's).
+  const struct Audience* audience = nullptr;
+  // A list of functions and classes written as an audience (design.md 15): `private(Inserter::update, Belt)` before a
+  // namespace's declaration, `private(Belt::drop):` on a class's label.
+  struct AudienceList
+  {
+    struct Name
+    {
+      QualifiedName name;
+      uint32_t token;
+      std::string text; // as written
+    };
+    std::vector<Name> names; // in the order written
+    Decl* in = nullptr;      // the class or the namespace's block it is written in; null at the top level
+    std::string shown;       // as a message names it: `Inserter::update and Belt`
+    std::string key;         // its names in one order, each once: lists of one key written in one namespace are one audience
+    const Audience* audience = nullptr; // what its names name (the resolver's index)
+
+    // `Inserter::update, Belt`
+    std::string written() const
+    {
+      std::string out;
+      for (const Name& n : names)
+        out += (out.empty() ? "" : ", ") + n.text;
+      return out;
+    }
+  };
+  std::vector<AudienceList> audienceLists; // Decl::audienceList is a list's number here, from 1
+  // Each namespace it has a block of as it sees it, by the namespace's scope: likewise a scope of its `private` names there,
+  // whose parent is the namespace's. And those of them that have a name, which a lookup consults at the namespace.
+  std::vector<std::pair<Scope*, Scope*>> namespaceViews;
+  std::vector<std::pair<Scope*, Scope*>> namespacePrivateScopes;
   // The library it is a file of (design.md 16; set by the driver): its name, empty for the program's
   // files and the standard library's; for a scoped library also the name's symbol, and the namespace
   // of that name its top-level declarations are in (the resolver's index makes it, their parent).
@@ -81,6 +149,10 @@ struct ParsedFile
   // names the closures, the path's hash the private entities.
   uint32_t lambdaTag = 0;
   std::vector<Diagnostic> diagnostics;
+  // C++ the converter reads: the `<` of each template argument list with `&&` or `||` at its top level that kpp's own
+  // reading takes for a comparison (design.md 22), whose arguments the converter writes in parentheses. A speculative parse
+  // may repeat one.
+  std::vector<uint32_t> logicalArgumentLists;
   // The struct rule's breaks in it (design.md "struct and class": a struct is a public value type),
   // which the resolver reports as errors under kpp --struct-rule.
   std::vector<Diagnostic> structRule;
@@ -104,10 +176,9 @@ struct ParsedFile
     ClassDecl* declared = nullptr; // the class it declared (finishIndex), at its place: a compile server's graft moves it (remapKeptFile)
   };
   std::vector<ElaboratedName> elaboratedNames;
-  // `template struct Registry<int>;`: the class an explicit instantiation names, with the
-  // declaration it is written in. It declares nothing; the class's static data members are built
-  // at startup (GlobalScope::explicitInstantiationsOf).
-  std::vector<std::pair<NamedType*, Decl*>> explicitInstantiations;
+  // The names that the C headers' text (isImported) writes so, `struct NAME`: each names a class of the global namespace,
+  // which they declare by it where they do not otherwise (GlobalScope::Impl::importedTags).
+  std::unordered_set<uint32_t> tagNames;
   // Its test suites (design.md 8.7; parsed only in a --tests build), for the checks across files
   // (driver::checkTestSuites): two suites of one name, two tests of one name in a suite, a depends
   // naming no suite, a cycle. Each with its name's token, its dependencies' and its tests' names

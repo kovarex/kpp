@@ -1,0 +1,42 @@
+// spec: an enum with an enumerator of its own name (`enum class Round : u8 { Floor, Round }`, the game's) has its built-ins
+// as any other: fromStr returns a std::Optional of the enum and values holds the enum's values, as the enum's own name in
+// them is the enum, never the enumerator its scope finds first (until 2026-12-14 fromStr returned a std::Optional<1>,
+// "codegen does not support the type 1"), also in an enumeration template's instance and in a class's enum
+// design.md 8.4
+enum class Round : u8
+{
+  Floor = 0,
+  Round = 1
+};
+
+template<class Tag>
+enum class Flag : u8
+{
+  { Off, Flag }
+};
+
+struct LampTag {};
+using LampFlag = Flag<LampTag>;
+
+struct Lamp
+{
+  enum class State : u8
+  {
+    { Dark, State }
+  };
+};
+
+i32 main()
+{
+  std::Optional<Round> named = Round::fromStr("Round");
+  auto floor = Round::fromStr("Floor");
+  i32 sum = 0;
+  for (Round value : Round::values)
+    sum += i32(value) + 10;
+  std::println(named.hasValue() && *named == Round::Round, " ", *floor, " ", sum, " ", Round::values[1], " ", Round::count);
+  std::Optional<LampFlag> flag = LampFlag::fromStr("Flag");
+  std::println(*flag, " ", LampFlag::values[1], " ", LampFlag::fromStr("On").hasValue());
+  std::Optional<Lamp::State> state = Lamp::State::fromStr("State");
+  std::println(*state, " ", Lamp::State::values[0], " ", sizeof(Lamp::State::values));
+  return 0;
+}

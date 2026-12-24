@@ -1,0 +1,44 @@
+// spec: templates/specialization_before_the_templates_definition -- an explicit specialization written before its template's definition is for its own arguments
+// found by the C++ corpus (Blender's blenlib: `template<> const CPPType &CPPType::get<void>() = delete;` above the definition of `CPPType::get`)
+class Kind
+{
+ public:
+  template<typename T> static i32 get();
+  static i32 get();
+  template<typename T> i32 of(T value) const;
+  template<i32 N> static constexpr i32 number();
+  template<typename T> static i32 none();
+  template<typename T> static i32 later();
+};
+template<> i32 Kind::get<void>() { return 1; }
+template<> i32 Kind::get<u8>() { return 2; }
+template<typename T> i32 Kind::get() { return 10 * i32(sizeof(T)); } // (each of the four below ran `get<void>`)
+i32 Kind::get() { return 100; }
+template<> i32 Kind::of<i32>(i32 value) const { return value * 2; }
+template<typename T> i32 Kind::of(T value) const { return i32(value) * 3; }
+template<> constexpr i32 Kind::number<0>() { return 7; }
+template<i32 N> constexpr i32 Kind::number() { return N * 5; }
+static_assert(Kind::number<0>() == 7 && Kind::number<3>() == 15);
+template<> i32 Kind::none<void>() = delete;
+template<typename T> i32 Kind::none() { return i32(sizeof(T)); } // ("is used, but no definition of it was found")
+template<> i32 Kind::later<i8>();
+template<> i32 Kind::later<i16>();
+template<typename T> i32 Kind::later() { return 0; }
+template<> i32 Kind::later<i16>() { return 16; }
+template<> i32 Kind::later<i8>() { return 8; }
+
+template<typename T> i32 size();
+template<> i32 size<void>() { return 1; }
+template<typename T> i32 size() { return 10 * i32(sizeof(T)); }
+
+i32 main()
+{
+  Kind kind;
+  std::println(Kind::get<void>(), " ", Kind::get<u8>(), " ", Kind::get<i64>(), " ", Kind::get());
+  std::println(kind.of(5), " ", kind.of(5.0));
+  std::println(Kind::number<0>(), " ", Kind::number<3>());
+  std::println(Kind::none<i32>());
+  std::println(Kind::later<i8>(), " ", Kind::later<i16>(), " ", Kind::later<i32>());
+  std::println(size<void>(), " ", size<i64>());
+  return 0;
+}

@@ -74,24 +74,37 @@ builds are kovarex's own measurement; the clean build is of a precompiled-header
 recompiling. The last two rows are whole builds including all the C and C++ libraries the game links. Both sides
 build full debug information. What makes kpp's builds fast: [docs/compile-speed.md](docs/compile-speed.md).
 
-OpenTTD on Linux (a cloud machine of 4 cores and 15 GB; clang 19 and lld on both sides):
+The same game on Linux, on a machine of the same processor (clang 23 and lld for the C libraries), kpp alone: the
+game's C++ build is measured on Windows only.
 
-| | C++ (clang, CMake, Ninja) | kpp 0.2.2222 | kpp faster by |
+| | kpp 0.2.2745 |
+|---|---:|
+| Edit of one function | 0.8 s |
+| Edit of an inline function used across the game | 0.9 s |
+| Clean build of the game, libraries already built | 3.6 s |
+| Whole build of factorio, every library included | 7.2 s |
+| Whole build of factorio-test (the unit tests), every library included | 8.0 s |
+
+kpp 0.2.2745 (0ab6b8cc, 2026-12-20)'s Linux release on wube/kpp-factorio c8e2ff565a6, the average of 3 rounds (they
+differ by at most 0.04 s): the first three rows by `kpp measure`, the whole builds from an empty `build/` and `bin/`
+with `--no-server`, the C libraries (OpenSSL, SDL3, curl and others) compiled beside the game.
+
+OpenTTD on Linux (Ryzen 9 9950X, 32 threads; clang 23 and lld on both sides):
+
+| | C++ (clang, CMake, Ninja) | kpp 0.2.2745 | kpp faster by |
 |---|---:|---:|---:|
-| Edit of one function | 6.4 to 6.9 s | 1.6 to 1.9 s | 3.8x |
-| Edit of a template that 424 of the C++ files compile (`Clamp`) | 281.7 to 286.1 s | 3.2 to 3.4 s | 86x |
-| A data member added to a class that 98 of the C++ files compile (`Vehicle`) | 86.5 to 87.9 s | 11.6 to 14.5 s | 6.7x |
-| Clean build of the game | 310.2 to 330.4 s | 55.8 to 60.1 s | 5.5x |
-| Clean release build (C++ `-O2`; kpp `-O2` with ThinLTO) | 366.5 to 396.7 s | 149.2 s | 2.6x |
-| Clean release build, C++ with ThinLTO too | 428.8 to 430.1 s | 149.2 s | 2.9x |
+| Edit of one function | 2.5 to 2.6 s | 0.3 to 0.4 s | 7x |
+| Edit of a template that 424 of the C++ files compile (`Clamp`) | 30.3 to 30.4 s | 0.3 to 0.4 s | 90x |
+| A data member added to a class that 98 of the C++ files compile (`Vehicle`) | 9.6 to 9.8 s | 0.7 to 0.8 s | 13x |
+| Clean build of the game | 30.7 to 31.1 s | 6.4 to 6.5 s | 4.8x |
+| Clean release build (C++ `-O2`; kpp `-O2` with ThinLTO) | 42.0 to 42.7 s | 19.4 to 19.7 s | 2.2x |
+| Clean release build, C++ with ThinLTO too | 47.7 to 48.0 s | 19.4 to 19.7 s | 2.4x |
 
 The C++ column is OpenTTD 5bf68af440 as its CMake builds it (`ninja openttd`: 508 compiles and the link; CMake and
-the code generators before it not counted), the kpp column the fork's tree at dad9f52 built by kpp 0.2.2222's Linux
-release (`kpp openttd debug`, `kpp openttd release`) through the compile server, on 2026-12-07: one build at a time,
-the clean builds' rounds interleaved, kpp faster by the ratio of the averages. kpp's edit times are each edit's first
-build. Undoing an edit, or making it again, takes kpp 0.7 to 4.2 s, because it keeps the objects of earlier builds;
-C++ compiles the same files again. Every round, and how each was run, are in the fork's
-[build times](https://github.com/kovarex/OpenTTD/blob/kpp/kpp/README.md#build-times). To measure kpp's side of the
+the code generators before it not counted), the kpp column the fork's tree at 6e089a817e built by kpp 0.2.2745's Linux
+release (`kpp openttd debug`, `kpp openttd release`), on 2026-12-20: one build at a time on an otherwise idle machine,
+the clean builds' rounds interleaved (3 in debug, 2 in release), kpp faster by the ratio of the averages; the edit
+ratios are rounded, as the times are measured to 0.1 s. kpp's edit times are each edit's first build. The fork's `kpp/build-bench.sh` measured both columns. To measure kpp's side of the
 first two rows and of the clean build on your own machine, run `kpp measure` in a checkout of the fork
 ([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
 
@@ -355,6 +368,10 @@ they are what the compiler takes today.
   constnesses (`both_const B* getB() both_const`), `class_const` a class once for both (an iterator
   and its const iterator). The details are not decided yet.
 - **Named arguments**, passing only the defaults you change, by name; the syntax is not chosen yet.
+- **A name's audience of one namespace**: `private(namespace)`
+  ([design 15](docs/design.md#15-visibility-who-sees-a-name)); `private(file)`, `private(package)`,
+  `private(library)`, a list of functions and classes (`private(Inserter::update, Belt)`, where C++ code uses `friend`)
+  and all of them on class labels are built.
 - **The library registry on kpp.net** ([docs/library-registry.md](docs/library-registry.md)): libraries
   released by their maintainers, and a project keeping a copy of each library it uses and changing it freely:
   `kpp diff` shows its changes, and `kpp update` carries them over to a newer release. kpp reads releases from a
@@ -368,8 +385,6 @@ they are what the compiler takes today.
 ### Under consideration, not decided
 
 - **kpp's own IDE** on top of the language server ([docs/editors.md](docs/editors.md)).
-- **Access levels between `private` and public**, for example a member visible to its own
-  directory or subsystem, where C++ code uses `friend` today.
 
 ## License
 

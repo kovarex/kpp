@@ -1,0 +1,20 @@
+// spec: a non-const lvalue reference binds no bit-field ([dcl.init.ref] 5, clang's "non-const reference cannot bind to bit-field"): `u16& r = entry.len;` is an error, as a parameter's is; a const one binds a temporary of its value, which a change of the field does not change
+// found: offsetof's checks for Unreal's Lyra (UHT's property tables): `u16& r = entry.len; r = 7;` changed a temporary, and entry.len stayed 0, silently
+// error: reference_to_a_bit_field_binds_only_const.kpp:16: error: the reference of type uint16& given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5), and it would change a temporary of its value (in main())
+struct NameEntry
+{
+  u16 isWide : 1;
+  u16 len : 10;
+};
+
+int main()
+{
+  NameEntry entry;
+  entry.len = 3;
+  const u16& seen = entry.len;
+  entry.len = 4;
+  u16& length = entry.len;
+  length = 7;
+  std::println(seen, " ", entry.len);
+  return 0;
+}

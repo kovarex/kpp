@@ -1,0 +1,20 @@
+// spec: an alias at the top level and another file's class of its name are two declarations of one name, an error ("top-level names are global, rename one of them") in either file's order, and no code is made: never each file's code reading one of the two, which compiles silently when the members it uses are in both
+// blender: bmo_smooth_laplacian.cc's `using LaplacianSystem = BLaplacianSystem;` beside meshlaplacian.cc's `struct LaplacianSystem` (C++ keeps a source file's alias in its file; the converter writes it private or renamed, this is a program that does neither)
+// error: 'LaplacianSystem' is declared here and at
+// error: 'MeshCache' is declared here and at
+struct BLaplacianSystem
+{
+  i32 numVerts = 7;
+};
+using LaplacianSystem = BLaplacianSystem;
+struct MeshCache
+{
+  i32 numVerts = 2;
+};
+i32 main()
+{
+  LaplacianSystem system;
+  MeshCache cache;
+  std::println(system.numVerts, " ", cache.numVerts, " ", meshVerts());
+  return 0;
+}

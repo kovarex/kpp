@@ -1,0 +1,109 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a virtual function added to a class where a derived class has a function of its name and parameters, which overrides it now, is an error until the derived class's says `override`; and the class's function taken out again while the derived class's says `override` is an error until that `override` goes
+//--- step: the program
+i32 main()
+{
+  Derived derived;
+  std::println(derived.label(), " ", derived.area());
+  return 0;
+}
+// expect: 2 4
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 area() const { return 3; }
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  virtual i32 area() const override { return 4; }
+  i32 label() const { return 2; }
+};
+//--- step: Base given a virtual label
+i32 main()
+{
+  Derived derived;
+  std::println(derived.label(), " ", derived.area());
+  return 0;
+}
+// error: label overrides a virtual function: write `i32 label() const override`, not `i32 label() const`
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 area() const { return 3; }
+  virtual i32 label() const { return 1; }
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  virtual i32 area() const override { return 4; }
+  i32 label() const { return 2; }
+};
+//--- step: Derived's label says override
+i32 main()
+{
+  Derived derived;
+  const Base& base = derived;
+  std::println(base.label(), " ", base.area());
+  return 0;
+}
+// expect: 2 4
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 area() const { return 3; }
+  virtual i32 label() const { return 1; }
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  virtual i32 area() const override { return 4; }
+  i32 label() const override { return 2; }
+};
+//--- step: Base's label taken out
+i32 main()
+{
+  Derived derived;
+  std::println(derived.label(), " ", derived.area());
+  return 0;
+}
+// error: label says override and overrides no virtual function: remove `override`
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 area() const { return 3; }
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  virtual i32 area() const override { return 4; }
+  i32 label() const override { return 2; }
+};
+//--- step: Derived's override gone
+i32 main()
+{
+  Derived derived;
+  std::println(derived.label(), " ", derived.area());
+  return 0;
+}
+// expect: 2 4
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 area() const { return 3; }
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  virtual i32 area() const override { return 4; }
+  i32 label() const { return 2; }
+};

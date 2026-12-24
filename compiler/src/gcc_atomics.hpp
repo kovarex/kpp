@@ -54,6 +54,26 @@ inline bool gccOverflow(std::string_view name)
   return name == "__builtin_add_overflow" || name == "__builtin_sub_overflow" || name == "__builtin_mul_overflow";
 }
 
+// clang's type-generic builtins: __builtin_clzg, __builtin_ctzg and __builtin_popcountg of an unsigned integer of any
+// width, an int, the first two with a second argument, an int, that a zero gives (abseil's numeric/internal/bits.h under
+// `#if ABSL_HAVE_BUILTIN(__builtin_clzg)`), and __builtin_assume(condition), void (abseil's ABSL_ASSUME under NDEBUG). No C
+// declaration types the first three, and clang declares the fourth itself, so no header does: the walker leaves the names
+// undeclared without an error and types a call by what it gives; the code generator builds it (Codegen/SseBuiltins.cpp's
+// genericBuiltin), and the interpreter evaluates it.
+enum class GccGeneric
+{
+  None, // no such builtin
+  Int,  // __builtin_clzg, __builtin_ctzg, __builtin_popcountg
+  Void  // __builtin_assume
+};
+
+inline GccGeneric gccGeneric(std::string_view name)
+{
+  if (name == "__builtin_clzg" || name == "__builtin_ctzg" || name == "__builtin_popcountg")
+    return GccGeneric::Int;
+  return name == "__builtin_assume" ? GccGeneric::Void : GccGeneric::None;
+}
+
 // cpuid.h's macros __cpuid(leaf, a, b, c, d) and __cpuid_count(leaf, subleaf, a, b, c, d) of GCC and clang, inline
 // assembly that stores the cpuid instruction's eax, ebx, ecx and edx into the four variables given (Unreal's Unix code
 // reads its processor's features and brand with them): the C import has no function-like macro, so no declaration

@@ -7,16 +7,15 @@
 // each of those files (1,159 errors in the two).
 
 namespace lib {
-namespace {
-struct Circle {
+private struct Circle {
   i32 radius = 1;
 };
 
-struct Square {
+private struct Square {
   i32 side = 2;
 };
 
-struct Holder {
+private struct Holder {
   union enum ShapeVariant
   {
     { {Circle, ::lib::Circle}, {Square, ::lib::Square} }
@@ -59,7 +58,7 @@ struct Holder {
     return (this->shape)[::lib::Holder::ShapeVariant::Square].side;
   }
 };
-}  // namespace
+  // namespace
 
 i32 run()
 {

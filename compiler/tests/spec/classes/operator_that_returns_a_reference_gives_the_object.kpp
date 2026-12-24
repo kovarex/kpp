@@ -1,0 +1,63 @@
+// spec: [over.match.oper], [expr.call] 11: what an operator function returns by reference is the object it refers to, as another function's: assigned to, incremented, passed by reference, its address taken, returned, bound, the operand of a conditional, a scalar's too, for unary and binary operators, a class's and an enumeration's, members and free ones (a scalar was copied: `(b * 1) = 6;` and `bump(b + 1);` changed a temporary, silently); clang's output
+struct Box
+{
+  i32 v = 0;
+
+  i32& operator+(i32 x) { this.v = this.v + x; return this.v; }
+  i32& operator+=(i32 x) { this.v = this.v + x; return this.v; }
+  i32& operator++() { this.v = this.v + 1; return this.v; }
+  i32& operator-() { return this.v; }
+  i32& operator<<(i32) { return this.v; }
+  i32& operator&&(i32) { return this.v; }
+};
+i32& operator*(Box& b, i32) { return b.v; }
+i32& operator,(Box& b, i32) { return b.v; }
+i32& operator||(Box& b, i32) { return b.v; }
+enum class Tone : u8 { Low, High };
+i32 tones = 40;
+i32& operator+(Tone, Tone) { return tones; }
+i32& operator,(Tone, Tone) { return tones; }
+i32& operator||(Tone, Tone) { return tones; }
+i32& operator-(Tone) { return tones; }
+
+void bump(i32& x) { x = x + 100; }
+
+i32 main()
+{
+  Box b{1};
+  bump(b + 1);
+  std::println("a ", b.v);
+  bump(b += 1);
+  std::println("b ", b.v);
+  bump(++b);
+  std::println("c ", b.v);
+  bump(-b);
+  std::println("d ", b.v);
+  bump(b << 1);
+  std::println("e ", b.v);
+  bump(b * 1);
+  std::println("f ", b.v);
+  bump(b && 1);
+  std::println("g ", b.v);
+  bump(b || 1);
+  std::println("h ", b.v);
+  bump((b, 1));
+  std::println("i ", b.v);
+  bump(Tone::Low + Tone::High);
+  std::println("j ", tones);
+  bump(Tone::Low || Tone::High);
+  std::println("k ", tones);
+  bump(-Tone::Low);
+  std::println("l ", tones);
+  bump((Tone::Low, Tone::High));
+  std::println("m ", tones);
+  i32* p = &(b * 1);
+  *p = 5;
+  std::println("n ", b.v);
+  (b * 1) = 6;
+  std::println("o ", b.v);
+  (b, 1) = 7;
+  std::println("p ", b.v);
+  (b && 1) = 8;
+  std::println("q ", b.v);
+}

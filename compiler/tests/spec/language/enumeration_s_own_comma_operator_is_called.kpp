@@ -1,0 +1,43 @@
+// spec: [over.match.oper] 9: an enumeration's or a class's own operator, is called wherever its value is used: read, bound to a reference, passed on, folded, at run time and in a constant (the last operand was taken: `const auto& named = (high, low);` was the enumerator, and `const i32& bound = (one, two);` the box's 2, silently); clang's output
+enum class Tone : u8 { Low, High };
+constexpr i32 operator,(Tone a, Tone b) { return u8(a) * 10 + u8(b) + 100; }
+struct Box
+{
+  i32 v = 0;
+};
+constexpr i32 operator,(Box a, Box b) { return a.v * 10 + b.v + 200; }
+
+constexpr Tone LOW = Tone::Low;
+constexpr Tone HIGH = Tone::High;
+constexpr i32 GLOBAL = (HIGH, LOW);
+i32 plainGlobal = (HIGH, LOW);
+
+template <typename... Ts>
+constexpr i32 fold(Ts... ts) { return i32((ts, ...)); }
+
+template <typename T>
+i32 sizeOf(const T&) { return i32(sizeof(T)); }
+
+i32 same(const i32& x) { return x; }
+i32 plain(i32 x) { return x; }
+
+i32 main()
+{
+  Tone low = Tone::Low;
+  Tone high = Tone::High;
+  Box one{1};
+  Box two{2};
+  std::println((Tone::High, Tone::High));
+  std::println((high, low));
+  std::println(same((high, low)), " ", plain((high, low)), " ", same((Tone::High, Tone::Low)), " ", plain((Tone::High, Tone::Low)));
+  std::println((one, two));
+  std::println(same((one, two)), " ", plain((one, two)));
+  std::println((Box{1}, Box{3}));
+  const i32& bound = (high, low);
+  i32 copy = (high, low);
+  std::println(bound, " ", copy, " ", (high, low) + 1, " ", -(high, low));
+  constexpr i32 local = (LOW, HIGH), folded = fold(LOW, HIGH);
+  std::println(GLOBAL, " ", plainGlobal, " ", local, " ", fold(low, high), " ", folded);
+  const auto& named = (high, low);
+  std::println(u8(named), " ", sizeOf((high, low)), " ", sizeOf((one, two)));
+}

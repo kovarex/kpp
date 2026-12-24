@@ -1,0 +1,5 @@
+namespace game::tone
+{
+using Permutation = Pair<i32, 40>;
+inline i32 permuted() { return Permutation().count; }
+}

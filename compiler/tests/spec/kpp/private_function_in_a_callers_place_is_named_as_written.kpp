@@ -1,0 +1,29 @@
+// spec: `caller.function_name()` names a function private to its file, or to a list of functions and classes (design.md 15), as code writes it and as it names any other, at run time and in a constant: `shop::total`, a member of a private class, the function a lambda is written in, a template
+// factorio: none; until 2026-12-22 the name began with what tells two files' private names apart in the IR (`main.kpp@c500feef::plain`)
+const char* where(std::CallerLocation here = caller) { return here.function_name(); }
+
+private const char* plain() { return where(); }
+private const char* inLambda() { return [] { return where(); }(); }
+private template <typename T> const char* generic(T) { return where(); }
+
+private struct Till
+{
+  const char* open() { return where(); }
+  const char* close() { return [&] { return where(); }(); }
+};
+
+namespace shop
+{
+  private const char* total() { return where(); }
+  private(main) const char* listed() { return where(); }
+}
+
+static_assert(std::StringView(plain()) == "plain");
+static_assert(std::StringView(shop::total()) == "shop::total");
+
+i32 main()
+{
+  static_assert(std::StringView(shop::listed()) == "shop::listed");
+  std::println(plain(), " ", inLambda(), " ", generic(1), " ", Till().open(), " ", Till().close(), " ", shop::total(), " ", shop::listed());
+  return 0;
+}

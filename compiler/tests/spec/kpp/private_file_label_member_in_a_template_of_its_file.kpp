@@ -1,0 +1,24 @@
+// spec: a template's body sees what its definition's place sees (design.md 15): a function template and a class template's member written in the file of a class whose members are under `private(file):` name them in every instance, also one another file's code makes (`14`)
+class Inserter
+{
+private(file):
+  i32 lift = 7;
+};
+
+template<typename T>
+i32 liftOf(const T& t)
+{
+  return t.lift;
+}
+
+template<typename T>
+struct Lifter
+{
+  i32 lift(const T& t) const { return t.lift; }
+};
+
+int main()
+{
+  std::println(called());
+  return 0;
+}

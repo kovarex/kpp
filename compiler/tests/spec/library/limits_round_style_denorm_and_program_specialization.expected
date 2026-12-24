@@ -1,0 +1,4 @@
+round_to_nearest denorm_present false
+round_toward_zero denorm_absent round_toward_zero
+true 31743 11 24
+round_to_nearest denorm_present true

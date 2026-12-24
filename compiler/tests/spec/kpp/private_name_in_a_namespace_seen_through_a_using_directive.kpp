@@ -1,0 +1,21 @@
+// spec: a file's private names in a namespace are seen where the file's using-directive nominates the namespace (design.md 15), as C++'s translation unit sees its statics there through `using namespace geometry;`: a function outside the namespace with a block's directive calls its file's private function, and a namespace's block with a directive reads its file's private constant; another file's directives see that file's own (`9 4 20 5`)
+// factorio: none; Blender's `using namespace blender::ed::greasepencil;` in ED_operatortypes_grease_pencil_select, outside the namespace, which registers its file's static GREASE_PENCIL_OT_select_all
+namespace geometry
+{
+  private i32 triple(i32 x) { return 3 * x; }
+  private const i32 SIDES = 4;
+}
+
+namespace shapes
+{
+  using namespace geometry;
+
+  i32 sides() { return SIDES; }
+}
+
+int main()
+{
+  using namespace geometry;
+  std::println(triple(3), " ", shapes::sides(), " ", shapes::otherTriple(4), " ", shapes::otherSides());
+  return 0;
+}

@@ -1,0 +1,13 @@
+namespace lib
+{
+private template <typename I>
+struct Traits;
+
+template <>
+struct Traits<i32> { static constexpr i32 bits = 32; };
+
+template <>
+struct Traits<i64> { static constexpr i32 bits = 64; };
+
+i32 integerBits() { return Traits<i32>::bits + Traits<i64>::bits; }
+}

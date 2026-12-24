@@ -1,0 +1,49 @@
+// A macro of nothing inside a declaration, an object-like one after a qualifier (Cycles' `const ccl_private void
+// *fresnel_`, ccl_private nothing on the CPU) and a function-like one with its arguments (Vulkan Memory Allocator's
+// `const VkMemoryRequirements* VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`), a header's or the file's
+// own, whatever its case: the conversion's parse passes over it, so the function it declares is converted. Until
+// 2026-12-14 the parse lost at the parameter, "expected parameter type" or "expected ')' after parameters", and the body
+// was written as C++ wrote it: each `break;` that ends a case was kpp's error.
+
+i32 total(const i32 * values, i32 count, const  Info *info)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < count; ++i)
+    switch (values[i])
+    {
+      case 1:
+        sum += 10;
+      default:
+        sum += values[i];
+    }
+  return info->next ? sum : sum + info->count;
+}
+
+private i32 weighted(const  void *weights_, const  f32 * scale, i32 kind)
+{
+  const  i32 *weights = static_cast<const i32 *>(weights_);
+  i32 result = 0;
+  switch (kind)
+  {
+    case 0:
+      result = weights[0];
+    case 1:
+      result = i32(weights[1] * *scale);
+    default:
+      result = -1;
+  }
+  return result;
+}
+
+i32 main()
+{
+  i32 values[3] = {1, 2, 3};
+  Info info;
+  info.count = 100;
+  i32 weights[2] = {4, 5};
+  f32 scale = 2.0f;
+  i32 sum = total(values, 3, &info);
+  i32 first = weighted(weights, &scale, 0), second = weighted(weights, &scale, 1), other = weighted(weights, &scale, 7);
+  std::print(sum, " ", first, " ", second, " ", other, "\n");
+  return sum == 115 && first == 4 && second == 10 && other == -1 ? 0 : 1;
+}

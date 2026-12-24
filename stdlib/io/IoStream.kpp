@@ -1,0 +1,46 @@
+// A stream read and written (std::iostream; StringStream and FileStream derive from it). It is an InStream and an
+// OutStream, so it has two Ios bases (kpp has no virtual bases): its streamState() gives both one state, and it
+// names Ios's members once, for the two bases' would be ambiguous.
+class IoStream : public InStream, public OutStream
+{
+  StreamState state;
+
+public:
+  bool good() const { return this.InStream::good(); }
+  bool eof() const { return this.InStream::eof(); }
+  bool fail() const { return this.InStream::fail(); }
+  bool bad() const { return this.InStream::bad(); }
+  operator bool() const { return !this.InStream::fail(); }
+  bool operator!() const { return this.InStream::fail(); }
+  IoState rdstate() const { return this.InStream::rdstate(); }
+  void setstate(IoState state) { this.InStream::setstate(state); }
+  void clear(IoState state = IoState()) { this.InStream::clear(state); }
+  FormatFlags flags() const { return this.InStream::flags(); }
+  FormatFlags flags(FormatFlags flags) { return this.InStream::flags(flags); }
+  FormatFlags setf(FormatFlags flags) { return this.InStream::setf(flags); }
+  FormatFlags setf(FormatFlags flags, FormatFlags mask) { return this.InStream::setf(flags, mask); }
+  void unsetf(FormatFlags mask) { this.InStream::unsetf(mask); }
+  StreamSize width() const { return this.InStream::width(); }
+  StreamSize width(StreamSize width) { return this.InStream::width(width); }
+  StreamSize precision() const { return this.InStream::precision(); }
+  StreamSize precision(StreamSize precision) { return this.InStream::precision(precision); }
+  char fill() const { return this.InStream::fill(); }
+  char fill(char fill) { return this.InStream::fill(fill); }
+  OutStream* tie() const { return this.InStream::tie(); }
+  OutStream* tie(OutStream* stream) { return this.InStream::tie(stream); }
+
+  IoStream& copyfmt(const Ios& other)
+  {
+    this.InStream::copyfmt(other);
+    return this;
+  }
+
+  IoStream& copyfmt(const IoStream& other)
+  {
+    this.InStream::copyfmt(other);
+    return this;
+  }
+
+protected:
+  StreamState& streamState() override { return this.state; }
+};

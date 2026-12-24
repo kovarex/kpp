@@ -3,16 +3,21 @@
 // AST for the kpp subset (tolerant of C++ so the Factorio corpus can be used as a benchmark).
 // Nodes live in a per-file arena and are never freed individually.
 #include "lexer.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "Arena.hpp"
 
+// 12 bytes at an alignment of 4: the field after a span takes what would be its tail padding, in every node.
+#pragma pack(push, 4)
 template<typename T>
 struct Span
 {
@@ -25,6 +30,7 @@ struct Span
   T* data = nullptr;
   uint32_t count = 0;
 };
+#pragma pack(pop)
 
 #define KPP_NODE_KINDS(X) \
   /* types */ \
@@ -33,7 +39,8 @@ struct Span
   /* declarations */ \
   X(NamespaceDecl) X(ClassDecl) X(EnumDecl) X(EnumeratorDecl) X(FunctionDecl) X(ParamDecl) \
   X(VariableDecl) X(UsingAliasDecl) X(UsingDirectiveDecl) X(UsingNameDecl) X(TemplateParamDecl) \
-  X(StaticAssertDecl) X(MacroDecl) X(ErrorDecl) X(EmptyDecl) X(AsmDecl) X(FriendDecl) X(DeductionGuideDecl) X(ImportDecl) \
+  X(StaticAssertDecl) X(MacroDecl) X(ErrorDecl) X(EmptyDecl) X(AsmDecl) X(FriendDecl) X(DeductionGuideDecl) X(ExplicitInstantiationDecl) \
+  X(ImportDecl) \
   /* statements */ \
   X(BlockStmt) X(ExprStmt) X(DeclStmt) X(IfStmt) X(AssertStmt) X(ForStmt) X(RangeForStmt) X(ForConstexprStmt) X(WhileStmt) \
   X(DoStmt) X(SwitchStmt) X(CaseStmt) X(DefaultStmt) X(ReturnStmt) X(BreakStmt) X(ContinueStmt) \
@@ -70,7 +77,8 @@ struct NamePart
   Span<Node*> templateArgs;     // Type* or Expr*.
   bool hasTemplateArgs = false;
   // Special names:
-  uint8_t special = 0; // 0 none, 1 destructor (~symbol), 2 operator (opToken = punctuator/keyword id), 3 conversion operator (convType)
+  uint8_t special = 0; // 0 none, 1 destructor (~symbol), 2 operator (opToken = punctuator/keyword id), 3 conversion operator (convType);
+                       // a destructor named `~decltype(x)` has convType and no symbol
   uint32_t opToken = 0;
   Type* convType = nullptr;
 };
@@ -79,6 +87,8 @@ struct QualifiedName
 {
   bool empty() const { return parts.empty(); }
   const NamePart& last() const { return parts[parts.size() - 1]; }
+  bool qualified() const { return parts.size() > 1 || typeQualifier; } // `A::b`, `decltype(x)::b`
+  bool alone() const { return parts.size() == 1 && !typeQualifier && !global; } // `b`, which a local may be
 
   Span<NamePart> parts;
   bool global = false; // Leading `::`.
@@ -86,5 +96,10 @@ struct QualifiedName
   // stdlib or imported C, nor in the types in declarations where `this` is no value (a parameter's, a data member's, a
   // leading return type); the walk and the evaluator read this one mark, wherever they meet the name first.
   bool requiresThis = false;
+  // In C++ as the converter wrote it (--this-pointer; markLaterMembers): this bare name stands in a class that is not
+  // complete there ([class.mem.general] 7) and that declares its member of this name only further down, so that it finds
+  // what the scopes around the class have. Bit i: the class i levels out from it, 0 the innermost. (In the padding after
+  // the flags: no larger a name.)
+  uint16_t laterMembers = 0;
   Type* typeQualifier = nullptr; // `decltype(x)::member`: the parts are looked up in the class this type names.
 };

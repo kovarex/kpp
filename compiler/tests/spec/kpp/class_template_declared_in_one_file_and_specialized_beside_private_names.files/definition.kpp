@@ -1,0 +1,11 @@
+private i32 hidden(i32 a) { return a + 1; }
+
+template<typename R, typename... A>
+class Ref<R (A...)>
+{
+public:
+  R (*fn)(A...);
+  R operator()(A... a) const { return this.fn(a...); }
+};
+
+i32 usesHidden() { return hidden(1); }

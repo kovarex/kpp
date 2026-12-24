@@ -1,0 +1,14 @@
+// cppinput: intmax_t is written i64 and uintmax_t u64, as int64_t and uint64_t are: a template argument deduced from an
+// std::Ratio, whose numbers kpp's are i64 (abseil's `template <intmax_t N> FromInt64(int64_t v, std::Ratio<1, N>)`),
+// where <cstdint>'s own is C's long on Linux and no call matched.
+
+template<i64 N> constexpr i64 scaled(i64 value, std::Ratio<1, N>) { return value * N; }
+template<i64 Num, i64 Den> constexpr i64 parts(std::Ratio<Num, Den>) { return Num * 100 + Den; }
+private u64 larger(u64 a, u64 b) { return a < b ? b : a; }
+
+i32 main()
+{
+  constexpr i64 thousand = scaled(5, std::Milli{});
+  std::print(i32(thousand), " ", i32(scaled(2, std::Ratio<1, 60>{})), " ", i32(parts(std::Ratio<3, 9>{})), " ", i32(larger(4, 9)), "\n");
+  return 0;
+}

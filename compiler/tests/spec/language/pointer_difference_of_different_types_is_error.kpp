@@ -1,5 +1,5 @@
-// spec: only pointers to one type subtract (C++'s [expr.add]/2): the difference of an int32* and an int64* is an error, where until 2026-11-05 it counted bytes in the left's elements (an inexact division, poison); const on either side is no other type
-// error: pointer_difference_of_different_types_is_error.kpp:9: error: a difference of pointers to different types (int64* and int32*): only pointers to one type subtract
+// spec: only pointers to one type subtract (C++'s [expr.add]/2): the difference of an int32* and an int64* is an error, where until 2026-11-05 it counted bytes in the left's elements (an inexact division, poison); const on either side is no other type; the error is the resolver's, where it is written (code generation's until 2026-12-14)
+// error: pointer_difference_of_different_types_is_error.kpp:9: error: no built-in - takes int64* and int32*: C++'s - takes two numbers, a pointer to an object and an integer, or two pointers to one type ([expr.add] 2)
 int main()
 {
   int a[4] = { 1, 2, 3, 4 };

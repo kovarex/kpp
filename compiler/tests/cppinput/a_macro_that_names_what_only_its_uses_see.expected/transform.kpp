@@ -1,0 +1,41 @@
+i32 disallowed = 3;
+
+// macro written out at its uses: ALL_RESTRICTIONS
+// macro written out at its uses: PROP_ALL
+// macro written out at its uses: undo_stack
+
+namespace lib::ed::transform {
+enum { T_NO_MIRROR = 1, T_NO_CONSTRAINT = 2, T_PROP = 8 };
+
+private const auto T_FIRST = T_NO_MIRROR;
+private const auto T_MASK = (T_PROP | 1);
+
+struct Modes
+{
+  static constexpr i32 kAll = 7;
+static constexpr auto MODES_ALL = (kAll * 2);
+  i32 all() const { return MODES_ALL + (T_PROP | (T_NO_MIRROR | T_NO_CONSTRAINT)); }
+};
+
+i32 flags(i32 f)
+{
+  switch (f) {
+    case (T_NO_MIRROR | T_NO_CONSTRAINT):
+      return 1;
+    case (T_PROP | (T_NO_MIRROR | T_NO_CONSTRAINT)):
+      return 2;
+    case T_MASK:
+      return 3;
+    default:
+      return T_FIRST + 9;
+  }
+}
+
+f32 margins() { return ((23 * ((void)0, U.scale)) / 6.0f) + CELLS; }
+}
+
+// macro written out at its uses: SLOTS
+private using lib::gpu::SLOT_FIRST;
+private const auto SECOND_SLOT = (SLOT_FIRST + 1);
+
+i32 slots() { return (lib::gpu::SLOT_LAST + 1) * 10 + SECOND_SLOT * 100 + lib::gpu::bytes(lib::gpu::Format::RGBA_16) + lib::gpu::bytes(lib::gpu::Format::DEPTH_32) + disallowed; }

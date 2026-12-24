@@ -1,0 +1,9 @@
+namespace brushes
+{
+  inline namespace scrape_cc
+  {
+    private i32 calc(i32 x) { return 3 * x; }
+  }
+
+  i32 scrape(i32 x) { return calc(x); }
+}

@@ -1,0 +1,5 @@
+// macro written out at its uses: LANES_H
+namespace lib_v2
+{
+inline i32 lanes(const Shape& shape) { return shape.sides * 4; }
+}

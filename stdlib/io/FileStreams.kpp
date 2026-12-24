@@ -1,0 +1,340 @@
+// File streams (std::ifstream, std::ofstream, std::fstream): InStream, OutStream and IoStream over a C stdio file, opened
+// by a narrow name, a wide one or a filesystem::path.
+//
+// There is no text mode, on any platform: a file is its bytes, Ios::binary or not. A file opens in the mode std's
+// filebuf gives each OpenMode (out and out|trunc "w", app and out|app "a", in "r", in|out "r+", in|out|trunc "w+",
+// in|app and in|out|app "a+"; another set opens nothing), and ate goes to its end once it is open. A stream with a
+// file open stays as it is and fails at a second open; a file that opens clears the state.
+
+// The C mode of an OpenMode, as std::basic_filebuf::open's table; null where it has none.
+const char* fopenMode(OpenMode mode)
+{
+  OpenMode m = mode & ~(Ios::ate | Ios::binary);
+  if (m == Ios::out || m == (Ios::out | Ios::trunc))
+    return "wb";
+  if (m == Ios::app || m == (Ios::out | Ios::app))
+    return "ab";
+  if (m == Ios::in)
+    return "rb";
+  if (m == (Ios::in | Ios::out))
+    return "r+b";
+  if (m == (Ios::in | Ios::out | Ios::trunc))
+    return "w+b";
+  if (m == (Ios::in | Ios::app) || m == (Ios::in | Ios::out | Ios::app))
+    return "a+b";
+  return nullptr;
+}
+
+// What a file stream keeps of its file: the C stream, and which way it went last (C asks for a seek or a flush
+// between writing and reading).
+class StreamFile
+{
+public:
+  FILE* handle = nullptr;
+
+private:
+  bool writing = false;
+  bool reading = false;
+
+public:
+  StreamFile() = default;
+  StreamFile(const StreamFile&) = delete;
+
+  StreamFile(StreamFile&& other) : handle(other.handle), writing(other.writing), reading(other.reading)
+  {
+    other.handle = nullptr;
+  }
+
+  ~StreamFile()
+  {
+    if (this.handle)
+      fclose(this.handle);
+  }
+
+  // Whether the file opened; one that is open already stays as it is.
+  bool open(const char* name, OpenMode mode)
+  {
+    const char* cMode = fopenMode(mode);
+    if (this.handle || !cMode)
+      return false;
+    return this.opened(fopen(name, cMode), mode);
+  }
+
+  bool open(const wchar_t* name, OpenMode mode)
+  {
+    const char* cMode = fopenMode(mode);
+    if (this.handle || !cMode)
+      return false;
+    return this.opened(platform::openWide(name, cMode), mode);
+  }
+
+  // Whether the file closed with everything written.
+  bool close()
+  {
+    if (!this.handle)
+      return false;
+    bool worked = ferror(this.handle) == 0;
+    if (fclose(this.handle) != 0)
+      worked = false;
+    this.handle = nullptr;
+    return worked;
+  }
+
+  // The end clears C's end flag, so that a read after it asks the file again (a file that grew goes on), as
+  // std::filebuf's reads do.
+  i32 nextByte()
+  {
+    if (!this.toRead())
+      return -1;
+    i32 c = fgetc(this.handle);
+    if (c == -1)
+      clearerr(this.handle);
+    return c;
+  }
+
+  i32 peekByte()
+  {
+    i32 c = this.nextByte();
+    if (c != -1)
+      ungetc(c, this.handle);
+    return c;
+  }
+
+  ContainerSize readBytes(char* buffer, ContainerSize count)
+  {
+    if (!this.toRead())
+      return 0;
+    ContainerSize got = (ContainerSize)fread(buffer, 1, count, this.handle);
+    if (got < count)
+      clearerr(this.handle);
+    return got;
+  }
+
+  // A byte given is put back as it is (ungetc); -1 steps back over the file's own byte.
+  bool ungetByte(i32 c)
+  {
+    if (!this.toRead())
+      return false;
+    if (c != -1)
+      return ungetc(c, this.handle) != -1;
+    return fseek(this.handle, -1, 1) == 0;
+  }
+
+  // Whether every byte was written; a failed write clears C's error flag, so that the next one tries again.
+  bool writeBytes(const char* data, ContainerSize count)
+  {
+    if (!this.toWrite())
+      return false;
+    if ((ContainerSize)fwrite(data, 1, count, this.handle) == count)
+      return true;
+    clearerr(this.handle);
+    return false;
+  }
+
+  bool flush() { return this.handle && fflush(this.handle) == 0; }
+
+  // (SEEK_SET, SEEK_CUR and SEEK_END are 0, 1 and 2 in every C library)
+  StreamPos seek(StreamOff offset, SeekDir dir)
+  {
+    if (!this.handle)
+      return -1;
+    if (dir == SeekDir::Cur && offset == 0)
+      return ftell(this.handle);
+    if (this.writing)
+      fflush(this.handle);
+    this.writing = false;
+    this.reading = false;
+    i32 origin = dir == SeekDir::Beg ? 0 : dir == SeekDir::Cur ? 1 : 2;
+    if (fseek(this.handle, (long)offset, origin) != 0)
+      return -1;
+    return ftell(this.handle);
+  }
+
+private:
+  bool opened(FILE* file, OpenMode mode)
+  {
+    if (!file)
+      return false;
+    this.handle = file;
+    this.writing = false;
+    this.reading = false;
+    if ((mode & Ios::ate) && fseek(file, 0, 2) != 0)
+    {
+      fclose(file);
+      this.handle = nullptr;
+      return false;
+    }
+    return true;
+  }
+
+  // C's rule for a file both read and written: a flush between a write and a read, a seek between a read and a write.
+  bool toRead()
+  {
+    if (!this.handle)
+      return false;
+    if (this.writing)
+    {
+      fflush(this.handle);
+      this.writing = false;
+    }
+    this.reading = true;
+    return true;
+  }
+
+  bool toWrite()
+  {
+    if (!this.handle)
+      return false;
+    if (this.reading)
+    {
+      fseek(this.handle, 0, 1);
+      this.reading = false;
+    }
+    this.writing = true;
+    return true;
+  }
+};
+
+class InFileStream : public InStream
+{
+  StreamFile file;
+
+public:
+  InFileStream() = default;
+  InFileStream(const char* filename, OpenMode mode = Ios::in) { this.open(filename, mode); }
+  InFileStream(const String& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
+  // A wide name, std::ifstream's of a `const filesystem::path::value_type*`, which C++ has on Windows and kpp, whose
+  // path is wide on every target, has everywhere: its UTF-16 on Windows, its UTF-8 elsewhere (platform::openWide).
+  InFileStream(const wchar_t* filename, OpenMode mode = Ios::in) { this.open(filename, mode); }
+  // A filesystem::path (std::ifstream's of one): its wide text, as a path names its file in every system call.
+  InFileStream(const filesystem::path& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
+  InFileStream(InFileStream&& other) : InStream(std::move(other)), file(std::move(other.file)) {}
+
+  void open(const char* filename, OpenMode mode = Ios::in) { this.opened(this.file.open(filename, mode | Ios::in)); }
+  void open(const String& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
+  void open(const wchar_t* filename, OpenMode mode = Ios::in) { this.opened(this.file.open(filename, mode | Ios::in)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
+  bool is_open() const { return this.file.handle != nullptr; }
+  bool isOpen() const { return this.file.handle != nullptr; }
+
+  // Closing keeps the state, and fails for a stream with no file (std::ifstream::close).
+  void close()
+  {
+    if (!this.file.close())
+      this.setstate(Ios::failbit);
+  }
+
+  i32 nextByte() override { return this.file.nextByte(); }
+  i32 peekByte() override { return this.file.peekByte(); }
+  ContainerSize readBytes(char* buffer, ContainerSize count) override { return this.file.readBytes(buffer, count); }
+  bool ungetByte(i32 c) override { return this.file.ungetByte(c); }
+  StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.file.seek(offset, dir); }
+  bool dropsCarriageReturn() const override { return true; }
+
+private:
+  void opened(bool worked)
+  {
+    if (worked)
+      this.clear();
+    else
+      this.setstate(Ios::failbit);
+  }
+};
+
+class OutFileStream : public OutStream
+{
+  StreamFile file;
+
+public:
+  OutFileStream() = default;
+  OutFileStream(const char* filename, OpenMode mode = Ios::out) { this.open(filename, mode); }
+  OutFileStream(const String& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
+  // A wide name, as InFileStream's (OpenTTD's ini.cpp on Windows: `std::ofstream os(OTTD2FS(file_new).c_str());`).
+  OutFileStream(const wchar_t* filename, OpenMode mode = Ios::out) { this.open(filename, mode); }
+  OutFileStream(const filesystem::path& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
+  OutFileStream(OutFileStream&& other) : OutStream(std::move(other)), file(std::move(other.file)) {}
+
+  void open(const char* filename, OpenMode mode = Ios::out) { this.opened(this.file.open(filename, mode | Ios::out)); }
+  void open(const String& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
+  void open(const wchar_t* filename, OpenMode mode = Ios::out) { this.opened(this.file.open(filename, mode | Ios::out)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
+  bool is_open() const { return this.file.handle != nullptr; }
+  bool isOpen() const { return this.file.handle != nullptr; }
+
+  // Closing keeps the state: `out.close(); if (!out)` asks whether the writes worked. It fails for a stream with no
+  // file, and for a file that did not take what was written.
+  void close()
+  {
+    if (!this.file.close())
+      this.setstate(Ios::failbit);
+  }
+
+  void writeBytes(const char* data, ContainerSize count) override
+  {
+    if (!this.file.writeBytes(data, count))
+      this.setstate(Ios::badbit);
+  }
+
+  bool flushBytes() override { return this.file.flush(); }
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.file.seek(offset, dir); }
+
+private:
+  void opened(bool worked)
+  {
+    if (worked)
+      this.clear();
+    else
+      this.setstate(Ios::failbit);
+  }
+};
+
+// std::fstream: a file read and written, one place for both (C's), in|out unless a mode is given.
+class FileStream : public IoStream
+{
+  StreamFile file;
+
+public:
+  FileStream() = default;
+  FileStream(const char* filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename, mode); }
+  FileStream(const String& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
+  FileStream(const wchar_t* filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename, mode); }
+  FileStream(const filesystem::path& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
+
+  void open(const char* filename, OpenMode mode = Ios::in | Ios::out) { this.opened(this.file.open(filename, mode)); }
+  void open(const String& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
+  void open(const wchar_t* filename, OpenMode mode = Ios::in | Ios::out) { this.opened(this.file.open(filename, mode)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
+  bool is_open() const { return this.file.handle != nullptr; }
+  bool isOpen() const { return this.file.handle != nullptr; }
+
+  void close()
+  {
+    if (!this.file.close())
+      this.setstate(Ios::failbit);
+  }
+
+  i32 nextByte() override { return this.file.nextByte(); }
+  i32 peekByte() override { return this.file.peekByte(); }
+  ContainerSize readBytes(char* buffer, ContainerSize count) override { return this.file.readBytes(buffer, count); }
+  bool ungetByte(i32 c) override { return this.file.ungetByte(c); }
+  StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.file.seek(offset, dir); }
+  bool dropsCarriageReturn() const override { return true; }
+
+  void writeBytes(const char* data, ContainerSize count) override
+  {
+    if (!this.file.writeBytes(data, count))
+      this.setstate(Ios::badbit);
+  }
+
+  bool flushBytes() override { return this.file.flush(); }
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.file.seek(offset, dir); }
+
+private:
+  void opened(bool worked)
+  {
+    if (worked)
+      this.clear();
+    else
+      this.setstate(Ios::failbit);
+  }
+};

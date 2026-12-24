@@ -1,0 +1,61 @@
+// cppinput: `+=` on a std::String that the code names bare, through a `using std::String;` or a `using namespace std;`,
+// is `<<` as one named std::String is. Blender's Freestyle (`string _space;`, `_space += "  ";`) and its shader tool.
+
+namespace text {
+struct Printer {
+  std::String space;
+  void deeper() { this->space << "  "; }
+};
+
+private std::String joined(const std::Vector<std::String> &parts)
+{
+  std::String out;
+  for (usize i = 0; i < parts.size(); i++) {
+    out << parts[i] + ".";
+  }
+  return out;
+}
+}  // namespace text
+
+private void append(std::String &to, const std::String *from, i32 count)
+{
+  to << *from;
+  to << std::StringView(count > 2 ? "!" : "?");
+  to << char((u8)('0' + count));
+  std::Vector<std::String> lines(2);
+  lines[1] << to;
+  to = lines[1];
+}
+
+// (a string of the program's own keeps its +=)
+namespace own {
+struct string {
+  i32 length = 0;
+  string &operator+=(const char *) {
+    this->length++;
+    return *this;
+  }
+};
+
+private i32 counted()
+{
+  string s;
+  s += "a";
+  s += "b";
+  return s.length;
+}
+}  // namespace own
+
+i32 main()
+{
+  text::Printer printer;
+  printer.deeper();
+  printer.deeper();
+  std::Vector<std::String> parts;
+  parts.push_back("one");
+  parts.push_back("two");
+  std::String all = text::joined(parts);
+  append(all, &printer.space, 3);
+  std::print(all, "|", own::counted(), "\n");
+  return 0;
+}

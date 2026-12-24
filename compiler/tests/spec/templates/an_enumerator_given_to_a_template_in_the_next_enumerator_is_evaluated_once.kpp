@@ -1,0 +1,29 @@
+// spec: an enumerator of a class template's instance given as a template argument, `Pick<Chain<N - 1>::a>::value`, is evaluated once for the instance, as one read in an expression is: a chain of instances, each reading two enumerators of the one before so, is as many evaluations as it has links
+// found in ceres with Blender's Eigen (traits' Flags and sizes given to the next expression's traits): the check of the converted libraries had not ended after 8 minutes. Before, each of them was computed again by every asker: 5 links took 0.27 s, and 6 were "a static assertion whose condition is no constant: an evaluation of more than a million steps"
+extern "C" i32 printf(const char* format, ...);
+
+template<i32 V>
+struct Pick
+{
+  enum { value = V };
+};
+
+template<i32 N>
+struct Chain
+{
+  enum { a = Pick<Chain<N - 1>::a>::value + Pick<Chain<N - 1>::b>::value, b = Pick<Chain<N - 1>::a>::value };
+};
+
+template<>
+struct Chain<0>
+{
+  enum { a = 1, b = 0 };
+};
+
+static_assert(Chain<20>::a == 10946, "the 21st Fibonacci number");
+
+int main()
+{
+  printf("%d %d\n", i32(Chain<30>::a), i32(Chain<30>::b));
+  return 0;
+}

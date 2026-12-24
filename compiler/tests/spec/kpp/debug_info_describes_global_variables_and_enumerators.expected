@@ -1,0 +1,10 @@
+origin: at its address, size 8
+counter: at its address, size 8
+kind: at its address, size 4
+tiny: at its address, size 1
+wide: at its address, size 2
+Holder<int32>::count: at its address, size 4
+perThread: thread local, size 4
+Kind Missing=ffffffff None=0 Some=3 Lowest=80000001
+Small Under=fe Top=7f
+Wide High=ffff Low=1

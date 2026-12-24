@@ -1,0 +1,11 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: box_area
+
+/* A scoped library's interface header that interface.txt names by its path, include/box/side.h: its macros are names of
+   the library's scope. The library's own include/internal/side.h, of the same name, is not the interface. (OpenSSL's
+   include/openssl/evp.h and include/crypto/evp.h) */
+// macro written out at its uses: BOX_SIDE_H
+
+const auto BOX_MAX_SIDE = 64;
+const char BOX_NAME[] = "box";
+template<typename T1> constexpr auto BOX_AREA(T1 side) { return ((side) * (side)); }

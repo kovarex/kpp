@@ -1,13 +1,14 @@
 // cppinput: a declaration at namespace scope is never static in kpp (design.md 15, kovarex 2026-12-05): a source file's
-// own static is written private, and a `static` the conversion leaves goes in its last pass, the name global as kpp
-// took it while the word was allowed there and ignored: one in a named namespace (re2's), one a macro's use writes
+// own static is written private, at the global namespace's scope and in a named namespace's (re2's, global there until
+// 2026-12-13, when kpp had private at a file's top level only), and a `static` the conversion leaves goes in its last
+// pass, the name global as kpp took it while the word was allowed there and ignored: one a macro's use writes
 // (OpenTTD's AIRPORT_GENERIC), and a function template's whose header has a default argument, written private beside
 // its `static` (dropStatic stopped at the header's `=`). Each was "a namespace's declaration is not static" or "a
 // top-level declaration is not static" in kpp.
 namespace util
 {
-i32 twice(i32 x) { return 2 * x; }
-const i32 LIMIT = 4;
+private i32 twice(i32 x) { return 2 * x; }
+private const i32 LIMIT = 4;
 }
 
 const i32 _table_small = 3;

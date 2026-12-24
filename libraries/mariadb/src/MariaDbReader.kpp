@@ -1,6 +1,9 @@
 // Reads a packet's fields; reading past its end throws.
 struct MariaDbReader
 {
+  std::StringView data;
+  std::ContainerSize position = 0;
+
   MariaDbReader(std::StringView data, std::ContainerSize position) : data(data), position(position) {}
 
   void need(std::ContainerSize n)
@@ -87,7 +90,4 @@ struct MariaDbReader
     this.position = this.data.size();
     return out;
   }
-
-  std::StringView data;
-  std::ContainerSize position = 0;
 };

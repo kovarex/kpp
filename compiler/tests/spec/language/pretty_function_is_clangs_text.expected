@@ -1,0 +1,36 @@
+ns::S::S()
+int ns::S::f(int, const char *) const
+static void ns::S::g()
+virtual void ns::S::v()
+bool ns::S::operator==(const S &) const
+int ns::S::operator int() const
+ns::S &ns::S::self(const S &, S *)
+ns::S::S()
+void ns::S::r() &&
+virtual ns::S::~S()
+void ns::S::cv() const volatile
+void ns::free(double &, unsigned char, long long, unsigned int, unsigned short, int, long double)
+ns::S::S()
+virtual void Derived::v()
+void (anonymous namespace)::hidden()
+void a::b::deep(int *, int (*)(int), int (&)[3], int &&, const char *const, ...)
+const char *named(T) [T = int]
+const char *named(T) [T = const char *]
+void Box<int, 3>::put(T, int) [T = int, N = 3]
+U Box<int, 3>::get(U) [T = int, N = 3, U = char]
+void Box<int, 3>::later(X) [T = int, N = 3]
+static int Box<int, 3>::count() [T = int, N = 3]
+void Box<unsigned int, 2>::Inner::h() [T = unsigned int, N = 2]
+void Box<double, 1>::special()
+void two(const T &, T *) [T = float]
+void pack(Ts...) [Ts = <int, char, double>]
+void pack(Ts...) [Ts = <>]
+void values() [C = '\n', U = 5ULL, L = -1L, W = 7U, B = false]
+int trailing()
+auto deduced()
+int (*returnsPointer(int))(char)
+auto main()::(anonymous class)::operator()() const
+auto main()::(anonymous class)::operator()(int)
+int main()
+virtual ns::S::~S()
+virtual ns::S::~S()

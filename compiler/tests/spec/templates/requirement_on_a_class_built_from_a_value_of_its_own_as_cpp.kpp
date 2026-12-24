@@ -1,0 +1,73 @@
+// spec: a requirement or a concept that probes a class built from one value of its own class is met as in C++: `T{t}` of an lvalue copies it, `T{std::move(t)}` moves it, by the class's copy or move constructor ([dcl.init.list] 3.2, 3.7), not met where that one is deleted (or a member's is, or a base's for a value of the derived class), and `T(T())`, `T{T()}` and `static_cast<T>(T())` of a prvalue call none, met whatever the copy and move constructors ([dcl.init.general] 16.6.1); clang's and gcc's output (until 2026-12-14 `T{t}` and `T{std::move(t)}` held for every class, and `T(T())` and `static_cast<T>(T())` of a class without a usable move constructor did not, as if the prvalue were moved: a constrained overload took the other)
+struct NoCopy
+{
+  NoCopy() {}
+  NoCopy(const NoCopy&) = delete;
+};
+
+struct MoveOnly
+{
+  MoveOnly() {}
+  MoveOnly(MoveOnly&&) {}
+  MoveOnly(const MoveOnly&) = delete;
+};
+
+struct MoveDeleted
+{
+  MoveDeleted() {}
+  MoveDeleted(const MoveDeleted&) {}
+  MoveDeleted(MoveDeleted&&) = delete;
+};
+
+struct DerivedNoCopy : NoCopy
+{
+  DerivedNoCopy() {}
+};
+
+struct Holds
+{
+  NoCopy inside;
+};
+
+struct Plain
+{
+  i32 v = 0;
+};
+
+template<typename T> concept BracesCopy = requires (T t) { T{t}; };
+template<typename T> concept BracesMove = requires (T t) { T{std::move(t)}; };
+template<typename T> concept BracesMade = requires { T{T()}; };
+template<typename T> concept ParensMade = requires { T(T()); };
+template<typename T> concept CastMade = requires { static_cast<T>(T()); };
+template<typename T> concept BaseBracesCopy = requires (DerivedNoCopy d) { T{d}; };
+
+template<typename T> requires BracesCopy<T>
+std::String duplicate(T&) { return "copied"; }
+template<typename T> requires (!BracesCopy<T>)
+std::String duplicate(T&) { return "shared"; }
+
+template<typename T> requires ParensMade<T>
+std::String fresh() { return "made"; }
+template<typename T> requires (!ParensMade<T>)
+std::String fresh() { return "none"; }
+
+template<typename T>
+void row(std::StringView name)
+{
+  std::println(name, " ", BracesCopy<T>, " ", BracesMove<T>, " ", BracesMade<T>, " ", ParensMade<T>, " ", CastMade<T>);
+}
+
+i32 main()
+{
+  row<NoCopy>("NoCopy");
+  row<MoveOnly>("MoveOnly");
+  row<MoveDeleted>("MoveDeleted");
+  row<DerivedNoCopy>("DerivedNoCopy");
+  row<Holds>("Holds");
+  row<Plain>("Plain");
+  std::println(BaseBracesCopy<NoCopy>);
+  NoCopy n;
+  Plain p;
+  std::println(duplicate(n), " ", duplicate(p), " ", fresh<NoCopy>(), " ", fresh<Plain>());
+  return 0;
+}

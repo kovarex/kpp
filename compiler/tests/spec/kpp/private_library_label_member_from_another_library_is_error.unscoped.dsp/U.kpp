@@ -1,0 +1,1 @@
+i32 dspApi(const Counter& counter) { return counter.count; }

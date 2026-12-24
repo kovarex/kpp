@@ -1,0 +1,27 @@
+template<typename T> struct Limits { static constexpr T Max() { return T(100); } };
+struct Handle
+{
+  using IndexType = i16;
+  Handle() = delete;
+  constexpr Handle(i32 index) : index(index) {}
+  i32 index;
+};
+template<typename HandleType>
+struct Filter
+{
+  static const HandleType NotUnique;
+  static const HandleType Other;
+  static const HandleType Special;
+};
+template <typename HandleType>
+const HandleType Filter<HandleType>::NotUnique = HandleType(Limits<HandleType::IndexType>::Max() - 1);
+template <typename HandleType>
+const HandleType Filter<HandleType>::Other{Limits<HandleType::IndexType>::Max() - 2};
+template<typename T, i32 N>
+struct Table
+{
+  template<i32 M> struct Row { static const T first; };
+};
+template<typename T, i32 N>
+template<i32 M>
+const T Table<T, N>::Row<M>::first = T(N + M);

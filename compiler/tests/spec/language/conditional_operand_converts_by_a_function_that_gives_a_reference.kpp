@@ -1,0 +1,125 @@
+// spec: a conditional's operand whose class has a conversion function that gives the other operand's object by reference is what that function refers to (`first ? text : wrapper` with `operator Text&()` is an lvalue), and one that converts by value, or by a constructor, makes a value of the other's type ([expr.cond] 4), at run time and in a constant
+// factorio: none; until 2026-12-22 a reference bound to `first ? text : wrapper` referred to a copy, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+  constexpr Text(Text&& other) : length(other.length + 200) { other.length = 0; }
+
+  i32 length = 0;
+};
+
+struct Wrapper
+{
+  implicit constexpr operator Text&() { return *this.text; }
+
+  Text* text = nullptr;
+};
+
+struct ConstWrapper
+{
+  implicit constexpr operator const Text&() const { return *this.text; }
+
+  Text* text = nullptr;
+};
+
+struct Giver
+{
+  implicit constexpr operator Text&&() const { return std::move(*this.text); }
+
+  Text* text = nullptr;
+};
+
+struct Maker
+{
+  implicit constexpr operator Text() const { return Text(this.length); }
+
+  i32 length = 0;
+};
+
+struct Label
+{
+  implicit constexpr Label(const char* text) : length(text[0] == 'a' ? 7 : 8) {}
+  constexpr Label(const Label& other) : length(other.length + 100) {}
+
+  i32 length = 0;
+};
+
+struct Counted
+{
+  implicit constexpr operator i32&() { return this.count; }
+
+  i32 count = 0;
+};
+
+struct Numbers
+{
+  constexpr void add(i32 value) { this.values[this.count++] = value; }
+
+  i32 values[64] = {};
+  i32 count = 0;
+};
+
+constexpr i32 kind(Text& text) { return 1000 + text.length; }
+constexpr i32 kind(const Text& text) { return 2000 + text.length; }
+constexpr i32 kind(Text&& text) { return 3000 + text.length; }
+
+constexpr Numbers run(bool first)
+{
+  Numbers out;
+  Text a(1);
+  Text b(2);
+  const Text fixed(3);
+  Wrapper wrapper{&b};
+  ConstWrapper constWrapper{&b};
+  Giver giver{&b};
+  out.add(kind(first ? a : wrapper));
+  out.add(kind(first ? wrapper : a));
+  out.add(kind(first ? a : constWrapper));
+  out.add(kind(first ? fixed : constWrapper));
+  out.add(kind(first ? std::move(a) : giver));
+  out.add(kind(first ? a : Maker{4}));
+  {
+    Text t = first ? a : wrapper;
+    out.add(t.length);
+    const Text& r = first ? a : wrapper;
+    a.length = 11;
+    b.length = 12;
+    out.add(r.length);
+    (first ? wrapper : a).length = 13;
+    out.add(a.length);
+    out.add(b.length);
+    Text u = first ? Text(4) : Maker{5};
+    out.add(u.length);
+    Text v = first ? fixed : constWrapper;
+    out.add(v.length);
+  }
+  {
+    const Label label("a");
+    const Label& r = first ? label : "bc";
+    out.add(r.length);
+    Label l = first ? "a" : Label("b");
+    out.add(l.length);
+  }
+  {
+    Counted counted{5};
+    i32 number = 6;
+    (first ? counted : number) = 7;
+    out.add(counted.count);
+    out.add(number);
+    out.add((first ? counted : 8) + 1);
+  }
+  return out;
+}
+
+constexpr Numbers FIRST = run(true);
+constexpr Numbers SECOND = run(false);
+
+i32 main()
+{
+  const Numbers first = run(true);
+  const Numbers second = run(false);
+  for (i32 i = 0; i < first.count; ++i)
+    std::println(first.values[i], " ", FIRST.values[i], ", ", second.values[i], " ", SECOND.values[i]);
+  return 0;
+}

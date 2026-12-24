@@ -1,0 +1,52 @@
+/* A C program with a scoped library's macros, which its kpp calls as functions of the library's scope: their values and
+   statements, the objects that some of them are, and arguments that C's text and a function's parameter have alike. */
+
+private int calls;
+private int countedOfuser(void) { return ++calls; }
+private int length_of(const char *text) { return (int)strlen(text); }
+
+private int flush_all(tap::TAP *tap, int quietly)
+{
+  if (quietly)
+    tap::TAP_load_strings();
+  else
+    tap::TAP_reset(tap);
+  tap::TAP_twice(tap);
+  return tap::TAP_flush(tap);
+}
+
+int main(void)
+{
+  tap::TAP *tap = tap::tap_new();
+  tap::TAP_NAME name = {tap::TAP_KIND_HOT, "hot"}, copy;
+  const char *text;
+  int count = 1;
+  void *memory = tap::TAP_malloc(4);
+  tap::TAP_release(memory);
+  if (!tap::TAP_kind_is_hot(&name) || tap::TAP_OP_BIT((count + count)) != 4 || sizeof(tap::TAP_VERSION) != 8)
+    return 1;
+  if (tap::TAP_flush(tap) != 1 || tap::TAP_set_name(tap, "faucet") != 1 || !tap::TAP_is_named(tap, "faucet") || tap::TAP_length(tap) != 6)
+    return 2;
+  tap::TAP_get0_name(tap, &text);
+  if (strcmp(text, "faucet") != 0 || tap::TAP_set_callback(tap, length_of) != 6)
+    return 3;
+  if (tap::TAP_set_limit(tap, count++) != 1 || count != 2 || tap::TAP_set_limit(tap, countedOfuser()) != 1 || calls != 1 || tap::TAP_set_limit(tap, 2 + 1) != 3)
+    return 4;
+  (tap::TAP_kind(&name)) = 5;
+  if (count == 2)
+    (tap::TAP_text(&name))[0] = 'l';
+  tap::TAP_total() += 2;
+  if (name.kind != 5 || tap::tap_count != 3 || flush_all(tap, 0) != 5 || flush_all(tap, 1) != 8)
+    return 5;
+  tap::TAP_copy_name(copy, name);
+  if (tap::TAP_step(count) != 3 || count != 3 || strcmp(tap::TAP_label(copy), "lot") != 0 || tap::TAP_label_size(copy) != 8)
+    return 6;
+  tap::TAP_raise(1, 2);
+  if (tap::tap_errors() != 121 || strcmp(tap::tap_error_function(), "main") != 0)
+    return 7;
+  tap::TAP_clear(tap);
+  tap::TAP_trace(tap);
+  count = tap::TAP_length(tap);
+  tap::tap_free(tap);
+  return count;
+}

@@ -71,7 +71,12 @@ kpp --debug-info --exe out.exe program.kpp
 `tests\debuginfo.ps1` (run by run_tests.cmd) builds `tests\debuginfo\lines.kpp`, runs it and checks the lines of each
 of its functions in the PDB (llvm-pdbutil) against `lines.expected`, then `tests\debuginfo\values.kpp` as one module
 and as 64, and its variables and types in the PDB against `values.expected`, then `tests\debuginfo\tests.kpp` with
-`--tests`, its tests' and runner's names and file; determinism.ps1 checks that the IR with `--debug-info` does not
+`--tests`, its tests' and runner's names and file. With `-Backend tpde` (run_tests' `debug info tpde`) it builds them
+with `KPP_BACKEND=tpde`, TPDE's functions with the CodeView kpp writes ([compile-speed.md](compile-speed.md), "The back
+end"), values.kpp as 2 modules and 64 (a build of one module is clang's), against `lines.tpde.expected` (TPDE lays out a
+loop's blocks in another order and writes no code, so no line, for a `do`'s branch to its body) and
+`values.tpde.expected` (a lambda's captures by value, read through a slot holding their address, have a reference to
+their type); natvis.ps1 takes `-Backend tpde` too. determinism.ps1 checks that the IR with `--debug-info` does not
 depend on the thread count. The spec's language/throw_from_handler_cleans_up_enclosing_scope builds with
 `--debug-info`: LLVM's verifier checks a handler's cleanups only in a module with debug information.
 
@@ -138,7 +143,9 @@ In a debug build (unoptimized) `--debug-info` describes the program's data too:
   class named after them differs (`Box<int32(int32) noexcept*>`).
 - **Pointers to member functions**: the function's const and volatile are the class `this` points to, its `&` and `&&`
   a bit of that pointer's record, as clang's, and a member function's own type says the same.
-- **Enums** with their enumerators and underlying type.
+- **Enums** with their enumerators and underlying type. CodeView holds an enumerator's value unsigned (LLVM 19's
+  writer), so a negative one of a signed enum is its bits at the enum's width (`-1` of an `i32` one: 4294967295), as
+  clang-cl's are.
 - **Classes** with their data members at their offsets in kpp's own layout (a bit field at its bits), each with its
   access as written (`private:` in a class's public part, and so on), their static data members (LF_STMEMBER), their
   bases at their offsets with their access, a polymorphic class's vtable pointer (CodeView's LF_VFUNCTAB), an
@@ -201,7 +208,7 @@ library's values as values (compiler\src\natvis.cpp):
 - `SharedPtr<*>` and `WeakPtr<*>` with their use count (`[2 strong]`; a SharedPtr's `[weak count]` too, the control
   block's weak count less the one the owners hold), a WeakPtr as `expired` once its object is gone;
 - `Deque<*>` as its elements, element i in block (start + i) / blockSize() of its map. The rule computes blockSize()
-  from `sizeof(**map)`, so it is checked against Deque::blockSize's text: a changed blockSize leaves the rule out with
+  from `sizeof(**map)`, so it is checked against Deque::blockShift's text: a changed blockShift leaves the rule out with
   a warning;
 - `HashMap<*>` and `HashSet<*>` as their entries: one rule per HashTable instance the program has, which casts the
   slots to its entry type by name;
@@ -234,8 +241,9 @@ such name, which `UniquePtr<*>` does not match. Visual Studio's expression evalu
 as a C++/CLI handle, so a cast to it (`(Point^*)p`) is "a handle to a non-managed class is not allowed"; `p.held->x`
 reads the object. (`p->x` does not evaluate with either name: the evaluator does not call UniquePtr's operator->.) A
 rule reads the library's members by their names; each is checked against the library's classes as they are, and one
-whose member is gone is left out with `warning: natvis: ...`. The per-instance rules are sorted by name, so the file
-does not depend on the threads.
+whose member is gone is left out with `warning: natvis: ...`. A class's rule shows its specializations' values too
+(UniquePtr's for a deleter with state), so one that lacks a member the rule reads is such a warning. The per-instance
+rules are sorted by name, so the file does not depend on the threads.
 
 `tests\natvis.ps1` (run by run_tests.cmd) builds `tests\natvis\values.kpp` with `--debug-info` and checks that kpp
 warned of nothing, that the .natvis is valid by Visual Studio's natvis.xsd, that the PDB holds it (its named stream
@@ -254,23 +262,25 @@ debuggee and a crash dump shows it too (compiler\src\natvis.cpp):
 ```
 template<i32 Bits> class Fixed
 {
+  i32 value = 0;
+
   static constexpr i32 ValuesPerOne = 1 << Bits;
   f64 debugValue() const { return f64(this.value) * (1.0 / This::ValuesPerOne); } // 1.5
-  i32 value = 0;
 };
-struct Item { std::String debugValue() const { return this.name; } std::String name; }; // gear (a text view)
+struct Item { std::String name; std::String debugValue() const { return this.name; } }; // gear (a text view)
 struct Load
 {
+  bool empty = false;
+  Fixed<12> weight;
+
   f64 debugValue() const
   {
     if (this.empty)
       return 0;
     return this.weight.debugValue() * 2; // Fixed's body, inlined on weight
   }
-  bool empty = false;
-  Fixed<12> weight;
 };
-struct Buffer { std::Span<i32> debugValue() const { return std::Span<i32>(this.data, this.size); } i32* data; usize size; }; // {length=3}, [0] [1] [2]
+struct Buffer { i32* data; usize size; std::Span<i32> debugValue() const { return std::Span<i32>(this.data, this.size); } }; // {length=3}, [0] [1] [2]
 ```
 
 - **The body**: `return EXPRESSION;`, after any number of `if (CONDITION) return EXPRESSION;` and `switch (VALUE) {

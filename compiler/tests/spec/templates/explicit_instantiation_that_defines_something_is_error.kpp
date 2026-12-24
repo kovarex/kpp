@@ -1,0 +1,36 @@
+// spec: `template` with no parameters after it is an explicit instantiation ([temp.explicit]), which defines nothing: one with a function's body, a class's members or an initializer is an error, a specialization whose `<>` was forgotten among them, and so is an alias, an enumeration or a concept there, as in C++
+// factorio: none; until 2026-12-22 what such a one defined was dropped, silently: `twice<i32>(5)` ran the general template's body, and `next(5)` another overload's
+// error: explicit_instantiation_that_defines_something_is_error.kpp:17: error: an explicit instantiation (`template` with no parameters after it) defines nothing: write `template <>` for a specialization, the parameters for a template, or no `template`
+// error: explicit_instantiation_that_defines_something_is_error.kpp:19: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:21: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:23: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:24: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:27: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:28: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:29: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:30: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:31: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+// error: explicit_instantiation_that_defines_something_is_error.kpp:32: error: an explicit instantiation (`template` with no parameters after it) defines nothing
+
+// (specializations without their `<>`)
+template <typename T> i32 twice(T x) { return i32(x) * 2; }
+template i32 twice<i32>(i32 x) { return x + 1000; }
+template <typename T> struct Box { static i32 size() { return 1; } };
+template struct Box<i32> { static i32 size() { return 2; } };
+template <typename T> const i32 LIMIT = 1;
+template const i32 LIMIT<i32> = 2;
+template <typename T> i32 counted(T) { return 1; }
+template i32 counted<i32>(i32) = delete;
+template i32 Box<i64>::size() { return 3; }
+
+// (declarations with a `template` too many, or without its parameters)
+template i32 next(i32 x) { return x + 1; }
+template struct Point { i32 x = 0; };
+template i32 count = 3;
+template using Number = i32;
+template enum class Side { Left, Right };
+template concept Small = sizeof(i32) == 4;
+
+i32 next(f64 x) { return i32(x); }
+
+i32 main() { return twice<i32>(5) + next(5) + Box<i32>::size(); }

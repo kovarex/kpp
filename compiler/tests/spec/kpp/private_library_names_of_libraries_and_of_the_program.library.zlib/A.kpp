@@ -1,0 +1,6 @@
+private(library) i32 shared() { return 2; }
+private(library) struct Window
+{
+  i32 bits = 15;
+};
+i32 api() { return shared() * 100 + inner(); }

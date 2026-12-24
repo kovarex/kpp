@@ -1,0 +1,37 @@
+// cppinput: a specialization of numeric_limits derived from another one of it, both in the program's namespace std
+// (Eigen's Half.h: `class numeric_limits<const Eigen::half> : public numeric_limits<Eigen::half> {};`): the base,
+// named bare, is std's too and is written as the library's Limits.
+
+namespace geometry
+{
+struct Half
+{
+  u16 bits = 0;
+};
+
+template <typename = void>
+struct HalfLimitsImpl
+{
+  static constexpr bool is_specialized = true;
+  static constexpr i32 digits = 11;
+  static Half max() { return Half{0x7bff}; }
+};
+}
+
+template <>
+class std::Limits<geometry::Half> : public geometry::HalfLimitsImpl<> {};
+template <>
+class std::Limits<const geometry::Half> : public std::Limits<geometry::Half> {};
+template <>
+class std::Limits<volatile geometry::Half> : public std::Limits<geometry::Half> {};
+
+template <typename T>
+i32 digitsOf() { return std::Limits<T>::digits; }
+
+i32 main()
+{
+  i32 failures = 0;
+  if (digitsOf<geometry::Half>() != 11 || digitsOf<const geometry::Half>() != 11) ++failures;
+  if (std::Limits<volatile geometry::Half>::max().bits != 0x7bff) ++failures;
+  return failures;
+}

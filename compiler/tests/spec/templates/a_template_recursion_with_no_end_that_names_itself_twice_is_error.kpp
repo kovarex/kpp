@@ -1,0 +1,15 @@
+// spec: a template recursion with no end is an error in bounded time also where each instance names the next one twice: past a number of nestings too deep, nothing more of the type is computed (design.md, "Nesting")
+// error: a_template_recursion_with_no_end_that_names_itself_twice_is_error.kpp:12: error: the type of value: declarations' types, class templates' specialisations, layouts, traits and static members nested more than 4096 deep
+// found looking for the shapes of Eigen's hang in Unreal's Lyra: before, each of the 2^4096 ways to the bound was tried
+template<i32 N, typename A = typename Both<N - 1>::Type, typename B = typename Both<N - 1>::Type>
+struct Both
+{
+  using Type = A;
+};
+
+int main()
+{
+  typename Both<22>::Type value;
+  (void)value;
+  return 0;
+}

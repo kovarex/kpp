@@ -1,8 +1,8 @@
 // The types a project's build.kpp uses (docs/build.md, "build.kpp"). kpp compiles build.kpp with this
 // library, the standard library and a generated file (kppSetting and kppProjectName: the command
 // line's settings and the project directory's name), and the compile-time interpreter runs it
-// (kpp --run-build, GlobalScope::runBuild): a Project default-constructed, build(project) once,
-// then describe(project), which runs configure(cell) for every cell and whose text kpp reads
+// (kpp --run-build, GlobalScope::runBuild): a Project default-constructed, build(project), then
+// describe(project) in parts at once (kppDescribe), which run configure(cell) for every cell and whose text kpp reads
 // (compiler/src/Project/). So build.kpp can compute but cannot read files, start processes or call C.
 
 // config:: constants (docs/build.md, "Targets and configurations"), NAME=VALUE in the order set: kpp's
@@ -10,8 +10,8 @@
 void kppConfig(std::Vector<std::String>& to, std::StringView name, std::StringView value)
 {
   std::String item = name;
-  item << "=";
-  item << value;
+  item.push_back('=');
+  item.append(value.data(), value.size());
   to.push_back(item);
 }
 
@@ -75,7 +75,13 @@ struct Dependency
 // A system library for one platform as kpp reads it (systemLibrary(NAME, PLATFORM)): "PLATFORM NAME",
 // the platform's short name (freebsd) as kpp's one table of them gives it (target.hpp, platformNames,
 // which <config> writes as config::platformName).
-std::String kppPlatformLibrary(std::StringView name, Platform platform) { return std::String(config::platformName(platform)) + " " + name; }
+std::String kppPlatformLibrary(std::StringView name, Platform platform)
+{
+  std::String entry = config::platformName(platform);
+  entry.push_back(' ');
+  entry.append(name.data(), name.size());
+  return entry;
+}
 
 void kppUse(Dependency& d, std::StringView name, std::StringView minimum, std::StringView path)
 {
@@ -428,6 +434,8 @@ struct CLibrary
   std::Vector<std::String> resources; // .rc files, compiled into .res files the executables link
   std::String cppStandard;       // a C++ file's standard: c++17 (unset) or c++20
   std::String precompiled;       // its precompiled header, as its sources #include it (precompiledHeader)
+  std::String prefix;            // its prefix header (prefixHeader)
+  std::Vector<std::String> unprefixed; // files, or directories, compiled without it (withoutPrefixHeader)
   bool objcArcWanted = false;    // objcArc()
 
   void source(std::StringView path) { this.sources.push_back(path); }
@@ -442,6 +450,13 @@ struct CLibrary
   // The objects are the same as without it; a source that includes something else first, or has a
   // file of that name of its own beside it, is compiled as it is.
   void precompiledHeader(std::StringView header) { this.precompiled = header; }
+  // A header of the project's own, in one of the include directories, that every source is compiled after, built once: it
+  // includes the headers most of the library's files read, each file in an order of its own (OpenSSL's), which their own
+  // #includes then leave out. Unlike precompiledHeader's it changes what is compiled: a source sees all of it. One that
+  // needs something before a header names itself, or its directory, in withoutPrefixHeader; one whose first directive is
+  // no #include (a macro that its headers read) compiles without it as it is.
+  void prefixHeader(std::StringView header) { this.prefix = header; }
+  void withoutPrefixHeader(std::StringView path) { this.unprefixed.push_back(path); }
   // Its Objective-C and Objective-C++ files are compiled with automatic reference counting (-fobjc-arc),
   // as code written for it must be (SDL3's Cocoa files).
   void objcArc() { this.objcArcWanted = true; }
@@ -799,10 +814,10 @@ void kppLine(std::String& out, std::StringView key, std::StringView value)
 {
   if (value.size() == 0)
     return;
-  out << key;
-  out << ' ';
-  out << value;
-  out << '\n';
+  out.append(key.data(), key.size());
+  out.append(' ');
+  out.append(value.data(), value.size());
+  out.append('\n');
 }
 
 // Whether name can be a framework's on the link's command line: letters, digits and _, and not empty.
@@ -835,9 +850,9 @@ void kppArguments(std::String& out, const std::Vector<std::String>& values)
 {
   for (const std::String& value : values)
   {
-    out << "argument ";
-    out << value;
-    out << '\n';
+    out.append("argument ");
+    out.append(value.data(), value.size());
+    out.push_back('\n');
   }
 }
 
@@ -858,11 +873,11 @@ void kppConfigs(std::String& out, std::StringView source, const std::Vector<std:
 {
   for (const std::String& c : configs)
   {
-    out << "config ";
-    out << source;
-    out << ' ';
-    out << c;
-    out << '\n';
+    out.append("config ");
+    out.append(source.data(), source.size());
+    out.push_back(' ');
+    out.append(c.data(), c.size());
+    out.push_back('\n');
   }
 }
 
@@ -1001,11 +1016,11 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
   cell.platform = kppCellPlatform(project, resolved, target);
   configure(cell);
   const Executable& e = cell.target;
-  out << "cell ";
-  out << e.name;
-  out << ' ';
-  out << resolved.name;
-  out << '\n';
+  out.append("cell ");
+  out.append(e.name.data(), e.name.size());
+  out.push_back(' ');
+  out.append(resolved.name.data(), resolved.name.size());
+  out.push_back('\n');
   kppLine(out, "platform", config::platformName(cell.platform));
   kppLine(out, "unavailable", cell.unavailableReason);
   kppLines(out, "universal", cell.universalParts);
@@ -1038,7 +1053,7 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
                             "(docs/build.md, \"Build information\", \"Steps after the build\" and \"Command steps\")");
   if (e.info.wanted)
   {
-    out << "build-info 1\n";
+    out.append("build-info 1\n");
     kppLine(out, "build-info-since", e.info.since);
     kppLine(out, "build-info-base", e.info.base);
     kppLine(out, "build-info-number", e.info.number);
@@ -1057,9 +1072,9 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
       {
         u64 end = rest.find('\n');
         std::StringView line = end == std::StringView::npos ? rest : rest.substr(0, end);
-        out << "step-text ";
-        out << line;
-        out << '\n';
+        out.append("step-text ");
+        out.append(line.data(), line.size());
+        out.push_back('\n');
         rest = end == std::StringView::npos ? std::StringView() : rest.substr(end + 1);
       }
     }
@@ -1096,9 +1111,9 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
     kppLine(out, "command-directory", s.workingDirectory);
     for (const std::String& text : s.arguments)
     {
-      out << "command-argument ";
-      out << text;
-      out << '\n';
+      out.append("command-argument ");
+      out.append(text.data(), text.size());
+      out.push_back('\n');
     }
     kppLines(out, "command-input", s.inputs);
     kppLines(out, "command-output", s.outputs);
@@ -1110,7 +1125,7 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
   kppLines(out, "link", e.links);
   kppUses(out, project.uses);
   kppUses(out, e.uses);
-  out << "end\n";
+  out.append("end\n");
 }
 
 // One line per fact, which kpp reads (compiler/src/Project/DescribeFile.cpp): first `solution-file PATH` per
@@ -1120,49 +1135,81 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
 // per kpp library `kpp-library NAME`, its lines, `end`; `error TEXT` for what build.kpp got wrong.
 // A project that describes neither an executable nor a library has one executable: its directory's
 // name, from src.
-std::String describe(const Project& project)
+std::String describe(const Project& project) { return kppDescribe(project, 0, 1); }
+
+// describe(project)'s text in parts: part (from 0) of parts, the cells shared out in their order, the lines before
+// the cells in the first part and those after them in the last. The parts in order are describe's text. kpp runs
+// them at once, each on a thread of its own after build() of its own (GlobalScope::runBuild): a cell depends on
+// nothing another cell does (configure(cell) has a copy of its own, and build.kpp writes no global).
+std::String kppDescribe(const Project& project, i32 part, i32 parts)
 {
   std::String out;
-  kppLine(out, "minimum-kpp", project.minimumKpp);
-  kppLines(out, "solution-file", project.solutionFiles);
-  std::Vector<Configuration> resolved;
-  for (std::StringView builtIn : {"debug", "release", "coverage"})
+  // The configurations: the built-in ones that build.kpp does not name, then its own.
+  std::Vector<Configuration> builtIn;
+  for (std::StringView name : {"debug", "release", "coverage"})
   {
     bool named = false;
     for (const Configuration& c : project.configurations)
-      named = named || c.name == builtIn;
+      named = named || c.name == name;
     if (!named)
     {
-      Configuration c;
-      c.name = builtIn;
-      Configuration& r = resolved.emplace_back();
-      kppResolve(project, c, r, out);
+      Configuration& c = builtIn.emplace_back();
+      c.name = name;
     }
   }
-  for (const Configuration& c : project.configurations)
+  i64 configurations = i64(builtIn.size() + project.configurations.size());
+  // The cells, target by target: this part's are [first, last). The first part has fewer for the configurations' lines and
+  // the last for the C libraries', so that all parts take as long: 8 configurations, or 160 lines of C libraries, count as
+  // a cell (their times in Factorio's).
+  bool implicitTarget = project.executables.empty() && project.kppLibraries.empty();
+  i64 cells = i64(implicitTarget ? 1 : project.executables.size()) * configurations;
+  i64 before = configurations / 8, libraryLines = 0;
+  for (const CLibrary& c : project.cLibraries)
+    libraryLines += i64(c.sources.size() + c.includes.size() + c.defines.size());
+  i64 all = before + cells + libraryLines / 160;
+  i64 first = std::clamp(all * part / parts - before, i64(0), cells);
+  i64 last = std::clamp(all * (part + 1) / parts - before, i64(0), cells);
+  if (part == 0)
   {
+    kppLine(out, "minimum-kpp", project.minimumKpp);
+    kppLines(out, "solution-file", project.solutionFiles);
+  }
+  std::Vector<Configuration> resolved; // (a later part's: only those of its cells, the others left empty)
+  std::String unused; // (a later part's errors: the first part has them)
+  resolved.reserve(usize(configurations));
+  auto resolve = [&](const Configuration& c)
+  {
+    i64 fromFirst = (i64(resolved.size()) + configurations - first % configurations) % configurations;
     Configuration& r = resolved.emplace_back(); // (bound first: tests/spec/language/consteval_emplace_back_result_as_reference_argument)
-    kppResolve(project, c, r, out);
-  }
-  for (const Configuration& c : resolved)
-  {
-    kppLine(out, "configuration", c.name);
-    kppConfigurationLines(out, project, c);
-    kppArguments(out, project.arguments);
-    kppArguments(out, c.arguments);
-    out << "end\n";
-  }
-  if (project.executables.empty() && project.kppLibraries.empty())
+    if (part == 0 || fromFirst < last - first)
+      kppResolve(project, c, r, part == 0 ? out : unused);
+  };
+  for (const Configuration& c : builtIn)
+    resolve(c);
+  for (const Configuration& c : project.configurations)
+    resolve(c);
+  if (part == 0)
+    for (const Configuration& c : resolved)
+    {
+      kppLine(out, "configuration", c.name);
+      kppConfigurationLines(out, project, c);
+      kppArguments(out, project.arguments);
+      kppArguments(out, c.arguments);
+      out.append("end\n");
+    }
+  if (implicitTarget && first < last)
   {
     Executable e;
     e.name = kppProjectName();
     e.root("src");
-    for (const Configuration& c : resolved)
-      kppCell(out, project, e, c);
+    for (i64 i = first; i < last; ++i)
+      kppCell(out, project, e, resolved[usize(i)]);
   }
-  for (const Executable& e : project.executables)
-    for (const Configuration& c : resolved)
-      kppCell(out, project, e, c);
+  if (!implicitTarget)
+    for (i64 i = first; i < last; ++i)
+      kppCell(out, project, project.executables[usize(i / configurations)], resolved[usize(i % configurations)]);
+  if (part + 1 != parts)
+    return out;
   for (const CLibrary& c : project.cLibraries)
   {
     kppLine(out, "clibrary", c.name);
@@ -1174,9 +1221,11 @@ std::String describe(const Project& project)
     kppLines(out, "resource", c.resources);
     kppLine(out, "language", c.cppStandard);
     kppLine(out, "precompiled-header", c.precompiled);
+    kppLine(out, "prefix-header", c.prefix);
+    kppLines(out, "without-prefix-header", c.unprefixed);
     if (c.objcArcWanted)
       kppLine(out, "objc-arc", "1");
-    out << "end\n";
+    out.append("end\n");
   }
   for (const Library& l : project.kppLibraries)
   {
@@ -1214,26 +1263,26 @@ std::String describe(const Project& project)
       kppLine(out, "option", o.name);
       kppLine(out, "option-type", o.type);
       if (o.required)
-        out << "option-required 1\n";
+        out.append("option-required 1\n");
       else
       {
-        out << "option-default ";
-        out << o.defaultValue;
-        out << '\n';
+        out.append("option-default ");
+        out.append(o.defaultValue.data(), o.defaultValue.size());
+        out.push_back('\n');
       }
       kppLines(out, "option-value", o.allowed);
       kppLine(out, "option-description", o.description);
     }
     kppUses(out, project.uses);
     kppUses(out, l.uses);
-    out << "end\n";
+    out.append("end\n");
   }
   // `measure`, its cell, per edit `edit ROW` and its file and texts, per comparison `compare ROW`
   // and its command and file, `end`.
   const Measure& m = project.measurement;
   if (m.edits.size() != 0 || m.compares.size() != 0 || m.target.size() != 0)
   {
-    out << "measure\n";
+    out.append("measure\n");
     kppLine(out, "measure-target", m.target);
     kppLine(out, "measure-configuration", m.configuration);
     for (const MeasureEdit& e : m.edits)
@@ -1249,7 +1298,7 @@ std::String describe(const Project& project)
       kppLine(out, "compare-command", c.command);
       kppLine(out, "compare-touch", c.touch);
     }
-    out << "end\n";
+    out.append("end\n");
   }
   return out;
 }

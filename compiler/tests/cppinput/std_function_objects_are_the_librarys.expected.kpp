@@ -1,0 +1,21 @@
+// cppinput: the standard library's arithmetic, logical and bitwise function objects, less_equal and greater_equal are
+// the library's Plus ... BitNot, LessEqual and GreaterEqual, named with their arguments or without them (`plus<>()`,
+// `logical_or()`): Blender's array_utils reduces with `plus<>()`, `logical_or()` and `logical_and<>()`, which the
+// conversion wrote bare ("'plus' is not declared"); greater_equal and less_equal of a NaN are false, as the operators are
+
+i32 main()
+{
+  std::Vector<i32> values = {1, 2, 3, 4};
+  std::Vector<bool> flags = {false, true, false};
+  const f64 nan = std::Limits<f64>::quiet_NaN();
+  const bool sums = std::accumulate(values.begin(), values.end(), 0, std::Plus<>()) == 10 &&
+                    std::accumulate(values.begin(), values.end(), 1, std::Multiplies<i32>()) == 24;
+  const bool logic = std::accumulate(flags.begin(), flags.end(), false, std::LogicalOr()) &&
+                     !std::accumulate(flags.begin(), flags.end(), true, std::LogicalAnd<>()) && !std::LogicalNot<bool>()(true);
+  const bool arithmetic = std::Minus<i32>()(1, 2) == -1 && std::Divides<f64>()(1, 4) == 0.25 &&
+                          std::Modulus<i32>()(-7, 3) == -1 && std::Negate<i32>()(5) == -5;
+  const bool bits = std::BitAnd<u32>()(12, 10) == 8 && std::BitOr<u32>()(12, 10) == 14 &&
+                    std::BitXor<u32>()(12, 10) == 6 && std::BitNot<u8>()(1) == 254;
+  const bool order = std::LessEqual<>()(2, 2) && !std::GreaterEqual<f64>()(nan, 1.0) && !std::LessEqual<f64>()(nan, 1.0);
+  return sums && logic && arithmetic && bits && order ? 0 : 1;
+}

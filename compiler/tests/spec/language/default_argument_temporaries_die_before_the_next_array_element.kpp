@@ -1,0 +1,35 @@
+// spec: where a default constructor builds an array's elements, the temporaries of its default arguments are destroyed before the next element is built ([class.temporary] 5): each `+5 -5` once for an element, for a local array, one of arrays, the elements a brace list leaves out, `new T[n]`, a member and a static; clang prints the same
+// found on 2026-12-22: they stayed to the end of the statement, and of the elements built in a loop (more than 8, or `new T[n]`) only the last one's was ever destroyed: `Style styles[10];` with `Style(const String& name = "a name longer than a small string")` leaked nine Strings
+struct S
+{
+  i32 n;
+  S(i32 n) : n(n) { std::print("+", n, " "); }
+  ~S() { std::print("-", this.n, " "); }
+};
+struct Element
+{
+  i32 v;
+  Element(const S& s = S(5)) : v(s.n) {}
+};
+struct Holder
+{
+  Element a[3];
+};
+i32 count() { return 3; }
+i32 statics()
+{
+  static Element a[2];
+  return a[1].v;
+}
+i32 main()
+{
+  { Element a[3]; std::println("| three ", a[2].v); }
+  { Element a[10]; std::println("| ten ", a[9].v); }
+  { Element a[2][2]; std::println("| two by two ", a[1][1].v); }
+  { Element a[4] = {Element(S(1))}; std::println("| four, one given ", a[0].v + a[3].v); }
+  { Element* a = new Element[usize(count())]; std::println("| new three ", a[2].v); delete[] a; }
+  { Element* a = new Element[12]; std::println("| new twelve ", a[11].v); delete[] a; }
+  { Holder h; std::println("| a member ", h.a[2].v); }
+  std::println("| static ", statics() + statics());
+  return 0;
+}

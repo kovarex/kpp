@@ -1,0 +1,16 @@
+namespace geometry
+{
+  private i32 triple(i32 x) { return 5 * x; }
+  private const i32 SIDES = 5;
+}
+
+namespace shapes
+{
+  i32 otherTriple(i32 x)
+  {
+    using namespace geometry;
+    return triple(x);
+  }
+
+  i32 otherSides() { return SIDES; }
+}

@@ -210,12 +210,45 @@ Array<T, N> toArrayMoved(T (&source)[N], IndexSequence<I...>) { return Array<T, 
 // The extent of a Span whose length is known only when the program runs (std::dynamic_extent).
 constexpr ContainerSize dynamicExtent = ContainerSize(-1);
 
+// The classes a Span has a constructor or a deduction guide of its own for.
+template<typename R>
+constexpr bool spanNamesRange = isBaseOf<String, R> || isBaseOf<StringView, R>;
+template<typename T>
+constexpr bool spanNamesRange<Vector<T>> = true;
+template<typename T, ContainerSize N>
+constexpr bool spanNamesRange<Array<T, N>> = true;
+template<typename It>
+constexpr bool spanNamesRange<Subrange<It>> = true;
+template<typename T>
+constexpr bool spanNamesRange<InitializerList<T>> = true;
+template<typename T>
+constexpr bool spanInitializerList = false;
+template<typename T>
+constexpr bool spanInitializerList<InitializerList<T>> = true;
+template<typename T, ContainerSize Extent>
+constexpr bool spanNamesRange<Span<T, Extent>> = true;
+
+// Whether a range R (`X&` of an object, `X` of a temporary) is a program's own class of contiguous elements, as
+// std::span's constructor of a contiguous range asks it: its data() is a pointer, its begin() a pointer to the same
+// elements, and it has end() and size().
+template<typename R>
+concept SpanOfElements = isClass<RemoveCvRef<R>> && !spanNamesRange<RemoveCvRef<R>> && requires (R& range)
+{
+  range.end();
+  static_cast<ContainerSize>(range.size());
+  requires isPointer<RemoveCvRef<decltype(range.data())>>;
+  requires isSame<RemoveCvRef<decltype(range.begin())>, RemoveCvRef<decltype(range.data())>>;
+};
+
 // A view of contiguous elements (what std::span converts to): a pointer and a count, over an
 // array, a Vector, an Array, a Subrange of pointers or another Span. Extent is the count when it
 // is fixed (std::span<T, N>), dynamicExtent otherwise. Specified in docs/stdlib/span.md.
 template<typename T, ContainerSize Extent = dynamicExtent>
 class Span
 {
+  T* items = nullptr;
+  ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
+
 public:
   static constexpr ContainerSize extent = Extent;
 
@@ -272,6 +305,14 @@ public:
   Span(const String& text) requires (Extent != dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
   implicit Span(StringView text) requires (Extent == dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
   Span(StringView text) requires (Extent != dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
+  // From an object of a class of a program with contiguous elements (Blender's own Array and Span passed for a
+  // std::span), and, for a span of const elements, from a temporary one.
+  template<typename R> requires (Extent == dynamicExtent && SpanOfElements<R> && (isLvalueReference<R> || isConst<T>) &&
+                                 isConvertible<RemovePointer<RemoveCvRef<decltype(declval<R&>().data())>>(*)[], T(*)[]>)
+  implicit Span(R&& range) : items(range.data()), length(static_cast<ContainerSize>(range.size())) {}
+  template<typename R> requires (Extent != dynamicExtent && SpanOfElements<R> && (isLvalueReference<R> || isConst<T>) &&
+                                 isConvertible<RemovePointer<RemoveCvRef<decltype(declval<R&>().data())>>(*)[], T(*)[]>)
+  Span(R&& range) : items(range.data()), length(static_cast<ContainerSize>(range.size())) {}
   // From a span of other elements (T const) or another extent: implicit when the length is sure
   // to fit, explicit from a span of any length to a fixed extent.
   template<typename U, ContainerSize N> requires (!(isSame<U, T> && N == Extent) && isConvertible<U(*)[], T(*)[]> && (Extent == dynamicExtent || N == Extent))
@@ -311,10 +352,6 @@ public:
   Span<T> subspan(ContainerSize offset) const { return Span<T>(this.items + offset, this.length - offset); }
   Span<T> first(ContainerSize count) const { return Span<T>(this.items, count); }
   Span<T> last(ContainerSize count) const { return Span<T>(this.items + this.length - count, count); }
-
-private:
-  T* items = nullptr;
-  ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
 };
 
 // Whether a Span of T may view a String's characters (T char or const char), and a StringView's or a const String's
@@ -341,10 +378,14 @@ template<typename T>
 Span(Vector<T>& values) -> Span<T>;
 template<typename T>
 Span(const Vector<T>& values) -> Span<const T>;
-template<typename T>
-Span(const InitializerList<T>& values) -> Span<const T>;
+// (not of an InitializerList<T>, which would take the list in braces itself: `Span view{array}` views the array, as
+// std::span, none of whose guides names an initializer_list)
+template<typename L> requires (spanInitializerList<L>)
+Span(const L& values) -> Span<RemovePointer<decltype(declval<const L&>().begin())>>;
 // (a String's a Span<char>, a const String's and a StringView's a Span<const char>, as std::span's guide of a range:
 // saveload.h's `std::span span{collection};` of a std::string)
 Span(String& text) -> Span<char>;
 Span(const String& text) -> Span<const char>;
 Span(StringView text) -> Span<const char>;
+template<typename R> requires (SpanOfElements<R>)
+Span(R&& range) -> Span<RemovePointer<RemoveCvRef<decltype(declval<R&>().data())>>>;

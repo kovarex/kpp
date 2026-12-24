@@ -1,0 +1,38 @@
+// cppinput: an object a macro's expansion constructs by parentheses at namespace scope is written with braces when its
+// class, named as C++ finds it from where it stands, is the program's and braces construct it as parentheses do: in the
+// namespaces the expansion opens (gflags' DEFINE_string, `namespace fLS { ... static StringFlagDestructor
+// d_##name(s_##name[0].s, s_##name[1].s); ... }`) and in those around the macro's use (COUNTED's Tally in namespace
+// app). Until 2026-12-19 only a name written as the class's qualified name was found, and these stayed as C++ wrote them,
+// which kpp reads as functions: "expected ')' after parameters (at '.')", 13 times in Blender's gflags and glog.
+
+namespace fLS { using ::fLS::clstring; using ::fLS::StringFlagDestructor; union { void* align; char s[sizeof(clstring)]; } s_flagfile[2]; clstring* const FLAGS_noflagfile = ::fLS::dont_pass0toDEFINE_string(s_flagfile[0].s, "abc"); StringFlagDestructor d_flagfile{s_flagfile[0].s, s_flagfile[1].s}; extern clstring& FLAGS_flagfile; using fLS::FLAGS_flagfile; clstring& FLAGS_flagfile = *FLAGS_noflagfile; }
+namespace fLS { using ::fLS::clstring; using ::fLS::StringFlagDestructor; union { void* align; char s[sizeof(clstring)]; } s_fromenv[2]; clstring* const FLAGS_nofromenv = ::fLS::dont_pass0toDEFINE_string(s_fromenv[0].s, "de"); StringFlagDestructor d_fromenv{s_fromenv[0].s, s_fromenv[1].s}; extern clstring& FLAGS_fromenv; using fLS::FLAGS_fromenv; clstring& FLAGS_fromenv = *FLAGS_nofromenv; }
+
+namespace app
+{
+struct Slot
+{
+  i32 n;
+};
+
+class Tally
+{
+public:
+  Tally() = delete;
+  Tally(i32 *first, i32 *second) : first(first), second(second) {}
+  i32 *first;
+  i32 *second;
+};
+}
+
+namespace app
+{
+Slot slots_items[2]; Tally tally_items{&slots_items[0].n, &slots_items[1].n};
+}
+
+i32 main()
+{
+  app::slots_items[1].n = 7;
+  std::print(fLS::FLAGS_flagfile.c_str(), " ", fLS::FLAGS_fromenv.c_str(), " ", i32(*app::tally_items.second), "\n");
+  return app::tally_items.first == &app::slots_items[0].n ? 0 : 1;
+}

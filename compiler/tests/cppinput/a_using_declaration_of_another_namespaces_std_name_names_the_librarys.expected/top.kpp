@@ -1,0 +1,3 @@
+// (a header's own at file scope, which its includers have too)
+
+inline u32 bitsAtTop(f32 f) { return std::bitCast<u32>(f); }

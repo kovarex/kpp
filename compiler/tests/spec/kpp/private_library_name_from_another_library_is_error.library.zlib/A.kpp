@@ -1,0 +1,5 @@
+private(library) struct Window
+{
+  i32 bits = 15;
+};
+private(library) i32 inner() { return 1; }

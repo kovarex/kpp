@@ -1,0 +1,43 @@
+// spec: a member's definition outside its class names a class, an enum or a namespace that is declared, and a static data member that its class declares, as in C++
+// found by Blender's converted Shader::~Shader(), written outside the namespace of its class: kpp took the definition for a function that nothing can name, and `--check` said nothing
+// error: 'Missing' is not declared (a member's definition names its class)
+// error: 'shapes::Lost' is not declared (a member's definition names its class)
+// error: 'shapes::Only' is only declared (a member's definition names its class)
+// error: 'shapes::Number' is no class, enum or namespace (a member's definition names its class)
+// error: 'Gone' is not declared (a member's definition names its class)
+// error: the out-of-line definition of shapes::Known::other matches no declaration in shapes::Known
+namespace shapes
+{
+struct Known
+{
+  static i32 count;
+  void run();
+};
+struct Only;
+using Number = i32;
+}
+
+void Missing::run() {}
+Missing::Missing() = default;
+i32 shapes::Lost::Inner::twice(i32 value)
+{
+  return value * 2;
+}
+void shapes::Only::run() {}
+void shapes::Number::run() {}
+template<typename T> void Gone<T>::run() {}
+i32 Missing::count = 3;
+i32 shapes::Known::other = 4;
+
+i32 shapes::Known::count = 5;
+void shapes::Known::run()
+{
+  This::count += 1;
+}
+
+i32 main()
+{
+  shapes::Known known;
+  known.run();
+  return shapes::Known::count == 6 ? 0 : 1;
+}

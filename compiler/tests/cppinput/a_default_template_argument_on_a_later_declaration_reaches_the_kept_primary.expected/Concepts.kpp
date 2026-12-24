@@ -1,0 +1,12 @@
+// Unreal's Concepts/DynamicDelegate.h: the class template declared without its defaults, before the header that gives them.
+template <typename FuncType, typename ThreadSafetyMode = FNotThreadSafeDelegateMode>
+class TDynamicDelegate;
+
+template <typename A, typename B = long, typename C = i16>
+class TTriple;
+
+template <typename T, typename Tag = FDefaultTag>
+class THandle;
+
+template <typename FuncType, typename ThreadSafetyMode>
+bool isDynamic(const TDynamicDelegate<FuncType, ThreadSafetyMode>*) { return true; }

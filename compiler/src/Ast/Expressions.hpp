@@ -16,10 +16,7 @@ struct CallExpr : Expr
 {
   Expr* callee;
   Span<Expr*> args;
-  // Deduced template arguments of the called function template, in parameter order (filled by
-  // the type checker; at most 8, which is all code generation supports).
-  const Ty* templateArgs[8] = {};
-  uint8_t templateArgCount = 0;
+  uint8_t templateArgCount = 0; // templateArgs' count; with literalForms in the 4 bytes after args
   // A string literal with a suffix of the program's (`"abc"_x`, the parser's userLiteral) is `operator""_x<"abc">()` or
   // `operator""_x("abc", 3)` (C++20 [lex.ext] 5), as the operators the name finds say: the parser writes the nodes of
   // both, the name's template argument and the call's two arguments, and their counts say which one the call is
@@ -28,6 +25,13 @@ struct CallExpr : Expr
   // Written `(f)(x)` or `(&f)(x)`, which the walk made `f(x)` (Walker::parenthesisedFunctionCallee): a call without
   // argument-dependent lookup ([basic.lookup.argdep] 1).
   bool parenthesisedCallee = false;
+  // Walked under all the arguments of its instance (the copy an instance's walk types): what its names are there. Not so in
+  // code typed once for all its instances (a variable template's initializer, a constraint, a template argument), whose walk
+  // knows none of them: the evaluator asks anew under them (GlobalScope::Impl::constCall).
+  bool ofInstance = false;
+  // Deduced template arguments of the called function template, in parameter order (filled by
+  // the type checker; at most 8, which is all code generation supports).
+  const Ty* templateArgs[8] = {};
   // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
   // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
   // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class
@@ -77,7 +81,19 @@ struct DefaultArgumentExpr : Expr { uint32_t param = 0; };
 // apart: `Build(forward<A>(a)...)` given (MapPosition, BuildMode) as `Build(<a's element 0>, <default>, <a's element 1>)`.
 // pattern: the expansion's (a forward, move or name of the parameter pack, evaluated once); index: the element; ty: its type.
 struct PackElementExpr : Expr { Expr* pattern = nullptr; uint32_t index = 0; };
-struct NameofExpr : Expr { Expr* operand; uint32_t text = UINT32_MAX; }; // nameof(x): the last name of x as a string literal. Without an operand: text's spelling (the parser's `__kpp_text X`, design.md 8.7).
+// nameof(x): the last name of x as a string literal. Without an operand: text's spelling (the parser's `__kpp_text X`, design.md
+// 8.7). GCC's and clang's `__PRETTY_FUNCTION__` in a function's body: pretty is the function whose body it is in (in a lambda's
+// body, lambda is that lambda, and nestedLambda says it is in another lambda's body of the same function), text clang's for
+// the instance walked, which the walk writes (Walker::prettyFunctionText): UINT32_MAX until then, and where clang's text is
+// out of the walk's reach (an error there).
+struct NameofExpr : Expr
+{
+  Expr* operand;
+  uint32_t text = UINT32_MAX;
+  bool nestedLambda = false;
+  const struct FunctionDecl* pretty = nullptr;
+  const struct LambdaExpr* lambda = nullptr;
+};
 // noexcept(e), the operator: whether e cannot throw (its operand is not evaluated). value is the
 // walk's answer (GlobalScope::canThrow): 1 true, 0 false, -1 not decided (a template's own walk).
 struct NoexceptExpr : Expr { Expr* operand; int8_t value = -1; };
@@ -151,7 +167,9 @@ struct FunctionalCastExpr : Expr { Type* type; Span<Expr*> args; bool braced; };
 // operandType and operandDecl are filled by the type checker: the type named, or the variable the
 // parser read as a type name (`typeid(q)`).
 struct TypeidExpr : Expr { Node* operand; const Ty* operandType = nullptr; Decl* operandDecl = nullptr; bool qualifiedName = false; }; // qualifiedName: `qualifiednameof(x)`, a string literal (design.md 8.3)
-struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; };
+// call: what the walk that typed it found the operators of its steps (`E1 op E2`) to be, as a BinaryExpr's: Builtin, each of
+// them the built-in one; Function, one calls an operator function, mixed where another does not.
+struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; OperatorCall call = OperatorCall::Undecided; bool mixed = false; };
 // requires(params) { requirements; }: true when every requirement is well-typed for the types at
 // hand; the type checker sets satisfied where the expression is typed (again per instantiation).
 // resultConstraints: one per requirement, the type-constraint of a compound one (`{ t.size() } ->

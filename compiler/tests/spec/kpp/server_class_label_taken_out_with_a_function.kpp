@@ -1,0 +1,61 @@
+// spec: a compile server's builds after edits that take out a function with the label before it, and add one with a label, so that the member after them is under another label's audience, are a build from scratch's: a requirement naming the member outside its class holds as its audience has it (`false`, `true`, `false`; design.md 15)
+//--- step: a member under private:, after a function under private(file):
+class Belt
+{
+public:
+  i32 get() const { return this.speed + this.fast(); }
+
+private(file):
+  i32 fast() const { return 1; }
+
+private:
+  i32 slow() const { return 2; }
+
+  i32 speed = 5;
+};
+int main()
+{
+  Belt belt;
+  std::println(requires { belt.speed; });
+  return 0;
+}
+// expect: false
+//--- step: the label private: taken out with the function after it: the member is under private(file):
+class Belt
+{
+public:
+  i32 get() const { return this.speed + this.fast(); }
+
+private(file):
+  i32 fast() const { return 1; }
+
+  i32 speed = 5;
+};
+int main()
+{
+  Belt belt;
+  std::println(requires { belt.speed; });
+  return 0;
+}
+// expect: true
+//--- step: a function added with the label private: before the member
+class Belt
+{
+public:
+  i32 get() const { return this.speed + this.fast(); }
+
+private(file):
+  i32 fast() const { return 1; }
+
+private:
+  i32 slow() const { return 2; }
+
+  i32 speed = 5;
+};
+int main()
+{
+  Belt belt;
+  std::println(requires { belt.speed; });
+  return 0;
+}
+// expect: false

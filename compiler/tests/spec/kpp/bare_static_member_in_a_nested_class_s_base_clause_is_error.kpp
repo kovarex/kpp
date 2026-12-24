@@ -1,0 +1,17 @@
+// spec: `This` in a class's own base clause is that class (design.md 23c), so a static member of the class around it, named bare there, is the bare member error with that class's name in its fix, `Shader::max`, which compiles
+// found by the Lyra thread (2026-12-22): the fix named was `This::max`, "'max' is not declared" once written (Unreal's `class FSampleCountDimension : public TShaderPermutationInt<false, int32, kMSAASampleCountMax + 1, 1>`)
+// error: bare_static_member_in_a_nested_class_s_base_clause_is_error.kpp:9: error: max is a static member: write `Shader::max`, not `max` (design.md 23c)
+template<i32 First, i32 Count> struct Range { static constexpr i32 count = Count; };
+class Shader
+{
+public:
+  static constexpr i32 max = 8;
+  class Samples : public Range<0, max + 1> {};
+  class Fixed : public Range<0, Shader::max + 1> {};
+  Range<0, This::max> member;
+};
+i32 main()
+{
+  std::println(Shader::Samples::count, " ", Shader::Fixed::count);
+  return 0;
+}

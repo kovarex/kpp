@@ -1,0 +1,30 @@
+// spec: Limits<T>::round_style (FloatRoundStyle, std::float_round_style) is round_to_nearest for floating point and round_toward_zero for the other types, has_denorm (FloatDenormStyle, std::float_denorm_style) denorm_present and denorm_absent, has_denorm_loss false; the enumerations have C++'s values; and a program's own specialization `template <> class std::Limits<Half>` (Imath's numeric_limits<half>) is what Limits<Half> reads, in a template too
+struct Half
+{
+  u16 bits = 0;
+};
+
+template <> class std::Limits<Half>
+{
+public:
+  static const bool is_specialized = true;
+  static constexpr Half max() noexcept { return Half{0x7bff}; }
+  static constexpr i32 digits = 11;
+  static constexpr std::FloatDenormStyle has_denorm = std::FloatDenormStyle::denorm_present;
+  static constexpr bool traps = true;
+  static constexpr std::FloatRoundStyle round_style = std::FloatRoundStyle::round_to_nearest;
+};
+
+template<typename T>
+i32 digitsOf() { return std::Limits<T>::digits; }
+
+i32 main()
+{
+  static_assert(std::Limits<f32>::round_style == std::FloatRoundStyle::round_to_nearest);
+  static_assert(i32(std::FloatRoundStyle::round_toward_neg_infinity) == 3 && i32(std::FloatDenormStyle::denorm_indeterminate) == -1);
+  std::println(std::Limits<f32>::round_style, " ", std::Limits<f64>::has_denorm, " ", std::Limits<f64>::has_denorm_loss);
+  std::println(std::Limits<i32>::round_style, " ", std::Limits<u8>::has_denorm, " ", std::Limits<bool>::round_style);
+  std::println(std::Limits<Half>::is_specialized, " ", std::Limits<Half>::max().bits, " ", digitsOf<Half>(), " ", digitsOf<f32>());
+  std::println(std::Limits<Half>::round_style, " ", std::Limits<Half>::has_denorm, " ", std::Limits<Half>::traps);
+  return 0;
+}

@@ -1,0 +1,14 @@
+// spec: an imported C typedef to which MSVC's `__declspec(align(N))` gives an alignment of its own (`typedef __declspec(align(8)) int spec_ms_aligned_int;`) is its type's size with another alignment, which a kpp alias cannot be: the import leaves it out and a use is an error, never the type without its alignment, as for GCC's aligned attribute (interop/c_typedef_with_aligned_or_mode_attribute_is_not_imported); one written before the keyword of the struct the declaration defines aligns that struct (interop/c_declspec_align)
+// found converting Lyra for Windows (2026-12-20): such a typedef was its type, its alignment dropped
+// error: 'spec_ms_aligned_vector' is not declared
+// error: 'spec_ms_aligned_int' is not declared
+extern "C" import "c_declspec_aligned_typedef_is_not_imported.h";
+
+i32 main()
+{
+  spec_ms_aligned_vector v{};
+  spec_ms_aligned_int i = 1;
+  spec_ms_aligned_struct s{};
+  std::println(alignof(spec_ms_aligned_struct), " ", sizeof(v), " ", i, " ", s.x);
+  return 0;
+}

@@ -1,0 +1,5 @@
+private using namespace lib;
+private using namespace units;
+private using namespace fine;
+inline i32 viewed(const Board& board) { return board.cells * scale() + step(); }
+namespace view { using namespace units; inline i32 half() { return scale() / 2; } }

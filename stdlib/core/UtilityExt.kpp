@@ -12,6 +12,23 @@ T* addressOf(T& value) noexcept { return (T*)&(char&)value; }
 template<typename T>
 T* launder(T* p) noexcept { return p; }
 
+// std::move_if_noexcept: value as move gives it, to be moved from, or, where T's move constructor may throw and T can be
+// copied, as a const T, to be copied, so that a throw leaves it whole.
+template<typename T>
+constexpr Conditional<!isNothrowMoveConstructible<T> && isCopyConstructible<T>, const T&, T&&> moveIfNoexcept(T& value) noexcept
+{
+  return move(value);
+}
+
+// std::assume_aligned: the pointer as it is, whose address the program says is a multiple of N (kpp's optimizer makes no
+// use of it).
+template<usize N, typename T>
+constexpr T* assumeAligned(T* p) noexcept
+{
+  static_assert(N != 0 && (N & (N - 1)) == 0, "assumeAligned: an alignment is a power of two");
+  return p;
+}
+
 // std::to_address: a raw pointer as it is, a fancy pointer or class iterator through its
 // operator->, recursively (pointer_traits<P>::to_address is not consulted: no stdlib class has one).
 template<typename P>
@@ -43,26 +60,19 @@ MemFnWrapper<R, C> memFn(R C::*pmf) { return MemFnWrapper<R, C>(pmf); }
 // NulloptType: what std::nullopt_t converts to; nullopt itself is in Optional.kpp.
 using NulloptType = NullOpt;
 
-// GreaterEqual comparator.
-template<typename T = void>
-struct GreaterEqual
-{
-  bool operator()(const T& a, const T& b) const { return !(a < b); }
-};
-
-template<>
-struct GreaterEqual<void>
-{
-  template<typename A, typename B>
-  bool operator()(const A& a, const B& b) const { return !(a < b); }
-};
-
 // Variant helpers: InPlaceIndex and InPlaceType tags used in Variant construction.
 template<i32 I>
 struct InPlaceIndex {};
 
 template<typename T>
 struct InPlaceType {};
+
+// The tags' values (std::in_place_type, std::in_place_index). The tag of a construction in place with no type named
+// (std::in_place_t, std::in_place) is Optional.kpp's InPlaceTag and inPlace.
+template<typename T>
+constexpr InPlaceType<T> inPlaceType = InPlaceType<T>();
+template<i32 I>
+constexpr InPlaceIndex<I> inPlaceIndex = InPlaceIndex<I>();
 
 struct PiecewiseConstruct_t {};
 const PiecewiseConstruct_t piecewiseConstruct;

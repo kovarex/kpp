@@ -1,0 +1,7 @@
+i32 other()
+{
+  Lane lane;
+  return beltOnly() + lane.speed +
+         geometry::area() +
+         ::beltOnly();
+}

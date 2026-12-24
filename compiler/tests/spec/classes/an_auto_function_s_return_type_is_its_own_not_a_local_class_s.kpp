@@ -1,0 +1,59 @@
+// spec: a function whose return type is deduced (`auto`, `auto&`), a function template's instance and a lambda deduce it from their own returns, never from those of a member function of a class their body declares ([stmt.return] 1: a return statement returns from the innermost function around it; [dcl.spec.auto.general] 3), whether that member's return type is written (`i32 operator()`) or deduced (`auto operator()`); clang's and g++'s output for the same program in C++
+// found 2026-12-15 in Blender's conversion: wm_menu_type's `auto &get_menu_type_map()` around a local `struct IDNameGetter { StringRef operator()(const MenuType *value) const { ... } };` returned the getter's StringRef, so `get_menu_type_map().remove(mt)` was "StringRef has no member 'remove'" (33 errors in Blender's window manager); without table(), the first return in each body decided, silently: "4 0 3" and "2 2" (ratio, viaDeduced, the lambda and scaled<i32> returned the local member's i32)
+auto ratio()
+{
+  struct Twice
+  {
+    i32 operator()(i32 v) const { return v * 2; }
+  };
+  return 2.25 * Twice()(1);
+}
+
+auto& table()
+{
+  struct Name
+  {
+    std::String operator()(i32 v) const { return v > 0 ? "positive" : "other"; }
+  };
+  static std::Vector<i32> values{7, 8, 9};
+  std::print(Name()(i32(values.size())), " ");
+  return values;
+}
+
+auto viaDeduced()
+{
+  struct Count
+  {
+    auto operator()() const { return 3; }
+  };
+  return Count()() + 0.5;
+}
+
+template<typename T>
+auto scaled(T v)
+{
+  struct Half
+  {
+    T operator()(T x) const { return x / 2; }
+  };
+  return Half()(v) * 1.25;
+}
+
+i32 main()
+{
+  f64 r = ratio();
+  table().push_back(10);
+  usize size = table().size();
+  f64 deduced = viaDeduced();
+  std::println(r, " ", size, " ", deduced);
+  auto inLambda = [](i32 v)
+  {
+    struct Third
+    {
+      i32 operator()(i32 x) const { return x / 3; }
+    };
+    return Third()(v) + 0.75;
+  };
+  std::println(inLambda(7), " ", scaled(5));
+  return 0;
+}

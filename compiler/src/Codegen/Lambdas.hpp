@@ -45,8 +45,9 @@
       // body's names of the pack name it, as the pattern's do where the closure is built (forEachPackElement).
       int packElement = -1;
     };
-    // closureTy: the lambda's type, whose element a capture of a pack without `...` holds (null: none known).
-    std::vector<CaptureSlot> captureList(LambdaExpr* l, std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, const Ty* closureTy = nullptr);
+    // names: what the closure is laid out from (GlobalScope::closureNames), or what the copy emitted names (namesOfLambda).
+    // closureTy: the lambda's type, whose element a capture of a pack without `...` holds.
+    std::vector<CaptureSlot> captureList(LambdaExpr* l, const GlobalScope::LambdaNames& names, const Ty* closureTy);
     // The parameter pack of the function being emitted that a capture of l names without `...` (`[&args]`), which
     // the expansion whose pattern holds l expands (packsIn); null for any other capture.
     Decl* capturedElementPack(LambdaExpr* l, const LambdaCapture& cap);
@@ -72,13 +73,14 @@
     // expansion statements let a lambda capture it; kpp's is a template parameter of the body).
     bool forConstexprVariable(LambdaExpr* l, uint32_t symbol);
 
-    // The type a captured variable has in the closure (references stripped): the variable's declared
-    // type where the declaration alone gives it, an init-capture's as its initializer deduces it,
-    // else as the lambda's body first names it (useTypes: an instantiation's local of a dependent
-    // type, typed in place).
+    // The type a captured variable has in the closure (references stripped): in a closure of one
+    // element the one recorded for it (names.held), else the variable's declared type where the
+    // declaration alone gives it, an init-capture's as its initializer deduces it, else as the
+    // lambda's body first names it (names.useTypes: an instantiation's local of a dependent type,
+    // typed in place).
     static bool mentionsAuto(const Ty* t, int depth = 0);
 
-    const Ty* captureType(Decl* d, Expr* init, const std::unordered_map<Decl*, const Ty*>& useTypes, LambdaExpr* l);
+    const Ty* captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l);
 
     // The closure of a lambda type, created from its capture list in the current function.
     // The IR name of a lambda's closure struct: known as soon as the type is mentioned (a slot
@@ -94,8 +96,8 @@
     std::unordered_map<const Ty*, ClosureInfo*> closureCache; // laid-out closures this emitter used
     ClosureInfo& closureFor(const Ty* t, Node* at, bool = false);
 
-    // closureFor's layout, from the lambda expression being emitted (at) or the closure's own.
-    ClosureInfo& layOutClosure(const Ty* t, Node* at);
+    // closureFor's layout, from the lambda expression being emitted (at) or the closure's own: info, and its struct's line.
+    void layOutClosure(const Ty* t, Node* at, ClosureInfo& info, std::string& line);
     // What the closure of lambda l (of type t) holds, from its capture list as the lambda is typed now: info's captured, byRef,
     // inits, bindings and fieldTypes, layOutClosure's.
     void closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info);
@@ -124,6 +126,10 @@
     // for `move(f)`).
     void initializeClosure(const std::string& addr, const Ty* t, Expr* init, Node* at);
 
+    // `D()`, `D{}`, `D(f)`, `static_cast<D>(f)` of a lambda's closure type D: the closure without captures it makes, or a
+    // copy of f (its move from `move(f)`), in the object at into, else in a temporary of the statement's.
+    Value constructClosure(const Ty* t, Span<Expr*> args, const std::string& into, Node* at);
+
     // Fails when given, a closure, is another lambda's than closure (the type a closure variable, a
     // parameter or a reference wants): C++ has no conversion between two lambdas' closures, the
     // checker lets one through, and taking one's bytes for the other's ran the wrong lambda's body.
@@ -134,6 +140,8 @@
     // emits its function. One in a fresh slot is a temporary: the statement destroys it unless it
     // is moved out (a parameter by value, a variable), when its captures need destruction.
     Value makeClosure(LambdaExpr* l, const std::string& into = "");
+    // An error where init, what `[&v = init]` of l refers to, is a bit-field.
+    void refuseBitFieldCapture(Expr* init, LambdaExpr* l);
 
     // The current function's state, all of FunctionState, copied out before a lambda's call operator
     // is emitted in the middle of it and back after.

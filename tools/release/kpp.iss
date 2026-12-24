@@ -45,24 +45,44 @@ UninstallDisplayName=kpp {#Version}
 ; FreeBSD 14.3's headers and libraries (sysroots\freebsd-x86_64, about 90 MB installed), so that `kpp
 ; --target freebsd` builds as installed: a component, chosen by default (kovarex, 2026-11-04);
 ; without it, --target freebsd needs --sysroot. Unchosen in a later install, the earlier one's goes.
+; ld64.lld.exe is ld.lld.exe under another name: copied from the installed one rather than unpacked a second time
+; (52 MB of LZMA, which unpacks on one thread).
 #if DirExists(Source + "\sysroots\freebsd-x86_64")
 [Components]
 Name: main; Description: "kpp (the compiler, its standard library and toolchain)"; Types: full compact custom; Flags: fixed
 Name: freebsd; Description: "FreeBSD 14.3 headers and libraries, for kpp --target freebsd (about 90 MB)"; Types: full
 
 [Files]
-Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "\sysroots"; Flags: recursesubdirs ignoreversion; Components: main
+Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "\sysroots,\bin\ld64.lld.exe"; Flags: recursesubdirs ignoreversion; Components: main
+Source: "{app}\bin\ld.lld.exe"; DestDir: "{app}\bin"; DestName: "ld64.lld.exe"; Flags: external ignoreversion; Components: main
 Source: "{#Source}\sysroots\freebsd-x86_64\*"; DestDir: "{app}\sysroots\freebsd-x86_64"; Flags: recursesubdirs ignoreversion; Components: freebsd
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\sysroots\freebsd-x86_64"; Components: not freebsd
 #else
 [Files]
-Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "\bin\ld64.lld.exe"; Flags: recursesubdirs ignoreversion
+Source: "{app}\bin\ld.lld.exe"; DestDir: "{app}\bin"; DestName: "ld64.lld.exe"; Flags: external ignoreversion
 #endif
 
-; Earlier releases' name for the VS Code extension, which opened in Visual Studio's installer.
+; An install leaves the release's folders as the release has them: every folder of the package (and the FreeBSD sysroot,
+; which goes when its component is not chosen) is deleted before the files are copied, so a file an earlier release had
+; and this one has not is gone (an old stdlib\io\Stream.kpp left beside the files it was split into declared everything
+; twice). The files at the top of {app} and folders the release has not stay.
+#define FindHandle
+#define FindResult
+#define FolderName
+#sub DeleteReleaseFolder
+  #expr FolderName = FindGetFileName(FindHandle)
+  #if FolderName != "." && FolderName != ".." && FolderName != "sysroots" && DirExists(Source + "\" + FolderName)
+Type: filesandordirs; Name: "{app}\{#FolderName}"
+  #endif
+#endsub
 [InstallDelete]
+#for {FindHandle = FindResult = FindFirst(Source + "\*", faDirectory); FindResult; FindResult = FindNext(FindHandle)} DeleteReleaseFolder
+#if FindHandle
+  #expr FindClose(FindHandle)
+#endif
+Type: filesandordirs; Name: "{app}\sysroots\freebsd-x86_64"
+; Earlier releases' name for the VS Code extension, which opened in Visual Studio's installer.
 Type: files; Name: "{app}\kpp.vsix"
 
 ; The old kpp.exe an install renamed aside (SetKppAside) and a build still ran then.

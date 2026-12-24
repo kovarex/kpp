@@ -1,0 +1,61 @@
+// spec: in a constant expression what a function's reference result refers to is that object, a variable of static storage or a part of one, at compile time as at run time: the address of it, of a member and of a base's part, an array member's first element (`item(1).m`), through a returned pointer (`find(2)->m`), through a reference member, of a variable no constant expression reads; the call runs once
+// found beside constant_pointer_from_a_dereferenced_pointer_to_an_array_points_at_the_array: `constexpr const int* m = item(1).m;` pointed into a copy, silently, and `&item(1)` was no constant
+struct S { int m[2]; int n; };
+struct D : S { int extra; constexpr D(int a, int b) : S{ { a, b }, a + b }, extra(9) {} };
+struct Holder { const S& s; const int (&a)[2]; };
+constexpr S items[3] = { { { 1, 2 }, 3 }, { { 4, 5 }, 6 }, { { 7, 8 }, 9 } };
+constexpr S single = { { 7, 8 }, 9 };
+constexpr D derived{ 20, 30 };
+constexpr const S& refSingle = single;
+constexpr const int (&refArray)[2] = items[2].m;
+constexpr Holder holder{ items[1], single.m };
+int counter;
+S changing = { { 1, 2 }, 3 };
+constexpr const S& next(int& i) { return items[i++]; }
+constexpr const S& base() { return derived; }
+constexpr S& mutableOne() { return changing; }
+constexpr int& count() { return counter; }
+constexpr S made(int i) { return { { i, i + 1 }, i }; }
+constexpr const S* find(int i) { return &items[i]; }
+constexpr S& same(S& s) { return s; }
+constexpr const int* a1 = refSingle.m;
+constexpr const int* a2 = refArray;
+constexpr const int* a3 = holder.s.m;
+constexpr const int* a4 = holder.a;
+constexpr int* a5 = mutableOne().m;
+constexpr S* a6 = &mutableOne();
+constexpr int* a7 = &count();
+constexpr const int* a8 = base().m;
+constexpr const S* a9 = &base();
+constexpr const int* b1 = find(2)->m;
+constexpr const int* b2 = &find(1)->n;
+constexpr const S& b3 = *find(1);
+constexpr const int (&b4)[2] = find(2)->m;
+constexpr int once()
+{
+  int i = 0;
+  const int* p = next(i).m;
+  int first = next(i).m[1];
+  const S& r = next(i);
+  return i * 1000 + first * 100 + r.n * 10 + (int)(p == items[0].m) + (int)(&r == &items[2]);
+}
+constexpr int c1 = once();
+constexpr int locals()
+{
+  S s = { { 1, 2 }, 3 };
+  int* p = same(s).m;
+  p[1] = 7;
+  same(s).m[0] = 4;
+  same(s).n += 5;
+  int sum = 0;
+  for (int v : same(s).m) sum += v;
+  return s.m[0] * 1000 + s.m[1] * 100 + s.n * 10 + (int)(p == s.m) + sum * 10000 + made(5).m[1] * 1000000;
+}
+constexpr int c2 = locals();
+int main()
+{
+  std::println(a1 == single.m, a2 == items[2].m, a3 == items[1].m, a4 == single.m, a5 == changing.m, a6 == &changing, a7 == &counter);
+  std::println(a8 == derived.m, a9 == &derived, b1 == items[2].m, b2 == &items[1].n, &b3 == &items[1], &b4 == &items[2].m);
+  std::println(c1, ",", once(), ",", c2, ",", locals());
+  return 0;
+}

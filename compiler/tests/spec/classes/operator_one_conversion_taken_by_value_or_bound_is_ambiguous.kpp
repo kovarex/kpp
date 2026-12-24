@@ -1,0 +1,24 @@
+// spec: a class's member operator that binds an operand's converted value to a `const T&` and a free operator that takes the value of the same conversion function as a parameter make the expression ambiguous, as in C++ ([over.ics.rank] 3.3: of two conversions by one function the second standard conversions compare, and a reference binding is told from a value only beside another reference): `s == r` with Str::operator==(const Str&) beside operator==(Str, Str), r a RefNull whose `operator Str()` converts it for both
+// blender: found with classes/operator_conversions_by_two_functions_are_alike: kpp called the free operator, ranking the parameter taken by value above the `const Str&` (clang: use of overloaded operator '==' is ambiguous; g++ alike)
+// error: operator_one_conversion_taken_by_value_or_bound_is_ambiguous.kpp:21: error: the operator == on Str and RefNull is ambiguous: the class's member operator== and a free one take the operands equally well
+struct Str
+{
+  i32 v = 0;
+  implicit Str(i32 x) : v(x) {}
+  bool operator==(const Str& o) const { return this.v == o.v; }
+};
+
+struct RefNull
+{
+  i32 v = 0;
+  implicit operator Str() const { return Str(this.v); }
+};
+
+bool operator==(Str a, Str b) { return a.v != b.v; }
+
+i32 main()
+{
+  bool same = Str(3) == RefNull(3);
+  std::println(same);
+  return 0;
+}

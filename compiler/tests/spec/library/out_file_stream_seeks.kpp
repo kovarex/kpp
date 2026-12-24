@@ -1,0 +1,47 @@
+// spec: OutFileStream's tellp and seekp are std::ofstream's: the place of the next write from the file's beginning; a write past the end leaves zero bytes between; before the beginning fails, and a stream that failed tells -1 and neither seeks nor writes until clear(); a stream with no file tells -1 without failing, and its seekp fails. Every line is what clang with libstdc++ prints (binary mode)
+// found by the OpenEXR thread (Blender's conversion, 2026-12-20): ImfStdIO.cpp's `return std::streamoff (_os->tellp ());` and `_os->seekp (pos);`, which every OpenEXR file is written through, "std::OutFileStream has no member 'tellp'"
+extern "C" import "stdio.h";
+
+const char* path = "out_file_stream_seeks.bin";
+
+int main()
+{
+  {
+    std::OutFileStream none;
+    printf("no file: tellp %d", (int)none.tellp());
+    printf(" fail %d", (int)none.fail());
+    none.seekp(0);
+    printf(" seekp fail %d\n", (int)none.fail());
+  }
+  std::OutFileStream out(path);
+  printf("%d ", (int)out.tellp());
+  out << "0123456789";
+  printf("%d ", (int)out.tellp());
+  out.seekp(4);
+  printf("%d ", (int)out.tellp());
+  out << "ab";
+  printf("%d ", (int)out.tellp());
+  out.seekp(10);
+  out << "end";
+  out.seekp(15);
+  out << "z";
+  printf("%d fail %d\n", (int)out.tellp(), (int)out.fail());
+  out.seekp(-1);
+  printf("before the beginning: fail %d tellp %d\n", (int)out.fail(), (int)out.tellp());
+  out.seekp(0);
+  out << "lost";
+  out.clear();
+  out << "k";
+  out.close();
+  printf("closed: tellp %d fail %d\n", (int)out.tellp(), (int)out.fail());
+  FILE* f = fopen(path, "rb");
+  for (int c = fgetc(f); c != EOF; c = fgetc(f))
+    if (c < 32)
+      printf("<%d>", c);
+    else
+      printf("%c", c);
+  printf("\n");
+  fclose(f);
+  remove(path);
+  return 0;
+}

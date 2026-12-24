@@ -1,0 +1,99 @@
+// spec: a class template's using-declaration of a base's nested class, enum, alias or class template (`using typename Base<T>::Inner;`) names the one of the class its arguments pick, a partial specialization's own where one matches: in `Inner()`, `Inner{}`, a local, sizeof, a functional cast to the alias or the enum, a static member through `This::Inner::tag`, `Inner::tag` and `Holder<i32[4]>::Inner::tag`, an enum's count through `This::Kind::count`, also in a derived class, and a member class template's `Box<i8>` (which C++ names through an alias template); clang prints the same of the C++
+// found beside templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick (2026-12-14): a call of the name, a qualified name's step through it and a member template named through it took the using-declaration's static target, the primary's: `Inner().a` 1, `This::Kind::count` 2, `This::Inner::tag` 10, `Alias(300)` 44 and `Box<i8>().v` 1 in Holder<i32[4]>, where the specialization's are 2, 3, 20, 300 and 2, silently; `Box<i8> b;` was "codegen does not support a local of unknown type", `sizeof(Kind(1))` "codegen does not support this sizeof" and `Holder<i32[4]>::Kind::Z` not declared
+template<typename T>
+struct Base
+{
+  struct Inner
+  {
+    static i32 tag = 10;
+
+    i32 a = 1;
+  };
+
+  template<typename U>
+  struct Box
+  {
+    static i32 tag = 30;
+
+    i32 v = 1;
+  };
+
+  using Alias = i8;
+
+  enum class Kind : u8
+  {
+    A,
+    B
+  };
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  struct Inner
+  {
+    static i32 tag = 20;
+
+    i64 a = 2;
+    i64 b = 3;
+  };
+
+  template<typename U>
+  struct Box
+  {
+    static i32 tag = 40;
+
+    i64 v = 2;
+    i64 w = 3;
+  };
+
+  using Alias = i64;
+
+  enum class Kind : u32
+  {
+    X,
+    Y,
+    Z
+  };
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+  using typename Base<T>::Inner;
+  using typename Base<T>::Box;
+  using typename Base<T>::Alias;
+  using typename Base<T>::Kind;
+
+  static i64 local() { Inner x; return x.a; }
+  static i64 made() { return Inner().a + Inner{}.a * 10; }
+  static usize sizes() { return sizeof(Inner) * 100 + sizeof(Kind) * 10 + sizeof(Kind(1)); }
+  static usize kinds() { return This::Kind::count; }
+  static i32 tags() { return This::Inner::tag * 100 + Inner::tag; }
+
+  static i64 boxes()
+  {
+    Box<i8> b;
+    return Box<i8>().v * 1000 + b.v * 100 + This::Box<i8>::tag;
+  }
+
+  static i64 aliases() { return i64(Alias(300)) * 10 + i64(sizeof(Alias)); }
+};
+
+struct More : Holder<i32[4]>
+{
+  static usize kinds() { return This::Kind::count; }
+  static i32 tag() { return This::Box<i16>::tag; }
+};
+
+i32 main()
+{
+  std::println(Holder<i32[4]>::local(), " ", Holder<i32[4]>::made(), " ", Holder<i32[4]>::sizes(), " ", Holder<i32[4]>::kinds(), " ",
+               Holder<i32[4]>::tags(), " ", Holder<i32[4]>::boxes(), " ", Holder<i32[4]>::aliases());
+  std::println(Holder<i32[4]>::Kind::count, " ", u32(Holder<i32[4]>::Kind::Z), " ", Holder<i32[4]>::Inner().b, " ", Holder<i32[4]>::Inner::tag, " ",
+               Holder<i32[4]>::Box<u8>::tag, " ", More::kinds(), " ", More::tag(), " ", More::Kind::count, " ",
+               std::isSame<Holder<i32[4]>::Kind, Base<i32[4]>::Kind>);
+  std::println(Holder<i32>::local(), " ", Holder<i32>::made(), " ", Holder<i32>::sizes(), " ", Holder<i32>::kinds(), " ", Holder<i32>::tags(), " ",
+               Holder<i32>::boxes(), " ", Holder<i32>::aliases());
+  return 0;
+}

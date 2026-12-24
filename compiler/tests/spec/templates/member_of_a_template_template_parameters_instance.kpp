@@ -1,0 +1,50 @@
+// spec: `L<Ts...>::name` with L a template template parameter is the member of the class that L's template makes of these arguments, of the specialization they pick (partial, explicit, or for no arguments), as `using A = L<Ts...>; A::name` is: a static constant, a static function, a member type, an enumerator, also in a constant and through an alias template given for L (until 2026-12-22 the primary's member, silently, and with it every later use of that instance's constant)
+// found by: writing instance_for_no_arguments_is_the_explicit_specialization_for_none
+template<typename... Ts> struct List
+{
+  using Type = char;
+  enum { rank = 10 };
+  static constexpr const char* name = "primary";
+  static i32 call() { return 100; }
+};
+template<> struct List<>
+{
+  using Type = i8;
+  enum { rank = 20 };
+  static constexpr const char* name = "none";
+  static i32 call() { return 200; }
+};
+template<typename H, typename... Ts> struct List<H, Ts...>
+{
+  using Type = H;
+  enum { rank = 30 + sizeof...(Ts) };
+  static constexpr const char* name = "some";
+  static i32 call() { return 300 + i32(sizeof...(Ts)); }
+};
+template<typename T> struct One { static constexpr const char* name = "one"; };
+template<typename T> struct One<T*> { static constexpr const char* name = "pointer"; };
+template<typename T> using Pointed = One<T*>;
+
+template<template<typename...> class L, typename... Ts> const char* applied() { return L<Ts...>::name; }
+template<template<typename...> class L, typename... Ts> i32 called() { return L<Ts...>::call(); }
+template<template<typename...> class L, typename... Ts> constexpr i32 ranked() { return i32(L<Ts...>::rank); }
+template<template<typename...> class L, typename... Ts> usize sized() { return sizeof(typename L<Ts...>::Type); }
+template<template<typename...> class L> const char* bare() { return L<>::name; }
+template<template<typename> class O, typename T> const char* one() { return O<T>::name; }
+template<template<typename...> class L, typename... Ts> struct Holder
+{
+  static constexpr i32 rank = L<Ts...>::rank;
+  static const char* get() { return L<Ts...>::name; }
+};
+static_assert(ranked<List>() == 20 && ranked<List, i32, i32>() == 31 && Holder<List>::rank == 20);
+
+i32 main()
+{
+  std::println(applied<List>(), " ", applied<List, i32>(), " ", bare<List>());
+  std::println(called<List>(), " ", called<List, i32>(), " ", called<List, i32, char>());
+  std::println(ranked<List>(), " ", ranked<List, i32>(), " ", sized<List>(), " ", sized<List, f64>());
+  std::println(one<One, i32>(), " ", one<One, i32*>(), " ", one<Pointed, i32>());
+  std::println(Holder<List>::get(), " ", Holder<List, i32>::get(), " ", Holder<List>::rank, " ", Holder<List, i32>::rank);
+  std::println(List<>::name, " ", List<i32>::name);
+  return 0;
+}

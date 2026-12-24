@@ -1,0 +1,14 @@
+// spec: a name private to a list of functions and classes is seen by the code of what else is private to the list too (design.md 15), so another declaration of the name that this code sees is an error: the private one of the file that declares both, and one private to another list
+// factorio: none
+// error: private_list_name_beside_the_wider_name_of_code_private_to_the_list_is_error.kpp:6: error: 'limit' is declared private(Belt) here and private at
+// error: private_list_name_beside_the_wider_name_of_code_private_to_the_list_is_error.kpp:10: error: 'width' is declared private(helper) here and private(Belt) at
+private i32 limit = 1;
+private(Belt) i32 limit = 2; // error
+private(Belt) i32 helper() { return 3; }
+
+private(Belt) i32 width = 4;
+private(helper) i32 width = 5; // error
+
+i32 shown() { return limit; }
+
+i32 main() { return Belt().run() + shown(); }

@@ -1,0 +1,51 @@
+// spec: an explicit instantiation names what it instantiates, an instance of a class template (`template struct Registry<i32>;`), a class nested in one, or a static data member of one (`template i32 Registry<i32>::loaded;`) by its type: one that names what is not declared, what is no such thing, or the member with another type is an error, as in C++
+// factorio: none; until 2026-12-22 each did nothing, silently, so that a misspelled `template struct Registyr<i32>;` registered nothing
+// error: explicit_instantiation_of_no_instance_is_error.kpp:34: error: 'Missing' is not declared
+// error: explicit_instantiation_of_no_instance_is_error.kpp:35: error: 'Absent' is not declared
+// error: explicit_instantiation_of_no_instance_is_error.kpp:36: error: 'geometry::Registry' is not declared
+// error: explicit_instantiation_of_no_instance_is_error.kpp:37: error: Registry takes 1 template argument, 2 given
+// error: explicit_instantiation_of_no_instance_is_error.kpp:38: error: Registry<int32> has no member 'Gone'
+// error: explicit_instantiation_of_no_instance_is_error.kpp:39: error: an explicit instantiation of a class names an instance of a class template: this names none
+// error: explicit_instantiation_of_no_instance_is_error.kpp:40: error: an explicit instantiation of a class names an instance of a class template: this names none
+// error: explicit_instantiation_of_no_instance_is_error.kpp:43: error: 'Nowhere' is not declared
+// error: explicit_instantiation_of_no_instance_is_error.kpp:44: error: Registry<int32> has no member 'missing'
+// error: explicit_instantiation_of_no_instance_is_error.kpp:45: error: an explicit instantiation of a variable names a static data member of a class template's instance: this names none
+// error: explicit_instantiation_of_no_instance_is_error.kpp:46: error: an explicit instantiation of a variable names a static data member of a class template's instance: this names none
+// error: explicit_instantiation_of_no_instance_is_error.kpp:47: error: an explicit instantiation of a variable names a static data member of a class template's instance: this names none
+// error: explicit_instantiation_of_no_instance_is_error.kpp:48: error: this explicit instantiation says int64, and Registry<int32>::loaded is int32
+// error: explicit_instantiation_of_no_instance_is_error.kpp:49: error: 'Unknown' is not declared
+template <typename T> struct Registry
+{
+  static i32 loaded;
+  i32 own = 0;
+
+  static i32 size() { return 1; }
+};
+template <typename T> i32 Registry<T>::loaded = 3;
+template <typename T> i32 twice(T x) { return i32(x) * 2; }
+struct Plain { static i32 count; };
+i32 Plain::count = 3;
+namespace geometry
+{
+  struct Point { i32 x = 0; };
+}
+
+// (a class's)
+template struct Missing<i32>;
+template struct Registry<Absent>;
+template struct geometry::Registry<i32>;
+template struct Registry<i32, i32>;
+template struct Registry<i32>::Gone;
+template struct twice<i32>;
+template struct geometry::Point;
+
+// (a static data member's)
+template i32 Nowhere<i32>::loaded;
+template i32 Registry<i32>::missing;
+template i32 Registry<i32>::own;
+template i32 Registry<i32>::size;
+template i32 Plain::count;
+template i64 Registry<i32>::loaded;
+template Unknown Registry<i32>::loaded;
+
+i32 main() { return Registry<i32>::loaded; }

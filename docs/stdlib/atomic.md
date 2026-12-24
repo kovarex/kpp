@@ -50,6 +50,15 @@ Members:
   changed and then waits on; notifyOne may wake more than one). Waiting blocks in a lock and
   condition variable chosen by the Atomic's address, not lock-free.
 
+## AtomicFlag
+
+A flag that is set and tested in one step (std::atomic_flag), clear when it is made (`AtomicFlag flag;`, or `= {}` as
+C++'s ATOMIC_FLAG_INIT). Not copyable.
+
+- `testAndSet(order)` / `test_and_set`: sets it, returns whether it was set. `clear(order)`: clears it. `test(order)`:
+  whether it is set. Without an order each is sequentially consistent.
+- `wait(old, order)`, `notifyOne()` / `notify_one`, `notifyAll()` / `notify_all`: as Atomic's.
+
 ## AtomicRef<T>
 
 The operations of `Atomic<T>` on a T that lives elsewhere (C++'s `atomic_ref`): a field of a struct, an element
@@ -79,12 +88,15 @@ Members: `Atomic()` (empty), `Atomic(SharedPtr<T>)`; `load()` and the conversion
 `compareExchange(expected, desired)` / `compare_exchange_strong` / `compare_exchange_weak`: true
 and desired stored when the value holds the same object with the same ownership as expected,
 otherwise false and expected set to the value. An object whose last owner is replaced is deleted
-after the lock is released.
+after the lock is released. Each but the conversions also takes a memory order (a compare-exchange one for both or
+one for success and one for failure), which changes nothing: it takes the lock.
 
 The free functions on a plain SharedPtr (`atomicLoad`, `atomicStore`, `atomicExchange`) are in
 sharedptr.md. On an `Atomic<T>*` (C++'s `std::atomic_load`, `atomic_fetch_or` ...): `atomicLoad(a)`, `atomicStore(a,
-value)`, `atomicFetchAdd(a, delta)`, `atomicFetchSub`, `atomicFetchAnd(a, mask)`, `atomicFetchOr`, `atomicFetchXor`, each
-the member of that name, returning what it returns.
+value)`, `atomicExchange(a, value)`, `atomicFetchAdd(a, delta)`, `atomicFetchSub`, `atomicFetchAnd(a, mask)`,
+`atomicFetchOr`, `atomicFetchXor`, each the member of that name, returning what it returns; `atomicCompareExchange(a,
+&expected, desired)`, the member's too. T is the Atomic's alone: `atomicStore(&count, 1)` of an `Atomic<u32>`. Each takes
+a memory order last (atomicCompareExchange two, of success and of failure), as C++'s `_explicit` functions do.
 
 `atomicThreadFence(order)` / `atomic_thread_fence` and `atomicSignalFence(order)` /
 `atomic_signal_fence`: a fence in that order (none for relaxed); a signal fence orders accesses only

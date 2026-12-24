@@ -1,0 +1,15 @@
+// cppinput: `void` in the text of a macro that the converter writes out stays the keyword where `using namespace std;`
+// finds the library's names bare, though std has a trait void_t (OpenEXR's IMF_STD_ATTRIBUTE_IMP, Mantaflow's KEEP_UNUSED
+// and GHOST_ASSERT in Blender)
+
+void show_shorts(const std::Vector<i16>& values) { for (i16 value : values) std::print("shorts", " ", i32(i32(value)), "\n"); }
+void show_ints(const std::Vector<i32>& values) { for (i32 value : values) std::print("ints", " ", i32(i32(value)), "\n"); }
+
+i32 main()
+{
+  const i32 unused = 4;
+  (void)unused;
+  show_shorts({1, 2});
+  show_ints({3});
+  return 0;
+}

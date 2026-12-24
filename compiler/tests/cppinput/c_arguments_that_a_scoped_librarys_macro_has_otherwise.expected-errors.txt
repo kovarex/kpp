@@ -1,0 +1,6 @@
+box::BOX_MAX(width++, height): C's macro does not evaluate its argument a exactly once, as the function does: change the variable
+box::BOX_HALF(width + height): in C's macro an operator beside its argument x takes a part of this one
+box::BOX_SIZE(depth = 4): C's macro does not evaluate its argument x exactly once
+box::BOX_SET_BOTH(width, height, width + 1): C's macro reads its argument value after it has written a
+box::BOX_NOTE_BOTH(height++, height): C's macro evaluates its argument a before b, the function in any order
+box::BOX_MAX(--depth, 0): C's macro does not evaluate its argument a exactly once

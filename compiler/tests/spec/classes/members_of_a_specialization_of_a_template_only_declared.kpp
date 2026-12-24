@@ -1,0 +1,51 @@
+// spec: a member defined outside a partial specialization is that specialization's also where the primary template is only declared, so that its name gives the specialization written first: its types, its static functions and constants and its private fields, a member template's and a static data member's too. Every line is clang's and g++'s output of the C++ twin
+template<i32... Is> struct Sequence {};
+template<typename... T> class Builder;
+template<> class Builder<Sequence<>>
+{
+public:
+  using Item = i64;
+  static constexpr i32 kind = 1;
+  static i32 base() { return 100; }
+  static i32 none();
+};
+template<typename T> class Builder<T*>
+{
+public:
+  using Item = i32;
+  static constexpr i32 kind = 2;
+  static i32 base() { return 200; }
+  i32 sum() const;
+private:
+  i32 own = 2000;
+};
+template<typename... T, i32... Is> class Builder<Sequence<Is...>, T...>
+{
+public:
+  using Item = i8;
+  static constexpr i32 kind = 3;
+  static i32 base() { return 300; }
+  i32 sum() const;
+  template<typename U> i32 add(U value) const;
+  static i32 made;
+private:
+  i32 own = 3000;
+  static i32 hidden() { return 30000; }
+};
+i32 Builder<Sequence<>>::none() { return i32(sizeof(Item)) + This::kind * 10 + This::base(); }
+template<typename T> i32 Builder<T*>::sum() const { return i32(sizeof(Item)) + This::kind * 10 + This::base() + this.own; }
+template<typename... T, i32... Is> i32 Builder<Sequence<Is...>, T...>::sum() const
+{
+  return i32(sizeof(Item)) + This::kind * 10 + This::base() + this.own + (Is + ... + 0) * 100000;
+}
+template<typename... T, i32... Is> template<typename U> i32 Builder<Sequence<Is...>, T...>::add(U value) const
+{
+  return i32(sizeof(Item)) + This::kind * 10 + This::base() + this.own + i32(value) + i32(sizeof...(T)) * 100000;
+}
+template<typename... T, i32... Is> i32 Builder<Sequence<Is...>, T...>::made = i32(sizeof(Item)) + This::kind * 10 + This::base() + This::hidden();
+i32 main()
+{
+  Builder<Sequence<1, 2>, f32> two;
+  std::println(Builder<Sequence<>>::none(), " ", Builder<i8*>().sum(), " ", two.sum(), " ", two.add(1.5), " ", Builder<Sequence<4>, u8>::made);
+  return 0;
+}

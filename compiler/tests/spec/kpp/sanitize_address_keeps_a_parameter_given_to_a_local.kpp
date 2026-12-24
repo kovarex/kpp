@@ -1,0 +1,145 @@
+// spec: under `--sanitize address` a local has the last value it was given: one that a statement gives a parameter's value (a number, an address, `this`, converted, in a lambda) after the value it was declared with holds the parameter's. LLVM's pass takes the stores of parameters among those a function starts with for the parameters' own and moves them to its start, ahead of the locals' first values, so a function's body is a block of its own
+// kpp: --sanitize address --no-inline
+struct Pair { i32 first = 0; i32 second = 0; };
+
+// (a local whose address is taken: the pass rearranges a function that has one)
+void touch(i32& touched) { ++touched; }
+
+i32 withoutFirstValue(i32 given)
+{
+  i32 value;
+  i32 touched = 0;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+i32 withFirstValue(i32 given)
+{
+  i32 value = 5;
+  i32 touched = 0;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+i64 converted(i32 given)
+{
+  i64 value = 5;
+  i32 touched = 0;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+const char* pointer(const char* given)
+{
+  const char* value;
+  i32 touched = 0;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+i32 throughReference(const i32& given)
+{
+  const i32* value = nullptr;
+  i32 touched = 0;
+  value = &given;
+  touch(touched);
+  return value ? *value : -1;
+}
+
+i32 throughCopy(Pair given)
+{
+  const Pair* value = nullptr;
+  i32 touched = 0;
+  value = &given;
+  touch(touched);
+  return value ? value->second : -1;
+}
+
+i32 inBranch(i32 given, bool wanted)
+{
+  i32 value = 5;
+  i32 touched = 0;
+  if (wanted)
+    value = given;
+  touch(touched);
+  return value;
+}
+
+i32 twice(i32 given, i32 other)
+{
+  i32 value = given;
+  i32 touched = 0;
+  value = other;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+template<typename T>
+T instance(T given)
+{
+  T value = T(5);
+  i32 touched = 0;
+  value = given;
+  touch(touched);
+  return value;
+}
+
+class Node
+{
+public:
+  Node(i32 number)
+  {
+    const Node* self = nullptr;
+    i32 touched = 0;
+    self = &this;
+    touch(touched);
+    this.known = self == &this;
+    this.number = number;
+  }
+
+  ~Node()
+  {
+    const Node* self = nullptr;
+    i32 touched = 0;
+    self = &this;
+    touch(touched);
+    std::println("destroyed: ", self ? self->number : -1);
+  }
+
+  i32 ownNumber() const
+  {
+    const Node* self = nullptr;
+    i32 touched = 0;
+    self = &this;
+    touch(touched);
+    return self ? self->number : -1;
+  }
+
+  bool known = false;
+  i32 number = 0;
+};
+
+int main()
+{
+  std::println(withoutFirstValue(7), " ", withFirstValue(7), " ", converted(-7), " ", pointer("seven"));
+  std::println(throughReference(7), " ", throughCopy(Pair{6, 7}), " ", inBranch(7, true), " ", inBranch(7, false), " ", twice(7, 8));
+  std::println(instance(7), " ", instance(7.5), " ", instance(u8(7)));
+  auto inLambda = [](i32 given)
+  {
+    i32 value = 5;
+    i32 touched = 0;
+    value = given;
+    touch(touched);
+    return value;
+  };
+  std::println(inLambda(7));
+  std::Vector<Node> nodes;
+  nodes.emplace_back(7);
+  std::println(nodes[0].known, " ", nodes[0].ownNumber());
+  return 0;
+}

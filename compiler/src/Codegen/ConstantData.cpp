@@ -294,7 +294,7 @@ auto codegen::Emitter::unionConstant(const ConstValue& v, const Ty* t, StructInf
         digits += hex[byte & 15];
       }
     }
-    out += (i ? ", " : "") + element + " " + digits;
+    append(out, (i ? ", " : ""), element, " ", digits);
   }
   return out + "] }";
 }
@@ -391,6 +391,13 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       if (v.kind != ConstValue::Kind::MemberPointer || !v.target || !v.target->decl || v.target->decl->kind != NodeKind::VariableDecl || !cls ||
           !v.target->path.empty())
         return std::nullopt;
+      // The offset is the class's layout measured, as one the evaluator asks for is (foldHooks' offset): kept with the global
+      // whose data this is (Shared::ConstantGlobal::layouts), so that a server's build that changes the layout makes the data
+      // again. Until 2026-12-14 none was kept: after an edit made a data member before y an i64, `constexpr Data toY = &S::y;`
+      // kept the offset 4 and `s.*toY` read 0 where a build from scratch reads 5, silently (the edit fuzzer, seed 135; spec
+      // kpp/server_constant_pointer_to_a_data_member_follows_its_class_s_layout).
+      if (globalLayouts)
+        globalLayouts->push_back(types.stripRef(cls));
       std::optional<uint64_t> offset = memberOffset(cls, v.target->decl, at);
       return offset ? std::optional<std::string>(std::to_string(*offset)) : std::nullopt;
     }
@@ -406,7 +413,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
           return std::nullopt;
         std::string element = llType(t->inner, at), out = "[";
         for (uint32_t i = 0; i < t->count; ++i)
-          out += (i ? ", " : "") + element + " " + *e;
+          append(out, (i ? ", " : ""), element, " ", *e);
         return out + "]";
       }
       if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != t->count)
@@ -419,7 +426,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         if (!e)
           return std::nullopt;
         allZero = allZero && zeroText(*e);
-        out += (i ? ", " : "") + element + " " + *e;
+        append(out, (i ? ", " : ""), element, " ", *e);
       }
       return allZero ? std::string("zeroinitializer") : out + "]";
     }
@@ -438,7 +445,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         if (!e)
           return std::nullopt;
         allZero = allZero && zeroText(*e);
-        out += (i ? ", " : "") + lane + " " + *e;
+        append(out, (i ? ", " : ""), lane, " ", *e);
       }
       return allZero ? std::string("zeroinitializer") : out + ">";
     }
@@ -534,16 +541,16 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
       // A byte array's unit (SysV's, off Windows): its bytes, little-endian.
       value = "[";
       for (uint32_t b = 0; b < fieldTypes[i]->count; ++b)
-        value += (b ? ", i8 " : "i8 ") + std::to_string(int((units[i] >> (8 * b)) & 0xff));
+        append(value, (b ? ", i8 " : "i8 "), decimal(int((units[i] >> (8 * b)) & 0xff)));
       value += "]";
     }
     allZero = allZero && zeroText(value);
-    out += (i ? ", " : "") + (zeroSize[i] ? std::string("[0 x i8]") : llType(fieldTypes[i], at)) + " " + value;
+    append(out, (i ? ", " : ""), (zeroSize[i] ? std::string("[0 x i8]") : llType(fieldTypes[i], at)), " ", value);
   }
   if (info.empty)
-    out += std::string(fieldTypes.empty() ? "" : ", ") + "i8 0"; // its byte of its own
+    append(out, std::string(fieldTypes.empty() ? "" : ", "), "i8 0"); // its byte of its own
   if (info.tailPadding)
-    out += ", [" + std::to_string(info.tailPadding) + " x i8] zeroinitializer";
+    append(out, ", [", decimal(info.tailPadding), " x i8] zeroinitializer");
   out += info.packed ? " }>" : " }";
   return allZero ? std::string("zeroinitializer") : out;
 }
@@ -587,17 +594,34 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
   if (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl))
     return std::nullopt; // a static local is laid out where its function is emitted
   auto* var = static_cast<VariableDecl*>(target.decl);
-  std::string name = globalFor(var, at, target.owner);
+  std::string name;
+  const Ty* type;
+  if (!var->templateParams.empty())
+  {
+    // A variable template's object, by its arguments (`template<typename T> constexpr const i32 *atSecond = &sizes<T>[1];`):
+    // until 2026-12-22 "the constexpr variable sizes is no constant the compiler could evaluate".
+    if (target.args.empty())
+      return std::nullopt;
+    TemplateArgs own;
+    own.pairs = target.args;
+    const VariableInstance of = variableInstance(var, std::move(own), target.owner ? canonicalClass(target.owner, at) : nullptr);
+    type = global.typeOfDeclIn(of.source, of.args);
+    name = variableInstanceObject(var, of, types.unqualified(types.stripRef(type)), at);
+  }
+  else
+  {
+    name = globalFor(var, at, target.owner);
+    type = target.owner ? global.typeOfDeclIn(var, global.classArgsOf(target.owner)) : global.typeOfDecl(var);
+  }
   if (target.path.empty())
     return name;
-  const Ty* type = target.owner ? global.typeOfDeclIn(var, global.classArgsOf(target.owner)) : global.typeOfDecl(var);
   std::string gep = "getelementptr inbounds (" + llType(types.stripRef(type), at) + ", ptr " + name + ", i64 0";
   for (size_t step : target.path)
   {
     type = types.unqualified(types.stripRef(type));
     if (type->kind == TyKind::Array)
     {
-      gep += ", i64 " + std::to_string(step);
+      append(gep, ", i64 ", decimal(step));
       type = type->inner;
       continue;
     }
@@ -617,7 +641,7 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
         return std::nullopt;
       index = info.fieldIndex[members[k]];
     }
-    gep += ", i32 " + std::to_string(index);
+    append(gep, ", i32 ", decimal(index));
     type = info.fieldTypes[index];
   }
   return gep + ")";
@@ -711,12 +735,130 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
   return addressConstant(*v->target, at);
 }
 
+auto codegen::Emitter::keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at) -> bool
+{
+  Expr* init = referenceInitializer(def, value, t);
+  const Ty* target = types.unqualified(types.stripRef(t));
+  const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
+  const bool named = isLvalueExpression(init) || (init->ty && init->ty->isReference());
+  if (target->kind == TyKind::Function)
+    return false;
+  if (isClass(target))
+    return !named && (!given || (isClass(given) && sameClass(given, target, at)));
+  if (named)
+    return bindsBitField(init) || (given && given != target && given->isArithmetic() && target->isArithmetic());
+  return !given || !isClass(given);
+}
+
 auto codegen::Emitter::takePreEvaluated(PreEvaluated& pre) -> void
 {
   if (pre.used)
     return;
   pre.used = true;
   errors.insert(errors.end(), pre.errors.begin(), pre.errors.end());
+  if (!pre.captured)
+    return;
+  inlinedNow.insert(inlinedNow.end(), pre.inlined.begin(), pre.inlined.end());
+  layoutsNow.insert(layoutsNow.end(), pre.layouts.begin(), pre.layouts.end());
+  positionsNow.insert(positionsNow.end(), pre.positions.begin(), pre.positions.end());
+  if (globalRan)
+    globalRan->insert(globalRan->end(), pre.ran.begin(), pre.ran.end());
+  if (globalLayouts)
+    globalLayouts->insert(globalLayouts->end(), pre.measured.begin(), pre.measured.end());
+}
+
+auto codegen::Emitter::preEvaluateNamed(const ConstValue& data, Node* at) -> void
+{
+  // The globals the value names, then those their values name, each once (as the definitions under the lock nest).
+  std::vector<std::pair<Decl*, const Ty*>> named;
+  std::unordered_set<const void*> seen;
+  size_t budget = size_t(1) << 16; // values looked at
+  auto collect = [&](auto& self, const ConstValue& c) -> void
+  {
+    if (budget == 0)
+      return;
+    --budget;
+    // (addressConstant's: a variable's address that is no static local's)
+    if (c.kind == ConstValue::Kind::Address && c.target && c.target->decl && c.target->decl->kind == NodeKind::VariableDecl &&
+        !(c.target->decl->parent && c.target->decl->parent->kind == NodeKind::FunctionDecl))
+    {
+      auto* var = static_cast<VariableDecl*>(c.target->decl);
+      if (!c.target->owner && (var->flags & DF_Extern))
+        var = variableDefinition(var); // (globalFor's key)
+      named.push_back({var, c.target->owner});
+    }
+    if (!c.parts || c.parts->empty() || !seen.insert(c.parts.get()).second)
+      return;
+    // (an array of numbers, a string's characters: no address in it)
+    bool elements = c.kind == ConstValue::Kind::Pointer || (c.type && types.unqualified(c.type)->kind == TyKind::Array);
+    if (elements && c.parts->front().isScalar())
+      return;
+    for (const ConstValue& part : *c.parts)
+      self(self, part);
+  };
+  collect(collect, data);
+  std::set<std::pair<Decl*, const Ty*>> tried;
+  for (size_t i = 0; i < named.size() && tried.size() < 256; ++i)
+  {
+    auto [var, classTy] = named[i];
+    std::pair<Decl*, const Ty*> key{var, classTy};
+    if (!sh.startupKeys.count(key) || !tried.insert(key).second || namedPre.count(key) || globalCache.count(key) ||
+        (var->flags & DF_ThreadLocal))
+      continue;
+    if (GlobalAnswer known; sh.finalGlobals.find(key, known))
+      continue;
+    // Evaluated as globalFor evaluates a global before its lock, what that notes kept apart (taken with the values); dropped if
+    // it recorded an error (its definition under the lock evaluates it again and reports it, as before).
+    PreEvaluated pre;
+    pre.captured = true;
+    size_t errorsBefore = errors.size(), hiddenBefore = hiddenErrors;
+    bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
+    std::string failureBefore = lastFailure;
+    uint32_t tempBefore = temp;
+    size_t fnBefore = fn.size(), allocasBefore = allocas.size();
+    std::vector<const Decl*> inlined = std::move(inlinedNow);
+    std::vector<const Ty*> layouts = std::move(layoutsNow);
+    std::vector<std::pair<const ParsedFile*, uint32_t>> positions = std::move(positionsNow);
+    inlinedNow.clear();
+    layoutsNow.clear();
+    positionsNow.clear();
+    std::vector<const Decl*>* ranAround = globalRan;
+    std::vector<const Ty*>* measuredAround = globalLayouts;
+    globalRan = &pre.ran;
+    globalLayouts = &pre.measured;
+    bool failed = false;
+    try
+    {
+      preEvaluateGlobal(static_cast<VariableDecl*>(var), at, classTy, pre);
+    }
+    catch (Unsupported&)
+    {
+      failed = true;
+    }
+    globalRan = ranAround;
+    globalLayouts = measuredAround;
+    pre.inlined = std::move(inlinedNow);
+    pre.layouts = std::move(layoutsNow);
+    pre.positions = std::move(positionsNow);
+    inlinedNow = std::move(inlined);
+    layoutsNow = std::move(layouts);
+    positionsNow = std::move(positions);
+    if (fn.size() == fnBefore && allocas.size() == allocasBefore)
+      temp = tempBefore;
+    lastFailure = std::move(failureBefore);
+    lastFailureShown = shownBefore;
+    lastFailureAsked = askedBefore;
+    if (failed || errors.size() != errorsBefore || hiddenErrors != hiddenBefore || !(pre.value || pre.evaluated))
+    {
+      errors.resize(errorsBefore);
+      hiddenErrors = hiddenBefore;
+      unattributedErrors = unattributedBefore;
+      continue;
+    }
+    PreEvaluated& kept = namedPre.emplace(key, std::move(pre)).first->second;
+    if (kept.data && !kept.text)
+      collect(collect, *kept.data);
+  }
 }
 
 auto codegen::Emitter::integerAddress(Expr* value) -> std::optional<int64_t>
@@ -777,7 +919,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   Restore<ParsedFile*> fileRestore(currentFile);
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
-  requiredConstant = constantRequired(v, def, t);
+  requiredConstant = GlobalScope::constantRequired(v, def, t);
   if (!value)
   {
     // No initializer: a class's default initialization, as globalForOnce asks constantData for it
@@ -888,6 +1030,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   if (auto mine = globalCache.find({v, classTy}); mine != globalCache.end())
   {
     buildThreadLocal(mine->second);
+    noteStartupRead(v, classTy, mine->second);
     return mine->second;
   }
   // Defined for good by another emitter (or by this one): its published answer, without the shared
@@ -898,6 +1041,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     threadLocalCache.emplace(known.name, known.threadLocalInit);
     const std::string& mine = globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, std::move(known.name)).first->second;
     buildThreadLocal(mine);
+    noteStartupRead(v, classTy, mine);
     return mine;
   }
   std::string name;
@@ -910,35 +1054,37 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   CollectedScope<const Ty*> measuredScope{globalLayouts, globalLayouts, measured};
   globalRan = &ran;
   globalLayouts = &measured;
-  // Not yet defined (and not under the lock already): its initializer evaluated first, the lock
-  // not held. What that noted and numbered is taken back unless globalForOnce takes the values.
+  // Defined by one emitter, which claims it (claimGlobal), without the shared lock: another emitter that needs it meanwhile
+  // waits for that definition alone, and takes its name or its failure as any later use does. Not yet defined: its
+  // initializer evaluated first, outside any other definition. What that noted and numbered is taken back unless
+  // globalForOnce takes the values.
+  std::pair<Decl*, const Ty*> key{v, classTy};
   PreEvaluated pre;
-  std::optional<GlobalClaim> claim; // (until it is defined: after the lock below)
+  std::optional<GlobalClaim> claim; // (until it is defined, or failed)
   size_t inlinedBefore = inlinedNow.size();
-  if (sharedDepth == 0)
+  bool outermost = sharedDepth == 0 && globalsDefining == 0;
+  // The evaluations of what its value names (preEvaluateNamed), for the definitions inside its own; those none took go.
+  struct NamedScope
+  {
+    ~NamedScope()
+    {
+      if (outermost)
+        named.clear();
+    }
+
+    std::map<std::pair<Decl*, const Ty*>, PreEvaluated>& named;
+    bool outermost;
+  } namedScope{namedPre, outermost};
+  GlobalClaimed claimed = claimGlobal(key);
+  if (claimed == GlobalClaimed::Mine)
+    claim.emplace(sh, key);
+  if (outermost && claimed == GlobalClaimed::Mine)
   {
     bool known;
     {
-      auto lock = sharedLock();
-      known = sh.failedGlobals.count({v, classTy}) ||
+      auto lock = sharedLock(); // (defined or failed before, its claim given up)
+      known = sh.failedGlobals.count(key) ||
               (classTy ? instanceGlobals.count("@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"") != 0 : globals.count(v) != 0);
-    }
-    if (!known)
-    {
-      // Evaluated by another emitter now: waited for (no lock is held here, and an evaluation
-      // before the lock waits for nothing), then taken as any later use takes it.
-      std::unique_lock claims(sh.claimsMutex);
-      if (sh.evaluating.count({v, classTy}))
-      {
-        sh.claimsChanged.wait(claims, [&] { return !sh.evaluating.count({v, classTy}); });
-        known = true;
-      }
-      else
-      {
-        sh.evaluating.insert({v, classTy});
-        claims.unlock();
-        claim.emplace(sh, std::pair<Decl*, const Ty*>{v, classTy});
-      }
     }
     if (!known)
     {
@@ -958,6 +1104,18 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       errors.resize(errorsBefore);
       if (fn.size() == fnBefore && allocas.size() == allocasBefore)
         temp = tempBefore;
+      if (pre.evaluated && pre.data && !pre.text && !sh.startupKeys.empty())
+        preEvaluateNamed(*pre.data, at);
+    }
+  }
+  else if (!outermost && !namedPre.empty())
+  {
+    // Named by the value of the global whose definition this one is inside: its evaluation made before that definition, if
+    // made.
+    if (auto named = namedPre.find(key); named != namedPre.end())
+    {
+      pre = std::move(named->second);
+      namedPre.erase(named);
     }
   }
   Restore<PreEvaluated*> preRestore(preEvaluated);
@@ -966,10 +1124,28 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   // Tile with them)
   preEvaluated = pre.value || pre.evaluated ? &pre : nullptr;
   {
-    auto lock = sharedLock(); // a global is defined (and its startup function emitted) once
-    std::pair<Decl*, const Ty*> key{v, classTy};
+    auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(key); failed != sh.failedGlobals.end())
       fail(at, failed->second);
+    if (claimed == GlobalClaimed::Held)
+    {
+      // Being defined (a use inside its own definition, or of two globals that name each other): its name, which its
+      // definition gives before it builds its value.
+      const std::string* defined = nullptr;
+      if (!classTy)
+      {
+        if (auto it = globals.find(v); it != globals.end())
+          defined = &it->second;
+      }
+      else if (auto it = instanceGlobals.find("@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\""); it != instanceGlobals.end())
+        defined = &it->second;
+      if (!defined)
+        unsupported(at, "the global " + shownVariable(v, classTy) + " before its definition named it (internal: a cycle of definitions)");
+      name = *defined;
+    }
+  }
+  if (claimed != GlobalClaimed::Held)
+  {
     size_t errorsBefore = errors.size();
     // Defined by whichever function uses it first, which depends on the threads' timing: the
     // temporaries it numbers (building a constant initializer) are not that function's, or its
@@ -978,6 +1154,13 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     size_t fnBefore = fn.size(), allocasBefore = allocas.size();
     try
     {
+      struct Defining
+      {
+        Defining(int& n) : n(n) { ++n; }
+        ~Defining() { --n; }
+
+        int& n;
+      } defining{globalsDefining};
       name = globalForOnce(v, at, classTy);
       if (fn.size() == fnBefore && allocas.size() == allocasBefore)
         temp = tempBefore;
@@ -985,30 +1168,87 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     catch (Unsupported&)
     {
       // Every use, the first one like the others, reports the global unusable and why (the
-      // same lines whichever use comes first). (A constant local of another function: why it is
+      // same lines whichever use comes first: the others wait for this claim). (A constant local of another function: why it is
       // none, refuseOutsideItsFunction's.)
-      std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + qualifiedName(v) + ", whose definition failed (" + lastFailure + ")";
-      sh.failedGlobals[key] = why;
+      std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + shownVariable(v, classTy) + ", whose definition failed (" + lastFailure + ")";
+      {
+        auto lock = sharedLock();
+        sh.failedGlobals[key] = why;
+      }
       ++sh.failuresRemembered;
       errors.resize(errorsBefore);
-      if (!pre.used && inlinedNow.size() > inlinedBefore)
+      if ((!pre.used || pre.captured) && inlinedNow.size() > inlinedBefore)
         inlinedNow.resize(inlinedBefore);
       fail(at, why);
     }
-    if (mayPublish()) // (not while another global's definition is under way: one used inside its own is not built yet)
-    {
-      auto init = threadLocalInits.find(name);
-      GlobalAnswer answer{name, init == threadLocalInits.end() ? std::string() : init->second};
-      threadLocalCache.emplace(name, answer.threadLocalInit);
-      sh.finalGlobals.publish(key, answer);
-    }
+  }
+  if (outermost) // (not while another global's definition is under way: one used inside its own is not built yet)
+  {
+    auto lock = sharedLock();
+    auto init = threadLocalInits.find(name);
+    GlobalAnswer answer{name, init == threadLocalInits.end() ? std::string() : init->second};
+    threadLocalCache.emplace(name, answer.threadLocalInit);
+    sh.finalGlobals.publish(key, answer);
   }
   claim.reset(); // defined (or failed): another emitter waiting for it goes on
-  if (!pre.used && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
+  if (!pre.used && !pre.captured && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
     inlinedNow.resize(inlinedBefore); // (another emitter defined it meanwhile: nothing of it is this function's)
   globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, name);
   buildThreadLocal(name);
+  noteStartupRead(v, classTy, name);
   return name;
+}
+
+auto codegen::Emitter::claimGlobal(std::pair<Decl*, const Ty*> key) -> GlobalClaimed
+{
+  std::unique_lock claims(sh.claimsMutex);
+  auto claimed = sh.evaluating.find(key);
+  if (claimed == sh.evaluating.end())
+  {
+    sh.evaluating.emplace(key, this);
+    return GlobalClaimed::Mine;
+  }
+  // Not waited for where the wait would never end: under the shared lock (which a definition takes for a moment; a server's
+  // build defines a constant again under it, on one emitter), or where the emitter defining it waits, through the claims it
+  // waits for, for one of this emitter's own (each waiting emitter waits for one claim, so the walk ends).
+  if (sharedDepth > 0)
+    return GlobalClaimed::Held;
+  const void* by = claimed->second;
+  for (size_t steps = 0; steps <= sh.claimWaits.size(); ++steps)
+  {
+    if (by == this)
+      return GlobalClaimed::Held;
+    auto waits = sh.claimWaits.find(by);
+    if (waits == sh.claimWaits.end())
+      break;
+    auto next = sh.evaluating.find(waits->second);
+    if (next == sh.evaluating.end())
+      break;
+    by = next->second;
+  }
+  sh.claimWaits[this] = key;
+  sh.claimsChanged.wait(claims, [&] { return !sh.evaluating.count(key); });
+  sh.claimWaits.erase(this);
+  return GlobalClaimed::Waited;
+}
+
+auto codegen::Emitter::noteStartupRead(VariableDecl* v, const Ty* classTy, const std::string& name) -> void
+{
+  // C++ leaves the order of class templates' instances' static members built at startup unspecified ([basic.start.dynamic]
+  // 1), and clang and gcc build one before the initializers that name it: `static i32 value = N + Sum<N - 1>::value;` gives
+  // Sum<100>::value 5050 there. Until 2026-12-14 kpp built them in the order of their names, Sum<100> before Sum<99>, and
+  // Sum<100>::value was 100, silently (spec templates/instance_static_member_is_built_before_the_initializers_that_name_it).
+  // So is a static member of an explicit specialization (`template<> struct Sum<0> { static i32 value = start(); };`), which
+  // C++ does not order before them either, where the primary template comes first in its file.
+  if (!startupReads)
+    return;
+  if (!classTy)
+  {
+    Decl* owner = global.owningClass(v);
+    if (!owner || owner->kind != NodeKind::ClassDecl || global.isTemplateContext(owner) || !global.primaryTemplateOf(static_cast<ClassDecl*>(owner)))
+      return;
+  }
+  startupReads->push_back(name);
 }
 
 auto codegen::Emitter::buildThreadLocal(const std::string& name) -> void
@@ -1025,7 +1265,7 @@ auto codegen::Emitter::buildThreadLocal(const std::string& name) -> void
       threadLocalCache.emplace(name, init);
   }
   if (!init.empty() && !currentFunctionName.empty() && currentFunctionName != init)
-    fn += "  call void " + init + "()" + bundle() + "\n";
+    append(fn, "  call void ", init, "()", bundle(), "\n");
 }
 
 auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classTy) -> std::string
@@ -1039,16 +1279,35 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     // declarations of the class's parameters).
     classArgs = global.definitionArgs(variableDefinition(v, classTy), global.classArgsOf(classTy));
     instanceName = "@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"";
-    auto found = instanceGlobals.find(instanceName);
-    if (found != instanceGlobals.end())
-      return found->second;
   }
-  else
   {
-    auto it = globals.find(v);
-    if (it != globals.end())
+    // (the maps other emitters' definitions add to meanwhile, each under its own claim)
+    auto lock = sharedLock();
+    if (classTy)
+    {
+      if (auto found = instanceGlobals.find(instanceName); found != instanceGlobals.end())
+        return found->second;
+    }
+    else if (auto it = globals.find(v); it != globals.end())
       return it->second;
   }
+  // A static member of a class template's instance whose initializer names another instance's is built inside it (the
+  // globals an initializer names are emitted where it names them): `static i32 value = N + Sum<N - 1>::value;` with no
+  // specialization to end it nested one instance in the next until the compiler's stack ran out, a crash, until 2026-12-14.
+  // C++ bounds nested instantiations (clang's "recursive template instantiation exceeded maximum depth of 1024"): past 1024
+  // such globals, one inside the other, the next is an error, and is not built (spec
+  // templates/constant_recursion_with_no_end_is_an_error_in_a_build_too).
+  static thread_local int nestedInstanceGlobals = 0;
+  bool pastNesting = classTy && nestedInstanceGlobals >= 1024;
+  struct Nesting
+  {
+    ~Nesting() { if (counted) --nested; }
+
+    int& nested;
+    bool counted;
+  } nesting{nestedInstanceGlobals, classTy != nullptr};
+  if (classTy)
+    ++nestedInstanceGlobals;
   // The global's initializer under its own arguments and class, not those of the function that
   // happened to use it first.
   ArgsScope argsScope(*this, classTy ? &classArgs : nullptr);
@@ -1067,7 +1326,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     unsupported(at, "a global of unknown type");
   // (`const auto NOTHING = ((void)0);`: no `@"NOTHING" = external global void`, which clang rejects.)
   if (types.unqualified(t)->kind == TyKind::Void)
-    fail(at, "the variable " + qualifiedName(v) + " is of type void, which holds no value");
+    fail(at, "the variable " + writtenName(v) + " is of type void, which holds no value");
   // A variable of C linkage (declared inside extern "C") has C's name, whatever namespace or
   // library scope it is declared in (design.md 16): http's `extern "C" char** environ`. (A
   // private one keeps its file's prefix, should the parser ever allow it: design.md 15 refuses
@@ -1084,13 +1343,26 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
                      : macroConstant ? "@\"kpp.macro." + sym(v->name.last().symbol) + "\""
                      : cName         ? "@\"" + sym(v->name.last().symbol) + "\""
                                      : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
-  if (classTy)
   {
-    instanceGlobals[instanceName] = name;
-    sh.instanceGlobalMembers[name] = {v, classTy};
+    // Its name, which a use inside its own definition takes (one that named it by another declaration of the member defines it
+    // meanwhile: its name, once).
+    auto lock = sharedLock();
+    if (classTy)
+    {
+      if (auto [it, added] = instanceGlobals.emplace(instanceName, name); !added)
+        return it->second;
+      sh.instanceGlobalMembers[name] = {v, classTy};
+    }
+    else if (auto [it, added] = globals.emplace(v, name); !added)
+      return it->second;
   }
-  else
-    globals[v] = name;
+  // Where its startup function runs, from the global alone: an explicit instantiation's static member where that is written,
+  // any other global where it is defined, whichever function or global's definition (and so whichever thread) defines it.
+  Restore<std::optional<Shared::Startup>> placeRestore(startupAt);
+  startupAt.reset();
+  if (classTy)
+    if (auto place = sh.instanceStartupPlaces.find(name); place != sh.instanceStartupPlaces.end())
+      startupAt = place->second;
   if (v->builtin == BUILTIN_EnumValues && v->parent)
   {
     // E::values: a constant array of the enumerators in declaration order.
@@ -1100,7 +1372,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     for (Decl* d : e->enumerators)
       if (d->kind == NodeKind::EnumeratorDecl)
         elements += std::string(elements.empty() ? "" : ", ") + element + " " + std::to_string(enumeratorValue(static_cast<EnumeratorDecl*>(d), enumeration));
-    decls += name + " = internal constant " + llType(t, at) + " [" + elements + "]\n";
+    append(decls, name, " = internal constant ", llType(t, at), " [", elements, "]\n");
     return name;
   }
   if (v->builtin == BUILTIN_EnumCount && v->parent && v->parent->kind == NodeKind::EnumDecl)
@@ -1114,7 +1386,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     return name;
   }
   if (v->builtin)
-    unsupported(at, "the object of the generated member " + qualifiedName(v)); // its value is the compiler's, not an initializer's
+    unsupported(at, "the object of the generated member " + writtenName(v)); // its value is the compiler's, not an initializer's
   std::string init = "zeroinitializer";
   bool constructed = false;
   const Ty* st = types.stripRef(t);
@@ -1126,7 +1398,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     // (a duplicate in the link) or, where the library's is not linked, a zero read as its value.
     // Declared once, however many declarations name it.
     if (declaredNames.claim(name))
-      decls += name + " = external global " + llType(st, at) + "\n";
+      append(decls, name, " = external global ", llType(st, at), "\n");
     return name;
   }
   // `static constexpr T ValuesPerOne = T(1) << Bits`: the initializer typed for this instantiation.
@@ -1134,7 +1406,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   ParsedFile* saved = currentFile;
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
-  requiredConstant = constantRequired(v, def, t);
+  requiredConstant = GlobalScope::constantRequired(v, def, t);
   // `thread_local IntrusiveList<CrashHookBase> CrashHooks::hooks;`: one per thread (TLS), built by
   // each thread at its first use (emitGlobalConstructor's perThread).
   bool threadLocal = ((v->flags | def->flags) & DF_ThreadLocal) != 0;
@@ -1225,11 +1497,19 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       // constant"): one the checker left to the code generator (its value needs exact layouts)
       // and that is no constant here either is an error, never a global built at startup, which
       // a global initialized before it reads as zero.
-      if (!evaluated && requiredConstant && !global.checkerErrorWithin(def->file, def->token, def->token))
-        error(def, std::string(((v->flags | def->flags) & DF_Constexpr) ? "the constexpr variable " : "the static member ") + sym(def->name.last().symbol) +
-                     (classTy ? " of " + types.toString(classTy, &symbols) : std::string()) +
-                     (((v->flags | def->flags) & DF_Constexpr) ? std::string() : std::string(", whose initializer in its class is a constant expression,")) +
-                     " is no constant the compiler could evaluate" + (notConstantWhy.empty() ? std::string() : ": " + notConstantWhy));
+      if (!evaluated && requiredConstant)
+      {
+        if (!global.checkerErrorWithin(def->file, def->token, def->token))
+          error(def, std::string(((v->flags | def->flags) & DF_Constexpr) ? "the constexpr variable " : "the static member ") + sym(def->name.last().symbol) +
+                       (classTy ? " of " + types.toString(classTy, &symbols) : std::string()) +
+                       (((v->flags | def->flags) & DF_Constexpr) ? std::string() : std::string(", whose initializer in its class is a constant expression,")) +
+                       " is no constant the compiler could evaluate" + (notConstantWhy.empty() ? std::string() : ": " + notConstantWhy));
+        // (an error, the checker's or this one, so nothing runs: no constructor either, whose initializer may name the next
+        // instance's global, as `N + Sum<N - 1>::value` with no specialization to end it does, each of them past the nesting
+        // limit again. Until 2026-12-14 the build never ended there, where the check without code stopped at the limit's error
+        // in 0.3 s: spec templates/constant_recursion_with_no_end_is_an_error_in_a_build_too.)
+        constructed = false;
+      }
     }
   }
   else if (needsConstruction(st, at))
@@ -1250,6 +1530,13 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       builtFirst = evaluated && constantHasVptr;
     }
   }
+  if (pastNesting && constructed)
+  {
+    error(def, "static members of class templates' instances nested more than 1024 deep (each one's initializer naming the next "
+               "one's, as a template recursion with no end does): " + sym(def->name.last().symbol) + " of " +
+               types.toString(classTy, &symbols) + " is not built");
+    constructed = false;
+  }
   currentFile = saved;
   // A thread_local that needs destroying is built by each thread at its first use, constant or not:
   // the destruction at the thread's exit is registered then (registerThreadExits).
@@ -1268,12 +1555,13 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     std::vector<const Ty*> layouts = globalLayouts ? *globalLayouts : std::vector<const Ty*>();
     std::sort(layouts.begin(), layouts.end());
     layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
+    auto lock = sharedLock();
     sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, std::move(bodies), std::move(layouts)};
   }
   // Defined in every module, merged by the linker (one instance per program). Two entries: the
   // shared text is sorted, and the definition (an `@` line) has to come after the struct types
   // (`%` lines) a constant initializer names; the comdat line (`$`) would sort first.
-  decls += "$" + name.substr(1) + " = comdat any\n";
+  append(decls, "$", name.substr(1), " = comdat any\n");
   // (A destructor may write: `const Lock lock;`'s, a const object's as any other's.)
   bool destroyed = !threadLocal && needsDestruction(st, at);
   decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
@@ -1285,7 +1573,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     Restore<std::optional<Shared::Startup>> startupRestore(startupAt);
     bool first = builtFirst && !threadLocal && !startupAt;
     if (first)
-      startupAt = Shared::Startup{0, 0, 0, std::string()};
+      startupAt = Shared::Startup{0, nullptr, nullptr, std::string()};
     emitGlobalConstructor(v, name, st, value, at, threadLocal, def, first ? Shared::GlobalBuild::BuildOnly : Shared::GlobalBuild::BuildAndExit);
     if (first)
       startupAt.reset();

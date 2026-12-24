@@ -2,6 +2,7 @@
 // Compile-time values and what literals, operators and conversions make of them (design.md,
 // "Compile-time evaluation: one interpreter"). The type checker's evaluator and the code
 // generator's compute with these, so that the two cannot disagree on a constant.
+#include "InlineVector.hpp"
 #include "lexer.hpp"
 #include "TypeTable.hpp"
 #include <cstdint>
@@ -11,6 +12,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+// The way to a part of a compile-time value from the whole, outermost first: an Object's parts are indexed (bases, then data
+// members, or elements).
+using ConstPath = InlineVector<size_t, 6>;
 
 // What an Address or a MemberPointer value names. Made once and shared, never changed.
 struct ConstTarget
@@ -32,7 +37,7 @@ struct ConstTarget
   // Address of a variable: the part of its value it points at, as an Object's parts are indexed
   // (bases, then data members, or elements), outermost first; empty for the whole variable. The
   // last index may be one past an array's end.
-  std::vector<size_t> path;
+  ConstPath path;
   // Address: one of the evaluation's own objects (a local, a parameter, a temporary) by its serial,
   // decl then null. Only the interpreter reads one: an evaluation whose result holds it is no
   // constant.

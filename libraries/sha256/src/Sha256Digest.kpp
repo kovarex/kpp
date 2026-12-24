@@ -1,6 +1,8 @@
 // A SHA-256 digest: 32 bytes.
 struct Sha256Digest
 {
+  u8 bytes[32];
+
   // Lowercase hex, 64 characters.
   std::String hex() const
   {
@@ -22,6 +24,4 @@ struct Sha256Digest
   bool operator==(const Sha256Digest& other) const { return Sha256::constantTimeEqual(this.view(), other.view()); }
 
   std::StringView view() const { return std::StringView((const char*)this.bytes, 32); }
-
-  u8 bytes[32];
 };

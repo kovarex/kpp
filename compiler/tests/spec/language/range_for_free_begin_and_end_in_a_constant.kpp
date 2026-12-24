@@ -1,0 +1,44 @@
+// spec: a range-for that the compiler runs, in a constant or a static assertion, calls the free begin(range) and end(range) as one that the program runs does: over an object it writes, over a const one, and a friend of a class template's instance
+// factorio: none; until 2026-12-22 such a loop was no constant
+struct Bag
+{
+  i32 values[4] = {1, 2, 3, 4};
+  i32 count = 3;
+};
+constexpr const i32* begin(const Bag& bag) { return bag.values; }
+constexpr const i32* end(const Bag& bag) { return bag.values + bag.count; }
+constexpr i32* begin(Bag& bag) { return bag.values; }
+constexpr i32* end(Bag& bag) { return bag.values + bag.count; }
+
+template <typename T> struct Row
+{
+  T cells[2] = {T(5), T(7)};
+
+  friend constexpr T* begin(Row& row) { return row.cells; }
+  friend constexpr T* end(Row& row) { return row.cells + 2; }
+};
+
+constexpr i32 total()
+{
+  Bag bag;
+  i32 sum = 0;
+  for (i32& value : bag)
+    value *= 2;
+  for (i32 value : bag)
+    sum += value;
+  const Bag fixed;
+  for (auto value : fixed)
+    sum += value;
+  Row<i64> row;
+  for (auto& cell : row)
+    sum += i32(cell);
+  return sum;
+}
+static_assert(total() == 30);
+constexpr i32 TOTAL = total();
+
+i32 main()
+{
+  std::println(TOTAL, " ", total());
+  return 0;
+}

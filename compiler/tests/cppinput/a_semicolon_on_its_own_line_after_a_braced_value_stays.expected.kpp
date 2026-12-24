@@ -1,0 +1,39 @@
+// cppinput: a `;` alone on its line after a value in braces, with an empty line between them, ends the declaration and stays
+// (Unreal's MetasoundMathNodes.cpp, whose text macros are written out so); one after a block or a statement is empty and goes
+template<typename T> struct Text { i32 length = 3; T value = T(2); };
+using Name = Text<char>;
+template<typename T>
+const Name displayName()
+{
+  static const Name name =
+    Name{}
+
+    ;
+  return name;
+}
+i32 other(i32 x)
+{
+  static const Text<i32> name = 
+    Text<i32>{}
+;
+
+  if (x > 0)
+  {
+    ++x;
+  }
+  return x + name.length;
+}
+Text<long> made()
+{
+  return Text<long>{5}
+  ;
+}
+i32 main()
+{
+  i32 (*twice)(i32) = [](i32 x) -> i32
+  {
+    return 2 * x;
+  }
+  ;
+  return displayName<i32>().length == 3 && other(1) == 5 && made().length == 5 && twice(2) == 4 ? 0 : 1;
+}

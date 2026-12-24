@@ -8,6 +8,8 @@
 // kept the macro's names: the two libraries' Mutex classes were one namespace's, and their constants `const auto
 // MUTEX_NAMESPACE = ...` two of one name.
 
+private using namespace first_mutex_namespace;
+
 i32 main()
 {
   Mutex mutex;

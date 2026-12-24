@@ -1,0 +1,61 @@
+// spec: a stream writes a Bitset, an ErrorCode and a filesystem::path, writes and reads quoted text, reads a pointer, and a temporary stream may stand before `<<` and `>>`, each as std's; the output is clang's with libstdc++
+// found by Blender's conversion (2026-12-22, draw_command.cc's `ss << std::bitset<8>(stencil)`, cryptomatte.cc's `std::istringstream(hex_encoded) >> std::hex >> result.hash`, 8 errors)
+std::String shown(const std::String& text, i32 width)
+{
+  std::OutStringStream s;
+  s << std::setw(width) << std::setfill('.') << std::quoted(text) << std::left << std::setw(width) << std::quoted("it's", '\'') << '|';
+  return s.str();
+}
+
+int main()
+{
+  // a Bitset, an ErrorCode, a path
+  std::OutStringStream values;
+  values << std::Bitset<8>(0b1011) << ' ' << std::setw(6) << std::Bitset<3>(5) << '\n';
+  values << std::ErrorCode(2, std::genericCategory()) << ' ' << std::ErrorCode() << '\n';
+  const std::filesystem::path file("shaders/a \"b\".glsl");
+  values << file << ' ' << std::filesystem::path("x") << '\n';
+  std::cout << values.str();
+
+  // quoted text, written and read back
+  std::cout << shown("say \"hi\\there\"", 20) << '\n' << shown("", 4) << '\n';
+  std::String name = "a b\\c \"d\"";
+  std::OutStringStream out;
+  out << std::quoted(name) << " plain " << std::quoted(std::StringView("x y")) << " \"open end";
+  std::InStringStream in(out.str());
+  std::String first, second, third, fourth;
+  in >> std::quoted(first) >> std::quoted(second) >> std::quoted(third);
+  std::cout << first << '|' << second << '|' << third << '|' << in.good();
+  in >> std::quoted(fourth);
+  std::cout << '|' << fourth << '|' << in.fail() << in.eof() << bool(in.flags() & std::Ios::skipws) << '\n';
+  std::filesystem::path back;
+  std::InStringStream("\"dir one/file\" rest") >> back;
+  std::cout << back.string() << '\n';
+
+  // a pointer, written and read back; hexadecimal without the prefix; no digits
+  i32 number = 7;
+  void* at = &number;
+  std::OutStringStream address;
+  address << at << " 1f 0 zz";
+  std::InStringStream addresses(address.str());
+  void* read = nullptr;
+  void* bare = nullptr;
+  void* none = &number;
+  void* failed = &number;
+  addresses >> read >> bare >> none;
+  std::cout << (read == at) << ' ' << *(i32*)read << ' ' << (usize)bare << ' ' << (none == nullptr) << ' ' << addresses.good();
+  addresses >> failed;
+  std::cout << ' ' << (failed == nullptr) << addresses.fail();
+  void* kept = &number;
+  addresses >> kept;
+  std::cout << ' ' << (kept == &number) << '\n';
+
+  // a temporary stream
+  u32 hash = 0;
+  std::InStringStream("ff80 12") >> std::hex >> hash;
+  i32 a = 0, b = 0;
+  const bool both = bool(std::InStringStream("3 4") >> a >> b);
+  std::cout << hash << ' ' << a + b << ' ' << both << ' ' << bool(std::InStringStream("x") >> a) << '\n';
+  std::cout << (std::OutStringStream() << "sum " << 1 + 2 << '\n').str();
+  return 0;
+}

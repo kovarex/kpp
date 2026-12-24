@@ -17,6 +17,7 @@ it is what the recipe gives.
 | `upstream/upstream.json`, `upstream/DIR/` | upstream's release: its name, version, URL and SHA-256, `directory` (DIR), and `files`, the SHA-256 of each file DIR holds: the files the conversion reads (and upstream's licence and readme), as released |
 | `convert/` | the recipe (below) |
 | `src/` | the conversion |
+| a folder of any other name that `build.kpp` gives a `root()` of its own | kpp code of the port's own, in the library's scope: what the conversion calls instead of C that is not converted (OpenSSL's `instructions/`, for upstream's assembly), through a declaration that `source-edits.txt` adds or upstream has. The passes and the checks build it with `src/`, and never change it |
 | `include/` | upstream's C headers, for C code that calls the library (`cInclude`) and for the ports whose recipes read them |
 | `tests/` | the library's tests in kpp (`kpp --test` in the port): the port's own, and `tests/converted/`, upstream's tests converted with the library (`convert/tests/`), the conversion's output as `src/` is; and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
 | `.gitattributes` | `* -text`, as kpp's own: every file checked out as committed, whatever `core.autocrlf` says (Git for Windows sets it true), so upstream's files keep their SHA-256s, `--check` compares the bytes the conversion writes, and a release's tree hash is the same from every machine |
@@ -32,7 +33,7 @@ below `libraries/NAME/`, and those of a library the recipe uses below `libraries
 | `defines.txt` | the defines the library's C build compiles with, `NAME` or `NAME=VALUE` a line |
 | `defines-windows.txt`, `defines-linux.txt`, `defines-freebsd.txt` | one platform's defines besides those (`convert.py` adds them to that platform's conversion and takes their names out of its `undefined.txt`) |
 | `undefined.txt` | the names the `#if` lines test that no build of the library defines; the conversion stops at any other undefined name |
-| `interface.txt` | the headers that are the library's interface, converted into its scope: a program writes `zlib::deflate` |
+| `interface.txt` | the headers that are the library's interface, converted into its scope: a program writes `zlib::deflate`. A header a line, by its name, or by the end of its path where another file of the conversion has its name (OpenSSL's `include/openssl/evp.h`, beside its `include/crypto/evp.h`); a line that names no file, or two, is an error |
 | `private-names.txt` | names the library keeps to its own files that the program declares too, renamed with their file's name |
 | `includes.txt` | its include directories, below `libraries/NAME/` (`.`, `../zlib`) |
 | `inputs.txt` | other libraries' C interfaces it reads, parsed with it and not written, below `libraries/` (`zlib/zlib.h`) |
@@ -59,11 +60,13 @@ python tools/ports/convert.py PORT --target linux --target windows-gnu=LLVM_MING
 `targets()` names (Windows, Linux and FreeBSD; Linux's and FreeBSD's with clang's predefined macros,
 `linux-predefines.txt` and `freebsd-predefines.txt`, and the game's defines beside them, as the game's C libraries
 are built: `--convert-game-defines`), makes the conversions one text (`if constexpr
-(config::platform == ...)` where they differ), then runs the passes: each literal 0 that is a pointer written
-`nullptr` (`fix-null.py`) and each name the unused checks report kept with `[[maybe_unused]]` (`tools/unused/fix.py`),
-from builds for each target. Last, the result must build for each target, debug and release, with the unused checks
-on. It writes `src/` and sets build.kpp's `converter` to this kpp's version; `--check` writes nothing and fails when
-`src/` is not, byte for byte, what the recipe gives (`--out DIR` writes the result elsewhere).
+(config::platform == ...)` where they differ) and compares it with each platform's own conversion (`check-merge.py`:
+with its choices made for the platform, each file must be the platform's own, token by token), then runs the passes:
+each literal 0 that is a pointer written `nullptr` (`fix-null.py`) and each name the unused checks report kept with
+`[[maybe_unused]]` (`tools/unused/fix.py`), from builds for each target. Last, the result must build for each target,
+debug and release, with the unused checks on. It writes `src/` and sets build.kpp's `converter` to this kpp's version;
+`--check` writes nothing and fails when `src/` is not, byte for byte, what the recipe gives (`--out DIR` writes the
+result elsewhere).
 
 - **The targets** decide what the passes see: a platform's own code is checked only by a build for it, so a
   conversion whose passes left one out can differ from one with it. Without `--target`, each platform of `targets()`

@@ -1,0 +1,7 @@
+// ThorVG's tvgCommon.h: the namespace opened at file scope for every file that includes it
+private using fmtlib::width;
+private using namespace vg;
+
+// macro written out at its uses: VG_IDENTITY
+
+inline f32 trace(const Matrix &m) { return m.e11 + m.e22; }

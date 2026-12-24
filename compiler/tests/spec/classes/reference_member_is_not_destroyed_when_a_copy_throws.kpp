@@ -1,0 +1,135 @@
+// spec: a compiler-made copy or move constructor that throws destroys the members made so far, never the object a reference member refers to: a class's, a class template's, one held in an array, one made by new, and a typed union's own members (copied, moved, or built with an alternative that throws)
+// factorio: the cleanup of TriggerContext's implicit copy (a `Surface& surface` before a std::Function) ran Surface::~Surface on the address of the reference itself, in Car::getStopTriggerContext, Projectile::hit and FluidStream::updateParticles
+i32 destroyed = 0;
+i32 alive = 0;
+i32 copiesLeft = 0;
+
+class Ground
+{
+public:
+  ~Ground() { ++destroyed; }
+
+  i32 size = 3;
+};
+
+class Part
+{
+public:
+  Part() { ++alive; }
+  Part(const Part&) { ++alive; }
+  ~Part() { --alive; }
+};
+
+class Thrower
+{
+public:
+  Thrower() { ++alive; }
+  Thrower(const Thrower&)
+  {
+    if (copiesLeft-- == 0)
+      throw std::RuntimeError("copy");
+    ++alive;
+  }
+  ~Thrower() { --alive; }
+};
+
+class Context
+{
+public:
+  Context(Ground& ground) : ground(ground), seen(ground) {}
+
+  Part before;
+  Ground& ground;
+  const Ground& seen;
+  Thrower thrower;
+};
+
+class Defaulted
+{
+public:
+  Defaulted(Ground& ground) : ground(ground) {}
+  Defaulted(const Defaulted&) = default;
+  Defaulted(Defaulted&&) = default;
+
+  Ground& ground;
+  Thrower thrower;
+};
+
+template<typename T>
+class Referring
+{
+public:
+  Referring(T target) : target(target) {}
+
+  T target;
+  Thrower thrower;
+};
+
+class Contexts
+{
+public:
+  Contexts(Ground& ground) : contexts{Context(ground), Context(ground)} {}
+
+  Context contexts[2];
+};
+
+Ground shared;
+
+class Refusing
+{
+public:
+  Refusing() { throw std::RuntimeError("made"); }
+};
+
+union enum class Action : u8
+{
+  { {Count, i32}, {Refuse, Refusing} }
+
+  Part part;
+  Ground& ground = shared;
+  Thrower thrower;
+};
+
+template<typename Make>
+void attempt(std::StringView what, i32 copies, Make make)
+{
+  copiesLeft = copies;
+  i32 before = alive;
+  bool threw = false;
+  try
+  {
+    make();
+  }
+  catch (const std::RuntimeError&)
+  {
+    threw = true;
+  }
+  std::println(what, ": threw ", threw, ", left ", alive - before, ", destroyed ", destroyed);
+}
+
+i32 main()
+{
+  Ground ground;
+  Context context(ground);
+  attempt("copy", 0, [&] { Context copy = context; std::println(copy.ground.size); });
+  attempt("move", 0, [&] { Context moved = std::move(context); std::println(moved.ground.size); });
+  attempt("new", 0, [&] { std::UniquePtr<Context> made(new Context(context)); std::println(made->ground.size); });
+  attempt("whole", 1, [&] { Context copy = context; std::println(copy.ground.size); });
+
+  Defaulted defaulted(ground);
+  attempt("defaulted copy", 0, [&] { Defaulted copy = defaulted; std::println(copy.ground.size); });
+  attempt("defaulted move", 0, [&] { Defaulted moved = std::move(defaulted); std::println(moved.ground.size); });
+
+  Referring<Ground&> referring(ground);
+  attempt("template", 0, [&] { Referring<Ground&> copy = referring; std::println(copy.target.size); });
+
+  copiesLeft = 2;
+  Contexts contexts(ground);
+  attempt("array", 1, [&] { Contexts copy = contexts; std::println(copy.contexts[1].ground.size); });
+
+  Action action = Action::Count(1);
+  attempt("union copy", 0, [&] { Action copy = action; std::println(copy.ground.size); });
+  attempt("union move", 0, [&] { Action moved = std::move(action); std::println(moved.ground.size); });
+  attempt("union alternative", 0, [&] { Action made(Action::Tag::Refuse); std::println(made.ground.size); });
+  return destroyed;
+}

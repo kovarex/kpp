@@ -1,0 +1,25 @@
+// cppinput: a switch whose labels are a stream's format flags (abseil's int128.cc, `switch (flags & std::Ios::basefield)
+// { case std::Ios::hex: ... case std::Ios::oct: ... default: ... }`) switches on their bits, the integers C++ compares:
+// kpp switches on no flags type.
+i32 Base(std::Ios::fmtflags flags) {
+  i32 base;
+  switch ((flags & std::Ios::basefield).bits()) {
+    case std::Ios::hex.bits():
+      base = 16;
+    case std::Ios::oct.bits():
+      base = 8;
+    default:  // std::Ios::dec
+      base = 10;
+  }
+  return base;
+}
+i32 main() {
+  std::OutStringStream os;
+  os << std::hex;
+  i32 failures = 0;
+  if (Base(os.flags()) != 16) ++failures;
+  if (Base(std::Ios::oct | std::Ios::showbase) != 8) ++failures;
+  if (Base(std::Ios::dec) != 10) ++failures;
+  if (Base(std::Ios::fmtflags()) != 10) ++failures;
+  return failures;
+}

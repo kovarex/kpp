@@ -1,0 +1,36 @@
+// cppinput: a member template that C++ names after `template`, `settings.template get<0>()` or `Info::template get<T>()`, is
+// the member, whose name nothing is written before: abseil's CompressedTuple and Blender's Any have a `get`, and where the
+// program has no function of the name it was written `settings.std::get<0>()`.
+
+template <typename... T>
+struct Packed
+{
+  std::Tuple<T...> all;
+  template <i32 I>
+  auto get() const { return std::get<I>(this->all) + 1; }
+};
+
+struct Sizes
+{
+  template <typename T>
+  static i32 get() { return i32(sizeof(T)); }
+};
+
+template <typename Info, typename T>
+i32 sizeBy() { return Info::get<T>(); }
+
+template <typename Settings>
+i32 first(const Settings& settings, const Settings* second) { return settings.get<0>() * 100 + second->get<1>(); }
+
+template <typename T>
+i32 bare(const std::Tuple<T, i32>& pair) { return std::get<1>(pair); }
+
+i32 main()
+{
+  Packed<i32, i16> packed{{4, 6}};
+  i32 byPosition = first(packed, &packed);
+  i32 byType = sizeBy<Sizes, f64>();
+  i32 found = bare(std::Tuple<char, i32>('a', 9));
+  std::print(byPosition, " ", byType, " ", found, "\n");
+  return 0;
+}

@@ -26,12 +26,39 @@ struct LocalStack
     size_t floor;
     Scope* classScope;
   };
-  // The symbol of an item that is a body's `using namespace N;` (decl the UsingDirectiveDecl):
-  // no name, a namespace for unqualified lookups to try.
+  // The symbol of an item that is a body's `using namespace N;` (decl the NamespaceDecl whose own scope N is, as the
+  // directive's place finds it): no name, a namespace for unqualified lookups to try.
   static constexpr uint32_t usingDirective = UINT32_MAX - 1;
   // The symbol of an item that only carries a nameless local's type for this walk (the hidden
   // object of structured bindings, while their get<i> calls are typed: Walker::tupleBindings).
   static constexpr uint32_t hiddenObject = UINT32_MAX - 2;
+  // Code of d's, no locals yet: it sees the private names of the file it is written in (writtenIn) and those of the lists that
+  // name it (code).
+  explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d) {}
+  // Code of file's in no declaration (an explicit instantiation's).
+  explicit LocalStack(const ParsedFile* file) : writtenIn(file) {}
+  // Code that is not known here, of file's where that is known.
+  static LocalStack unknown(const ParsedFile* file = nullptr)
+  {
+    LocalStack stack(file);
+    stack.codeKnown = false;
+    return stack;
+  }
+  // The code is stack's from here on.
+  void setCode(const LocalStack& stack)
+  {
+    writtenIn = stack.writtenIn;
+    code = stack.code;
+    codeKnown = stack.codeKnown;
+  }
+  // The same code without its locals: for a name looked up past them, in a class's scope or a namespace's.
+  LocalStack withoutLocals() const
+  {
+    LocalStack stack(writtenIn);
+    stack.setCode(*this);
+    return stack;
+  }
+
   size_t mark() const { return items.size(); }
   void pop(size_t mark) { items.resize(mark); }
   void push(uint32_t symbol, Decl* decl)
@@ -56,10 +83,19 @@ struct LocalStack
 
   std::vector<Item> items;
   std::vector<ClassFrame> classFrames;
-  // The file of the out-of-line member function walked (`int Manager::run() {...}` in another file than
-  // Manager's): its body's names see that file's private names (design.md 15), though its scope is its
-  // class's, which is another file's (privateScopeFor). Null: the scope's file.
+  // The file the code whose names are looked up is written in (privateFileFor), whose private names it sees (design.md 15):
+  // a walk's from its start (Walker::Walker), a declaration's in a context of its own (contextOf). Its scope does not always
+  // tell it: an out-of-line member function's (`int Manager::run() {...}` in another file than Manager's) is its class's,
+  // another file's, and a namespace's is every file's. Null: the file the scope tells.
   const ParsedFile* writtenIn = nullptr;
+  // The declaration the code is of, whose function or class (codePlaceOf) may name what is private to a list of functions and
+  // classes (design.md 15): the function whose signature or body it is, the template or the class whose header it is, the
+  // variable, alias or enumeration whose type or value it is. Null: in no declaration, or not known here (codeKnown).
+  const Decl* code = nullptr;
+  bool codeKnown = true;
+  // The file whose lists' names are all seen: a list's own names are looked up so (resolveListedName), as `private(step)
+  // struct State` beside `private(Belt) void step(State& state)` names a function private to another list of its file.
+  const ParsedFile* listsOf = nullptr;
   // The scope of the enum whose enumerators' values are walked or evaluated: `This` there names the class around the
   // enum (design.md 23c: the enum only in its methods), as the converter writes a static member there.
   const Scope* enumeratorValuesOf = nullptr;

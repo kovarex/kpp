@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "tpde/AssemblerCoff.hpp"
 #include "tpde/AssemblerElf.hpp"
 #include "tpde/AssignmentPartRef.hpp"
 #include "tpde/CompilerBase.hpp"
@@ -242,6 +243,140 @@ public:
   }
 };
 
+/// kpp: x86-64 Windows' calling convention (Win64), as LLVM 19's
+/// CC_X86_Win64_C: an argument per position, the first four in rcx, rdx, r8
+/// and r9 or in xmm0 to xmm3 by their bank, the others in 8-byte stack slots
+/// after the 32 bytes of shadow space every call reserves (the parts of an
+/// i128 one position each, split between registers and the stack too); a
+/// vararg call's floating-point argument in the first four is in the integer
+/// register of its position as well (vararg_shadow); values returned as
+/// SysV's. What the convention passes by a pointer to a copy (byval, x86_fp80,
+/// fp128, vectors) is an error, which leaves the function to LLVM. xmm6 to
+/// xmm15 are callee-saved on Windows: none is allocated, so none is saved.
+class CCAssignerWin64 : public CCAssigner {
+public:
+  static constexpr CCInfo Info{
+      .allocatable_regs =
+          0x003F'0000'FFFF & ~create_bitmask({AsmReg::BP, AsmReg::SP}),
+      .callee_saved_regs = create_bitmask({
+          AsmReg::BX,
+          AsmReg::SI,
+          AsmReg::DI,
+          AsmReg::R12,
+          AsmReg::R13,
+          AsmReg::R14,
+          AsmReg::R15,
+      }),
+      .arg_regs = create_bitmask({
+          AsmReg::CX,
+          AsmReg::DX,
+          AsmReg::R8,
+          AsmReg::R9,
+          AsmReg::XMM0,
+          AsmReg::XMM1,
+          AsmReg::XMM2,
+          AsmReg::XMM3,
+      }),
+      .red_zone_size = 0,
+  };
+
+  /// The shadow space a call reserves below its stack arguments.
+  static constexpr u32 SHADOW_SPACE = 32;
+
+private:
+  u32 positions = 0;
+  u32 ret_gp_cnt = 0, ret_xmm_cnt = 0;
+  Reg shadow_xmm = Reg::make_invalid(), shadow_gp = Reg::make_invalid();
+
+public:
+  CCAssignerWin64(bool vararg = false) : CCAssigner(Info) {
+    this->vararg = vararg;
+  }
+
+  void reset() override {
+    error = false;
+    positions = 0;
+    ret_gp_cnt = ret_xmm_cnt = 0;
+    shadow_xmm = shadow_gp = Reg::make_invalid();
+  }
+
+  void assign_arg(CCAssignment &arg) override {
+    static constexpr std::array<AsmReg, 4> gp_arg_regs{
+        AsmReg::CX, AsmReg::DX, AsmReg::R8, AsmReg::R9};
+    bool fits = !arg.byval && arg.size <= 8 &&
+                (arg.bank == RegBank{0} || arg.bank == RegBank{1});
+    if (!fits) {
+      // (a slot of the argument's size, so that the call's code stays valid
+      // until the function is given up)
+      error = true;
+      arg.stack_off = stack_size_for(positions);
+      positions += 1;
+      return;
+    }
+    if (positions < gp_arg_regs.size()) {
+      if (arg.bank == RegBank{0}) {
+        arg.reg = gp_arg_regs[positions];
+      } else {
+        arg.reg = Reg{AsmReg::XMM0 + positions};
+        if (vararg) {
+          shadow_xmm = arg.reg;
+          shadow_gp = gp_arg_regs[positions];
+        }
+      }
+    } else {
+      arg.stack_off = stack_size_for(positions);
+    }
+    positions += 1;
+  }
+
+  /// The bytes a call needs below its stack pointer: the shadow space and the
+  /// arguments past the fourth.
+  u32 get_stack_size() override { return stack_size_for(positions); }
+
+  /// The positions the arguments so far take: those of a vararg function's
+  /// fixed arguments, after which va_start finds the others.
+  u32 get_positions() const { return positions; }
+
+  /// The last argument's xmm register and the integer register a vararg call
+  /// also passes it in, once (invalid where there is none).
+  std::pair<Reg, Reg> take_vararg_shadow() {
+    std::pair<Reg, Reg> res{shadow_xmm, shadow_gp};
+    shadow_xmm = shadow_gp = Reg::make_invalid();
+    return res;
+  }
+
+  void assign_ret(CCAssignment &arg) override {
+    assert(!arg.byval && !arg.sret);
+    if (arg.bank == RegBank{0}) {
+      if (ret_gp_cnt + arg.consecutive < 2) {
+        arg.reg = Reg{ret_gp_cnt == 0 ? AsmReg::AX : AsmReg::DX};
+        ret_gp_cnt += 1;
+      } else {
+        error = true;
+      }
+    } else if (arg.bank == RegBank{1} && arg.size <= 8) {
+      if (ret_xmm_cnt + arg.consecutive < 2) {
+        arg.reg = Reg{ret_xmm_cnt == 0 ? AsmReg::XMM0 : AsmReg::XMM1};
+        ret_xmm_cnt += 1;
+      } else {
+        error = true;
+      }
+    } else {
+      error = true;
+    }
+  }
+
+private:
+  static u32 stack_size_for(u32 positions) {
+    return SHADOW_SPACE + 8 * (positions > 4 ? positions - 4 : 0);
+  }
+};
+
+/// kpp: whether a function's or a call's convention is Win64's.
+inline bool is_win64(const CCInfo &info) {
+  return &info == &CCAssignerWin64::Info;
+}
+
 struct PlatformConfig : CompilerConfigDefault {
   using Assembler = tpde::elf::AssemblerElfX64;
   using AsmReg = tpde::x64::AsmReg;
@@ -348,6 +483,168 @@ struct CompilerX64 : BaseTy<Adaptor, Derived, Config> {
   /// Symbol for __tls_get_addr.
   SymRef sym_tls_get_addr;
 
+  /// kpp: Win64: the function's stack probe, which touches each page of a
+  /// frame of rax bytes below the stack pointer and moves nothing:
+  /// MSVC's __chkstk, MinGW-w64's ___chkstk_ms (its compiler sets the name).
+  const char *chkstk_name = "__chkstk";
+  SymRef sym_chkstk;
+  /// kpp: Win64: where the function's sret pointer is kept (rbp-relative; 0:
+  /// none), which the function returns in rax.
+  i32 win64_sret_off = 0;
+
+  /// kpp: whether the objects written are COFF (Windows'), whose unwinding
+  /// reads each function's .pdata and .xdata, not .eh_frame.
+  static constexpr bool writes_coff =
+      std::is_base_of_v<coff::AssemblerCoff, typename Config::Assembler>;
+
+  /// kpp: COFF: the prologue finish_func wrote, `push rbp`, a push of each
+  /// callee-saved register, `push rax` where their count is odd, `lea rbp,
+  /// [rsp + frame_offset]` (`mov rbp, rsp` where it is 0) and the allocation:
+  /// each step's end as an offset from the function's start, which its unwind
+  /// codes name (win64_unwind_info).
+  struct PrologueLayout {
+    u8 push_rbp_end = 0;
+    u8 num_pushes = 0;    ///< callee-saved registers pushed after rbp
+    u8 push_regs[8] = {}; ///< (AsmReg ids, in the order pushed)
+    u8 push_ends[8] = {};
+    u8 pad_end = 0;       ///< push rax (8 bytes), 0: none
+    u8 frame_offset = 0;  ///< rbp - rsp where rbp is set: a multiple of 16
+    u8 set_rbp_end = 0;
+    u32 alloc = 0;        ///< bytes rsp is lowered by after that (0: none)
+    u8 alloc_end = 0;
+    u8 size = 0;          ///< the prologue's bytes
+  };
+
+  /// kpp: COFF: the UNWIND_INFO of a prologue (no handler): rbp the frame
+  /// register, so the unwinder takes rsp from it, wherever the body moved rsp
+  /// (a dynamic alloca, a call's arguments after one), and pops the pushes
+  /// from there.
+  static void win64_unwind_info(const PrologueLayout &layout,
+                                util::SmallVector<u8, 64> &out);
+
+  /// \name kpp: COFF: the scope table of `__C_specific_handler`
+  /// A function with a personality gets the handler in its UNWIND_INFO and,
+  /// as its language data, a table of scope entries: a range of code (the
+  /// calls of its invokes) and what the handler does for an exception raised
+  /// in a call there, a filter to call and the catch's code to continue at
+  /// (__except), or a funclet to call (__finally). The IR's layer gives each
+  /// invoke its chain of actions (coff_add_chain), the innermost first, and
+  /// sets coff_invoke_chain around the invoke's call; the calls are recorded
+  /// as the body emits them, so that finish_func makes a range of each
+  /// invoke's call (a range spans several invokes of one chain where no
+  /// other call is between them) and writes the entries in code order.
+  /// @{
+
+  /// An action of a chain: a filter (a function: its symbol) and the label of
+  /// the code an exception it accepts continues at (an __except entry); or,
+  /// with no filter, the label of a cleanup funclet the handler calls while
+  /// unwinding (a __finally entry: the funclet is its HandlerAddress, its
+  /// JumpTarget 0).
+  struct CoffScopeAction {
+    SymRef filter;
+    Label target;
+  };
+  util::SmallVector<CoffScopeAction, 16> coff_actions;
+  /// Chains of actions: (first action, count), by chain number - 1.
+  util::SmallVector<std::pair<u32, u32>, 8> coff_chains;
+
+  /// A call the body made, or a boundary no range may cross or start at (a
+  /// catch's target).
+  struct CoffCall {
+    u32 call_off; ///< where its call instruction starts (section offset)
+    u32 ret_off;  ///< its return address (call_off for a boundary)
+    u32 chain;    ///< 0: a call no invoke made; else its chain's number
+    u32 tag;      ///< the IR layer's number of the invoke (0: none)
+  };
+  static constexpr u32 COFF_BOUNDARY = ~0u;
+  util::SmallVector<CoffCall, 32> coff_calls;
+
+  /// Set by the IR layer while it compiles an invoke's call: the invoke's
+  /// chain number (0: no invoke) and its tag; a call made then is the
+  /// invoke's: a nop goes before it where it would start at the previous
+  /// call's return address or at a boundary (the range would hold them), and
+  /// one after it, so that the byte at its return address is a nop of its
+  /// own (never an epilogue's or a catch's first instruction; the range ends
+  /// after it).
+  u32 coff_invoke_chain = 0, coff_invoke_tag = 0;
+  /// The calls made while coff_invoke_chain was set.
+  u32 coff_invoke_calls = 0;
+
+  /// An entry of the last function's scope table, as written: its range and
+  /// its action (offsets are the section's, after the prologue's bytes are
+  /// removed).
+  struct CoffScopeEntry {
+    u32 begin, end;
+    SymRef filter;
+    u32 target_off;
+  };
+  util::SmallVector<CoffScopeEntry, 32> coff_entries;
+
+  /// Adds a chain of actions; returns its number.
+  u32 coff_add_chain(std::span<const CoffScopeAction> actions) {
+    coff_chains.emplace_back(coff_actions.size(), actions.size());
+    coff_actions.append(actions.begin(), actions.end());
+    return coff_chains.size();
+  }
+
+  /// Notes a call's instruction about to be written; returns its offset.
+  u32 coff_before_call();
+  /// Notes the call that started at call_off, just written.
+  void coff_after_call(u32 call_off);
+  /// Notes a boundary at the current offset (a catch's target).
+  void coff_boundary() {
+    u32 off = this->text_writer.offset();
+    coff_calls.push_back(CoffCall{off, off, COFF_BOUNDARY, 0});
+  }
+  /// The scope table of the function's calls (finish_func): coff_entries,
+  /// and its bytes and relocations for AssemblerCoff::add_unwind_info.
+  void coff_scope_table(
+      u32 skew,
+      util::SmallVector<u8, 64> &data,
+      util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> &relocs);
+  /// @}
+
+  /// \name kpp: COFF: cleanup funclets
+  /// A cleanup (a cleanuppad's blocks) is a funclet: a function of its own
+  /// that `__C_specific_handler` calls while an exception unwinds the frame,
+  /// as `funclet(abnormal, establisher)`, laid out after the parent's code
+  /// (Analyzer's funclet_region_begin). Its prologue `push rbp; sub rsp, N;
+  /// lea rbp, [rdx + frame_offset]` makes rbp the parent's (the establisher is
+  /// rbp - frame_offset, the parent's UNWIND_INFO's frame register less its
+  /// offset), so that it reads the parent's values from their slots; N, the
+  /// shadow space and the calls' stack arguments (16-aligned: rsp is 16-aligned
+  /// after the push), is patched in finish_func; its cleanupret is `add rsp, N;
+  /// pop rbp; ret`. The parent's epilogue goes before the first funclet, in a
+  /// form that the frame's size, which funclets' slots grow, does not change:
+  /// `lea rsp, [rbp - 8 x saved]; pop...; pop rbp; ret` (funclets save no
+  /// callee-saved register: CompilerBase's begin_funclet). Each funclet gets
+  /// its own RUNTIME_FUNCTION, without a handler; the parent's ends before
+  /// the first funclet.
+  /// @{
+
+  /// The funclets' starts (section offsets), in layout order.
+  util::SmallVector<u32, 8> coff_funclet_starts;
+  /// Where each funclet's `sub rsp, N` and each cleanupret's `add rsp, N`
+  /// hold N (an imm32 each).
+  util::SmallVector<u32, 8> coff_funclet_size_offs;
+  /// Where the parent's code ends (the first funclet's start; 0: no funclet).
+  u32 coff_parent_end = 0;
+  /// The parent's frame_offset (PrologueLayout's), which a funclet's prologue
+  /// adds to the establisher.
+  u32 coff_frame_offset = 0;
+
+  /// A funclet's code begins (CompilerBase's begin_funclet): the first writes
+  /// the parent's epilogue.
+  void funclet_begin(u32 funclet);
+  /// The prologue of the current funclet, its first code.
+  void coff_funclet_prologue();
+  /// A cleanupret: the current funclet's epilogue.
+  void coff_funclet_epilogue();
+  /// The parent's epilogue, which the body's returns jump to (finish_func's
+  /// where the function has no funclet).
+  void coff_parent_epilogue();
+  /// @}
+
   /// Helper class for building call sequences.
   class CallBuilder : public Base::template CallBuilderBase<CallBuilder> {
     u32 stack_adjust_off = 0;
@@ -358,6 +655,11 @@ struct CompilerX64 : BaseTy<Adaptor, Derived, Config> {
     /// Constructor.
     CallBuilder(Derived &compiler, CCAssigner &assigner)
         : Base::template CallBuilderBase<CallBuilder>(compiler, assigner) {}
+
+    using Base::template CallBuilderBase<CallBuilder>::add_arg;
+    /// kpp: an argument part, and Win64's copy of a vararg call's
+    /// floating-point argument in its integer register.
+    void add_arg(ValuePart &&vp, CCAssignment cca);
 
     void add_arg_byval(ValuePart &vp, CCAssignment &cca);
     void add_arg_stack(ValuePart &vp, CCAssignment &cca);
@@ -538,6 +840,10 @@ public:
   /// generate a function call for dynamic TLS access models.
   ScratchReg tls_get_addr(SymRef sym, TLSModel model);
 
+  /// kpp: Win64: the stack probe's call, rax holding the bytes to probe (the
+  /// probe keeps every other register but r10 and r11, and the flags).
+  void call_chkstk();
+
   bool has_cpu_feats(CPU_FEATURES feats) const {
     return ((cpu_feats & feats) == feats);
   }
@@ -561,6 +867,18 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_begin(
   func_ret_offs.clear();
   func_start_off = this->text_writer.offset();
   scalar_arg_count = vec_arg_count = 0xFFFF'FFFF;
+  win64_sret_off = 0; // kpp
+  if constexpr (writes_coff) { // kpp
+    coff_actions.clear();
+    coff_chains.clear();
+    coff_calls.clear();
+    coff_entries.clear();
+    coff_invoke_chain = coff_invoke_tag = coff_invoke_calls = 0;
+    coff_funclet_starts.clear();
+    coff_funclet_size_offs.clear();
+    coff_parent_end = coff_frame_offset = 0;
+  }
+  const bool win64 = is_win64(*this->cc_info);
 
   auto csr = this->cc_info->callee_saved_regs;
   assert(!(csr & ~this->register_file.bank_regs(Config::GP_BANK)) &&
@@ -573,14 +891,26 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_begin(
   this->stack.frame_size = 8 * (csr_logp + csr_higp);
   max_callee_stack_arg_size = 0;
 
-  // 11 bytes for push rbp/mov rbp, rsp/sub rsp
-  func_prologue_alloc = reg_save_size + 11;
+  // 11 bytes for push rbp/mov rbp, rsp/sub rsp (kpp: Win64's stack probe in
+  // place of the sub, mov eax, imm32; call chkstk; sub rsp, rax: 6 more;
+  // COFF's push rax and lea rbp, [rsp + disp8] in place of the mov: 3 more)
+  func_prologue_alloc =
+      reg_save_size + 11 + (win64 ? 6 : 0) + (writes_coff ? 3 : 0);
   this->text_writer.ensure_space(func_prologue_alloc);
   this->text_writer.cur_ptr() += func_prologue_alloc;
 
   // TODO(ts): support larger stack alignments?
 
-  if (this->adaptor->cur_is_vararg()) {
+  if (this->adaptor->cur_is_vararg() && win64) {
+    // kpp: Win64: the four registers' arguments in their shadow space, above
+    // the return address, where the stack's arguments follow them: va_start's
+    // list is a pointer into it.
+    this->stack.frame_used = true;
+    ASM(MOV64mr, FE_MEM(FE_BP, 0, FE_NOREG, 16), FE_CX);
+    ASM(MOV64mr, FE_MEM(FE_BP, 0, FE_NOREG, 24), FE_DX);
+    ASM(MOV64mr, FE_MEM(FE_BP, 0, FE_NOREG, 32), FE_R8);
+    ASM(MOV64mr, FE_MEM(FE_BP, 0, FE_NOREG, 40), FE_R9);
+  } else if (this->adaptor->cur_is_vararg()) {
     this->stack.frame_used = true;
     this->stack.frame_size += 6 * 8 + 8 * 16;
     reg_save_frame_off = this->stack.frame_size;
@@ -626,6 +956,17 @@ template <IRAdaptor Adaptor,
 std::optional<i32>
     CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_assign_arg_part(
         ValuePart &&vp, CCAssignment cca) {
+  if (cca.sret && is_win64(*this->cc_info)) {
+    // kpp: Win64 returns the sret pointer in rax: kept where the epilogue
+    // reads it (gen_func_epilog).
+    if (cca.reg.valid()) {
+      win64_sret_off = this->allocate_stack_slot(8);
+      ASM(MOV64mr, FE_MEM(FE_BP, 0, FE_NOREG, win64_sret_off), AsmReg{cca.reg});
+    } else {
+      this->stack.frame_used = true;
+      win64_sret_off = 0x10 + cca.stack_off;
+    }
+  }
   if (cca.reg.valid()) [[likely]] {
     vp.set_value_reg(this, cca.reg);
     // Mark register as allocatable as soon as it is assigned. If the argument
@@ -666,7 +1007,12 @@ template <IRAdaptor Adaptor,
           typename Config>
 void CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_end(
     CCAssigner *cc_assigner) {
-  if (this->adaptor->cur_is_vararg()) [[unlikely]] {
+  if (this->adaptor->cur_is_vararg() && is_win64(*this->cc_info)) {
+    // kpp: the first argument past the fixed ones, in the shadow space or
+    // after it: 8 bytes per position from rbp+16.
+    auto *win64 = static_cast<CCAssignerWin64 *>(cc_assigner);
+    this->var_arg_stack_off = 0x10 + 8 * win64->get_positions();
+  } else if (this->adaptor->cur_is_vararg()) [[unlikely]] {
     // TODO: get this from CCAssigner?
     auto arg_regs = this->register_file.allocatable & this->cc_info->arg_regs;
     u64 gp_regs = arg_regs & this->register_file.bank_regs(Config::GP_BANK);
@@ -693,11 +1039,87 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   u32 num_saved_regs = 0;
   u32 rsp_adjustment = 0;
   u32 eh_prologue_adjust = 0;
+  const bool win64 = is_win64(*this->cc_info); // kpp
+  PrologueLayout layout;                       // kpp
+  u32 chkstk_call_off = 0;                     // kpp: (0: no probe)
 
   // NB: code alignment factor 1, data alignment factor -8.
-  this->text_writer.eh_begin_fde(this->get_personality_sym());
+  // (kpp: COFF: .eh_frame is not written, and its personality's pointer, a
+  // global of its own, would be: the handler goes to .xdata)
+  if constexpr (writes_coff) {
+    this->text_writer.eh_begin_fde(SymRef());
+  } else {
+    this->text_writer.eh_begin_fde(this->get_personality_sym());
+  }
 
-  if (needs_stack_frame) {
+  if constexpr (writes_coff) {
+    if (needs_stack_frame) {
+      // kpp: COFF: Windows' unwinder, once rbp is set, takes rsp from it and
+      // then undoes the steps before, so every push comes before it: push rbp,
+      // the callee-saved registers, push rax where they leave rsp 8 bytes off
+      // 16, then rbp at what rsp was after push rbp (where the body's frame
+      // offsets count from), then the allocation. (The stack holds what it
+      // holds after the ELF prologue below.)
+      auto *prologue_ptr = this->text_writer.begin_ptr() + func_start_off;
+      auto *write_ptr = prologue_ptr;
+      write_ptr += fe64_PUSHr(write_ptr, 0, FE_BP);
+      layout.push_rbp_end = write_ptr - prologue_ptr;
+      for (auto reg : util::BitSetIterator{saved_regs}) {
+        assert(reg <= AsmReg::R15);
+        write_ptr +=
+            fe64_PUSHr(write_ptr, 0, AsmReg{static_cast<AsmReg::REG>(reg)});
+        layout.push_regs[num_saved_regs] = reg;
+        layout.push_ends[num_saved_regs] = write_ptr - prologue_ptr;
+        ++num_saved_regs;
+      }
+      layout.num_pushes = num_saved_regs;
+      assert(
+          (!this->stack.has_dynamic_alloca || max_callee_stack_arg_size == 0) &&
+          "stack with dynamic alloca must adjust stack pointer at call sites");
+      u32 final_frame_size = util::align_up(
+          this->stack.frame_size + max_callee_stack_arg_size, 16);
+      rsp_adjustment = final_frame_size - num_saved_regs * 8;
+      u32 pad = num_saved_regs % 2 ? 8 : 0;
+      assert(rsp_adjustment >= pad);
+      if (pad != 0) {
+        write_ptr += fe64_PUSHr(write_ptr, 0, FE_AX);
+        layout.pad_end = write_ptr - prologue_ptr;
+      }
+      layout.frame_offset = num_saved_regs * 8 + pad;
+      // (the funclets' prologues add it: the parent's registers are those it
+      // had when the funclets began, CompilerBase's rule (c))
+      assert(coff_parent_end == 0 || layout.frame_offset == coff_frame_offset);
+      if (layout.frame_offset == 0) {
+        write_ptr += fe64_MOV64rr(write_ptr, 0, FE_BP, FE_SP);
+      } else {
+        auto at = FE_MEM(FE_SP, 0, FE_NOREG, layout.frame_offset);
+        write_ptr += fe64_LEA64rm(write_ptr, 0, FE_BP, at);
+      }
+      layout.set_rbp_end = write_ptr - prologue_ptr;
+      bool needs_rsp_adjustment = pad != 0 || this->stack.generated_call ||
+                                  this->stack.has_dynamic_alloca ||
+                                  rsp_adjustment > this->cc_info->red_zone_size;
+      if (!needs_rsp_adjustment) {
+        rsp_adjustment = 0;
+      }
+      u32 alloc = rsp_adjustment - pad;
+      if (win64 && alloc >= 4096) {
+        // Win64: a frame of a page or more is probed first, page by page (the
+        // guard page below the stack grows it), as LLVM does.
+        write_ptr += fe64_MOV32ri(write_ptr, 0, FE_AX, alloc);
+        chkstk_call_off = write_ptr - prologue_ptr;
+        write_ptr += fe64_CALL(write_ptr, 0, write_ptr + 5);
+        write_ptr += fe64_SUB64rr(write_ptr, 0, FE_SP, FE_AX);
+      } else if (alloc != 0) {
+        write_ptr += fe64_SUB64ri(write_ptr, 0, FE_SP, alloc);
+      }
+      layout.alloc = alloc;
+      layout.alloc_end = write_ptr - prologue_ptr;
+      prologue_size = write_ptr - prologue_ptr;
+      layout.size = prologue_size;
+      assert(prologue_size <= func_prologue_alloc);
+    }
+  } else if (needs_stack_frame) {
     if (!func_ret_offs.empty()) {
       this->text_writer.eh_write_inst(dwarf::DW_CFA_remember_state);
     }
@@ -811,17 +1233,23 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
       }
       // TODO: if the calling convention doesn't guarantee a red zone, we must
       // emit a CFA_restore for every single pop instruction.
-      assert(this->cc_info->red_zone_size >= num_saved_regs * 8 &&
+      // (kpp: Windows' unwinding reads .pdata and .xdata, which describe the
+      // prologue alone, and finds an epilogue by its code: COFF writes no
+      // .eh_frame)
+      assert((writes_coff ||
+              this->cc_info->red_zone_size >= num_saved_regs * 8) &&
              "unwind info incorrect for calling conv without red zone");
       for (auto reg : util::BitSetIterator<true>{saved_regs}) {
         ASMNC(POPr, AsmReg(reg));
       }
       ASMNC(POPr, FE_BP);
 
-      u32 body_start = func_start_off + func_prologue_alloc;
-      this->text_writer.eh_advance(this->text_writer.offset() - body_start +
-                                   eh_prologue_adjust);
-      this->text_writer.eh_write_inst(dwarf::DW_CFA_restore_state);
+      if constexpr (!writes_coff) {
+        u32 body_start = func_start_off + func_prologue_alloc;
+        this->text_writer.eh_advance(this->text_writer.offset() - body_start +
+                                     eh_prologue_adjust);
+        this->text_writer.eh_write_inst(dwarf::DW_CFA_restore_state);
+      }
     }
     ASMNC(RET);
   }
@@ -831,14 +1259,374 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   // TODO(ts): honor cur_needs_unwind_info
   this->text_writer.remove_prologue_bytes(func_start_off + prologue_size,
                                           func_prologue_alloc - prologue_size);
+  if (chkstk_call_off != 0) { // kpp
+    if (!sym_chkstk.valid()) [[unlikely]] {
+      sym_chkstk = this->assembler.sym_add_undef(chkstk_name,
+                                                 Assembler::SymBinding::GLOBAL);
+    }
+    this->text_writer.reloc_prologue(sym_chkstk,
+                                     Config::Assembler::R_X64_CALL,
+                                     func_start_off + chkstk_call_off + 1,
+                                     -4);
+  }
   auto func_size = this->text_writer.offset() - func_start_off;
   auto func_sym = this->func_syms[func_idx];
   auto func_sec = this->text_writer.get_sec_ref();
   this->assembler.sym_def(func_sym, func_sec, func_start_off, func_size);
   this->text_writer.eh_end_fde();
   this->text_writer.except_encode_func();
+  if (needs_stack_frame) { // kpp: (rbp's push counts as a saved register)
+    derived()->debug_frame(DebugFrame{
+        .prologue_size = prologue_size,
+        .has_frame = true,
+        .frame_size = 8 + num_saved_regs * 8 + rsp_adjustment,
+        .saved_size = 8 + num_saved_regs * 8,
+        .dynamic_alloca = this->stack.has_dynamic_alloca});
+  } else {
+    derived()->debug_frame(DebugFrame{});
+  }
   derived()->debug_function_done(func_idx, func_sec, func_start_off, func_size,
                                  func_prologue_alloc - prologue_size); // kpp
+  if constexpr (writes_coff) {
+    // kpp: a function without a frame (a leaf that moves no rsp) needs none:
+    // the unwinder takes its return address from rsp.
+    const u32 skew = func_prologue_alloc - prologue_size;
+    util::SmallVector<u8, 64> table;
+    util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> table_relocs;
+    coff_scope_table(skew, table, table_relocs);
+    // (the parent's code: the whole function where there is no funclet)
+    u32 parent_end = func_start_off + func_size;
+    if (coff_parent_end != 0) {
+      parent_end = coff_parent_end -= skew;
+    }
+    if (needs_stack_frame) {
+      util::SmallVector<u8, 64> unwind_info;
+      win64_unwind_info(layout, unwind_info);
+      if (coff_entries.empty()) {
+        this->assembler.add_unwind_info(
+            func_sec, func_start_off, parent_end, unwind_info);
+      } else {
+        // (the handler is called both to find a filter that takes an
+        // exception and while unwinding, to call the __finally funclets, as
+        // LLVM's `.seh_handler __C_specific_handler, @unwind, @except`)
+        unwind_info[0] |= (coff::UNW_FLAG_EHANDLER | coff::UNW_FLAG_UHANDLER)
+                          << 3;
+        this->assembler.add_unwind_info(func_sec,
+                                        func_start_off,
+                                        parent_end,
+                                        unwind_info,
+                                        derived()->cur_personality_func(),
+                                        table,
+                                        table_relocs);
+      }
+    } else {
+      // (an invoke is a call, which makes a frame)
+      assert(coff_entries.empty());
+    }
+    if (coff_parent_end != 0) {
+      assert(needs_stack_frame && func_ret_offs.empty());
+      // (each funclet's frame: its calls' shadow space and stack arguments,
+      // the function's largest, 16-aligned as rsp is after its push rbp)
+      u32 alloc =
+          util::align_up(std::max(max_callee_stack_arg_size, u32(32)), 16);
+      u8 *text_data = this->text_writer.begin_ptr();
+      for (u32 &off : coff_funclet_size_offs) {
+        off -= skew;
+        std::memcpy(text_data + off, &alloc, sizeof(u32));
+      }
+      for (u32 &start : coff_funclet_starts) {
+        start -= skew;
+      }
+      // (UNWIND_INFO of `push rbp` (1 byte) and `sub rsp, imm32` (7 more),
+      // which `lea rbp, [rdx + disp8]` (4 more) follows: no frame register,
+      // rbp the parent's only to the funclet's code)
+      util::SmallVector<u8, 64> info;
+      info.push_back(coff::UNWIND_INFO_VERSION | coff::UNW_FLAG_NHANDLER << 3);
+      info.push_back(12);
+      if (alloc <= 128) {
+        info.push_back(2);
+        info.push_back(0);
+        info.push_back(8);
+        info.push_back(u8(coff::UWOP_ALLOC_SMALL | (alloc / 8 - 1) << 4));
+      } else {
+        assert(alloc <= 512 * 1024 - 8);
+        info.push_back(3);
+        info.push_back(0);
+        info.push_back(8);
+        info.push_back(u8(coff::UWOP_ALLOC_LARGE));
+        info.push_back(u8(alloc / 8));
+        info.push_back(u8(alloc / 8 >> 8));
+      }
+      info.push_back(1);
+      info.push_back(u8(coff::UWOP_PUSH_NONVOL | AsmReg::BP << 4));
+      while (info.size() % 4 != 0) {
+        info.push_back(0); // (the slots are an even count)
+      }
+      for (u32 i = 0; i < coff_funclet_starts.size(); ++i) {
+        u32 end = i + 1 < coff_funclet_starts.size()
+                      ? coff_funclet_starts[i + 1]
+                      : func_start_off + func_size;
+        this->assembler.add_unwind_info(
+            func_sec, coff_funclet_starts[i], end, info);
+      }
+    }
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+u32 CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_before_call() {
+  // kpp
+  this->text_writer.ensure_space(16);
+  if (coff_invoke_chain != 0) {
+    // (an invoke's range starts at its call: not at the return address of
+    // the call before it, nor at a catch's target)
+    if (!coff_calls.empty() &&
+        coff_calls.back().ret_off == this->text_writer.offset()) {
+      *this->text_writer.cur_ptr()++ = 0x90;
+    }
+  }
+  return this->text_writer.offset();
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_after_call(
+    u32 call_off) {
+  // kpp
+  u32 ret_off = this->text_writer.offset();
+  coff_calls.push_back(
+      CoffCall{call_off, ret_off, coff_invoke_chain, coff_invoke_tag});
+  if (coff_invoke_chain != 0) {
+    ++coff_invoke_calls;
+    this->text_writer.ensure_space(1);
+    *this->text_writer.cur_ptr()++ = 0x90;
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::funclet_begin(
+    u32 funclet) {
+  // kpp
+  if constexpr (writes_coff) {
+    if (funclet == 1) {
+      coff_parent_epilogue();
+      coff_parent_end = this->text_writer.offset();
+      // (the prologue finish_func writes: rule (c) keeps the registers it
+      // saves those the parent clobbered)
+      u32 saved = std::popcount(this->register_file.clobbered &
+                                this->cc_info->callee_saved_regs);
+      coff_frame_offset = util::align_up(saved * 8, 16);
+    }
+    assert(funclet == coff_funclet_starts.size() + 1);
+    coff_funclet_starts.push_back(this->text_writer.offset());
+  } else {
+    TPDE_FATAL("funclets are COFF's");
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_funclet_prologue() {
+  // kpp: `push rbp; sub rsp, imm32; lea rbp, [rdx + disp8]`, its size and N
+  // fixed (finish_func's UNWIND_INFO and patch)
+  assert(coff_frame_offset < 128);
+  const u8 prologue[] = {
+      0x55,                   // push rbp
+      0x48, 0x81, 0xEC, 0, 0, 0, 0, // sub rsp, imm32
+      0x48, 0x8D, 0x6A, u8(coff_frame_offset), // lea rbp, [rdx + disp8]
+  };
+  static_assert(sizeof(prologue) == 12);
+  this->text_writer.ensure_space(sizeof(prologue));
+  coff_funclet_size_offs.push_back(this->text_writer.offset() + 4);
+  std::memcpy(this->text_writer.cur_ptr(), prologue, sizeof(prologue));
+  this->text_writer.cur_ptr() += sizeof(prologue);
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_funclet_epilogue() {
+  // kpp: `add rsp, imm32; pop rbp; ret` (N patched by finish_func)
+  const u8 epilogue[] = {
+      0x48, 0x81, 0xC4, 0, 0, 0, 0, // add rsp, imm32
+      0x5D,                         // pop rbp
+      0xC3,                         // ret
+  };
+  this->text_writer.ensure_space(sizeof(epilogue));
+  coff_funclet_size_offs.push_back(this->text_writer.offset() + 3);
+  std::memcpy(this->text_writer.cur_ptr(), epilogue, sizeof(epilogue));
+  this->text_writer.cur_ptr() += sizeof(epilogue);
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_parent_epilogue() {
+  // kpp: the body's returns jump here (the last one, just before, falls
+  // through); rsp from rbp, as the frame's size is not known yet: `lea rsp,
+  // [rbp - 8 x saved]` (rbp's disp8 0 where none is saved: Windows' unwinder
+  // knows an epilogue by `add rsp` or `lea rsp`, not by `mov rsp, rbp`).
+  if (func_ret_offs.empty()) {
+    return;
+  }
+  u8 *text_data = this->text_writer.begin_ptr();
+  if (func_ret_offs.back() == this->text_writer.offset() - 5) {
+    this->text_writer.cur_ptr() -= 5;
+    func_ret_offs.pop_back();
+  }
+  for (auto ret_off : func_ret_offs) {
+    fe64_JMP(text_data + ret_off, FE_JMPL, this->text_writer.cur_ptr());
+  }
+  func_ret_offs.clear();
+  derived()->debug_epilogue(this->text_writer.offset());
+  auto saved = this->register_file.clobbered & this->cc_info->callee_saved_regs;
+  this->text_writer.ensure_space(32);
+  i32 reg_save_size = std::popcount(saved) * 8;
+  ASMNC(LEA64rm, FE_SP, FE_MEM(FE_BP, 0, FE_NOREG, -reg_save_size));
+  for (auto reg : util::BitSetIterator<true>{saved}) {
+    ASMNC(POPr, AsmReg(reg));
+  }
+  ASMNC(POPr, FE_BP);
+  ASMNC(RET);
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_scope_table(
+    u32 skew,
+    util::SmallVector<u8, 64> &data,
+    util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> &relocs) {
+  // kpp: the offsets of the body move down by skew, the prologue's bytes
+  // finish_func removed (labels follow it by themselves).
+  for (CoffCall &call : coff_calls) {
+    call.call_off -= skew;
+    call.ret_off -= skew;
+  }
+  coff_entries.clear();
+  data.clear();
+  relocs.clear();
+  // (a range per invoke's call, from its instruction to just past its return
+  // address, the nop after it; extended over the next call while that is
+  // an invoke of the same chain)
+  struct Range {
+    u32 begin, end, chain;
+  };
+  util::SmallVector<Range, 16> ranges;
+  u32 prev_chain = 0;
+  for (const CoffCall &call : coff_calls) {
+    if (call.chain == 0 || call.chain == COFF_BOUNDARY) {
+      prev_chain = 0;
+      continue;
+    }
+    if (prev_chain == call.chain) {
+      ranges.back().end = call.ret_off + 1;
+    } else {
+      ranges.push_back(Range{call.call_off, call.ret_off + 1, call.chain});
+    }
+    prev_chain = call.chain;
+  }
+  for (const Range &range : ranges) {
+    auto [first, count] = coff_chains[range.chain - 1];
+    for (u32 i = first; i < first + count; ++i) {
+      const CoffScopeAction &action = coff_actions[i];
+      coff_entries.push_back(
+          CoffScopeEntry{range.begin,
+                         range.end,
+                         action.filter,
+                         this->text_writer.label_offset(action.target)});
+    }
+  }
+  if (coff_entries.empty()) {
+    return;
+  }
+  // (C_SCOPE_TABLE: a count, then each entry's BeginAddress, EndAddress,
+  // HandlerAddress (the filter) and JumpTarget (the catch), image-relative;
+  // a __finally entry's HandlerAddress the funclet, its JumpTarget 0)
+  SymRef text = this->assembler.section_symbol(this->text_writer.get_sec_ref());
+  auto put = [&data](u32 value) {
+    for (u32 i = 0; i < 4; ++i) {
+      data.push_back(u8(value >> (8 * i)));
+    }
+  };
+  put(coff_entries.size());
+  for (const CoffScopeEntry &entry : coff_entries) {
+    u32 at = data.size();
+    put(0);
+    put(0);
+    put(0);
+    put(0);
+    relocs.push_back({at, text, i32(entry.begin)});
+    relocs.push_back({at + 4, text, i32(entry.end)});
+    if (entry.filter.valid()) {
+      relocs.push_back({at + 8, entry.filter, 0});
+      relocs.push_back({at + 12, text, i32(entry.target_off)});
+    } else {
+      relocs.push_back({at + 8, text, i32(entry.target_off)});
+    }
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::win64_unwind_info(
+    const PrologueLayout &layout, util::SmallVector<u8, 64> &out) {
+  // kpp: the codes undo the prologue's steps, its last first.
+  util::SmallVector<u16, 24> codes;
+  auto code = [&codes](u8 end, u8 op, u8 info) {
+    codes.push_back(u16(end | op << 8 | info << 12));
+  };
+  if (layout.alloc != 0) {
+    assert(layout.alloc % 8 == 0);
+    if (layout.alloc <= 128) {
+      code(layout.alloc_end, coff::UWOP_ALLOC_SMALL, layout.alloc / 8 - 1);
+    } else if (layout.alloc <= 512 * 1024 - 8) {
+      code(layout.alloc_end, coff::UWOP_ALLOC_LARGE, 0);
+      codes.push_back(u16(layout.alloc / 8));
+    } else {
+      code(layout.alloc_end, coff::UWOP_ALLOC_LARGE, 1);
+      codes.push_back(u16(layout.alloc));
+      codes.push_back(u16(layout.alloc >> 16));
+    }
+  }
+  code(layout.set_rbp_end, coff::UWOP_SET_FPREG, 0);
+  if (layout.pad_end != 0) {
+    code(layout.pad_end, coff::UWOP_ALLOC_SMALL, 0);
+  }
+  for (u32 i = layout.num_pushes; i-- > 0;) {
+    code(layout.push_ends[i], coff::UWOP_PUSH_NONVOL, layout.push_regs[i]);
+  }
+  code(layout.push_rbp_end, coff::UWOP_PUSH_NONVOL, AsmReg::BP);
+
+  assert(layout.frame_offset % 16 == 0 && layout.frame_offset <= 240);
+  u32 count = codes.size();
+  if (count % 2 != 0) {
+    codes.push_back(0); // (the slots are an even count, the last not counted)
+  }
+  out.clear();
+  out.push_back(coff::UNWIND_INFO_VERSION | coff::UNW_FLAG_NHANDLER << 3);
+  out.push_back(layout.size);
+  out.push_back(u8(count));
+  out.push_back(u8(AsmReg::BP | (layout.frame_offset / 16) << 4));
+  for (u16 slot : codes) {
+    out.push_back(u8(slot));
+    out.push_back(u8(slot >> 8));
+  }
 }
 
 template <IRAdaptor Adaptor,
@@ -848,6 +1636,7 @@ template <IRAdaptor Adaptor,
 void CompilerX64<Adaptor, Derived, BaseTy, Config>::reset() {
   func_ret_offs.clear();
   sym_tls_get_addr = {};
+  sym_chkstk = {}; // kpp
   Base::reset();
 }
 
@@ -856,6 +1645,11 @@ template <IRAdaptor Adaptor,
           template <typename, typename, typename> typename BaseTy,
           typename Config>
 void CompilerX64<Adaptor, Derived, BaseTy, Config>::gen_func_epilog() {
+  if (win64_sret_off != 0) {
+    // kpp: Win64: the sret pointer returned in rax (a function with one
+    // returns void).
+    ASM(MOV64rm, FE_AX, FE_MEM(FE_BP, 0, FE_NOREG, win64_sret_off));
+  }
   // Patched at the end, just reserve the space here.
   func_ret_offs.push_back(this->text_writer.offset());
   this->text_writer.ensure_space(5); // JMP is 5 bytes
@@ -1137,7 +1931,17 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::alloca_fixed(
   assert(align != 0 && (align & (align - 1)) == 0 && "invalid alignment");
   assert(may_clobber_flags());
   size = tpde::util::align_up(size, 16);
-  if (size > 0) {
+  if (size >= 4096 && is_win64(*this->cc_info)) {
+    // kpp: Win64: a page or more is probed first (call_chkstk).
+    assert(size < 0x8000'0000);
+    if (this->register_file.is_used(Reg{AsmReg::AX})) {
+      this->evict_reg(Reg{AsmReg::AX});
+    }
+    this->register_file.mark_clobbered(Reg{AsmReg::AX});
+    ASM(MOV32ri, FE_AX, size);
+    call_chkstk();
+    ASM(SUB64rr, FE_SP, FE_AX);
+  } else if (size > 0) {
     assert(size < 0x8000'0000);
     ASM(SUB64ri, FE_SP, size);
   }
@@ -1190,7 +1994,24 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::alloca_dynamic(
     }
   }
 
-  ASM(SUB64rr, FE_SP, res_reg);
+  if (is_win64(*this->cc_info)) {
+    // kpp: Win64: the size, rounded up to 16, in rax, its pages probed first
+    // (call_chkstk), as LLVM does.
+    ASM(ADD64ri, res_reg, 15);
+    ASM(AND64ri, res_reg, -16);
+    count.reset(this);
+    if (res_reg.id() != AsmReg::AX) {
+      if (this->register_file.is_used(Reg{AsmReg::AX})) {
+        this->evict_reg(Reg{AsmReg::AX});
+      }
+      this->register_file.mark_clobbered(Reg{AsmReg::AX});
+      ASM(MOV64rr, FE_AX, res_reg);
+    }
+    call_chkstk();
+    ASM(SUB64rr, FE_SP, FE_AX);
+  } else {
+    ASM(SUB64rr, FE_SP, res_reg);
+  }
 
   align = align > 16 ? align : 16;
   if (align > 16 || elem_size & (align - 1)) {
@@ -1303,7 +2124,7 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::materialize_constant(
     TPDE_FATAL("unable to materialize constant");
   }
 
-  this->reloc_text(sym, elf::R_X86_64_PC32, this->text_writer.offset() - 4, -4);
+  this->reloc_text(sym, Config::Assembler::R_X64_PC32, this->text_writer.offset() - 4, -4); // kpp: the assembler's
 }
 
 template <IRAdaptor Adaptor,
@@ -1661,6 +2482,59 @@ template <IRAdaptor Adaptor,
           typename Derived,
           template <typename, typename, typename> class BaseTy,
           typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::add_arg(
+    ValuePart &&vp, CCAssignment cca) {
+  Base::template CallBuilderBase<CallBuilder>::add_arg(std::move(vp), cca);
+  if (!this->assigner.is_vararg() ||
+      !is_win64(this->assigner.get_ccinfo())) {
+    return;
+  }
+  // kpp: Win64: a vararg call's floating-point argument in the first four
+  // positions is in the integer register of its position too, as the callee
+  // may read it from either (LLVM's LowerCall).
+  auto [xmm, gp] =
+      static_cast<CCAssignerWin64 &>(this->assigner).take_vararg_shadow();
+  if (!xmm.valid()) {
+    return;
+  }
+  auto &compiler = this->compiler;
+  if (compiler.register_file.is_used(gp)) {
+    compiler.evict_reg(gp);
+  }
+  ASMC(&compiler, SSE_MOVQ_X2Grr, AsmReg{gp}, AsmReg{xmm});
+  compiler.register_file.mark_clobbered(gp);
+  compiler.register_file.allocatable &= ~(u64{1} << gp.id());
+  this->arg_regs |= u64{1} << gp.id();
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> class BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::call_chkstk() {
+  if (!sym_chkstk.valid()) [[unlikely]] {
+    sym_chkstk =
+        this->assembler.sym_add_undef(chkstk_name, Assembler::SymBinding::GLOBAL);
+  }
+  this->text_writer.ensure_space(16);
+  u32 call_off = 0;
+  if constexpr (writes_coff) { // kpp
+    call_off = coff_before_call();
+  }
+  ASMNC(CALL, this->text_writer.cur_ptr() + 5);
+  this->reloc_text(sym_chkstk,
+                   Config::Assembler::R_X64_CALL,
+                   this->text_writer.offset() - 4,
+                   -4);
+  if constexpr (writes_coff) { // kpp
+    coff_after_call(call_off);
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> class BaseTy,
+          typename Config>
 void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::
     set_stack_used() {
   if (this->compiler.stack.has_dynamic_alloca && stack_adjust_off == 0) {
@@ -1744,7 +2618,12 @@ template <IRAdaptor Adaptor,
           typename Config>
 void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
     std::variant<SymRef, ValuePart> &&target) {
-  if (this->assigner.is_vararg()) {
+  const bool win64 = is_win64(this->assigner.get_ccinfo()); // kpp
+  if (win64 && this->compiler.stack.has_dynamic_alloca) {
+    // kpp: Win64: every call has its shadow space below the stack pointer.
+    set_stack_used();
+  }
+  if (this->assigner.is_vararg() && !win64) {
     if (this->compiler.register_file.is_used(Reg{AsmReg::AX})) {
       this->compiler.evict_reg(Reg{AsmReg::AX});
     }
@@ -1771,27 +2650,52 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
     max_stack_size = std::max(max_stack_size, this->assigner.get_stack_size());
   }
 
+  // kpp: COFF: where the call starts (coff_before_call), just before its
+  // instruction.
+  u32 coff_call_off = 0;
   if (auto *sym = std::get_if<SymRef>(&target)) {
     this->compiler.text_writer.ensure_space(16);
+    if constexpr (writes_coff) {
+      coff_call_off = this->compiler.coff_before_call();
+    }
     // Call offset should be zero for compatibility with GNU ld before 2.37 and
     // other consumers that don't properly handle rela relocations.
     ASMC(&this->compiler, CALL, this->compiler.text_writer.cur_ptr() + 5);
-    this->compiler.reloc_text(
-        *sym, elf::R_X86_64_PLT32, this->compiler.text_writer.offset() - 4, -4);
+    this->compiler.reloc_text(*sym,
+                              Config::Assembler::R_X64_CALL, // kpp: the assembler's
+                              this->compiler.text_writer.offset() - 4,
+                              -4);
   } else {
     ValuePart &tvp = std::get<ValuePart>(target);
-    if (tvp.has_assignment() && !tvp.assignment().register_valid()) {
+    // kpp: a variable reference (COFF's callee reached through the pointer
+    // that holds it, a dllimport's `__imp_`) has no stack slot of its own: its
+    // address is loaded below, as reload_into_specific_fixed loads it.
+    if (tvp.has_assignment() && !tvp.assignment().variable_ref() &&
+        !tvp.assignment().register_valid()) {
       assert(tvp.assignment().stack_valid());
       auto off = tvp.assignment().frame_off();
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
       ASMC(&this->compiler, CALLm, FE_MEM(FE_BP, 0, FE_NOREG, off));
     } else if (tvp.can_salvage()) {
-      ASMC(&this->compiler, CALLr, tvp.salvage(&this->compiler));
+      AsmReg reg = tvp.salvage(&this->compiler);
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
+      ASMC(&this->compiler, CALLr, reg);
     } else {
       assert(!this->compiler.register_file.is_used(Reg{AsmReg::R10}));
       AsmReg reg = tvp.reload_into_specific_fixed(&this->compiler, AsmReg::R10);
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
       ASMC(&this->compiler, CALLr, reg);
     }
     tvp.reset(&this->compiler);
+  }
+  if constexpr (writes_coff) {
+    this->compiler.coff_after_call(coff_call_off);
   }
 
   if (stack_adjust_off != 0) {
@@ -1808,7 +2712,13 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::generate_call(
     std::span<CallArg> arguments,
     typename Base::ValueRef *result,
     const bool variable_args) {
-  CCAssignerSysV assigner{variable_args};
+  // kpp: a helper call (a library function's: memcpy, fmod, ...) has the
+  // convention of the function it is in.
+  CCAssignerSysV sysv{variable_args};
+  CCAssignerWin64 win64{variable_args};
+  CCAssigner &assigner = is_win64(*this->cc_info)
+                             ? static_cast<CCAssigner &>(win64)
+                             : static_cast<CCAssigner &>(sysv);
   CallBuilder cb{*derived(), assigner};
   for (auto &arg : arguments) {
     cb.add_arg(std::move(arg));

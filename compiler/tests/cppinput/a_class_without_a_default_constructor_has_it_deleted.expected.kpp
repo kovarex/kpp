@@ -1,0 +1,278 @@
+// cppinput: a class that declares constructors and no default one has none in C++ ([class.default.ctor] 1), where kpp
+// keeps the implicit one beside them (design.md 29): the conversion writes `T() = delete;` before its first constructor,
+// in that constructor's access section, so that the traits, a requires clause and `if constexpr` answer as C++'s do.
+// A copy or move constructor or a constructor template declared alone takes the default one away too; one that takes no
+// arguments (its parameters defaults, a pack, C's `...`, a template's parameters defaults too), `T() = default;`,
+// `using Base::Base;` (a base's constructor that takes none default-constructs it in C++) leave it, and nothing is written
+// where kpp has none either: a reference member, or a const scalar one, without an initializer. A class template, its
+// partial and explicit specializations, a nested class, a local class, a union and a class a macro's expansion defines
+// are written alike; a macro's use among a class's members that names the class may declare its default constructor
+// (WITH_DEFAULT), and that class gets nothing. Until 2026-12-21 nothing was written, and Unreal's
+// IsImplicitlyConstructibleTests and ValueOrErrorTest asserted what C++ does not.
+// Printed: each answer of is_default_constructible, which must be clang's for this file (the case's .cpp built by clang
+// prints the same line); then the library's containers, std::Pair and std::Optional used as C++ code uses them with a
+// class that has no default constructor, which the deleted one must not refuse.
+
+class FromInt
+{
+public:
+  FromInt() = delete;
+  implicit FromInt(i32 value) : value(value) {}
+  i32 value;
+};
+
+struct CopyOnly
+{
+  CopyOnly() = delete;
+  CopyOnly(const CopyOnly &) = delete;
+};
+
+struct MoveOnly
+{
+  MoveOnly() = delete;
+  MoveOnly(MoveOnly &&) {}
+};
+
+struct FromAny
+{
+  FromAny() = delete;
+  template<typename U> implicit FromAny(U value) : value(i32(value)) {}
+  i32 value;
+};
+
+struct FromUndeduced
+{
+  FromUndeduced() = delete;
+  template<typename U> implicit FromUndeduced(U value = U()) : value(i32(value)) {}
+  i32 value;
+};
+
+struct FromPack
+{
+  template<typename... A> implicit FromPack(A &&...) {}
+};
+
+struct FromDefaultedTemplate
+{
+  template<typename U = i32> implicit FromDefaultedTemplate(U value = 0) : value(i32(value)) {}
+  i32 value;
+};
+
+struct AllDefaults
+{
+  implicit AllDefaults(i32 a = 1, i32 b = 2) : sum(a + b) {}
+  i32 sum;
+};
+
+struct Defaulted
+{
+  Defaulted() = default;
+  implicit Defaulted(i32 value) : value(value) {}
+  i32 value = 0;
+};
+
+struct CVariadic
+{
+  CVariadic(...) {}
+};
+
+struct Base
+{
+  implicit Base(i32 value = 0) : value(value) {}
+  i32 value;
+};
+
+struct Inheriting : Base
+{
+  using Base::Base;
+  implicit Inheriting(const char *) : Base(5) {}
+};
+
+struct WithReference
+{
+  implicit WithReference(i32 &to) : to(to) {}
+  i32 &to;
+};
+
+struct WithConst
+{
+  implicit WithConst(i32 value) : value(value) {}
+  const i32 value;
+};
+
+struct WithMember
+{
+  WithMember() = delete;
+  implicit WithMember(i32 value) : member(value) {}
+  FromInt member;
+};
+
+class Sections
+{
+public:
+  i32 get() const { return this->value; }
+
+private:
+  Sections() = delete;
+  implicit Sections(i32 value) : value(value) {}
+  i32 value;
+  friend Sections makeSections();
+};
+
+Sections makeSections() { return Sections(3); }
+
+struct OneLine { public: OneLine() = delete; implicit OneLine(i32 value) : value(value) {} i32 value; };
+
+union Bits
+{
+  Bits() = delete;
+  implicit Bits(i32 whole) : whole(whole) {}
+  i32 whole;
+  f32 real;
+};
+
+template<typename T>
+struct Holder
+{
+  Holder() = delete;
+  implicit Holder(T value) : value(value) {}
+  T value;
+};
+
+template<typename T>
+struct Holder<T *>
+{
+  Holder() = delete;
+  Holder(T *value, i32 count) : value(value), count(count) {}
+  T *value;
+  i32 count;
+};
+
+template<>
+struct Holder<bool>
+{
+  Holder() : value(true) {}
+  bool value;
+};
+
+struct Outer
+{
+  struct Inner
+  {
+    Inner() = delete;
+    implicit Inner(i32 value) : value(value) {}
+    i32 value;
+  };
+};
+
+template<typename T> concept Small = sizeof(T) <= 8;
+
+struct Pointer
+{
+  i32 value = 0;
+  Pointer() = delete;
+  // (Unreal's UE_REQUIRES written out: the header over several lines and a requires clause, which stay with it)
+  template <
+    typename U
+  > requires (!!(sizeof(U) > 0)) && Small<U
+  >
+  implicit Pointer(U from) : value(i32(from)) {}
+};
+
+struct Picked { template<typename U> requires Small<U> Picked(U from) : value(i32(from)) {} template<typename U = i32> requires Small<U> Picked() : value(3) {} i32 value; };
+
+struct Meters { Meters() = delete; implicit Meters(i32 value) : value(value) {} i32 value; struct Part { Part() = delete; template<typename U> implicit Part(U) {} }; };
+
+struct Seconds { Seconds(i32 value = i32()) : value(value) {} i32 value; };
+
+struct Labelled
+{
+  Labelled() = default; implicit Labelled(const char *text) : length(i32(sizeof(text))) {}
+  Labelled(i32 length) : length(length) {}
+  i32 length = 0;
+};
+
+template<typename T> constexpr i32 canDefault() { return std::isDefaultConstructible<T> ? 1 : 0; }
+
+template<typename T> i32 makeOrNot()
+{
+  if constexpr (std::isDefaultConstructible<T>)
+    return 1;
+  else
+    return 2;
+}
+
+i32 localAnswer()
+{
+  struct Local
+  {
+    Local() = delete;
+    implicit Local(i32 value) : value(value) {}
+    i32 value;
+  };
+  Local local(4);
+  return canDefault<Local>() * 10 + local.value;
+}
+
+i32 main()
+{
+  i32 answers[] = {canDefault<FromInt>(), canDefault<CopyOnly>(), canDefault<MoveOnly>(), canDefault<FromAny>(),
+                   canDefault<FromUndeduced>(), canDefault<FromPack>(), canDefault<FromDefaultedTemplate>(),
+                   canDefault<AllDefaults>(), canDefault<Defaulted>(), canDefault<CVariadic>(), canDefault<Inheriting>(),
+                   canDefault<WithReference>(), canDefault<WithConst>(), canDefault<WithMember>(), canDefault<Sections>(),
+                   canDefault<OneLine>(), canDefault<Bits>(), canDefault<Holder<i32>>(), canDefault<Holder<i32 *>>(),
+                   canDefault<Holder<bool>>(), canDefault<Outer::Inner>(), makeOrNot<FromInt>(), makeOrNot<Defaulted>(),
+                   localAnswer(), canDefault<Meters>(), canDefault<Meters::Part>(), canDefault<Seconds>(),
+                   canDefault<Labelled>(), canDefault<Pointer>(), canDefault<Picked>()};
+  const i32 expected[] = {0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 1, 4, 0, 0, 1, 1, 0, 1};
+  i32 wrong = 0;
+  for (i32 i = 0; i < i32(sizeof(answers) / sizeof(answers[0])); ++i)
+  {
+    std::print(answers[i], " ");
+    if (answers[i] != expected[i])
+      wrong = i + 1;
+  }
+  std::print("\n");
+  if (wrong)
+    return wrong;
+
+  // (the constructors that do run)
+  AllDefaults all;
+  Inheriting inheriting;
+  Inheriting named("x");
+  FromPack pack;
+  FromDefaultedTemplate templated;
+  Pointer pointer(7);
+  Picked picked;
+  if (pointer.value != 7 || picked.value != 3)
+    return 32;
+  if (all.sum != 3 || inheriting.value != 0 || named.value != 5 || templated.value != 0 || makeSections().get() != 3)
+    return 30;
+  (void)pack;
+
+  // (the library's types with a class that has no default constructor, as C++ code uses them)
+  std::Vector<FromInt> values;
+  values.push_back(FromInt(1));
+  values.emplace_back(2);
+  values.reserve(8);
+  values.insert(values.begin(), FromInt(0));
+  values.resize(5, FromInt(9));
+  values.erase(values.begin());
+  std::Vector<FromInt> copied = values;
+  std::Vector<FromInt> filled(2, FromInt(7));
+  std::HashMap<i32, FromInt> byKey;
+  byKey.emplace(1, FromInt(10));
+  byKey.insert(std::makePair(2, FromInt(20)));
+  std::Map<i32, FromInt> ordered;
+  ordered.emplace(3, FromInt(30));
+  std::Pair<FromInt, i32> pair(FromInt(4), 5);
+  std::Optional<FromInt> maybe;
+  maybe.emplace(6);
+  i32 total = 0;
+  for (const FromInt &v : copied)
+    total += v.value;
+  total += filled[1].value + byKey.at(1).value + byKey.find(2)->second.value + ordered.at(3).value + pair.first.value +
+           maybe->value;
+  std::print(total, "\n");
+  return total == 1 + 2 + 9 + 9 + 7 + 10 + 20 + 30 + 4 + 6 ? 0 : 31;
+}

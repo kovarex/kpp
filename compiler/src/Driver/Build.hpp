@@ -50,10 +50,11 @@
     std::vector<ResolveStats> stats;
     std::vector<int> fileLibrary; // (files[i]'s: its options.libraryRoots entry, -1 for the program's; the files the driver adds are the program's)
     std::vector<uint32_t> lambdaTags; // (files[i]'s: what names its lambdas' closures, ParsedFile::lambdaTag; lambdaTags)
-    std::vector<PackageOf> packages; // --packages: files[i]'s code package (packages.hpp)
+    std::vector<PackageOf> packages; // files[i]'s code package (packages.hpp): an audience (design.md 15), and --packages' listing
     // What the reports print that a later build of the kept program cannot recompute.
     std::string importsLine, indexLine;
     std::map<std::string, ConfigDeclared> configDeclared; // the config:: constants its sources declare (configDeclarations)
+    std::map<size_t, std::vector<ConfigDeclaration>> configFound; // (by the file whose text declares them, as it does)
     double indexTime = 0, finishTime = 0; // (the index line again, when a later build changed the entries)
     size_t indexScopes = 0, indexEntries = 0; // as the index left them (the resolve adds instances' after)
     std::vector<std::string> clashes;
@@ -79,6 +80,13 @@
     // The globals whose initializers read a changed or edited name: codegen emits their constructors
     // again (rebuildLLVM).
     std::vector<const Decl*> changedGlobals;
+    // The constants an incremental build took out (a class's static constexpr member, a namespace's constexpr constant):
+    // codegen makes again the constant globals whose evaluation read one (rebuildLLVM), which no walk records.
+    std::vector<const Decl*> removedConstants;
+    // The enumerations whose enumerators an incremental build changed (added, taken out, given other values; the enumeration
+    // kept): codegen makes again what it generated for them, their values, their count and the functions that switch on them
+    // (rebuildLLVM).
+    std::vector<const Decl*> changedEnums;
     // The class instances an incremental build took out (no one asks for them now): codegen drops
     // their layouts (rebuildLLVM).
     std::vector<const Ty*> droppedClasses;
@@ -87,6 +95,12 @@
     // gives each a program piece of its own (runCodegen's serverEditPieces).
     std::vector<std::string> editedFiles;
     size_t firstEditPiece = size_t(-1); // the output module of the first edit piece (runCodegen)
+    // The last link that this program's builds left to the project's build (--defer-link): its command, arguments and
+    // environment, and the time EXE.link.command was written, which another build of the same outputs writes too. And whether
+    // an object changed since. A build that changes none of it leaves no link to do (runCodegen).
+    std::string lastLink;
+    std::filesystem::file_time_type lastLinkWritten;
+    std::atomic<bool> objectsChanged{true};
     // The build generated no code (parse errors, a clash; reportResolve): codegen's kept session has
     // not seen what it changed, which the next build that generates code emits too (incrementalBuild).
     bool codegenBehind = false;
@@ -95,13 +109,17 @@
     // does not read a file whose stamp is the same again (compile).
     std::vector<FileStamp> stamps;
     std::vector<uint64_t> textHashes;
-    // A compile server's build: the files whose texts are the kept build's, copied as they were (their stamps the same), which
-    // its incremental build does not compare again (the game's 138 MB at each language-server check, kovarex 2026-11-18).
+    // A compile server's build: the files whose texts are the kept build's (their stamps the same), which its incremental
+    // build neither compares again (the game's 138 MB at each language-server check, kovarex 2026-11-18) nor has.
     std::vector<uint8_t> textsKept;
     // An incremental build renumbered a kept lambda's closure or a kept class or enumeration (one added or removed above it in
     // its file): the names in the code carry the numbers (`f::Local@6c1f0e2a_3`), so codegen runs in full (its session keeps
     // the types' names). See remapKeptFile.
     bool positionalCodegenInFull = false;
+    // An incremental build took out a closure that instances were made for (its lambda in a replaced body, or in a declaration
+    // taken out): their records go (dropUnusedInstances), also when no request of an old walk is gone, as when codegen made the
+    // only one (a generic lambda converted to a pointer to function). See remapKeptFile.
+    bool closureInstancesGone = false;
     // --debug-info: the kept functions whose lines an edit moved (emitted again for their line tables, not for their code).
     std::vector<FunctionDecl*> movedLines;
     // The files whose lines an edit moved, with their lines before and after (remapKeptFile): the kept objects of the modules

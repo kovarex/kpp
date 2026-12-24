@@ -1,0 +1,25 @@
+// cppinput: `new (T)`, a type in parentheses with no initializer after it, is a new of T, never a place (ControlRigProfiling.cpp's
+// `FCounterTree* Child = new(FCounterTree);`); a placement new beside it stays one
+struct Tree
+{
+  i32 seconds = 4;
+  Tree* child = nullptr;
+};
+template<class T> struct Box { T value = T(3); };
+i32 take(Tree* a, Box<i32>* b) { i32 r = a->seconds + b->value; delete a; delete b; return r; }
+i32 main()
+{
+  Tree* tree = new Tree;
+  tree->child = new Tree;
+  bool more = tree->seconds == 4;
+  Tree* other = more ? new Tree : nullptr;
+  i32 taken = take(new Tree, new Box<i32>);
+  alignas(Tree) char place[sizeof(Tree)];
+  Tree* placed = new (place) Tree;
+  Tree* again = new (place) Tree{6, nullptr};
+  i32 result = tree->child->seconds + other->seconds + taken + again->seconds + (placed == again ? 1 : 0);
+  delete other;
+  delete tree->child;
+  delete tree;
+  return result == 4 + 4 + 7 + 6 + 1 ? 0 : 1;
+}

@@ -1,0 +1,10 @@
+// spec: a class's members under `private(package):` are private to their class and to its file's package (design.md 15): the files of its directory and of the directories under it name them, and --access-warnings counts such a use as a note, as a friend's (`6 40 200`)
+// kpp: --access-warnings
+// warning: Belt.kpp:1: note: Inserter::lift is private to its class and to package private_package_label_members_named_in_their_package.files/entity, named in the function belt, which that audience allows
+// warning: Arm.kpp:1: note: Inserter::grip is private to its class and to package private_package_label_members_named_in_their_package.files/entity, named in the function arm, which that audience allows
+int main()
+{
+  Inserter inserter;
+  std::println(inserter.reach(), " ", belt(inserter), " ", arm(inserter));
+  return 0;
+}

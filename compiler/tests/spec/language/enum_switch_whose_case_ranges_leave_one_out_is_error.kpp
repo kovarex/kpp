@@ -1,0 +1,21 @@
+// spec: a kpp enum's switch names every enumerator, and a range names those from its first value to its last, of a few values and of many: one outside of every label is the error for a switch that leaves it out
+// error: enum_switch_whose_case_ranges_leave_one_out_is_error.kpp:9: error: switch on Mode does not handle Manual
+// error: enum_switch_whose_case_ranges_leave_one_out_is_error.kpp:16: error: switch on Level does not handle Low, Top
+enum class Mode { Off, On, Auto, Manual };
+enum class Level { Low = -5, Ground = 0, Middle = 500, High = 90'000, Top = 90'001 };
+
+i32 mode(Mode m)
+{
+  switch (m)
+  {
+    case Mode::Off ... Mode::Auto: return 1;
+  }
+}
+i32 level(Level l)
+{
+  switch (l)
+  {
+    case Level::Ground ... Level::High: return 1;
+  }
+}
+i32 main() { return mode(Mode::On) + level(Level::High); }

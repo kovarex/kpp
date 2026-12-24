@@ -1,0 +1,121 @@
+// spec: an enumerator a class template brings in by a using-declaration whose qualifier is a base only the instance's arguments pick (`typedef dense_xpr_base<Derived>::type Base; using Base::Rows;`, the base a typedef of a partial specialization that a default argument from traits<Derived> chooses, so the using-declaration finds no member in the template itself) is the member of that base under the arguments, named alone (a static_assert at class scope, a static member's initializer) or through the class (`Lhs::IsVector`, an enumerator of a derived class initialized from it); clang's output
+// found 2026-12-20 recounting Blender's conversion after the fix for an enumerator named alone through a using-declaration: Eigen's PlainObjectBase, whose Base is `internal::dense_xpr_base<Derived>::type`, still had its 16 static assertions "whose condition the compiler cannot evaluate yet", and a derived Matrix's `SizeAtCompileTime = Base::SizeAtCompileTime` was "codegen does not support the enumerator"
+template <typename T>
+struct traits;
+
+struct MatrixXpr {};
+struct ArrayXpr {};
+
+template <typename Derived, typename XprKind = typename traits<Derived>::XprKind>
+struct dense_xpr_base
+{
+};
+
+template <typename Derived>
+struct DenseBase
+{
+  enum
+  {
+    Rows = traits<Derived>::Rows,
+    Cols = traits<Derived>::Cols,
+    IsVector = traits<Derived>::Rows == 1 || traits<Derived>::Cols == 1,
+    Size = traits<Derived>::Rows * traits<Derived>::Cols,
+  };
+};
+
+template <typename Derived>
+struct MatrixBase : DenseBase<Derived>
+{
+  typedef DenseBase<Derived> Base;
+  using Base::Cols;
+  using Base::IsVector;
+  using Base::Rows;
+  using Base::Size;
+  enum { Kind = 1 };
+};
+
+template <typename Derived>
+struct ArrayBase : DenseBase<Derived>
+{
+  typedef DenseBase<Derived> Base;
+  using Base::Cols;
+  using Base::IsVector;
+  using Base::Rows;
+  using Base::Size;
+  enum { Kind = 2 };
+};
+
+template <typename Derived>
+struct dense_xpr_base<Derived, MatrixXpr>
+{
+  typedef MatrixBase<Derived> type;
+};
+
+template <typename Derived>
+struct dense_xpr_base<Derived, ArrayXpr>
+{
+  typedef ArrayBase<Derived> type;
+};
+
+template <typename Derived>
+struct PlainObjectBase : dense_xpr_base<Derived>::type
+{
+  typedef typename dense_xpr_base<Derived>::type Base;
+  using Base::Cols;
+  using Base::IsVector;
+  using Base::Kind;
+  using Base::Rows;
+  using Base::Size;
+  static_assert(Rows >= 0 && Cols >= 0, "sizes");
+  static_assert(Size == Rows * Cols, "size");
+  static_assert(Kind == 1 || IsVector, "kind");
+  static constexpr i32 RowsHere = Rows;
+  static constexpr i32 KindHere = Kind;
+};
+
+template <i32 R, i32 C>
+struct Matrix : PlainObjectBase<Matrix<R, C>>
+{
+  typedef PlainObjectBase<Matrix<R, C>> Base;
+  enum { Size = Base::Size, IsVector = Base::IsVector };
+};
+
+template <i32 R, i32 C>
+struct Array : PlainObjectBase<Array<R, C>>
+{
+  typedef PlainObjectBase<Array<R, C>> Base;
+  enum { Size = Base::Size, IsVector = Base::IsVector };
+};
+
+template <i32 R, i32 C>
+struct traits<Matrix<R, C>>
+{
+  typedef MatrixXpr XprKind;
+  enum { Rows = R, Cols = C };
+};
+
+template <i32 R, i32 C>
+struct traits<Array<R, C>>
+{
+  typedef ArrayXpr XprKind;
+  enum { Rows = R, Cols = C };
+};
+
+template <typename Lhs, typename Rhs>
+struct inner_product_assert
+{
+  static_assert(Lhs::IsVector, "vector only");
+  static_assert(Rhs::IsVector, "vector only");
+  static_assert(i32(Lhs::Size) == i32(Rhs::Size), "same size");
+  static i32 run() { return Lhs::Size; }
+};
+
+i32 main()
+{
+  using V = PlainObjectBase<Matrix<3, 1>>;
+  using M = PlainObjectBase<Matrix<4, 4>>;
+  using A = PlainObjectBase<Array<2, 1>>;
+  std::println(V::RowsHere, " ", V::KindHere, " ", i32(Matrix<3, 1>::Size), " ", M::RowsHere, " ", i32(Matrix<4, 4>::IsVector));
+  std::println(A::RowsHere, " ", A::KindHere, " ", i32(Array<2, 1>::Size), " ", inner_product_assert<Matrix<3, 1>, Matrix<1, 3>>::run());
+  return 0;
+}

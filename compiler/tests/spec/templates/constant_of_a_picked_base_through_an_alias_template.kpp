@@ -1,0 +1,27 @@
+// spec: a constant that a class has from a base its arguments pick is found through an alias template of the class in a template's code, as it is through the class: `Any<IsSmall<T>, IsLarge<T>>::value` with `template<typename... Ts> using Any = std::Disjunction<Ts...>;` (C++ [temp.alias] 2, [temp.dep])
+// found by abseil's hash_internal::is_hashable, `HashSelect::Apply<T>::value` of an alias of std::disjunction: no constant, so its hash's base was no class and its result no type
+template<typename T> struct IsSmall { static constexpr bool value = sizeof(T) < 3; };
+template<typename T> struct IsLarge { static constexpr bool value = sizeof(T) > 4; };
+struct Select
+{
+  template<typename T> using Apply = std::Disjunction<IsSmall<T>, IsLarge<T>, std::FalseType>;
+};
+template<typename T> struct Picked : std::Conditional<sizeof(T) == 1, IsLarge<T>, IsSmall<T>> {};
+template<typename T> using PickedOf = Picked<T>;
+template<typename... Ts> using Any = std::Disjunction<Ts...>;
+
+template<typename T> struct IsChosen : std::IntegralConstant<bool, Select::Apply<T>::value> {};
+template<typename T> struct Member { static constexpr bool value = PickedOf<T>::value; };
+template<typename T> constexpr bool any = Any<IsLarge<T>, IsSmall<T>>::value;
+struct Refused { i32 run() const { return 1; } };
+template<typename T> struct Taken { i32 run() const { return i32(sizeof(T)) * 10; } };
+template<typename T> struct Hash : std::Conditional<IsChosen<T>::value, Taken<T>, Refused> {};
+
+int main()
+{
+  std::println(IsChosen<i8>::value, " ", IsChosen<i32>::value, " ", IsChosen<i64>::value);
+  std::println(Member<i8>::value, " ", Member<i16>::value, " ", Member<i32>::value);
+  std::println(any<i8>, " ", any<i32>, " ", any<i64>);
+  std::println(Hash<i64>().run(), " ", Hash<i32>().run());
+  return 0;
+}

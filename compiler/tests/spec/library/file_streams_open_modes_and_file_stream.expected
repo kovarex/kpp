@@ -1,0 +1,21 @@
+[after rdbuf 1000
+one 1
+two 2
+]
+in|out 1000
+[after rdbuf 1000
+ONE 1
+two 2
+]
+12 [after rdbuf 1000
+ONE 1
+two 2
+three
+]
+ONE 1 5 <ONE 1><two 2><three><four ff> fstream 0110
+255
+1 y
+in|out of a missing file 0010
+a mode with no C mode 0010
+missing 0010
+rdbuf of a closed file 0010

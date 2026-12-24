@@ -1,0 +1,31 @@
+// spec: the list of functions and classes that is `private`'s audience holds names separated by commas (design.md 15): template arguments, a conversion function, a parameter list, no name after a comma, two names side by side and another audience among them are errors that say so, and so are a list before a namespace, a declaration of C linkage and a function's definition out of its class
+// factorio: none
+// error: private_list_misspelled_is_error.kpp:22: error: a list of functions and classes as private's audience names a template without arguments: every instance of it is the audience (design.md 15)
+// error: private_list_misspelled_is_error.kpp:23: error: a list of functions and classes as private's audience names no conversion function: name its class (design.md 15)
+// error: private_list_misspelled_is_error.kpp:24: error: expected ',' or ')' after a name in private's list of functions and classes (design.md 15)
+// error: private_list_misspelled_is_error.kpp:25: error: private's audience is a list of functions and classes, `private(Inserter::update, Belt)`: expected the name of one (design.md 15)
+// error: private_list_misspelled_is_error.kpp:26: error: expected ',' or ')' after a name in private's list of functions and classes (design.md 15)
+// error: private_list_misspelled_is_error.kpp:27: error: a declaration has one audience: private(file), private(package), private(library), private(namespace) or a list of functions and classes, not several (design.md 15)
+// error: private_list_misspelled_is_error.kpp:28: error: a declaration private to a list of functions and classes declares a name for them: no namespace, import or extern "C"
+// error: private_list_misspelled_is_error.kpp:29: error: a declaration private to a list of functions and classes declares a name for them: no namespace, import or extern "C"
+// error: private_list_misspelled_is_error.kpp:30: error: private is for a declaration that declares a name, and a definition out of its class's or namespace's block declares none: it is what its declaration there says (design.md 15)
+// error: private_list_misspelled_is_error.kpp:31: error: private is for a declaration that declares a name, and main declares none of its file: it is where the program starts (design.md 15)
+class Vec
+{
+public:
+  operator bool() const { return true; }
+  i32 none() const;
+};
+template <typename T> struct Box { T v; };
+namespace space { i32 f() { return 1; } }
+
+private(Box<i32>) i32 e1() { return 1; }                          // error
+private(Vec::operator bool) i32 e2() { return 1; }                // error
+private(space::f(i32)) i32 e3() { return 1; }                     // error
+private(space::f, ) i32 e4() { return 1; }                        // error
+private(space::f space::f) i32 e5() { return 1; }                 // error
+private(space::f, file) i32 e6() { return 1; }                    // error
+private(space::f) namespace inner {}                              // error
+private(space::f) extern "C" i32 cName() { return 1; }            // error
+private(space::f) i32 Vec::none() const { return 1; }             // error
+private(space::f) int main() { return 0; }                        // error

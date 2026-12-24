@@ -1,0 +1,100 @@
+// spec: a lambda in the body of a `for constexpr`, or in the pattern of a fold or a pack expansion, has a closure for each element, and each holds what the lambda captures for that element: a variable of the element's own type, by name, by a default capture or as an init-capture, and, by a default capture, the variables that the branch of an `if constexpr` taken for it names
+// found by Blender's evaluate_chunked_varray_impl, whose fold's lambda names other variables for each parameter ("a lambda whose captures differ from its closure's"); every closure was laid out as the last element's, so a variable of another type was read as that one's, silently
+extern "C" import "stdio.h";
+
+void show(i64 value, usize size = 0) { printf(size ? "%lld/%d " : "%lld ", (long long)value, i32(size)); }
+
+template<typename... Ts> void inALoop(const std::Tuple<Ts...> &t)
+{
+  for constexpr (i32 i : {0, 1, 2})
+  {
+    auto v = std::get<i>(t);
+    auto named = [v] { show(i64(v), sizeof(v)); };
+    auto byDefault = [=] { show(i64(v) + 1); };
+    auto made = [w = v] { show(i64(w) + 2); };
+    auto referring = [&] { return i64(v) + 3; };
+    named();
+    byDefault();
+    made();
+    show(referring());
+  }
+  printf("\n");
+}
+
+template<typename... Ts, usize... I> void inAFold(const std::Tuple<Ts...> &t, std::IndexSequence<I...>)
+{
+  (
+    [&] {
+      auto v = std::get<I>(t);
+      auto named = [v] { show(i64(v), sizeof(v)); };
+      auto byDefault = [=] { show(i64(v) + 1); };
+      auto made = [w = v] { show(i64(w) + 2); };
+      named();
+      byDefault();
+      made();
+    }(),
+    ...);
+  printf("\n");
+}
+
+// Other variables for each element, of as many captures (two of them, then two others) and of fewer.
+template<usize... I> i64 otherVariables(std::IndexSequence<I...>)
+{
+  i8 a = 1;
+  i64 b = 20;
+  std::String c = "three";
+  f64 d = 0.5;
+  i64 sum = 0;
+  (
+    [=, &sum] {
+      if constexpr (I == 0)
+        sum += a * 1000 + b;
+      else if constexpr (I == 1)
+        sum += b * 1000 + i64(c.size());
+      else if constexpr (I == 2)
+        sum += i64(d * 10) + a;
+      else
+        sum += b;
+    }(),
+    ...);
+  return sum;
+}
+
+template<typename T> i64 otherVariablesInALoop(T scale)
+{
+  i8 a = 1;
+  i64 b = 20;
+  std::String c = "three";
+  i64 sum = 0;
+  for constexpr (i32 i : {0, 1, 2})
+  {
+    auto f = [=] {
+      if constexpr (i == 0)
+        return a * scale + b;
+      else if constexpr (i == 1)
+        return b * scale + i64(c.size());
+      else
+        return i64(a);
+    };
+    sum += f();
+  }
+  return sum;
+}
+
+// The closures given to a function, whose instance is made for each closure's type.
+template<typename F> i64 call(F f) { return f(); }
+template<typename... Fs> i64 callAll(Fs... fs) { return (call(fs) + ...); }
+template<typename... Ts> i64 expanded(Ts... values)
+{
+  return callAll([values] { return i64(values) * 10 + i64(sizeof(values)); }...);
+}
+
+i32 main()
+{
+  std::Tuple<i8, i64, f32> t(i8(1), 20, 3.5f);
+  inALoop(t);
+  inAFold(t, std::IndexSequence<0, 1, 2>());
+  printf("%lld %lld\n", (long long)(otherVariables(std::IndexSequence<0, 1, 2, 3>())), (long long)(otherVariablesInALoop(i64(1000))));
+  printf("%lld\n", (long long)(expanded(i8(1), 20, 3.5f, i64(4))));
+  return 0;
+}

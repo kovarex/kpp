@@ -2,8 +2,9 @@
 // with a line break, a cookie value with a ';').
 class HttpError : public std::RuntimeError
 {
-public: // what the server answers when the request was the problem
+public:
+  i32 status = 400; // what the server answers when the request was the problem
+
   HttpError() {}
   HttpError(const std::String& message, i32 status = 400) : RuntimeError(message), status(status) {}
-  i32 status = 400;
 };

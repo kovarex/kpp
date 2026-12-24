@@ -1,0 +1,26 @@
+// spec: a member whose type is its own class and whose declarator stands in parentheses is a data member, no constructor, whose parameters never begin with a `*` or `&`: `State (*next)(const State&, i32)`, `State (State::*step)(i32) const`, `State (*row)[2]` (until 2026-12-22 read as a constructor, "expected parameter type (at '*')")
+// found by: Blender's conversion, abseil's hash.h (`HashState (*run_combine_unordered_)(HashState state, ...);` in class HashState)
+struct State
+{
+  i32 value = 0;
+  State (*next)(const State&, i32) = nullptr;
+  State (State::*step)(i32) const = nullptr;
+  State (*row)[2] = nullptr;
+
+  State() {}
+  State(i32 v) : value(v) {}
+  State add(i32 n) const { return State(this.value + n); }
+};
+
+State twice(const State& s, i32 n) { return State(s.value * 2 + n); }
+
+i32 main()
+{
+  State pair[2] = {State(5), State(6)};
+  State s(4);
+  s.next = &twice;
+  s.step = &State::add;
+  s.row = &pair;
+  std::println(s.next(s, 1).value, " ", (s.*s.step)(3).value, " ", (*s.row)[1].value);
+  return 0;
+}

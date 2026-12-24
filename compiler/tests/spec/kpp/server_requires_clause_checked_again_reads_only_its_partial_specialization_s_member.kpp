@@ -1,0 +1,120 @@
+// spec: a compile server checks a call again as a build from scratch checks it: an edit beside a call whose overloads' requires clauses read `Holder<F>::Value`, which F's partial specialization of Holder does not declare, reports that no overload takes the call, as the build before it did; the server read the primary template's Value, to which the walk of the templates' declarations had bound the name, and built the program with the second overload; given its Value, the partial specialization's is read
+//--- step: a partial specialization without the member
+int main()
+{
+  std::println(appendArray());
+  return 0;
+}
+// error: call.kpp:5: error: no Builder::append takes (int32[4])
+//--- file: holder.kpp
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+};
+//--- file: builder.kpp
+struct Builder
+{
+  template<typename F>
+    requires (Holder<F>::Value == 1)
+  i32 append(const F&) { return 1; }
+
+  template<typename F>
+    requires (Holder<F>::Value != 1)
+  i32 append(const F&) { return 2; }
+};
+//--- file: call.kpp
+i32 appendArray()
+{
+  Builder b;
+  i32 numbers[4] = {1, 2, 3, 4};
+  return b.append(numbers);
+}
+//--- step: a function added beside the call
+int main()
+{
+  std::println(appendArray());
+  return 0;
+}
+// error: call.kpp:5: error: no Builder::append takes (int32[4])
+//--- file: holder.kpp
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+};
+//--- file: builder.kpp
+struct Builder
+{
+  template<typename F>
+    requires (Holder<F>::Value == 1)
+  i32 append(const F&) { return 1; }
+
+  template<typename F>
+    requires (Holder<F>::Value != 1)
+  i32 append(const F&) { return 2; }
+};
+//--- file: call.kpp
+i32 appendArray()
+{
+  Builder b;
+  i32 numbers[4] = {1, 2, 3, 4};
+  return b.append(numbers);
+}
+
+i32 added()
+{
+  return 6;
+}
+//--- step: the member given to the partial specialization
+int main()
+{
+  std::println(appendArray());
+  return 0;
+}
+// expect: 1
+//--- file: holder.kpp
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+  static constexpr i32 Value = 1;
+};
+//--- file: builder.kpp
+struct Builder
+{
+  template<typename F>
+    requires (Holder<F>::Value == 1)
+  i32 append(const F&) { return 1; }
+
+  template<typename F>
+    requires (Holder<F>::Value != 1)
+  i32 append(const F&) { return 2; }
+};
+//--- file: call.kpp
+i32 appendArray()
+{
+  Builder b;
+  i32 numbers[4] = {1, 2, 3, 4};
+  return b.append(numbers);
+}
+
+i32 added()
+{
+  return 6;
+}

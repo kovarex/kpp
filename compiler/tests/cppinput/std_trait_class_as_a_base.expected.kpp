@@ -1,0 +1,39 @@
+// cppinput: a std trait class named as a base of a class (Imath's ImathTypeTraits.h, `template <class T> struct
+// is_float_like : public std::isFloatingPoint<T>;`) is the library's BoolConstant of the trait's value where kpp has no
+// class form of the trait, and the trait class where it has one (std::IsEnum); its `{}` is the class's body. Until
+// 2026-12-19 the `{}` was taken for a value of the trait and removed with it, leaving `struct is_float_like : public
+// std::isFloatingPoint<T> ;`: no class, and each `is_float_like<T>` named "not a template" (42 errors of Imath's check)
+
+template <class T>
+struct is_float_like : public std::IsFloatingPoint<T> {};
+
+template <class T>
+struct is_int_like : std::IsIntegral<T>
+{
+};
+
+template <class T>
+struct is_enum_like : public std::IsEnum<T> {};
+
+struct Empty
+{
+};
+
+struct Marked : Empty, std::IsFloatingPoint<f64>
+{
+  i32 tag = 3;
+};
+
+enum class Colour
+{
+  Red,
+};
+
+i32 main()
+{
+  static_assert(is_float_like<f32>::value && !is_float_like<i32>::value);
+  static_assert(is_int_like<long>::value && !is_int_like<f64>::value);
+  static_assert(is_enum_like<Colour>::value && !is_enum_like<i32>::value);
+  Marked marked;
+  return marked.value && marked.tag == 3 && is_float_like<f64>() && !is_int_like<f32>{} ? 0 : 1;
+}

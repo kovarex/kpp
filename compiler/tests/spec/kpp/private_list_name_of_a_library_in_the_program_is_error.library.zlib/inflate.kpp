@@ -1,0 +1,3 @@
+private(inflate) i32 window(i32 x) { return x + 2; }
+i32 inflate(i32 x) { return window(x) + 5; }
+i32 deflate(i32 x) { return window(x) + 5; } // error

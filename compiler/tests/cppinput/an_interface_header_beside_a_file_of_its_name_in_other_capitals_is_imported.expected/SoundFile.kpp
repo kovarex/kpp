@@ -1,0 +1,5 @@
+class SoundFile
+{
+public:
+  i32 rate() const;
+};

@@ -125,5 +125,14 @@ the forms with a predicate loop until it is true. Not copyable or movable.
 `CvStatus` (std::cv_status): `no_timeout`, `timeout`.
 
 *Differences from C++*: none in behaviour. Not provided: the free deadlock-avoiding `lock(m1, m2,
-...)` (ScopedLock does it), timed mutexes, and a condition variable for other locks
-(std::condition_variable_any).
+...)` (ScopedLock does it) and timed mutexes.
+
+## ConditionVariableAny
+
+ConditionVariable for any lock with `lock()` and `unlock()` (std::condition_variable_any): a UniqueLock of a
+SharedMutex or a RecursiveMutex, a SharedLock, a mutex itself, a class of the program's own. The members are
+ConditionVariable's, a wait taking the lock by reference. It holds a mutex of its own, which every wait and notify locks
+for a moment, so a ConditionVariable is faster where the lock is a `UniqueLock<Mutex>`. It may be destroyed once every
+thread that waits is notified, before they have returned.
+
+*Differences from C++*: the waits that take a stop token are not provided.

@@ -1,0 +1,60 @@
+// cppinput: C++'s file streams of <fstream> are the library's (docs/stdlib/streams.md): ofstream OutFileStream,
+// ifstream InFileStream and fstream FileStream, opened by a name at their construction or by open() in a mode of
+// std::Ios (out, in, binary, app, trunc, ate), read and written with << and >>, read(), write(), getline, seekg and
+// tellg. As OpenEXR's ImfStdIO.cpp opens its files (`new std::InFileStream(fileName, std::Ios::binary)`), Blender's
+// fileops.cc a std::FileStream (`stream.open(path, mode)`) and OpenColorIO reads its LUT files a line at a time.
+
+i32 main()
+{
+	const char* name = "file_streams_and_open_modes.tmp";
+	i32 failures = 0;
+	{
+		std::OutFileStream out(name, std::Ios::out | std::Ios::trunc | std::Ios::binary);
+		if (!out.is_open()) return 100;
+		out << "first " << 12 << '\n';
+		const char bytes[] = {'x', 'y'};
+		out.write(bytes, 2);
+	}
+	{
+		std::OutFileStream out;
+		out.open(name, std::Ios::app);
+		out << "\nlast\n";
+		out.close();
+	}
+	{
+		std::InFileStream in(name, std::Ios::binary | std::Ios::in);
+		std::String word;
+		i32 number = 0;
+		in >> word >> number;
+		if (word != "first" || number != 12) ++failures;
+		in.ignore(1);
+		char bytes[2] = {0, 0};
+		in.read(bytes, 2);
+		if (in.gcount() != 2 || bytes[0] != 'x' || bytes[1] != 'y') ++failures;
+		std::String line;
+		std::getline(in, line);
+		std::getline(in, line);
+		if (line != "last") ++failures;
+		if (std::getline(in, line) || !in.eof()) ++failures;
+	}
+	{
+		std::FileStream stream;
+		stream.open(name, std::Ios::in | std::Ios::out | std::Ios::binary);
+		if (!stream) return 101;
+		stream.seekg(0, std::Ios::end);
+		std::StreamPos size = stream.tellg();
+		if (size != std::StreamPos(17)) ++failures;
+		stream.seekp(0, std::Ios::beg);
+		stream << "FIRST";
+		stream.seekg(0);
+		std::String word;
+		stream >> word;
+		if (word != "FIRST") ++failures;
+	}
+	{
+		std::InFileStream missing("no_such_file_streams_and_open_modes.tmp");
+		if (missing.is_open() || missing.good()) ++failures;
+	}
+	remove(name);
+	return failures;
+}

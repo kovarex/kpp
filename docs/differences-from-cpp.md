@@ -88,12 +88,13 @@ const int limit = 2;   // error: top-level names are global
 ### `private` makes a name local to its file (built)
 
 - **C++:** file-level `static` and anonymous namespaces.
-- **kpp:** `private` before a top-level declaration. A declaration at namespace scope is never `static`: the word is
-  an error that says to write `private` for a name of its file, or nothing for a global one (in a namespace, or with C
-  linkage, nothing). An anonymous namespace makes no name local: two files' names in one are a clash. A top-level
-  using-declaration is the program's, as C++'s in a header is; `private using` keeps one to its file, as C++ keeps a
-  source file's, and a using-directive cannot be private. `private` works in the global namespace only; inside a
-  namespace it is an error. A private function overloads the global functions
+- **kpp:** `private` before a top-level declaration, or one in a named namespace's block (a name of the namespace its
+  file alone sees). A declaration at namespace scope is never `static`: the word is an error that says to write
+  `private` for a name of its file, or nothing for a global one (with C linkage, nothing). An anonymous namespace makes
+  no name local, and `private` is an error in one: two files' names in one are a clash. A top-level
+  using-declaration or using-directive is the program's, as C++'s in a header is; `private using` and `private using
+  namespace` keep one to its file, as C++ keeps a source file's. An operator is private at the top level only; in a namespace
+  it is an error. A private function overloads the global functions
   of its name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
   one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's global
   names, so it cannot tell. A library template's instance made in a file does not see that file's private operators
@@ -103,16 +104,44 @@ const int limit = 2;   // error: top-level names are global
   built-in comparison) is an error at its declaration, as the instance would call that one.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_using_declaration_names_in_its_file_only`, `kpp/private_using_directive_is_error`,
+  `kpp/private_using_declaration_names_in_its_file_only`, `kpp/private_using_directive_finds_in_its_file_only`,
   `kpp/private_name_from_another_file_is_error`, `kpp/top_level_static_is_error`,
   `kpp/static_in_a_namespace_is_error`, `kpp/private_operators_of_two_files`,
   `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
   `kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error`,
   `kpp/private_operator_beside_a_structs_implicit_equality_is_error`,
-  `kpp/private_operator_hiding_a_global_one_is_error`.
+  `kpp/private_operator_hiding_a_global_one_is_error`, `kpp/private_names_in_a_namespace_of_two_files_do_not_clash`,
+  `kpp/private_operator_in_a_namespace_is_error`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper
+```
+
+### A name's audience: `private(AUDIENCE)` (file, package, library, class and lists built, also on a class's label; namespace later)
+
+- **C++:** a name is a translation unit's (`static`) or everyone's; a member is its class's, its derived classes' or
+  everyone's, and `friend` lets a whole class or function in.
+- **kpp:** every name has one audience, written `private(AUDIENCE)`: `file` (bare `private` at namespace scope),
+  `package` (a directory and its subdirectories), `library`, a list of functions and classes
+  (`private(Inserter::update, Belt)`), `class` on a label (bare `private:`), and later `namespace`. On a class's label,
+  `private(file):`, `private(package):`, `private(library):` and `private(Belt, Crane::lift):` make the members below it
+  visible to the class and to that audience's code: the last says member by member what C++'s `friend` says of the whole
+  class. A name private to a list hides no other name: one of its spelling that the listed code sees too is an error.
+  `private(namespace)` is an error that says what to write instead.
+- **Why:** a subsystem's helpers are visible to the subsystem alone, without a friend for each class, and one word
+  covers every level; a helper of one function or class says so where it is declared.
+- **See:** [design 15][d15]; specs `kpp/private_file_audience_is_bare_private`,
+  `kpp/private_package_names_hide_wider_ones_within_their_package`,
+  `kpp/private_library_names_of_libraries_and_of_the_program`,
+  `kpp/private_package_label_members_named_in_their_package`,
+  `kpp/private_list_names_named_by_the_listed_functions_and_classes`,
+  `kpp/private_list_label_members_named_by_the_listed_code`, `kpp/private_list_name_named_by_other_code_is_error`,
+  `kpp/private_audience_not_built_yet_is_error`, `kpp/private_audience_misplaced_or_unknown_is_error`,
+  `classes/struct_private_audience_label_is_error`.
+
+```cpp
+private(file) i32 helper() { return 1; } // the same as private i32 helper()
+private(Inserter::update, Belt) const i32 REACH = 3; // Inserter::update's and Belt's
 ```
 
 ### A template's calls see every declaration (built)
@@ -310,6 +339,18 @@ sources; the converter's C++ input keeps C++'s reading.
 - **Why:** the same, and it is what the line looks like.
 - **See:** [design 22][d22]; spec `language/functional_cast_statement_is_expression`.
 
+### A parameter `T(U)` whose U is a type is an error (built)
+
+- **C++:** `void f(It(hint))` declares a parameter `It hint` where `hint` names no type, and an unnamed parameter of
+  the function type `It(hint)` where it names one.
+- **kpp:** a parameter's name in parentheses is its name, as in C++ where it names no type; where it names one (a
+  class, an alias, an enumeration, a template's type parameter, a number type) it is an error. A parameter of a
+  function type is written `It (*)(Hint)`.
+- **Why:** parsing needs no name lookup, so the parser reads the name, and the reading C++ would take instead is
+  refused rather than changed.
+- **See:** [design 22][d22]; specs `language/parameter_name_in_parentheses`,
+  `language/parameter_name_in_parentheses_that_names_a_type_is_error`.
+
 ### `A::f(*p) = x;` is a declaration (built)
 
 - **C++:** a call of `A::f` assigned through the reference it returns, or a declaration of `p`, depending on
@@ -337,6 +378,9 @@ sources; the converter's C++ input keeps C++'s reading.
 - **kpp:** in a body `T x(...)` is always a variable, `T x();` too (value-initialized); a body declares
   no function. At namespace and class scope `T f(...)` is always a function, so a variable there is
   written with `=` or `{}`: `int x(3);` at namespace scope is an error.
+  The converter refuses C++ that C++ itself reads as a function there and kpp as an object
+  (`Guard guard(Lock(mutex));`, a function with a parameter `Lock mutex`), where it would make an object
+  the C++ program never made.
 - **Why:** one rule per scope instead of a guess from the parentheses.
 - **See:** [design 22][d22]; specs `language/most_vexing_parse_by_scope`,
   `language/namespace_scope_parentheses_declare_a_function`.
@@ -453,8 +497,9 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **C++:** `"text"sv` and `"text"s` call the standard library's `operator""sv` and `operator""s`, found only after
   `using namespace std::literals;` (or one of its inline namespaces).
 - **kpp:** they are a `std::StringView` and a `std::String` (`L"text"s` a `std::WString`) in every file, with no
-  using-directive, which kpp has none of for a library. Any other suffix that does not start with `_` is an error, as
-  in C++, and a program's literal operators keep the `_` (`operator""_km`).
+  using-directive, which kpp has none of for a library; C++'s of these namespaces, where converted code keeps it,
+  brings nothing in. Any other suffix that does not start with `_` is an error, as in C++, and a program's literal
+  operators keep the `_` (`operator""_km`).
 - **Why:** a library has no per-file imports (design 16), and converted code keeps C++'s `"text"sv`.
 - **See:** [design 4][d4]; specs `language/string_literal_sv_suffix_is_a_string_view`,
   `language/string_literal_s_suffix_is_a_string`, `language/string_literal_unknown_suffix_is_error`.
@@ -476,11 +521,16 @@ Container::value_type first(const Container& container) { return container[0]; }
 
 - **C++:** both follow the target: 80-bit `long double` on x86-64 Linux, unsigned `char` on Linux arm64.
 - **kpp:** `long double` is `double` on every target; a C function that uses a different `long double` (imported, or
-  declared `extern "C"` in kpp with no kpp body) is an error where it is used, and the library's `strtold` is
-  `strtod`'s value. `char` is signed on every target, Linux arm64 too.
+  declared `extern "C"` in kpp with no kpp body) is an error where it is used, as an imported C struct that stores one
+  is where its size is needed (`max_align_t` of clang's headers off Windows), and the library's `strtold` is
+  `strtod`'s value. `char` is signed on every target, Linux arm64 too. `kpp --convert` of a build whose `char` is
+  unsigned (`-funsigned-char`, Linux arm64: its predefines define `__CHAR_UNSIGNED__`) warns at each place where a
+  `char` of 128 to 255 gives another result (an index, a widening, a comparison by size, a division, a shift right), to
+  be written `unsigned char` (`u8`) there by hand; `--char-sign-warnings` says the same of kpp code.
 - **Why:** kpp's meaning does not change with the target.
 - **See:** [Targets and hosts][dtargets]; specs `interop/c_long_double_function_off_windows_is_error`,
-  `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`.
+  `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`,
+  `language/char_sign_warnings_mode`, `kpp/char_sign_warnings_of_a_check`.
 
 ### `void` is a value (built)
 
@@ -583,8 +633,8 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   whose destructor is not virtual is undefined behaviour.
 - **kpp:** a class with a virtual function, its own or a base's, always has a virtual destructor, written or not.
   `virtual ~X()` is allowed and redundant, and so is `~X() override` over a base whose destructor is virtual by the
-  rule. Such a destructor is not trivial, as no virtual one is: `std::isTriviallyDestructible<Shape>` is false where
-  C++ answers true. A derived class's destructor that may throw needs the base's to say `noexcept(false)`, as C++
+  rule. Such a destructor is trivial when it does nothing (implicit, every base and member trivially destructible), so
+  `std::isTriviallyDestructible<Shape>` answers as C++ does. A derived class's destructor that may throw needs the base's to say `noexcept(false)`, as C++
   requires of a virtual one.
 - **Status:** built ([design 23b](design.md)). A destructor virtual by the rule takes its vtable slot after the
   class's own virtual functions when it is implicit, where it is declared otherwise.
@@ -592,7 +642,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   it gets no destructor in its vtable, and `delete` through a pointer to it is an error.
 - **Why:** deleting through a base always runs the right destructor.
 - **See:** specs `classes/polymorphic_class_destructor_is_virtual`,
-  `classes/polymorphic_class_destructor_is_not_trivial`, `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
+  `classes/polymorphic_class_destructor_that_does_nothing_is_trivial`, `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
 
 ### Required `this.` and `This` (built)
 
@@ -655,11 +705,14 @@ struct Celsius { implicit Celsius(double degrees); };
 - **C++:** declaring any constructor drops the implicit default constructor ([class.default.ctor] 1), so a
   class that adds `T(int)` writes `T() = default;` back to keep `T x;` working.
 - **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose parameters
-  all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be default-initialized (a
+  all have defaults, or one whose requires clause does not hold for an instance, which then has none, as in C++) or
+  deletes it with `T() = delete;`, and, as in C++, when a part cannot be default-initialized (a
   reference or const scalar member without an initializer, a member or base without one). `std::isConstructible<T>`
   and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a class with only other
   constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are the checker's error
   naming why. A kpp enum with constructors keeps its implicit default the same way, which makes the zero value.
+  `--convert` writes `T() = delete;` in a C++ class that declares constructors and no default one, so converted code
+  keeps C++'s answers.
 - **Why:** a `T() = default;` written back only to keep `T x;` working is noise, as with the union enum class's
   creators below; nothing is dropped, nothing is written back.
 - **See:** [design 29][d29]; specs `classes/implicit_default_constructor_beside_others`,
@@ -668,16 +721,18 @@ struct Celsius { implicit Celsius(double degrees); };
 ```cpp
 struct View
 {
-  View(int surface) : surface(surface) {}
   int surface;
   int zoom = 3;
+
+  View(int surface) : surface(surface) {}
 };
 View v;               // surface 0, zoom 3: the implicit constructor, which C++ would have dropped
 struct Handle
 {
+  int id;
+
   Handle() = delete;  // must be built from a value
   Handle(int id) : id(id) {}
-  int id;
 };
 ```
 
@@ -697,9 +752,10 @@ struct Handle
 ```cpp
 struct OpenTrainsGuiData
 {
-  OpenTrainsGuiData(Deserialiser& input) { input >> this.trainsGuiParameters >> this.playSound; }
   TrainsGuiParameters trainsGuiParameters;
   PlaySound playSound;
+
+  OpenTrainsGuiData(Deserialiser& input) { input >> this.trainsGuiParameters >> this.playSound; }
 };
 OpenTrainsGuiData data(parameters, playSound); // member-wise: C++ needs a constructor written for it
 ```
@@ -772,11 +828,6 @@ InventoryIndex slot = stack; // error: a value of type ItemStackIndex does not c
 - **C++:** arguments go by position, so a default in the middle cannot be skipped.
 - **kpp:** passing only the defaults you change, by name.
 - **See:** [design 6][d6]; the readme's Planned.
-
-### Under consideration (undecided)
-
-Access levels between `private` and public (a member visible to its directory, where C++ uses
-`friend`). See the readme's Planned.
 
 ## Enums, switch and typed unions
 
@@ -866,11 +917,14 @@ enum class Direction : u8
 - **kpp:** `case A, B, C:` is one label of several values, its statements theirs, as in Go and C# (labels
   side by side are cases of their own). C++'s `case` takes a conditional-expression, so the comma is no
   comma operator. A value two labels
-  share, or one label lists twice, is an error, as in C++.
+  share, or one label lists twice, is an error, as in C++. So is a value that the type switched on has not (`case 300:`
+  of a `u8`), whose case C++ accepts and never takes. `case A ... B:`, the range of GCC, clang and C2y, is one label of
+  every value from A to B.
 - **Why:** with no implicit fallthrough, labels side by side do not share a body; one label of a list says it where a
   `fallthrough;` after each label would.
 - **See:** [design 6][d6]'s "No implicit fallthrough" entry; specs `kpp/case_label_list`,
-  `kpp/case_label_list_under_no_implicit_fallthrough`, `kpp/case_label_list_duplicates_is_error`.
+  `kpp/case_label_list_under_no_implicit_fallthrough`, `kpp/case_label_list_duplicates_is_error`,
+  `language/case_ranges`, `language/case_values_and_ranges_the_switch_cannot_take_are_errors`.
 
 ### Typed unions (built)
 
@@ -1107,6 +1161,17 @@ union enum class UpgradeID : u8
 - **Why:** the code says move and does a copy.
 - **See:** spec `kpp/move_of_a_const_object_is_a_warning`.
 
+### A range-for finds the `begin` and `end` its code sees (built)
+
+- **C++:** over a class without both as members, `begin(range)` and `end(range)` are looked up in the namespaces of the
+  range's type alone.
+- **kpp:** there first; where they have none that takes the range, those that a call written in the loop's code finds:
+  its file's `private` pair, or its own namespace's.
+- **Why:** a program adds no function to a library's namespace, so this is how it makes a library's class a range.
+- **See:** [The core language][dv0]; specs
+  `language/range_for_free_begin_and_end_found_through_the_range`,
+  `kpp/range_for_calls_the_private_begin_and_end_its_code_sees`.
+
 ## Templates and compile time
 
 ### Any function can run at compile time (built)
@@ -1138,6 +1203,17 @@ static_assert(twice(4) == 8);
 - **kpp:** more than 64 instantiations in a chain is an error naming the last two.
 - **Why:** templates as computation are dropped, and a runaway template gets slower with each step.
 - **See:** [design 3][d3].
+
+### A function's explicit instantiation asks for nothing (built)
+
+- **C++:** `template int twice<double>(double);` makes the instance in its source file for the others to link with, and
+  is checked as a use of it is.
+- **kpp:** each instance is made once for the program, where it is used, so the line has no effect, and its names are
+  not looked up. One of a class template's instance or of a static data member builds those members at startup, as in
+  C++.
+- **Why:** there are no other source files to make the instance for.
+- **See:** [design 3][d3]; specs `templates/explicit_instantiation_declares_nothing`,
+  `templates/explicit_instantiation_builds_nested_classes_and_single_members`.
 
 ### Constants nest 1024 deep, counted with nothing made before (built)
 
@@ -1332,7 +1408,8 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   log(std::Text text)`, called as `log("x = ", x)`), valid during the call only, and storing one is an error.
   `std::format` exists only with a literal format, checked against its arguments at compile time; a pattern known only
   when the program runs (a translated text) is `std::formatRuntime(pattern, values...)`, in {fmt}'s grammar, checked
-  when it runs. The library has no `printf` or `cout`: C's `printf` is there only when imported. A bool prints as
+  when it runs. C's `printf` is there only when imported; `std::cout` and the other streams are for converted code
+  ([streams][dstreams]). A bool prints as
   `true`, an enum as its name, a `u8` or `i8` as its number (a character comes only from a `char`), and a pointer only
   through `std::address(p)`, but a char pointer, which prints its C text as C++'s `<<` does (a null one stops, where
   C++'s is undefined).
@@ -1399,6 +1476,19 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **kpp:** every file stream is binary, and `std::getline` drops a `\r` before the newline on every platform.
 - **Why:** a file holds the same bytes on every platform: kpp writes LF, and CRLF files still read as lines.
 - **See:** [No text mode][dtextmode]; spec `library/file_streams_have_no_text_mode`.
+
+### Streams are small (built)
+
+- **C++:** iostreams with locales, stream buffers, wide streams and virtual bases.
+- **kpp:** InStream, OutStream, IoStream, the file and string streams and cout, cin, cerr and clog, with C++'s state,
+  formatting flags and manipulators, reading and writing as libstdc++'s do in the C locale. No locales (`imbue`), no
+  stream buffers (`rdbuf()` serves `out << in.rdbuf()` alone), no wide streams: naming one does not compile. An
+  IoStream (a StringStream, a FileStream) has two Ios bases, as kpp has no virtual bases, so it converts to no `Ios&`.
+  `hex`, `fixed` and `scientific` are objects, both the manipulators and the text pieces `hex(x)`, `fixed(x, n)`.
+- **Why:** converted code reads and writes through streams; locales and stream buffers are a large machinery few
+  programs use, and kpp's own code prints with `std::println`.
+- **See:** [streams][dstreams]; specs `library/out_stream_formats_integers_by_its_flags`,
+  `library/in_stream_reads_numbers_as_std`.
 
 ### Library behaviour that differs by decision (built)
 
@@ -1507,7 +1597,7 @@ specs say which compiler's output they hold):
 [d32]: design.md#32-arguments-matched-by-type
 [d33]: design.md#33-explicit-types
 [dbgv]: debugging.md#debugvalue
-[d15]: design.md#15-file-local-names-private-at-file-scope
+[d15]: design.md#15-visibility-who-sees-a-name
 [d16]: design.md#16-library-scopes-qualified-by-default-a-library-may-be-unscoped
 [d19]: design.md#19-conditional-declarations-when-condition-declaration
 [d20]: design.md#20-t-the-librarys-uniqueptrt-written-short
@@ -1521,3 +1611,4 @@ specs say which compiler's output they hold):
 [dtargets]: design.md#targets-and-hosts
 [dlookup]: design.md#two-phase-lookup-of-a-templates-non-dependent-calls
 [dtextmode]: design.md#no-text-mode
+[dstreams]: stdlib/streams.md

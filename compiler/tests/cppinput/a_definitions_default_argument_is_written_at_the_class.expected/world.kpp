@@ -1,0 +1,13 @@
+class World
+{
+public:
+  i32 run(i32 group, bool wait = true);
+  i32 step(i32 group, i32 count = -1, i32 size = 4);
+  static f64 scaled(f64 value, f64 by = (0.5), const char* unit = "m");
+  i32 named(i32 group, i32 count);
+  i32 one(i32 group, i32 count = 2);
+  i32 one(const char* name, i32 group, i32 count);
+  World();
+  World(i32 start, bool counted = true);
+  i32 total;
+};

@@ -25,16 +25,36 @@ auto codegen::Emitter::destroyTempsFrom(size_t mark) -> void
   statementTemps.resize(mark);
 }
 
+auto codegen::Emitter::destroyPartTemps(size_t mark) -> void
+{
+  std::vector<Object> kept;
+  for (size_t i = mark; i < statementTemps.size() && !extendingParts.empty();)
+    if (const Object& o = statementTemps[i];
+        o.staticStorage || std::find(extendedTemporaries.begin(), extendedTemporaries.end(), o.addr) != extendedTemporaries.end())
+    {
+      kept.push_back(o);
+      statementTemps.erase(statementTemps.begin() + ptrdiff_t(i));
+    }
+    else
+      ++i;
+  destroyTempsFrom(mark);
+  statementTemps.insert(statementTemps.end(), kept.begin(), kept.end());
+}
+
 auto codegen::Emitter::keepOperandTemps(size_t mark) -> void
 {
   for (size_t i = mark; i < statementTemps.size(); ++i)
   {
     Object& o = statementTemps[i];
-    if (!o.builtFlag.empty() || o.unwindOnly || o.exception)
+    if (!o.builtFlag.empty() || (o.unwindOnly && !o.staticStorage) || o.exception)
       continue; // a nested operand's (its own flag says), or no temporary of this one
     o.builtFlag = "%v" + std::to_string(temp++);
-    allocas += "  " + o.builtFlag + " = alloca i1\n  store i1 false, ptr " + o.builtFlag + "\n";
-    fn += "  store i1 true, ptr " + o.builtFlag + "\n";
+    append(allocas, "  ", o.builtFlag, " = alloca i1\n  store i1 false, ptr ", o.builtFlag, "\n");
+    append(fn, "  store i1 true, ptr ", o.builtFlag, "\n");
+    if (o.staticStorage)
+      for (Object& kept : staticTemporaries)
+        if (kept.addr == o.addr)
+          kept.builtFlag = o.builtFlag; // (staticExits)
   }
 }
 
@@ -47,48 +67,48 @@ auto codegen::Emitter::destroyObject(const Object& o) -> void
     Object built = o;
     built.builtFlag.clear();
     std::string ran = newTemp(), builtL = newLabel("temp.built"), endL = newLabel("temp.end");
-    fn += "  " + ran + " = load i1, ptr " + o.builtFlag + "\n";
-    fn += "  br i1 " + ran + ", label %" + builtL + ", label %" + endL + "\n";
+    append(fn, "  ", ran, " = load i1, ptr ", o.builtFlag, "\n");
+    append(fn, "  br i1 ", ran, ", label %", builtL, ", label %", endL, "\n");
     blockTerminated = true;
     startBlock(builtL);
-    fn += "  store i1 false, ptr " + o.builtFlag + "\n";
+    append(fn, "  store i1 false, ptr ", o.builtFlag, "\n");
     destroyObject(built);
     emitBranch(endL);
     startBlock(endL);
     return;
   }
   if (o.exception)
-    fn += "  call void @kpp_eh_end(ptr " + o.addr + ")" + bundle() + "\n";
+    append(fn, "  call void @kpp_eh_end(ptr ", o.addr, ")", bundle(), "\n");
   else if (o.freeMemory && !o.freeCall.empty())
-    fn += "  call " + o.freeCall + bundle() + "\n";
+    append(fn, "  call ", o.freeCall, bundle(), "\n");
   else if (o.freeMemory)
   {
     ensureMalloc();
-    fn += "  call void @free(ptr " + o.addr + ")" + bundle() + "\n";
+    append(fn, "  call void @free(ptr ", o.addr, ")", bundle(), "\n");
   }
   else if (!o.guardReset.empty())
-    fn += "  store atomic i8 0, ptr " + o.guardReset + " release, align 1\n";
+    append(fn, "  store atomic i8 0, ptr ", o.guardReset, " release, align 1\n");
   else if (!o.countSlot.empty())
   {
     // The elements an array built in a loop has so far (InlineParts::builtCounted), the last first.
     const Ty* t = types.unqualified(types.stripRef(o.ty));
     std::string index = "%v" + std::to_string(temp++);
-    allocas += "  " + index + " = alloca i64\n";
+    append(allocas, "  ", index, " = alloca i64\n");
     std::string count = newTemp();
-    fn += "  " + count + " = load i64, ptr " + o.countSlot + "\n";
-    fn += "  store i64 " + count + ", ptr " + index + "\n";
+    append(fn, "  ", count, " = load i64, ptr ", o.countSlot, "\n");
+    append(fn, "  store i64 ", count, ", ptr ", index, "\n");
     std::string loopL = newLabel("unbuild.loop"), bodyL = newLabel("unbuild.body"), endL = newLabel("unbuild.end");
     emitBranch(loopL);
     startBlock(loopL);
     std::string i = newTemp(), done = newTemp();
-    fn += "  " + i + " = load i64, ptr " + index + "\n";
-    fn += "  " + done + " = icmp eq i64 " + i + ", 0\n";
-    fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+    append(fn, "  ", i, " = load i64, ptr ", index, "\n");
+    append(fn, "  ", done, " = icmp eq i64 ", i, ", 0\n");
+    append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
     startBlock(bodyL);
     std::string previous = newTemp(), element = newTemp();
-    fn += "  " + previous + " = sub i64 " + i + ", 1\n";
-    fn += "  store i64 " + previous + ", ptr " + index + "\n";
-    fn += "  " + element + " = getelementptr inbounds " + llType(t, nullptr) + ", ptr " + o.addr + ", i64 0, i64 " + previous + "\n";
+    append(fn, "  ", previous, " = sub i64 ", i, ", 1\n");
+    append(fn, "  store i64 ", previous, ", ptr ", index, "\n");
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(t, nullptr), ", ptr ", o.addr, ", i64 0, i64 ", previous, "\n");
     destroy(element, t->inner, nullptr);
     emitBranch(loopL);
     startBlock(endL);
@@ -199,7 +219,7 @@ auto codegen::Emitter::leaveScopes(size_t depth, size_t sharedKept) -> void
     if (ehFrames[i].isHandler && !ehFrames[i].funclet.empty()) // (off Windows a handler is plain code: nothing to leave)
     {
       std::string next = newLabel("catchret");
-      fn += "  catchret from " + ehFrames[i].funclet + " to label %" + next + "\n";
+      append(fn, "  catchret from ", ehFrames[i].funclet, " to label %", next, "\n");
       startBlock(next);
     }
     keepUsed();
@@ -239,7 +259,7 @@ auto codegen::Emitter::leaveForward(std::vector<GotoStop>& stops) -> void
       if (ehFrames.back().isHandler && !ehFrames.back().funclet.empty())
       {
         std::string next = newLabel("catchret");
-        fn += "  catchret from " + ehFrames.back().funclet + " to label %" + next + "\n";
+        append(fn, "  catchret from ", ehFrames.back().funclet, " to label %", next, "\n");
         startBlock(next);
       }
       keepUsed();
@@ -248,7 +268,7 @@ auto codegen::Emitter::leaveForward(std::vector<GotoStop>& stops) -> void
   };
   auto stopHere = [&](size_t low, size_t high) {
     GotoStop stop{low, high, newLabel("goto.stop"), newLabel("goto.leave")};
-    fn += "  br label %" + stop.stop + "\n";
+    append(fn, "  br label %", stop.stop, "\n");
     blockTerminated = true;
     startBlock(stop.next);
     stops.push_back(std::move(stop));

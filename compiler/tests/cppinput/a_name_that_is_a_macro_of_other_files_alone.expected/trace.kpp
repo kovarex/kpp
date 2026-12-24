@@ -1,0 +1,11 @@
+// macro written out at its uses: shared
+
+private inline i32 twice(i32 value)
+{
+  return value * 2;
+}
+
+i32 traced(i32 value)
+{
+  return twice(value) + 1;
+}

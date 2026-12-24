@@ -1,10 +1,11 @@
 // cppinput: object-like macros that open and close a namespace (audaspace's `#define AUD_NAMESPACE_BEGIN namespace aud
 // {` and `#define AUD_NAMESPACE_END }`; Cycles' CCL_NAMESPACE_BEGIN and CCL_NAMESPACE_END, -D flags of its build, which
 // reach the converter in --convert-predefines' file: namespace_macros_read_as_namespaces.predefines here) are written
-// out before the conversion reads the file, so that it reads their namespaces as C++ does: a `static` in one is no
-// private name of the file's, and neither is one that a macro writes (Cycles' ccl_device, `static inline`). A `}` that
-// closes a block that a function-like macro opened (Blender's DRIVER_TARGETS_LOOPER_END) is written out where it is
-// used. The other -D flags of the file: an empty one is written out at its uses, as is a name (Blender's
+// out before the conversion reads the file, so that it reads their namespaces as C++ does: a `static` in one is the
+// file's private name in that namespace (design.md 15; a global one until 2026-12-13, when kpp had private at a file's
+// top level only), and so is one that a macro writes (Cycles' ccl_device, `static inline`). A `}` that closes a block
+// that a function-like macro opened (Blender's DRIVER_TARGETS_LOOPER_END) is written out where it is used. The other
+// -D flags of the file: an empty one is written out at its uses, as is a name (Blender's
 // `-DLIBMV_GFLAGS_NAMESPACE=gflags`).
 // macro written out at its uses: AUD_NAMESPACE_BEGIN
 // macro written out at its uses: AUD_NAMESPACE_END
@@ -17,12 +18,12 @@ i32 verbosity = 2;
 }
 
 namespace aud {
-const i32 KEEP = 10;
-i32 twice(i32 x) { return 2 * x; }
+private const i32 KEEP = 10;
+private i32 twice(i32 x) { return 2 * x; }
 }
 
 namespace ccl {
-inline i32 thrice(i32 x) { return 3 * x; }
+private inline i32 thrice(i32 x) { return 3 * x; }
  i32 counted = 0;
 }
 

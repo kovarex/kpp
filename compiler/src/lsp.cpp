@@ -8,6 +8,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "LineStarts.hpp"
+#include "Parallel.hpp"
 #include "fix.hpp"
 #include <chrono>
 #include <algorithm>
@@ -30,6 +31,11 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <type_traits>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include "host.hpp"
 #include "tests.hpp"
@@ -227,7 +233,8 @@ namespace
     std::string text;
     std::u8string u8 = fs::absolute(path, ec).lexically_normal().generic_u8string();
     text.assign(u8.begin(), u8.end());
-    std::string out = "file:///";
+    // (/home/x has the third slash itself, //server/share its host's two; C:/x has none)
+    std::string out = text.starts_with("//") ? "file:" : text.starts_with('/') ? "file://" : "file:///";
     if (text.size() >= 2 && text[1] == ':' && driveStyle == DriveStyle::Plain)
     {
       out += char(toupper((unsigned char)text[0]));
@@ -313,8 +320,11 @@ namespace
     Decl* decl;
     Node* node;          // the name's node (NameExpr, MemberExpr, NamedType) or the declaration
     bool declaration;    // the declaration's own name
-    bool overloaded = false; // in a template's own body, where its instances call different overloads: decl is the first (overloadsAt)
+    bool overloaded = false; // decl is the first of several overloads it names (overloadsAt): in a template's own body, where
+                             //   its instances call different ones, and in an audience's list
     bool write = false;  // a variable's, data member's or parameter's use that can change it (WriteFinder)
+    bool listed = false; // in an audience's list of functions and classes (design.md 15, `private(Inserter::update, Belt)`): no
+                         //   code runs what it names there
   };
 
   bool sameIdentifier(const Token& t, uint32_t symbol) { return t.getKind() == TokenKind::Identifier && t.id == symbol; }
@@ -351,6 +361,18 @@ namespace
       if (sameIdentifier(tokens[k], symbol))
         return k;
     return UINT32_MAX;
+  }
+
+  // The token of the last part of a name in an audience's list, whose first token is `from`: an operator function's is its
+  // `operator` keyword, as in its declaration (declarationNameToken).
+  uint32_t listedNameToken(const std::vector<Token>& tokens, const QualifiedName& name, uint32_t from)
+  {
+    const uint32_t end = std::min<uint32_t>(from + 64, uint32_t(tokens.size()));
+    if (name.empty() || name.last().special < 2)
+      return nameToken(tokens, name, from, end);
+    while (from < end && !tokens[from].is(Kw::operator_))
+      ++from;
+    return from < end ? from : UINT32_MAX;
   }
 
   const QualifiedName* qualifiedNameOf(const Decl* d)
@@ -536,6 +558,22 @@ namespace
     return nullptr;
   }
 
+  // The built-in `super` of the class around a token (the parser's implicit `using super = FirstBase;`, design.md 23f), or
+  // null: go to definition and hover take it to the base (superBase).
+  Decl* implicitSuperAt(GlobalScope* global, const ParsedFile& file, uint32_t token, uint32_t symbol)
+  {
+    Decl* cls = enclosingType(global, file.decls, token, enclosingFunction(file.decls, token));
+    if (global && cls)
+      if (Decl* defined = global->definitionOf(cls))
+        cls = defined;
+    if (!cls || cls->kind != NodeKind::ClassDecl)
+      return nullptr;
+    for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+      if (m->kind == NodeKind::UsingAliasDecl && (m->flags & DF_Implicit) && static_cast<UsingAliasDecl*>(m)->name == symbol)
+        return m;
+    return nullptr;
+  }
+
   // The namespaces, classes, enums and type aliases of a program by name: for a qualifier that names an
   // alias, whose target's parents do not lead back to it.
   using ScopesByName = std::unordered_map<uint32_t, std::vector<Decl*>>;
@@ -563,9 +601,17 @@ namespace
       if (at[i] == UINT32_MAX)
         continue;
       const Token& t = tokens[at[i]];
-      Decl* scope = file.text.substr(t.offset, t.length) == "This"
-                      ? enclosingType(global, file.decls, at[i], enclosingFunction(file.decls, at[i]))
-                      : scopeNamed(start, name.parts[i].symbol);
+      std::string_view spelled = file.text.substr(t.offset, t.length);
+      // (a qualifier `super` is the class's own alias of its first base: each one an occurrence of it, which until 2026-12-14
+      // only the class's first one was, as the alias's name, found in a range that the parser ended at the class's `}`)
+      if (spelled == "super" && i == 0)
+      {
+        if (Decl* alias = implicitSuperAt(global, file, at[i], name.parts[i].symbol))
+          out.push_back({at[i], alias, node, false});
+        break;
+      }
+      Decl* scope = spelled == "This" ? enclosingType(global, file.decls, at[i], enclosingFunction(file.decls, at[i]))
+                                      : scopeNamed(start, name.parts[i].symbol);
       // Through an alias (`Shape::Confirm::yes`, Confirm naming a template's instance) the target's parents
       // do not lead to the qualifier: the one scope of that name, in the scope the next qualifier names.
       if (!scope && scopes)
@@ -762,6 +808,7 @@ namespace
     std::unordered_set<const Node*> readAddresses;       // `&x` bound to a pointer to const
     std::vector<std::pair<const Decl*, Expr*>> aliases;  // a local non-const reference and what it refers to
     std::unordered_map<const Decl*, std::vector<const Node*>> aliasUses;
+    std::unordered_set<const CallExpr*> throughCalls;    // written through the reference it returns: `a.back() = 1`
 
     // Whether f's class has a const member function of f's name and parameter count beside it: a non-const object calls
     // the non-const one to read too (operator[], begin, find).
@@ -844,6 +891,9 @@ namespace
             // (a member function's non-const reference: `a.back() = 1` writes a)
             auto* c = static_cast<CallExpr*>(e);
             Expr* callee = unparenthesized(c->callee);
+            if (Decl* called = callee ? resolvedOf(callee) : nullptr;
+                called && called->kind == NodeKind::FunctionDecl && isMutableReference(static_cast<FunctionDecl*>(called)->returnType))
+              this->throughCalls.insert(c);
             auto* m = callee && callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee) : nullptr;
             auto* f = m && m->resolved && m->resolved->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m->resolved)
                                                                                       : nullptr;
@@ -1023,6 +1073,54 @@ namespace
     }
   };
 
+  // One declaration for all of a function's, a class's or an enumeration's: a member's in-class declaration for its
+  // out-of-line definition, a class's definition for its forward declarations.
+  Decl* canonicalOf(GlobalScope& global, Decl* d)
+  {
+    if (d->kind == NodeKind::FunctionDecl)
+      if (FunctionDecl* declared = global.declarationOf(static_cast<FunctionDecl*>(d)))
+        return declared;
+    if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+      if (Decl* defined = global.definitionOf(d))
+        return defined;
+    return d;
+  }
+
+  // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`): each
+  // with its first token, that of its last part, and what it names, each function (every overload of the name) and class once
+  // (canonicalOf), in the source's order.
+  void forEachListed(const ParsedFile& file, GlobalScope& global,
+                     const std::function<void(const QualifiedName& name, uint32_t from, uint32_t token, const std::vector<Decl*>& named)>& visit)
+  {
+    if (!file.tokens)
+      return;
+    global.forEachListedName(file, [&](const QualifiedName& name, uint32_t from, const std::vector<Decl*>& found)
+    {
+      std::vector<Decl*> named;
+      for (Decl* d : found)
+        if (Decl* one = canonicalOf(global, d); std::find(named.begin(), named.end(), one) == named.end())
+          named.push_back(one);
+      std::sort(named.begin(), named.end(), [](const Decl* a, const Decl* b)
+                { return a->file != b->file ? a->file->path < b->file->path : a->token < b->token; });
+      if (uint32_t token = listedNameToken(*file.tokens, name, from); !named.empty() && token != UINT32_MAX)
+        visit(name, from, token, named);
+    });
+  }
+
+  // Those names as occurrences, `Belt` and `drop` of `private(Belt::drop)`: a function's is the first of its overloads'.
+  void listedUses(std::vector<Occurrence>& out, const ParsedFile& file, GlobalScope& global, const std::unordered_map<const Decl*, Decl*>* statics,
+                  const ScopesByName* scopes)
+  {
+    const size_t before = out.size();
+    forEachListed(file, global, [&](const QualifiedName& name, uint32_t from, uint32_t token, const std::vector<Decl*>& named)
+    {
+      addQualifiers(out, file, name, named[0], named[0], &global, from, token, statics, scopes);
+      out.push_back({token, named[0], named[0], false, named.size() > 1});
+    });
+    for (size_t i = before; i < out.size(); ++i)
+      out[i].listed = true;
+  }
+
   // Every name in a file the compiler resolved, and every declaration's own name, by token.
   // copies: the instances' copies of the file's nodes (GlobalScope::forEachInstanceCopy), for the names a
   // template's own body leaves unresolved.
@@ -1065,6 +1163,8 @@ namespace
     for (Occurrence& o : out)
       o.write = o.write || (!o.declaration && (o.decl->kind == NodeKind::VariableDecl || o.decl->kind == NodeKind::ParamDecl) &&
                             writes.written.count(o.node));
+    if (global)
+      listedUses(out, file, *global, statics, scopes);
     if (copies && !copies->empty())
     {
       std::vector<Occurrence> copied = copiedUses(file, global, scopes, *copies);
@@ -1211,7 +1311,26 @@ namespace
       ScopesByName scopes;
       std::unordered_map<const Decl*, Decl*> staticDeclarations;
       std::unordered_map<const Decl*, std::vector<ClassDecl*>> derived; // direct derived classes, by the base's canonical declaration
+      std::vector<ClassDecl*> dependentBases; // the class templates with a base that is a template parameter (`class Wrapped : public B`)
+      // The classes written in functions, and by function the member functions of its own.
+      bool localsKnown = false;
+      std::vector<ClassDecl*> localClasses;
+      std::unordered_map<const Decl*, std::vector<FunctionDecl*>> localFunctions;
+      // What the queries that walk calls ask of the whole program (CallGraph::Shared), kept from one to the next.
+      std::shared_ptr<void> callGraph;
+      std::shared_ptr<void> callsTo; // the calls of the whole program by what they run (CallQueries::CallsTo)
+      // The call graph's copies of functions it types again for each element of a `for constexpr` or an expansion, by the
+      // instantiation's code.
+      struct ElementCopy
+      {
+        std::mutex reading;
+        bool made = false;
+        FunctionDecl* code = nullptr; // null where there is none
+        std::unordered_map<Decl*, Decl*> originals; // its local classes' functions, and those they are copies of
+      };
+      std::unordered_map<const FunctionDecl*, std::unique_ptr<ElementCopy>> elementCopies;
     };
+    std::mutex elementCopiesMutex, startsMutex; // of cache.elementCopies and cache.starts
 
 
     // An open document's URI as the client sent it, another file's in the client's style (driveStyle).
@@ -1924,6 +2043,7 @@ namespace
 
     const LineStarts& startsOf(const ParsedFile* f)
     {
+      std::lock_guard lock(startsMutex); // (a query's threads ask it)
       auto found = cache.starts.find(f);
       if (found == cache.starts.end())
         found = cache.starts.emplace(f, LineStarts(f->text)).first;
@@ -2059,20 +2179,14 @@ namespace
       return cache.scopes;
     }
 
-    // One declaration for all of its declarations: a member's in-class declaration for its
-    // out-of-line definition, a class's definition for its forward declarations.
+    // One declaration for all of its declarations (canonicalOf), a static data member's in-class one for its out-of-line
+    // definition too.
     Decl* canonical(GlobalScope& global, Decl* d)
     {
       if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->name.parts.size() > 1)
         if (auto found = knowStatics().find(d); found != knowStatics().end())
           return found->second;
-      if (d->kind == NodeKind::FunctionDecl)
-        if (FunctionDecl* declared = global.declarationOf(static_cast<FunctionDecl*>(d)))
-          return declared;
-      if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
-        if (Decl* defined = global.definitionOf(d))
-          return defined;
-      return d;
+      return canonicalOf(global, d);
     }
 
     const char* kindWord(const Decl* d)
@@ -2383,7 +2497,7 @@ namespace
 
     // The first token of a declaration with what is written before its own first token (Decl::token): its template
     // headers (`template<class T>`, `template<class T> requires Small<T>`, a member template's two), its attributes
-    // (`[[nodiscard]]`, `alignas(16)`, `__attribute__((...))`), `extern "C"`, `private` and `when (...)`.
+    // (`[[nodiscard]]`, `alignas(16)`, `__attribute__((...))`), `extern "C"`, `private`, `private(package)` and `when (...)`.
     uint32_t prefixedStart(const KeptProgram& program, const std::vector<Token>& tokens, const Decl* d)
     {
       // (the bracket that opens the one closing at close, UINT32_MAX for none)
@@ -2419,7 +2533,7 @@ namespace
           }
         if (before.is(P::RParen))
           if (uint32_t k = opening(start - 1, P::LParen, P::RParen); k != UINT32_MAX && k > 0 &&
-              (tokens[k - 1].is(Kw::when_) || tokens[k - 1].is(Kw::alignas_) ||
+              (tokens[k - 1].is(Kw::when_) || tokens[k - 1].is(Kw::alignas_) || tokens[k - 1].is(Kw::private_) ||
                (tokens[k - 1].getKind() == TokenKind::Identifier && program.symbols->name(tokens[k - 1].id).substr(0, 2) == "__")))
           {
             start = k - 1;
@@ -2752,11 +2866,11 @@ namespace
         .set("range", tokenRange(f, t));
     }
 
-    // A declaration's qualified name as GlobalScope::qualifiedName gives it, with the own name of a type alias, which it
+    // A declaration's qualified name as GlobalScope::writtenName gives it, with the own name of a type alias, which it
     // gives as `?`.
     std::string qualifiedNameShown(const KeptProgram& program, Decl* d)
     {
-      std::string name = program.global->qualifiedName(d);
+      std::string name = program.global->writtenName(d);
       if (!name.empty() && name.back() == '?' && (name.size() == 1 || name[name.size() - 2] == ':'))
         if (uint32_t symbol = symbolOf(d); symbol != UINT32_MAX)
           name.replace(name.size() - 1, 1, program.symbols->name(symbol));
@@ -2784,7 +2898,7 @@ namespace
         {
           const Decl* owner = d->parent;
           super = "\n\n" + code("super") + ", built in: the first base of " +
-                  code(owner ? program.global->qualifiedName(const_cast<Decl*>(owner)) : std::string("its class")) + " (design.md 23f).";
+                  code(owner ? program.global->writtenName(const_cast<Decl*>(owner)) : std::string("its class")) + " (design.md 23f).";
           d = base;
         }
         std::string value = markdownHover ? "```kpp\n" + declarationText(program, d) + "\n```\n" : declarationText(program, d) + "\n";
@@ -2802,7 +2916,7 @@ namespace
         value += where;
         if (o->overloaded)
           value += "\n\none of " + std::to_string(overloadsAt(program, file, o->token).size()) +
-                   " overloads the template's instances call (go to definition lists them)";
+                   (o->listed ? " overloads the list names" : " overloads the template's instances call") + " (go to definition lists them)";
         if (qualified.rfind("config::", 0) == 0 && !activeCell.empty())
           value += "\n\n" + configNote(qualified.substr(8));
         value += super;
@@ -2819,9 +2933,18 @@ namespace
       return result;
     }
 
-    // The overloads an overloaded occurrence's instances call (Occurrence::overloaded), in the source's order.
+    // The overloads an overloaded occurrence names (Occurrence::overloaded), those its instances call or its list names, in the
+    // source's order.
     std::vector<Decl*> overloadsAt(const KeptProgram& program, const ParsedFile* f, uint32_t token)
     {
+      std::vector<Decl*> listed;
+      forEachListed(*f, *program.global, [&](const QualifiedName&, uint32_t, uint32_t at, const std::vector<Decl*>& named)
+      {
+        if (at == token)
+          listed = named;
+      });
+      if (!listed.empty())
+        return listed;
       std::vector<Node*> copies;
       program.global->forEachInstanceCopy(*f, [&](Node* copy, const Decl*) { copies.push_back(copy); });
       std::vector<Occurrence> copied = copiedUses(*f, program.global, &knowScopes(), copies);
@@ -2970,6 +3093,13 @@ namespace
       for (const ParsedFile* f : program.files)
         for (const Occurrence& o : cache.occurrences[f])
         {
+          // (a function's name in an audience's list is every overload's)
+          if (o.listed && o.overloaded)
+          {
+            for (Decl* overload : overloadsAt(program, f, o.token))
+              cache.references[overload].push_back({f, o.token});
+            continue;
+          }
           auto [it, fresh] = canonicals.emplace(o.decl, nullptr);
           if (fresh)
             it->second = canonical(*program.global, o.decl);
@@ -3016,12 +3146,26 @@ namespace
       return out;
     }
 
-    // Whether the use at a token of f can change what it names (Occurrence::write).
-    bool isWrite(const ParsedFile* f, uint32_t token)
+    // The name at a token of f, or null.
+    const Occurrence* occurrenceOf(const ParsedFile* f, uint32_t token)
     {
       const std::vector<Occurrence>& list = occurrencesOf(f);
       auto it = std::lower_bound(list.begin(), list.end(), token, [](const Occurrence& x, uint32_t t) { return x.token < t; });
-      return it != list.end() && it->token == token && it->write;
+      return it != list.end() && it->token == token ? &*it : nullptr;
+    }
+
+    // Whether the use at a token of f can change what it names (Occurrence::write).
+    bool isWrite(const ParsedFile* f, uint32_t token)
+    {
+      const Occurrence* o = occurrenceOf(f, token);
+      return o && o->write;
+    }
+
+    // Whether the name at a token of f is in an audience's list (Occurrence::listed), where nothing runs it.
+    bool isListed(const ParsedFile* f, uint32_t token)
+    {
+      const Occurrence* o = occurrenceOf(f, token);
+      return o && o->listed;
     }
 
     // The places that name d (a canonical declaration), as references lists them: its own uses and, with
@@ -3143,21 +3287,18 @@ namespace
       return result;
     }
 
-    // Every construction of a class object the program makes, written or not (knowConstructions'
-    // Construction): `T x(a)`, `T x{a}`, `T x = a`, `T(a)`, `T{a}`, `new T(a)`, a constructor's member
-    // and base initializers, and the conversions by a converting constructor of an argument, a return
-    // value or an assignment's right side. An instance's body (a library's `new T(forward<Ts>(values)...)`
-    // in UniquePointer<T>::construct) gives its constructions at the place the program's own code asked
-    // for the instance in the end (`this->context.emplace(this)`: Walker::rootFile).
-    // With only: that file's written constructions, into *onlyOut, the cache left as it is (definition's).
-    void knowConstructions(const KeptProgram& program, const ParsedFile* only = nullptr, std::vector<Cache::Construction>* onlyOut = nullptr)
+    // What a scan of a body or a file's declarations finds: scanConstructions'.
+    struct Scanned
     {
-      if (!only && cache.constructionsKnown)
-        return;
-      if (!only)
-        cache.constructionsKnown = true;
-      auto started = std::chrono::steady_clock::now();
-      GlobalScope& global = *program.global;
+      std::vector<Cache::Construction> constructions;
+      std::vector<Cache::OperatorUse> operators;
+      std::vector<Cache::Conversion> conversions;
+    };
+
+    // The constructions written in a body or a file's declarations; `at`: the place they are shown
+    // at instead (an instance's request), null for where they are.
+    static void scanConstructions(GlobalScope& global, Scanned& out, const ParsedFile& file, Node* root, Span<Decl*> decls, const ParsedFile* atFile, uint32_t atToken)
+    {
       TypeTable& types = global.types();
       auto classOf = [&](const Ty* t) -> const Ty*
       {
@@ -3210,14 +3351,7 @@ namespace
       };
       // A value of type `from` (expression e) initializing an object of type `to`: a construction when
       // `to` is a class `from` is not.
-      struct Found
-      {
-        std::vector<Server::Cache::Construction> constructions;
-        std::vector<Server::Cache::OperatorUse> operators;
-        std::vector<Server::Cache::Conversion> conversions;
-      };
-      using Constructions = Found;
-      auto conversion = [&](Constructions& out, const ParsedFile& file, Expr* e, const Ty* to, uint32_t token)
+      auto conversion = [&](Scanned& out, const ParsedFile& file, Expr* e, const Ty* to, uint32_t token)
       {
         if (!e || !e->ty || !e->ty->isKnown() || e->ty->kind == TyKind::Pack || types.isDependent(e->ty) || !to || types.isDependent(to))
           return;
@@ -3231,192 +3365,204 @@ namespace
           return; // (a non-const reference binds no temporary)
         out.constructions.push_back({&file, token, cls, {argumentType(e, e->ty, types)}, true});
       };
-      // The constructions written in a body or a file's declarations; `at`: the place they are shown
-      // at instead (an instance's request), null for where they are.
-      auto scan = [&](Constructions& out, const ParsedFile& file, Node* root, Span<Decl*> decls, const ParsedFile* atFile, uint32_t atToken)
+      std::unordered_set<const Node*> done; // (a variable's direct initialization, counted as the variable's)
+      auto add = [&](uint32_t token, const Ty* cls, std::vector<const Ty*> args, bool copyInit)
       {
-        std::unordered_set<const Node*> done; // (a variable's direct initialization, counted as the variable's)
-        auto add = [&](uint32_t token, const Ty* cls, std::vector<const Ty*> args, bool copyInit)
-        {
-          if (cls)
-            out.constructions.push_back({atFile ? atFile : &file, atFile ? atToken : token, cls, std::move(args), copyInit});
-        };
-        // A condition: a class object converted to bool by its (explicit too) operator bool.
-        auto condition = [&](Node* c)
-        {
-          if (!atFile && c && c->kind >= NodeKind::NameExpr && static_cast<Expr*>(c)->ty) // (an expression: a condition may declare)
-            if (const Ty* from = classOf(static_cast<Expr*>(c)->ty))
-              out.conversions.push_back({&file, c->token, from, types.boolType(), true});
-        };
-        auto each = [&](Node* n)
-        {
-          switch (n->kind)
-          {
-          case NodeKind::VariableDecl:
-          {
-            auto* v = static_cast<VariableDecl*>(n);
-            if (!v->init)
-              return;
-            uint32_t name = declarationNameToken(v);
-            if (name == UINT32_MAX)
-              name = v->token;
-            std::vector<const Ty*> args;
-            if (v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type)
-            {
-              done.insert(v->init); // `T x(a)`
-              if (typesOf(static_cast<FunctionalCastExpr*>(v->init)->args, args))
-                add(name, classOf(v->init->ty), args, false);
-            }
-            else if (v->init->kind == NodeKind::BraceInitExpr)
-            {
-              done.insert(v->init); // `T x{a}`, `T x = {a}`
-              if (!atFile && v->templateParams.empty() && typesOf(static_cast<BraceInitExpr*>(v->init)->args, args))
-                add(name, classOf(global.typeOfDecl(v)), args, !v->bracedInit);
-            }
-            else if (!atFile && v->templateParams.empty() && v->kind == NodeKind::VariableDecl)
-              conversion(out, file, v->init, global.typeOfDecl(v), v->init->token); // `T x = a`
-            return;
-          }
-          case NodeKind::FunctionalCastExpr:
-          {
-            auto* c = static_cast<FunctionalCastExpr*>(n);
-            std::vector<const Ty*> args;
-            if (!done.count(c) && typesOf(c->braced ? unbraced(c->args) : c->args, args))
-              add(typeToken(file, c->type, c->token), classOf(c->ty), args, false);
-            return;
-          }
-          case NodeKind::NewExpr:
-          {
-            auto* e = static_cast<NewExpr*>(n);
-            std::vector<const Ty*> args;
-            if (e->ty && e->ty->kind == TyKind::Pointer && typesOf(e->braced ? unbraced(e->args) : e->args, args))
-              add(typeToken(file, e->type, e->token), classOf(e->ty->inner), args, false);
-            return;
-          }
-          case NodeKind::IndexExpr:
-          {
-            // `box[1]` of a class's operator[]
-            auto* i = static_cast<IndexExpr*>(n);
-            if (i->callee)
-              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : i->token, i->callee});
-            return;
-          }
-          case NodeKind::CallExpr:
-          {
-            auto* c = static_cast<CallExpr*>(n);
-            // `box(2)` of a class's operator()
-            if (c->callOperator)
-              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : c->token, c->callOperator});
-            if (atFile)
-              return;
-            Decl* callee = c->callee ? resolvedOf(c->callee) : nullptr;
-            if (callee && callee->kind == NodeKind::ClassDecl)
-            {
-              // `T(a)` read as a call of the class
-              std::vector<const Ty*> args;
-              uint32_t token = c->callee->kind == NodeKind::NameExpr && file.tokens
-                                 ? nameToken(*file.tokens, static_cast<NameExpr*>(c->callee)->name, c->callee->token, c->callee->token + 64)
-                                 : UINT32_MAX;
-              if (typesOf(c->args, args))
-                add(token != UINT32_MAX ? token : c->callee->token, classOf(c->ty), args, false);
-              return;
-            }
-            std::vector<const Ty*> params;
-            if (!callee || callee->kind != NodeKind::FunctionDecl || !parameterTypes(static_cast<FunctionDecl*>(callee), params))
-              return;
-            for (size_t i = 0; i < c->args.size() && i < params.size(); ++i)
-              conversion(out, file, c->args[i], params[i], c->args[i] ? c->args[i]->token : c->token);
-            return;
-          }
-          case NodeKind::IfStmt:
-            condition(static_cast<IfStmt*>(n)->cond);
-            return;
-          case NodeKind::WhileStmt:
-            condition(static_cast<WhileStmt*>(n)->cond);
-            return;
-          case NodeKind::ForStmt:
-            condition(static_cast<ForStmt*>(n)->cond);
-            return;
-          case NodeKind::ConditionalExpr:
-            condition(static_cast<ConditionalExpr*>(n)->cond);
-            return;
-          case NodeKind::UnaryExpr:
-          {
-            auto* u = static_cast<UnaryExpr*>(n);
-            if (u->call == OperatorCall::Function && u->callee)
-              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : u->token, u->callee});
-            else if (!u->isKeyword && P(u->op) == P::Bang)
-              condition(u->operand);
-            return;
-          }
-          case NodeKind::BinaryExpr:
-          {
-            auto* b = static_cast<BinaryExpr*>(n);
-            if (b->call == OperatorCall::Function && b->callee)
-              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : b->token, b->callee});
-            else if (!b->isKeyword && (P(b->op) == P::AndAnd || P(b->op) == P::OrOr))
-            {
-              condition(b->lhs);
-              condition(b->rhs);
-            }
-            std::vector<const Ty*> params;
-            if (atFile || b->call != OperatorCall::Function || !b->callee || !parameterTypes(b->callee, params) || params.empty())
-              return;
-            conversion(out, file, b->rhs, params.back(), b->rhs ? b->rhs->token : b->token); // (a member's one parameter, a free one's second)
-            return;
-          }
-          case NodeKind::FunctionDecl:
-          {
-            auto* f = static_cast<FunctionDecl*>(n);
-            if (atFile || !f->templateParams.empty() || f->file != &file)
-              return;
-            // its returns' conversions
-            const Ty* ft = f->body ? global.typeOfDecl(f) : nullptr;
-            if (ft && ft->kind == TyKind::Function && classOf(ft->inner))
-              forEachNode(f->body, [&](Node* r)
-              {
-                if (r->kind == NodeKind::ReturnStmt && static_cast<ReturnStmt*>(r)->value)
-                  conversion(out, file, static_cast<ReturnStmt*>(r)->value, ft->inner, static_cast<ReturnStmt*>(r)->value->token);
-              });
-            // its member and base initializers
-            if (f->ctorInits.empty())
-              return;
-            Decl* cls = global.owningClass(f);
-            if (cls)
-              if (Decl* defined = global.definitionOf(cls))
-                cls = defined;
-            if (!cls || cls->kind != NodeKind::ClassDecl || !cls->templateParams.empty())
-              return;
-            auto* c = static_cast<ClassDecl*>(cls);
-            for (const FunctionDecl::CtorInit& init : f->ctorInits)
-            {
-              if (init.member.empty())
-                continue;
-              uint32_t symbol = init.member.last().symbol;
-              const Ty* type = nullptr;
-              for (Decl* m : c->members)
-                if (!type && m->kind == NodeKind::VariableDecl && symbolOf(m) == symbol)
-                  type = global.typeOfDecl(m);
-              for (const ClassDecl::Base& b : c->bases)
-                if (!type && b.type && b.type->kind == NodeKind::NamedType)
-                  if (Decl* base = static_cast<NamedType*>(b.type)->resolved; base && symbolOf(base) == symbol)
-                    type = global.typeOfAst(b.type, c);
-              std::vector<const Ty*> args;
-              uint32_t token = nameToken(*file.tokens, init.member, f->token, f->body ? f->body->token : f->endToken);
-              if (type && typesOf(init.braced ? unbraced(init.args) : init.args, args) && token != UINT32_MAX)
-                add(token, classOf(type), args, false);
-            }
-            return;
-          }
-          default:
-            return;
-          }
-        };
-        if (root)
-          forEachNode(root, each);
-        else
-          forEachNode(decls, each);
+        if (cls)
+          out.constructions.push_back({atFile ? atFile : &file, atFile ? atToken : token, cls, std::move(args), copyInit});
       };
+      // A condition: a class object converted to bool by its (explicit too) operator bool.
+      auto condition = [&](Node* c)
+      {
+        if (!atFile && c && c->kind >= NodeKind::NameExpr && static_cast<Expr*>(c)->ty) // (an expression: a condition may declare)
+          if (const Ty* from = classOf(static_cast<Expr*>(c)->ty))
+            out.conversions.push_back({&file, c->token, from, types.boolType(), true});
+      };
+      auto each = [&](Node* n)
+      {
+        switch (n->kind)
+        {
+        case NodeKind::VariableDecl:
+        {
+          auto* v = static_cast<VariableDecl*>(n);
+          if (!v->init)
+            return;
+          uint32_t name = declarationNameToken(v);
+          if (name == UINT32_MAX)
+            name = v->token;
+          std::vector<const Ty*> args;
+          if (v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type)
+          {
+            done.insert(v->init); // `T x(a)`
+            if (typesOf(static_cast<FunctionalCastExpr*>(v->init)->args, args))
+              add(name, classOf(v->init->ty), args, false);
+          }
+          else if (v->init->kind == NodeKind::BraceInitExpr)
+          {
+            done.insert(v->init); // `T x{a}`, `T x = {a}`
+            if (!atFile && v->templateParams.empty() && typesOf(static_cast<BraceInitExpr*>(v->init)->args, args))
+              add(name, classOf(global.typeOfDecl(v)), args, !v->bracedInit);
+          }
+          else if (!atFile && v->templateParams.empty() && v->kind == NodeKind::VariableDecl)
+            conversion(out, file, v->init, global.typeOfDecl(v), v->init->token); // `T x = a`
+          return;
+        }
+        case NodeKind::FunctionalCastExpr:
+        {
+          auto* c = static_cast<FunctionalCastExpr*>(n);
+          std::vector<const Ty*> args;
+          if (!done.count(c) && typesOf(c->braced ? unbraced(c->args) : c->args, args))
+            add(typeToken(file, c->type, c->token), classOf(c->ty), args, false);
+          return;
+        }
+        case NodeKind::NewExpr:
+        {
+          auto* e = static_cast<NewExpr*>(n);
+          std::vector<const Ty*> args;
+          if (e->ty && e->ty->kind == TyKind::Pointer && typesOf(e->braced ? unbraced(e->args) : e->args, args))
+            add(typeToken(file, e->type, e->token), classOf(e->ty->inner), args, false);
+          return;
+        }
+        case NodeKind::IndexExpr:
+        {
+          // `box[1]` of a class's operator[]
+          auto* i = static_cast<IndexExpr*>(n);
+          if (i->callee)
+            out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : i->token, i->callee});
+          return;
+        }
+        case NodeKind::CallExpr:
+        {
+          auto* c = static_cast<CallExpr*>(n);
+          // `box(2)` of a class's operator()
+          if (c->callOperator)
+            out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : c->token, c->callOperator});
+          if (atFile)
+            return;
+          Decl* callee = c->callee ? resolvedOf(c->callee) : nullptr;
+          if (callee && callee->kind == NodeKind::ClassDecl)
+          {
+            // `T(a)` read as a call of the class
+            std::vector<const Ty*> args;
+            uint32_t token = c->callee->kind == NodeKind::NameExpr && file.tokens
+                               ? nameToken(*file.tokens, static_cast<NameExpr*>(c->callee)->name, c->callee->token, c->callee->token + 64)
+                               : UINT32_MAX;
+            if (typesOf(c->args, args))
+              add(token != UINT32_MAX ? token : c->callee->token, classOf(c->ty), args, false);
+            return;
+          }
+          std::vector<const Ty*> params;
+          if (!callee || callee->kind != NodeKind::FunctionDecl || !parameterTypes(static_cast<FunctionDecl*>(callee), params))
+            return;
+          for (size_t i = 0; i < c->args.size() && i < params.size(); ++i)
+            conversion(out, file, c->args[i], params[i], c->args[i] ? c->args[i]->token : c->token);
+          return;
+        }
+        case NodeKind::IfStmt:
+          condition(static_cast<IfStmt*>(n)->cond);
+          return;
+        case NodeKind::WhileStmt:
+          condition(static_cast<WhileStmt*>(n)->cond);
+          return;
+        case NodeKind::ForStmt:
+          condition(static_cast<ForStmt*>(n)->cond);
+          return;
+        case NodeKind::ConditionalExpr:
+          condition(static_cast<ConditionalExpr*>(n)->cond);
+          return;
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(n);
+          if (u->call == OperatorCall::Function && u->callee)
+            out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : u->token, u->callee});
+          else if (!u->isKeyword && P(u->op) == P::Bang)
+            condition(u->operand);
+          return;
+        }
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(n);
+          if (b->call == OperatorCall::Function && b->callee)
+            out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : b->token, b->callee});
+          else if (!b->isKeyword && (P(b->op) == P::AndAnd || P(b->op) == P::OrOr))
+          {
+            condition(b->lhs);
+            condition(b->rhs);
+          }
+          std::vector<const Ty*> params;
+          if (atFile || b->call != OperatorCall::Function || !b->callee || !parameterTypes(b->callee, params) || params.empty())
+            return;
+          conversion(out, file, b->rhs, params.back(), b->rhs ? b->rhs->token : b->token); // (a member's one parameter, a free one's second)
+          return;
+        }
+        case NodeKind::FunctionDecl:
+        {
+          auto* f = static_cast<FunctionDecl*>(n);
+          if (atFile || !f->templateParams.empty() || f->file != &file)
+            return;
+          // its returns' conversions
+          const Ty* ft = f->body ? global.typeOfDecl(f) : nullptr;
+          if (ft && ft->kind == TyKind::Function && classOf(ft->inner))
+            forEachNode(f->body, [&](Node* r)
+            {
+              if (r->kind == NodeKind::ReturnStmt && static_cast<ReturnStmt*>(r)->value)
+                conversion(out, file, static_cast<ReturnStmt*>(r)->value, ft->inner, static_cast<ReturnStmt*>(r)->value->token);
+            });
+          // its member and base initializers
+          if (f->ctorInits.empty())
+            return;
+          Decl* cls = global.owningClass(f);
+          if (cls)
+            if (Decl* defined = global.definitionOf(cls))
+              cls = defined;
+          if (!cls || cls->kind != NodeKind::ClassDecl || !cls->templateParams.empty())
+            return;
+          auto* c = static_cast<ClassDecl*>(cls);
+          for (const FunctionDecl::CtorInit& init : f->ctorInits)
+          {
+            if (init.member.empty())
+              continue;
+            uint32_t symbol = init.member.last().symbol;
+            const Ty* type = nullptr;
+            for (Decl* m : c->members)
+              if (!type && m->kind == NodeKind::VariableDecl && symbolOf(m) == symbol)
+                type = global.typeOfDecl(m);
+            for (const ClassDecl::Base& b : c->bases)
+              if (!type && b.type && b.type->kind == NodeKind::NamedType)
+                if (Decl* base = static_cast<NamedType*>(b.type)->resolved; base && symbolOf(base) == symbol)
+                  type = global.typeOfAst(b.type, c);
+            std::vector<const Ty*> args;
+            uint32_t token = nameToken(*file.tokens, init.member, f->token, f->body ? f->body->token : f->endToken);
+            if (type && typesOf(init.braced ? unbraced(init.args) : init.args, args) && token != UINT32_MAX)
+              add(token, classOf(type), args, false);
+          }
+          return;
+        }
+        default:
+          return;
+        }
+      };
+      if (root)
+        forEachNode(root, each);
+      else
+        forEachNode(decls, each);
+    }
+
+    // Every construction of a class object the program makes, written or not (knowConstructions'
+    // Construction): `T x(a)`, `T x{a}`, `T x = a`, `T(a)`, `T{a}`, `new T(a)`, a constructor's member
+    // and base initializers, and the conversions by a converting constructor of an argument, a return
+    // value or an assignment's right side. An instance's body (a library's `new T(forward<Ts>(values)...)`
+    // in UniquePointer<T>::construct) gives its constructions at the place the program's own code asked
+    // for the instance in the end (`this->context.emplace(this)`: Walker::rootFile).
+    // With only: that file's written constructions, into *onlyOut, the cache left as it is (definition's).
+    void knowConstructions(const KeptProgram& program, const ParsedFile* only = nullptr, std::vector<Cache::Construction>* onlyOut = nullptr)
+    {
+      if (!only && cache.constructionsKnown)
+        return;
+      if (!only)
+        cache.constructionsKnown = true;
+      auto started = std::chrono::steady_clock::now();
+      GlobalScope& global = *program.global;
       // What is scanned, files and instance bodies, scanned on every thread, joined in this order.
       struct Part
       {
@@ -3431,9 +3577,9 @@ namespace
           parts.push_back({file, nullptr, nullptr, UINT32_MAX});
       if (only)
       {
-        Found found;
+        Scanned found;
         for (const Part& part : parts)
-          scan(found, *part.file, nullptr, part.file->decls, nullptr, UINT32_MAX);
+          scanConstructions(global, found, *part.file, nullptr, part.file->decls, nullptr, UINT32_MAX);
         *onlyOut = std::move(found.constructions);
         return;
       }
@@ -3464,18 +3610,18 @@ namespace
         }
         parts.push_back({&file, copy, rootFile, at});
       });
-      std::vector<Constructions> found(parts.size());
+      std::vector<Scanned> found(parts.size());
       std::atomic<size_t> next{0};
       std::vector<std::thread> threads;
       for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t)
         threads.emplace_back([&]
         {
           for (size_t i; (i = next++) < parts.size();)
-            scan(found[i], *parts[i].file, parts[i].root, parts[i].root ? Span<Decl*>() : parts[i].file->decls, parts[i].atFile, parts[i].atToken);
+            scanConstructions(global, found[i], *parts[i].file, parts[i].root, parts[i].root ? Span<Decl*>() : parts[i].file->decls, parts[i].atFile, parts[i].atToken);
         });
       for (std::thread& t : threads)
         t.join();
-      for (Found& part : found)
+      for (Scanned& part : found)
       {
         cache.constructions.insert(cache.constructions.end(), part.constructions.begin(), part.constructions.end());
         cache.operatorUses.insert(cache.operatorUses.end(), part.operators.begin(), part.operators.end());
@@ -3484,12 +3630,100 @@ namespace
       log("constructions: %zu, %.3f s", cache.constructions.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
     }
 
+    // The member functions of the classes and enums written in a function's code, in their order; classes: those classes.
+    static std::vector<FunctionDecl*> localFunctionsOf(FunctionDecl* f, std::vector<ClassDecl*>* classes = nullptr)
+    {
+      std::vector<FunctionDecl*> out;
+      auto add = [&](Span<Decl*> members)
+      {
+        for (Decl* m : members)
+          if (m->kind == NodeKind::FunctionDecl)
+            out.push_back(static_cast<FunctionDecl*>(m));
+      };
+      forEachNode(f->body, [&](Node* n)
+      {
+        if (n->kind == NodeKind::EnumDecl)
+          add(static_cast<EnumDecl*>(n)->members);
+        else if (auto* c = n->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(n) : nullptr; c && !c->lambda)
+        {
+          add(c->members);
+          if (classes)
+            classes->push_back(c);
+        }
+      });
+      return out;
+    }
+
+    void knowLocals(const KeptProgram& program)
+    {
+      if (cache.localsKnown)
+        return;
+      cache.localsKnown = true;
+      struct Part
+      {
+        std::vector<ClassDecl*> classes;
+        std::vector<std::pair<const Decl*, std::vector<FunctionDecl*>>> functions;
+      };
+      std::vector<Part> parts(program.files.size());
+      parallelFor(program.files.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+      {
+        std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
+        {
+          for (Decl* d : decls)
+          {
+            if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
+            {
+              std::vector<FunctionDecl*> own = localFunctionsOf(static_cast<FunctionDecl*>(d), &parts[i].classes);
+              for (FunctionDecl* inner : own) // (one of a local class can have a class of its own)
+                if (inner->body)
+                  if (std::vector<FunctionDecl*> of = localFunctionsOf(inner); !of.empty())
+                    parts[i].functions.push_back({inner, std::move(of)});
+              if (!own.empty())
+                parts[i].functions.push_back({d, std::move(own)});
+            }
+            else if (d->kind == NodeKind::EnumDecl)
+              walk(static_cast<EnumDecl*>(d)->members);
+            else
+              walk(childrenOf(d));
+          }
+        };
+        walk(program.files[i]->decls);
+      });
+      for (Part& p : parts)
+      {
+        cache.localClasses.insert(cache.localClasses.end(), p.classes.begin(), p.classes.end());
+        for (auto& [f, own] : p.functions)
+          cache.localFunctions[f] = std::move(own);
+      }
+    }
+
     // Every class definition's direct bases, as derived classes by the base's canonical declaration
     // (a base's NamedType as the resolver resolved it; an alias or a dependent base is left out).
     void knowDerived(const KeptProgram& program)
     {
       if (cache.derivedKnown)
         return;
+      auto add = [&](ClassDecl* c)
+      {
+        for (const ClassDecl::Base& b : c->bases)
+        {
+          Type* t = b.type;
+          if (t && t->kind == NodeKind::NamedType)
+          {
+            Decl* base = static_cast<NamedType*>(t)->resolved;
+            if (base && base->kind == NodeKind::TemplateParamDecl && std::find(cache.dependentBases.begin(), cache.dependentBases.end(), c) == cache.dependentBases.end())
+              cache.dependentBases.push_back(c);
+            // (a base written by an alias, `using Base = Machine;`, is the class the alias names)
+            for (int depth = 0; base && base->kind == NodeKind::UsingAliasDecl && depth < 8; ++depth)
+            {
+              const Ty* named = program.global->typeOfDecl(base);
+              base = named && named->kind == TyKind::Class ? named->decl : nullptr;
+            }
+            if (base && base->kind == NodeKind::ClassDecl)
+              cache.derived[canonical(*program.global, base)].push_back(c);
+          }
+        }
+      };
       std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
       {
         for (Decl* d : decls)
@@ -3497,19 +3731,15 @@ namespace
             walk(static_cast<NamespaceDecl*>(d)->decls);
           else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
           {
-            auto* c = static_cast<ClassDecl*>(d);
-            for (const ClassDecl::Base& b : c->bases)
-            {
-              Type* t = b.type;
-              if (t && t->kind == NodeKind::NamedType)
-                if (Decl* base = static_cast<NamedType*>(t)->resolved; base && base->kind == NodeKind::ClassDecl)
-                  cache.derived[canonical(*program.global, base)].push_back(c);
-            }
-            walk(c->members);
+            add(static_cast<ClassDecl*>(d));
+            walk(static_cast<ClassDecl*>(d)->members);
           }
       };
       for (ParsedFile* f : program.files)
         walk(f->decls);
+      knowLocals(program);
+      for (ClassDecl* c : cache.localClasses)
+        add(c);
       cache.derivedKnown = true;
     }
 
@@ -4431,7 +4661,12 @@ namespace
       for (const ParsedFile* f : program.files)
         for (const Occurrence& o : cache.occurrences[f])
           if (o.token < f->tokens->size() && sameIdentifier((*f->tokens)[o.token], symbol))
+          {
             meanings[f][o.token].push_back(meaning(o.decl));
+            if (o.listed && o.overloaded)
+              for (Decl* overload : overloadsAt(program, f, o.token))
+                meanings[f][o.token].push_back(meaning(overload));
+          }
       global.forEachInstanceCopy([&](Node* copy, const Decl*, const ParsedFile& f)
       {
         if (!f.tokens)
@@ -4482,6 +4717,8 @@ namespace
           if (found != known.end())
             for (Decl* d : found->second)
               (d == target ? isTarget : isOther) = true;
+          if (isTarget && isOther && isListed(f, k))
+            return "the list of an audience at " + where(f, k) + " names it and its overloads in one, which would keep the old name (design.md 15)";
           if (isTarget && isOther)
             return "the name at " + where(f, k) + " means it in one instance of a template and something else in another";
           if (isTarget && (f->isLibrary || f->isImported))
@@ -5430,7 +5667,9 @@ namespace
     const KeptProgram* currentProgram = nullptr;
   };
 
+#include "Lsp/CallGraph.hpp"
 #include "Lsp/Queries.hpp"
+#include "Lsp/CallQueries.hpp"
 }
 
 int runLanguageServer(int argc, char** argv, CompileFunction compile)
@@ -5946,8 +6185,12 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   if (next < lines.size())
   {
     std::string written = std::to_string(next) + "@" + markAt(next);
-    cut += "\nnext: " + written + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
-           "; the same query with cursor " + written + " gives them)";
+    // (records stay records: an object a line to the end)
+    if (lines[first].starts_with("{\"record\":"))
+      cut += "\n{\"record\":\"next\",\"cursor\":\"" + written + "\",\"more\":" + std::to_string(lines.size() - next) + "}";
+    else
+      cut += "\nnext: " + written + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
+             "; the same query with cursor " + written + " gives them)";
   }
   answer = std::move(cut);
   return 0;
@@ -5955,6 +6198,20 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
 
 namespace
 {
+// Whether what a name found is of the kind asked for (body's only), else error says what it is.
+bool onlyKind(Queries& q, const std::vector<Decl*>& found, const std::string& only, std::string& error)
+{
+  if (only.empty())
+    return error.empty();
+  for (Decl* d : found)
+    if (NodeKind kind = d->kind; only == "function" ? kind != NodeKind::FunctionDecl : only == "class" ? kind != NodeKind::ClassDecl : kind != NodeKind::VariableDecl)
+    {
+      error = "body: of a " + only + ", not " + q.title(d) + "  " + q.place(d);
+      return false;
+    }
+  return error.empty();
+}
+
 int answerWholeQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
                      const std::string& arguments, std::string& answer)
 {
@@ -6039,7 +6296,46 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
   {
     answered = true;
     Queries q{server, program, folder};
+    bool records = text("format") == "jsonl";
     size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" || tool == "tests" ? 50 : tool == "body" ? 400 : 200)));
+    // The queries that walk the calls, and every answer as records: one of them for each name, with the request's rules.
+    auto calls = [&](std::string& wrong)
+    {
+      CallQueries c(q);
+      c.asked.limit = limit;
+      c.asked.records = records;
+      c.asked.walks = tool != "references";
+      c.asked.reads = args["reads"].boolean;
+      c.asked.functions = args["functions"].boolean;
+      c.asked.effects = args["effects"].boolean;
+      c.asked.depth = number("depth", tool == "callees" ? 1 : -1);
+      c.take(args, wrong);
+      return c;
+    };
+    if (tool == "reach" || tool == "graph" || tool == "changed")
+    {
+      CallQueries c = calls(error);
+      if (!error.empty())
+        return;
+      if (tool == "graph")
+        answer = c.graph(text("under"), error);
+      else if (tool == "changed")
+        answer = c.changed(text("since"), text("stamp"), args.has("cursor"), error);
+      else
+      {
+        std::vector<std::pair<std::string, int64_t>> names;
+        for (const std::string& value : stringsOf(args["names"]))
+        {
+          int64_t line = number("line", 0);
+          std::string name = withoutLine(value, line);
+          names.push_back({name, line});
+        }
+        answer = c.reach(names, error);
+      }
+      if (std::string note = q.errorsNote(); records && error.empty() && !note.empty())
+        c.out.clear(), c.put(c.record("note").set("text", note.substr(note.find_first_not_of('\n')))), answer += c.out;
+      return;
+    }
     if (tool == "rename")
     {
       int64_t line = number("line", 0);
@@ -6072,7 +6368,8 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       }
       int64_t fromLine = 0, toLine = 0;
       std::string from = withoutLine(ends[0], fromLine), to = withoutLine(ends[1], toLine);
-      answer = q.path(from, fromLine, to, toLine, error);
+      if (CallQueries c = calls(error); error.empty())
+        answer = c.path(from, fromLine, to, toLine, error);
       return;
     }
     if (tool == "type")
@@ -6092,7 +6389,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     // place, and the query fails when all do. The note on the program's errors, which each answer ends with, once at the end.
     std::vector<std::string> values;
     for (const QueryParameter& p : known->parameters)
-      if (std::string(p.type) == "strings")
+      if (p.positional && std::string(p.type) == "strings")
         values = stringsOf(args[p.name]);
     std::string note = q.errorsNote(), rev = text("rev"), diff = text("diff");
     if (tool == "body" && (args.has("match") || args.has("lines") || args.has("context")))
@@ -6141,6 +6438,63 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     {
       int64_t line = number("line", 0);
       std::string value = tool == "find" || tool == "outline" ? values[k] : withoutLine(values[k], line), one, wrong;
+      if (records)
+      {
+        CallQueries c = calls(wrong);
+        if (values.size() > 1)
+          c.of = values[k];
+        auto declarations = [&] { return q.atLine(q.lookup(value, wrong), line, value, wrong); };
+        if (!wrong.empty())
+          ;
+        else if (!rev.empty() || !diff.empty() || q.cut.any())
+          wrong = tool + ": format jsonl is of the program as it is now, a declaration whole: not with rev, diff, match or lines";
+        else if (tool == "effects")
+          one = c.effects(value, line, wrong);
+        else if (tool == "callees")
+          one = c.callees(value, line, wrong);
+        else if (tool == "owners")
+          one = c.owners(value, line, wrong);
+        else if (tool == "outline")
+          one = c.outlineRecords(value, number("depth", -1), wrong);
+        else if (tool == "body")
+        {
+          std::vector<Decl*> found = declarations();
+          if (wrong.empty() && onlyKind(q, found, text("only"), wrong))
+            one = c.bodyRecords(found);
+        }
+        else if (tool == "implementations")
+        {
+          std::vector<Decl*> found = declarations();
+          if (wrong.empty())
+            one = c.implementationsRecords(found);
+        }
+        else if (tool == "references" && !text("as").empty())
+        {
+          q.holders(value, line, limit, wrong, [&](Decl* member, const ParsedFile* f, uint32_t token, const std::string& how, const std::string& captured)
+          {
+            Json r = c.record(member ? "field" : "capture");
+            r.set(member ? "name" : "captured", member ? q.qualified(member) : captured).set("how", how);
+            c.setPlace(r, f, token);
+            c.put(r);
+          });
+          one = c.out;
+        }
+        else if (tool == "references")
+        {
+          std::vector<Decl*> found = declarations();
+          if (wrong.empty() && q.accessFits(found, "references", text("access"), wrong))
+            one = c.referencesRecords(found, text("access"));
+        }
+        if (!wrong.empty())
+        {
+          c.out.clear();
+          c.put(c.record("error").set("text", wrong));
+          one = values.size() > 1 ? c.out : wrong;
+          ++failed;
+        }
+        answer += one;
+        continue;
+      }
       // (a line is of a file as it is now)
       if (!rev.empty() && (line || Queries::isPlace(value)) && tool != "outline" && tool != "find")
         wrong = "rev: " + values[k] + " picks by a line of the file as it is now: name it without one";
@@ -6168,10 +6522,20 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
         one = q.holders(value, line, limit, wrong);
       else if (tool == "references")
         one = q.references(value, line, limit, text("access"), wrong);
+      else if (tool == "callers" && args["runs"].boolean)
+      {
+        if (!text("access").empty())
+          wrong = "callers: runs is of a function, access of a variable's reads or writes: one of them";
+        else if (CallQueries c = calls(wrong); wrong.empty())
+          one = c.callers(value, line, wrong);
+      }
       else if (tool == "callers")
         one = q.callers(value, line, limit, text("access"), wrong);
       else if (tool == "body")
-        one = q.body(value, line, limit, args["full"].boolean, wrong);
+      {
+        if (text("only").empty() || onlyKind(q, q.atLine(q.lookup(value, wrong), line, value, wrong), text("only"), wrong))
+          one = q.body(value, line, limit, args["full"].boolean, wrong);
+      }
       else if (tool == "implementations")
         one = q.implementations(value, line, wrong);
       else if (tool == "tests")
@@ -6179,11 +6543,19 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       else if (tool == "outline")
         one = q.outline(value, number("depth", -1), wrong);
       else if (tool == "callees")
-        one = q.callees(value, line, limit, number("depth", 1), wrong);
+      {
+        if (CallQueries c = calls(wrong); wrong.empty())
+          one = c.callees(value, line, wrong);
+      }
       else if (tool == "layout")
         one = q.layout(value, wrong);
       else if (tool == "effects")
-        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong, args["functions"].boolean);
+      {
+        if (CallQueries c = calls(wrong); wrong.empty())
+          one = c.effects(value, line, wrong);
+      }
+      else if (tool == "owners")
+        one = calls(wrong).owners(value, line, wrong);
       if (!wrong.empty())
         one = wrong, ++failed;
       if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
@@ -6192,6 +6564,12 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     }
     if (failed && failed == values.size())
       error = answer, answer.clear();
+    else if (records && !note.empty())
+    {
+      CallQueries c(q);
+      c.put(c.record("note").set("text", note.substr(note.find_first_not_of('\n'))));
+      answer += c.out;
+    }
     else
       answer += note;
   });
@@ -6239,8 +6617,12 @@ int runQuery(int argc, char** argv, CompileFunction compile)
       std::string name = p.name;
       if (name == "rev" || name == "diff")
         value = "REV";
-      else if (name == "from" || name == "oldFrom" || name == "newFrom")
+      else if (name == "from" || name == "oldFrom" || name == "newFrom" || name == "cutFile" || name == "stamp")
         value = "FILE";
+      else if (name == "since")
+        value = "REV|FILE";
+      else if (name == "assume")
+        value = "EXPRESSION";
       std::string option = kebabCase(name);
       line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : name == "place" ? "FILE:LINE [EXPRESSION]" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
               : p.required ? " --" + option + " " + value
@@ -6336,7 +6718,8 @@ int runQuery(int argc, char** argv, CompileFunction compile)
           return usage(a + " needs a number, not " + value);
         put(p->name, Json(n));
       }
-      else if (std::string(p->name) == "from" || std::string(p->name) == "oldFrom" || std::string(p->name) == "newFrom")
+      else if (std::string(p->name) == "from" || std::string(p->name) == "oldFrom" || std::string(p->name) == "newFrom" ||
+               std::string(p->name) == "cutFile" || std::string(p->name) == "stamp" || (std::string(p->name) == "since" && fs::is_regular_file(fs::path(value), ec)))
       {
         // (a file from the current directory, which the server that answers is not in)
         std::error_code ec;
@@ -6568,7 +6951,7 @@ namespace
   // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for. Agents
   // passed their own folder on nearly every call; it says first when to leave it out.
   const char* mcpProjectParameter =
-    "Leave it out for this server's own folder. Only for another checkout: its folder or a git worktree's name";
+    "Leave it out, except for another checkout: its folder or a git worktree's name";
 
   // A tool as tools/list gives it: its parameters as a JSON Schema object.
   Json mcpToolOf(const QueryTool& tool)
@@ -6606,7 +6989,7 @@ namespace
       .set("name", tool.name)
       .set("description", tool.description)
       .set("inputSchema", std::move(schema))
-      .set("annotations", Json::object().set("readOnlyHint", !tool.writes).set("openWorldHint", false));
+      .set("annotations", Json::object().set("readOnlyHint", !tool.writes && std::string(tool.name) != "changed").set("openWorldHint", false)); // (changed writes its stamp)
   }
 
   // What an agent is told when it connects (initialize's instructions).
@@ -6614,9 +6997,9 @@ namespace
     // The rule, then the order of a change, then what each tool stands in for: a client may show only the start.
     "kpp's code queries: this project's program as the kpp compiler resolved it, asked by name. Ask them before a text "
     "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved. The program "
-    "is the one of the folder this "
-    "server was started in, a worktree session's own worktree (check's answer names it and its branch): leave project "
-    "out for it, and give project (a folder, or a worktree's name) only to ask about another checkout.\n\n"
+    "is that of the folder this "
+    "server was started in, a worktree session's own worktree (check names it and its branch): give project (a folder, "
+    "or a worktree's name) only to ask about another checkout.\n\n"
     "A change, in order: outline a file you do not know; body the functions you will change; "
     "edit a few lines of one, replace the whole of one or insertAfter a new one; "
     "check with sinceLast for the errors that made or mended; tests with changed for the tests to run.\n\n"
@@ -6625,11 +7008,12 @@ namespace
     "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
     "long class as an overview; match or lines: only the lines of a long one you need; rev and diff: at another "
     "revision, instead of git show or diff), callees and path (what a function calls, how one "
-    "reaches another), effects (what a function and all it calls can write), type (an auto's type, a call's overload), "
-    "layout (offsets and padding).\n\n"
+    "reaches another; assume, as, types: given what is known), effects (what a function and all it calls can write), "
+    "type (an auto's type, a call's overload), layout (offsets and padding). For a script, on the command line: kpp "
+    "query reach, owners, changed, graph.\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
-    "path:line, from the project's folder; a list gives each file once, its lines under it. A place is also a name: the "
+    "path:line, from the project's folder. A place is also a name: the "
     "declaration holding that line (body src/Box.kpp:120). A long answer ends with `next: CURSOR`: the same call with "
     "that cursor gives the rest. Answers follow the files as they are now; the first query checks the whole program.";
 }
@@ -6739,7 +7123,8 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
     {
       Json tools = Json::array();
       for (const QueryTool& t : queryTools())
-        tools.push(mcpToolOf(t));
+        if (!t.script)
+          tools.push(mcpToolOf(t));
       answerMcp(id, Json::object().set("tools", std::move(tools)));
     }
     else if (method == "tools/call")
@@ -6748,6 +7133,11 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
       if (!queryToolNamed(tool))
       {
         refuseMcp(id, -32602, "no tool is named " + tool + " (the tools: " + queryToolNames() + ")");
+        continue;
+      }
+      if (queryToolNamed(tool)->script)
+      {
+        refuseMcp(id, -32602, tool + " is asked on the command line, for a script: kpp query " + tool + " (kpp query --help)");
         continue;
       }
       // The call's project, when it names one: its own folder's compile server answers, as kpp query's there would.

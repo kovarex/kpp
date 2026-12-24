@@ -1,0 +1,39 @@
+// cppinput: a bare `begin(x)`, `end(x)`, `get<N>(x)` or `make_error_code(x)` that finds a function of the program, in a
+// namespace around the call or by its argument, stays as it is written; one that finds the library's by its argument is
+// written std::, which kpp needs. All four were std::'s: nlohmann::json's `get<N>(...)` in its std::TupleElement, whose
+// structured bindings had no types.
+
+namespace ring
+{
+struct Cells
+{
+  i32 first[3] = {1, 2, 3};
+};
+inline i32 *begin(Cells &cells) { return cells.first + 1; }
+inline i32 *end(Cells &cells) { return cells.first + 3; }
+template<usize N> i32 get(const Cells &cells) { return cells.first[N] * 10; }
+
+enum class Fault
+{
+  None,
+  Full
+};
+inline std::ErrorCode make_error_code(Fault fault) { return std::ErrorCode(i32(fault) + 40, std::genericCategory()); }
+
+i32 sum(Cells &cells)
+{
+  i32 total = 0;
+  for (i32 *at = begin(cells); at != end(cells); ++at)
+    total += *at;
+  return total + get<0>(cells);
+}
+} // namespace ring
+
+i32 main()
+{
+  ring::Cells cells;
+  const bool own = *begin(cells) == 2 && end(cells) - begin(cells) == 2 && get<2>(cells) == 30 && make_error_code(ring::Fault::Full).value() == 41;
+  std::Array<i32, 2> pair = {6, 7};
+  const bool library = std::get<1>(pair) == 7 && *std::begin(pair) == 6;
+  return own && library && ring::sum(cells) == 15 ? 0 : 1;
+}

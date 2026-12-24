@@ -1,0 +1,113 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), and an override declared in its class and defined outside it (`i32 Mid::value() const { ... }`, after the class in its file), both added in one edit, is built from the program the server kept, as are an edit of that definition's body and both taken out in one edit: a call through a reference to the base reaches it, `1 1` before, `30 30` once added, `300 300` once its body is edited, `1 1` once taken out
+// found making an override added or taken out incremental (2026-12-14), as kpp/server_call_through_a_base_reaches_an_override_added_to_or_taken_out_of_a_class: the definition outside the class comes and goes as a plain function's does, the declaration as an override
+// steps: incremental
+//--- step: the program
+i32 viaBase(const Base& b) { return b.value(); }
+
+i32 main()
+{
+  Mid mid;
+  std::println(viaBase(mid), " ", mid.value());
+  return 0;
+}
+// expect: 1 1
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+
+  i32 b = 2;
+};
+//--- file: mid.kpp
+class Mid : public Base
+{
+public:
+  i32 m = 3;
+};
+//--- step: an override declared in the class and defined after it
+i32 viaBase(const Base& b) { return b.value(); }
+
+i32 main()
+{
+  Mid mid;
+  std::println(viaBase(mid), " ", mid.value());
+  return 0;
+}
+// expect: 30 30
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+
+  i32 b = 2;
+};
+//--- file: mid.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 value() const override;
+
+  i32 m = 3;
+};
+
+i32 Mid::value() const
+{
+  return this.m * 10;
+}
+//--- step: the definition's body edited
+i32 viaBase(const Base& b) { return b.value(); }
+
+i32 main()
+{
+  Mid mid;
+  std::println(viaBase(mid), " ", mid.value());
+  return 0;
+}
+// expect: 300 300
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+
+  i32 b = 2;
+};
+//--- file: mid.kpp
+class Mid : public Base
+{
+public:
+  virtual i32 value() const override;
+
+  i32 m = 3;
+};
+
+i32 Mid::value() const
+{
+  return this.m * 100;
+}
+//--- step: both taken out
+i32 viaBase(const Base& b) { return b.value(); }
+
+i32 main()
+{
+  Mid mid;
+  std::println(viaBase(mid), " ", mid.value());
+  return 0;
+}
+// expect: 1 1
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+
+  i32 b = 2;
+};
+//--- file: mid.kpp
+class Mid : public Base
+{
+public:
+  i32 m = 3;
+};

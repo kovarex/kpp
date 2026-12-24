@@ -261,9 +261,8 @@ class Runner:
             if err: return err
             return None if out.strip() == 'done\nexit 0' else 'self-check failed: ' + out[:400]
         if kind == 'sse':
-            skip = os.path.join(gdir, 'sse.skip')
-            code, kpp = generate(py + ['intrin.h', skip], work, env)
-            code2, body = generate(py + ['cxx', skip], work, env)
+            code, kpp = generate(py + ['intrin.h'], work, env)
+            code2, body = generate(py + ['cxx'], work, env)
             if code != 0 or code2 != 0: return 'generator failed'
             kpp = kpp.replace('\n', '\nextern "C" void* memcpy(void* d, const void* s, unsigned long long n);\n', 1)
             cpp = ('#include <initializer_list>\n#include <intrin.h>\n#include <immintrin.h>\n#include <string.h>\n'

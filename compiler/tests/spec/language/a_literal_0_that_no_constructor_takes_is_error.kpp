@@ -1,0 +1,31 @@
+// spec: a literal 0 initializes an object of a class only by a constructor that takes a number or, converting implicitly, a null pointer ([dcl.init] 17.6.3): a copy-initialization, an argument and a return value of another class are errors, as those of any other number, and of an aggregate too, whose values stand in braces
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:19: error: an int32 does not convert to Pair: no constructor of Pair takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:23: error: an int32 does not convert to Pair: no constructor of Pair takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:24: error: an int32 does not convert to ByItem: no constructor of ByItem takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:25: error: an int32 does not convert to ByKind: no constructor of ByKind takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:26: error: an int32 does not convert to Explicit: no constructor of Explicit takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:27: error: an int32 does not convert to Plain: no constructor of Plain takes one, and an aggregate takes its values in braces (Plain{...})
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:28: error: an int32 does not convert to ByItem: no constructor of ByItem takes one
+// error: a_literal_0_that_no_constructor_takes_is_error.kpp:29: error: an int32 does not convert to const Plain&: no constructor of Plain takes one, and an aggregate takes its values in braces (Plain{...})
+enum class Kind { One };
+struct Item { i32 v = 9; };
+struct Pair { i32 made = 3; implicit Pair(bool, bool) { } };
+struct ByItem { i32 made = 3; implicit ByItem(Item) { } };
+struct ByKind { i32 made = 3; implicit ByKind(Kind) { } };
+struct Explicit { i32 made = 3; Explicit(const char* text) : made(text ? 1 : 2) { } };
+struct Plain { i32 made = 3; i32 other = 4; };
+i32 use(ByItem o) { return o.made; }
+i32 useReference(const Plain& o) { return o.made; }
+Pair give() { return 0; }
+
+i32 main()
+{
+  Pair a = 0;
+  ByItem b = 0;
+  ByKind c = (0);
+  Explicit d = 0;
+  Plain e = 0;
+  i32 sum = use(0);
+  sum += useReference(0);
+  return sum + a.made + b.made + c.made + d.made + e.made + give().made;
+}

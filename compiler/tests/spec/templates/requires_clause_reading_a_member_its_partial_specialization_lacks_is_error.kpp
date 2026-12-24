@@ -1,0 +1,38 @@
+// spec: a qualified name in a function template's requires clause is read for the deduced arguments: `Holder<F>::Value` of an F whose Holder is a partial specialization that declares no Value is no constant, and neither overload of append that reads it takes the call, also where the call is in an instance's body, checked after the templates' declarations (clang: "no matching member function for call to 'append'"); it never reads the primary template's Value
+// error: requires_clause_reading_a_member_its_partial_specialization_lacks_is_error.kpp:30: error: no Builder::append takes (const int32[4])
+// found by the edit fuzzer (seed 117, 2026-12-14): the requires clause read the Value of the primary, to which the walk of the template's own declaration had bound the name, so `b.append(t)` in use<int32[4]> took the second overload (7 != 1) and the program printed 2, silently; a compile server did so for a call it checked again after an edit beside it, where a build from scratch reported it
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+};
+
+struct Builder
+{
+  template<typename F>
+    requires (Holder<F>::Value == 1)
+  i32 append(const F&) { return 1; }
+
+  template<typename F>
+    requires (Holder<F>::Value != 1)
+  i32 append(const F&) { return 2; }
+};
+
+template<typename T>
+i32 use(const T& t)
+{
+  Builder b;
+  return b.append(t);
+}
+
+i32 main()
+{
+  i32 numbers[4] = {1, 2, 3, 4};
+  std::println(use(numbers), " ", Builder().append(5));
+  return 0;
+}

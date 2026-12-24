@@ -1,0 +1,67 @@
+// spec: a constant runs the free functions that are a class's unary operators, increments and compound assignments (`-V{1}`, `*held`, `++v`, `v += 2`), a function template's and a friend's too, as it runs members (no such expression was a constant); clang's output
+struct V
+{
+  i32 x = 0;
+};
+constexpr i32 operator-(V v) { return 24 + v.x; }
+constexpr i32 operator~(const V& v) { return 25 + v.x; }
+constexpr i32 operator*(V v) { return 26 + v.x; }
+constexpr bool operator!(V v) { return v.x == 1; }
+constexpr V operator+(V v) { return V{v.x + 100}; }
+constexpr V& operator+=(V& v, i32 n)
+{
+  v.x += n * 10;
+  return v;
+}
+constexpr V& operator++(V& v)
+{
+  v.x += 100;
+  return v;
+}
+constexpr V operator--(V& v, int)
+{
+  V before = v;
+  v.x -= 1000;
+  return before;
+}
+template<typename T>
+struct Wrapped
+{
+  T held;
+
+  friend constexpr T operator-(Wrapped w) { return w.held * 2; }
+};
+template<typename T>
+constexpr T operator*(const Wrapped<T>& w) { return w.held * 3; }
+constexpr V held{2};
+constexpr i32 negated = -V{1};
+constexpr i32 inverted = ~held;
+constexpr i32 starred = *V{1};
+constexpr bool isOne = !V{1};
+constexpr bool isTwoOne = !held;
+constexpr i32 plus = (+held).x;
+constexpr i32 ofFriend = -Wrapped<i32>{5};
+constexpr i32 ofTemplate = *Wrapped<i32>{5};
+constexpr i32 inFunction(V v) { return -v + *v; }
+constexpr i32 fromFunction = inFunction(V{4});
+template<typename T>
+constexpr i32 inTemplate(T v) { return -v + *v; }
+constexpr i32 fromTemplate = inTemplate(V{4}) * 1000 + inTemplate(Wrapped<i32>{4});
+template<typename T>
+constexpr i32 inVariable = -T{3};
+constexpr i32 change(V v)
+{
+  v += 2;
+  (v += 1).x += 5;
+  ++v;
+  V before = v--;
+  return v.x * 10000 + before.x;
+}
+constexpr i32 changed = change(V{1});
+i32 main()
+{
+  std::println(negated, " ", inverted, " ", starred, " ", isOne, " ", isTwoOne, " ", plus, " ", ofFriend, " ", ofTemplate);
+  std::println(fromFunction, " ", fromTemplate, " ", inVariable<V>, " ", inVariable<Wrapped<i32>>, " ", inVariable<i32>);
+  std::println(changed, " ", change(V{1}));
+  return 0;
+}

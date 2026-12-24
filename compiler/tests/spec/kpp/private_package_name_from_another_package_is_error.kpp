@@ -1,0 +1,11 @@
+// spec: a name `private(package)` declares is not found in another package's files, nor in a file given beside them: naming it there, bare, qualified by its namespace or by `::`, as a type or a function, is an error that names its package (design.md 15)
+// factorio: none
+// error: X.kpp:3: error: 'Lane' is private to package private_package_name_from_another_package_is_error.files/entity
+// error: X.kpp:4: error: 'beltOnly' is private to package private_package_name_from_another_package_is_error.files/entity
+// error: X.kpp:5: error: 'geometry::area' is private to package private_package_name_from_another_package_is_error.files/entity
+// error: X.kpp:6: error: 'beltOnly' is private to package private_package_name_from_another_package_is_error.files/entity
+// error: private_package_name_from_another_package_is_error.kpp:11: error: 'beltOnly' is private to package private_package_name_from_another_package_is_error.files/entity
+namespace geometry
+{
+}
+int main() { return beltOnly(); }

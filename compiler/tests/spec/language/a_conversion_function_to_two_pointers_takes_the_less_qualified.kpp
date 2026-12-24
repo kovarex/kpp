@@ -1,0 +1,55 @@
+// spec: of two functions that take a pointer which one conversion function of the argument gives, the conversions after it decide, as C++ ([over.ics.rank] 3.3): the target with fewer qualifiers is the better (`Object*` over `const Object*`, `void*` over `const void*`), a base's pointer beats void*, a nearer base's a farther's
+// found: Unreal's Lyra, `Property->ContainerPtrToValuePtr<void>(Pointer)` of a TObjectPtr and of a TNotNull<uint8*>, whose overloads take UObject*, void*, const UObject* and const void*: "the call of ContainerPtrToValuePtr with (TObjectPtr<UAIDataProvider>&) is ambiguous"
+struct Object
+{
+  i32 id = 7;
+};
+struct Node : public Object
+{
+  i32 more = 8;
+};
+struct Leaf : public Node
+{
+};
+template<typename T>
+struct ObjectPointer
+{
+  T* pointer;
+  implicit operator T*() const { return this.pointer; }
+};
+template<typename T>
+struct NotNull
+{
+  T value;
+  implicit operator T() const& { return this.value; }
+  implicit operator T() && { return this.value; }
+};
+struct Property
+{
+  template<typename V>
+  i32 at(Object*, i32 = 0) const { return 1; }
+  template<typename V>
+  i32 at(void*, i32 = 0) const { return 2; }
+  template<typename V>
+  i32 at(const Object*, i32 = 0) const { return 3; }
+  template<typename V>
+  i32 at(const void*, i32 = 0) const { return 4; }
+};
+i32 nearest(const Object*) { return 5; }
+i32 nearest(const Node*) { return 6; }
+i32 nearest(void*) { return 7; }
+int main()
+{
+  Leaf leaf;
+  u8 bytes[4] = {};
+  constexpr Property property;
+  ObjectPointer<Leaf> pointer{&leaf};
+  const ObjectPointer<Leaf> constant{&leaf};
+  ObjectPointer<const Leaf> toConst{&leaf};
+  NotNull<u8*> notNull{bytes};
+  NotNull<const u8*> notNullConst{bytes};
+  std::println(property.at<i32>(pointer), " ", property.at<i32>(constant, 2), " ", property.at<i32>(toConst));
+  std::println(property.at<i32>(notNull, 2), " ", property.at<i32>(notNullConst), " ", property.at<i32>(NotNull<u8*>{bytes}));
+  std::println(nearest(pointer), " ", nearest(toConst), " ", nearest(notNull));
+  return 0;
+}

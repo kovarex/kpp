@@ -1,0 +1,2 @@
+// macro written out at its uses: GUARDED_H
+i32 guarded();

@@ -1,0 +1,70 @@
+// spec: a name of several functions passed to function templates whose parameter there has a type that the other arguments decide (`typename Simple::template MethodPtr<User, Vars...>`, no deduced context): a template is a candidate where one of the functions has that type under what the call deduces ([temp.deduct.call] 6, [over.over]), so of a template taking a pointer to a member function and one taking a pointer to a const one the call finds the one that the functions of the name fit (Slate's `.OnMouseCaptureEnd(this, &SColorPicker::HandleInteractiveChangeEnd)`)
+template<bool Const, typename Class, typename Function> struct MemberPointer;
+template<typename Class, typename R, typename... Args> struct MemberPointer<false, Class, R(Args...)> { using Type = R (Class::*)(Args...); };
+template<typename Class, typename R, typename... Args> struct MemberPointer<true, Class, R(Args...)> { using Type = R (Class::*)(Args...) const; };
+
+template<typename Function> struct Delegate;
+template<typename R, typename... Args> struct Delegate<R(Args...)>
+{
+  template<typename User, typename... Vars> using MethodPtr = typename MemberPointer<false, User, R(Args..., Vars...)>::Type;
+  template<typename User, typename... Vars> using ConstMethodPtr = typename MemberPointer<true, User, R(Args..., Vars...)>::Type;
+};
+using Simple = Delegate<void()>;
+using WithFloat = Delegate<void(f32)>;
+
+struct Arguments
+{
+  i32 bound = 0;
+  template<typename User, typename... Vars> Arguments& onEnd(User* user, typename Simple::template MethodPtr<User, Vars...> function, Vars... vars)
+  {
+    (user->*function)(vars...);
+    this.bound += 1;
+    return this;
+  }
+  template<typename User, typename... Vars> Arguments& onEnd(User* user, typename Simple::template ConstMethodPtr<User, Vars...> function, Vars... vars)
+  {
+    (user->*function)(vars...);
+    this.bound += 10;
+    return this;
+  }
+  template<typename User, typename... Vars> Arguments& onMoved(User* user, typename WithFloat::template MethodPtr<User, Vars...> function, Vars... vars)
+  {
+    (user->*function)(2.5f, vars...);
+    this.bound += 100;
+    return this;
+  }
+};
+
+f32 seen = 0;
+struct Picker
+{
+  f32 total = 0;
+  void ended() { this.total += 1; }
+  void ended(f32 value) { this.total += value; }
+  void ended(i32 times, i32 each) { this.total += f32(times * each); }
+  void only() { this.total += 1000; }
+  void shown() const { seen += this.total; }
+  void shown(f32 value) const { seen += value; }
+  Arguments made()
+  {
+    Arguments arguments;
+    arguments.onEnd(&this, &Picker::only);
+    arguments.onEnd(&this, &Picker::ended).onEnd(&this, &Picker::ended, 6, 7);
+    arguments.onEnd(&this, &Picker::shown);
+    return arguments.onMoved(&this, &Picker::ended);
+  }
+};
+
+template<typename T> struct Same { using Type = T; };
+template<typename T> i32 applied(T value, typename Same<i32 (*)(T)>::Type function) { return function(value); }
+template<typename T> i32 applied(T value, typename Same<i32 (*)(T, T)>::Type function) { return function(value, value) + 100; }
+i32 grown(i32 value) { return value + 1; }
+i32 grown(i64 left, i64 right) { return i32(left * right); }
+
+i32 main()
+{
+  Picker picker;
+  std::println(picker.made().bound, " ", picker.total, " ", seen);
+  std::println(applied(5, grown), " ", applied(i64(5), grown), " ", applied(7, &grown));
+  return 0;
+}

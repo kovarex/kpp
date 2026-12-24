@@ -1,0 +1,27 @@
+// A name that is a macro in other files of the program alone is what this one declares: `debug` and `pf`, functions' and
+// objects' names here (OpenImageIO's strutil.h, quadriflow's flow.hpp), are macros of nothing in trace.cpp and prefetch.h
+// (OpenEXR's IexMathFpu.cpp, Bullet's gim_memory.h), and `shared` one of specifier words. The parse passed over each with
+// its arguments, "the declaration declares nothing", and the conversion lost the function and the object.
+
+struct Flow
+{
+  i32 total;
+  Flow() = delete;
+  Flow(i32 first, i32 second) : total(first + second) {}
+  i32 run() const { return this->total; }
+};
+
+private i32 compute(i32 first, i32 second)
+{
+  Flow pf(first, second);
+  return pf.run();
+}
+
+i32 main()
+{
+  i32 shared = 3;
+  debug("a message");
+  debug("and one more");
+  std::print(messages(), " ", compute(4, 5), " ", shared, " ", traced(2), "\n");
+  return 0;
+}

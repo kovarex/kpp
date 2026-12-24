@@ -1,0 +1,58 @@
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) compiles the funclet that ends the program when a destructor that may throw throws while an exception unwinds: kpp_destroy_unwinding's cleanup pad, which calls abort and never returns (C++'s terminate); the objects built after that one are destroyed first, the one before it is not (`~quiet 2`, `loud throws`, `abort`)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (SEH's funclets; signal.h's SIGABRT)
+extern "C" import "signal.h";
+extern "C" import "stdio.h";
+extern "C" import "stdlib.h";
+
+struct Thrown
+{
+  i64 value = 0;
+};
+
+struct Loud
+{
+  ~Loud() noexcept(false)
+  {
+    std::println("loud throws");
+    throw Thrown{2};
+  }
+};
+
+struct Quiet
+{
+  Quiet(i64 id) : id(id) {}
+  ~Quiet() { std::println("~quiet ", this.id); }
+
+  i64 id = 0;
+};
+
+[[noinline]] void inner(i64 n)
+{
+  Quiet first(n);
+  Loud loud;
+  Quiet last(n + 1);
+  throw Thrown{1};
+}
+
+void onAbort(i32)
+{
+  std::println("abort");
+  fflush(nullptr);
+  _Exit(0);
+}
+
+i32 main()
+{
+  signal(SIGABRT, onAbort);
+  try
+  {
+    inner(1);
+  }
+  catch (Thrown& thrown)
+  {
+    std::println("caught ", thrown.value);
+  }
+  return 0;
+}

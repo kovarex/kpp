@@ -1,0 +1,3 @@
+/* The formats are defines, as the shaders' sources name them too: each a name after `gpu::TextureFormat::`. */
+// macro written out at its uses: RADIANCE_FORMAT
+// macro written out at its uses: VARIANCE_FORMAT

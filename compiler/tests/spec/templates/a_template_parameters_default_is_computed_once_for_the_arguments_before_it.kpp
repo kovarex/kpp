@@ -1,0 +1,56 @@
+// spec: a template parameter's default is computed once for the arguments before it: templates in a row, each with two defaults that name the one before, are as many computations as there are templates
+// found looking for the shapes of Eigen's hang in Unreal's Lyra: before, each template's name computed its two defaults, and each of them the two of the one before; 16 of them had not ended after 8 s
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T>
+struct Step0
+{
+  using Type = T;
+};
+
+template<typename T, typename A = typename Step0<T>::Type, typename B = typename Step0<T>::Type> struct Step1;
+template<typename T> struct Step1<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step1<T>::Type, typename B = typename Step1<T>::Type> struct Step2;
+template<typename T> struct Step2<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step2<T>::Type, typename B = typename Step2<T>::Type> struct Step3;
+template<typename T> struct Step3<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step3<T>::Type, typename B = typename Step3<T>::Type> struct Step4;
+template<typename T> struct Step4<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step4<T>::Type, typename B = typename Step4<T>::Type> struct Step5;
+template<typename T> struct Step5<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step5<T>::Type, typename B = typename Step5<T>::Type> struct Step6;
+template<typename T> struct Step6<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step6<T>::Type, typename B = typename Step6<T>::Type> struct Step7;
+template<typename T> struct Step7<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step7<T>::Type, typename B = typename Step7<T>::Type> struct Step8;
+template<typename T> struct Step8<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step8<T>::Type, typename B = typename Step8<T>::Type> struct Step9;
+template<typename T> struct Step9<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step9<T>::Type, typename B = typename Step9<T>::Type> struct Step10;
+template<typename T> struct Step10<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step10<T>::Type, typename B = typename Step10<T>::Type> struct Step11;
+template<typename T> struct Step11<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step11<T>::Type, typename B = typename Step11<T>::Type> struct Step12;
+template<typename T> struct Step12<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step12<T>::Type, typename B = typename Step12<T>::Type> struct Step13;
+template<typename T> struct Step13<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step13<T>::Type, typename B = typename Step13<T>::Type> struct Step14;
+template<typename T> struct Step14<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step14<T>::Type, typename B = typename Step14<T>::Type> struct Step15;
+template<typename T> struct Step15<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step15<T>::Type, typename B = typename Step15<T>::Type> struct Step16;
+template<typename T> struct Step16<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step16<T>::Type, typename B = typename Step16<T>::Type> struct Step17;
+template<typename T> struct Step17<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step17<T>::Type, typename B = typename Step17<T>::Type> struct Step18;
+template<typename T> struct Step18<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step18<T>::Type, typename B = typename Step18<T>::Type> struct Step19;
+template<typename T> struct Step19<T, T, T> { using Type = T; };
+template<typename T, typename A = typename Step19<T>::Type, typename B = typename Step19<T>::Type> struct Step20;
+template<typename T> struct Step20<T, T, T> { using Type = T; };
+
+int main()
+{
+  printf("%d\n", i32(sizeof(typename Step20<i16>::Type)));
+  return 0;
+}

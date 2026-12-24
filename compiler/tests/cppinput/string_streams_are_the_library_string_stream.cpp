@@ -1,9 +1,10 @@
-// cppinput: C++'s stringstream, ostringstream and istringstream (<sstream>) are the library's StringStream: `<<`
-// writes text, a string_view and characters to it, str() is the text, and getline reads it a line or a field at a
-// time. As OpenTTD builds its information texts (engine_gui.cpp's `std::stringstream res; res << GetString(...);
-// res << '\n'; return res.str();`, cargotype.cpp's `line << list_separator` of a string_view) and splits text
-// (driver.cpp's `std::istringstream buffer(name); std::getline(buffer, dname, ':'); while (std::getline(buffer,
-// param, ','))`, fileio.cpp's getline in a for's condition, console_cmds.cpp's lines).
+// cppinput: C++'s stringstream, ostringstream and istringstream (<sstream>) are the library's StringStream,
+// OutStringStream and InStringStream: `<<` writes text, a string_view and characters to it, str() is the text, and
+// getline reads it a line or a field at a time. As OpenTTD builds its information texts (engine_gui.cpp's
+// `std::stringstream res; res << GetString(...); res << '\n'; return res.str();`, cargotype.cpp's `line <<
+// list_separator` of a string_view) and splits text (driver.cpp's `std::istringstream buffer(name);
+// std::getline(buffer, dname, ':'); while (std::getline(buffer, param, ','))`, fileio.cpp's getline in a for's
+// condition, console_cmds.cpp's lines).
 #include <sstream>
 #include <string>
 #include <string_view>

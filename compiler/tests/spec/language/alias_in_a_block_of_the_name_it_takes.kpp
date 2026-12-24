@@ -1,0 +1,69 @@
+// spec: a block's alias or typedef of a name that its own type names, `using Angle = Angle<f64>;`: the name in the type is what the block and the scopes around it declare before the alias (C++ declares the alias after its type, [basic.scope.pdecl] 3), a class template or class of the function's own namespace or class, or an earlier local
+// found by blenlib's rotation tests (Blender, 2026-12-22), `using AngleFraction = AngleFraction<T>;` in a test: "'AngleFraction' is not declared", where the template was the function's own namespace's; found only from the namespace around that one on
+namespace math
+{
+template<typename T = f32> struct Angle
+{
+  T value;
+  static Angle pi() { return Angle{T(3.5)}; }
+};
+struct Plain
+{
+  i32 x = 7;
+};
+i32 inItsNamespace()
+{
+  using T = f64;
+  using Angle = Angle<T>;
+  auto pi = Angle::pi();
+  using Plain = Plain;
+  Plain p;
+  return i32(pi.value * 2) + p.x + i32(sizeof(Angle));
+}
+class Holder
+{
+public:
+  template<typename T> struct Box
+  {
+    T held;
+  };
+  static i32 inItsClass()
+  {
+    using Box = Box<i64>;
+    Box box{5};
+    return i32(sizeof(box)) + i32(box.held);
+  }
+  template<typename U> static i32 inATemplate(U value)
+  {
+    using Box = Box<U>;
+    Box box{value};
+    return i32(sizeof(box));
+  }
+};
+}
+namespace math::inner
+{
+i32 inANamespaceInside()
+{
+  typedef Angle<f64> Angle;
+  return i32(sizeof(Angle::pi()));
+}
+}
+i32 ofALocalBefore()
+{
+  struct Local
+  {
+    i32 numbers[3] = {1, 2, 3};
+  };
+  {
+    using Local = Local;
+    Local inside;
+    return i32(sizeof(Local)) + inside.numbers[2];
+  }
+}
+i32 main()
+{
+  std::println(math::inItsNamespace(), " ", math::Holder::inItsClass(), " ", math::Holder::inATemplate(i16(4)));
+  std::println(math::inner::inANamespaceInside(), " ", ofALocalBefore());
+  return 0;
+}

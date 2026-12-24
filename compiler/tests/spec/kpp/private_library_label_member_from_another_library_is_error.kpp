@@ -1,0 +1,17 @@
+// spec: a member under `private(library):` named outside its class's library is an error that names the library: a scoped library's class's in the program, and the program's class's in an unscoped library's file (design.md 15)
+// factorio: none
+// error: private_library_label_member_from_another_library_is_error.kpp:16: error: Stream::window is private to its class and to library zlib, named in the function main
+// error: U.kpp:1: error: Counter::count is private to its class and to the program's files, named in the function dspApi
+class Counter
+{
+public:
+  i32 one() const { return this.count; }
+
+private(library):
+  i32 count = 3;
+};
+int main()
+{
+  zlib::Stream stream;
+  return stream.window + dspApi(Counter());
+}

@@ -1,0 +1,97 @@
+// spec: a const object that `std::move` or a cast gives is copied, never moved, in a constant as at run time: `Text&&` does not take a `const Text&&` ([dcl.init.ref] 5, [over.match]); a const member of an object that ends too
+// factorio: none; until 2026-12-22 a constant ran the move constructor, silently, or was refused where that changes the object
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+  constexpr Text(Text&& other) : length(other.length + 200) {}
+
+  constexpr Text& operator=(const Text& other)
+  {
+    this.length = other.length + 300;
+    return this;
+  }
+
+  constexpr Text& operator=(Text&& other)
+  {
+    this.length = other.length + 400;
+    return this;
+  }
+
+  i32 length = 0;
+};
+
+struct Emptied
+{
+  constexpr Emptied(i32 length) : length(length) {}
+  constexpr Emptied(const Emptied& other) : length(other.length + 100) {}
+  constexpr Emptied(Emptied&& other) : length(other.length + 200) { other.length = 0; }
+
+  i32 length = 0;
+};
+
+struct Holder
+{
+  Text text;
+  const Text kept;
+};
+
+constexpr i32 lengthOf(Text text) { return text.length; }
+
+constexpr i32 run(i32 which)
+{
+  const Text fixed(1);
+  Text text(2);
+  Holder holder{Text(3), Text(4)};
+  if (which == 0)
+  {
+    Text t = std::move(fixed);
+    return t.length;
+  }
+  if (which == 1)
+  {
+    text = std::move(fixed);
+    return text.length;
+  }
+  if (which == 2)
+    return lengthOf(std::move(fixed));
+  if (which == 3)
+  {
+    Text t = std::move(holder).kept;
+    return t.length;
+  }
+  if (which == 4)
+  {
+    const Text& r = text;
+    Text t = std::move(r);
+    return t.length;
+  }
+  if (which == 5)
+  {
+    Text t = static_cast<const Text&&>(text);
+    return t.length;
+  }
+  if (which == 6)
+  {
+    Text t{std::move(fixed)};
+    Text u(std::move(fixed));
+    Text v(std::move(text));
+    return t.length * 1000000 + u.length * 1000 + v.length;
+  }
+  if (which == 7)
+  {
+    const Emptied emptied(5);
+    Emptied e = std::move(emptied);
+    return e.length * 10 + emptied.length;
+  }
+  return 0;
+}
+
+constexpr i32 CONSTANT[8] = {run(0), run(1), run(2), run(3), run(4), run(5), run(6), run(7)};
+
+i32 main()
+{
+  for (i32 i = 0; i < 8; ++i)
+    std::println(run(i), " ", CONSTANT[i]);
+  return 0;
+}

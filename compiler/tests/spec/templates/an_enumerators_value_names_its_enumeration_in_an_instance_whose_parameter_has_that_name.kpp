@@ -1,0 +1,46 @@
+// spec: an enumerator's value that names its own enumeration (`Train = VehicleType::Begin`) is that enumeration's, also when its first use is in an instance of a template whose parameter has the enumeration's name (`template<typename VehicleType>`, naming the enumerators as `::VehicleType::Road`): the parameter's argument is no part of the value, whether it has no such member or has one of that name
+// found 2026-12-19 in OpenTTD's debug build (CFollowTrackT<..., typename VehicleType, ...>, vehicle_type's `VEH_TRAIN = VEH_BEGIN`): codegen evaluated the enumerator's value with the arguments of the instance that asked first, so VehicleType was its class: "codegen does not support the enumerator Train, no constant the compiler could evaluate yet", from whichever emitter met the enumeration first in such an instance; with a class that has a constant of the enumerator's name (Wheel's First = 5 below), the enumerators were 5 and 6, silently
+enum class VehicleType : u8
+{
+  Begin,
+  Train = VehicleType::Begin,
+  Road,
+  End,
+};
+
+struct Train
+{
+};
+
+template<typename VehicleType>
+struct Follower
+{
+  static i32 road() { return i32(::VehicleType::Road); }
+  static i32 train() { return i32(::VehicleType::Train); }
+};
+
+enum class Shape : u8
+{
+  First,
+  Square = Shape::First,
+  Circle,
+};
+
+struct Wheel
+{
+  static constexpr i32 First = 5;
+};
+
+template<typename Shape>
+struct Drawer
+{
+  static i32 square() { return i32(::Shape::Square); }
+  static i32 circle() { return i32(::Shape::Circle); }
+};
+
+i32 main()
+{
+  std::println(Follower<Train>::train(), " ", Follower<Train>::road());
+  std::println(Drawer<Wheel>::square(), " ", Drawer<Wheel>::circle());
+  return 0;
+}

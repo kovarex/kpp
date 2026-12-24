@@ -1,0 +1,14 @@
+// spec: an operator is no `private` name of a namespace (design.md 15): an operator's candidates are its operands' namespaces' and the file's top-level private operators, so one private in a namespace would be none, or another file's; a private operator is written at the file's top level
+// factorio: none
+// error: private_operator_in_a_namespace_is_error.kpp:11: error: a private operator is a file's top-level declaration, not a namespace's
+namespace money
+{
+  struct Cents
+  {
+    i32 value = 0;
+  };
+
+  private bool operator<(const Cents& a, const Cents& b) { return a.value < b.value; }
+}
+
+i32 main() { return 0; }

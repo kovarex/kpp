@@ -118,13 +118,12 @@ const char* regexErrorText(regexConstants::ErrorType code)
 // What a pattern outside the grammar throws (std::regex_error): code() says what is wrong with it.
 class RegexError : public RuntimeError
 {
+  regexConstants::ErrorType errorCode = regexConstants::ErrorType::error_collate;
+
 public:
   RegexError(regexConstants::ErrorType code) : RuntimeError(String(regexErrorText(code))), errorCode(code) {}
 
   regexConstants::ErrorType code() const { return this.errorCode; }
-
-private:
-  regexConstants::ErrorType errorCode = regexConstants::ErrorType::error_collate;
 };
 
 // --- The bytes a class matches ---
@@ -132,6 +131,8 @@ private:
 // One bit for each byte: what a class, a class escape, `.` or a byte under icase matches.
 struct RegexByteSet
 {
+  u64 words[4] = {0, 0, 0, 0};
+
   bool has(u8 byte) const { return ((this.words[byte >> 6] >> (byte & 63)) & 1) != 0; }
   void add(u8 byte) { this.words[byte >> 6] |= u64(1) << (byte & 63); }
 
@@ -165,8 +166,6 @@ struct RegexByteSet
       }
     }
   }
-
-  u64 words[4] = {0, 0, 0, 0};
 };
 
 bool regexIsDigit(char c) { return c >= '0' && c <= '9'; }
@@ -302,6 +301,19 @@ struct RegexClassAtom
 class RegexParser
 {
 public:
+  Vector<RegexNode> nodes;
+  Vector<RegexByteSet> sets;
+  u32 groupCount = 0;
+
+private:
+  const char* at = nullptr;
+  const char* end = nullptr;
+  bool icase = false;
+  bool nosubs = false;
+  u32 depth = 0;
+  u32 highestBackReference = 0;
+
+public:
   static const u32 maxDepth = 250; // groups and lookaheads nested deeper: error_space (the parser and the compiler recurse)
 
   RegexParser(const char* pattern, const char* patternEnd, regexConstants::SyntaxOptionType options)
@@ -319,10 +331,6 @@ public:
       throw RegexError(regexConstants::error_backref);
     return root;
   }
-
-  Vector<RegexNode> nodes;
-  Vector<RegexByteSet> sets;
-  u32 groupCount = 0;
 
 private:
   u32 addNode(RegexNodeKind kind)
@@ -739,13 +747,6 @@ private:
     result.isSet = true;
     return result;
   }
-
-  const char* at = nullptr;
-  const char* end = nullptr;
-  bool icase = false;
-  bool nosubs = false;
-  u32 depth = 0;
-  u32 highestBackReference = 0;
 };
 
 // --- The program ---
@@ -803,6 +804,9 @@ public:
 // Compiles a parser's tree to a program.
 class RegexCompiler
 {
+  const RegexParser& parser;
+  RegexProgram& program;
+
 public:
   RegexCompiler(const RegexParser& parser, RegexProgram& program) : parser(parser), program(program) {}
 
@@ -1006,9 +1010,6 @@ private:
     this.program.code[end].b = test;
     this.program.code[test].b = this.here();
   }
-
-  const RegexParser& parser;
-  RegexProgram& program;
 };
 
 // The program of a pattern, or a RegexError.
@@ -1062,6 +1063,22 @@ struct RegexLoop
 // ECMAScript's order of preference, on its own stack of choices and of what to undo.
 class RegexMatcher
 {
+  const RegexProgram& program;
+  const char* text = nullptr;
+  i64 length = 0;
+  bool prevAvailable = false;
+  bool notBol = false;
+  bool notBow = false;
+  bool notEol = false;
+  bool notEow = false;
+  bool notNull = false;
+  bool continuous = false;
+  Vector<i64> captures;           // 2 slots for each group, its start and its end: -1 for undefined
+  Vector<RegexLoop> loops;
+  Vector<RegexBacktrack> stack;   // [0, top): the choices, and what to undo when backtracking past them
+  ContainerSize top = 0;
+  Vector<ContainerSize> looks;    // the stack's Look entries of the lookaheads being matched
+
 public:
   RegexMatcher(const RegexProgram& program, const char* text, i64 length, regexConstants::MatchFlagType flags)
     : program(program), text(text), length(length)
@@ -1512,22 +1529,6 @@ private:
     position += count;
     return true;
   }
-
-  const RegexProgram& program;
-  const char* text = nullptr;
-  i64 length = 0;
-  bool prevAvailable = false;
-  bool notBol = false;
-  bool notBow = false;
-  bool notEol = false;
-  bool notEow = false;
-  bool notNull = false;
-  bool continuous = false;
-  Vector<i64> captures;           // 2 slots for each group, its start and its end: -1 for undefined
-  Vector<RegexLoop> loops;
-  Vector<RegexBacktrack> stack;   // [0, top): the choices, and what to undo when backtracking past them
-  ContainerSize top = 0;
-  Vector<ContainerSize> looks;    // the stack's Look entries of the lookaheads being matched
 };
 
 // --- The public classes ---
@@ -1536,6 +1537,9 @@ private:
 // compiled program; a Regex made empty matches nothing.
 class Regex
 {
+  SharedPtr<RegexProgram> program;
+  regexConstants::SyntaxOptionType options;
+
 public:
   using value_type = char;
   using flag_type = regexConstants::SyntaxOptionType;
@@ -1590,9 +1594,6 @@ public:
 
 private:
   friend class RegexMatcher;
-
-  SharedPtr<RegexProgram> program;
-  regexConstants::SyntaxOptionType options;
 };
 
 void swap(Regex& a, Regex& b) { a.swap(b); }
@@ -1601,6 +1602,10 @@ void swap(Regex& a, Regex& b) { a.swap(b); }
 template<typename It>
 struct SubMatch
 {
+  It first = It();
+  It second = It();
+  bool matched = false;
+
   using iterator = It;
   using value_type = char;
   using difference_type = i64;
@@ -1625,10 +1630,6 @@ struct SubMatch
 
   // The bytes matched: none when not matched.
   StringView text() const { return this.matched ? StringView(this.first, this.second) : StringView(); }
-
-  It first = It();
-  It second = It();
-  bool matched = false;
 };
 
 using CSubMatch = SubMatch<const char*>;
@@ -1639,6 +1640,13 @@ using SSubMatch = SubMatch<const char*>;
 template<typename It>
 class MatchResults
 {
+  Vector<SubMatch<It>> subs;
+  SubMatch<It> prefixMatch;
+  SubMatch<It> suffixMatch;
+  SubMatch<It> unmatched;
+  It start = It();
+  bool isReady = false;
+
 public:
   using value_type = SubMatch<It>;
   using const_reference = const SubMatch<It>&;
@@ -1780,13 +1788,6 @@ private:
   template<typename U> friend class RegexIterator;
 
   const SubMatch<It>& group(ContainerSize n) const { return n < this.subs.size() ? this.subs[n] : this.unmatched; }
-
-  Vector<SubMatch<It>> subs;
-  SubMatch<It> prefixMatch;
-  SubMatch<It> suffixMatch;
-  SubMatch<It> unmatched;
-  It start = It();
-  bool isReady = false;
 };
 
 using CMatch = MatchResults<const char*>;
@@ -1917,6 +1918,12 @@ Out regexReplace(Out out, const char* first, const char* last, const Regex& e, S
 template<typename It>
 class RegexIterator
 {
+  It first = It();
+  It last = It();
+  const Regex* regex = nullptr;
+  regexConstants::MatchFlagType flags;
+  MatchResults<It> match;
+
 public:
   using value_type = MatchResults<It>;
   using difference_type = i64;
@@ -1988,12 +1995,6 @@ private:
     this.match.prefixMatch.matched = this.match.prefixMatch.first != this.match.prefixMatch.second;
     this.match.start = this.first;
   }
-
-  It first = It();
-  It last = It();
-  const Regex* regex = nullptr;
-  regexConstants::MatchFlagType flags;
-  MatchResults<It> match;
 };
 
 using CRegexIterator = RegexIterator<const char*>;
@@ -2004,6 +2005,12 @@ using SRegexIterator = RegexIterator<const char*>;
 template<typename It>
 class RegexTokenIterator
 {
+  RegexIterator<It> position;
+  Vector<i32> subs;
+  ContainerSize n = 0;
+  SubMatch<It> suffix;
+  RegexTokenState state = RegexTokenState::End;
+
 public:
   using value_type = SubMatch<It>;
   using difference_type = i64;
@@ -2119,12 +2126,6 @@ private:
     i32 submatch = this.subs[this.n];
     return submatch == -1 ? this.position->prefix() : (*this.position)[ContainerSize(submatch)];
   }
-
-  RegexIterator<It> position;
-  Vector<i32> subs;
-  ContainerSize n = 0;
-  SubMatch<It> suffix;
-  RegexTokenState state = RegexTokenState::End;
 };
 
 enum class RegexTokenState : u8

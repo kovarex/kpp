@@ -1,0 +1,138 @@
+// spec: a compile-time evaluation makes the elements of a brace list the objects that the program makes of them, by the list's type and each element's value category: an lvalue is copied, an xvalue moved, a temporary is the element itself, one of another class is converted and destroyed with its full expression; the array of an InitializerList is destroyed when its full expression ends, or after the variable, the reference or the loop that holds the list, itself or in an aggregate, an array, another list, a typed union or a closure, the last element first; so a constexpr function counts and logs what it does at run time (each line twice the same), and gives back the memory of Strings given in a list
+// found on 2026-12-22 in a build.kpp that passed `{std::format("sources/{}", name)}` to a parameter `InitializerList<StringView>`: "memory allocated at String.kpp:1060 is never freed", as no element of a list was ever destroyed or copied at compile time: a constant that counted its objects had another value than the program computed (silent), and `{s, move(t)}` shared the characters of s and t
+struct Log
+{
+  char text[200] = {};
+  i32 size = 0;
+  constexpr void add(char what, i32 n)
+  {
+    this.text[this.size++] = what;
+    this.text[this.size++] = char('0' + n);
+    this.text[this.size++] = ' ';
+  }
+  constexpr void mark() { this.text[this.size++] = '|'; this.text[this.size++] = ' '; }
+};
+struct T // logs what happens to it: made, copied, moved, destroyed
+{
+  Log* log;
+  i32 n;
+  constexpr T(Log* log, i32 n) : log(log), n(n) { log->add('m', n); }
+  constexpr T(const T& o) : log(o.log), n(o.n) { this.log->add('c', this.n); }
+  constexpr T(T&& o) : log(o.log), n(o.n) { this.log->add('v', this.n); o.n = 0; }
+  constexpr ~T() { this.log->add('d', this.n); }
+};
+struct View // of a T, which it does not own
+{
+  i32 n;
+  constexpr implicit View(const T& t) : n(t.n) {}
+};
+struct Derived : T
+{
+  constexpr Derived(Log* log, i32 n) : T(log, n) {}
+};
+struct Holder
+{
+  i32 n = 0;
+  constexpr Holder(std::InitializerList<T> list) { for (const T& t : list) this.n = this.n * 10 + t.n; }
+};
+struct Lists
+{
+  std::InitializerList<T> a, b;
+};
+struct Pair
+{
+  T a, b;
+};
+struct Beside // built by its members beside its constructor
+{
+  std::InitializerList<T> list;
+  T last;
+  constexpr Beside(Log* log) : last(log, 9) {}
+};
+union enum Any
+{
+  { {List, std::InitializerList<T>}, {N, i32} }
+};
+constexpr i32 views(std::InitializerList<View> list) { i32 r = 0; for (const View& v : list) r = r * 10 + v.n; return r; }
+constexpr i32 values(std::InitializerList<T> list) { i32 r = 0; for (const T& t : list) r = r * 10 + t.n; return r; }
+constexpr i32 pairs(std::InitializerList<Pair> list) { i32 r = 0; for (const Pair& p : list) r = r * 100 + p.a.n * 10 + p.b.n; return r; }
+
+constexpr Log converted() { Log l; { T a(&l, 1); l.add('=', views({a, T(&l, 2), std::move(a)}) % 10); l.mark(); } return l; }
+constexpr Log given() { Log l; { T a(&l, 1); T b(&l, 2); l.add('=', values({T(&l, 3), a, std::move(b)}) % 10); l.add('b', b.n); l.mark(); } return l; }
+constexpr Log derived() { Log l; { Derived a(&l, 1); values({a}); l.mark(); } return l; }
+constexpr Log constructed() { Log l; { Holder h{T(&l, 1), T(&l, 2)}; l.add('=', h.n % 10); T a(&l, 3); Holder i({T(&l, 4), a}); l.mark(); } return l; }
+constexpr Log nested() { Log l; { T a(&l, 1); l.add('=', pairs({{T(&l, 2), a}, {a, std::move(a)}}) % 10); l.mark(); } return l; }
+constexpr Log variable() { Log l; { std::InitializerList<T> list = {T(&l, 1), T(&l, 2)}; T a(&l, 3); l.add('=', values(list) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log deduced() { Log l; { T a(&l, 1); auto list = {T(&l, 2), a}; l.add('=', values(list) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log reference() { Log l; { const std::InitializerList<T>& list = {T(&l, 1), T(&l, 2)}; l.add('=', values(list) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log members() { Log l; { Lists lists{{T(&l, 1)}, {T(&l, 2), T(&l, 3)}}; l.add('=', values(lists.b) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log lists() { Log l; { std::InitializerList<std::InitializerList<T>> lists = {{T(&l, 1)}, {T(&l, 2), T(&l, 3)}}; l.add('=', values(lists.begin()[1]) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log beside() { Log l; { Beside b{{T(&l, 1), T(&l, 2)}, T(&l, 3)}; l.add('=', values(b.list) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log alternative() { Log l; { Any a(Any::List, std::InitializerList<T>{T(&l, 1), T(&l, 2)}); l.add('=', values(a[Any::List]) % 10); l.mark(); } l.mark(); return l; }
+constexpr Log captured() { Log l; { auto f = [list = std::InitializerList<T>{T(&l, 1), T(&l, 2)}] { return values(list); }; l.add('=', f() % 10); l.mark(); } l.mark(); return l; }
+constexpr Log chosen() { Log l; { std::InitializerList<T> list = l.size ? std::InitializerList<T>{T(&l, 1)} : std::InitializerList<T>{T(&l, 2)}; l.add('=', values(list)); l.mark(); } l.mark(); return l; }
+constexpr Log range() { Log l; { T a(&l, 1); for (const T& t : {T(&l, 2), a}) l.add('i', t.n); l.mark(); } return l; }
+
+// (an element is what it was when its turn came, though a later one changes the object it names)
+constexpr i32 beforeMoved() { Log l; T a(&l, 4); T b(&l, 5); return values({a, T(std::move(a))}) * 100 + pairs({{b, T(std::move(b))}}); }
+static_assert(beforeMoved() == 4455);
+
+constexpr i32 lengths(std::InitializerList<std::StringView> list) { i32 r = 0; for (std::StringView v : list) r = r * 100 + i32(v.size()); return r; }
+constexpr i32 texts(std::InitializerList<std::String> list) { i32 r = 0; for (const std::String& s : list) r = r * 100 + i32(s.size()); return r; }
+constexpr i32 formatted(const char* name) { return lengths({std::format("sources/{}", name), "x", std::String(name)}); }
+constexpr i32 strings(const char* name)
+{
+  std::String s = std::format("a text longer than what a String holds in itself, {}", name);
+  std::String t = s;
+  i32 r = texts({s, std::move(t), name});
+  return r * 100 + i32(s.size() + t.size());
+}
+constexpr i32 vectors(const char* name)
+{
+  std::String s = name;
+  std::Vector<std::String> v{std::format("sources/{}", name), s, name};
+  for (const std::String& each : {s, std::String("four")})
+    v.push_back(each);
+  return i32(v.size()) * 100 + i32(v[0].size() + v[4].size());
+}
+static_assert(formatted("one") == 110103);
+static_assert(strings("one") == 53530353);
+static_assert(vectors("one") == 515);
+
+// (a list that is a constant itself holds its elements as long as the program runs)
+struct Named
+{
+  i32 n;
+  constexpr Named(i32 n) : n(n) {}
+  constexpr ~Named() {}
+};
+constexpr std::InitializerList<Named> NAMED = {Named(4), Named(2)};
+constexpr i32 sumOf(std::InitializerList<Named> list) { i32 r = 0; for (const Named& n : list) r = r * 10 + n.n; return r; }
+static_assert(sumOf(NAMED) == 42 && NAMED.begin()[1].n == 2);
+
+void show(const char* name, const Log& run, const Log& constant)
+{
+  std::println(name, ": ", (const char*)run.text);
+  std::println(name, ": ", (const char*)constant.text);
+}
+constexpr Log CONVERTED = converted(), GIVEN = given(), DERIVED = derived(), CONSTRUCTED = constructed(), NESTED = nested(), VARIABLE = variable(), DEDUCED = deduced(), REFERENCE = reference(), MEMBERS = members(), LISTS = lists(), BESIDE = beside(), ALTERNATIVE = alternative(), CAPTURED = captured(), CHOSEN = chosen(), RANGE = range();
+i32 main()
+{
+  show("converted", converted(), CONVERTED);
+  show("given", given(), GIVEN);
+  show("derived", derived(), DERIVED);
+  show("constructed", constructed(), CONSTRUCTED);
+  show("nested", nested(), NESTED);
+  show("variable", variable(), VARIABLE);
+  show("deduced", deduced(), DEDUCED);
+  show("reference", reference(), REFERENCE);
+  show("members", members(), MEMBERS);
+  show("lists", lists(), LISTS);
+  show("beside", beside(), BESIDE);
+  show("alternative", alternative(), ALTERNATIVE);
+  show("captured", captured(), CAPTURED);
+  show("chosen", chosen(), CHOSEN);
+  show("range", range(), RANGE);
+  std::println(formatted("one"), " ", strings("one"), " ", vectors("one"), " ", sumOf(NAMED), " ", beforeMoved());
+  return 0;
+}

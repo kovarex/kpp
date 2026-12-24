@@ -1,0 +1,37 @@
+// Objects whose parentheses hold a value that is no parameter, beside the most vexing parse's (a conversion error,
+// a_function_declaration_read_as_an_object_is_an_error): an operator, a call, a member, a literal, a
+// second argument that is a variable, parentheses or braces around the value, a macro's name (Bullet's BT_LARGE_FLOAT),
+// a template parameter's member (ceres' `ParameterDims::kNumParameters`).
+private const auto LARGE = 20;
+i32 made = 0;
+struct Lock { i32 value; Lock() = delete; Lock(i32 v) : value(v) {} };
+struct Guard
+{
+  i32 value;
+  Guard() = delete;
+  Guard(Lock lock) : value(lock.value) { ++made; }
+  Guard(Lock lock, i32 more) : value(lock.value + more) { ++made; }
+};
+i32 twice(i32 a) { return a * 2; }
+Lock lockOf(i32 a) { return Lock(a); }
+struct Dims { static constexpr i32 count = 3; };
+template <typename T> i32 ofDims() { Lock lock(T::count); return lock.value; }
+
+i32 main()
+{
+  i32 x = 5;
+  Lock lock(x);
+  Guard sum(Lock(x + 1));
+  Guard call(Lock(twice(x)));
+  Guard made1(lockOf(x));
+  Guard member(Lock(lock.value));
+  Guard literal(Lock(5));
+  Guard second(Lock(x), x);
+  Guard parentheses((Lock(x)));
+  Guard braces(Lock{x});
+  Guard moved(std::move(lock));
+  Guard macro(Lock(LARGE));
+  i32 total = sum.value + call.value + made1.value + member.value + literal.value + second.value +
+              parentheses.value + braces.value + moved.value + macro.value + ofDims<Dims>();
+  return made == 10 && total == 6 + 10 + 5 + 5 + 5 + 10 + 5 + 5 + 5 + 20 + 3 ? 0 : 1;
+}

@@ -1,0 +1,51 @@
+// spec: in a class template's instance, a member named through `This::`, `super::` or a member alias of the class (`using Alias = Base<T>;`) that the class the arguments pick does not declare is the checker's error, as clang's "no member named 'make' in 'Base<int[4]>'", and a specialization's instance is named by its primary template's arguments, as the code names it (`Base<int32[4]>`, `Box<int16>`)
+// error: member_an_instance_lacks_named_through_this_super_or_an_alias_is_error.kpp:37: error: Base<int32[4]> has no member 'make' (in T = int32[4])
+// error: member_an_instance_lacks_named_through_this_super_or_an_alias_is_error.kpp:38: error: Holder<int32[4]> has no member 'make' (in T = int32[4])
+// error: member_an_instance_lacks_named_through_this_super_or_an_alias_is_error.kpp:39: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
+// error: member_an_instance_lacks_named_through_this_super_or_an_alias_is_error.kpp:40: error: Base<int32[4]> has no member 'Value' (in T = int32[4])
+// error: member_an_instance_lacks_named_through_this_super_or_an_alias_is_error.kpp:44: error: Box<int16> has no member 'size'
+// found beside templates/member_of_a_base_its_specialization_lacks_is_no_member_of_the_instance (2026-12-14): codegen's "a call that did not resolve" and "an unresolved name" were all that was said, and before that day's fix of the base lookup `This::make()` and `This::Value` were the primary's, silently; the specialization's instance was named `Base<int32, 4>/spec...`
+template<typename T>
+struct Base
+{
+  static constexpr i32 Value = 7;
+  static i32 make() { return 70; }
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  static constexpr i32 Other = 9;
+};
+
+template<typename T>
+struct Box
+{
+  static i32 size() { return 1; }
+};
+
+template<>
+struct Box<i16>
+{
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+  using Alias = Base<T>;
+
+  static i32 viaSuper() { return super::make(); }
+  static i32 viaThis() { return This::make(); }
+  static i32 value() { return This::Value; }
+  static i32 viaAlias() { return Alias::Value; }
+  static i32 other() { return This::Other; }
+};
+
+i32 boxed() { return Box<i16>::size(); }
+
+i32 main()
+{
+  std::println(Holder<i32>::viaSuper(), " ", Holder<i32>::viaThis(), " ", Holder<i32>::value(), " ", Holder<i32>::viaAlias(), " ", Holder<i32[4]>::other());
+  std::println(Holder<i32[4]>::viaSuper(), " ", Holder<i32[4]>::viaThis(), " ", Holder<i32[4]>::value(), " ", Holder<i32[4]>::viaAlias(), " ", boxed());
+  return 0;
+}

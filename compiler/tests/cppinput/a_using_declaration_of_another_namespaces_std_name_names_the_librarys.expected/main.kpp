@@ -1,0 +1,26 @@
+private i32 boxed(i32 value)
+{
+  auto box = std::makeUnique<i32>(value);
+  return *box;
+}
+
+namespace high::high_impl
+{
+  private f32 backAgain(u32 bits) { return std::bitCast<f32>(bits); }
+}
+
+private u32 bitsInMain(f32 f) { return std::bitCast<u32>(f) + std::bitCast<u32>(f); }
+
+i32 main()
+{
+  u32 one = std::bitCast<u32>(1.0f);
+  if (low::bitsOf(1.0f) != one || high::high_impl::bitsHere(1.0f) != one || high::bitsAbove(1.0f) != one)
+    return 1;
+  if (std::bitCast<f32>(one) != 1.0f || high::high_impl::backAgain(one) != 1.0f || boxed(5) != 5)
+    return 2;
+  if (bitsAtTop(1.0f) != one || bitsInMain(1.0f) != one + one)
+    return 4;
+  low::low_impl::Pair x{1, 2}, y{3, 4};
+  high::high_impl::swap(x, y);
+  return x.a == 103 && y.b == 2 ? 0 : 3;
+}

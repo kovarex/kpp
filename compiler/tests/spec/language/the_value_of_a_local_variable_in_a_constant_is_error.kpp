@@ -1,0 +1,20 @@
+// spec: design.md "Compile-time evaluation" ([expr.const] 5, 14): of a local variable that is no constant a constant expression may use the address, not the value, and the address alone is no constant's value: a pointer or a reference to it in a constexpr variable is an error, as in C++
+// error: the_value_of_a_local_variable_in_a_constant_is_error.kpp:14: error: the constexpr variable p is no constant: a pointer to numbers in the result, a local variable, whose address is no constant
+// error: the_value_of_a_local_variable_in_a_constant_is_error.kpp:15: error: the constexpr variable r is no constant: a pointer to numbers in the result, a local variable, whose address is no constant
+// error: the_value_of_a_local_variable_in_a_constant_is_error.kpp:16: error: static assertion whose condition the compiler cannot evaluate yet
+// error: the_value_of_a_local_variable_in_a_constant_is_error.kpp:17: error: static assertion whose condition the compiler cannot evaluate yet
+// error: the_value_of_a_local_variable_in_a_constant_is_error.kpp:18: error: static assertion whose condition the compiler cannot evaluate yet
+struct Holder { i32 value = 1; constexpr i32 get() const { return this.value; } };
+constexpr i32 first(const i32* p) { return *p; }
+i32 main()
+{
+  i32 numbers[3]{};
+  Holder holder;
+  static_assert(numbers == &numbers[0]);
+  constexpr const i32* p = numbers;
+  constexpr const i32& r = numbers[1];
+  static_assert(first(numbers) == 0);
+  static_assert(numbers[1] == 0);
+  static_assert(holder.get() == 1);
+  return *p + r;
+}

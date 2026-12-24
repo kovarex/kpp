@@ -1,0 +1,5 @@
+typedef struct HeadOfsecond {
+  i32 flags;
+} HeadOfsecond;
+
+usize second_head_size() { return sizeof(HeadOfsecond); }

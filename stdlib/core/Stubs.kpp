@@ -1,68 +1,61 @@
-// Odds and ends for std:: names converted code uses: <codecvt>'s converters (over WString.kpp's
-// conversions) and std::numbers' constants.
+// Odds and ends for std:: names converted code uses: <codecvt>'s converters (over Utf8.kpp's conversions) and
+// std::numbers' constants.
 
 // Filesystem: moved to Filesystem.kpp
 
-// codecvt_utf8 / wstring_convert: used in Factorio for UTF-8 ↔ wstring conversion.
-// The real conversion is in WString.kpp (toUtf8/fromUtf8); these are thin stubs so code
-// that was written against the C++ <codecvt> API compiles.
-template<typename Elem>
+// std::wstring_convert over std::codecvt_utf8<wchar_t> (docs/stdlib/utf8.md "WStringConvert"): UTF-8 to a WString and
+// back. A wide character is a code point where wchar_t has 32 bits, and where it has 16 a WString is UTF-16.
+template<typename E>
 struct CodecvtUtf8 {};
 
-template<typename Codecvt>
+template<typename Codecvt, typename E = wchar_t>
 struct WStringConvert
 {
   WStringConvert() {}
   WStringConvert(Codecvt* cvt) { delete cvt; }
 
+  // Throws RangeError for a wide character that UTF-8 cannot encode: a lone surrogate, a value past U+10FFFF.
   String to_bytes(const WString& wide)
   {
     String result;
-    for (i32 i = 0; i < wide.size(); ++i)
+    ContainerSize size = wide.size();
+    for (ContainerSize i = 0; i < size; ++i)
     {
-      wchar_t ch = wide[i];
-      if (ch < 0x80)
-        result.append((char)ch);
-      else if (ch < 0x800)
-      {
-        result.append((char)(0xC0 | (ch >> 6)));
-        result.append((char)(0x80 | (ch & 0x3F)));
-      }
-      else
-      {
-        result.append((char)(0xE0 | (ch >> 12)));
-        result.append((char)(0x80 | ((ch >> 6) & 0x3F)));
-        result.append((char)(0x80 | (ch & 0x3F)));
-      }
+      u32 c = (u32)wide[i];
+      if constexpr (sizeof(wchar_t) == 2)
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < size && (u32)wide[i + 1] >= 0xDC00 && (u32)wide[i + 1] <= 0xDFFF)
+          c = 0x10000 + ((c - 0xD800) << 10) + ((u32)wide[++i] - 0xDC00);
+      if (!isScalarValue(c))
+        throw RangeError("wstring_convert::to_bytes");
+      appendUtf8(result, c);
     }
     return result;
   }
 
+  String to_bytes(wchar_t wide) { return this.to_bytes(WString(1, wide)); }
+
+  // Throws RangeError for bytes that are not UTF-8; a sequence that the end cuts short is left out, as std's is.
   WString from_bytes(const String& narrow)
   {
     WString result;
-    i32 i = 0;
-    while (i < narrow.size())
+    for (ContainerSize at = 0; at < narrow.size();)
     {
-      u8 c = (u8)narrow[i];
-      wchar_t ch;
-      if (c < 0x80)
+      Utf8Decoded c = utf8Decode(narrow, at);
+      if (!c.valid)
       {
-        ch = c;
-        ++i;
+        if (at + c.length == narrow.size() && (u8)narrow[at] >= 0xC2 && (u8)narrow[at] <= 0xF4)
+          break;
+        throw RangeError("wstring_convert::from_bytes");
       }
-      else if (c < 0xE0)
-      {
-        ch = (wchar_t)(((c & 0x1F) << 6) | ((u8)narrow[i + 1] & 0x3F));
-        i += 2;
-      }
-      else
-      {
-        ch = (wchar_t)(((c & 0x0F) << 12) | (((u8)narrow[i + 1] & 0x3F) << 6)
-              | ((u8)narrow[i + 2] & 0x3F));
-        i += 3;
-      }
-      result.push_back(ch);
+      at += c.length;
+      if constexpr (sizeof(wchar_t) == 2)
+        if (c.codePoint > 0xFFFF)
+        {
+          result.push_back((wchar_t)(0xD800 + ((c.codePoint - 0x10000) >> 10)));
+          result.push_back((wchar_t)(0xDC00 + ((c.codePoint - 0x10000) & 0x3FF)));
+          continue;
+        }
+      result.push_back((wchar_t)c.codePoint);
     }
     return result;
   }

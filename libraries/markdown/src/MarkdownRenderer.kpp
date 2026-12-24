@@ -1,5 +1,10 @@
 struct MarkdownRenderer
 {
+  std::String out;
+  MarkdownOptions options;
+  bool lastWasNewline = true; // the last thing written was exactly "\n", or nothing
+  std::Vector<std::String> ids;
+
   void literal(std::StringView text)
   {
     this.out << text;
@@ -276,11 +281,6 @@ struct MarkdownRenderer
       default:
     }
   }
-
-  std::String out;
-  MarkdownOptions options;
-  bool lastWasNewline = true; // the last thing written was exactly "\n", or nothing
-  std::Vector<std::String> ids;
 };
 
 // A destination a page links to whoever wrote it: a relative one (no scheme: no ':' before the first '/', '?' or '#')

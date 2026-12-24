@@ -1,0 +1,23 @@
+// A macro made of string macros, of ones that are nothing and of what a function-like macro makes strings of its
+// arguments is the literals it stands for: a constant, whose uses beside another literal are those literals.
+// (OpenImageIO's `#define OIIO_INTRO_STRING "OpenImageIO " OIIO_VERSION_STRING " http://..."`, oneTBB's
+// `#define RML_SERVER_NAME "libirml" DEBUG_SUFFIX ".so.1"` and its version's strings, which its
+// `"\0" TBB_VERSION_STRINGS` puts beside another: until 2026-12-22 a todo, and the uses named nothing declared.)
+
+private const char kVersions[] = "v" "3" "." "1" "";
+
+private bool same(const char* a, const char* b)
+{
+  std::print(a, "\n");
+  return strcmp(a, b) == 0;
+}
+
+i32 main()
+{
+  bool intro = same("Tool " "3" "." "1" "" " (example)", "Tool 3.1 (example)");
+  bool version = same("3" "." "1" "", "3.1");
+  bool beside = same(kVersions, "v3.1") && same("<" "Tool " "3" "." "1" "" " (example)" ">", "<Tool 3.1 (example)>");
+  bool named = same("TOOL_MAJOR" ": " "3" "." "1" "", "TOOL_MAJOR: 3.1");
+  bool library = same("libtool" ".so." "2" "." "0" "b", "libtool.so.2.0b");
+  return intro && version && beside && named && library ? 0 : 1;
+}

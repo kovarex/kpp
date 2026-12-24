@@ -1,0 +1,115 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class template instance's static_assert on its argument's size is checked again when an edit changes that size, by a base added to the argument (which the server takes out and makes again under its name) or by data members added, and fails as a build from scratch fails, and passes again once the edit is undone
+// found by the edit fuzzer (2026-12-15, seed 159, library/atomic_ref, as a missing error beside another): the class instances' asserts on a size, which their checks leave to the code generator's layouts, were checked after codegen, so that it checked those an earlier build left, of which the first of each instance: a Small given a base was checked as the old Small, and `Box<Small>` built, SILENTLY, where a build from scratch fails
+//--- step: the program
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Box<Small> box;
+  std::println(box.value.a);
+  return 0;
+}
+// expect: 1
+//--- file: small.kpp
+struct Small
+{
+  i32 a = 1;
+};
+//--- step: Small given a base of 16 bytes
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Box<Small> box;
+  std::println(box.value.a);
+  return 0;
+}
+// error: error: static assertion failed: "a Box holds at most 8 bytes" (24 <= 8) (in Box<Small>)
+//--- file: small.kpp
+struct Extra
+{
+  i64 x = 1;
+  i64 y = 2;
+};
+
+struct Small : Extra
+{
+  i32 a = 1;
+};
+//--- step: the base taken out again
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Box<Small> box;
+  std::println(box.value.a);
+  return 0;
+}
+// expect: 1
+//--- file: small.kpp
+struct Small
+{
+  i32 a = 1;
+};
+//--- step: Small given two data members of 8 bytes
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Box<Small> box;
+  std::println(box.value.a);
+  return 0;
+}
+// error: error: static assertion failed: "a Box holds at most 8 bytes" (24 <= 8) (in Box<Small>)
+//--- file: small.kpp
+struct Small
+{
+  i32 a = 1;
+  i64 b = 2;
+  i64 c = 3;
+};
+//--- step: the data members taken out again
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Box<Small> box;
+  std::println(box.value.a);
+  return 0;
+}
+// expect: 1
+//--- file: small.kpp
+struct Small
+{
+  i32 a = 1;
+};

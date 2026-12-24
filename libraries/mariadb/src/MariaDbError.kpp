@@ -1,9 +1,10 @@
 // What the server refused (code and SQLSTATE are the server's), or a connection that failed.
 class MariaDbError : public std::RuntimeError
 {
-public:       // "42S02"...; empty when the server did not send one
+public:
+  i32 code = 0;          // the server's error number, 0 when the server did not send one
+  std::String sqlState;  // "42S02"...; empty when the server did not send one
+
   MariaDbError() {}
   MariaDbError(const std::String& message, i32 code, const std::String& sqlState) : RuntimeError(message), code(code), sqlState(sqlState) {}
-  i32 code = 0;          // the server's error number, 0 when the server did not send one
-  std::String sqlState;
 };

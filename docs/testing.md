@@ -44,10 +44,11 @@ suite Squares                 // a suite: its tests' full names are Squares.Test
 ```
 class Counter
 {
-public:
-  Counter(int start = 0) : value(start) {}
 protected:
   int value;
+
+public:
+  Counter(int start = 0) : value(start) {}
 };
 
 suite Counting

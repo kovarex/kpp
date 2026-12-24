@@ -1,0 +1,20 @@
+// the library's TypeIdentity, of either spelling: a parameter of it deduces nothing (Blender's BlendWriter::write_struct
+// and cycles' atomic_fetch_and_add)
+
+template <typename T> T addTo(T *target, std::TypeIdentity<T> amount)
+{
+  *target = *target + amount;
+  return *target;
+}
+
+template <typename T> T scaled(T value, std::TypeIdentity<T> factor) { return value * factor; }
+
+i32 main()
+{
+  i64 big = 1;
+  if (addTo(&big, 5) != 6)
+    return 1;
+  if (scaled(1.5, 2) != 3.0)
+    return 2;
+  return 0;
+}

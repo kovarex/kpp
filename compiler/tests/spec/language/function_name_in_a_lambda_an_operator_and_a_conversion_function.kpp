@@ -1,0 +1,99 @@
+// spec: `__func__` (and `__FUNCTION__`) in a lambda's body is `operator()`, the name of the closure's function call operator, as clang and g++ give it ([dcl.fct.def.general] 8, [expr.prim.lambda.closure]): in a lambda in a function, in a lambda in a lambda and in one outside any function, and a local class's member in a lambda gives its own name; in an operator function it is `operator` and the operator (`operator<=`, `operator[]`, `operator()`, `operator++`), in a destructor `~` and the class's name, and in a conversion function `operator` and its type as the declaration writes it (`operator i32`, `operator Box<T*>`, `operator const char*`, as g++; clang spells them `operator int`, `operator Box`, `operator const char *`); until 2026-12-15 a lambda's was the name of the function around it (`outer`, silently), and in an operator function, a destructor or a conversion function '__func__' was not declared
+// found converting Blender (2026-12-15): BLI_assert names `__func__`, and BLI_math_angle_types.hh, BLI_generic_array.hh and draw_handle.hh assert in conversion functions: '__func__' is not declared (12 errors of kpp's check of Blender's conversion)
+template<typename T>
+struct Box
+{
+  implicit operator i32() const
+  {
+    std::println(__func__);
+    return 1;
+  }
+
+  implicit operator Box<T*>() const
+  {
+    std::println(__func__);
+    return Box<T*>();
+  }
+
+  implicit operator const char*() const
+  {
+    std::println(__func__);
+    return "box";
+  }
+
+  i32 operator[](i32 i) const
+  {
+    std::println(__func__);
+    return i;
+  }
+
+  void operator()() const { std::println(__FUNCTION__); }
+
+  Box& operator++()
+  {
+    std::println(__func__);
+    return this;
+  }
+};
+
+struct Noisy
+{
+  ~Noisy() { std::println(__func__); }
+};
+
+bool operator<=(const Noisy&, i32)
+{
+  std::println(__func__);
+  return true;
+}
+
+auto shout = [](i32 x)
+{
+  std::println(__func__, " ", x);
+  return x;
+};
+
+i32 outer(i32 x)
+{
+  auto f = [](i32 y)
+  {
+    std::println(__func__, " ", y);
+    auto g = [&]() { std::println(__FUNCTION__, " ", y); };
+    g();
+    return y;
+  };
+  struct Local
+  {
+    void run() const
+    {
+      auto h = []() { std::println(__func__); };
+      h();
+      std::println(__func__);
+    }
+  };
+  [&]() { Local().run(); }();
+  std::println(__func__);
+  return f(x);
+}
+
+i32 main()
+{
+  Box<i32> b;
+  i32 v = b;
+  Box<i32*> p = b;
+  const char* name = b;
+  i32 at = b[2];
+  b();
+  ++b;
+  bool below = false;
+  {
+    Noisy n;
+    below = n <= 1;
+  }
+  i32 s = shout(5);
+  i32 o = outer(3);
+  std::println(v, " ", at, " ", below, " ", s, " ", o);
+  (void)p;
+  (void)name;
+  return 0;
+}

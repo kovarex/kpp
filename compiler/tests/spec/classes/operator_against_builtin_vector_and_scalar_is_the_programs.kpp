@@ -1,0 +1,39 @@
+// spec: an operator function of the program's that takes an operand by a user-defined conversion, beside a conversion operator to a SIMD vector: the built-in operators on vectors that are candidates beside it are those of two vectors, `+ - * /` and the comparisons (member_operator_against_builtin_vector_is_ambiguous), as clang has them. So `v - 1`, `2 * v` and `v < 3` of a class converting to __m128i and from an int are its own operators', free or a member, though the built-in `-` takes a vector and a scalar, and so are `m & v`, `v | m` and `v << m` of an __m128i and the class; clang and g++ print the same
+// found by OpenImageIO's simd.h (vint4, vfloat4), converted with Blender: until 2026-12-22 "the operator - on vint4 and int32 is ambiguous", at 25 places
+// arch: x86_64 (x86's SSE2: emmintrin.h, which another processor's C headers refuse)
+extern "C" import "emmintrin.h";
+struct Int4
+{
+  __m128i v;
+  implicit Int4(__m128i x) : v(x) {}
+  implicit Int4(i32 x) : v(_mm_set1_epi32(x)) {}
+  implicit operator __m128i() const { return this.v; }
+  i32 first() const { return _mm_cvtsi128_si32(this.v); }
+  Int4 operator+(const Int4& o) const { std::print("member + "); return Int4(_mm_add_epi32(this.v, o.v)); }
+  bool operator>(const Int4& o) const { std::print("member > "); return this.first() > o.first(); }
+  Int4 operator^(const Int4& o) const { std::print("member ^ "); return Int4(_mm_xor_si128(this.v, o.v)); }
+};
+Int4 operator-(const Int4& a, const Int4& b) { std::print("free - "); return Int4(_mm_sub_epi32(a.v, b.v)); }
+Int4 operator*(const Int4& a, const Int4& b) { std::print("free * "); return Int4(a.first() * b.first()); }
+bool operator<(const Int4& a, const Int4& b) { std::print("free < "); return a.first() < b.first(); }
+Int4 operator&(const Int4& a, const Int4& b) { std::print("free & "); return Int4(_mm_and_si128(a.v, b.v)); }
+Int4 operator|(const Int4& a, const Int4& b) { std::print("free | "); return Int4(_mm_or_si128(a.v, b.v)); }
+Int4 operator<<(const Int4& a, const Int4& b) { std::print("free << "); return Int4(a.first() << b.first()); }
+
+int main()
+{
+  Int4 v(6);
+  __m128i m = _mm_set1_epi32(3);
+  std::println((v - 1).first());
+  std::println((10 - v).first());
+  std::println((2 * v).first());
+  std::println(v < 7);
+  std::println((v + 1).first());
+  std::println(v > 7);
+  std::println((m & v).first());
+  std::println((v & m).first());
+  std::println((v | m).first());
+  std::println((v ^ m).first());
+  std::println((v << _mm_set1_epi32(2)).first());
+  return 0;
+}

@@ -1,0 +1,49 @@
+// spec: a requirement that calls a function with a pack's expansion checks the conversion of each element to its parameter:
+// spec: one by a private constructor or conversion operator leaves it unmet ([class.access] 4, [temp.variadic] 8)
+// found by a check of nlohmann's json that did not end; until 2026-12-22 the pack was taken for one argument, which no
+// conversion takes, and such a requirement was met, silently (`true true false`, `true true true true`, `true true true`, `3 4`).
+class Sealed
+{
+  i32 value;
+  implicit Sealed(i32 value) : value(value) {}
+  friend struct Friendly;
+};
+class Opening
+{
+  implicit operator i32() const { return 3; }
+public:
+  implicit operator f64() const { return 2.5; }
+};
+struct Takes
+{
+  static i32 take(i32, Sealed) { return 1; }
+  static i32 number(i32 a, i32 b) { return a + b; }
+  static i32 real(i32 a, f64 b) { return i32(f64(a) + b); }
+};
+template<typename T, typename... Args> concept Takable = requires { T::take(std::declval<Args>()...); };
+template<typename T, typename... Args> concept Numbered = requires { T::number(std::declval<Args>()...); };
+template<typename T, typename... Args> concept Real = requires { T::real(std::declval<Args>()...); };
+template<typename T, typename... Args> concept Calls = requires(T call, Args... args) { call(args...); };
+struct Caller
+{
+  i32 operator()(i32 a, Sealed) const { return a; }
+};
+struct Plain
+{
+  i32 operator()(i32 a, i32 b) const { return a + b; }
+};
+template<typename T, typename... Args> i32 pick(Args... args)
+{
+  if constexpr (Numbered<T, Args...>)
+    return T::number(args...);
+  else
+    return -1;
+}
+i32 main()
+{
+  std::println(Takable<Takes, i32, i32>, " ", Takable<Takes, i32, Sealed>, " ", Takable<Takes, i32>);
+  std::println(Numbered<Takes, i32, i32>, " ", Numbered<Takes, i32, Opening>, " ", Numbered<Takes, Opening, i32>, " ", Real<Takes, i32, Opening>);
+  std::println(Calls<Caller, i32, i32>, " ", Calls<Plain, i32, i32>, " ", Calls<Plain, i32, Opening>);
+  std::println(pick<Takes>(1, 2), " ", pick<Takes>(1, Opening{}));
+  return 0;
+}

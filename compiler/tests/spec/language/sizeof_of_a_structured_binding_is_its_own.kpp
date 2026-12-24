@@ -1,0 +1,93 @@
+// spec: [expr.sizeof] 1, [dcl.struct.bind] 6: `sizeof(a)` of a structured binding is the size of what a names, the member or the element, not of the whole object the declaration makes, and so is `alignof(a)`; the same in a template's instance, a generic lambda, a range-for, a constant expression, an array's bound and under a subscript
+struct Point { i32 x; i32 y; };
+struct Mixed { i8 a; i64 b; };
+struct Base { i16 low; i64 high; };
+struct Derived : public Base {};
+template<typename T, typename U>
+struct Two { T first; U second; };
+struct Reference { i64& target; i8 b; };
+struct Rows { i32 row[5]; i8 b; };
+struct Triple { i8 a; i64 b; i16 c; };
+template<>
+struct std::TupleSize<Triple> { static constexpr i32 value = 3; };
+template<i32 I>
+decltype(auto) get(Triple& t)
+{
+  if constexpr (I == 0)
+    return (t.c);
+  else if constexpr (I == 1)
+    return (t.b);
+  else
+    return (t.a);
+}
+
+template<typename T>
+i32 inTemplate(T value)
+{
+  auto [a, b] = Two<T, i64>{value, 1};
+  u8 bytes[sizeof(a)] = {};
+  static_assert(sizeof(a) == sizeof(T));
+  static_assert(sizeof(b) == 8);
+  (void)a; (void)b;
+  return i32(sizeof(bytes)) * 100 + i32(sizeof(a)) * 10 + i32(sizeof(b));
+}
+
+template<typename T>
+i32 ofItsArgument(const T& object)
+{
+  const auto& [a, b] = object;
+  (void)a; (void)b;
+  return i32(sizeof(a)) * 10 + i32(sizeof(b));
+}
+
+constexpr i32 atCompileTime()
+{
+  auto [a, b] = Mixed{1, 2};
+  (void)a; (void)b;
+  return i32(sizeof(a)) * 10 + i32(sizeof(b));
+}
+static_assert(atCompileTime() == 18);
+
+i32 main()
+{
+  auto [a, b] = Point{1, 2};
+  auto [c, d] = Mixed{1, 2};
+  const auto& [e, f] = Mixed{1, 2};
+  auto&& [g, h] = Mixed{1, 2};
+  std::println("members: ", sizeof(a), " ", sizeof(b), " ", sizeof(c), " ", sizeof(d), " ", sizeof(e), " ", sizeof(f), " ", sizeof(g), " ", sizeof(h));
+  std::println("aligned: ", alignof(a), " ", alignof(c), " ", alignof(d));
+  i16 values[3] = {1, 2, 3};
+  auto [i, j, k] = values;
+  std::println("elements: ", sizeof(i), " ", sizeof(j), " ", sizeof(k));
+  auto [low, high] = Derived{};
+  std::println("of a base: ", sizeof(low), " ", sizeof(high));
+  std::Pair<i8, i64> pair{1, 2};
+  auto& [first, second] = pair;
+  std::println("of a pair: ", sizeof(first), " ", sizeof(second));
+  i64 target = 5;
+  auto [r, s] = Reference{target, 1};
+  std::println("of a reference: ", sizeof(r), " ", sizeof(s));
+  Triple triple{1, 2, 3};
+  auto& [t, u, v] = triple;
+  std::println("tuple-like: ", sizeof(t), " ", sizeof(u), " ", sizeof(v));
+  auto [row, w] = Rows{{1, 2, 3, 4, 5}, 1};
+  std::println("an array: ", sizeof(row), " ", sizeof(row[0]), " ", sizeof(row) / sizeof(row[0]), " ", sizeof(w));
+  std::println("in a template: ", inTemplate(i8(1)), " ", inTemplate(1.5), " ", ofItsArgument(Mixed{1, 2}), " ", ofItsArgument(pair));
+  auto generic = [](const auto& object)
+  {
+    auto [x, y] = object;
+    (void)x; (void)y;
+    return i32(sizeof(x)) * 10 + i32(sizeof(y));
+  };
+  std::println("in a generic lambda: ", generic(Point{1, 2}), " ", generic(Mixed{1, 2}));
+  std::println("in a lambda that captures nothing: ", [] { return sizeof(c) + sizeof(d); }());
+  std::Vector<Mixed> list = {Mixed{1, 2}};
+  for (const auto& [x, y] : list)
+    std::println("in a loop: ", sizeof(x), " ", sizeof(y));
+  static_assert(sizeof(a) == 4 && sizeof(c) == 1 && sizeof(i) == 2);
+  u8 room[sizeof(b) + sizeof(e)] = {};
+  std::println("a bound: ", sizeof(room));
+  (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)low; (void)high; (void)first;
+  (void)second; (void)r; (void)s; (void)t; (void)u; (void)v; (void)row; (void)w; (void)room;
+  return 0;
+}

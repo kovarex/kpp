@@ -19,10 +19,10 @@
     // (GlobalScope::templateArgumentIn); null when that is not known.
     const Ty* valueParamType(Decl* param, Node* arg, Decl* context, const TemplateArgs& args);
 
-    // The arguments of a variable template's use (`canBuild<String, const char*>`): the written
-    // ones, read where the use is written (a function, or another variable template's
-    // initializer), a trailing pack taking the rest; then the defaults, read in the template.
-    TemplateArgs variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* at);
+    // The arguments of a variable template's use (`canBuild<String, const char*>`), v's or of the instance holder's member v:
+    // the written ones, read where the use is written (a function, or another variable template's
+    // initializer), a trailing pack taking the rest; then the defaults, read in the template (GlobalScope::variableTemplateArgs).
+    TemplateArgs variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* holder, Node* at);
 
     // The code generator's constants (design.md, "Compile-time evaluation"): the checker's
     // evaluator (GlobalScope::evaluate) with this code generator's hooks: signed arithmetic wraps,
@@ -38,8 +38,6 @@
     // it with its reason as the checker's does, never wrapping as the emitted code's arithmetic would (until
     // 2026-11-07 `static constexpr i64 value = A * B;` of an instance printed the wrapped product).
     bool requiredConstant = false;
-    // Whether v (defined by def, of type t as this instance has it) is such a variable.
-    static bool constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t);
 
     // The byte offset of data member m in an object of class t as laid out (offsetof), m declared
     // in t or in one of its bases; nullopt when it is in neither.
@@ -47,8 +45,20 @@
 
     std::optional<int64_t> evalConst(Expr* e, int = 0);
 
-    // A condition folded at compile time (if constexpr, static_assert): any scalar constant, a
-    // floating one included.
+    // An integer constant that C++ requires (requiredConstant): a case's value, an alignment, a bit field's width, a template
+    // argument. Its failure's reason is notConstant's.
+    std::optional<int64_t> requiredInteger(Expr* e);
+
+    // The error for an expression that has to be a constant and is none, said at `at`: with the reason its evaluation gave
+    // (requiredInteger, foldConst after clearConstantReason), or, with none, as a constant the compiler cannot evaluate yet.
+    [[noreturn]] void notConstant(Node* at, const std::string& what);
+
+    // Why a declared array's length (its own, or its elements') is no constant, for the end of its error: `: signed overflow
+    // in int64 (multiplication)`; nothing where the evaluation gave no reason.
+    std::string lengthReason(Type* declared);
+
+    // A condition folded at compile time (if constexpr, static_assert, a member's `when`), a constant that C++ requires: any
+    // scalar constant, a floating one included.
     std::optional<bool> evalCondition(Expr* e);
 
     // A folded value given type t (a declaration's): converted when t is an arithmetic or
@@ -112,8 +122,9 @@
     // descriptors they point at.
     void useVtable(const StructInfo& info);
     // The function being emitted asked the current module for this table (a vtable, a descriptor): Shared::tableUsers.
-    // Under the shared lock.
+    // Under the module's tablesLock.
     void noteTableUser(const std::string& table);
+    std::unique_lock<std::mutex> tablesLock() { return std::unique_lock(sh.tablesMutexes[currentModule % std::size(sh.tablesMutexes)]); }
 
     // The name a class descriptor (slot -1 of a vtable) starts with.
     std::string descriptorName(const std::string& descriptor);
@@ -237,6 +248,11 @@
 
     // A changed layout (rebuildLLVM): every answer this emitter remembers from layouts goes.
     void forgetLayoutAnswers();
+    // Each build of a compile server's (rebuildLLVM): the answers this emitter took from the classes' declarations, which an
+    // edit may change with or without a layout, go: the constructor a class and argument types pick (findConstructor), whether
+    // a type holds a pointer to a data member (holdsDataMemberPointer) and whether a class has a base at an offset
+    // (hasBaseAtOffset).
+    void forgetDeclarationAnswers();
 
     // A class type whose layout (or an answer computed from it) the function being emitted uses
     // (Shared::Definition::layouts).
@@ -295,7 +311,7 @@
     // The shared declarations without those of functions this module defines: a `declare` next to
     // the `define` is a redefinition to LLVM (a call site whose definition was not found declares
     // the function as external).
-    // The shared declarations as module k carries them; without the type definitions when types is
+    // The shared declarations as module k carries them, the type definitions first; without those when types is
     // false (moduleText writes those the module uses). An instance piece's (programNames: what its
     // program piece defines) keep the declarations of those.
     std::string declsFor(unsigned k, bool types = true, const NameViewKeySet* programNames = nullptr);
@@ -304,8 +320,29 @@
     // (--stub-missing) it appends to out instead.
     bool declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out);
 
+    // The function a `declare` line declares, with its sigil (a view into line); empty when it names none.
+    static std::string_view declaredFunction(std::string_view line);
+    // The function or external variable (`@stdout = external global ptr`) a line of the shared declarations declares, with its
+    // sigil; empty for any other line.
+    static std::string_view declaredName(std::string_view line);
     // The functions a text has `declare` lines for.
     static void declaredIn(std::string_view text, NameKeySet& out);
+    // found(name) for each of them, with its sigil, a view into text.
+    template<typename F>
+    static void forEachDeclared(std::string_view text, F&& found)
+    {
+      for (size_t pos = 0; pos < text.size();)
+      {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos)
+          end = text.size();
+        std::string_view line = text.substr(pos, end - pos);
+        if (line.rfind("declare ", 0) == 0)
+          if (std::string_view name = declaredFunction(line); !name.empty())
+            found(name);
+        pos = end + 1;
+      }
+    }
 
     // The length of the LLVM type at the start of text: a bracketed aggregate (`[4 x i32]`, `{ i32,
     // ptr }`, `<{ ... }>`) to its matching close, else one word (`i32`, `ptr`, `%struct.<hash>`).
@@ -364,10 +401,15 @@
     void prepareModuleTexts();
 
     // The shared declarations of module k (declsFor's, without the type definitions) with the homed
-    // globals as module k has them: defined where k is their home, declared where k names them (its
-    // texts, as moduleText found them in seen; its homed globals' initializers; the lines every module
-    // keeps), else left out. In one pass over the shared declarations.
-    std::string homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const NameKeySet& seen);
+    // globals and what they declare (functions, external variables) as module k has them: a global defined where k is
+    // its home and declared where k names it, a declaration copied where k names it (its texts, as modulePieces found
+    // them: named, by the globals' places among homedGlobals' entries, and declared, by the declared names' among
+    // declUnitNames'; its homed globals' initializers; the lines every module keeps), else left out. In one pass over
+    // Shared::declUnits.
+    std::string homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared);
+    // Shared::declUnits, declUnitNames and the names' places (homeNameGlobals, homeNameDeclared, namedBySharedGlobals,
+    // namedBySharedDeclared) from decls and the homed globals (prepareModuleTexts).
+    void homeDeclUnits();
 
     // A release build's (Shared::reachShared): which of the shared units the names reach, closed over the names the units
     // reached use in turn (a vtable its functions and strings, a function the globals it reads), by index.
@@ -384,10 +426,13 @@
     // "Release builds"). So each short function goes where its callers are: the modules whose
     // long functions call it, directly or through other short functions (what ThinLTO imports it
     // into). Called from one module, it is defined in that module; from several, in one of the
-    // importable modules (first in the link); from none (only through a vtable or a pointer), it
-    // stays where it was emitted. An edit of a long function (or of a short one called from one
-    // module) then changes one module, whose back end alone runs again; of a short one called from
-    // several, an importable module, which nearly every module imports from (all of them again).
+    // importable modules (first in the link), beside the others the same modules call; from none
+    // (only through a vtable or a pointer), it stays where it was emitted. An edit of a long function
+    // (or of a short one called from one module) then changes one module, whose back end alone runs
+    // again; of a short one called from several, an importable module, and those that import from it
+    // run again. By who calls them, and not by a hash of their names, as what an importable module's
+    // functions call is then mostly in the module itself: it imports half the code, which its back end
+    // optimizes and drops, and not every module imports from it.
     // (A linkonce_odr copy in each calling module, as C++ has its inline functions, does not help:
     // ThinLTO imports the copy the link keeps into every module with another.) A definition moves
     // with copies of what it names from its module's declarations (string literals, vtables, type
@@ -400,11 +445,13 @@
     static constexpr size_t shortLines = 300;
     void placeShortDefinitions(unsigned threads);
 
-    // Module k's text. Reads only what is finished (the texts) and prepareModuleTexts' lookups, so
-    // the modules are assembled on all threads at once. instancePiece: its instance piece
+    // Module k's pieces (ModulePieces: its text is theirs). Reads only what is finished (the texts) and prepareModuleTexts'
+    // lookups, so the modules are assembled on all threads at once. instancePiece: its instance piece
     // (Shared::splitPieces), without what its program piece holds, which it declares; errors gets a
-    // name private to the program piece (a static local's) that it names.
-    std::string moduleText(unsigned k, const std::string& prefix, bool instancePiece = false, std::string* errors = nullptr);
+    // name private to the program piece (a static local's) that it names; trace, what a piece takes by
+    // name or key (Shared::PieceTrace).
+    ModulePieces modulePieces(unsigned k, const std::string& prefix, bool instancePiece = false, std::string* errors = nullptr,
+                              Shared::PieceTrace* trace = nullptr);
 
     // The default assert handler, unless the program defines `extern "C" kpp_assert_failed`.
     // The C runtime's stderr stream, loaded into %err (the lines that do it; the declaration it needs
@@ -447,7 +494,7 @@
     // end; nothing for a type that needs none. Where its construction completed, so that the
     // objects go in the reverse order ([basic.start.term] 3).
     void registerProgramExits(const std::string& addr, const Ty* t, Node* at);
-    // What registerThreadExits and registerProgramExits register: (destructor thunk, object), the
-    // first to destroy last.
-    std::vector<std::pair<std::string, std::string>> staticExits(const std::string& addr, const Ty* t, Node* at);
+    // Emits what registerThreadExits and registerProgramExits register, calls of function (dtor, object), the first to
+    // destroy last; a temporary's of an operand that may not have run (Object::builtFlag) only if it did. Whether there is one.
+    bool staticExits(const char* function, const std::string& addr, const Ty* t, Node* at);
 

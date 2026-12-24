@@ -1,0 +1,9 @@
+// spec: in a C header's inline function `c ? 0 : p` is the pointer p or null, as `c ? p : 0` is (the 0 gave it the type int: "a pointer (char*) does not convert to int32 without a cast")
+extern "C" import "c_header_inline_conditional_starts_with_zero.h";
+int main()
+{
+  char a = 'x';
+  std::println(pick(0, 0, &a) == &a, " ", pick(1, 0, &a) == nullptr, " ", pick(0, 1, &a) == nullptr);
+  std::println(first(0, &a) == &a, " ", first(1, &a) == nullptr);
+  return 0;
+}

@@ -1,0 +1,24 @@
+// spec: a brace list argument initializes a class by a constructor only where the constructor's requires clause holds ([over.match.viable] 3), a class template's constructor that is no template itself included (`Vec(T x, T y) requires(Size == 2)` takes no `{1.0f, 2.0f}` for a Vec<f32, 3>): a requires-expression that passes the list to `only(Vec<f32, 3>)` is false for two values and true for three, and of `value(Vec<f32, 3>)` and `value(std::Vector<f32>)` the Vector's list takes two values (`false true 102 6`, as clang and g++ print), where until 2026-12-14 the constructor took the list whatever its requires clause said: the requires-expression was true for two values too, silently, and the call was ambiguous
+template <typename T, i32 Size> struct Vec
+{
+  T x = T(0);
+  T y = T(0);
+  T z = T(0);
+
+  Vec() = default;
+  Vec(T x, T y) requires(Size == 2) : x(x), y(y) {}
+  Vec(T x, T y, T z) requires(Size == 3) : x(x), y(y), z(z) {}
+};
+
+i32 only(Vec<f32, 3> v) { return i32(v.x + v.y + v.z); }
+i32 value(Vec<f32, 3> v) { return i32(v.x + v.y + v.z); }
+i32 value(std::Vector<f32> v) { return 100 + i32(v.size()); }
+
+template <typename T> constexpr bool takesTwo = requires { only({T(1), T(2)}); };
+template <typename T> constexpr bool takesThree = requires { only({T(1), T(2), T(3)}); };
+
+i32 main()
+{
+  std::println(takesTwo<f32>, " ", takesThree<f32>, " ", value({1.0f, 2.0f}), " ", value(Vec<f32, 3>{1.0f, 2.0f, 3.0f}));
+  return 0;
+}

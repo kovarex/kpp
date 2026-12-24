@@ -1,0 +1,10 @@
+// (Cycles' util/defines.h: address space qualifiers, nothing on the CPU)
+// macro written out at its uses: ccl_private
+// macro written out at its uses: ccl_global
+// (Vulkan Memory Allocator's annotations, nothing unless the build asks for them)
+
+struct Info
+{
+  i32 count = 0;
+  const void * next = nullptr;
+};

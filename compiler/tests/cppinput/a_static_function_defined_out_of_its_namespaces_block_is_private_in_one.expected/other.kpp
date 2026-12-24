@@ -1,0 +1,9 @@
+namespace util
+{
+private i32 pick(i32 value) { return value + 1000; }
+}
+namespace outer::inner
+{
+private i32 widthOf(i32 value) { return value * 7; }
+}
+i32 fromOther() { return util::pick(outer::inner::widthOf(1)); }

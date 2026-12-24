@@ -1,0 +1,38 @@
+// spec: a deduction guide names a class template that its file sees, and gives an instance of it ([temp.deduct.guide] 3): one of a name nothing declares, of a class that is no template, of an alias, of a class template private to another file, and one that gives another class are errors
+// factorio: none; no error until 2026-12-22: such a guide was left out, and the constructors alone deduced
+// error: deduction_guide_of_no_class_template_is_error.kpp:9: error: 'Nothing' is not declared (a deduction guide names its class template)
+// error: deduction_guide_of_no_class_template_is_error.kpp:17: error: 'Plain' is no class template (a deduction guide names its class template)
+// error: deduction_guide_of_no_class_template_is_error.kpp:26: error: a deduction guide of 'Box' gives an instance of it: 'Box(...) -> Box<...>;'
+// error: deduction_guide_of_no_class_template_is_error.kpp:27: error: a deduction guide of 'Box' gives an instance of it: 'Box(...) -> Box<...>;'
+// error: deduction_guide_of_no_class_template_is_error.kpp:31: error: 'IntBox' is no class template (a deduction guide names its class template)
+// error: deduction_guide_of_no_class_template_is_error.kpp:32: error: 'Hidden' is private to
+Nothing(i32) -> Nothing<i64>; // error
+
+struct Plain
+{
+  Plain(i32 v) : v(v) {}
+
+  i32 v;
+};
+Plain(i64) -> Plain; // error
+
+template <typename T>
+struct Box
+{
+  Box(T value) : value(value) {}
+
+  T value;
+};
+Box(i32) -> Plain; // error
+Box(i16) -> Box;   // error
+Box(i8) -> Box<i64>;
+
+using IntBox = Box<i32>;
+IntBox(i32) -> Box<i64>; // error
+Hidden(i32) -> Hidden<i64>; // error
+
+int main()
+{
+  Box box(3);
+  return box.value + hidden();
+}

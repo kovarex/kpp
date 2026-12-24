@@ -1,0 +1,8 @@
+// spec: `private(library)` names a name of its library (design.md 15): every file of a scoped library sees it bare, in every package of the library, and the library's users not even as `zlib::name`; the program's files are one library, whose such names a library's files do not see, and an unscoped library's such name beside the program's of one spelling is each one's own, no clash
+// factorio: none; the converted C libraries mark the names outside their interface headers in interface.txt, which the converter knows
+private(library) i32 shared() { return 1; }
+int main()
+{
+  std::println(shared(), " ", sub(), " ", zlib::api(), " ", dspApi());
+  return 0;
+}

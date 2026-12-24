@@ -1,0 +1,86 @@
+// spec: a member of a class whose base is a partial specialization is the specialization's, whatever class the primary template derives from: `Templ2<i32>::constant` with `template<typename C> struct Templ2 : Impl<C, bool>`, Impl's primary deriving from Own and Impl<C, bool> not, or hiding Own's members by its own; a type, an enumerator, a constant, a static and a plain member function, a field and a pointer to it, named through the class, an object, a class derived from it and in its own code ([class.member.lookup])
+// found by Blender's conversion (2026-12-22, nlohmann json's is_compatible_type: `static constexpr bool value` of a partial specialization whose primary derives from std::false_type, which could not be evaluated; with a plain class for that base the primary's was taken silently)
+struct Own
+{
+  using Type = i64;
+  enum { number = 1 };
+  static constexpr i32 constant = 1;
+  i32 v = 1;
+  i32 f() const { return 1; }
+  static i32 s() { return 1; }
+};
+template<typename C, typename D> struct Impl : Own {};
+template<typename C> struct Impl<C, bool>
+{
+  using Type = i16;
+  enum { number = 2 };
+  static constexpr i32 constant = 2;
+  i32 v = 2;
+  i32 f() const { return 2; }
+  static i32 s() { return 2; }
+};
+template<typename C> struct Impl<C, char> : Own
+{
+  using Type = i8;
+  enum { number = 3 };
+  static constexpr i32 constant = 3;
+  i32 v = 3;
+  i32 f() const { return 3; }
+  static i32 s() { return 3; }
+};
+struct Plain0 : Impl<i32, i32> {};
+struct Plain2 : Impl<i32, bool> {};
+struct Plain3 : Impl<i32, char> {};
+template<typename C> struct Templ0 : Impl<C, i32> {};
+template<typename C> struct Templ2 : Impl<C, bool> {};
+template<typename C> struct Templ3 : Impl<C, char> {};
+struct Far2 : Templ2<i32> {};
+struct Far3 : Templ3<i32> {};
+struct In0 : Impl<i32, i32> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + number + i32(sizeof(Type)); } };
+struct In2 : Impl<i32, bool> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + number + i32(sizeof(Type)); } };
+struct In3 : Impl<i32, char> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + number + i32(sizeof(Type)); } };
+struct InFar2 : Templ2<i32> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + number + i32(sizeof(Type)); } };
+struct InFar3 : Templ3<i32> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + number + i32(sizeof(Type)); } };
+template<typename C> struct InT2 : Impl<C, bool> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + i32(sizeof(typename This::Type)); } };
+template<typename C> struct InT3 : Impl<C, char> { i32 all() const { return this.v + this.f() + This::s() + This::constant + This::number + i32(sizeof(typename This::Type)); } };
+
+struct Later;
+template<typename T, typename = void> struct Complete : std::FalseType {};
+template<typename T> struct Complete<T, decltype(void(sizeof(T)))> : std::TrueType {};
+template<typename B, typename C, typename = void> struct CompatibleImpl : std::FalseType {};
+template<typename B, typename C> struct CompatibleImpl<B, C, std::EnableIf<Complete<C>::value>> { static constexpr bool value = sizeof(B) >= sizeof(C); };
+template<typename B, typename C> struct Compatible : CompatibleImpl<B, C> {};
+template<typename C, std::EnableIf<Compatible<i32, C>::value, i32> = 0> i32 make(C&&) { return 1; }
+template<typename C, std::EnableIf<!Compatible<i32, C>::value, i32> = 0> i32 make(C&&) { return 2; }
+static_assert(Compatible<i32, bool>::value && !Compatible<i32, i64>::value && !Compatible<i32, Later>::value);
+
+template<typename T> void show(const char* name)
+{
+  T x;
+  static_assert(T::constant == i32(T::number));
+  i32 T::* member = &T::v;
+  std::println(name, " ", x.v, x.f(), x.s(), T::s(), " ", T::constant, i32(T::number), " ", sizeof(typename T::Type), " ", x.*member);
+}
+
+i32 main()
+{
+  show<Plain0>("Plain0");
+  show<Plain2>("Plain2");
+  show<Plain3>("Plain3");
+  show<Templ0<i32>>("Templ0");
+  show<Templ2<i32>>("Templ2");
+  show<Templ3<i32>>("Templ3");
+  show<Far2>("Far2");
+  show<Far3>("Far3");
+  Plain2 a;
+  Plain3 b;
+  Templ2<i8> c;
+  Templ3<i8> d;
+  std::println(a.v, a.f(), a.s(), Plain2::s(), Plain2::constant, i32(Plain2::number), sizeof(Plain2::Type));
+  std::println(b.v, b.f(), b.s(), Plain3::s(), Plain3::constant, i32(Plain3::number), sizeof(Plain3::Type));
+  std::println(c.v, c.f(), c.s(), Templ2<i8>::s(), Templ2<i8>::constant, i32(Templ2<i8>::number), sizeof(Templ2<i8>::Type));
+  std::println(d.v, d.f(), d.s(), Templ3<i8>::s(), Templ3<i8>::constant, i32(Templ3<i8>::number), sizeof(Templ3<i8>::Type));
+  std::println(In0().all(), " ", In2().all(), " ", In3().all(), " ", InT2<i8>().all(), " ", InT3<i8>().all(), " ", InFar2().all(), " ", InFar3().all());
+  std::println(make<bool>(true), make<i64>(1), " ", Compatible<i64, i64>::value, " ", Compatible<i32, Later>::value);
+  return 0;
+}

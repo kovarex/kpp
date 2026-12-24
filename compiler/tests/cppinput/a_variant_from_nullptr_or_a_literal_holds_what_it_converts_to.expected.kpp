@@ -1,0 +1,146 @@
+// A std::Variant initialized or assigned from a nullptr or a string literal, which is of no alternative's type: C++ converts it to the
+// pointer, or to the std::String ([variant.ctor] 14), where the typed union takes only a value of an alternative's own type
+// (design.md 8.5), so it is built from the tag. Found by Blender's conversion (2026-12-22): data_transfer.cc's
+// `std::Variant<void *, bke::GSpanAttributeWriter> data_dst = nullptr;` and IMB_colormanagement.hh's `ProcessorType cpu_processor_ =
+// nullptr;`, "a nullptr_t does not convert to ProcessorType".
+
+struct Writer
+{
+	i32 rows = 3;
+};
+
+class Processor
+{
+public:
+	union enum Held
+	{
+	  { {Shared_ptrconstWriter, std::SharedPtr<const Writer>}, {ConstWriter, const Writer *} }
+	  template<typename Other> requires (std::isSame<Other, Held>)
+	  bool operator==(const Other& other) const
+	  {
+	    for constexpr (auto a : alternatives(Held))
+	      if (*this == a.tag)
+	        return other == a.tag && (*this)[a] == other[a];
+	    return false;
+	  }
+	  template<typename T>
+	  T& get() { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  const T& get() const { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  bool holds() const { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+	  template<typename T>
+	  T* getIf() { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T>
+	  const T* getIf() const { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T, typename... Args>
+	  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(Held)) if constexpr (std::isSame<a.type, T>) { this->~Held(); new (this) Held(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+	  usize index() const { return usize(this->tag()); }
+	  static constexpr i32 size = 2;
+	  template<i32 I>
+	  std::VariantAlternative<I, Held>& get() & { for constexpr (auto a : alternatives(Held)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  const std::VariantAlternative<I, Held>& get() const& { for constexpr (auto a : alternatives(Held)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  std::VariantAlternative<I, Held>&& get() && { for constexpr (auto a : alternatives(Held)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+	};
+
+	void drop() { this->held_ = ::Processor::Held(::Processor::Held::ConstWriter, nullptr); }
+	void take(const Writer *w) { this->held_ = w; }
+	usize kind() const { return this->held_.index(); }
+	bool empty() const { return ((this->held_) == ::Processor::Held::ConstWriter) && !(this->held_)[::Processor::Held::ConstWriter]; }
+
+private:
+	Held held_ = ::Processor::Held(::Processor::Held::ConstWriter, nullptr);
+};
+
+union enum Label
+{
+  { {Int, i32}, {String, std::String} }
+  template<typename Other> requires (std::isSame<Other, Label>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(Label))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(Label)) if constexpr (std::isSame<a.type, T>) { this->~Label(); new (this) Label(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, Label>& get() & { for constexpr (auto a : alternatives(Label)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, Label>& get() const& { for constexpr (auto a : alternatives(Label)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, Label>&& get() && { for constexpr (auto a : alternatives(Label)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+private Label shown = Label(::Label::String, "none");
+
+i32 main()
+{
+	VoidOrWriter data = VoidOrWriter(::VoidOrWriter::Void, nullptr);
+	std::print(i32(data.index()), " ", i32((data)[::VoidOrWriter::Void] == nullptr), "\n");
+	data = Writer{7};
+	std::print(i32(data.index()), " ", i32((data)[::VoidOrWriter::Writer].rows), "\n");
+	data = VoidOrWriter(::VoidOrWriter::Void, nullptr);
+	std::print(i32(data.index()), "\n");
+
+	Processor processor;
+	const Writer writer;
+	std::print(i32(processor.kind()), " ", i32(processor.empty()), " ");
+	processor.take(&writer);
+	std::print(i32(processor.kind()), " ", i32(processor.empty()), " ");
+	processor.drop();
+	std::print(i32(processor.kind()), " ", i32(processor.empty()), "\n");
+
+	Label label = 5;
+	label = Label(::Label::String, "two" " words");
+	std::print((shown)[::Label::String].c_str(), " ", (label)[::Label::String].c_str(), "\n");
+	return 0;
+}
+
+union enum VoidOrWriter
+{
+  { {Void, void *}, {Writer, ::Writer} }
+  template<typename Other> requires (std::isSame<Other, VoidOrWriter>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(VoidOrWriter))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (std::isSame<a.type, T>) { this->~VoidOrWriter(); new (this) VoidOrWriter(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, VoidOrWriter>& get() & { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, VoidOrWriter>& get() const& { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, VoidOrWriter>&& get() && { for constexpr (auto a : alternatives(VoidOrWriter)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};

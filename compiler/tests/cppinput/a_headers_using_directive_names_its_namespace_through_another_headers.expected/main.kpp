@@ -1,0 +1,10 @@
+// cppinput: a header's using-directive at file scope names its namespace through another header's before it
+private using namespace lib;
+private using namespace lib::units;
+private using namespace lib::units::fine;
+i32 here() { return step() + scale(); }
+i32 main()
+{
+  Board board;
+  return viewed(board) == 93 && here() == 13 && view::half() == 5 && fromOther() == 7 ? 0 : 1;
+}

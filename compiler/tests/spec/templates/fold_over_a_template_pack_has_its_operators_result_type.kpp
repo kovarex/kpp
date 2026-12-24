@@ -1,0 +1,47 @@
+// spec: a fold over a template's pack, `(Ts(1.5) + ...)`, `(Is + ...)`, `(View<Ts>::twice() + ...)`, is of the type its chain of operators gives ([temp.variadic] 10), as one over a function's parameter pack is: 2.5, a double, of an int and a double, an int of two chars, a comma its last operand; and its pattern is instantiated for each element alone (no View<A, B>, whose static assertion would fail). Every line is clang's and g++'s output of the C++ twin
+template<typename T, typename Size = i32>
+struct View
+{
+  static_assert(std::isSigned<Size>, "View only supports signed index types");
+  T* data;
+  Size size() const { return Size(sizeof(T)); }
+  static i32 twice() { return 2 * i32(sizeof(T)); }
+};
+const char* nameOf(bool) { return "bool"; }
+const char* nameOf(i32) { return "i32"; }
+const char* nameOf(i64) { return "i64"; }
+const char* nameOf(f64) { return "f64"; }
+const char* nameOf(f32) { return "f32"; }
+template<typename T> void show(T value) { std::println(nameOf(value), " ", value); }
+template<typename... Ts> constexpr auto sum() { return (Ts(1.5) + ...); }
+template<typename... Ts> constexpr auto sumLeft() { return (... + Ts(1.5)); }
+template<typename... Ts> constexpr auto sumInit() { return (Ts(1.5) + ... + 'a'); }
+template<i32... Is> constexpr auto values() { return (Is + ...); }
+template<auto... Vs> constexpr auto mixed() { return (Vs + ...); }
+template<typename... Ts> constexpr auto less() { return (Ts(1.5) < ...); }
+template<typename... Ts> constexpr auto last() { return (Ts(1.5), ...); }
+template<typename... Ts> constexpr auto both() { return (Ts(1.5) && ...); }
+template<typename... Ts> auto sizes() { return (View<Ts>{nullptr}.size() + ...); }
+template<typename... Ts> auto statics() { return (View<Ts>::twice() + ...); }
+i32 main()
+{
+  show(sum<i32, f64>());
+  show(sum<f64, i32>());
+  show(sum<i8, i8>());
+  show(sumLeft<i32, f32>());
+  show(sumInit<i32, f64>());
+  show(sumInit<i8>());
+  show(values<1, 2, 3>());
+  show(mixed<1, i64(2)>());
+  show(less<i32, f64>());
+  show(last<i32, f64>());
+  show(last<f64, i32>());
+  show(both<i32, f64>());
+  show(both<i32>());
+  show(sizes<i8, f64>());
+  show(statics<i8, f64>());
+  constexpr auto constant = sum<i32, f64>();
+  show(constant);
+  static_assert(sum<i32, f64>() == 2.5 && sumInit<i32, f64>() == 99.5);
+  return 0;
+}

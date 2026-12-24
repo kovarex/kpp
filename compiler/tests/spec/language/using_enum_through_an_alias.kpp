@@ -1,0 +1,97 @@
+// spec: `using enum` through an alias, a typedef or a using-declaration of the enumeration brings its enumerators, in a block, a class and a namespace, as in C++ (P1099, CWG 2621); so does one of a union's tags, of an `explicit bool`, of a block's own enumeration and of one that is defined below it, after its declaration
+struct Shape
+{
+  enum Kind { Round, Square };
+  enum class Side : u8 { Left = 5, Right = 6 };
+
+  using KindAlias = Kind;
+  typedef Side SideTypedef;
+};
+
+using Outer = Shape::SideTypedef;
+using PlaySound = explicit bool;
+
+enum class Later : u8;
+
+namespace deep
+{
+  enum class Level : u8 { Low, High };
+}
+
+namespace through
+{
+  using deep::Level;
+}
+
+union enum class Action : u8
+{
+  { {Move, i32}, {Stop, void} }
+};
+
+i32 ofAlias()
+{
+  using enum Shape::KindAlias;
+  return Round + Square;
+}
+
+i32 ofTypedef()
+{
+  using enum Outer;
+  return i32(Left) + i32(Right);
+}
+
+i32 ofUsingDeclaration()
+{
+  using enum through::Level;
+  return i32(High) + 1;
+}
+
+i32 ofTags()
+{
+  using enum Action::Tag;
+  Action action = Action::Move(3);
+  return action == Move ? 3 : 0;
+}
+
+i32 ofExplicitBool()
+{
+  using enum PlaySound;
+  return bool(True) ? 4 : 0;
+}
+
+i32 ofBlockEnumeration()
+{
+  enum class Local : u8 { First, Second };
+  using enum Local;
+  return i32(Second) + 4;
+}
+
+i32 ofDefinedBelow()
+{
+  using enum Later;
+  return i32(Third);
+}
+
+struct InClass
+{
+  using enum Shape::KindAlias;
+  using enum Outer;
+
+  static i32 sum() { return Square + i32(Left); }
+};
+
+namespace inNamespace
+{
+  using enum Outer;
+
+  i32 right() { return i32(Right); }
+}
+
+enum class Later : u8 { First = 1, Second = 2, Third = 6 };
+
+i32 main()
+{
+  std::println(ofAlias(), " ", ofTypedef(), " ", ofUsingDeclaration(), " ", ofTags(), " ", ofExplicitBool(), " ", ofBlockEnumeration(), " ", ofDefinedBelow());
+  std::println(InClass::sum(), " ", inNamespace::right(), " ", i32(InClass::Left), " ", i32(inNamespace::Left));
+  return 0;
+}

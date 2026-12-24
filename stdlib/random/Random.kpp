@@ -1,6 +1,6 @@
-// Random number generation: a simple engine and uniform distribution, enough for what
-// std::default_random_engine, std::random_device and std::uniform_int_distribution convert to.
-// The engine is a 64-bit xoshiro256**, fast and good enough for games and simulations.
+// Random number generation: the engines std::default_random_engine, std::random_device, std::mt19937 and std::mt19937_64
+// convert to, and the uniform, normal and Bernoulli distributions.
+// DefaultRandomEngine is a 64-bit xoshiro256**, fast and good enough for games and simulations.
 
 // A uniform random bit generator, as the library's engines: 64 random bits a call, min() 0 and max()
 // every bit set.
@@ -25,6 +25,8 @@ struct RandomDevice
 
 class DefaultRandomEngine
 {
+  u64 state[4];
+
 public:
   // The seed a default-constructed engine starts from, so that its sequence is the same in every run
   // (std::default_random_engine's default_seed); RandomDevice is the nondeterministic source.
@@ -72,10 +74,88 @@ public:
     for (u64 i = 0; i < count; ++i)
       (this)();
   }
+};
+
+// The Mersenne twister (std::mersenne_twister_engine, [rand.eng.mers]) of stateWords words of wordBits bits: its numbers are
+// the ones the standard gives, the same with every C++ library, for a seed and by default.
+template<typename UInt, i32 wordBits, i32 stateWords, i32 shiftWords, i32 lowBits, UInt twist, i32 shiftU, UInt maskU, i32 shiftS, UInt maskS,
+         i32 shiftT, UInt maskT, i32 shiftL, UInt seedFactor>
+class MersenneTwisterEngine
+{
+  UInt state[stateWords];
+  i32 next;
+
+public:
+  using result_type = UInt;
+  static constexpr UInt default_seed = 5489;
+
+  static constexpr UInt min() { return 0; }
+  static constexpr UInt max() { return This::wordMask; }
+
+  MersenneTwisterEngine() { this.seed(); }
+
+  // (from any integer, of which the word's bits count, as a conversion to C++'s result_type leaves them)
+  MersenneTwisterEngine(u64 value) { this.seed(value); }
+
+  void seed(u64 value = This::default_seed)
+  {
+    this.state[0] = UInt(value) & This::wordMask;
+    for (i32 i = 1; i < stateWords; ++i)
+    {
+      UInt before = this.state[i - 1];
+      this.state[i] = (seedFactor * (before ^ (before >> (wordBits - 2))) + UInt(i)) & This::wordMask;
+    }
+    this.next = stateWords;
+  }
+
+  UInt operator()()
+  {
+    if (this.next == stateWords)
+      this.refill();
+    UInt word = this.state[this.next++];
+    word ^= (word >> shiftU) & maskU;
+    word ^= (word << shiftS) & maskS;
+    word ^= (word << shiftT) & maskT;
+    word ^= word >> shiftL;
+    return word;
+  }
+
+  void discard(u64 count)
+  {
+    for (; count > u64(stateWords - this.next); this.refill())
+      count -= u64(stateWords - this.next);
+    this.next += i32(count);
+  }
+
+  bool operator==(const MersenneTwisterEngine<UInt, wordBits, stateWords, shiftWords, lowBits, twist, shiftU, maskU, shiftS, maskS, shiftT,
+                                              maskT, shiftL, seedFactor>& other) const = default;
 
 private:
-  u64 state[4];
+  static constexpr UInt wordMask = ~UInt(0) >> (i32(sizeof(UInt)) * 8 - wordBits);
+
+  static UInt twisted(UInt high, UInt low)
+  {
+    constexpr UInt lowMask = (UInt(1) << lowBits) - 1;
+    UInt joined = (high & ~lowMask) | (low & lowMask);
+    return (joined >> 1) ^ ((joined & 1) != 0 ? twist : UInt(0));
+  }
+
+  // The next stateWords words.
+  void refill()
+  {
+    i32 i = 0;
+    for (; i < stateWords - shiftWords; ++i)
+      this.state[i] = this.state[i + shiftWords] ^ This::twisted(this.state[i], this.state[i + 1]);
+    for (; i < stateWords - 1; ++i)
+      this.state[i] = this.state[i + shiftWords - stateWords] ^ This::twisted(this.state[i], this.state[i + 1]);
+    this.state[i] = this.state[shiftWords - 1] ^ This::twisted(this.state[i], this.state[0]);
+    this.next = 0;
+  }
 };
+
+using Mt19937 = MersenneTwisterEngine<u32, 32, 624, 397, 31, 0x9908b0dfu, 11, 0xffffffffu, 7, 0x9d2c5680u, 15, 0xefc60000u, 18, 1812433253u>;
+using Mt19937_64 = MersenneTwisterEngine<u64, 64, 312, 156, 31, 0xb5026f5aa96619e9ull, 29, 0x5555555555555555ull, 17, 0x71d67fffeda60000ull, 37,
+                                         0xfff7eee000000000ull, 43, 6364136223846793005ull>;
 
 // A number from 0 to top, every one equally likely ([rand.dist.uni.int]), from the engine's numbers
 // engine.min() to engine.max().
@@ -126,10 +206,13 @@ u64 uniformUpTo(Engine& engine, u64 top)
 template<typename IntType = i32>
 class UniformIntDistribution
 {
+  IntType low;
+  IntType high;
+
 public:
   // [0, IntType's greatest value], as std's default b.
   UniformIntDistribution() : low(0), high(Limits<IntType>::max()) {}
-  UniformIntDistribution(IntType low, IntType high) : low(low), high(high) {}
+  UniformIntDistribution(IntType low, IntType high = Limits<IntType>::max()) : low(low), high(high) {}
 
   // From any engine (a uniform random bit generator: engine.min() to engine.max(), of any width).
   template<typename Engine>
@@ -141,10 +224,128 @@ public:
 
   IntType a() const { return this.low; }
   IntType b() const { return this.high; }
+  IntType min() const { return this.low; }
+  IntType max() const { return this.high; }
+  void reset() {}
+};
 
-private:
-  IntType low;
-  IntType high;
+// A number from 0 to below 1 of at least `bits` random bits (at most all that Real holds) (std::generate_canonical): the
+// engine's numbers g0, g1, ..., each from 0 to R - 1 above its min(), as (g0 + g1 * R + ...) / R^count, so many as those
+// bits need. That is the formula C++ gives ([rand.util.canonical]), whose result the rounding makes 1 where it is the
+// number below 1 here.
+template<typename Real, i32 bits, typename Engine>
+Real generateCanonical(Engine& engine)
+{
+  constexpr i32 wanted = bits < Limits<Real>::digits ? bits : Limits<Real>::digits;
+  constexpr f64 needed = f64(1ull << wanted);
+  u64 low = (u64)engine.min();
+  f64 range = f64((u64)engine.max() - low) + 1.0;
+  Real sum = 0;
+  Real scale = 1;
+  f64 reached = 1;
+  do
+  {
+    sum += Real((u64)engine() - low) * scale;
+    scale *= Real(range);
+    reached *= range;
+  } while (reached < needed);
+  Real result = sum / scale;
+  return result < Real(1) ? result : Real(1) - Limits<Real>::epsilon() / 2;
+}
+
+// Every number of [a, b) equally likely (std::uniform_real_distribution).
+template<typename Real = f64>
+class UniformRealDistribution
+{
+  Real low;
+  Real high;
+
+public:
+  using result_type = Real;
+
+  UniformRealDistribution() : UniformRealDistribution(Real(0)) {}
+  UniformRealDistribution(Real low, Real high = 1) : low(low), high(high) {}
+
+  template<typename Engine>
+  Real operator()(Engine& engine)
+  {
+    Real result = generateCanonical<Real, Limits<Real>::digits>(engine) * (this.high - this.low) + this.low;
+    // (the rounding of a number close to b is b)
+    return result < this.high || this.high <= this.low ? result : Real(isSame<Real, f32> ? nextafterf(this.high, this.low) : nextafter(this.high, this.low));
+  }
+
+  Real a() const { return this.low; }
+  Real b() const { return this.high; }
+  Real min() const { return this.low; }
+  Real max() const { return this.high; }
+  void reset() {}
+};
+
+// The normal distribution of a mean and a standard deviation (std::normal_distribution), by Marsaglia's polar method, which
+// makes two numbers at once: every second call returns the one kept.
+template<typename Real = f64>
+class NormalDistribution
+{
+  Real center;
+  Real deviation;
+  Real kept = 0;
+  bool hasKept = false;
+
+public:
+  using result_type = Real;
+
+  NormalDistribution() : NormalDistribution(Real(0)) {}
+  NormalDistribution(Real mean, Real deviation = 1) : center(mean), deviation(deviation) {}
+
+  template<typename Engine>
+  Real operator()(Engine& engine)
+  {
+    if (this.hasKept)
+    {
+      this.hasKept = false;
+      return this.kept * this.deviation + this.center;
+    }
+    Real x;
+    Real y;
+    Real square;
+    do
+    {
+      x = Real(2) * generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
+      y = Real(2) * generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
+      square = x * x + y * y;
+    } while (square > Real(1) || square == Real(0));
+    Real factor = sqrt(Real(-2) * log(square) / square);
+    this.kept = x * factor;
+    this.hasKept = true;
+    return y * factor * this.deviation + this.center;
+  }
+
+  Real mean() const { return this.center; }
+  Real stddev() const { return this.deviation; }
+  Real min() const { return Limits<Real>::lowest(); }
+  Real max() const { return Limits<Real>::max(); }
+  // The next number is of the engine's next ones, not the one kept.
+  void reset() { this.hasKept = false; }
+};
+
+// true with the probability p (std::bernoulli_distribution).
+class BernoulliDistribution
+{
+  f64 probability;
+
+public:
+  using result_type = bool;
+
+  BernoulliDistribution() : BernoulliDistribution(0.5) {}
+  BernoulliDistribution(f64 probability) : probability(probability) {}
+
+  template<typename Engine>
+  bool operator()(Engine& engine) { return generateCanonical<f64, 53>(engine) < this.probability; }
+
+  f64 p() const { return this.probability; }
+  bool min() const { return false; }
+  bool max() const { return true; }
+  void reset() {}
 };
 
 // The elements of [first, last) (random access) in a random order, each order equally likely

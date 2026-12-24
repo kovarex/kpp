@@ -1,0 +1,16 @@
+// spec: `kpp --check --keep-going` runs the code generator where the front end has errors too, whose list --check alone gives first (docs/build.md): a program being converted shows all of its errors in one go
+// found converting Blender: the last front-end errors hid the code generator's of the whole program
+// kpp: --check --keep-going
+// error: check_with_keep_going_reports_codegens_errors_too_are_errors.kpp:11: error: 'missing' is not declared
+// error: check_with_keep_going_reports_codegens_errors_too_are_errors.kpp:14: error: a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet)
+struct Pair
+{
+  i32 a = 1, b = 2;
+};
+
+i32 undeclared() { return missing; }
+
+// (what the code generator has no code for yet: an error of its own)
+const i32& member = Pair().b;
+
+i32 main() { return undeclared() + member; }

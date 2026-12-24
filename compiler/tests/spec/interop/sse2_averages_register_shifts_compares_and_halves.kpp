@@ -1,0 +1,109 @@
+// spec: the rest of SSE's and SSE2's operations: the rounded averages of unsigned bytes and words (_mm_avg_epu8, _mm_avg_epu16), the shifts of 16- and 64-bit lanes by a register's count (_mm_sll_epi16, _mm_sra_epi16, _mm_srl_epi64, ...: a count past the width gives 0, or the sign), _mm_bsrli_si128, the compares of the lowest lanes that give an int (_mm_comilt_ss, _mm_ucomineq_sd, ...: a NaN false to all but neq), the compares by an immediate (_mm_cmp_ps, _mm_cmp_sd, ...), _mm_move_epi64, a double loaded into or stored from one half (_mm_loadh_pd, _mm_storel_pd, ...), the loads and stores of the lanes in reverse or of the lowest in all (_mm_loadr_ps, _mm_storer_pd, _mm_store1_ps, ...), those of 16 bits (_mm_loadu_si16, _mm_storeu_si16) and the bytes stored under a mask (_mm_maskmoveu_si128); the expected output is clang's for the same program in C++
+// found converting Blender's libraries: Eigen's PacketMath.h stores a register's low double with _mm_storel_pd and shifts its 16-bit lanes with _mm_sll_epi16, abseil's farmhash shifts bytes out with _mm_bsrli_si128 ("a call that did not resolve"; "indexing a non-pointer" in _mm_storel_pd's body)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m128d v)
+{
+  f64 lanes[2] = {};
+  _mm_storeu_pd(lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+void printWords(__m128i v)
+{
+  i16 lanes[8] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3], " ", lanes[4], " ", lanes[5], " ", lanes[6], " ", lanes[7]);
+}
+
+void printLanes(__m128i v)
+{
+  i32 lanes[4] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void compare(__m128 a, __m128 b)
+{
+  std::println(_mm_comieq_ss(a, b), _mm_comilt_ss(a, b), _mm_comile_ss(a, b), _mm_comigt_ss(a, b), _mm_comige_ss(a, b), _mm_comineq_ss(a, b), " ",
+               _mm_ucomieq_ss(a, b), _mm_ucomilt_ss(a, b), _mm_ucomile_ss(a, b), _mm_ucomigt_ss(a, b), _mm_ucomige_ss(a, b), _mm_ucomineq_ss(a, b));
+  print(_mm_and_ps(_mm_cmp_ps(a, b, _CMP_LT_OS), _mm_set1_ps(1.0f)));
+  print(_mm_and_ps(_mm_cmp_ps(a, b, 6), _mm_set1_ps(1.0f))); // (_CMP_NLE_US: not a <= b)
+  std::println(_mm_movemask_ps(_mm_cmp_ss(a, b, 3)) & 1);    // (_CMP_UNORD_Q)
+}
+
+void compare(__m128d a, __m128d b)
+{
+  std::println(_mm_comieq_sd(a, b), _mm_comilt_sd(a, b), _mm_comile_sd(a, b), _mm_comigt_sd(a, b), _mm_comige_sd(a, b), _mm_comineq_sd(a, b), " ",
+               _mm_ucomieq_sd(a, b), _mm_ucomilt_sd(a, b), _mm_ucomile_sd(a, b), _mm_ucomigt_sd(a, b), _mm_ucomige_sd(a, b), _mm_ucomineq_sd(a, b));
+  std::println(_mm_movemask_pd(_mm_cmp_pd(a, b, 5)), " ", _mm_movemask_pd(_mm_cmp_sd(a, b, 7)) & 1); // (_CMP_NLT_US, _CMP_ORD_Q)
+}
+
+int main()
+{
+  __m128i bytes = _mm_setr_epi8(-1, 2, -128, 4, -5, 6, -7, 8, 9, -10, 11, -12, 13, -14, 15, -16);
+  __m128i words = _mm_setr_epi16(-3, 4, -32768, 1, 0, -1, 2, 32767);
+  printLanes(_mm_avg_epu8(bytes, _mm_set1_epi8(3)));
+  printWords(_mm_avg_epu16(words, _mm_set1_epi16(4)));
+  for (int count = 0; count <= 16; count += 8)
+  {
+    __m128i by = _mm_cvtsi32_si128(count + 3);
+    printWords(_mm_sll_epi16(words, by));
+    printWords(_mm_srl_epi16(words, by));
+    printWords(_mm_sra_epi16(words, by));
+    printLanes(_mm_sll_epi64(words, by));
+    printLanes(_mm_srl_epi64(words, by));
+  }
+  printLanes(_mm_sll_epi64(words, _mm_cvtsi32_si128(64)));
+  printWords(_mm_bsrli_si128(words, 6));
+  printLanes(_mm_move_epi64(bytes));
+
+  f32 nan = _mm_cvtss_f32(_mm_castsi128_ps(_mm_set1_epi32(0x7fc00000)));
+  compare(_mm_setr_ps(1.5f, 2.0f, -1.0f, 0.0f), _mm_setr_ps(2.5f, 2.0f, -3.0f, nan));
+  compare(_mm_setr_ps(-0.0f, nan, 5.0f, 1.0f), _mm_setr_ps(0.0f, 2.0f, 6.0f, 1.0f));
+  compare(_mm_setr_ps(nan, 1.0f, 1.0f, 1.0f), _mm_setr_ps(nan, 1.0f, 1.0f, 1.0f));
+  compare(_mm_setr_pd(4.0, 1.0), _mm_setr_pd(-4.0, 2.0));
+  compare(_mm_setr_pd(4.0, 2.0), _mm_setr_pd(f64(nan), 1.0));
+
+  alignas(16) f32 floats[4] = {1.25f, -2.5f, 3.75f, 5.0f};
+  alignas(16) f64 doubles[3] = {0.5, -8.25, 100.0};
+  print(_mm_loadr_ps(floats));
+  print(_mm_loadr_pd(doubles));
+  __m128d pair = _mm_setr_pd(7.0, 9.0);
+  print(_mm_loadl_pd(pair, doubles + 1));
+  print(_mm_loadh_pd(pair, doubles + 1));
+  _mm_storel_pd(doubles + 1, pair);
+  _mm_storeh_pd(doubles + 2, pair);
+  std::println(doubles[0], " ", doubles[1], " ", doubles[2]);
+  _mm_storer_pd(doubles, pair);
+  std::println(doubles[0], " ", doubles[1]);
+  _mm_store1_pd(doubles, pair);
+  std::println(doubles[0], " ", doubles[1]);
+  __m128 four = _mm_loadu_ps(floats);
+  _mm_storer_ps(floats, four);
+  std::println(floats[0], " ", floats[1], " ", floats[2], " ", floats[3]);
+  _mm_store1_ps(floats, four);
+  std::println(floats[0], " ", floats[1], " ", floats[2], " ", floats[3]);
+  _mm_store_ps1(floats, _mm_set_ss(6.0f));
+  std::println(floats[0], " ", floats[1], " ", floats[2], " ", floats[3]);
+
+  i16 shorts[3] = {-7, 8, 9};
+  printWords(_mm_loadu_si16(shorts + 1));
+  _mm_storeu_si16(shorts, words);
+  std::println(shorts[0], " ", shorts[1], " ", shorts[2]);
+  i8 masked[17] = {};
+  _mm_maskmoveu_si128(_mm_set1_epi8(5), bytes, (char*)(masked + 1));
+  for (int i = 0; i < 17; ++i)
+    std::print(masked[i], " ");
+  std::println();
+  _mm_clflush(shorts); // (the cache line written back: nothing to see)
+  return 0;
+}

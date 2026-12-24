@@ -1,0 +1,21 @@
+// spec: a call in a package's files that its `private(package)` function takes, where the program's function of its name takes it better, is an error, as is one that a file's `private` function takes and the package's takes better (design.md 15): kpp calls neither
+// factorio: none
+// error: Belt.kpp:2: error: the call of kind with (const Derived&) takes the package's private(package) int32(const Base&) (
+// error: Lane.kpp:3: error: the call of size with (int32) takes this file's private int32(int64) (
+// error: Lane.kpp:1) better: rename the private function, or convert the arguments to its parameters (design.md 15)
+class Base
+{
+public:
+  i32 id = 1;
+};
+
+class Derived : public Base
+{
+};
+
+i32 kind(const Derived& d) { return d.id + 20; }
+int main()
+{
+  Derived d;
+  return beltKind(d) + beltSize();
+}

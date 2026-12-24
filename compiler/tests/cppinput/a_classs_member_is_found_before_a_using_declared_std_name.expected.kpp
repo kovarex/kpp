@@ -1,0 +1,29 @@
+// cppinput: a bare name in a member function that the class declares is the member, not the std name of a using-declaration
+// outside the function (OpenEXR's DeepCompositing, whose file says `using std::sort;` and which calls its own sort); a
+// using-declaration in the function's body is found first, and outside the class the name is std's
+
+class Samples
+{
+public:
+  std::Vector<i32> values{3, 1, 2};
+  i32 sorted = 0;
+  void sort(i32* first, i32* last) { this->sorted += i32(last - first); }
+  void own() { this->sort(this->values.data(), this->values.data() + 3); }
+  void outside() { this->sort(&this->values[0], &this->values[0] + 3); }
+  void library() { std::sort(this->values.data(), this->values.data() + 3); }
+};
+
+i32 main()
+{
+  Samples s;
+  s.own();
+  s.outside();
+  if (s.sorted != 6 || s.values[0] != 3)
+    return 1;
+  s.library();
+  if (s.sorted != 6 || s.values[0] != 1 || s.values[2] != 3)
+    return 2;
+  std::Vector<i32> v{5, 4};
+  std::sort(v.begin(), v.end());
+  return v[0] == 4 ? 0 : 3;
+}

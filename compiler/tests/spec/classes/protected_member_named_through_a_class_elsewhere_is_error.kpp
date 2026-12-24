@@ -1,0 +1,40 @@
+// spec: a protected member of a base named through a class (`Derived::count()`) stays an error in code that is no friend of that class, no member of a class derived from it and none of the base's, and a friend of the derived class may not name it through the base itself ([class.access.base] 5), nor through another class derived from it: clang refuses the same five (g++ still takes the two in named(), the rule before CWG 1873)
+// error: protected_member_named_through_a_class_elsewhere_is_error.kpp:26: error: Base::count is protected, named in the function named
+// error: protected_member_named_through_a_class_elsewhere_is_error.kpp:27: error: Base::count is protected, named in the function named
+// error: protected_member_named_through_a_class_elsewhere_is_error.kpp:32: error: Base::count is protected, named in the function through
+// error: protected_member_named_through_a_class_elsewhere_is_error.kpp:37: error: Base::count is protected, named in the function main
+// error: protected_member_named_through_a_class_elsewhere_is_error.kpp:38: error: Base::Shade is protected, named in the function main
+class Base
+{
+protected:
+  static i32 count() { return 3; }
+  enum class Shade { Dark = 5, Light };
+};
+
+class Other : public Base
+{
+};
+
+class Derived : public Base
+{
+  friend i32 named();
+};
+
+i32 named()
+{
+  i32 sum = Derived::count();
+  sum += Base::count();
+  sum += Other::count();
+  return sum;
+}
+
+template<typename T>
+i32 through() { return T::count(); }
+
+i32 main()
+{
+  using T = Derived;
+  std::println(named(), " ", through<Derived>(), " ", T::count());
+  std::println(i32(Derived::Shade::Light));
+  return 0;
+}

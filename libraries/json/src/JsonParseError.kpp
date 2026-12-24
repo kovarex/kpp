@@ -1,9 +1,10 @@
 // Text that is not JSON. The message starts with "line:column: ".
 class JsonParseError : public std::RuntimeError
 {
-public: // 1-based, in bytes
+public:
+  i32 line = 0;   // 1-based
+  i32 column = 0; // 1-based, in bytes
+
   JsonParseError() {}
   JsonParseError(const std::String& message, i32 line, i32 column) : RuntimeError(message), line(line), column(column) {}
-  i32 line = 0;   // 1-based
-  i32 column = 0;
 };

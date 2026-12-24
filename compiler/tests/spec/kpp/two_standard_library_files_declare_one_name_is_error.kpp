@@ -1,0 +1,9 @@
+// spec: two files of the standard library that declare one top-level name as two entities are an error, as two of the program's files are: the library's names are global too (design.md "One global scope, so clashes are errors")
+// kpp: --std {here}/two_standard_library_files_declare_one_name_is_error.std
+// error: Variant.kpp:3: error: 'inPlace' is declared here and at
+// error: Optional.kpp:3, both in the standard library
+// found by thread "Clear abseil's remaining error groups" (2026-12-21): a second `inPlace` added to the library gave no error, and every use took the first
+i32 main()
+{
+  return 0;
+}

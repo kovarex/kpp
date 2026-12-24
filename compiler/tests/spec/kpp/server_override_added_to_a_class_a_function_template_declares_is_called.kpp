@@ -1,0 +1,97 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an override added to a class written in a function template, whose instances' classes are made again from the edited body with the names the old ones had, is what a call through the base runs, in each instance, and once it is taken out again the base's function is
+// found by the edit fuzzer (2026-12-15, seed 149, an override of a pure function put back in classes/polymorphic_local_class_of_a_template_made_for_a_lambda): the modules kept the old classes' vtables, whose names are the new classes', and a call through the base ran the base's function, silently (the pure one's crashed)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Helper* h = makeHelper([] { return 42; });
+  Helper* k = makeHelper([] { return 7; });
+  std::println(h->run(), " ", k->run());
+  delete h;
+  delete k;
+  return 0;
+}
+// expect: 1 1
+//--- file: helper.kpp
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+
+    F g;
+  };
+  return new Inner(f);
+}
+//--- step: an override of run added to the template's class
+i32 main()
+{
+  Helper* h = makeHelper([] { return 42; });
+  Helper* k = makeHelper([] { return 7; });
+  std::println(h->run(), " ", k->run());
+  delete h;
+  delete k;
+  return 0;
+}
+// expect: 42 7
+//--- file: helper.kpp
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+    virtual i32 run() override { return this.g(); }
+
+    F g;
+  };
+  return new Inner(f);
+}
+//--- step: taken out again
+i32 main()
+{
+  Helper* h = makeHelper([] { return 42; });
+  Helper* k = makeHelper([] { return 7; });
+  std::println(h->run(), " ", k->run());
+  delete h;
+  delete k;
+  return 0;
+}
+// expect: 1 1
+//--- file: helper.kpp
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+
+    F g;
+  };
+  return new Inner(f);
+}

@@ -1,0 +1,31 @@
+// A template all of whose parameters were used only as a container's allocator, which kpp's containers do not have, is no
+// template any more: its `template<...>` goes with them. (OpenImageIO's span.h, `template<class Allocator> constexpr
+// span(std::Vector<T, Allocator>& v)`: until 2026-12-22 the header stayed with a todo, and no vector converted to a span.)
+
+template<typename T>
+class View {
+public:
+  View() = delete;
+  // The elements of a vector.
+  implicit View(std::Vector<T>& v) : begin_(v.data()), size_(i32(v.size())) {}
+  implicit View(const std::Vector<T>& v) : begin_(v.data()), size_(-i32(v.size())) {}
+  i32 size() const { return this->size_; }
+  const T* begin() const { return this->begin_; }
+
+private:
+  const T* begin_;
+  i32 size_;
+};
+
+i32 count(const std::Vector<i32>& v) { return i32(v.size()); }
+
+template<typename T>
+T first(const std::Vector<T>& v) { return v[0]; }
+i32 sizeOf(View<i32> view) { return view.size(); }
+
+i32 main()
+{
+  std::Vector<i32> values = {4, 5, 6};
+  const std::Vector<i32> fixed = {7, 8};
+  return sizeOf(values) == 3 && sizeOf(fixed) == -2 && count(values) == 3 && first(fixed) == 7 ? 0 : 1;
+}

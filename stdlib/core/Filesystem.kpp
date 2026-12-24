@@ -22,6 +22,8 @@ namespace filesystem
   // separator (a `\` is part of a name) and there is no root name.
   class path
   {
+    WString text;
+
   public:
     using value_type = wchar_t;
     using string_type = WString;
@@ -36,7 +38,7 @@ namespace filesystem
     path(const wchar_t* first, const wchar_t* last) : text(first, last) {}
     // From UTF-8 (where C++ on Windows reads a narrow string in the ANSI code page).
     implicit path(const String& source) : text(widenUtf8(source.data(), source.size())) {}
-    implicit path(const char* source) : text(widenUtf8(source, checkedSize(strlen(source), "string too long"))) {}
+    implicit path(const char* source) : text(widenUtf8(source, strlen(source))) {}
     implicit path(StringView source) : text(widenUtf8(source.data(), source.size())) {}
     path(const char* first, const char* last) : text(widenUtf8(first, checkedSize(last - first, "string too long"))) {}
 
@@ -60,7 +62,7 @@ namespace filesystem
 
     path& operator=(const char* source)
     {
-      this.text = widenUtf8(source, checkedSize(strlen(source), "string too long"));
+      this.text = widenUtf8(source, strlen(source));
       return this;
     }
 
@@ -173,7 +175,7 @@ namespace filesystem
 
     path& operator+=(const char* s)
     {
-      this.text.append(widenUtf8(s, checkedSize(strlen(s), "string too long")));
+      this.text.append(widenUtf8(s, strlen(s)));
       return this;
     }
 
@@ -344,8 +346,6 @@ namespace filesystem
 
   private:
     friend class pathIterator; // reads text
-
-    WString text;
   };
 
   // Comparisons by compare(), free so that a String or a `const char*` converts on either side
@@ -379,6 +379,11 @@ namespace filesystem
   // Dereferencing gives the element as a path (std::filesystem::path::iterator).
   class pathIterator
   {
+    const path* owner = nullptr;
+    ContainerSize position = 0; // where the element starts; past the text's end for end()
+    ContainerSize length = 0;
+    path element;
+
   public:
     using value_type = path;
     using difference_type = i64;
@@ -477,12 +482,6 @@ namespace filesystem
     }
 
     bool operator==(const pathIterator& other) const { return this.owner == other.owner && this.position == other.position; }
-
-  private:
-    const path* owner = nullptr;
-    ContainerSize position = 0; // where the element starts; past the text's end for end()
-    ContainerSize length = 0;
-    path element;
   };
 
   usize hash_value(const path& p)
@@ -713,6 +712,9 @@ namespace filesystem
 
   class file_status
   {
+    file_type typeValue = file_type::none;
+    perms permsValue = perms::unknown;
+
   public:
     file_status() {}
     file_status(file_type type, perms permissions = perms::unknown) : typeValue(type), permsValue(permissions) {}
@@ -721,10 +723,6 @@ namespace filesystem
     void type(file_type type) { this.typeValue = type; }
     void permissions(perms permissions) { this.permsValue = permissions; }
     bool operator==(const file_status& other) const = default;
-
-  private:
-    file_type typeValue = file_type::none;
-    perms permsValue = perms::unknown;
   };
 
   bool status_known(file_status s) { return s.type() != file_type::none; }
@@ -1028,6 +1026,10 @@ namespace filesystem
   // A directory's entry: its path, and what the listing said of it (std::filesystem::directory_entry).
   class directory_entry
   {
+    filesystem::path pathValue;
+    FileInfo info;
+    bool listed = false; // info came with the listing
+
   public:
     directory_entry() {}
     directory_entry(const filesystem::path& p) : pathValue(p) {}
@@ -1132,10 +1134,6 @@ namespace filesystem
 
   private:
     friend class directory_iterator; // fills it in
-
-    filesystem::path pathValue;
-    FileInfo info;
-    bool listed = false; // info came with the listing
   };
 
   // A directory listing in progress, which copies of a directory_iterator share.
@@ -1154,6 +1152,8 @@ namespace filesystem
   // default-constructed one.
   class directory_iterator
   {
+    SharedPtr<DirectoryListing> listing;
+
   public:
     using value_type = directory_entry;
     using difference_type = i64;
@@ -1229,9 +1229,6 @@ namespace filesystem
     const directory_entry& operator*() const { return this.listing->entry; }
     const directory_entry* operator->() const { return &this.listing->entry; }
     bool operator==(const directory_iterator& other) const = default;
-
-  private:
-    SharedPtr<DirectoryListing> listing;
   };
 
   directory_iterator begin(directory_iterator it) { return it; }
@@ -1253,6 +1250,8 @@ namespace filesystem
   // denied. Copies share the position; the end iterator is the default-constructed one.
   class recursive_directory_iterator
   {
+    SharedPtr<RecursiveListing> listing;
+
   public:
     using value_type = directory_entry;
     using difference_type = i64;
@@ -1399,8 +1398,6 @@ namespace filesystem
       }
       this.listing = SharedPtr<RecursiveListing>();
     }
-
-    SharedPtr<RecursiveListing> listing;
   };
 
   recursive_directory_iterator begin(recursive_directory_iterator it) { return it; }

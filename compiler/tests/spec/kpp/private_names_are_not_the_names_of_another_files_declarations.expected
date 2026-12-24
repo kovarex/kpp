@@ -1,0 +1,18 @@
+function 4 300
+variable 4 300
+alias 4
+base 24 2
+class template 24
+default argument 10
+default template argument 24
+function template 4 300
+constant 20
+deduced 4 300
+namespace 4 300 4
+enumerator 10 4
+array 160
+pointer 16
+lambda 37
+member 4 300
+package 4654 200
+own 4 1 1 1 1

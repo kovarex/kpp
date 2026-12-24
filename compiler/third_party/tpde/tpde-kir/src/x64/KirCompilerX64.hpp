@@ -11,4 +11,8 @@ namespace tpde_kir::x64 {
 
 std::unique_ptr<KirCompiler> create_compiler();
 
+/// kpp: the compiler writing COFF (Windows'; KirCompilerX64Coff.cpp), for
+/// MinGW-w64 (mingw) or MSVC.
+std::unique_ptr<KirCompiler> create_compiler_coff(bool mingw);
+
 } // namespace tpde_kir::x64

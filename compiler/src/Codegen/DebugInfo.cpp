@@ -5,11 +5,14 @@
 #include "Emitter.hpp"
 #include "../tests.hpp"
 
+using codegen::append; // (functions outside namespace codegen)
+
 auto codegen::Emitter::debugId(uint32_t local) -> std::string
 {
-  char digits[16];
-  snprintf(digits, sizeof digits, "!%010u", local);
-  return digits;
+  char text[11] = {'!'}; // (`!` and ten digits, for every node and every use of one: with snprintf 0.6% of the game's debug build's CPU)
+  for (int i = 10; i > 0; --i, local /= 10)
+    text[i] = char('0' + local % 10);
+  return std::string(text, sizeof text);
 }
 
 auto codegen::Emitter::programPathOf(const ParsedFile* file) -> const std::string&
@@ -88,6 +91,14 @@ auto codegen::Emitter::debugAskedThisGeneration() -> void
   debugFilesAsked.clear();
 }
 
+auto codegen::Emitter::forgetDebugAsks() -> void
+{
+  std::unordered_map<const Ty*, std::string>().swap(debugTypesAsked);
+  std::unordered_map<const Ty*, std::string>().swap(debugObjectPointersAsked);
+  std::unordered_map<const ParsedFile*, std::string>().swap(debugFilesAsked);
+  debugAskedGeneration = UINT32_MAX;
+}
+
 auto codegen::Emitter::debugType(const Ty* t) -> std::string
 {
   debugAskedThisGeneration();
@@ -112,10 +123,9 @@ auto codegen::Emitter::debugType(const Ty* t) -> std::string
   std::string text = debugTypeText(t, spelling);
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true; // (the pieces that name it hold the old one: Shared::takenTextChanges)
   made.text = std::move(text);
-  made.type = isClass ? t : nullptr;
+  if (const Ty* before = std::exchange(made.type, isClass ? t : nullptr); before && before != made.type)
+    sh.debugClassRetyped = true;
   return debugTypesAsked[t] = placeholder;
 }
 
@@ -136,8 +146,6 @@ auto codegen::Emitter::debugSharedNode(const std::string& spelling, const std::f
   std::string text = make();
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true;
   made.text = std::move(text);
   made.type = nullptr;
   return placeholder;
@@ -214,12 +222,12 @@ auto codegen::Emitter::debuggerClassName(const Ty* t) const -> std::string
         size_t first = parts.size() - chain.size(), arg = 0;
         for (size_t i = 0; i < parts.size(); ++i)
         {
-          out += (i ? "::" : "") + parts[i];
+          append(out, (i ? "::" : ""), parts[i]);
           if (i < first || chain[i - first]->templateParams.empty())
             continue;
           out += "<";
           for (size_t k = 0; k < chain[i - first]->templateParams.size(); ++k, ++arg)
-            out += (k ? ", " : "") + types.toString(t->args[arg], &symbols, true);
+            append(out, (k ? ", " : ""), types.toString(t->args[arg], &symbols, true));
           out += ">";
         }
         name = out;
@@ -256,7 +264,7 @@ static std::string specialisationArgumentsUnder(codegen::Emitter& e, ClassDecl* 
     if (!arg || !arg->isKnown())
       return std::string();
     if (std::string one = e.types.toString(arg, &e.symbols, true); !one.empty()) // (an empty pack: nothing)
-      list += (list.empty() ? "" : ", ") + one;
+      append(list, (list.empty() ? "" : ", "), one);
     if (i < count && !static_cast<TemplateParamDecl*>(param)->isPack)
       earlier.pairs.push_back({param, arg});
   }
@@ -363,20 +371,25 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
           if (d->kind != NodeKind::EnumeratorDecl)
             continue;
           auto* en = static_cast<EnumeratorDecl*>(d);
-          elements += (elements.empty() ? "" : ", ") + debugId(next);
+          append(elements, (elements.empty() ? "" : ", "), debugId(next));
           // An unsigned enumeration's value as its type holds it (`Top = ~0ull`, `None = -1`: LLVM
           // rejects an unsigned enumerator with a negative value).
           int64_t value = enumeratorValue(en, t);
           std::string valueText = std::to_string(value);
-          if (underlying && underlying->isUnsigned)
+          // CodeView's (LLVM 19's lowerTypeEnum) writes every enumerator unsigned, at the width LLVM's parser reads its value
+          // with: `value: -1` is one bit, and -1 would be written as 1. On Windows a negative enumerator of a signed enumeration
+          // is written as its bits at the enumeration's width, unsigned (-1 of an i32 one: 4294967295), the record clang-cl
+          // writes; DWARF takes an enumerator's sign from the enumeration's type, so other targets keep the signed value.
+          bool asUnsigned = underlying && (underlying->isUnsigned || (value < 0 && sh.target.windows()));
+          if (asUnsigned)
           {
             uint64_t bits = uint64_t(value);
             if (underlying->bits && underlying->bits < 64)
               bits &= (uint64_t(1) << underlying->bits) - 1;
             valueText = std::to_string(bits);
           }
-          enumerators += debugId(next++) + " = !DIEnumerator(name: " + metadataString(sym(en->name)) + ", value: " + valueText +
-                         (underlying && underlying->isUnsigned ? ", isUnsigned: true" : "") + ")\n";
+          append(enumerators, debugId(next++), " = !DIEnumerator(name: ", metadataString(sym(en->name)), ", value: ", valueText,
+                         (asUnsigned ? ", isUnsigned: true" : ""), ")\n");
         }
         std::string shown; // (its name in the debugger's spelling: an enumeration in a specialisation's instance)
         {
@@ -405,7 +418,7 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
       // has no place in CodeView or in this node: clang's two types are one too.)
       std::string list = t->inner && t->inner->isKnown() && t->inner->kind != TyKind::Void && !types.isDependent(t->inner) ? debugType(t->inner) : std::string("null");
       for (const Ty* a : t->args)
-        list += ", " + (a && a->isKnown() && !types.isDependent(a) ? debugType(a) : std::string("null"));
+        append(list, ", ", (a && a->isKnown() && !types.isDependent(a) ? debugType(a) : std::string("null")));
       if (t->variadic)
         list += ", null";
       return debugId(0) + " = !DISubroutineType(types: " + debugId(1) + ")\n" + debugId(1) + " = !{ " + list + " }\n";
@@ -421,9 +434,9 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
         const Ty* ft = t->inner;
         uint8_t qualifiers = ft->memberQualifiers();
         std::string list = ft->inner && ft->inner->isKnown() && ft->inner->kind != TyKind::Void ? debugType(ft->inner) : std::string("null");
-        list += ", " + debugId(3);
+        append(list, ", ", debugId(3));
         for (const Ty* a : ft->args)
-          list += ", " + (a && a->isKnown() ? debugType(a) : std::string("null"));
+          append(list, ", ", (a && a->isKnown() ? debugType(a) : std::string("null")));
         if (ft->variadic)
           list += ", null";
         std::string cls = debugType(t->args[0]);
@@ -471,10 +484,7 @@ auto codegen::Emitter::debugGlobal(const std::string& name, VariableDecl* def, c
   auto lock = sharedLock();
   std::string& kept = sh.debugGlobals[key];
   if (!kept.empty() && kept != text)
-  {
-    sh.takenTextChanged = true;
     sh.debugGlobalsRemade.push_back({name, kept});
-  }
   kept = std::move(text);
   return std::string(", !dbg ") + placeholder;
 }
@@ -490,6 +500,15 @@ auto codegen::Emitter::debugName(Decl* d) -> std::string
 
 auto codegen::Emitter::laidOutClass(const Ty* ct) -> const StructInfo*
 {
+  // A layout this emitter used, or one published as final (structFor), without the lock: homeDebugClasses asks for every class
+  // on every emitter at once, and they waited for the lock about half of their time (the game's debug build).
+  StructInfo* known = nullptr;
+  if (auto mine = layoutCache.find(ct); mine != layoutCache.end())
+    known = mine->second;
+  else
+    sh.finalLayouts.find(ct, known);
+  if (known)
+    return known->complete && !known->failed ? known : nullptr;
   std::lock_guard lock(sh.structsMutex); // (the published layouts)
   const StructInfo* info = nullptr;
   if (auto it = sh.structsByType.find(ct); it != sh.structsByType.end())
@@ -624,9 +643,9 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
     classType = debugType(cls);
     list = ft->inner && ft->inner->isKnown() && ft->inner->kind != TyKind::Void ? debugType(ft->inner) : std::string("null");
     if (!isStatic)
-      list += ", " + debugObjectPointer(types.qualified(cls, m->flags & DF_Const, m->flags & DF_Volatile));
+      append(list, ", ", debugObjectPointer(types.qualified(cls, m->flags & DF_Const, m->flags & DF_Volatile)));
     for (const Ty* a : ft->args)
-      list += ", " + (a && a->isKnown() && !types.isDependent(a) ? debugType(a) : std::string("null"));
+      append(list, ", ", (a && a->isKnown() && !types.isDependent(a) ? debugType(a) : std::string("null")));
   }
   catch (Unsupported&)
   {
@@ -647,8 +666,6 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
                      "types: " + debugId(2) + ")\n" + debugId(2) + " = !{ " + list + " }\n";
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true;
   made.text = std::move(text);
   made.type = nullptr;
   return placeholder;
@@ -683,7 +700,7 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
     at += sizeOf(info.fieldTypes[i], nullptr);
   }
   std::string elements;
-  auto element = [&](uint32_t id) { elements += (elements.empty() ? "" : ", ") + debugId(id); };
+  auto element = [&](uint32_t id) { append(elements, (elements.empty() ? "" : ", "), debugId(id)); };
   // A member's access as written (`public:` in a class, `private:` in a struct); none for the
   // default, which the tag gives (a class's members private, a struct's public).
   auto access = [](Access a) -> std::string
@@ -695,14 +712,14 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
     std::string text;
     for (const std::string& f : flags)
       if (!f.empty())
-        text += (text.empty() ? ", flags: " : " | ") + f;
+        append(text, (text.empty() ? ", flags: " : " | "), f);
     return text;
   };
   auto member = [&](const std::string& name, const std::string& type, uint64_t bits, uint64_t offset, const std::string& flags, const std::string& extra = "")
   {
     uint32_t id = next++;
-    nodes += debugId(id) + " = !DIDerivedType(tag: DW_TAG_member" + (name.empty() ? std::string() : ", name: " + metadataString(name)) +
-             ", scope: " + debugId(self) + ", baseType: " + type + ", size: " + std::to_string(bits) + ", offset: " + std::to_string(offset) + flags + extra + ")\n";
+    append(nodes, debugId(id), " = !DIDerivedType(tag: DW_TAG_member", (name.empty() ? std::string() : ", name: " + metadataString(name)),
+             ", scope: ", debugId(self), ", baseType: ", type, ", size: ", decimal(bits), ", offset: ", decimal(offset), flags, extra, ")\n");
     element(id);
   };
   if (info.polymorphic && !info.primaryBase && !info.isUnion && !info.fieldTypes.empty())
@@ -710,8 +727,8 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
     // Its own vtable pointer: a pointer to the vtable's shape (CodeView's LF_VTSHAPE, one entry a slot).
     uint64_t slots = info.vtables.empty() ? 1 : std::max<uint64_t>(1, info.vtables[0].slots.size());
     uint32_t shape = next++, pointer = next++;
-    nodes += debugId(shape) + " = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"__vtbl_ptr_type\", baseType: null, size: " + std::to_string(slots * 64) + ")\n";
-    nodes += debugId(pointer) + " = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: " + debugId(shape) + ", size: 64)\n";
+    append(nodes, debugId(shape), " = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"__vtbl_ptr_type\", baseType: null, size: ", decimal(slots * 64), ")\n");
+    append(nodes, debugId(pointer), " = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: ", debugId(shape), ", size: 64)\n");
     member("_vptr$" + (c->name.empty() ? std::string("?") : sym(c->name.last().symbol)), debugId(pointer), 64, 0, flagsOf({"DIFlagArtificial"}));
   }
   // The bases in the order written, their access too where the layout's are the written ones.
@@ -719,9 +736,9 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
     if (uint32_t index = info.bases[b].second; index < info.fieldTypes.size())
     {
       uint32_t id = next++;
-      nodes += debugId(id) + " = !DIDerivedType(tag: DW_TAG_inheritance, scope: " + debugId(self) + ", baseType: " + debugType(info.fieldTypes[index]) +
-               ", offset: " + std::to_string(offsets[index] * 8) + flagsOf({info.bases.size() == c->bases.size() ? access(c->bases[b].access) : ""}) +
-               ", extraData: i32 0)\n";
+      append(nodes, debugId(id), " = !DIDerivedType(tag: DW_TAG_inheritance, scope: ", debugId(self), ", baseType: ", debugType(info.fieldTypes[index]),
+               ", offset: ", decimal(offsets[index] * 8), flagsOf({info.bases.size() == c->bases.size() ? access(c->bases[b].access) : ""}),
+               ", extraData: i32 0)\n");
       element(id);
     }
   for (Decl* m : info.fieldDecls)
@@ -780,8 +797,8 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
     if (!st || !st->isKnown() || types.isDependent(st))
       continue;
     uint32_t id = next++;
-    nodes += debugId(id) + " = !DIDerivedType(tag: DW_TAG_member, name: " + metadataString(sym(v->name.last().symbol)) + ", scope: " + debugId(self) +
-             ", baseType: " + debugType(st) + flagsOf({"DIFlagStaticMember", access(m->access)}) + staticConstant(v, st, args, constantsRead) + ")\n";
+    append(nodes, debugId(id), " = !DIDerivedType(tag: DW_TAG_member, name: ", metadataString(sym(v->name.last().symbol)), ", scope: ", debugId(self),
+             ", baseType: ", debugType(st), flagsOf({"DIFlagStaticMember", access(m->access)}), staticConstant(v, st, args, constantsRead), ")\n");
     element(id);
   }
   if (!constantsRead.empty())
@@ -804,11 +821,11 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
         auto* m = static_cast<FunctionDecl*>(c->members[i]);
         bool always = (m->flags & (DF_Static | DF_Virtual | DF_Override)) != 0;
         if (std::string method = always ? debugMethod(ct, c, m, i, args) : debugMethodWithCode(*spelling, i); !method.empty())
-          elements += (elements.empty() ? "" : ", ") + method;
+          append(elements, (elements.empty() ? "" : ", "), method);
       }
   std::string tag = info.isUnion || c->keyword == Kw::union_ ? "DW_TAG_union_type" : c->keyword == Kw::class_ ? "DW_TAG_class_type" : "DW_TAG_structure_type";
   uint32_t list = next++;
-  nodes += debugId(list) + " = !{ " + elements + "}\n";
+  append(nodes, debugId(list), " = !{ ", elements, "}\n");
   nodes += debugId(self) + " = distinct !DICompositeType(tag: " + tag + (spelling ? ", name: " + metadataString(readableGeneratedName(debuggerClassName(ct))) : std::string()) +
            ", size: " + std::to_string(sizeOf(ct, nullptr) * 8) + ", elements: " + debugId(list) +
            (spelling && info.polymorphic && !info.primaryBase ? ", vtableHolder: " + debugId(self) : std::string()) +
@@ -897,12 +914,11 @@ auto codegen::Emitter::homeDebugClasses() -> void
         sh.unassembled[key % sh.moduleCount] = true;
       }
       entry->definition = std::move(made[i].definition);
-      if (entry->definition.empty())
-        sh.debugClassesDefined.erase(key);
-      else
-        sh.debugClassesDefined.insert(key);
+      sh.defineDebugClass(key, !entry->definition.empty());
     }
   }
+  if (sh.debugClasses && sh.debugHomesChanged.empty() && !sh.debugClassRetyped)
+    return; // (each has the home and the name it had)
   // Every class defined (this generation or kept from an earlier one), in key order.
   std::vector<std::pair<uint64_t, const Shared::DebugTypeText*>> defined;
   defined.reserve(sh.debugClassesDefined.size());
@@ -910,43 +926,88 @@ auto codegen::Emitter::homeDebugClasses() -> void
     defined.push_back({key, sh.findDebugType(key)});
   std::sort(defined.begin(), defined.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   sh.debugHomes.assign(std::max(1u, sh.moduleCount), {});
-  sh.debugClasses.clear();
+  auto classes = std::make_shared<std::vector<DebugClass>>();
   for (const auto& [key, entry] : defined)
   {
     sh.debugHomes[key % sh.debugHomes.size()].push_back(key);
     if (entry->type)
-      sh.debugClasses.push_back({entry->type, debuggerClassName(entry->type)});
+      classes->push_back({entry->type, {}});
   }
-  std::sort(sh.debugClasses.begin(), sh.debugClasses.end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
-  sh.result.debugClasses = sh.debugClasses; // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
+  // Their names in the debugger's spelling, each its type's alone, on the emitters at once (on this thread they were about
+  // 20 ms of the game's debug build with every other core idle).
+  onEmittersInChunks(classes->size(), [&](Emitter& em, size_t i) { (*classes)[i].name = em.debuggerClassName((*classes)[i].type); });
+  std::sort(classes->begin(), classes->end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
+  sh.debugClasses = classes;
+  sh.debugHomesChanged.clear();
+  sh.debugClassRetyped = false;
+  sh.result.debugClasses = std::move(classes); // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
 }
 
 auto codegen::Emitter::findDebugValueClasses() -> void
 {
+  // The complete layouts of the program's classes, the table's buckets gone through on the emitters at once: whether each class
+  // has a debugValue, and its name.
   sh.debugValueClasses.clear();
-  for (const auto& [type, info] : sh.structs)
+  std::mutex found;
+  onEmittersInChunks(sh.structs.bucket_count(), [&](Emitter& em, size_t bucket)
   {
-    if (!type || type->kind != TyKind::Class || !type->decl || type->decl->kind != NodeKind::ClassDecl || !info.complete || info.failed)
-      continue;
-    Decl* defined = global.definitionOf(type->decl);
-    if (!defined || defined->kind != NodeKind::ClassDecl || !defined->file || defined->file->isImported)
-      continue;
-    if (!static_cast<ClassDecl*>(defined)->flagBits.empty()) // (a set of flags, design.md 27: its rows, natvis.cpp)
+    for (auto it = sh.structs.cbegin(bucket); it != sh.structs.cend(bucket); ++it)
     {
-      sh.debugValueClasses.push_back({type, debuggerClassName(type)});
-      continue;
-    }
-    for (Decl* m : static_cast<ClassDecl*>(defined)->members)
-      if (m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
-          static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX &&
-          (sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugValue" || sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugItems"))
+      const Ty* type = it->first;
+      if (!type || type->kind != TyKind::Class || !type->decl || type->decl->kind != NodeKind::ClassDecl || !it->second.complete ||
+          it->second.failed)
+        continue;
+      Decl* defined = em.global.definitionOf(type->decl);
+      if (!defined || defined->kind != NodeKind::ClassDecl || !defined->file || defined->file->isImported)
+        continue;
+      bool shown = !static_cast<ClassDecl*>(defined)->flagBits.empty(); // (a set of flags, design.md 27: its rows, natvis.cpp)
+      for (size_t k = 0; !shown && k < static_cast<ClassDecl*>(defined)->members.size(); ++k)
       {
-        sh.debugValueClasses.push_back({type, debuggerClassName(type)});
-        break;
+        Decl* m = static_cast<ClassDecl*>(defined)->members[k];
+        shown = m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
+                static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX &&
+                (em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugValue" ||
+                 em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugItems");
       }
-  }
+      if (!shown)
+        continue;
+      std::string name = em.debuggerClassName(type);
+      std::lock_guard lock(found);
+      sh.debugValueClasses.push_back({type, std::move(name)});
+    }
+  });
   std::sort(sh.debugValueClasses.begin(), sh.debugValueClasses.end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
   sh.result.debugValueClasses = sh.debugValueClasses; // (a build from scratch's result; rebuildLLVM takes them for a rebuild)
+}
+
+auto codegen::Emitter::onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work) -> void
+{
+  // Chunks of 256 items, each taken by the next free emitter; the first chunk's exception (by its place) thrown here, as a loop
+  // on one thread threw the first item's.
+  constexpr size_t chunk = 256;
+  const size_t chunks = (count + chunk - 1) / chunk;
+  std::vector<std::exception_ptr> failed(chunks);
+  std::atomic<size_t> next{0};
+  auto run = [&](Emitter& em)
+  {
+    for (size_t c; (c = next++) < chunks;)
+      try
+      {
+        for (size_t i = c * chunk; i < std::min(count, (c + 1) * chunk); ++i)
+          work(em, i);
+      }
+      catch (...)
+      {
+        failed[c] = std::current_exception();
+      }
+  };
+  if (sh.onEmitters && chunks > 1)
+    sh.onEmitters(run);
+  else
+    run(*this);
+  for (const std::exception_ptr& e : failed)
+    if (e)
+      std::rethrow_exception(e);
 }
 
 auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::string
@@ -985,7 +1046,7 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
     const DebugVariable& v = debugVariables[i];
     std::string expression = v.indirect ? "DW_OP_deref" : "";
     if (v.offset)
-      expression += (expression.empty() ? "" : ", ") + std::string("DW_OP_plus_uconst, ") + std::to_string(v.offset);
+      append(expression, (expression.empty() ? "" : ", "), std::string("DW_OP_plus_uconst, "), decimal(v.offset));
     return "    #dbg_declare(ptr " + v.address + ", " + debugId(variablesBase + uint32_t(i)) + ", !DIExpression(" + expression + "), " +
            debugId(idFor({v.line ? v.line : declLine, v.block})) + ")\n";
   };
@@ -1074,14 +1135,14 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
       uint32_t extra = firstLocation + uint32_t(locations.size());
       std::string classType = debugType(cls);
       std::string list = currentReturn && currentReturn->isKnown() && currentReturn->kind != TyKind::Void ? debugType(currentReturn) : std::string("null");
-      list += ", " + debugObjectPointer(cls);
+      append(list, ", ", debugObjectPointer(cls));
       std::vector<const DebugVariable*> params;
       for (const DebugVariable& v : debugVariables)
         if (v.arg > 1)
           params.push_back(&v);
       std::stable_sort(params.begin(), params.end(), [](const DebugVariable* a, const DebugVariable* b) { return a->arg < b->arg; });
       for (const DebugVariable* p : params)
-        list += ", " + p->type;
+        append(list, ", ", p->type);
       typeNodes = debugId(extra) + " = !DISubroutineType(types: " + debugId(extra + 1) + ")\n" + debugId(extra + 1) + " = !{ " + list + "}\n";
       spName0 = spName.substr(prefix);
       spScope = classType;
@@ -1112,26 +1173,26 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
     }
   }
   spName0 = readableGeneratedName(spName0); // (a test's: its name, `Suite::Name()`)
-  out += debugId(0) + " = distinct !DISubprogram(name: \"" + spName0 + "\", scope: " + spScope + ", file: " + file + ", line: " +
-         std::to_string(declLine) + ", type: " + spType + ", scopeLine: " + std::to_string(declLine) + ", spFlags: DISPFlagDefinition, unit: !0" + spDeclaration +
-         ")\n";
+  append(out, debugId(0), " = distinct !DISubprogram(name: \"", spName0, "\", scope: ", spScope, ", file: ", file, ", line: ",
+         decimal(declLine), ", type: ", spType, ", scopeLine: ", decimal(declLine), ", spFlags: DISPFlagDefinition, unit: !0", spDeclaration,
+         ")\n");
   out += typeNodes;
   if (variables)
   {
     for (uint32_t b = 1; b <= debugBlocks.size(); ++b)
-      out += debugId(blocksBase + b) + " = distinct !DILexicalBlock(scope: " + scope(debugBlocks[b - 1].parent) + ", file: " + file +
-             ", line: " + std::to_string(debugBlocks[b - 1].line ? debugBlocks[b - 1].line : declLine) + ")\n";
+      append(out, debugId(blocksBase + b), " = distinct !DILexicalBlock(scope: ", scope(debugBlocks[b - 1].parent), ", file: ", file,
+             ", line: ", decimal(debugBlocks[b - 1].line ? debugBlocks[b - 1].line : declLine), ")\n");
     for (size_t i = 0; i < debugVariables.size(); ++i)
     {
       const DebugVariable& v = debugVariables[i];
-      out += debugId(variablesBase + uint32_t(i)) + " = !DILocalVariable(name: " + metadataString(v.name) +
-             (v.arg ? ", arg: " + std::to_string(v.arg) : std::string()) + ", scope: " + scope(v.block) + ", file: " + file +
-             ", line: " + std::to_string(v.line ? v.line : declLine) + ", type: " + v.type +
-             (v.artificial ? ", flags: DIFlagArtificial | DIFlagObjectPointer" : "") + ")\n";
+      append(out, debugId(variablesBase + uint32_t(i)), " = !DILocalVariable(name: ", metadataString(v.name),
+             (v.arg ? ", arg: " + std::to_string(v.arg) : std::string()), ", scope: ", scope(v.block), ", file: ", file,
+             ", line: ", decimal(v.line ? v.line : declLine), ", type: ", v.type,
+             (v.artificial ? ", flags: DIFlagArtificial | DIFlagObjectPointer" : ""), ")\n");
     }
   }
   for (size_t k = 0; k < locations.size(); ++k)
-    out += debugId(firstLocation + uint32_t(k)) + " = !DILocation(line: " + std::to_string(locations[k].first) + ", scope: " + scope(locations[k].second) + ")\n";
+    append(out, debugId(firstLocation + uint32_t(k)), " = !DILocation(line: ", decimal(locations[k].first), ", scope: ", scope(locations[k].second), ")\n");
   out += '\n';
   return out;
 }

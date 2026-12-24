@@ -10,6 +10,8 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <iterator>
 
 namespace tpde::util {
 

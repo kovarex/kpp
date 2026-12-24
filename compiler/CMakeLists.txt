@@ -9,6 +9,16 @@ if (NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
 endif()
 project(kpp C CXX)
 
+# clang before 19 miscompiles kpp when it optimizes: in a file that defines a thread_local of its own beside one of a
+# header's `inline thread_local` variables (Interpreter.cpp's beside GlobalScopeImpl.hpp's recentUses), it calls the
+# file's TLS initialization through the header variable's weak alias (_ZTH10recentUses), which the linker may take
+# from another file, so the file's own thread_locals are used unconstructed (a compile server's SIGFPE in an empty
+# unordered_map's insert). clang 19 calls the file's own function.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
+  message(FATAL_ERROR "kpp is built with clang 19 or later, not clang ${CMAKE_CXX_COMPILER_VERSION}, which miscompiles "
+    "its thread_local variables: -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # -std=c++20, not gnu++20: GNU's dialect defines `linux` and `unix` as macros (1), and the converter
@@ -45,7 +55,9 @@ add_executable(kpp
   src/Resolver/Walker.cpp
   src/Resolver/FlowChecks.cpp
   src/Resolver/ReturnedReferences.cpp
+  src/Resolver/PrettyFunction.cpp
   src/Resolver/Lookup.cpp
+  src/Resolver/AudienceLists.cpp
   src/Resolver/InstanceTasks.cpp
   src/Resolver/AccessChecker.cpp
   src/Resolver/ByteLayout.cpp
@@ -117,6 +129,7 @@ add_executable(kpp
   src/Ast/AstWalk.cpp
   src/version.cpp
   src/backend.cpp
+  src/coffmerge.cpp
   src/irreader.cpp
 )
 target_include_directories(kpp PRIVATE src)
@@ -174,13 +187,15 @@ if (KPP_LLVM_DIR AND WIN32)
   # takes what the back end uses. (Its CMake package names its tools in bin\, which kpp needs not.)
   file(GLOB kpp_llvm_libs "${KPP_LLVM_DIR}/lib/LLVM*.lib")
   list(FILTER kpp_llvm_libs EXCLUDE REGEX "LLVM-C[.]lib$")
-  target_include_directories(kpp PRIVATE "${KPP_LLVM_DIR}/include")
+  target_include_directories(kpp SYSTEM PRIVATE "${KPP_LLVM_DIR}/include")
   target_compile_definitions(kpp PRIVATE KPP_WITH_LLVM)
+  target_sources(kpp PRIVATE src/coffmergecv.cpp)
   # (The release's libraries are built against the static C runtime, /MT, as kpp is: above.)
-  target_link_libraries(kpp PRIVATE ${kpp_llvm_libs} psapi shell32 ole32 uuid advapi32 ws2_32 ntdll)
+  set(kpp_llvm_system_libs psapi shell32 ole32 uuid advapi32 ws2_32 ntdll)
+  target_link_libraries(kpp PRIVATE ${kpp_llvm_libs} ${kpp_llvm_system_libs})
   if (MSVC)
     # (LLVM's headers are not warning-free at /W4.)
-    set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "/W0;/WX-")
+    set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp src/coffmergecv.cpp PROPERTIES COMPILE_OPTIONS "/W0;/WX-")
   endif()
 elseif (KPP_LLVM_DIR)
   # Linux: LLVM's static libraries, in one group (their order: each other's), with what LLVM's Support
@@ -191,16 +206,21 @@ elseif (KPP_LLVM_DIR)
   file(GLOB kpp_llvm_libs "${KPP_LLVM_DIR}/lib/libLLVM*.a")
   target_include_directories(kpp SYSTEM PRIVATE "${KPP_LLVM_DIR}/include")
   target_compile_definitions(kpp PRIVATE KPP_WITH_LLVM)
+  target_sources(kpp PRIVATE src/coffmergecv.cpp)
   target_link_libraries(kpp PRIVATE -Wl,--start-group ${kpp_llvm_libs} -Wl,--end-group -l:libzstd.a -l:libz.a rt m)
-  set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
-  # TPDE (third_party/tpde), the back end KPP_BACKEND=tpde selects: x86-64 ELF only.
-  if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    include(third_party/tpde/tpde.cmake)
-    # kir (src/Kir): kpp's own reading of its module texts, which TPDE compiles from (tpde-kir) without LLVM's module.
-    set(kpp_kir_sources src/Kir/Kir.cpp src/Kir/KirReader.cpp src/Kir/KirDebug.cpp src/Kir/KirDwarf.cpp src/Kir/KirSlice.cpp src/Kir/KirVerify.cpp)
-    target_sources(kpp PRIVATE src/elfmerge.cpp src/tpdedwarf.cpp ${kpp_kir_sources})
+  set(kpp_llvm_system_libs -l:libzstd.a -l:libz.a Threads::Threads ${CMAKE_DL_LIBS} rt m)
+  set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp src/coffmergecv.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+endif()
+# TPDE (third_party/tpde), the back end KPP_BACKEND=tpde selects, in a kpp with LLVM on an x86-64 host, Linux's or
+# Windows': it writes x86-64 ELF and COFF.
+if (KPP_LLVM_DIR AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  include(third_party/tpde/tpde.cmake)
+  # kir (src/Kir): kpp's own reading of its module texts, which TPDE compiles from (tpde-kir) without LLVM's module.
+  set(kpp_kir_sources src/Kir/Kir.cpp src/Kir/KirReader.cpp src/Kir/KirDebug.cpp src/Kir/KirDwarf.cpp src/Kir/KirCodeView.cpp src/Kir/KirSlice.cpp src/Kir/KirVerify.cpp)
+  target_sources(kpp PRIVATE src/elfmerge.cpp src/tpdedwarf.cpp ${kpp_kir_sources})
+  if (NOT MSVC)
     set_source_files_properties(src/tpdedwarf.cpp ${kpp_kir_sources} PROPERTIES COMPILE_OPTIONS "-fno-rtti")
-    target_compile_definitions(kpp PRIVATE KPP_WITH_TPDE)
-    target_link_libraries(kpp PRIVATE kpp_tpde_llvm kpp_tpde_kir)
   endif()
+  target_compile_definitions(kpp PRIVATE KPP_WITH_TPDE)
+  target_link_libraries(kpp PRIVATE kpp_tpde_llvm kpp_tpde_kir)
 endif()

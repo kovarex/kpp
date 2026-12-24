@@ -1,0 +1,32 @@
+// spec: a call that finds a file's private function and a global one of its name through a using-declaration (`using ::count;` in a namespace of the file or in a block, `private(package) using lib::weigh;` beside a file's private weigh), and that the private one takes and the global one takes better, is the error a direct call is (design.md 15), in another file too: kpp calls neither
+// factorio: none; until 2026-12-22 the private function was called, silently
+// error: 12: error: the call of count with (int32) takes this file's private int32(double) (
+// error: 18: error: the call of count with (int32) takes this file's private int32(double) (
+// error: 25: error: the call of count with (int32) takes this file's private int32(double) (
+// error: Other.kpp:1: error: the call of count with (int32) takes another file's private int32(double) (
+// error: Shop.kpp:2: error: the call of weigh with (int32) takes this file's private int32(double) (
+private i32 count(f64) { return 100; }
+namespace deep
+{
+  using ::count;
+  i32 all() { return count(3); }
+}
+
+i32 block()
+{
+  using ::count;
+  return count(3);
+}
+
+i32 both()
+{
+  using ::count;
+  using other::count;
+  return count("a") + count(3);
+}
+
+i32 main()
+{
+  std::println(deep::all(), " ", block(), " ", both(), " ", deep::count(2.5), " ", fromOther(), " ", shopWeighs());
+  return 0;
+}

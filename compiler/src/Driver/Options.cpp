@@ -1,5 +1,5 @@
-// The driver: the command line's options, the report, usage and the version; parallelFor; its
-// declarations in Options.hpp (Driver.hpp). A translation unit of its own since 2026-11-05
+// The driver: the command line's options, the report, usage and the version; its declarations
+// in Options.hpp (Driver.hpp). A translation unit of its own since 2026-11-05
 // (main.cpp split, stage 2), moved without a change.
 #include "Driver.hpp"
 
@@ -84,7 +84,12 @@ void usage(FILE* out)
           "                --this-warnings and --this-reference-warnings, the warnings that convert from it (docs/design.md 23c, 23d)\n"
           "  --plain-enum-warnings  warn of each plain (unscoped) enum and each use of its enumerators by kind (bits,\n"
           "                integer, array index or size: kpp has only enum class, docs/design.md 8.4); no other change\n"
-          "  --this-reference-library NAME  the library NAME's sources are written that way, whoever uses it\n"
+          "  --char-sign-warnings  warn of each place where a plain char's value of 128 to 255 gives another result\n"
+          "                signed, as kpp's char is, than unsigned, as a build with -funsigned-char has it (an index, a\n"
+          "                widening, a comparison by size or with an int, a division, a shift right); no other change. On in\n"
+          "                --convert when the predefines define __CHAR_UNSIGNED__\n"
+          "  --this-reference-library NAME  with --this-pointer: the sources of the library NAME (--library-root) have\n"
+          "                kpp's `this`, the object, all the same\n"
           "  --this-reference-warnings  warn of each use of `this` that changes once it is a reference (`this->`,\n"
           "                `*this`, its address, `[this]`, a null test: docs/design.md 23d); no error, no other change\n"
           "  --return-copy-warnings  warn of each `return x;` of a class object that is copied or moved, not built in\n"
@@ -140,7 +145,8 @@ void usage(FILE* out)
           "  --modules N   split the program into N IR modules compiled in parallel (default: four per thread, two in a release build)\n"
           "  --codegen-threads N  threads emitting IR (default: --threads; the IR does not depend on it)\n"
           "  --keep-going  compile and link the IR codegen emitted even when it reported errors (functions with\n"
-          "                errors are left out; the link lists what is missing)\n"
+          "                errors are left out; the link lists what is missing); with --check: codegen's errors\n"
+          "                beside the front end's, which --check alone reports first\n"
           "  --stub-missing  with --keep-going, a bring-up tool: every function left out (or used without a\n"
           "                definition) is a stub that prints its name and line and aborts when called, so the\n"
           "                program links; the errors are still reported and the exit code is still 1\n"
@@ -451,6 +457,11 @@ int printVersion()
     printf("allocator: %s\n", allocator::name());
   else
     printf("allocator: not %s: %s\n", allocator::name(), allocatorProblem.c_str());
+  if (const char* test = getenv("KPP_ALLOCATOR_TRIM_TEST"); test && std::string(test) == "1" && allocatorProblem.empty())
+  {
+    allocatorProblem = allocator::trimCheck();
+    printf("allocator trim: %s\n", allocatorProblem.empty() ? "checked" : allocatorProblem.c_str());
+  }
   return allocatorProblem.empty() ? 0 : 1;
 }
 }

@@ -2,6 +2,11 @@
 // Optional, which is what PHP's mysqli gives), or the counts of a statement that has no rows.
 struct MariaDbResult
 {
+  std::Vector<std::String> columns;
+  std::Vector<std::Vector<std::Optional<std::String>>> rows;
+  u64 affectedRows = 0;
+  u64 insertId = 0;
+
   std::ContainerSize size() const { return this.rows.size(); }
   bool empty() const { return this.rows.empty(); }
 
@@ -25,9 +30,4 @@ struct MariaDbResult
       throw MariaDbError(std::toString("the column ", name, " is NULL"), 0, std::String());
     return *value;
   }
-
-  std::Vector<std::String> columns;
-  std::Vector<std::Vector<std::Optional<std::String>>> rows;
-  u64 affectedRows = 0;
-  u64 insertId = 0;
 };

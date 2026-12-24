@@ -1,0 +1,30 @@
+// spec: design.md 3 ([temp.deduct.type], [dcl.array]): a function template's parameter that is an array of a length computed from its arguments, `T (&)[Traits<T>::size]`, takes the array whose elements are deduced and whose length is that one; an array of another length takes another overload, or none
+// found 2026-12-22 by the Lyra thread beside Eigen's pblend: "codegen does not support a call that did not resolve yet"
+template<typename T> struct Traits { static constexpr i32 size = 1; };
+template<> struct Traits<f64> { static constexpr i32 size = 2; };
+template<typename T> i32 same(T (&a)[Traits<T>::size + 1]) { return i32(sizeof(a) / sizeof(T)); }
+template<typename T> i32 constant(const T (&)[sizeof(T)], i32 more) { return more; }
+template<typename T> i32 moved(T (&&a)[sizeof(T) / 2]) { return i32(a[1]); }
+template<typename T> i32 pick(T (&)[Traits<T>::size]) { return 1; }
+template<typename T> i32 pick(const T&, i32 = 0) { return 2; }
+template<typename T> concept Takes = requires(T& t) { same(t); };
+template<typename T> struct Row
+{
+  T cells[2];
+  i32 filled(const T (&more)[Traits<T>::size * 2]) const { return i32(this.cells[0]) + i32(more[1]); }
+};
+
+static_assert(Takes<i32[2]> && !Takes<i32[3]> && Takes<f64[3]> && !Takes<f64[2]>);
+
+i32 main()
+{
+  i32 two[2]{1, 2};
+  f64 three[3]{1, 2, 3};
+  const i32 four[4]{};
+  i32 one[1]{};
+  f64 pair[2]{};
+  std::println(same(two), " ", same(three), " ", constant(four, 7), " ", moved<i32>({8, 9}));
+  std::println(pick(two), pick(pair), pick(three), pick(one));
+  Row<f64> row{{5, 6}};
+  std::println(row.filled({1, 2, 3, 4}), " ", one[0]);
+}

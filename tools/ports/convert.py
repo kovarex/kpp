@@ -2,15 +2,16 @@
 programs/factorio/convert.cmd converts the game's C libraries (docs/library-registry.md, decision 6; tools/ports/README.md).
 The library is converted by C's rules (kpp --convert --c-sources) for each platform its build.kpp's targets() names,
 Windows, Linux and FreeBSD, the conversions made one text by config::platform (--convert-merge-platform, then
---convert-merge); then the passes: each literal 0 that is a pointer written nullptr (fix-null.py) and each name the unused
-checks report kept with [[maybe_unused]] (tools/unused/fix.py), from builds for each target; and the result checked,
-debug and release, for each target.
+--convert-merge), which must be each platform's own conversion there (check-merge.py); then the passes: each literal 0
+that is a pointer written nullptr (fix-null.py) and each name the unused checks report kept with [[maybe_unused]]
+(tools/unused/fix.py), from builds for each target; and the result checked, debug and release, for each target.
 
     python tools/ports/convert.py PORT [--kpp KPP] [--target TARGET[=CLANG]]... [--use NAME=DIR]... [--check | --out DIR]
                                   [--work DIR]
 
 PORT is the port's directory:
-  build.kpp            the library's name, its targets() and its converter (the kpp version that made src/)
+  build.kpp            the library's name, its targets() and its converter (the kpp version that made src/); a root()
+                       besides src/ holds kpp code of the port's own, built with src/ by the passes and the checks
   upstream/upstream.json
                        "directory", the directory below upstream/ that holds upstream's files, and "files", their
                        SHA-256s: every file there must be listed and unchanged (the port's edits are the recipe's)
@@ -132,6 +133,8 @@ class Port:
         converter = re.search(r'\.converter\s*=\s*"([^"]*)"\s*;', text)
         self.converter = converter.group(1) if converter else None
         self.src = os.path.join(self.directory, 'src')
+        # (kpp code of the port's own, which the conversion calls: the folders of build.kpp's other root()s)
+        self.own = [os.path.join(self.directory, r) for r in re.findall(r'\.root\(\s*"([^"]*)"\s*\)', text) if r != 'src']
         self.include = os.path.join(self.directory, 'include')
         # (the library's tests converted from upstream's C: convert/tests/'s recipe writes tests/converted/)
         self.tests_recipe = os.path.join(self.directory, 'convert', 'tests')
@@ -417,6 +420,16 @@ def convert(kpp, port, used, work, base, tests=False):
     result = os.path.join(final, 'libraries', port.name)
     if not files_below(result, '.kpp'):
         fail('%s: the conversion%s wrote no .kpp file (%s)' % (port.name, what, result))
+    checks = {p: subprocess.Popen([sys.executable, '-I', os.path.join(HERE, 'check-merge.py'), final, os.path.join(work, prefix + p), NAMES[p]],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for p in port.platforms}
+    wrong = []
+    for check in checks.values():
+        differences = check.communicate()[0].decode('utf-8', 'replace').strip()
+        if check.returncode:
+            wrong.append(differences)
+    if wrong:
+        fail('%s: the conversions%s made one text are not each platform\'s own, a fault of kpp\'s merge (check-merge.py):\n%s' % (
+            port.name, what, '\n'.join(wrong)))
     return result
 
 
@@ -439,6 +452,11 @@ def tests_of(port, library, both):
     return tests
 
 
+def library_roots(port, src):
+    """kpp's arguments for the port's library: src (its src/, or the conversion's copy) and the port's own kpp code."""
+    return [argument for root in [src] + port.own for argument in ('--library-root', port.name, root)]
+
+
 def passes(kpp, port, used, work, targets, roots, fixed, tests=False):
     """The nullptr and unused passes over fixed (WORK/src, the conversion's copy, or with tests WORK/tests, its tests'),
     from builds of roots (kpp's arguments: the library's root, or with tests its root and its tests' as one program, as
@@ -448,7 +466,7 @@ def passes(kpp, port, used, work, targets, roots, fixed, tests=False):
     what = ' of its tests' if tests else ''
     roots = list(roots)
     for u in used:
-        roots += ['--library-root', u.name, u.src]
+        roots += library_roots(u, u.src)
 
     def build(target, options, log):
         return run([kpp, '--target', target.name, '--ext', '.kpp'] + options + roots, log, target.env())
@@ -507,7 +525,7 @@ def convert_tests(kpp, port, used, work, base, library, src, targets):
         target = os.path.join(tests, *name.split('/'))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copyfile(full, target)
-    return passes(kpp, port, used, work, targets, [src, tests], tests, True)
+    return passes(kpp, port, used, work, targets, [src] + port.own + [tests], tests, True)
 
 
 def compare(made, src, label='src/'):
@@ -596,7 +614,7 @@ def main():
         result = convert(kpp, port, used, work, base)
         src = os.path.join(work, 'src')
         write(result, src)
-        report = passes(kpp, port, used, work, targets, ['--library-root', port.name, src], src)
+        report = passes(kpp, port, used, work, targets, library_roots(port, src), src)
         count = len(files_below(src, '.kpp'))
         platforms = ', '.join(NAMES[p] for p in port.platforms)
         print('%s: %s, converted for %s by kpp %s; %s; %s; checked for %s, debug and release' % (

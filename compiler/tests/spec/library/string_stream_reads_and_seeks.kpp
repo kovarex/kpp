@@ -1,0 +1,84 @@
+// spec: StringStream's read, tellg, seekg, tellp and seekp are std::stringstream's: read takes the next bytes, fewer than asked failing and setting the end; seekg clears the end and, as seekp, fails outside the text; the places of reading and writing are two; a stream that failed tells -1 and neither seeks nor writes until clear(), and one whose reads met the end writes nothing either. Every line is what clang with libstdc++ prints
+// found by the OpenEXR thread (Blender's conversion, 2026-12-20): ImfStdIO.cpp's StdISStream and StdOSStream over a std::istringstream and a std::ostringstream, "std::StringStream has no member 'read'"; until then, SILENTLY, `<<` wrote to a stream whose reads had met the end
+extern "C" import "stdio.h";
+
+void state(const char* what, const std::StringStream& s)
+{
+  printf("%s good %d eof %d fail %d\n", what, (int)s.good(), (int)s.eof(), (int)s.fail());
+}
+
+int main()
+{
+  std::StringStream s("hello world");
+  char b[32] = {};
+  s.read(b, 5);
+  printf("[%s] at %d\n", b, (int)s.tellg());
+  state("read", s);
+  s.seekg(6);
+  s.read(b, 5);
+  printf("[%s] at %d\n", b, (int)s.tellg());
+  state("to the end", s);
+  char c[32] = {};
+  s.read(c, 3);
+  printf("[%s] at %d\n", c, (int)s.tellg());
+  state("past the end", s);
+  s.seekg(0);
+  state("seekg of a failed", s);
+  s.clear();
+  s.seekg(9);
+  char d[32] = {};
+  s.read(d, 5);
+  printf("[%s]\n", d);
+  state("short", s);
+  s.clear();
+  s.seekg(11);
+  state("seekg the end", s);
+  s.seekg(12);
+  state("seekg past", s);
+  s.clear();
+  s.seekg(-1);
+  state("seekg before", s);
+  s.clear();
+  printf("tellp %d\n", (int)s.tellp());
+  s.seekp(6);
+  s << "W";
+  printf("tellp %d %s\n", (int)s.tellp(), s.str().c_str());
+  s.seekp(11);
+  s << "!!";
+  printf("tellp %d %s\n", (int)s.tellp(), s.str().c_str());
+  s.seekp(99);
+  state("seekp past", s);
+  printf("tellp %d\n", (int)s.tellp());
+  s.seekp(0);
+  state("seekp of a failed", s);
+  s << "lost";
+  printf("%s\n", s.str().c_str());
+  s.clear();
+  s << "X";
+  printf("%s tellp %d\n", s.str().c_str(), (int)s.tellp());
+  s.seekg(0);
+  std::String line;
+  std::getline(s, line);
+  state("line", s);
+  s << "Y";
+  state("write at the end", s);
+  printf("%s tellp %d\n", s.str().c_str(), (int)s.tellp());
+  printf("tellg %d tellp %d\n", (int)s.tellg(), (int)s.tellp());
+  std::StringStream e;
+  printf("empty tellg %d tellp %d\n", (int)e.tellg(), (int)e.tellp());
+  e.seekg(0);
+  e.seekp(0);
+  e.read(b, 0);
+  state("empty", e);
+  std::StringStream z("ab");
+  z.read(b, 2);
+  state("exact", z);
+  z.read(b, 1);
+  state("read at the end", z);
+  std::StringStream g("ab");
+  std::getline(g, line);
+  g.seekg(1);
+  state("seekg clears the end", g);
+  printf("%d\n", (int)g.tellg());
+  return 0;
+}

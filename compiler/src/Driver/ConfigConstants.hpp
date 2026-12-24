@@ -18,6 +18,7 @@
   // in source"): config::NAME, a library's config::LIB::NAME. Each takes its --config value, which must
   // fit its type, else its default; one with no default that nothing sets is an error, and so are two
   // declarations of one name that differ and one of a name kpp sets itself. False, the errors
-  // printed, when there is one.
-  bool configDeclarations(const std::vector<SourceFile>& files, size_t count, const std::vector<int>& fileLibrary, Options& options,
-                          std::map<std::string, ConfigDeclared>& declared);
+  // printed, when there is one. found: each file's declarations as its text has them, here already
+  // for the files whose texts are kept (textsKept: Build::textsKept), which are not read.
+  bool configDeclarations(const std::vector<SourceFile>& files, size_t count, const std::vector<uint8_t>& textsKept, const std::vector<int>& fileLibrary,
+                          Options& options, std::map<size_t, std::vector<ConfigDeclaration>>& found, std::map<std::string, ConfigDeclared>& declared);

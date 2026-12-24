@@ -13,7 +13,7 @@
     // outlive it), the binding and the part; value then unused.
     std::vector<ConstBinding>* aliasEnv = nullptr;
     size_t aliasIndex = 0;
-    std::vector<size_t> aliasPath;
+    ConstPath aliasPath;
     uint8_t aliasBits = 0; // a structured binding of a bit field: its width, which a write through it fits to
     // A function parameter pack (`Args&&... args`): value's parts are its elements, read only one
     // at a time, by a pack expansion (constExpand). packPlaces: where each element's argument is
@@ -27,6 +27,12 @@
     // by-value parameter, a temporary, a reference's that extends its life. Not a reference's that
     // copies an lvalue it cannot alias, nor `this`.
     bool owns = false;
+    // The element of a list by which a reference member is bound to a part of this temporary: `make().name` in
+    // `Ref r{make().name};`, where it lives as long as the variable (constKeepBound).
+    const Expr* boundBy = nullptr;
+    // A temporary that is the array of an InitializerList (constInitializerList), which lives as long as the list does where
+    // the list is a variable (constKeepListArrays).
+    bool listArray = false;
     // The hidden object of `auto [a, b] = e;` (the declaration, whose name it has none of): what a
     // tuple-like binding's get<i>(object) names (Walker::tupleBindings).
     const Decl* hiddenOf = nullptr;
@@ -34,10 +40,20 @@
     // of the caller's full expression): a reference result to it is that value, not one to a local
     // of the call.
     bool referenceToTemporary = false;
+    // A reference to a temporary whose full expression has ended (constEndReferences): it refers to nothing.
+    bool ended = false;
     // Its declaration (a local's VariableDecl, a parameter's ParamDecl): what an argument naming it
     // is typed by when a call's template arguments are deduced (constBindTemplate), over anything
     // of its name the scope declares.
     Decl* decl = nullptr;
+  };
+  // An alias template where a written name names it, its parameters bound to what the name gives them. known: none of that is
+  // dependent.
+  struct AliasUse
+  {
+    UsingAliasDecl* alias = nullptr;
+    Subst subst;
+    bool known = false;
   };
   struct TypeContext
   {
@@ -64,7 +80,34 @@
     // One element of a type's pack expansion (convertType's PackType, `Element<Types, sizeof...(Types)>...`):
     // subst binds the packs to the element, this binds them whole, for `sizeof...` to count.
     const Subst* wholePacks = nullptr;
+    // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
+    AliasUse* aliasUse = nullptr;
   };
+
+  // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself
+  // (locals.code) and the file it is written in (locals.writtenIn). definition: d's, for the code of that one, which a
+  // member's defined out of its class has in d's scope and in a file of its own.
+  TypeContext contextOf(Decl* d, LocalStack& locals, const Subst* subst, const Decl* definition = nullptr)
+  {
+    const ParsedFile* file = (definition ? definition : d)->file;
+    locals.writtenIn = file;
+    locals.code = d;
+    locals.codeKnown = true;
+    return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  }
+
+  // The context the values of e's enumerators are evaluated in: e's own code, where its enumerators name one another.
+  TypeContext enumeratorsContext(EnumDecl* e, LocalStack& locals)
+  {
+    TypeContext ctx = contextOf(e, locals, nullptr);
+    if (e->ownScope)
+      ctx.scope = e->ownScope;
+    return ctx;
+  }
+
+  // What ctx's names are looked up with: its locals, or where it has none those of code that is not known, of the file its scope
+  // tells.
+  LocalStack localsOf(const TypeContext& ctx) { return ctx.locals ? *ctx.locals : LocalStack::unknown(privateFileFor(ctx.scope)); }
 
   // What a mention of template parameter d names, subst binding it to bound: under ctx's pack
   // element (an expansion's pattern), the element of a pack it expands; bound otherwise.
@@ -88,6 +131,66 @@
   // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
   // (the type itself names it, and namesMissingMember sees it).
   static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
+  // Whether what type n writes forms under ctx, which binds every parameter, C++'s substitution failure if it does not
+  // ([temp.deduct] 8), anywhere in it, also where the type drops it (`VoidT<Size<T::count>>`):
+  // - a constant given to a template (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`, `Size<T::count>`) or an array's
+  //   length (`char (*)[sizeof(T::field)]`): one that has no type (`&T::info` where T has no info), whose type does not
+  //   convert to its parameter's (an `i32 (*)()` is no `Data (*)()`) or whose value its parameter cannot hold does not.
+  //   Undecided: it has a type that converts and no value the compiler found, which tells nothing, so an error where the
+  //   answer decides.
+  // - an alias template's type under the arguments written for it (`InfoOf<T>*` with `using InfoOf = Helper<Data (*)(),
+  //   &T::info>`): one that does not form, or that writes such a constant or name, does not (aliasForms).
+  // - a member named through a class that a parameter decides (`typename T::Id`), or in such a constant or a decltype: one
+  //   that code may not access does not. code: the declaration that writes n, a function template, a partial specialization
+  //   or an alias template; null: the access of n's own names is checked otherwise.
+  // - all of it in the types that a decltype's or a constant's expression writes too (expressionTypesForm).
+  // naming: only what names one of its parameters; null: each.
+  enum class Formed : uint8_t { No, Undecided, Yes };
+  // Beside the answer: the constant that is undecided (constWhy: the reason), or why n does not form, where that is known
+  // ("Secret::info is private"). unreached: only as it names a member through a base that is not accessible, which
+  // throughBases, set by who asks, lets pass (chooseAmong).
+  struct FormingNote
+  {
+    Node* undecided = nullptr;
+    std::string why;
+    bool unreached = false;
+    bool throughBases = false;
+    FormingNote* asked(const FormingNote* note) { throughBases = note && note->throughBases; return this; }
+  };
+  Formed writtenForms(Node* n, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note = nullptr);
+  // The same of the types that expression e writes (`static_cast<InfoOf<T>*>(nullptr)`, `sizeof(InfoOf<T>)`, the qualifier of
+  // `InfoOf<T>::value`), for each element where it expands a pack; a lambda and a requires-expression in it are none of its
+  // parts ([temp.deduct] 9, [expr.prim.req] 5).
+  Formed expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
+  // The same of one constant: value, the argument index of part `part` of the name of; an array's length where of is null.
+  Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
+  // The same of alias template u's type, which the parts of named up to `part` name.
+  Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
+  // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
+  // of a template template parameter; null for none.
+  UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);
+  // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
+  // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
+  Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
+  // The same of an expression whose value is to be converted to target (null: not known here); known: it has a value.
+  Formed expressionForms(Node* value, const Ty* target, bool known, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
+  // What the types that a declaration writes hold, kept per declaration until an index change (writes): one that may not form
+  // though each parameter has its argument (writtenForms); a type trait's name; an alias template of one, itself or through
+  // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
+  // written in the signature is.
+  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4;
+  struct WrittenAnswer
+  {
+    const Decl* decl;
+    size_t hash;
+    uint8_t writes;
+  };
+  // Of a function template's result and parameters, an alias template's type and defaults, the arguments of a partial
+  // specialization, and the default and type of template parameter d of `of`.
+  uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
+  // Of type n, where names are looked up from scope and own, params the parameters around it.
+  uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  KeptShard<WrittenAnswer> writtenShard;
 
   // The specialisation of a variable template a use with these arguments (one per parameter of
   // the primary) takes its value from, as C++ chooses it: the matching partial and full
@@ -124,6 +227,12 @@
   // A one-argument type trait (RemoveReference, Decay, ...: symbol its name) applied to t, a known type no template
   // parameter decides; null when symbol names none.
   const Ty* applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth);
+  // Whether that trait of the dependent type x is what x's form says, whatever its arguments are: a class template's
+  // instance is no array, no reference and no pointer, and a pointer's pointee is what it is (`std::SharedPtr<State<R>>`'s
+  // get() gives a `std::RemoveExtent<State<R>>*`, a State<R>*, whose members a template's code names). x is what the
+  // substitution s makes of written: a parameter of written's that s does not bind is a function template's own, which is
+  // not deduced through a trait ([temp.deduct.type] 5.1), so the trait of it waits.
+  bool traitOfForm(uint32_t symbol, const Ty* x, const Ty* written, const Subst& s);
 
   static bool isArithmeticKind(const Ty* t);
 
@@ -301,8 +410,20 @@
   // forms: whether T is built from an rvalue (from a const lvalue) of itself by the constructor
   // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
   // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
-  // private one serves where t's class declares it a friend.
-  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
+  // private one serves where t's class declares it a friend. fn and context, at depth 0: the code
+  // that copies t (a call's argument, byValueCopyRefused), as accessOf takes it, which reaches t's
+  // private or protected one from t's class, a class nested in it or a friend; none: from outside.
+  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
+                                            FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+
+  // A by-value parameter of class type param whose argument, of type arg (an lvalue reference for an lvalue, an rvalue
+  // reference for an xvalue, the class for a prvalue), is copied or moved into it by a constructor C++ refuses there:
+  // deleted, or out of reach of the calling code, fn and context as accessOf takes them (none: from outside)
+  // ([dcl.init.general] 16.6.2, [dcl.fct.def.delete] 2, [class.access] 1). False where that is not known, where the
+  // parameter is no class or a reference, where the argument is a prvalue of the class itself (it initializes the
+  // parameter, [dcl.init.general] 16.6.1), and where it is of another class than the parameter's or one derived from it
+  // (a conversion's, not decided here).
+  bool byValueCopyRefused(const Ty* param, const Ty* arg, FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
@@ -325,6 +446,16 @@
   void lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
                    std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, int depth = 0, bool keptBranches = false,
                    std::vector<GlobalScope::BindingUse>* bindingUses = nullptr);
+  // GlobalScope::closureNames, GlobalScope::namesOfLambda.
+  GlobalScope::LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
+  GlobalScope::LambdaNames namesOfLambda(LambdaExpr* l);
+  // The closures of lambdas that a function's walk types once for each of several elements (a `for constexpr`'s, a pack's), by
+  // their types: what each was made from (the Walker's LambdaExpr).
+  std::mutex closuresOfElementsMutex;
+  std::unordered_map<const Ty*, GlobalScope::LambdaNames> closuresOfElements;
+  // The type that a closure holds of variable d captured by copy (init: an init-capture's initializer), as the walk of the
+  // function around the lambda left it: its declared type, or what its initializer or the lambda's body gives it. Null: untold.
+  const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names);
   // The variable `[symbol]` of lambda l captures: of those its body names (used, lambdaNames), else the
   // one local of the name declared before the lambda in the function around it; null if none or several.
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
@@ -346,8 +477,8 @@
   // deleted copy assignment); null otherwise.
   const Ty* closureWithCaptures(const Ty* t);
 
-  // isTriviallyDestructible: no user-provided, deleted or virtual destructor (a polymorphic class's is virtual:
-  // hasVirtualDestructor), and every base and member trivially destructible.
+  // isTriviallyDestructible: no user-provided, deleted or written virtual destructor, and every base and member trivially
+  // destructible; one virtual only by kpp's rule (a polymorphic class's implicit one, hasVirtualDestructor) is trivial.
   std::optional<bool> triviallyDestructible(const Ty* t, int depth = 0);
 
   // A destructor's exception specification ([except.spec] 8): what a noexcept-specifier says, defaulted or
@@ -386,6 +517,8 @@
   // constructing: the class whose implicit (or defaulted) constructor builds t, as a base or a member, which reaches
   // t's private default constructor when t's class declares it its friend (Unreal's LowLevelTasks::FTask : FTaskBase).
   std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, ClassDecl* constructing = nullptr);
+  // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
+  bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 
   std::optional<bool> triviallyDefaultConstructible(const Ty* t, int depth = 0);
 
@@ -396,6 +529,16 @@
   // the first that member holds (M(S)); an array of such, cv-qualifiers aside. nullopt where that is not decided here
   // (a closure with captures, a class without definition, a type not known).
   std::optional<bool> standardLayout(const Ty* t, int depth = 0);
+
+  // isDestructible ([meta.unary.prop]): a reference, a scalar, or a class whose destructor code outside it may call, neither
+  // deleted nor private or protected, an implicit one with every base's and member's (a base's may be protected: derived is
+  // the class it is destroyed in); an array of such with a bound.
+  std::optional<bool> destructible(const Ty* t, const ClassDecl* derived = nullptr, int depth = 0);
+
+  // hasUniqueObjectRepresentations ([meta.unary.prop]): trivially copyable, and two objects have the same value only with the
+  // same bytes: an integer, a character, a bool, an enumeration, a pointer; a class whose bases and members are such
+  // and leave no padding (a union, each of whose members is as large as it is); an array of such. No float.
+  std::optional<bool> uniqueObjectRepresentations(const Ty* t, int depth = 0);
 
   // Whether T(), for a t defaultConstructible says is built, throws nothing ([except.spec] 8, the
   // destruction aside): a class by its declared default constructor's noexcept and its default
@@ -423,16 +566,14 @@
 
   // isInvocable: whether a value of type f can be called with arguments of these types (each a
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
-  // where it is known without typing a body.
+  // where it is known; asked for a generic lambda's, its body is typed for the arguments.
   std::optional<bool> invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result);
+  // What `*` of a class's object gives (object: its type, a reference type for an lvalue): the result of the member or free
+  // operator* it chooses; null where there is none, nullopt where its type is not known.
+  std::optional<const Ty*> dereferencedObject(const Ty* object);
 
-  // Walk a class's own members and its bases to find `static constexpr bool value`.
-  // Returns the VariableDecl if found, nullptr otherwise.  Used by constEval to fold
-  // `SomeTrait<T>()` (a zero-arg constructor of a TrueType/FalseType–derived struct)
-  // and `SomeTrait<T>::value` (a qualified access to the inherited static member).
-  // A trait object converted to bool (`HasSize<T>()`, `HasSize<T>{}`): the class's static
-  // constexpr `value`, its own or a base's, read for the instance its arguments make, a base's
-  // with that base's arguments (`HasSize<double> : Constant<bool, false>`: V is false).
+  // The static constexpr `value` of class cls, its own or a base's, read for the instance its arguments make, a base's with
+  // that base's arguments (`HasSize<double> : Constant<bool, false>`: V is false).
   std::optional<ConstValue> traitObjectValue(const Ty* cls, int depth);
 
   // Whether e names a tuple-like structured binding (its hidden `auto&&` variable, Walker::tupleBindings).
@@ -460,11 +601,9 @@
   // constant (`template<int I> auto& get()`): its tuple-like bindings call e.get<i>(), as C++'s do.
   bool hasMemberGet(const Ty* t, int depth);
 
-  VariableDecl* findStaticBoolValue(ClassDecl* c, int depth);
-
   // `path:line` of a token, `path:line:column` with --diagnostic-columns (sourceLocation).
   static std::string locationOf(const ParsedFile* file, uint32_t token);
-  // Where token is, cited in an error reported in file from: `line N` in from itself, else as locationOf.
+  // Where token is, cited in an error reported in file from: `line N` in from itself (sourceLine), else as locationOf.
   static std::string placeFrom(const ParsedFile* from, const ParsedFile* file, uint32_t token);
   // The source text from token first to token last as written, for a fix's "write `NEW`, not `OLD`" (the
   // editor's quick fix replaces OLD where it starts, at the location's column); empty when out of range.
@@ -473,9 +612,11 @@
   // `;`, `= 0` or `= default` (`g() const`, `f() noexcept`), and the token `override` among them if any.
   static uint32_t declaratorEnd(const ParsedFile* file, uint32_t name, uint32_t* overrideToken = nullptr);
 
-  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message);
+  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused = false);
 
   void reportCheckerError(const CheckerError& error);
+  // Whether an error is reported at a token of file from `from` to `to`.
+  bool checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
   // A warning of the checker's (no error: code is generated), kept by its unit as an error is.
   void reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message);
 

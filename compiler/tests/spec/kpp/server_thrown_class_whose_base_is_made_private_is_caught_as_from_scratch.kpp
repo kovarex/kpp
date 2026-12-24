@@ -1,0 +1,178 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class whose base an edit makes private, or public again, is thrown and caught as a build from scratch throws it: an object of it is caught by a handler of its base only while the base is public, and so is a pointer to it by a handler of a pointer to the base
+// found by the edit fuzzer (2026-12-15, seed 159, language/noexcept_function_with_locals): a class whose head an edit changed, which the server takes out and makes again under its name, found the exception runtime's type information of the old class made (written once for the program, listing its public bases), and kept it, SILENTLY: a Boom whose base std::Exception was made private was still caught by `catch (std::Exception&)`, and a pointer to a Bang by `catch (std::Exception*)`
+//--- step: the program
+i32 main()
+{
+  try
+  {
+    throw Boom();
+  }
+  catch (std::Exception& e)
+  {
+    std::println("a Boom caught as an Exception: ", e.what());
+  }
+  catch (...)
+  {
+    std::println("a Boom caught by ...");
+  }
+  Bang bang;
+  try
+  {
+    throw &bang;
+  }
+  catch (std::Exception*)
+  {
+    std::println("a pointer to a Bang caught as a pointer to an Exception");
+  }
+  catch (Bang*)
+  {
+    std::println("a pointer to a Bang caught as one");
+  }
+  return 0;
+}
+// expect: a Boom caught as an Exception: boom
+// expect: a pointer to a Bang caught as a pointer to an Exception
+//--- file: boom.kpp
+class Boom : public std::Exception
+{
+public:
+  Boom() : Exception("boom") {}
+};
+//--- file: bang.kpp
+class Bang : public std::Exception
+{
+public:
+  Bang() : Exception("bang") {}
+};
+//--- step: Boom's base made private
+i32 main()
+{
+  try
+  {
+    throw Boom();
+  }
+  catch (std::Exception& e)
+  {
+    std::println("a Boom caught as an Exception: ", e.what());
+  }
+  catch (...)
+  {
+    std::println("a Boom caught by ...");
+  }
+  Bang bang;
+  try
+  {
+    throw &bang;
+  }
+  catch (std::Exception*)
+  {
+    std::println("a pointer to a Bang caught as a pointer to an Exception");
+  }
+  catch (Bang*)
+  {
+    std::println("a pointer to a Bang caught as one");
+  }
+  return 0;
+}
+// expect: a Boom caught by ...
+// expect: a pointer to a Bang caught as a pointer to an Exception
+//--- file: boom.kpp
+class Boom : private std::Exception
+{
+public:
+  Boom() : Exception("boom") {}
+};
+//--- file: bang.kpp
+class Bang : public std::Exception
+{
+public:
+  Bang() : Exception("bang") {}
+};
+//--- step: Bang's base made private
+i32 main()
+{
+  try
+  {
+    throw Boom();
+  }
+  catch (std::Exception& e)
+  {
+    std::println("a Boom caught as an Exception: ", e.what());
+  }
+  catch (...)
+  {
+    std::println("a Boom caught by ...");
+  }
+  Bang bang;
+  try
+  {
+    throw &bang;
+  }
+  catch (std::Exception*)
+  {
+    std::println("a pointer to a Bang caught as a pointer to an Exception");
+  }
+  catch (Bang*)
+  {
+    std::println("a pointer to a Bang caught as one");
+  }
+  return 0;
+}
+// expect: a Boom caught by ...
+// expect: a pointer to a Bang caught as one
+//--- file: boom.kpp
+class Boom : private std::Exception
+{
+public:
+  Boom() : Exception("boom") {}
+};
+//--- file: bang.kpp
+class Bang : private std::Exception
+{
+public:
+  Bang() : Exception("bang") {}
+};
+//--- step: both bases made public again
+i32 main()
+{
+  try
+  {
+    throw Boom();
+  }
+  catch (std::Exception& e)
+  {
+    std::println("a Boom caught as an Exception: ", e.what());
+  }
+  catch (...)
+  {
+    std::println("a Boom caught by ...");
+  }
+  Bang bang;
+  try
+  {
+    throw &bang;
+  }
+  catch (std::Exception*)
+  {
+    std::println("a pointer to a Bang caught as a pointer to an Exception");
+  }
+  catch (Bang*)
+  {
+    std::println("a pointer to a Bang caught as one");
+  }
+  return 0;
+}
+// expect: a Boom caught as an Exception: boom
+// expect: a pointer to a Bang caught as a pointer to an Exception
+//--- file: boom.kpp
+class Boom : public std::Exception
+{
+public:
+  Boom() : Exception("boom") {}
+};
+//--- file: bang.kpp
+class Bang : public std::Exception
+{
+public:
+  Bang() : Exception("bang") {}
+};

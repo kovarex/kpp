@@ -1,0 +1,10 @@
+namespace lib
+{
+i32 read()
+{
+  lib::anim::Layer layer;
+  return lib::anim::scale(layer.strips());
+}
+}
+
+i32 main() { return lib::read() == 15 && lib::imported() == 16 ? 0 : 1; }

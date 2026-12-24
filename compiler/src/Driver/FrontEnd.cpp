@@ -2,6 +2,7 @@
 // (Driver.hpp). A translation unit of its own since 2026-11-05 (main.cpp split, stage 2), moved
 // without a change.
 #include "Driver.hpp"
+#include <algorithm>
 #include <fstream>
 #include <random>
 
@@ -172,7 +173,8 @@ void warnCTypeNames(const std::vector<SourceFile>& files, const std::vector<LexR
   static const std::map<std::string_view, const char*> named = {
     {"int8_t", "i8"},    {"int16_t", "i16"},  {"int32_t", "i32"},  {"int64_t", "i64"},   {"uint8_t", "u8"},   {"uint16_t", "u16"},
     {"uint32_t", "u32"}, {"uint64_t", "u64"}, {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"},
-    {"ssize_t", "i64"},  {"__int8", "i8"},    {"__int16", "i16"},  {"__int32", "i32"},   {"__int64", "i64"}};
+    {"ssize_t", "i64"},  {"__int8", "i8"},    {"__int16", "i16"},  {"__int32", "i32"},   {"__int64", "i64"},   {"intmax_t", "i64"},
+    {"uintmax_t", "u64"}};
   auto typeKeyword = [](const Token& t) {
     return t.is(Kw::signed_) || t.is(Kw::unsigned_) || t.is(Kw::short_) || t.is(Kw::int_) || t.is(Kw::long_) || t.is(Kw::char_) || t.is(Kw::double_);
   };
@@ -256,6 +258,36 @@ void warnCTypeNames(const std::vector<SourceFile>& files, const std::vector<LexR
   }
 }
 
+// The macros of C++'s texts that file's parse takes for what they are (ParsedFile's specifierMacros and those after it).
+static void setCppMacros(ParsedFile& parsed, size_t file, const Options& options)
+{
+  if (!options.specifierMacros.empty())
+  {
+    parsed.specifierMacros = &options.specifierMacros;
+    if (!options.specializationMacros.empty())
+      parsed.specializationMacros = &options.specializationMacros;
+  }
+  if (!options.nothingFunctionMacros.empty())
+    parsed.nothingFunctionMacros = &options.nothingFunctionMacros;
+  if (!options.valueMacros.empty())
+    parsed.valueMacros = &options.valueMacros;
+  if (auto places = options.macroPlaces.find(file); places != options.macroPlaces.end())
+    parsed.macroPlaces = &places->second;
+}
+
+std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, SymbolTable& symbols, const Options& options)
+{
+  LexResult lexed = lex(text, symbols);
+  cppKeywordsAsNames(lexed.tokens, text, symbols);
+  ParsedFile parsed;
+  setCppMacros(parsed, file, options);
+  parseFile(lexed.tokens, text, symbols, parsed, Dialect::Cpp, &options.configValues);
+  std::vector<uint32_t> errors;
+  for (const Diagnostic& d : parsed.diagnostics)
+    errors.push_back(lexed.tokens[std::min<size_t>(d.token, lexed.tokens.size() - 1)].offset);
+  return errors;
+}
+
 void runParse(Build& build)
 {
   using Clock = std::chrono::steady_clock;
@@ -279,6 +311,12 @@ void runParse(Build& build)
       parsed[i]->path = files[i].path.string();
       parsed[i]->index = uint32_t(i);
       parsed[i]->lambdaTag = i < build.lambdaTags.size() ? build.lambdaTags[i] : 0;
+      if (i < build.packages.size()) // (the driver's own sources are in no package)
+      {
+        const PackageOf& of = build.packages[i];
+        parsed[i]->package = of.under.empty() ? of.rootName : of.rootName + "/" + of.under;
+        parsed[i]->packageRoot = of.rootDir.generic_string();
+      }
       std::string library = options.libraryRoot.string();
       parsed[i]->isLibrary = !library.empty() && parsed[i]->path.compare(0, library.size(), library) == 0;
       // The standard library is the scoped library std (design.md 16), but for C's names, which clib/ declares.
@@ -303,14 +341,13 @@ void runParse(Build& build)
         parsed[i]->library = root.name;
         if (root.scoped)
           parsed[i]->libraryScope = symbols.intern(root.name);
+        // (--this-reference-library: a library written in kpp beside a program that --this-pointer reads)
+        if (std::ranges::find(options.thisReferenceLibraries, root.name) != options.thisReferenceLibraries.end())
+          parsed[i]->thisReference = true;
       }
       parsed[i]->cSource = options.cSources && isCSource(files[i].path);
-      if (!options.specifierMacros.empty() && dialectOfPath(parsed[i]->path) == Dialect::Cpp)
-      {
-        parsed[i]->specifierMacros = &options.specifierMacros;
-        if (!options.specializationMacros.empty())
-          parsed[i]->specializationMacros = &options.specializationMacros;
-      }
+      if (dialectOfPath(parsed[i]->path) == Dialect::Cpp)
+        setCppMacros(*parsed[i], i, options);
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
     });
     double t = seconds(Clock::now() - start);
@@ -415,6 +452,7 @@ void runResolve(Build& build)
   global.setLP64(!options.target.windows(), options.target.arm64() && options.target.os == Target::Os::Linux);
   global.setMsvcAbi(options.target.msvc()); // (a pointer to a data member's size)
   global.setWindowsTarget(options.target.windows()); // (bit fields' layout in the front end's constants)
+  global.setCLongDoubleWider(!options.target.longDoubleIsDouble()); // (an imported C struct that stores one)
   global.setConverting(!options.convertDir.empty());
   global.setDebug(options.debug);
   for (size_t begin = 0; begin < options.whyAt.size();)
@@ -481,7 +519,10 @@ void runResolve(Build& build)
   setExplicitByDefault(options.convertDir.empty()); // (design.md "Explicit by default"; the C++ a conversion reads converts as C++)
   setThisReferenceWarnings(options.thisReferenceWarnings);
   setPlainEnumWarnings(options.plainEnumWarnings);
+  setCharSignWarnings(options.charSignWarnings || (!options.convertDir.empty() && convertCharUnsigned()));
   setNoImplicitFallthrough(options.convertDir.empty()); // (design.md "No implicit fallthrough"; the C++ a conversion reads is C++)
+  if (!options.convertDir.empty())
+    global.noteConvertedDivisions(); // (the converter writes C++'s conversion of each: `float(a / b)`)
   if (options.convertDir.empty())
     global.enableAccessErrors(); // (not the C++ a conversion reads: its friends, its quirks)
   if (options.structRule && options.convertDir.empty()) // (not the C++ a conversion reads, whose structs may break it)
@@ -545,10 +586,10 @@ void reportResolve(Build& build)
          (unsigned long long)project, (unsigned long long)total.typesBuiltinByName);
   uint64_t members = total.membersBound + total.membersDependent + total.membersUnknownBase + total.membersNotFound;
   uint64_t exprs = total.exprsTyped + total.exprsDependent + total.exprsUnknown;
-  // (The count walks every type, 0.3 s on the game: counted only when printed, not for each `--quiet` build or
+  // (The count walks every type, on the build's threads: counted only when printed, not for each `--quiet` build or
   // language-server check, kovarex 2026-11-18.)
   if (!quietOutput)
-    report("check:   %zu distinct types\n", global.typeCountWithoutUnknown());
+    report("check:   %zu distinct types\n", global.typeCountWithoutUnknown(options.threads));
   report("  member accesses: %llu  (%.1f%% bound to a declaration, %.1f%% dependent, %.1f%% object type unknown, %.1f%% no such member)\n",
          (unsigned long long)members, 100.0 * total.membersBound / std::max<uint64_t>(1, members),
          100.0 * total.membersDependent / std::max<uint64_t>(1, members), 100.0 * total.membersUnknownBase / std::max<uint64_t>(1, members),
@@ -622,20 +663,20 @@ void reportResolve(Build& build)
     reportPassWarnings(options);
     build.codegenBehind = true;
   }
-  else if (generatesCode(options) && options.check && !build.rebuildCodegen && global.hasCheckerErrors())
+  else if (generatesCode(options) && options.check && !options.keepGoing && global.hasCheckerErrorsCodegenFails())
   {
-    // kpp --check (`kpp --lsp`'s checks) of a program the front end found errors in, when codegen
-    // has no kept session to follow the edit: the front end's errors are the answer, codegen's own
-    // come once they are fixed. Codegen keeps no session across some errors (a failure remembered for
-    // every use, one it cannot give to a function), so while they persisted every check generated the
-    // whole program again: the game with 264 errors (`when` conditions naming an undeclared config
-    // constant) took 17-22 s a check, with 1,602 errors 6-9 s, for a front end of 0.4 s. With a kept
-    // session that can follow, codegen runs as before, so a typo's error shows beside codegen's own
-    // (a member that does not exist). The next check that generates code emits what changed
-    // meanwhile (codegenBehind).
+    // kpp --check (`kpp --lsp`'s checks) of a program the front end found errors in: the front end's errors are the
+    // answer, codegen's own come once they are fixed. The next check that generates code emits what changed meanwhile
+    // (codegenBehind): a compile server's kept session is left as it was, and follows every edit since. Codegen keeps no
+    // session across an error that follows from a checker error (the code it cannot emit is no function's own), so
+    // running it here generated the whole program, and the clean check after it again, having no session: typing
+    // through an error in a game test took 2.5 s and then 2.0 s on 32 threads, the game with 264 errors 17-22 s a check.
+    // Errors that codegen fails at nothing of (a name declared and never used: a local being typed) leave it to run: it
+    // keeps its session and follows the edit, and its own errors show beside them (`i32 n = "s";`). With --keep-going it
+    // runs whatever the front end found: the whole list of a program being converted in one go.
     global.setCodeGenerated(false);
     size_t errors = reportCheckerErrors(global);
-    fprintf(stderr, "error: %zu error(s) before code generation: no code generated (--check without a kept session)\n", errors);
+    fprintf(stderr, "error: %zu error(s) before code generation: no code generated (--check)\n", errors);
     // (the fix passes' warnings the walks noted: until 2026-11-22 printed after codegen only, so a check with errors had
     // none, and Unreal's conversion's nullptr pass wrote no nullptr)
     reportPassWarnings(options);
@@ -656,7 +697,7 @@ void reportResolve(Build& build)
       {
         size_t comma = std::min(options.runBuild.find(',', start), options.runBuild.size());
         std::string error;
-        if (std::optional<std::string> text = global.runBuild(std::string_view(options.runBuild).substr(start, comma - start), error))
+        if (std::optional<std::string> text = global.runBuild(std::string_view(options.runBuild).substr(start, comma - start), error, options.threads))
           fwrite(text->data(), 1, text->size(), stdout);
         else
         {
@@ -678,6 +719,17 @@ void reportResolve(Build& build)
       convertToKpp(inputs, global, symbols, roots, options.convertDir, options.overridesDir, options.configuration, options.conversionLibrary,
                    options.convertBase);
     report("convert: %s\n%s", options.convertDir.c_str(), summary.c_str());
+    if (charSignWarningsOn())
+    {
+      // (a build with -funsigned-char: each place where kpp's signed char changes a result, for a fix by hand to unsigned
+      // char, u8; the conversion changes none)
+      std::vector<std::string> warnings = takeCharSignWarnings();
+      fflush(stdout); // (after the summary, in a log of both)
+      for (const std::string& w : warnings)
+        fprintf(stderr, "%s\n", w.c_str());
+      fprintf(stderr, "char sign: %zu place(s) where a char's value of 128 to 255 gives another result in kpp, whose char is signed, than in "
+              "this build, whose char is unsigned (-funsigned-char): write unsigned char (u8) there\n", warnings.size());
+    }
     if (convertErrorCount())
       codegenExit = 1;
     reportAccessWarnings(build); // over the C++ the conversion read, its friends still declared

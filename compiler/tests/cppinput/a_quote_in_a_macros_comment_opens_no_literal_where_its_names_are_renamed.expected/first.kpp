@@ -1,0 +1,12 @@
+typedef struct HeadOffirst {
+  usize size;
+} HeadOffirst;
+
+private const auto LABEL_SIZE = /* it's */ sizeof("it's Head");
+
+usize first_label_size() { return LABEL_SIZE; }
+
+usize first_label_size_plus(usize n)
+{
+  return /* it's */ (sizeof("it's Head") + (n));
+}

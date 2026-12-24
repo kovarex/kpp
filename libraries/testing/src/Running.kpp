@@ -1,0 +1,86 @@
+// The fixture F around one test: its SetUpTestSuite() runs before F is constructed, where another fixture's test, or none,
+// ran before in the process, its SetUp() once F is constructed, and its TearDown() before F is destroyed, also after a
+// SetUp() that failed or skipped the test, whose body does not run then.
+test template<typename F>
+class Running : private BeforeFixture, public F
+{
+public:
+  Running() : BeforeFixture(This::enterSuite())
+  {
+    try
+    {
+      this.runSetUp();
+    }
+    catch (...)
+    {
+      this.runTearDown();
+      throw;
+    }
+  }
+
+  ~Running()
+  {
+    try
+    {
+      this.runTearDown();
+    }
+    catch (const TestEnded&)
+    {
+      // (a require of TearDown() failed: the failure is recorded, and the fixture is destroyed as after any test)
+    }
+  }
+
+private:
+  static bool enterSuite()
+  {
+    static bool address;
+    CurrentSuite& suite = currentSuite();
+    if (suite.fixture == &address)
+      return false;
+    suite.end();
+    F::SetUpTestCase();
+    F::SetUpTestSuite();
+    suite.fixture = &address;
+    suite.tearDown = &This::leaveSuite;
+    return true;
+  }
+
+  static void leaveSuite()
+  {
+    F::TearDownTestSuite();
+    F::TearDownTestCase();
+  }
+};
+
+// (Running's first base: its argument is computed before the fixture is constructed)
+class BeforeFixture
+{
+public:
+  BeforeFixture([[maybe_unused]] bool entered) {}
+};
+
+// The fixture whose SetUpTestSuite() has run in this process: its TearDownTestSuite() runs before the next fixture's
+// first test, and before the process ends after the last one.
+class CurrentSuite
+{
+public:
+  const bool* fixture = nullptr; // (the address of a variable that each instance of Running has one of)
+  void (*tearDown)() = nullptr;
+
+  ~CurrentSuite() { this.end(); }
+
+  void end()
+  {
+    void (*tearDown)() = this.tearDown;
+    this.tearDown = nullptr;
+    this.fixture = nullptr;
+    if (tearDown)
+      tearDown();
+  }
+};
+
+CurrentSuite& currentSuite()
+{
+  static CurrentSuite suite;
+  return suite;
+}

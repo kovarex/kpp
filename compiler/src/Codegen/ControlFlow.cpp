@@ -161,9 +161,9 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
         elements.push_back(element);
         continue;
       }
-      std::optional<int64_t> v = evalConst(e);
+      std::optional<int64_t> v = requiredInteger(e);
       if (!v)
-        unsupported(e, "a for constexpr element that is not a constant");
+        notConstant(e, "a for constexpr element that is not a constant");
       elements.push_back(types.valueType(elementTy, *v));
     }
   }
@@ -269,82 +269,6 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
     retypeForElement(original, false, &path);
 }
 
-auto codegen::Emitter::statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth) -> bool
-{
-  if (!s || depth > maxClassNesting) // (as deep as anything the walk goes into)
-    return false;
-  path.push_back(s);
-  if (s == target)
-    return true;
-  auto in = [&](Stmt* c) { return statementPath(c, target, path, depth + 1); };
-  bool found = false;
-  switch (s->kind)
-  {
-    case NodeKind::BlockStmt:
-      for (Stmt* c : static_cast<BlockStmt*>(s)->stmts)
-        if ((found = in(c)))
-          break;
-      break;
-    case NodeKind::IfStmt: found = in(static_cast<IfStmt*>(s)->init) || in(static_cast<IfStmt*>(s)->then) || in(static_cast<IfStmt*>(s)->else_); break;
-    case NodeKind::ForStmt: found = in(static_cast<ForStmt*>(s)->init) || in(static_cast<ForStmt*>(s)->body); break;
-    case NodeKind::RangeForStmt: found = in(static_cast<RangeForStmt*>(s)->body); break;
-    case NodeKind::ForConstexprStmt: found = in(static_cast<ForConstexprStmt*>(s)->body); break; // (the body being emitted: an element's copy)
-    case NodeKind::WhileStmt: found = in(static_cast<WhileStmt*>(s)->body); break;
-    case NodeKind::DoStmt: found = in(static_cast<DoStmt*>(s)->body); break;
-    case NodeKind::SwitchStmt: found = in(static_cast<SwitchStmt*>(s)->init) || in(static_cast<SwitchStmt*>(s)->body); break;
-    case NodeKind::TryStmt:
-      found = in(static_cast<TryStmt*>(s)->body);
-      for (const TryStmt::Handler& h : static_cast<TryStmt*>(s)->handlers)
-        found = found || in(h.body);
-      break;
-    default: break;
-  }
-  if (!found)
-    path.pop_back();
-  return found;
-}
-
-auto codegen::Emitter::rangeTemporaryBase(Expr* e) -> const Ty*
-{
-  bool member = false;
-  for (;;)
-  {
-    while (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    if (e && e->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(e)->op == P::Dot)
-    {
-      Decl* d = static_cast<MemberExpr*>(e)->resolved;
-      if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_Static))
-        return nullptr;
-      e = static_cast<MemberExpr*>(e)->base;
-      member = true;
-      continue;
-    }
-    if (e && e->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(e)->base && static_cast<IndexExpr*>(e)->base->ty &&
-        types.stripRef(static_cast<IndexExpr*>(e)->base->ty)->kind == TyKind::Array)
-    {
-      e = static_cast<IndexExpr*>(e)->base;
-      member = true;
-      continue;
-    }
-    break;
-  }
-  if (!member || !e || !e->ty || e->ty->isReference() || isLvalueExpression(e) || !isClass(e->ty))
-    return nullptr;
-  return types.unqualified(e->ty);
-}
-
-auto codegen::Emitter::extendRangeTemporary(const Ty* cls, size_t since, Node* at) -> void
-{
-  for (size_t i = statementTemps.size(); i-- > since;)
-    if (statementTemps[i].ty && isClass(statementTemps[i].ty) && canonicalClass(statementTemps[i].ty, at) == canonicalClass(cls, at))
-    {
-      scopes.back().push_back(statementTemps[i]);
-      statementTemps.erase(statementTemps.begin() + i);
-      return;
-    }
-}
-
 // The string literal a range is, parenthesised or not (`for (char c : "GIMS")`), or null.
 static LiteralExpr* stringLiteralRange(Expr* e)
 {
@@ -357,7 +281,9 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
 {
   pushScope();
   const Ty* rt = types.stripRef(f->range->ty);
-  const Ty* temporaryBase = rangeTemporaryBase(f->range);
+  // What the range names a part of (`Duo{...}.a`, `makeHolder().items[1]`) lives for the loop, not the other temporaries of the
+  // range's expression ([stmt.ranged] 1, `auto&& range = ...;`).
+  BoundTemporaries bound(*this, temporariesOfSubobject(f->range));
   size_t tempsBefore = statementTemps.size();
   if (!rt || !rt->isKnown())
     unsupported(f, "a range of unknown type");
@@ -374,12 +300,16 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       // they were never destroyed.
       auto* b = static_cast<BraceInitExpr*>(f->range);
       base = newObjectSlot(rt, f);
+      const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
+      ExtendingScope extending(*this, none, std::string(), false, 0, holdsList(rt->inner, f) ? base : std::string());
       bool destroyed = needsDestruction(rt->inner, f);
       for (size_t i = 0; i < b->args.size(); ++i)
       {
         std::string slot = newTemp();
-        fn += "  " + slot + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 " + std::to_string(i) + "\n";
+        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
+        partOf(slot, base);
         initializeFrom(slot, rt->inner, b->args[i], f);
+        extending.keepInScope();
         if (destroyed)
           scopes.back().push_back({slot, rt->inner});
       }
@@ -389,7 +319,13 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       // `for (const Noisy& n : Two{Noisy(1), Noisy(2)})`: the temporary array lives for the loop, as
       // C++'s `auto&& __range` keeps it ([stmt.ranged] 1), never only to the end of the range's
       // expression.
-      base = arrayTemporary(f->range, rt, f);
+      {
+        const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
+        ExtendingScope extending(*this, none, std::string(), false, 0);
+        extendingObject = holdsList(rt, f) ? f->range : nullptr;
+        base = arrayTemporary(f->range, rt, f);
+        extending.keepInScope();
+      }
       for (size_t i = statementTemps.size(); i-- > tempsBefore;)
         if (statementTemps[i].addr == base)
         {
@@ -399,19 +335,31 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     }
     else
       base = lvalue(f->range);
-    if (temporaryBase)
-      extendRangeTemporary(temporaryBase, tempsBefore, f);
+    bound.keepInScope();
     beginV = newTemp();
-    fn += "  " + beginV + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 0\n";
+    append(fn, "  ", beginV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 0\n");
     endV = newTemp();
-    fn += "  " + endV + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 " + std::to_string(rt->count) + "\n";
+    append(fn, "  ", endV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(rt->count), "\n");
     elementTy = rt->inner;
   }
   else if (isClass(rt))
   {
+    // An InitializerList's array lives for the loop with the range that is the list, or that it is a part of: `for (const
+    // Noisy& n : InitializerList<Noisy>{Noisy(1), Noisy(2)})`.
+    std::optional<ExtendingScope> extending;
+    const std::vector<const Expr*> none;
+    if (const Expr* listsOf = boundObjectWithLists(f->range, f))
+    {
+      extending.emplace(*this, none, std::string(), false, 0);
+      extendingObject = listsOf;
+    }
     Value range = rvalue(f->range);
-    if (temporaryBase)
-      extendRangeTemporary(temporaryBase, tempsBefore, f);
+    if (extending)
+    {
+      extending->keepInScope();
+      extending.reset();
+    }
+    bound.keepInScope();
     if (range.isTemporary)
     {
       for (size_t i = statementTemps.size(); i-- > 0;)
@@ -464,23 +412,23 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     }
     else
     {
-      // No such members: begin(__range) and end(__range), the free functions found for the
-      // range's class, called with the range evaluated once (C++'s rule).
+      // Not both as members: begin(__range) and end(__range), the free functions found for the
+      // range (GlobalScope::rangeFunction), called with the range evaluated once (C++'s rule).
       // (its const kept, as the checker typed it: a const range's `begin(const Bag&)`)
       const Ty* rangeRef = types.lref(types.stripRef(withCheckedConst(range, f->range).ty));
-      FunctionDecl* freeBegin = recorded && !verifyDecisions() ? f->begin : global.findFreeFunction("begin", {rangeRef}, currentFunction);
-      FunctionDecl* freeEnd = recorded && !verifyDecisions() ? f->end : global.findFreeFunction("end", {rangeRef}, currentFunction);
+      FunctionDecl* freeBegin = recorded && !verifyDecisions() ? f->begin : global.rangeFunction("begin", rangeRef, typingContext());
+      FunctionDecl* freeEnd = recorded && !verifyDecisions() ? f->end : global.rangeFunction("end", rangeRef, typingContext());
       if (recorded && verifyDecisions())
         verifyRangeFunctions(f, false, freeBegin, freeEnd, range.ty);
-      if (!freeBegin || !freeEnd)
-        unsupported(f, "a range without begin()/end()");
+      if (!freeBegin || !freeEnd) // (the walk's error at the loop: the one shown)
+        unsupported(f, "a range without begin()/end()", !global.checkerErrorWithin(currentFile, f->token, f->token, checkerChecked));
       VariableDecl& var = rangeVariables.emplace_back();
       var.kind = NodeKind::VariableDecl;
       var.token = f->range->token;
       var.file = currentFile;
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  store ptr " + range.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", range.text, ", ptr ", slot, "\n");
       locals[&var] = {slot, rangeRef, true};
       referenceByValue(locals[&var], range.text);
       NameExpr& name = rangeNames.emplace_back();
@@ -491,14 +439,16 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       Expr* arg = &name;
       auto call = [&](FunctionDecl* callee) -> Value
       {
-        TemplateArgs calleeArgs;
+        const Ty* classTy = friendClass(callee, {rangeRef}, f); // (`friend T* begin(Bag& bag) {...}` in Bag<T>: the range's instance's)
+        TemplateArgs calleeArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
         if (!callee->templateParams.empty())
         {
+          const size_t ofClass = calleeArgs.pairs.size();
           global.deduceArgs(callee, {rangeRef}, calleeArgs);
-          if (calleeArgs.pairs.size() < callee->templateParams.size())
-            unsupported(f, "a call to " + qualifiedName(callee) + " whose template arguments could not be deduced");
+          if (calleeArgs.pairs.size() < ofClass + callee->templateParams.size())
+            unsupported(f, "a call to " + writtenName(callee) + " whose template arguments could not be deduced");
         }
-        return callFunction(callee, calleeArgs, nullptr, "", "", Span<Expr*>{&arg, 1}, f);
+        return callFunction(callee, calleeArgs, classTy, "", "", Span<Expr*>{&arg, 1}, f);
       };
       b = call(freeBegin);
       e = call(freeEnd);
@@ -541,91 +491,28 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     size_t units = stringLiteralUnits(text, unitBytes) + 1;
     beginV = stringConstant(text);
     endV = newTemp();
-    fn += "  " + endV + " = getelementptr inbounds i" + std::to_string(unitBytes * 8) + ", ptr " + beginV + ", i64 " + std::to_string(units) + "\n";
+    append(fn, "  ", endV, " = getelementptr inbounds i", decimal(unitBytes * 8), ", ptr ", beginV, ", i64 ", decimal(units), "\n");
     elementTy = rt->inner;
   }
   else
     unsupported(f, "this kind of range");
   std::string itSlot = "%v" + std::to_string(temp++);
-  allocas += "  " + itSlot + " = alloca ptr\n";
-  fn += "  store ptr " + beginV + ", ptr " + itSlot + "\n";
+  append(allocas, "  ", itSlot, " = alloca ptr\n");
+  append(fn, "  store ptr ", beginV, ", ptr ", itSlot, "\n");
   destroyTemps();
   std::string cL = newLabel("range.cond"), bL = newLabel("range.body"), sL = newLabel("range.step"), eL = newLabel("range.end");
   emitBranch(cL);
   startBlock(cL);
   std::string it = newTemp();
-  fn += "  " + it + " = load ptr, ptr " + itSlot + "\n";
+  append(fn, "  ", it, " = load ptr, ptr ", itSlot, "\n");
   std::string done = newTemp();
-  fn += "  " + done + " = icmp eq ptr " + it + ", " + endV + "\n";
-  fn += "  br i1 " + done + ", label %" + eL + ", label %" + bL + "\n";
+  append(fn, "  ", done, " = icmp eq ptr ", it, ", ", endV, "\n");
+  append(fn, "  br i1 ", done, ", label %", eL, ", label %", bL, "\n");
   startBlock(bL);
   // The iteration's scope, the loop variable's: break and continue leave it too (iteratorLoop's).
   size_t outside = scopes.size();
   pushScope();
-  // The loop variable: a reference binds to the element, a value copies it.
-  auto* v = static_cast<VariableDecl*>(f->var);
-  const Ty* vt = declType(v);
-  if (!vt || !vt->isKnown() || types.isDependent(vt))
-    unsupported(v, "a loop variable of unknown type");
-  std::string element = newTemp();
-  fn += "  " + element + " = load ptr, ptr " + itSlot + "\n";
-  std::string slot = "%v" + std::to_string(temp++);
-  if (vt->isReference())
-  {
-    // (an element of another class that a constructor of the variable's class takes: no elementAs of it, which converts
-    // to a base or by a conversion operator only)
-    bool constructs = elementConstructsInto(elementTy, vt, v);
-    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
-      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(elementTy, &symbols) +
-                  ": a non-const lvalue reference binds only an element of its type");
-    std::string target = constructs ? element : elementAs(element, elementTy, vt, v);
-    if (constructs || elementMadeInto(elementTy, vt))
-    {
-      // `for (const String& name : {"ref"})`: a String made from the element, the reference's
-      // (it lives for the iteration).
-      const Ty* cls = types.unqualified(types.stripRef(vt));
-      target = newObjectSlot(cls, v);
-      makeFromElement(target, cls, element, elementTy, v);
-      if (needsDestruction(cls, v))
-        scopes.back().push_back({target, cls});
-    }
-    allocas += "  " + slot + " = alloca ptr\n";
-    fn += "  store ptr " + target + ", ptr " + slot + "\n";
-    locals[v] = {slot, vt, true, scopes.size()};
-    referenceByValue(locals[v], target); // (each iteration's: the body follows it)
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-  }
-  else
-  {
-    if (v == namedReturn)
-      slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
-    else
-      allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    // (`for (Span<i32> shard : vectors)`: by Span's constructor; `for (W w : ws)` by a constructor template that takes the
-    // element, an lvalue, better than the copy constructor, templateTakesObject)
-    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesObjectOf(vt, types.lref(types.stripRef(elementTy)), v, true))
-      makeFromElement(slot, vt, element, elementTy, v);
-    else if (isClass(vt))
-      copyConstruct(slot, elementAs(element, elementTy, vt, v), vt, v);
-    else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
-    {
-      // `for (auto [u, w] : pairs)` over arrays: the hidden object a copy of each element array
-      // ([dcl.struct.bind] 1), element by element (its value as a scalar's stored nothing).
-      const Ty* from = types.unqualified(types.stripRef(elementTy));
-      if (from->kind != TyKind::Array || from->count != array->count || types.unqualified(from->inner) != types.unqualified(array->inner))
-        unsupported(v, "a loop variable of " + types.toString(vt, &symbols) + " over elements of " + types.toString(elementTy, &symbols));
-      transferArray(slot, element, array, v, false, false);
-    }
-    else
-      store(load(element, elementTy, v), slot, vt, v);
-    locals[v] = {slot, vt, false, scopes.size()};
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-    if (needsDestruction(vt, v))
-      scopes.back().push_back({slot, vt});
-  }
-  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+  declareLoopVariable(static_cast<VariableDecl*>(f->var), itSlot, types.pointer(types.stripRef(elementTy)), f);
   loops.push_back({eL, sL, outside});
   subStatement(f->body);
   loops.pop_back();
@@ -634,10 +521,10 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   startBlock(sL);
   debugLine(f);
   std::string cur = newTemp();
-  fn += "  " + cur + " = load ptr, ptr " + itSlot + "\n";
+  append(fn, "  ", cur, " = load ptr, ptr ", itSlot, "\n");
   std::string next = newTemp();
-  fn += "  " + next + " = getelementptr inbounds " + llType(elementTy, f) + ", ptr " + cur + ", i64 1\n";
-  fn += "  store ptr " + next + ", ptr " + itSlot + "\n";
+  append(fn, "  ", next, " = getelementptr inbounds ", llType(elementTy, f), ", ptr ", cur, ", i64 1\n");
+  append(fn, "  store ptr ", next, ", ptr ", itSlot, "\n");
   emitBranch(cL);
   startBlock(eL);
   popScope();
@@ -668,7 +555,7 @@ auto codegen::Emitter::conditionValue(Node* cond, Node* at) -> Value
       // `if (const IDConnector<ItemID>& spoilResultID = itemID->spoilResult)`: the object the
       // reference names is the condition (its operator bool), not the reference's address.
       std::string object = newTemp();
-      fn += "  " + object + " = load ptr, ptr " + l.addr + "\n";
+      append(fn, "  ", object, " = load ptr, ptr ", l.addr, "\n");
       const Ty* objectTy = types.stripRef(l.ty);
       return convert(isAggregate(objectTy) ? Value{object, objectTy, false, Value::Category::Lvalue} : load(object, objectTy, at), types.boolType(), at, false,
                      ConversionContext::Direct);
@@ -736,6 +623,10 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   std::string defaultL;
   std::map<std::pair<const Stmt*, size_t>, std::string> caseLabels; // (label statement, for constexpr element) -> block
   std::set<int64_t> covered;
+  // `case A ... B:` of many values: its first, its last and its block, asked for where no other case has the value (one
+  // of few is a case for each, as clang writes both).
+  struct WideRange { int64_t first, last; std::string label; };
+  std::vector<WideRange> wide;
   std::string cases;
   constexpr size_t topLevel = SIZE_MAX;
   auto addLabel = [&](Stmt* st, size_t element)
@@ -743,14 +634,11 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
     if (st->kind == NodeKind::CaseStmt)
     {
       auto* c = static_cast<CaseStmt*>(st);
-      if (c->rangeEnd)
-        unsupported(st, "case ranges");
       std::string l = newLabel("case");
       caseLabels[{st, element}] = l;
-      // (`case A, B, C:`: each value a case of the one block; a value twice is the checker's error, Walker::checkCaseValues)
-      auto addValue = [&](Expr* value)
+      auto valueOf = [&](Expr* value) -> int64_t
       {
-        auto v = evalConst(value);
+        auto v = requiredInteger(value);
         // A label of class type, `case SToken(u8"+"):` (uLang's VerseGrammar): converted to the switched type by its class's
         // conversion function, a converted constant expression ([stmt.switch] 2, [expr.const] 12), as a copy-initialization
         // converts it (until 2026-12-02 "a case label that is not a constant").
@@ -768,14 +656,43 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
             v = converted->i;
         }
         if (!v)
-          unsupported(value, "a case label that is not a constant");
-        if (!covered.insert(*v).second)
-          fail(value, "the case value " + std::to_string(*v) + " is a label of this switch twice");
-        cases += "    " + llType(ct, sw) + " " + std::to_string(*v) + ", label %" + l + "\n";
+          notConstant(value, "a case label that is not a constant");
+        return *v;
       };
-      addValue(c->value);
+      // The values of the type switched on, of which a C switch's label may be none (`case 300:` of a uint8_t, which the
+      // promoted value never equals); in kpp that is the checker's error, Walker::checkCaseValues.
+      const bool every = ct->bits >= 64;
+      const int64_t least = every || ct->kind == TyKind::Bool || ct->isUnsigned ? 0 : -(int64_t(1) << (ct->bits - 1));
+      const int64_t greatest = every ? 0 : ct->kind == TyKind::Bool ? 1 : least + (int64_t(1) << ct->bits) - 1;
+      // (`case A, B, C:`: each value a case of the one block; a value twice is the checker's error, Walker::checkCaseValues)
+      auto addValue = [&](Expr* at, int64_t v)
+      {
+        if (!every && (v < least || v > greatest))
+          return;
+        if (!covered.insert(v).second)
+          fail(at, "the case value " + std::to_string(v) + " is a label of this switch twice");
+        append(cases, "    ", llType(ct, sw), " ", decimal(v), ", label %", l, "\n");
+      };
+      int64_t first = valueOf(c->value);
+      if (!c->rangeEnd)
+        addValue(c->value, first);
+      else if (int64_t last = valueOf(c->rangeEnd); inValueRange(ct, first, last, first)) // (C's of no value: a case never taken)
+      {
+        if (!every)
+        {
+          first = std::max(first, least);
+          last = std::min(last, greatest);
+          if (first > last)
+            return;
+        }
+        if (uint64_t more = uint64_t(last) - uint64_t(first); more >= 64)
+          wide.push_back({first, last, l});
+        else
+          for (uint64_t k = 0; k <= more; ++k)
+            addValue(c->value, int64_t(uint64_t(first) + k));
+      }
       for (Expr* value : c->moreValues)
-        addValue(value);
+        addValue(value, valueOf(value));
     }
     else if (st->kind == NodeKind::DefaultStmt)
     {
@@ -808,19 +725,35 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
     {
       // A kpp enum: every value needs a case, and a value outside them aborts.
       std::string missing;
+      auto handled = [&](int64_t v)
+      {
+        return covered.count(v) || std::any_of(wide.begin(), wide.end(), [&](const WideRange& r) { return inValueRange(ct, r.first, r.last, v); });
+      };
       for (Decl* d : e->enumerators)
-        if (d->kind == NodeKind::EnumeratorDecl && !covered.count(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
-          missing += (missing.empty() ? "" : ", ") + sym(static_cast<EnumeratorDecl*>(d)->name);
+        if (d->kind == NodeKind::EnumeratorDecl && !handled(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
+          append(missing, (missing.empty() ? "" : ", "), sym(static_cast<EnumeratorDecl*>(d)->name));
       if (!missing.empty())
-        error(sw, "switch on " + qualifiedName(e) + " does not handle " + missing);
+        error(sw, "switch on " + writtenName(e) + " does not handle " + missing);
       invalidL = newLabel("switch.invalid");
     }
   }
   // --coverage: a switch without a default goes to a block of its own for the values no case has.
   std::string noDefaultL = coverActive && invalidL.empty() && defaultL.empty() ? newLabel("switch.nodefault") : "";
   std::string otherL = !invalidL.empty() ? invalidL : !defaultL.empty() ? defaultL : !noDefaultL.empty() ? noDefaultL : endL;
-  fn += "  switch " + llType(ct, sw) + " " + cond.text + ", label %" + otherL + " [\n" + cases + "  ]\n";
+  std::vector<std::string> rangeChecks;
+  for (size_t k = 0; k < wide.size(); ++k)
+    rangeChecks.push_back(newLabel("switch.range"));
+  append(fn, "  switch ", llType(ct, sw), " ", cond.text, ", label %", rangeChecks.empty() ? otherL : rangeChecks[0], " [\n", cases, "  ]\n");
   blockTerminated = true;
+  for (size_t k = 0; k < wide.size(); ++k)
+  {
+    startBlock(rangeChecks[k]);
+    std::string past = newTemp(), within = newTemp();
+    append(fn, "  ", past, " = sub ", llType(ct, sw), " ", cond.text, ", ", decimal(wide[k].first), "\n");
+    append(fn, "  ", within, " = icmp ule ", llType(ct, sw), " ", past, ", ", decimal(int64_t(uint64_t(wide[k].last) - uint64_t(wide[k].first))), "\n");
+    append(fn, "  br i1 ", within, ", label %", wide[k].label, ", label %", k + 1 < wide.size() ? rangeChecks[k + 1] : otherL, "\n");
+    blockTerminated = true;
+  }
   if (!noDefaultL.empty())
   {
     startBlock(noDefaultL);
@@ -831,7 +764,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   {
     startBlock(invalidL);
     auto [line, column] = lineColumnOf(sw->token);
-    callAssertFailed(line, column, cStringConstant("invalid value in switch on " + qualifiedName(condTy->decl)));
+    callAssertFailed(line, column, cStringConstant("invalid value in switch on " + writtenName(condTy->decl)));
     fn += "  unreachable\n";
     blockTerminated = true;
   }

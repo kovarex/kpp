@@ -1,0 +1,8 @@
+namespace lib::inner
+{
+template <class T> struct Serializer
+{
+  // The type of value is known only where the class is instantiated.
+  static i32 size(T value) { return bitsNeeded(value); }
+};
+}

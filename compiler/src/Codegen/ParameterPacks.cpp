@@ -73,6 +73,13 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       for (const LambdaCapture& cap : static_cast<LambdaExpr*>(n)->captures)
         if (Decl* d = capturedElementPack(static_cast<LambdaExpr*>(n), cap); d && std::find(out.begin(), out.end(), d) == out.end())
           out.push_back(d);
+      // (and the packs its body names outside an expansion there: `([&] { use(args); }(), ...)`)
+      forEachPatternName(static_cast<LambdaExpr*>(n), [&](Node* name)
+      {
+        Decl* d = name->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(name)->resolved : static_cast<NamedType*>(name)->resolved;
+        if (d && packLocals.count(d) && std::find(out.begin(), out.end(), d) == out.end())
+          out.push_back(d);
+      });
       return;
     case NodeKind::SizeofExpr:
     {
@@ -120,43 +127,27 @@ auto codegen::Emitter::templatePacksOf(Decl* param) -> std::vector<Decl*>
   return packs;
 }
 
-auto codegen::Emitter::parameterPacksNamedIn(Node* n, int depth) -> std::vector<Decl*>
+auto codegen::Emitter::parameterPacksNamedIn(Node* pattern) -> std::vector<Decl*>
 {
   std::vector<Decl*> out;
-  if (!n || depth > maxExpressionNesting)
-    return out;
-  auto add = [&](Node* x) {
-    for (Decl* d : parameterPacksNamedIn(x, depth + 1))
-      if (std::find(out.begin(), out.end(), d) == out.end())
-        out.push_back(d);
-  };
-  switch (n->kind)
-  {
-    case NodeKind::NameExpr:
-      if (Decl* d = static_cast<NameExpr*>(n)->resolved; d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-        out.push_back(d);
-      break;
-    case NodeKind::ParenExpr: add(static_cast<ParenExpr*>(n)->inner); break;
-    case NodeKind::UnaryExpr: add(static_cast<UnaryExpr*>(n)->operand); break;
-    case NodeKind::CastExpr: add(static_cast<CastExpr*>(n)->operand); break;
-    case NodeKind::NamedCastExpr: add(static_cast<NamedCastExpr*>(n)->operand); break;
-    case NodeKind::MemberExpr: add(static_cast<MemberExpr*>(n)->base); break;
-    case NodeKind::BinaryExpr:
-      add(static_cast<BinaryExpr*>(n)->lhs);
-      add(static_cast<BinaryExpr*>(n)->rhs);
-      break;
-    case NodeKind::CallExpr:
-      add(static_cast<CallExpr*>(n)->callee);
-      for (Expr* a : static_cast<CallExpr*>(n)->args)
-        add(a);
-      break;
-    case NodeKind::FunctionalCastExpr:
-      for (Expr* a : static_cast<FunctionalCastExpr*>(n)->args)
-        add(a);
-      break;
-    default:
-      break;
-  }
+  forEachNodeExcept(pattern, [&](Node* n) {
+    // (`sizeof(v)`: the parser read the name as a type's)
+    Decl* d = n->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(n)->resolved
+              : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved
+                                               : nullptr;
+    if (!d || std::find(out.begin(), out.end(), d) != out.end())
+      return;
+    bool pack = d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
+    if (d->kind == NodeKind::VariableDecl) // (a lambda's init-capture's, `[...w = v]`)
+      if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
+        pack = isPackExpansion(static_cast<UnaryExpr*>(init));
+    if (pack)
+      out.push_back(d);
+  }, [&](Node* n) {
+    // (an expansion inside the pattern expands its own packs, whole)
+    return n->kind == NodeKind::FoldExpr || (n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack) ||
+           (n->kind == NodeKind::UnaryExpr && isPackExpansion(static_cast<UnaryExpr*>(n)));
+  });
   return out;
 }
 
@@ -245,8 +236,23 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
 {
   if (!n || depth > maxExpressionNesting || !currentArgs)
     return;
+  // The template parameter pack of a name's first part (no declaration in its scope may hide a template parameter's name,
+  // [temp.local] 6).
+  auto packCalled = [&](const QualifiedName& name) -> Decl*
+  {
+    if (!name.parts.empty() && !name.global && !name.typeQualifier)
+      for (auto& [p, a] : currentArgs->pairs)
+        if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isPack &&
+            static_cast<TemplateParamDecl*>(p)->name == name.parts[0].symbol && a && a->kind == TyKind::Pack)
+          return p;
+    return nullptr;
+  };
   auto inName = [&](const QualifiedName& name)
   {
+    // (`Ts::value`, `typename Ts::Type`, `Ts::get()`: the pack is the class the member is named through)
+    if (name.parts.size() > 1)
+      if (Decl* d = packCalled(name); d && std::find(out.begin(), out.end(), d) == out.end())
+        out.push_back(d);
     for (const NamePart& part : name.parts)
       for (Node* a : part.templateArgs)
         typePacksIn(a, out, depth + 1);
@@ -283,16 +289,9 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       auto* x = static_cast<NameExpr*>(n);
       Decl* d = x->resolved;
       // A name no walk resolved, of a template argument's call or index reading (asCall, asIndex: `get<twice(Is)>`):
-      // the template parameter pack of its name, as the resolver's packNamedIn finds it (no declaration in its scope
-      // may hide a template parameter's name, [temp.local] 6).
-      if (!d && x->name.parts.size() == 1 && !x->name.global && !x->name.typeQualifier)
-        for (auto& [p, a] : currentArgs->pairs)
-          if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isPack &&
-              static_cast<TemplateParamDecl*>(p)->name == x->name.parts[0].symbol && a && a->kind == TyKind::Pack)
-          {
-            d = p;
-            break;
-          }
+      // the template parameter pack of its name, as the resolver's packNamedIn finds it.
+      if (!d && x->name.parts.size() == 1)
+        d = packCalled(x->name);
       if (!named(d))
         inName(x->name);
       return;
@@ -360,6 +359,9 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       return;
     case NodeKind::ArrayType:
       visit(static_cast<ArrayType*>(n)->asIndex);
+      return;
+    case NodeKind::LambdaExpr: // (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`)
+      forEachPatternName(static_cast<LambdaExpr*>(n), visit);
       return;
     default:
       return;

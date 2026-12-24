@@ -1,5 +1,9 @@
 struct HttpResponse
 {
+  i32 status = 200;
+  std::Vector<HttpHeader> headers;
+  std::String body;
+
   HttpResponse() { this.setHeader("Content-Type", "text/html; charset=utf-8"); }
 
   // Sets the header, replacing any of that name (any case).
@@ -79,8 +83,4 @@ struct HttpResponse
       out << h.name + ": " + h.value + "\r\n";
     return out;
   }
-
-  i32 status = 200;
-  std::Vector<HttpHeader> headers;
-  std::String body;
 };

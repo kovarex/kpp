@@ -1,0 +1,52 @@
+// spec: in a Windows debug build with --debug-info by TPDE (KPP_BACKEND=tpde, x86-64), a class's table is named as MSVC names it, `??_7Base@@6B@`, an alias at the table's address point (`alias i8, getelementptr inbounds (...)`, its aliasee's type left out): kir reads it and TPDE defines the name at that offset into the table, so the virtual calls of TPDE's code go through it; a compile server's build after an edit reads the module's pieces as a build from scratch reads its text (`6 3`, then `6 3 8`)
+// found by CI's spec tpde (2026-12-20): kir's reader expected a type before the aliasee, and TPDE took no alias at an offset, so LLVM compiled those modules, the server's build saying so where a build from scratch did not (--verify-incremental: "stderr differs")
+// target: windows (MSVC's table names: COFF)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+class Base
+{
+public:
+  virtual i32 value() const { return this.count; }
+
+  i32 count = 3;
+};
+class Derived : public Base
+{
+public:
+  virtual i32 value() const override { return this.count * 2; }
+};
+int main()
+{
+  Base* shape = new Derived();
+  Base other;
+  std::println(shape->value(), " ", other.value());
+  delete shape;
+  return 0;
+}
+// expect: 6 3
+//--- step: a function added above the classes
+i32 twice(i32 x) { return x * 2; }
+class Base
+{
+public:
+  virtual i32 value() const { return this.count; }
+
+  i32 count = 3;
+};
+class Derived : public Base
+{
+public:
+  virtual i32 value() const override { return this.count * 2; }
+};
+int main()
+{
+  Base* shape = new Derived();
+  Base other;
+  std::println(shape->value(), " ", other.value(), " ", twice(4));
+  delete shape;
+  return 0;
+}
+// expect: 6 3 8

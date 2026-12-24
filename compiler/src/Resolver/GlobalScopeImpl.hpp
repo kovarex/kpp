@@ -10,6 +10,7 @@
 #include "LineStarts.hpp"
 #include <array>
 #include <cctype>
+#include <climits>
 #include <set>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <thread>
 #include <tuple>
 #include <unordered_set>
@@ -71,6 +73,9 @@ struct CheckerError
   const ParsedFile* file;
   uint32_t token;
   std::string message;
+  // A name declared and never used (a local, a parameter, a capture, a private field): codegen emits the code as written,
+  // so it fails at nothing of it (GlobalScope::hasCheckerErrorsCodegenFails).
+  bool unused = false;
 };
 
 struct Entry
@@ -130,6 +135,10 @@ struct Rewrite
   alignas(8) unsigned char was[16];
 };
 
+struct Dependencies;
+// Gives InstanceAskers the instances part asks for, unit their asker, when program's index is made (GlobalScope.cpp).
+void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part);
+
 // A unit's dependencies. Several threads may record into one (a declared type two threads compute
 // at once): each records into a list of its own, merged when its part of the work ends.
 struct Dependencies
@@ -143,14 +152,22 @@ struct Dependencies
     std::atomic<bool> held{false};
   } mutex;
   bool tidied = true; // (beside the lock: the record stays 64 bytes)
+  // The program whose index of instances' askers this unit's requests go into (InstanceAskers: 0, none), and whether the unit
+  // is a root of the instances' reach (a walk or a declared type: GlobalScope::dropUnusedInstances).
+  uint8_t program = 0;
+  bool root = false;
   void add(DependencyList& part)
   {
     if (part.names.empty() && part.uses.empty())
       return;
-    std::lock_guard lock(mutex);
-    list.names.insert(list.names.end(), part.names.begin(), part.names.end());
-    list.uses.insert(list.uses.end(), part.uses.begin(), part.uses.end());
-    tidied = false; // tidied when read (a declared type nobody caches is computed, and merged, again and again)
+    {
+      std::lock_guard lock(mutex);
+      list.names.insert(list.names.end(), part.names.begin(), part.names.end());
+      list.uses.insert(list.uses.end(), part.uses.begin(), part.uses.end());
+      tidied = false; // tidied when read (a declared type nobody caches is computed, and merged, again and again)
+    }
+    if (program && !part.uses.empty())
+      noteAskers(program, this, part);
   }
   DependencyList& read()
   {
@@ -158,6 +175,13 @@ struct Dependencies
       list.tidy();
     tidied = true;
     return list;
+  }
+  // Whether the unit asks for instance (kind: USE_Instance or USE_ClassInstance) as its list is now.
+  bool asksFor(uint8_t kind, const void* instance)
+  {
+    std::lock_guard lock(mutex);
+    const DependencyList& now = read();
+    return std::binary_search(now.uses.begin(), now.uses.end(), std::pair<uint8_t, const void*>{kind, instance});
   }
   void noteRewrite(void* at, size_t size)
   {
@@ -186,6 +210,49 @@ struct Dependencies
   std::unique_ptr<std::vector<Rewrite>> rewrites;
 };
 
+// A compile server's index of who asks for each class and function instance, made at its first edit that needs it (one that may
+// leave an instance no one asks for, GlobalScope::dropUnusedInstances, or drops one that others may ask for,
+// recheckInstancesOf), and kept from then on by every unit's merge (Dependencies::add): an edit finds whether its candidates
+// are still asked for by following the askers back to a walk or a declared type, instead of following every unit's requests
+// forward from every walk (kovarex, 2026-12-19: 0.5 to 0.65 s of each edit of a game test on 4 threads). An asker is kept
+// until its target is pruned, and checked against its list as it is now: one that no longer asks for it, or is no instance in
+// the tables (dropped) and no root, leads nowhere. Units taken out are kept (GlobalScope's forgottenUnits), so that an asker is
+// never freed memory.
+struct InstanceAskers
+{
+  struct Askers
+  {
+    uint8_t kind = 0; // USE_Instance or USE_ClassInstance
+    uint32_t pruned = 0; // units' size after the last pruning: duplicates sorted out once it doubles
+    std::vector<Dependencies*> units;
+  };
+  struct Shard
+  {
+    std::mutex mutex;
+    std::unordered_map<const void*, Askers> map;
+  };
+  Shard shards[64];
+  Shard& shardOf(const void* target) { return shards[(reinterpret_cast<uintptr_t>(target) >> 6) % std::size(shards)]; }
+  void note(Dependencies* unit, uint8_t kind, const void* target)
+  {
+    Shard& shard = shardOf(target);
+    std::lock_guard lock(shard.mutex);
+    Askers& a = shard.map[target];
+    a.kind = kind;
+    if (!a.units.empty() && a.units.back() == unit)
+      return;
+    a.units.push_back(unit);
+    if (a.units.size() > 2 * size_t(a.pruned) + 16)
+    {
+      std::sort(a.units.begin(), a.units.end());
+      a.units.erase(std::unique(a.units.begin(), a.units.end()), a.units.end());
+      a.pruned = uint32_t(a.units.size());
+    }
+  }
+};
+// Each program's index, by its number (Dependencies::program; GlobalScope gives each a number of its own, 1 to 255 in turn).
+inline std::atomic<InstanceAskers*> instanceAskers[256];
+
 // Whether this build records dependencies: a compile server's builds do (the incremental builds
 // after them use them), a build in its own process does not (it would only pay for them: 10 to 17%
 // of a single thread's resolve).
@@ -198,9 +265,13 @@ inline thread_local DependencyList* recordingInto = nullptr;
 // checked again takes back what it reported (Impl::forgetErrorsOf), one that is not keeps it.
 inline thread_local const void* reportingUnit = nullptr;
 
-// The file this thread's lookups are made for (null: none known): its private names (design.md 15)
-// are found before the global ones. Set by what walks or types a declaration (FileOfLookups).
-inline thread_local const ParsedFile* lookupFile = nullptr;
+// Whether this thread checks the class instances' static_asserts (GlobalScope::checkInstanceStaticAsserts), outside any walk:
+// what it leaves to the layouts is its own (Impl::LayoutAssert::ofInstanceCheck).
+inline thread_local bool checkingInstanceAsserts = false;
+inline thread_local const Ty* checkedInstance = nullptr; // (the instance it checks then)
+
+// The lambdas of expansions' patterns whose bodies this thread is in, the innermost first (GlobalScope::Impl::boundToElement).
+inline thread_local const ElementClosure* elementClosures = nullptr;
 
 // How many times a lookup's guard cut it short without cycleCutAt (a declaration's target looked up while it is, a
 // scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made): an
@@ -208,24 +279,6 @@ inline thread_local const ParsedFile* lookupFile = nullptr;
 inline thread_local uint64_t lookupCuts = 0;
 // Set by Impl::keptChain for the lookup that computes a scope chain's answer, which takes it at once.
 inline thread_local bool computingChain = false;
-
-namespace resolver_detail
-{
-  struct FileOfLookups
-  {
-    explicit FileOfLookups(const ParsedFile* file) : saved(lookupFile)
-    {
-      if (file)
-        lookupFile = file;
-    }
-    ~FileOfLookups() { lookupFile = saved; }
-    FileOfLookups(const FileOfLookups&) = delete;
-
-    const ParsedFile* saved;
-    FileOfLookups& operator=(const FileOfLookups&) = delete;
-  };
-}
-using namespace resolver_detail;
 
 // A cached computation's reads, collected (CollectUses): kind 0 is a name (its RecordedName in
 // what's bits), else a use.
@@ -297,11 +350,35 @@ inline bool collectedAlready(const CollectedUse& u)
   return recentCollected->taken(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52));
 }
 
+// Takes u into the current collection. recentCollected forgets: two reads of one slot, each putting the other out, were
+// taken at every ask, so a constant that asks the one before it twice, that one the one before it, and so on, had such
+// reads twice as many times at each step (8 GB for a chain of 20; which reads share a slot is their addresses', another in
+// each run: until 2026-12-20 a check of Blender with ceres filled 120 GB, one run in five). So a list that has doubled
+// since it was last looked at is made to have each read once, the first one's place kept: it is never longer than twice
+// its different reads.
+inline thread_local size_t collectedLimit = 256;
+inline void collect(const CollectedUse& u)
+{
+  std::vector<CollectedUse>& uses = *usesCollector;
+  if (uses.size() >= collectedLimit)
+  {
+    struct Hash
+    {
+      size_t operator()(const CollectedUse& c) const { return size_t((reinterpret_cast<uintptr_t>(c.second) + c.first) * 0x9E3779B97F4A7C15ull >> 8); }
+    };
+    std::unordered_set<CollectedUse, Hash> seen;
+    seen.reserve(uses.size());
+    std::erase_if(uses, [&](const CollectedUse& c) { return !seen.insert(c).second; });
+    collectedLimit = std::max<size_t>(256, uses.size() * 2);
+  }
+  uses.push_back(u);
+}
+
 inline void collectName(RecordedName n)
 {
   CollectedUse u{0, reinterpret_cast<const void*>(uintptr_t(n))};
   if (usesCollector && !collectedAlready(u))
-    usesCollector->push_back(u);
+    collect(u);
 }
 
 // A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
@@ -355,11 +432,11 @@ inline void recordUse(uint8_t kind, const void* what)
     // value, which a function run leaves out, was in a build in its own process and not in a server's: FixedPointCyclicProgress's
     // ValuesPerOne, whose MaxValue an earlier asker had computed by running std::Limits<u16>::max()).
     if (kind == USE_RanBody && usesCollector && !collectedAlready({kind, what}))
-      usesCollector->push_back({kind, what});
+      collect({kind, what});
     return;
   }
   if (usesCollector && !collectedAlready({kind, what}))
-    usesCollector->push_back({kind, what});
+    collect({kind, what});
   DependencyList* r = recordingInto;
   // (what is a declaration, a scope or a record: aligned, so the kind fits in its low bits)
   const void* key = reinterpret_cast<const char*>(what) + kind;
@@ -385,23 +462,39 @@ struct CollectUses
   CollectUses()
   {
     usesCollector = &uses;
+    collectedLimit = 256;
     collectionNumber = ++collectionNumbers;
   }
   ~CollectUses()
   {
     usesCollector = saved;
+    collectedLimit = savedLimit;
     collectionNumber = savedNumber;
     if (saved)
       for (const CollectedUse& u : uses)
         if (!collectedAlready(u))
-          saved->push_back(u);
+          collect(u);
   }
   CollectUses(const CollectUses&) = delete;
 
   std::vector<CollectedUse> uses;
   std::vector<CollectedUse>* saved = usesCollector;
   uint64_t savedNumber = collectionNumber;
+  size_t savedLimit = collectedLimit;
   CollectUses& operator=(const CollectUses&) = delete;
+};
+
+// A computation whose reads are kept with its own result, which every asker shares (a declaration's type: declaredTypeOf):
+// they are in no collection around it. A later asker of that collection's answer has read the result, as one that finds it
+// kept has, so an answer's reads are the same whoever computed the result first.
+struct CollectNothing
+{
+  CollectNothing() { usesCollector = nullptr; }
+  ~CollectNothing() { usesCollector = saved; }
+  CollectNothing(const CollectNothing&) = delete;
+
+  std::vector<CollectedUse>* saved = usesCollector;
+  CollectNothing& operator=(const CollectNothing&) = delete;
 };
 
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
@@ -430,6 +523,12 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
 // its resolve runs, else none. An edit of one of their data members is built from scratch.
 inline std::unordered_set<const void*>* membersOutsideSink = nullptr;
 inline std::mutex membersOutsideMutex;
+// This thread's classes being laid out (GlobalScope::LayoutReads), and the enumerations whose enumerators a layout read (a
+// member's `std::Array<i32, E::count>`, in a class template's instance too, whose member type records it in no unit): the
+// GlobalScope's own set (Impl::enumsReadByLayouts, under membersOutsideMutex). Layouts are kept, codegen's and the evaluator's,
+// so an edit of those enumerators is built from scratch.
+inline thread_local int layoutsUnderWay = 0;
+inline std::unordered_set<const void*>* enumsLaidOutSink = nullptr;
 
 template<typename C>
 inline Span<Decl*> membersRead(C* c)
@@ -443,6 +542,41 @@ inline Span<Decl*> membersRead(C* c)
     membersOutsideSink->insert(c);
   }
   return c->members;
+}
+
+// The data member that a designator names (Impl::designatedMember), and the anonymous structs and unions it is in, outermost
+// first; member null for none.
+struct DesignatedMember
+{
+  VariableDecl* member = nullptr;
+  std::vector<ClassDecl*> in;
+};
+
+// Whether two members that a list names in class c are of one union, c or an anonymous one in it, which holds one of them.
+inline bool ofOneUnion(const ClassDecl* c, const DesignatedMember& a, const DesignatedMember& b)
+{
+  for (size_t i = 0; i < a.in.size() && i < b.in.size() && a.in[i] == b.in[i]; ++i)
+    c = a.in[i];
+  return c->keyword == Kw::union_;
+}
+
+// An enumeration's enumerators read by position, not through a name (whether a switch names them all, count, isValid() and
+// an enumerator's name of a value evaluated, enumerators(E), `using enum E;` in a function): recorded as a class's member list
+// is (USE_ClassMembers), so that a compile server's edit of the enumerators finds what read them.
+inline Span<Decl*> enumeratorsRead(EnumDecl* e)
+{
+  if (!recordingDependencies)
+    return e->enumerators;
+  recordUse(USE_ClassMembers, e);
+  if ((!recordingInto && membersOutsideSink) || (layoutsUnderWay && enumsLaidOutSink))
+  {
+    std::lock_guard lock(membersOutsideMutex);
+    if (!recordingInto && membersOutsideSink)
+      membersOutsideSink->insert(e);
+    if (layoutsUnderWay && enumsLaidOutSink)
+      enumsLaidOutSink->insert(e);
+  }
+  return e->enumerators;
 }
 
 #include "Scope.hpp"
@@ -472,8 +606,6 @@ namespace resolver_detail
                                    // ambiguous ([class.member.lookup] 6), which the walker, knowing the bases' arguments, reports
     bool twiceQualifier = false;   // twiceOf is the qualifier's class, whose injected class name two bases have (`Box::make()`)
   };
-
-#include "InlineVector.hpp"
 
   // Template parameter -> type, for members seen through an instantiation like Vector<int>.
   struct Subst
@@ -554,6 +686,7 @@ struct GlobalScope::Impl
 #include "GlobalScopeImpl.inl"
 #include "Indexer.hpp"
 #include "Lookup.hpp"
+#include "AudienceLists.hpp"
 #include "TypeOfAst.hpp"
 #include "AccessChecker.hpp"
 #include "Interpreter.hpp"

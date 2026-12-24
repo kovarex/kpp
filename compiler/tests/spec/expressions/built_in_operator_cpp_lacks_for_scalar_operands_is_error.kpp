@@ -1,0 +1,47 @@
+// spec: a built-in operator that C++ lacks for its scalar operands is an error where it is written ([over.built], [expr.unary.op] to [expr.ass]): `-p` and `~p` of a pointer, `~f`, `f % 2.0` and `f << 1` of a double, `-nullptr` (also in a template argument, which picked Box's specialization for nullptr) and `nullptr < nullptr`, `b <=> 1` of a bool, `++b` of a bool, `p += 1.5` and `f %= 2`, `*v` of a void*, `p == q` of pointers to two types, `p == ZERO` of a constant 0 of kpp's own, which no null pointer constant is (a C header's macro of a literal 0 is: interop/c_header_zero_macro_compared_with_a_pointer), `fn == v` of a pointer to a function and a void* (clang's and GCC's extension in a body, refused in a requirement); until 2026-12-14 kpp took each without a word: `f % 2.0` was LLVM's frem (1.5), `nullptr < nullptr` false, `Box<-nullptr>::size` 2, and the rest IR that clang refused ("integer constant must have integer type") or code generation's "not supported"
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:31: error: no built-in - takes int32*: C++'s unary - takes a number ([expr.unary.op] 8)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:32: error: no built-in ~ takes int32*: C++'s ~ takes an integer ([expr.unary.op] 10)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:33: error: no built-in ~ takes double: C++'s ~ takes an integer ([expr.unary.op] 10)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:34: error: no built-in % takes double and double: C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:35: error: no built-in << takes double and int32: C++'s shift takes two integers ([expr.shift] 1)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:36: error: no built-in - takes nullptr_t: C++'s unary - takes a number ([expr.unary.op] 8)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:37: error: no built-in < takes nullptr_t and nullptr_t: C++'s < orders two numbers, or two pointers of a common pointer type: no std::nullptr_t and no pointer to a member ([expr.rel] 2)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:38: error: no built-in <=> takes bool and int32: C++'s <=> orders two numbers (a bool only with a bool), or two pointers to objects of a common pointer type ([expr.spaceship] 2, 7, 8)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:39: error: no built-in ++ takes bool: C++'s ++ takes a number other than bool, or a pointer to an object ([expr.pre.incr] 1, [expr.post.incr] 1)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:40: error: no built-in += takes int32* and double: C++'s += changes a number by a number, or a pointer to an object by an integer ([expr.ass] 6)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:41: error: no built-in %= takes double and int32: %= is % and an assignment, and C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:42: error: no built-in * takes void*: a void* points to no object in C++: convert it to the pointer it holds first ([expr.unary.op] 1)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:43: error: no built-in == takes int32* and int64*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:44: error: no built-in == takes int32* and int32: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:45: error: no built-in == takes void()* and void*: a pointer to a function and a void* have no common pointer type in C++ ([expr.type] 4): cast the void* to the function's pointer type
+// error: built_in_operator_cpp_lacks_for_scalar_operands_is_error.kpp:46: error: no built-in - takes nullptr_t: C++'s unary - takes a number ([expr.unary.op] 8)
+template<auto N> struct Box { static constexpr i32 size = 1; };
+template<> struct Box<nullptr> { static constexpr i32 size = 2; };
+using Fn = void (*)();
+i32 main()
+{
+  i32 x = 5;
+  i32* p = &x;
+  i64* q = nullptr;
+  void* v = p;
+  f64 f = 7.5;
+  bool b = true;
+  const i32 ZERO = 0;
+  Fn fn = nullptr;
+  (void)(-p);
+  (void)(~p);
+  (void)(~f);
+  (void)(f % 2.0);
+  (void)(f << 1);
+  (void)(-nullptr);
+  (void)(nullptr < nullptr);
+  (void)(b <=> 1);
+  ++b;
+  p += 1.5;
+  f %= 2;
+  (void)(*v);
+  (void)(p == q);
+  (void)(p == ZERO);
+  (void)(fn == v);
+  return Box<-nullptr>::size;
+}

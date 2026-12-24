@@ -27,7 +27,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   whole program (in a function body, the walk's lookup); where it finds none, it declares the class in the namespace
   around the declaration, as C++ does ([basic.scope.pdecl] 7): `class Cache* getCache();` in one file and `Cache*
   getCache() { ... }` in another are one function, and Cache is opaque unless a file defines it, as C++'s is
-  incomplete (`sizeof(struct Missing)` is an error).
+  incomplete (`sizeof(struct Missing)` is an error). One that the imported C headers write so (`typedef struct Handle
+  Handle;`, `struct Handle* next;` in a struct) is declared by them in the global namespace, and `struct Handle*` in
+  any namespace names it.
 - **Order-independent.** The order of declarations does not matter, but for the order in which globals are built.
   A cycle that cannot be resolved (A contains a B by value and B an A) is an error.
 - **Globals** are built at startup in definition order within a file (a global's initializer may read, directly or
@@ -38,9 +40,19 @@ Clang's model, one file at a time with every name declared before its use, canno
   vtable pointers, which no constant of the shared text can name, is built before every other startup function, by
   the constructor the interpreter ran). Every global is built, whether anything reads it or not (an initializer that
   registers something runs, as in C++): globals of namespaces and static data members of classes that are no
-  templates; a static member of a class template when an instance of it is used, and every one of an instance an
-  explicit instantiation names (`template class LuaStruct<MapSettings>;`), built where that is written, in the order
-  of the members' definitions.
+  templates; a static member of a class template when an instance of it is used, built where its definition is; every
+  one of an instance that an explicit instantiation names (section 3, "Explicit instantiations"), built where that is
+  written, in the order of the members' definitions, whatever names it first; and one specialized for an instance
+  (`template <> i32 Registry<i64>::loaded = registerIt();`), built where that is written. A static member of a class
+  template's instance, or of an explicit specialization, is built before the globals whose initializers name it, as
+  clang and gcc build them (C++ leaves their order unspecified, [basic.start.dynamic] 1): `static i32 value = N +
+  Sum<N - 1>::value;` gives Sum<100>::value 5050, and a global that names `Late<5>::value` before Late's template in
+  its file reads it built; the rest keep the order above (of a cycle of such names, the one first in that order is
+  built last). A function defined with GCC's constructor attribute (`private __attribute__((constructor)) void check()
+  {...}`, `[[gnu::constructor]]`) runs at startup before the globals of its file are built, such functions in the order
+  of their definitions, as GCC and clang run them; one with a priority, on a declaration, a member, a template or a
+  function with parameters is an error, and so are the destructor, cleanup and init_priority attributes, which would run
+  code at another time.
 - **`thread_local`** (a global, a static member or a local) is one object per thread, built by each thread at its
   first use (a local at its first pass), not at startup, and destroyed when the thread ends, the last built first,
   with the temporaries its initializer extended after it (kpp_thread_atexit: on Windows a fiber-local slot's
@@ -89,15 +101,34 @@ Clang's model, one file at a time with every name declared before its use, canno
   `template` before dependent names are not needed.
 - **SFINAE stays**, since imported C++ libraries rely on it: a candidate whose substitution fails is removed, as C++
   removes it. kpp's own code writes `requires`; `EnableIf` and `VoidT` stay in the library for imported code.
+  - A constant that a type of the signature writes takes part, as a type does ([temp.deduct] 8): a template argument
+    (`Helper<Data (*)(), &T::info>*`, `Size<sizeof(T::field)>*`) or an array's length that has no type for the deduced
+    arguments, does not convert to its parameter's type or does not fit it removes the candidate, also where the type
+    drops it (`VoidT<Size<sizeof(T::field)>>`). So it is in a constant parameter's type, a default template argument, a
+    requirement and a partial specialization's pattern.
+  - So does a template argument written in an expression of the signature, a call's explicit one or a name's
+    (`decltype(tag<typename T::Row>(0))`, `Holder<T::count>::value`): one that names nothing for the deduced arguments
+    removes the candidate, and the call is never of another overload with the argument left out.
+  - An alias template's type takes part as it is for its arguments (`InfoOf<T>*`, for `template<typename T> using InfoOf
+    = Helper<Data (*)(), &T::info>`), those that it drops and its default arguments too.
+  - So does access: a name that the template may not use for the deduced arguments (`&T::info`, `typename T::Id` or
+    `T::info()` of a private member) removes the candidate, as a name that the class does not have does. It forms where
+    the class befriends the template or a class around it. A name that an alias template writes is the alias's own use,
+    whoever names the alias.
+  - One that has a type, but that the compiler cannot evaluate, tells nothing. It is an error where the choice depends
+    on it: "this constant in the type of f cannot be evaluated for T = X, so whether the call may take it is not known".
 - **Constraints.** A requires clause is evaluated for a call's deduced arguments: its `!`, `&&`, `||` and parentheses
   over traits (`isIntegral<T>`), concepts, boolean variable templates (`hasBegin<C>`), requires-expressions (each
-  requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). A part
-  whose arguments do not form (`decltype(declval<T>().str())` for a T without `str()`) is false, as C++'s substitution
-  failure is. A clause naming something not declared, or one that cannot be evaluated once every argument is known,
-  is an error, never a silent pass; while an argument is still dependent, the clause waits. A call of a function
-  nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has none of); a
-  call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one that finds
-  nothing there is a substitution failure.
+  requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). Its names
+  are looked up for those arguments: `Holder<F>::Value` is the Value of the specialization of Holder that F picks. A
+  part that does not form for them (`decltype(declval<T>().str())` for a T without `str()`, `Holder<F>::Value == 7`
+  where that specialization declares no Value) is false, as C++'s substitution failure is, and so is a `!` over it,
+  which C++ takes for one atomic constraint with it. A clause naming something nothing declares (a member that neither
+  the class template nor any of its specializations declares), or one that cannot be evaluated once every argument is
+  known, is an error, never a silent pass; while an argument is still dependent, the clause waits. A call
+  of a function nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has
+  none of); a call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one
+  that finds nothing there is a substitution failure.
   - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's
     `template<Small... Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack.
     A constrained placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a
@@ -136,9 +167,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     implicit operator=: "an int32 does not convert to Foo: no constructor of Foo takes one, and an aggregate takes its
     values in braces (Foo{...})". Braces and parentheses initialize an aggregate. A call of a single plain candidate
     has the function's result type whatever its arguments, so a call around it picks by that.
-  - A class template or an alias template named with too few or too many template arguments is an error ([temp.arg]
-    4): "Pair takes 2 template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes
-    at least 1 template argument, 0 given". A default written on another declaration of the template counts; a
+  - A class template, an alias template or a variable template named with too few or too many template arguments is
+    an error ([temp.arg] 4), in a type, in a qualifier (`Box<i32, i32>::size`) and in an expression: "Pair takes 2
+    template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes at least 1 template
+    argument, 0 given". A default written on another declaration of the template counts; a
     nested class template's count is its own parameters', not its enclosing template's. Template arguments for a
     class or an alias that is no template are an error too: "Plain is not a template: it takes no template arguments,
     1 given". An alias's own name in its type is what is around the alias (`using Option = Option<T>;`).
@@ -158,9 +190,38 @@ Clang's model, one file at a time with every name declared before its use, canno
   call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. Two
   partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
   type is named.
-- A template argument that reads both as a function type and as a call (`Holder<std::size(values)>`; the parser keeps
-  both) is the call where a name of the type reading is no type (a function, a variable, an enumerator, a constant
-  parameter), as in C++ ([temp.arg] 2 prefers the type only where both readings are valid).
+- A partial specialization of a class or variable template one of whose parameters no argument it writes deduces
+  (the parameter only in a value computed from it, `F<BoolConstant<isInt<T>>>`, in a name qualified by it, in a
+  decltype, or in no argument) never matches, and is an error where it is declared, as C++ makes it ill-formed
+  ([temp.spec.partial.match] 3).
+- A template argument that reads both as a function type and as a call or a built-in type's cast
+  (`Holder<std::size(values)>`, `Pick<bool(flag)>`; the parser keeps both) is the call or the cast where a name of the
+  type reading is no type (a function, a variable, an enumerator, a constant parameter), and the function type where
+  each is a type, as in C++ ([temp.arg] 2 prefers the type only where both readings are valid).
+- A template argument of the other kind than its parameter is an error where it is written: a value for a type
+  parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
+  ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
+  template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
+  template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
+- A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
+  pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
+  enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
+  "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a function
+  template it is written for is no candidate while the call has another.
+- **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
+  instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
+  static member of the instance at startup, those of the classes nested in it too, and `template i32
+  Registry<i32>::loaded;`, by its type and name, that one. An instance or a member that a specialization defines is
+  the specialization's: nothing more is built. A function's (`template i32 twice<i32>(i32);`) and `extern template`
+  ask for nothing, as each instance is made once, where it is used; the names in them are not looked up. Errors:
+  - one that defines something, a body or an initializer: "an explicit instantiation (`template` with no parameters
+    after it) defines nothing: write `template <>` for a specialization, the parameters for a template, or no
+    `template`";
+  - one that names no instance: a class without its arguments, a class that is no template's instance, a variable that
+    is no static data member of one or has another type than is written;
+  - one written in a class or a function, and `private` before one (section 15);
+  - a variable template's: "the explicit instantiation of a variable template is not built yet (an instance that is
+    used is made without it)".
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
   named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
   (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts
@@ -174,9 +235,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   one as that copy-initialization makes it, by an implicit constructor the evaluator runs (`lengthOf<"hello">()`).
 - **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its
   object (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that
-  value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is not a const value
-  has its own object per argument list; one whose initializer is no constant, built at startup, is an error: not
-  built yet.
+  value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is neither constexpr nor
+  const is no constant: its object per argument list starts with that value. One whose initializer is no constant, built
+  at startup, is an error (an explicit specialization's too where nothing names it): not built yet.
 - **Instantiation depth:** a function instance asked for through a chain of more than 64 instances, each asked for by
   the previous one's body, is an error naming the last two, so that a template that instantiates itself with ever
   larger arguments stops. C++ allows 1,024 nested instantiations but counts fewer of them (a function body's calls
@@ -187,7 +248,9 @@ Clang's model, one file at a time with every name declared before its use, canno
 
 - **No C++ std.** kpp's library is smaller and written in kpp: one UTF-8 `String` with the small-string optimization (no
   traits, character type or allocator parameters; allocators passed at run time), Vector, SmallVector, HashMap,
-  Optional, Span, UniquePtr, Function, text output, sorting, and wrappers of files and the OS. No iostreams. Its rules
+  Optional, Span, UniquePtr, Function, text output, sorting, and wrappers of files and the OS. Small streams: what C++
+  code reads and writes through iostreams (InStream, OutStream, file and string streams, cout, the formatting state and
+  manipulators, as libstdc++'s in the C locale), without locales, stream buffers or wide streams. Its rules
   are written out, self-contained, in [stdlib/](stdlib/), the specification;
   [stdlib-conformance.md](stdlib-conformance.md) lists where the code does not meet it yet.
 - **The C++ standard's guarantees.** Each library type that a std type converts to keeps the guarantees the C++
@@ -213,8 +276,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   is !(a == b)"; Walker::checkNotEqualOperator), since a written one can only repeat `==` or disagree with it. An
   `operator!=` returning another type is allowed: a SIMD mask or an expression object, where C++'s rewrite does not
   apply. The converter drops a bool `operator!=` where it is provably the negation of its scope's `==` of the same
-  parameters (`= default`, `!(*this == p)`, a body whose terms are the `==`'s negated), makes it the `==` where its
-  scope has none, and lists the others for review (ProgramPasses.inl, withNotEqualsDropped).
+  parameters (`= default`, `!(*this == p)`, a body whose terms or statements are the `==`'s negated), makes it the `==`,
+  each return negated, where its scope has none or where that `==` is `!(a != b)` (which goes), drops one declared beside
+  an `==` with neither ever defined, and lists the others for review (ProgramPasses.inl, withNotEqualsDropped): those
+  stay as written, kpp's error above. One declared in one file and defined in another is decided at its definition, and
+  its declaration goes with it (a partial specialization's own, not its template's). A virtual one goes so only where
+  no class that may derive from its class (an alias read as the type it names, a base that is a template parameter as
+  any class) has an override of `==` or `!=` taking that `==`'s parameter type (C++ overrides the two apart, kpp has
+  one `==`), and otherwise only where it is `!(*this == p)`.
 - **Literal suffixes** are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a std::String
   (`L"text"sv` a std::WStringView, `L"text"s` a std::WString), the parser's call of `std::operator""sv` or
   `std::operator""s` with the literal and its length, its zeros counted. Any other suffix not starting with `_` is an
@@ -290,6 +359,11 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   makes no constant, so a use of the name is an error. A choice's or a comma expression's type is that of the operands
   that give its value. A character literal is a number, C's int (`('f')<<8`); one of two to four characters is the int C
   compilers make of it (`'PSOC'`, 0x50534F43). A list (values with commas between them outside parentheses) is no
+  constant. A list in braces named for a type as POSIX names pthread.h's static initializers (the name in lower case,
+  its `_INIT` or `_INITIALIZER` made `_t`: PTHREAD_ONCE_INIT pthread_once_t's, PTHREAD_MUTEX_INITIALIZER
+  pthread_mutex_t's) is a constant of that type, where the headers declare it and each value is a number, a constant,
+  NULL or a list of such values in braces of its own (glibc's `{ { 0, 0, 0, 0, PTHREAD_MUTEX_TIMED_NP, 0, 0, { 0, 0 } }
+  }`): its value is what C's initializer makes, braces kept where C has them. Any other list in braces is no
   constant. A body whose value is the place of its use (`__LINE__`, `__FILE__`, `__COUNTER__`, through a function-like
   macro) is no constant, as kpp has no use of a macro to expand it at: the import expands each such body twice, on other
   lines of another file, and keeps the ones that come out the same.
@@ -298,14 +372,15 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   where that one is (glibc's `#define __BYTE_ORDER __LITTLE_ENDIAN`). A system header's macro that is a call (glibc's
   `#define SIGRTMIN (__libc_current_sigrtmin ())`) or a member's path (`#define input_event_sec time.tv_sec`) is no
   constant: a converted C library has it written out where its code names it. A macro that casts an integer to void*
-  (`#define MAP_FAILED ((void *) -1)`, dlfcn.h's RTLD_DEFAULT) is a void* constant of the value C's cast makes, and
-  one that casts an integer to a function pointer type it writes out (`#define SIG_IGN (void (*)(int))1`) a constant
-  of that type; stddef.h's NULL is none (kpp writes nullptr), and a header's macro of NULL (`#define
-  WINHTTP_NO_REFERER NULL`) is a null pointer constant, `const auto NAME = nullptr;`, which converts to every pointer
-  type. A macro of a variable's name (libepoxy's `#define glBindBuffer epoxy_glBindBuffer`, a pointer to the function
-  that the library sets at the first call through it) is a reference to the variable, `auto& glBindBuffer =
-  epoxy_glBindBuffer;`, which a use reads and writes as C's does; one of an implementation's internal variable (macOS's
-  and FreeBSD's `#define stdin __stdinp`) is none, as the standard library has those names itself.
+  (`#define MAP_FAILED ((void *) -1)`, dlfcn.h's RTLD_NEXT) is a void* constant of the value C's cast makes, and one
+  that casts an integer to a function pointer type it writes out (`#define SIG_IGN (void (*)(int))1`) a constant of
+  that type; stddef.h's NULL is none (kpp writes nullptr), and a header's macro of NULL (`#define WINHTTP_NO_REFERER
+  NULL`) or of what NULL is, the literal 0 cast to void* (`#define VK_NULL_HANDLE ((void*)0)`), is a null pointer
+  constant, `const auto NAME = nullptr;`, which converts to every pointer type. A macro of a variable's name
+  (libepoxy's `#define glBindBuffer epoxy_glBindBuffer`, a pointer to the function that the library sets at the first
+  call through it) is a reference to the variable, `auto& glBindBuffer = epoxy_glBindBuffer;`, which a use reads and
+  writes as C's does; one of an implementation's internal variable (macOS's and FreeBSD's `#define stdin __stdinp`) is
+  none, as the standard library has those names itself.
 - **C constructs the import takes:** unions (one block of storage, every member at offset 0), anonymous struct and
   union members, `typedef struct { ... } Name;`, `(void)` parameter lists, MSVC's `__intN`, calling conventions and
   `__declspec`. MS C's anonymous member of a named struct type (`MONITORINFO;` inside MONITORINFOEXW) is, as a
@@ -324,9 +399,16 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   Itanium's, as clang's two layout builders have it. A form not understood, and a pragma that lays structs out
   another way (`ms_struct`, `align`, `options`), is an error, and so are bit fields under a packing that matters off
   Windows.
+- **`[[packed(N)]]`** after `struct`, `class` or `union`, or before the keyword, lays a kpp class out as `#pragma
+  pack(N)` lays a C++ class out, by the same rules: each member's alignment, a base class's and the vtable pointer's
+  among them, is at most N, but for a required alignment on MSVC's layout; the class's alignment is at most N and its
+  size a multiple of it (`struct [[packed(2)]] WaveFormat { u16 tag; u16 channels; u32 rate; ... }` is 18 bytes,
+  `rate` at 4). N is 1, 2, 4, 8 or 16. `[[packed(1)]]` is not `[[packed]]` where an alignment is written on a member
+  (Itanium's pack lowers it, GCC's packed keeps it) or a member's type has a required alignment (MSVC's pack keeps
+  it). Another N, one on anything but a class, and one beside `[[packed]]` are errors.
 - **GCC's `packed` and `aligned` attributes** (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
-  `aligned`: 16), in an imported header and in kpp code alike (the converter writes C's), belong where GCC and clang
-  put them:
+  `aligned`: 16; in brackets too, `[[gnu::packed]]`, `[[using gnu: packed, aligned(16)]]`), in an imported header and
+  in kpp code alike (the converter writes C's), belong where GCC and clang put them:
   - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have alignment
     1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it keeps; the
     class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed, aligned(2)))` is 6
@@ -350,7 +432,8 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   - the bit fields of a struct packed by GCC's attribute off Windows (GCC puts each at the next free bit, across their
     type's boundaries), and a packed bit field. Windows' targets lay them out as MSVC does, a `[[packed]]` class's
     units, which a `[[packed]]` class keeps on every target;
-  - a typedef with an alignment of its own or with GCC's `mode` (another size: `typedef int register_t
+  - a typedef with an alignment of its own (GCC's aligned attribute, or MSVC's `__declspec(align(N))` before its type:
+    `typedef __declspec(align(16)) T Type;`) or with GCC's `mode` (another size: `typedef int register_t
     __attribute__ ((__mode__ (__word__)));` is 8 bytes on x86-64): an imported one is left out, so a use is an error;
     and a data member with `mode`. One whose aligned attribute gives its type's own alignment (`typedef int32_t cl_int
     __attribute__((aligned(4)));`) is left out too, as the parser does not know types' sizes. A mode is told apart
@@ -377,6 +460,12 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   C macro of GCC's or MSVC's noreturn attribute (libpng's PNG_NORETURN) is written as kpp's `[[noreturn]]`, at its
   uses and before a declaration whose macro takes it among its attributes; a macro defined more than once says
   noreturn where one definition does and the others are nothing.
+- **The converter and `#pragma pack`.** A class C++ defines under `#pragma pack` (`pack(N)`, `pack()`, `push` and `pop`
+  with or without a label and a value, `show`), at any scope, in a function too, is written with the pack in force at
+  its definition: `[[packed(N)]]`, and under pack(1) C's class and a class with bit fields `[[packed]]` (MSVC's units
+  on every target). What the conversion cannot carry is an error: a form it does not read, a pop of a pack another file
+  pushed, an `#include` under a pack or of a header that sets one (`pshpack2.h`), and a pack still in force at the end
+  of a file.
 - **setjmp.** A call of an imported setjmp, _setjmp, __sigsetjmp, _setjmpex, _setjmp3, savectx, qsetjmp, vfork or
   getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang marks those names): after a
   longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live across it to another value and
@@ -411,6 +500,11 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   of its own, its alignment counts, and its elements are the union's storage from its start and what follows the
   union; sizeof of a `[0]` one is 0 and a range-for over it takes no element. Alone in a union it is an error (C++
   makes that union one of no size, where every kpp object has one), and so is a member length that is no constant.
+- **Zero-length arrays.** `T[0]` (the extension clang and g++ take) is a type of its own, neither `T[]` nor any
+  `T[N]`: `isSame<T[0], T[]>` is false, a partial specialization or overload for `T[]` does not take it while one for
+  `T[0]` does, and `T[N]` deduces no N from it. Its traits are clang's builtins' (which libc++'s std traits are): an
+  object of no elements, of 0 bytes, constructed and destroyed as its element type is (isDefaultConstructible,
+  isTriviallyDestructible, isTrivial true for `i32[0]`), and isArray false.
 - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16, that lasts until
   the calling function returns, in a loop or an ended block too. A compile-time evaluation that reaches either is no
   constant.
@@ -420,18 +514,21 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   the interlocked operations with `_InterlockedCompareExchange128`, `__rdtsc`, `_xgetbv`, `__faststorefence` (a full
   fence) and the SSE operations are emitted as their instructions, never as CRT calls; clang's implicit ones
   (`__popcnt`, `_rotl8`, `__rdtsc`) are declared by the import of intrin.h, and so are those MinGW-w64's headers lack or
-  make macros (`_InterlockedCompareExchange128`, `_xgetbv`). An operation whose instruction is in an extension beyond
+  make macros (`_InterlockedCompareExchange128`, `_xgetbv`). The SSE operations are all of clang 19's xmmintrin.h,
+  emmintrin.h, pmmintrin.h, tmmintrin.h, smmintrin.h and crc32intrin.h on `__m128`, `__m128d` and `__m128i` but
+  `_mm_monitor` and `_mm_mwait`, an operating system's. An operation whose instruction is in an extension beyond
   the target's baseline (x86-64's SSE2): SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest
-  (`_mm_testz_si128` and the macros clang writes with them), AES-NI's, SHA's, WAITPKG's `_tpause`, CMPXCHG16B's
-  `_InterlockedCompareExchange128` and XSAVE's `_xgetbv`, compiles the function that uses it for that extension (its
-  definition's target features), as MSVC compiles an intrinsic in any function and clang one under
-  `__attribute__((target(...)))`; such a function is then not always inlined, since LLVM would inline it into a caller
-  compiled for the baseline. Calling it on a processor without the extension is the program's to prevent, as in C++ (a
-  cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane moves, SSE4.1's widening, blends and
-  inserts, SSSE3's abs) need none. The C++ back end writes the same features as a `target` attribute. A header's macro
-  of an intrinsic (winnt.h's `#define MemoryBarrier _mm_mfence`, MSVC's of `__faststorefence`, `#define YieldProcessor
-  _mm_pause`), the import's constant of it, is called as the intrinsic, its instruction, as C's preprocessor makes the
-  call one of the intrinsic: no library defines a function of the intrinsic's name for the constant to point to.
+  (`_mm_testz_si128` and the macros clang writes with them), SSE4.2's CRC, AES-NI's, PCLMULQDQ's, SHA's, WAITPKG's
+  `_tpause`, CMPXCHG16B's `_InterlockedCompareExchange128` and XSAVE's `_xgetbv`, compiles the function that uses it
+  for that extension (its definition's target features), as MSVC compiles an intrinsic in any function and clang one
+  under `__attribute__((target(...)))`; such a function is then not always inlined, since LLVM would inline it into a
+  caller compiled for the baseline. Calling it on a processor without the extension is the program's to prevent, as in
+  C++ (a cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane moves, SSE4.1's widening,
+  blends and inserts, SSSE3's abs) need none. The C++ back end writes the same features as a `target` attribute. A
+  header's macro of an intrinsic (winnt.h's `#define MemoryBarrier _mm_mfence`, MSVC's of `__faststorefence`, `#define
+  YieldProcessor _mm_pause`), the import's constant of it, is called as the intrinsic, its instruction, as C's
+  preprocessor makes the call one of the intrinsic: no library defines a function of the intrinsic's name for the
+  constant to point to.
 
 ### 6. Language changes from the proposal
 
@@ -498,6 +595,9 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
 8. **Attributes for the compiler's real modifiers, and checks instead of warnings.**
    - `[[noinline]]` and `[[forceinline]]`; `[[vectorcall]]`, `[[optimize]]` and `[[no_sanitize]]` are taken and do
      nothing yet. GCC's `__attribute__((noinline))`, which a converted C library keeps, is `[[noinline]]`.
+   - Brackets hold a list, each attribute read by its name (`[[nodiscard, noinline]]`). GCC's, `[[gnu::target("avx2"),
+     gnu::noinline]]` or `[[using gnu: target("avx2"), noinline]]`, are those of `__attribute__((...))`. One that kpp
+     does not know says nothing, as in C++.
    - C++'s `[[nodiscard]]` and `[[deprecated("why")]]` warn as C++ compilers do: an expression statement that
      discards a call's result where the function, or the class or enumeration it returns, is `[[nodiscard]]` (a cast
      to void says it is meant), and a call of a `[[deprecated]]` function, with its reason. They are on by default,
@@ -549,7 +649,8 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      after the first finds assigned what any pass may assign, a try's handler what its block may, a case what the
      case going on into it may. A read that only some paths reach unassigned is not judged: it reads the zero. Not
      judged: a class object, an array, a body with a goto or a label; sizeof's, decltype's and noexcept's operands and
-     `(void)x;` are no reads. Each local once, at its first such read; a template once, in its own walk; a lambda's
+     `(void)x;` are no reads, and a static member function called through the local (`x.divideUp(size, 8)`) neither
+     reads nor assigns it. Each local once, at its first such read; a template once, in its own walk; a lambda's
      body as its own (Walker::checkFlow, Resolver/FlowChecks.cpp). A local read in its own initializer is an error
      too, of any type ("the local x is read in its own initializer, before it has a value"; its address and sizeof are
      no reads), and so is a member of a scalar type that a constructor's initializers read before it is initialized
@@ -1041,7 +1142,9 @@ The converter's union for a std::variant has std::variant's API for the code it 
 `holds<T>()`, `getIf<T>()`, `emplace<T>(args...)`, `index()`, `size` (its number of alternatives) and `get<I>()`
 (`&`, `const&` and `&&`), what the stdlib's visit, variantSize and get<I> read, so a std::visit whose variant the
 converter cannot tell (it writes the others as a switch over the alternatives) visits the union as std::visit does. A
-union written in kpp has none of them, and visit or get of it is an error.
+union written in kpp has none of them, and visit or get of it is an error. A std::variant that no union can be declared
+for, a template's of its own types or of a pack, is the library's `std::Variant<Ts...>` (docs/stdlib/variant.md), a class
+with the same API, and so is one whose alternatives are an instance of such a template's.
 
 **8.6 Tests in the compiler.**
 ```
@@ -1066,8 +1169,8 @@ nothing when the build printed an error, whatever its exit code, as a test the p
 silently not run.
 
 **8.7 Suites, fixtures, dependencies and the rest of the checks.** Suites, fixtures, dependencies, generated tests
-and the checks of a UnitTest++ or Catch2 test suite are kpp's own, so such tests convert to native tests instead of
-their expanded macros. The parser writes each test, fixture class and suite registration as tokens it then reads;
+and the checks of a UnitTest++, Catch2 or GoogleTest test suite are kpp's own, so such tests convert to native tests
+instead of their expanded macros. The parser writes each test, fixture class and suite registration as tokens it then reads;
 the runner (compiler/src/tests.cpp) orders the suites when it starts.
 ```
 suite DragBuildingBelt depends DragBuilding, TransportBelt
@@ -1211,6 +1314,14 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   name once, "The core language"), a `GENERATE` a loop over its values, and `INFO` and `CAPTURE` the messages of the
   checks after them; what has no counterpart stays Catch2's macro, a compile error. `kpp --test --this-pointer` builds
   such tests before the passes convert `this`.
+- **GoogleTest's tests** convert likewise (Converter/GoogleTests.inl), in a file that includes GoogleTest's or
+  GoogleMock's header, itself or through a converted one: `TEST(Suite, Name)` is `test Suite_Name`, `TEST_F(Fixture,
+  Name)` `test Fixture_Name : testing::Running<Fixture>`, an `EXPECT` `check` and an `ASSERT` `require` (which ends
+  the test, where GoogleTest's returns from its function), and what is streamed into one its message. A fixture's
+  `SetUp()` and `TearDown()`, the numbers compared within a tolerance and `GTEST_SKIP` are of kpp's library
+  [testing](../libraries/testing/README.md), which the converted program uses (`use("testing")` in its build.kpp, or
+  `--library-root testing DIR`, with `--this-reference-library testing` beside `--this-pointer`). `TEST_P`,
+  `EXPECT_THAT`, death tests and GoogleMock stay macros, compile errors.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on
@@ -1434,7 +1545,8 @@ are plain accesses.
   C++ can call the two ambiguous (`t(4)` with `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the
   operator).
 - An array captured by copy is copied element by element.
-- A variable template that is not const is one object for each arguments, linkonce, from a constant initializer; one
+- A variable template that is not const is one object for each arguments, linkonce, from a constant initializer, a
+  number, a class object or an array; one that is a reference is what it refers to, whose address is a constant. One
   built at startup is a compile error.
 - The built-in subscript takes the pointer on either side: `2[a]` is `a[2]`, its left operand evaluated first.
 - A character literal of two to four characters is an `int`.
@@ -1695,16 +1807,20 @@ outside an #if group cannot be merged, so a name spelled per platform is one spe
   a brace list or an enum, a constructor's initializer, `|| condition` in an `if`) is widened, on both alike, to the
   statement or declaration around it, which each platform then has whole: `if constexpr (config::platform ==
   Platform::Windows) { ... }` and `... Linux) { ... }` blocks, or a `when` declaration for each (a constructor, an
-  enum, a variable). The statement's other groups are inside it with their marks, and the configurations' merge after
-  it merges them there. The platform merge writes each group's marks back as they stood, so that the configurations'
-  merge after it cuts each configuration's text alike.
+  enum, a variable). So is a group whose text closes a bracket of the code before it, or leaves one open, on either
+  platform: `...; } else {` is widened to the whole if statement, `do {` to its `} while (...);`. A text whose brackets
+  still have no end in it is an error. The statement's other groups are inside it with their marks, and the
+  configurations' merge after it merges them there. The platform merge writes each group's marks back as they stood, so
+  that the configurations' merge after it cuts each configuration's text alike.
 - The forward declarations a converted file keeps at its top (a class no file of the platform defines) are all
   platforms' together, one platform's own `when` that platform.
 - A file of one platform's build alone, or whose code is all in #if groups the other platforms leave out, is that
   platform's: its files `requires config::platform == Platform::Windows`, its text as converted.
 - C libraries are converted for every platform too (--c-sources with --convert-platform: the build's defines and
   clang's predefines as C) and merged by config::platform, each C macro's use marked as a C++ file's are. Their own
-  differences are source edits. Texts that differ in comments alone are Windows'.
+  differences are source edits. Texts that differ in comments alone are Windows'. A port's merged text is checked
+  against each platform's own conversion (tools/ports/check-merge.py): with its choices made for the platform, each file
+  is the platform's own, token by token, and any other is an error.
 - The POSIX and Apple headers a platform's code includes are imports by their paths, that platform's alone; a header
   only another platform's #if branch includes is no file of this one; each platform's build leaves out the other's
   files.
@@ -1745,10 +1861,11 @@ Distinct fixed types, with names that say their size, and every size unsigned.
   that same type (`typedef uint8_t u8;`, `typedef int32_t i32;`), keeps one for another type (an error), and renames a
   local or parameter of such a name (`size_t i16` is `usize i16_`).
 - **C's names are for C interop.** These are `int`, `unsigned`, `short`, `long`, `long long`, `signed char` and
-  `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`, `ptrdiff_t`, `intptr_t` and `uintptr_t`. They
-  are kept, with C++'s meanings, for the imported C headers and `extern "C"` declarations and blocks (a binding's
-  aliases and C struct mirrors go there too). Elsewhere they are deprecated: `kpp --c-type-warnings` warns at each one,
-  naming kpp's type. Open: whether the warning goes on by default, and whether it becomes an error.
+  `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`, `intmax_t`
+  and `uintmax_t`. They are kept, with C++'s meanings, for the imported C headers and `extern "C"` declarations and
+  blocks (a binding's aliases and C struct mirrors go there too). Elsewhere they are deprecated: `kpp
+  --c-type-warnings` warns at each one, naming kpp's type. Open: whether the warning goes on by default, and whether it
+  becomes an error.
 - **The types are C++'s, distinct.** `char`, `signed char` and `unsigned char` are three types, and `int`, `long` and
   `long long` are three ("The core language", "Types", has the rules). `long` is as wide as the target's C `long`: 32
   bits on Windows, 64 on LP64 targets; kpp has no other name for it, nor for `unsigned long` and `long double`.
@@ -1762,14 +1879,14 @@ Distinct fixed types, with names that say their size, and every size unsigned.
 
 **What the converter writes.** `uint32_t` is `u32`, `int32_t` `i32`, and so on for each fixed C type; `int` is `i32`,
 `unsigned char` `u8`, `unsigned int` and `unsigned` `u32`, `long long` `i64`, `unsigned long long` `u64`, `unsigned
-short` `u16`, `short` `i16`; `size_t` is `usize`, `ptrdiff_t` and `intptr_t` `i64`, `uintptr_t` `u64`; `float` is
-`f32` and `double` `f64`. `long` and `unsigned long` stay: C's long is a type of its own, so writing `i32` would
-change the type (an overload, a `long*` for InterlockedIncrement). C's names stay inside `extern "C"` declarations
-and blocks, in literals and comments, for plain `char` and `long double`, in the C libraries (converted by C's rules)
-and in bindings, which are C interop. The names the converter writes itself and macro expansions are renamed too: it
-is a pass over the converted text. Each rename changes no type, so the IR is unchanged. The standard library writes
-kpp's names; C's stay in stdlib/clib (the C library's own interface), in `extern "C"`, and for `long`, `unsigned
-long` and `long double`.
+short` `u16`, `short` `i16`; `size_t` is `usize`, `ptrdiff_t`, `intptr_t` and `intmax_t` `i64`, `uintptr_t` and
+`uintmax_t` `u64`; `float` is `f32` and `double` `f64`. `long` and `unsigned long` stay: C's long is a type of its own,
+so writing `i32` would change the type (an overload, a `long*` for InterlockedIncrement). C's names stay inside
+`extern "C"` declarations and blocks, in literals and comments, for plain `char` and `long double`, in the C libraries
+(converted by C's rules) and in bindings, which are C interop. The names the converter writes itself and macro
+expansions are renamed too: it is a pass over the converted text. Each rename changes no type, so the IR is unchanged.
+The standard library writes kpp's names; C's stay in stdlib/clib (the C library's own interface), in `extern "C"`, and
+for `long`, `unsigned long` and `long double`.
 
 **Sizes are u64.** Containers' sizes and indices are unsigned, and 64 bits wide on every target, with no switch: one
 String and one Vector everywhere, `usize` is `u64`, and C++'s `size_t` maps to `usize` with no type change (section
@@ -1862,8 +1979,13 @@ format), each conversion its argument as the piece that writes it:
   read by `%u` keeps its `u32(x)`.
 - `%s` is the String a `.c_str()` came from, C text the pointer itself (a `.c_str()` or `.what()` call's whatever the
   class), and an unknown type's `(const char*)(x)`, as printf read it. `%5.2f` is `alignRight(fixed(x, 2), 5)`, `%08x`
-  `hex(x, 8)`, `%#010x` `"0x", hex(x, 8)`, `%c` `char(x)`, `%p` `address(p)`. A `*` width is the argument before the
-  value, the piece's width. `::` goes before a library name that a member, local or parameter hides.
+  `hex(x, 8)`, `%#x` `withPrefix(hex(x))`, `%#010x` `zeroPadded(withPrefix(hex(x)), 10)`, `% d` `withSpace(x)`, `%.4d`
+  `minDigits(x, 4)`, `%.8s` `counted(p, 8)`, `%c` `char(x)`, `%lc` `wideChar(x)`, `%p` `address(p)`. A `*` width or
+  precision is the argument before the value, any expression, which the piece takes after it: `"%*s", depth * 2, name` is
+  `alignRight(name, depth * 2)`. A flag that C ignores for the conversion (`+` of `%u`) writes nothing. In a program with
+  trio the ` ` and `#` flags, a precision of an integer or a literal one of text, a `*` one of a number, `%0*d`, `%lc`
+  and `+` of an unsigned conversion stay calls of ssprintf, whose text is trio's. `::` goes before a library name that a
+  member, local or parameter hides.
 - std::to_string is chosen by the overload C++ calls for its argument: an integer's is `toString(x)`, a floating
   value's `toString(fixed(x, 6))` (std::to_string writes C's `%f`), and a value whose type the converter does not know
   a template of the program's that picks among those by the type the compiler knows.
@@ -1874,8 +1996,8 @@ format), each conversion its argument as the piece that writes it:
   C-variadic, its calls too. A format chosen at run time passes as one piece of a run-time formatting call, or the
   format alone as C text.
 - Left as C writes them, each counted in the conversion report: a write into a buffer (`snprintf`, `sprintf`), a
-  conversion without a piece (the ' ' and `'` flags, `%E` `%G` `%a`, precision on integers and strings, wide strings),
-  and calls inside macros whose expansion the rewrite does not see.
+  conversion without a piece (the `'` flag, `#` of a floating conversion, `%E` `%G` `%a`, `%Lf`), and calls inside
+  macros whose expansion the rewrite does not see.
 
 **{fmt} as pieces.** A `fmt::format` call with a literal format, `FMT_STRING(literal)`, `fmt::runtime(literal)` (whose
 fields the pieces check when compiling, where {fmt} checks them when it runs) or a macro that is its one argument
@@ -1947,11 +2069,21 @@ field its argument as the piece that writes it:
   enumeration's number (`u8(x)`, as the pieces write it: the run-time format refuses an enumeration), the member's value
   of a class whose formatter writes one, and a value of unknown type fmtText(x) where the program has the formatter of
   every enumeration.
+- {fmt}'s functions that take their values as one argument read their format when the program runs too, and are the
+  run-time format: `fmt::vformat(format, fmt::make_format_args(values...))` is `std::formatRuntime(format, values...)`,
+  `fmt::vformat_to(out, format, ...)` `std::formatRuntimeTo(out, format, values...)` and `fmt::vprint(format, ...)`,
+  after a stream too, `std::print(std::formatRuntime(format, values...))`. A program's own format functions whose format
+  is any text (OpenImageIO's `template<typename Str, typename... Args> std::string format(const Str& fmt, Args&&...
+  args)`) pass theirs on so: they stay the templates they are, `values...` the pack, and their calls as written.
+- {fmt}'s names are read after a leading `::` too (`::fmt::format`, where a namespace around the call has an `fmt` of its
+  own, whose functions are the program's).
 - Left as they are, counted in the conversion report: `{:x}` and `{:b}` of a signed value or one of unknown type (a
   negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` and a fmt::join's floating element (the
   library's shortest text, positional to 1e16, where {fmt} chose the shorter form), options on a fmt::join's field,
   another time field, fmt::localtime (kpp has no time zones), a text's precision where the conversion is not given the
-  program's {fmt} version, and a format chosen at run time that fmt::print or a program's format function takes.
+  program's {fmt} version, a format chosen at run time that fmt::print or a program's format function takes, and a
+  vformat, vformat_to or vprint whose values are made elsewhere (a parameter of type fmt::format_args) or that takes a
+  locale.
 
 **How a Text is built.**
 - **What a Text is:** stdlib/core/Text.kpp, which the compiler builds directly as it does InitializerList: a pointer to
@@ -2012,10 +2144,171 @@ field its argument as the piece that writes it:
   consteval conversion to a deduced function template's parameter (`CountedFormat<sizeof...(A)>`) is evaluated for the
   call's deduced arguments.
 
-### 15. File-local names: `private` at file scope
+### 15. Visibility: who sees a name
+
+Every name has one audience, the code that may name it, and `private(AUDIENCE)` before its declaration says which one.
+With nothing written a name is the program's (a scoped library's name its users', as `zlib::name`, section 16), and a
+class's member is its class's, as in C++. Bare `private` is the narrowest audience of its place: the file's at namespace
+scope, the class's on a class's label. So each audience beside these is one more word, and code written without it
+means the same.
+
+| Audience | Written | Who may name it | |
+|---|---|---|---|
+| program | nothing | every file; a scoped library's users as `zlib::name` | built |
+| library | `private(library)` | every file of the declaring library, its tests included; in the program, the program's files | built (below) |
+| package | `private(package)` | the files of the declaring file's directory and of its subdirectories (its package and their packages, "Code packages") | built (below) |
+| namespace | `private(namespace)`, in a named namespace's block | code in that namespace and in the namespaces inside it, in any file | not built yet |
+| file | `private`, or `private(file)` | the declaring file's code | built (below) |
+| class | `private:`, or `private(class):` | the class's members and friends; with an audience on the label, `private(package):`, that audience's code too | built (C++), the label's audience (below) |
+| derived classes | `protected:` | the class and the classes deriving from it | built (C++) |
+| functions or classes | `private(Inserter::update, Belt)` | those functions' bodies (every overload of a name) and those classes' members; on a class's label, the class too | built (below) |
+
+- An audience stands on a declaration that declares names or brings them in (a using-declaration, a using-directive),
+  and in a class on an access label (`private(package):`). A declaration has one audience, and every declaration of one
+  entity states the same one: `private` and `private(file)` are one audience.
+- Outside a class, a name is hidden from code outside its audience: it is not found there, and it clashes with nothing
+  there. When nothing else is found, the error names the nearest hidden declaration ("'helper' is private to PATH"), for
+  `ns::helper`, argument-dependent lookup and what a using-declaration names (`using ::helper;`) too. Within one
+  namespace, two declarations of a name clash only where their audiences overlap. Along file, package, its parent
+  packages, library and program, the narrower one hides the wider one within its own audience, and functions join as the
+  file's do (below): the narrower function is a candidate beside the wider ones and hides the one of its parameters. The
+  namespace and function-list audiences hide nothing: an overlap with one is the clash error.
+- An audience hides a name, not its entity: a global function may take or return a type of a narrower audience, and a
+  global class may derive from one. A template is made once for the program, and its body sees what its definition's
+  place sees.
+- Inside a class, C++'s access stays: a member is found by lookup and overload resolution first, then refused where the
+  code may not name it. An audience on a label makes the members below it visible to the class and to that audience; a
+  member is never hidden from its own class. A struct is all public: a `private(...)` label in it is the struct rule's
+  error, as `private:` is ("struct and class").
+- `friend` stays as C++ has it, for converted code; kpp code says the same with a function-list audience on the members
+  the friend needs (`private(Belt):`), member by member. Open: whether `friend` in kpp code becomes a warning.
+- In the IR a symbol narrower than the program carries its place: the file's tag (below), the package's path, the
+  library's name, the declaring file's tag with its list's for a list of functions and classes. The compile server
+  rebuilds in full when an audience is added, removed or changed.
+
+The whole syntax is read; an audience not built yet is an error that names what to write instead:
+- `private(file)` is `private`, and `private(class):` is `private:`.
+- `private(namespace)` is "private(namespace) is not built yet: write private for a name of its file, or nothing for
+  the program's"; an operator or a using-directive of a package, a library or a list is "an operator of a package or a
+  library is not built yet: write private for an operator of its file, or nothing for the program's" ("an operator of
+  a list of functions and classes ...", "a using-directive of a package or a library ...").
+- An unknown audience is an error ("private's audience is file, package, library, namespace, class (on a class's
+  label) or a list of functions and classes"), and so are several ("a declaration has one audience"),
+  `private(class)` before a namespace's declaration, `private(namespace)` in the global namespace ("the global
+  namespace is the program's") or on a class's label, an audience on a base ("a base is public, protected or
+  private"), and an audience before a class's member or a local, as bare `private` there is (below).
+
+Not built yet, in this order, each a change of its own:
+1. The namespace audience.
+2. A package's, a library's and a list's operators and using-directives, as the file's are.
+3. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
+   language refuses a user's use of them, which only the converter knows of now.
+
+**Audiences on a class's label: `private(file):`, `private(package):`, `private(library):`, `private(Belt, Crane::lift):`.**
+
+- The members below such a label are private, and the code of that audience may name them beside the class's own code
+  and its friends': for `private(file):` the code of the file the class is written in, for `private(package):` that of
+  the files of that file's package and of the packages under it, for `private(library):` that of its library's files
+  (the program's files, for a class of the program), for a list that of the functions and classes it names (below).
+  Code is where it is written: a function's body, a member's, a lambda's, a global's initializer, in any class or none;
+  a template's body where the template is written, in each of its instances, whichever file's code makes them. A derived
+  class's members are no audience of their own: they name such a member where their file, or a list, is of the audience,
+  as any code does.
+- Naming one outside its class, its friends and its audience is an error that names the audience: "Inserter::lift is
+  private to its class and to package src/entity, named in the function crate" ("to src/entity/Inserter.kpp", "to
+  library zlib", "to the program's files", "to Belt and Crane::lift"). Lookup and overload resolution are C++'s: the
+  member is found and chosen first, and refused after.
+- A class's implicit or defaulted copy, move and default constructor and assignment call a base's or a member's private
+  one under such a label where the class is written in the audience, as they call one of a class that declares them its
+  friend: a class of the file holds a member whose copy constructor is under `private(file):`, and is copied. A trait
+  asks from outside every class and audience, as C++'s asks from a context unrelated to the class ([meta.unary.prop]
+  9): `std::isCopyConstructible` of the member's class is false.
+- A using-declaration under such a label makes what it names visible to that audience. The unused private field's error
+  passes over a data member under such a label, as over the members of a class with friends: its audience's code, in
+  any of its files, may name it.
+- `kpp query members` shows each member's access with its audience (`private(package) i32 lift = 4`).
+  `--access-warnings` writes each use an audience allows as a note ("..., which that audience allows"), and counts them
+  beside the uses friends allow.
+- The compile server builds from scratch when a label's audience changes, as when its access changes.
+
+**The package and library audiences: `private(package)` and `private(library)` at namespace scope.**
+
+- A file's package is its directory under the source root it was found in (a file given alone: its directory), the
+  root itself the top-level one ("Code packages"); two roots are two packages, also when one's directory is under the
+  other's. A package's audience is its files and those of the packages under it. A file's library is the library root
+  it was found in, the standard library for its files, and the program for the program's files, the program's own
+  roots and all its packages: so `private(library)` in the program's files says a name its libraries do not see.
+- The rules of the file audience below hold for them, at their level: such a name is declared in its namespace, seen
+  bare, as `geometry::name` and `::name` and by argument-dependent lookup in its audience's files alone, where it hides
+  the wider names of its spelling, and naming it elsewhere is "'helper' is private to package src/entity" ("to library
+  zlib", "to the program's files"). Lookup asks, from a file, its private names, then its package's, its parent
+  packages', its library's, then the namespace's; a package under another hides the other's name in turn. A
+  scoped library's name is not found as `zlib::name` by its users either.
+- Functions join along the chain: a call in a package's files has the package's functions, its parent packages' and
+  its library's beside the program's of the name, each hiding the wider one of its parameters; a call that the
+  narrower function takes and a wider one takes better is the file's error, naming both ("takes the package's
+  private(package) int32(const Base&) ..., and the global int32(const Derived&) ... better").
+- A package's or a library's name is one entity in all its files: two of its files that define it are the clash
+  error, as for the program's names, and its declarations state one audience ("'limit' is declared private(package)
+  here and without private at PATH:LINE: in the files of its audience a name has one audience, which the other
+  declaration's would hide or be hidden by: write the same private(...) on each declaration, or rename one").
+- A specialization, unmarked, of a package's or a library's template, written in a file of its audience that sees no
+  narrower template of the name, is the template's: one in a package under the template's package is an error ("'Traits'
+  is a template of package src/entity: a specialization of it is written in that package's files, not in a package
+  under it").
+- In the IR a package's names carry its path (`src/entity@package::helper`) and a library's its name
+  (`zlib@library::helper`, `program@library::helper`), so two packages' or libraries' functions, globals, classes,
+  vtables and template instances of one name stay apart. `kpp query` shows the declaration with its audience.
+- The compile server rebuilds in full when a package's or a library's function is added or removed, or a declaration's
+  audience changes; body edits stay incremental.
+
+**The audience of functions and classes: `private(Inserter::update, Belt)`, at namespace scope and on a class's label.**
+
+- The list names functions and classes: a function's name is all its overloads, `Vec::Vec` a class's constructors,
+  `Vec::~Vec` its destructor, `Vec::operator==` an operator, a template's name, without arguments, all its instances
+  and specializations. A name is looked up where the list is written (on a label, in the class), as the code of that
+  file finds it, whatever the order; a using-declaration's is what it names. One that is none is an error at the name:
+  "private's list of functions and classes names 'reach', which is not declared", "which is no function and no class",
+  "an alias: write the class it stands for", "which is private to PATH", "which Vec has from its base: write
+  'Base::name'", "and Vec declares no constructor". A label's are errors of its class: none in code that a
+  configuration leaves out. A name that a false `when` drops is nobody in that configuration (section 19).
+- The audience is the code written in a listed function or class, wherever it is written, as a C++ friend's: a
+  function's declaration and its definition, with its parameters' types, constraints and default arguments, a
+  constructor's initializers, its lambdas and local classes; a class's bases and members, its nested classes, its
+  members defined out of it and its static members' initializers, its specializations and deduction guides, the friend
+  functions defined in it; and every instance of a listed template. It goes no further: what a listed function calls,
+  a class derived from a listed one, and a listed class's friends are not of it.
+- What is private to a list may name what else is private to that list, as the same code alone uses both:
+  `private(Belt) void advance(State& state) {...}` beside `private(Belt) struct State {...};`. So may it what is
+  private to other lists that each of its own list's functions and classes may name, `private(Belt, Crane) struct
+  State {...};`. Not what one of them may not: `private(Belt, Crane) void reset(State& state)` of Belt's State is an
+  error, as Crane does not see State. A member under a label `private(Belt):` is open to the same code. A declaration
+  sees its own name too: a function that calls itself, a class in its members, a variable whose declaration defines
+  its class.
+- A name private to a list hides no other name of its namespace, and none hides it: the list's code finds it beside
+  the others of its spelling, and functions so named are one overload set. So another declaration of the name that
+  some of that code sees is an error, but for a function of other parameters: "'limit' is declared private(Belt,
+  Crane) here and private(Belt) at PATH:LINE, and some code sees both, as a list of functions and classes hides no
+  name: rename one of them, or write the same private(...) on each declaration of one entity". Two lists with no code
+  in common may each have the name, in one file too. The declarations of one entity state the same names, in any
+  order.
+- To other code the name is "'limit' is private to Inserter::update and Belt" ("'game::limit' is private to ..."), and
+  a member under a label "Account::balance is private to its class and to Belt::drop and Crane, named in Belt::take".
+  Argument-dependent lookup finds a function private to a list for the list's code, and for any code where a class or
+  an enumeration of the arguments is private to the same list: a `std::HashMap<Key, i32>` that Belt declares hashes
+  `private(Belt) struct Key` by `private(Belt) usize hashOf(const Key& key)`.
+- An unmarked specialization, explicit instantiation or deduction guide of a list's template is the template's in the
+  list's file. In another file it is an error: "'Traits' is private to Belt (a specialization names its template)".
+- In the IR such a name carries its file's tag with the list's (`belt.kpp@<its file's tag>_<its list's tag>::limit`),
+  so two lists' functions of one name and parameters in one file stay apart.
+- The compile server rebuilds in full when a list changes, when a function or class that it names is added or taken
+  out, and when a function private to a list is; body edits stay incremental.
+
+**The file audience: `private` at namespace scope.**
 
 A top-level declaration marked `private` (`private const i32 COPY = 1;`, `private void helper() {...}`, a private type
-or variable) is visible only in the file that declares it:
+or variable), or one in a named namespace's block (`namespace geometry { private i32 helper(); }`), is visible only in
+the file that declares it:
 - inside its file it hides a global name of the same spelling, but for the file's calls a private function is a
   candidate beside the global functions of its name (below); two files' `private` names never clash; naming it from
   another file is a compile error ("helper is private to zlib/inflate.kpp");
@@ -2027,43 +2320,89 @@ by one, again at every upstream update.
 
 - `private` goes before the whole declaration (`private template<typename T> struct Box {...};`) and applies to every
   name it declares: a function, a variable or constant, a class, an enum, an alias, a template. A private
-  using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names; the functions
-  it names are the file's candidates beside the global functions of their name, as its private functions are. A
+  using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names, which is never
+  itself (`private using ::count;` names the global count); the functions it names are the file's candidates beside the
+  global functions of their name, as its private functions are. A private using-directive (`private using namespace
+  Sky;`) finds its namespace's names for its file's code alone, as a using-directive written there finds them for the
+  whole program: at the level of the namespace around both, beside that level's names (a type both declare is
+  ambiguous, the functions of a name are one overload set). A
+  using-directive's namespace is looked up among namespaces alone, no variable, member or type of its name hiding it,
+  and through the other using-directives that reach it, written before it or after it at namespace scope (`using
+  namespace lib;` and `using namespace units;` for lib::units); one that names no namespace is an error ("'units' is
+  not declared", "a using-directive names a namespace, and 'Board' is none"), but for one of C++'s namespaces of the
+  library's literal operators (`using namespace std::string_literals;`), which has nothing to bring in. A
   member defined out of line (`i32 Packer::add(i32)`) is its class's. Attributes may stand before it as well as after it, as C++ writes
   them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's either way. So may
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that
   declaration's. Before `extern "C" { ... }` they are an error, no declaration's.
-- Only in the global namespace: `private` inside a namespace is an error ("private is for a file's top-level
-  declarations, not a namespace's"), and so is a private namespace, import or `extern "C"` declaration, and a
-  private using-directive, which declares no name of its file (a top-level one is the program's).
+- In a named namespace's block, a private declaration declares a name of that namespace its file alone sees:
+  `geometry::helper` anywhere in the file, `helper` in the file's blocks of the namespace and of the namespaces in it,
+  and where the file's using-directive nominates the namespace (`using namespace geometry;`). One in a named inline
+  namespace is the enclosing namespace's too, as the inline namespace's other names are. Everything said here of the
+  file's top-level private names holds for them, in their namespace, but an operator: a private operator is a top-level
+  declaration ("a private operator is a file's top-level declaration, not a namespace's"). `private` in an unnamed
+  namespace or a test suite is an error ("private is for the declarations of a file's top level and of its named
+  namespaces' blocks"), and so is a private namespace, import or `extern "C"` declaration.
 - A declaration at namespace scope is never `static`: `private` says a name of its file. At the top level the word is
   "a top-level declaration is not static: write private for a name of its file (design.md 15), or nothing for a
-  global one", in a namespace "a namespace's declaration is not static: its names are global, write nothing (private
-  is for a file's top-level declarations)", in a test suite "a suite's declaration is not static: its names are its
+  global one", in a namespace "a namespace's declaration is not static: write private for a name of its file
+  (design.md 15), or nothing for a global one", in an unnamed namespace "an unnamed namespace's declaration is not
+  static: its names are the namespace's around it, write nothing (or private outside the unnamed namespace for a name
+  of its file, design.md 15)", in a test suite "a suite's declaration is not static: its names are its
   own already, seen by its tests (design.md 8.7), write nothing", and with C linkage "a declaration of C linkage is
   not static: C's names are the program's (write nothing, or private outside extern "C" for a name of its file)", each
   at the word, also after a template header, attributes or a `when`'s condition, and once for a declaration in a
   declaration-scope `if constexpr` or `extern "C"` block. A class's static members and a function's static locals are
   C++'s.
-- A file's private names are a scope of their own. A lookup made for the file (from its functions, its global
-  classes' bases and members, its namespaces' functions, and `::name`) finds them before the global scope, so they
-  hide a global or standard-library name of the same spelling there. A global class whose base is private to its file
-  (a private class, or what a private using-declaration names) has that base's members wherever it is used. A global
-  template whose body calls its file's private helper calls that helper wherever it is instantiated. A member defined
-  out of line in another file than its class's is that file's function: its body and a static member's out-of-line
-  initializer see the private names of the file they are written in, not the class's file's.
-- Two private declarations of one name in one file are the usual clash ("top-level names are global"); two files'
-  never meet. Naming another file's private name is "'helper' is private to PATH".
-- A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`) beside the global functions of
-  its name, less a global one of its parameters, which it hides: the whole function overloading decides, not the name
-  alone, as C++ overloads a source file's static function with the functions its headers declare. The private
-  function is called where it takes the call best, a global one where the private one does not take it, and a call
-  the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes this
-  file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
+- `private` stands on a declaration that declares a name. On one that declares none it is an error ("private is for a
+  declaration that declares a name, and a specialization declares none: it is its template's, seen wherever the
+  template is"): an explicit or partial specialization, an explicit instantiation, a deduction guide (it guides its
+  class template wherever the template is named), a definition out of its class's or namespace's block (`i32
+  Packer::add(i32)`, `i32 geometry::area(i32, i32)`: it is what its declaration there says), a `static_assert`, a
+  test, a suite and `main`. A specialization, an explicit instantiation or a deduction guide of a template its file
+  declares private, at the top level or in a block of the same namespace, is private as its template is, written
+  without the word: `template <> struct Traits<f64> {...}` beside `private template <typename T> struct Traits;`, as
+  the converter writes those of a C++ source file's anonymous namespace. In another file it names no template, an
+  error in any namespace: "'Traits' is private to PATH (a specialization names its template)". Before a class's member
+  the word is an error that names the label (`private:`), before a friend declaration one that says a friend is no
+  member, and before an enumerator one that says it is its enumeration's.
+- Every declaration of one entity says `private` alike: a file's declarations of one function (the same parameters),
+  class, enumeration or variable, in one namespace, one with `private` and one without, are an error ("'measure' is
+  declared private here and without private at PATH:LINE"), as C++ refuses `int f(); static int f() {...}`. A private
+  function of other parameters beside a global one is another function, which overloads it (below).
+- A file's private names are a scope of their own, and those it declares in a namespace one for each namespace. A lookup
+  made for the file (from its functions, its global classes' bases and members, its namespaces' functions, and `::name`)
+  finds them before the global scope, so they hide a global or standard-library name of the same spelling there, and
+  those of a namespace before the namespace's names (also `geometry::name`). A name is looked up for the file it is
+  written in, whichever file's code asks: a type, a constant's value, a default argument, a template's body mean the same
+  in every file that uses them, also in one that declares a private name of the spelling. So a global class whose base is
+  private to its file (a private class, or what a private using-declaration names) has that base's members wherever it is
+  used, and a global template whose body calls its file's private helper calls that helper wherever it is instantiated.
+- What a file defines out of its class or namespace is that file's code (a member defined out of line in another file than
+  its class's, `template <> struct std::Hash<Item>`, `i32 geometry::area(Box box)`): its signature, its body and a static
+  member's initializer see the private names of the file they are written in, not those of the class's file, at run time
+  and where a constant expression runs them.
+- Two private declarations of one name in one file (in one namespace) are the usual clash ("top-level names are
+  global"); two files' never meet. Naming another file's private name is "'helper' is private to PATH"
+  ("'geometry::helper' is private to PATH").
+- A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`; in a namespace also
+  `geometry::helper(x)` and a call that finds it through an argument's namespace) beside the global functions of its
+  name (the namespace's), less a global one of its parameters, which it hides: the whole function overloading decides,
+  not the name alone, as C++ overloads a source file's static function with the functions its headers declare. The
+  private function is called where it takes the call best, a global one where the private one does not take it, and a
+  call the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes
+  this file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
   function, or convert the arguments to its parameters"): C++ calls that global function only where the source file
-  includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. A
-  private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private
-  function still hides the global ones (`&helper`, its name as a value).
+  includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. Of
+  a private and a global function that one file declares, the better is called, as of any two. A
+  private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
+  still hides the global ones (`&helper`, its name as a value).
+- A using-declaration names the functions a call written in its place has: `using ::helper;` in a block or a namespace of
+  a file with a private helper names that one beside the global ones, and so does a package's `private(package) using
+  lib::helper;` beside a private helper of one of its files. A call that finds them through it has the same error where
+  the private one takes it and a global one takes it better, in another file too ("takes another file's private ...").
+  Outside that file the using-declaration's name is of its own audience: `geometry::helper` of `namespace geometry { using
+  ::helper; }` is the program's, whatever the audience of what it names.
 - A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its file's operators
   only, wherever in the file they are written (a top-level function, a namespace's, a member defined there out of its
   class's file, a global's initializer, a constant expression), beside the global ones, as C++ overloads a source
@@ -2082,9 +2421,12 @@ by one, again at every upstream update.
     global scope with the file's private names out of sight; an operand of a type private to the file brings them
     back, and what is found is then the file's own. A private operator template is an error unless an operand is of a
     type private to its file: what an instance takes without it is known for its instances alone.
-- In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's tag>::helper`), so two files'
-  private functions, globals, classes, vtables and template instances of one name stay apart. The tag is the one that
-  names the file's lambdas, a hash of its path under its root, unique in the program, the same in every checkout.
+- In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's tag>::helper`,
+  `area.kpp@<its file's tag>::geometry::helper`), so two files' private functions, globals, classes, vtables and
+  template instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of its path under
+  its root, unique in the program, the same in every checkout. A message, a report and what the program
+  itself prints (`caller.function_name()`, a switch's "invalid value in switch on Color") name the entity as code
+  writes it, `geometry::helper`.
 - The compile server rebuilds in full when a function made private or global is added or removed (the private scope
   comes from a whole index); body edits in a file with private names stay incremental.
 
@@ -2093,8 +2435,23 @@ by one, again at every upstream update.
   writes: `FORCE_INLINE_TEMPLATE` is `private inline`); so are the types it defines that no header of its library
   spells, its anonymous enums, and its functions whose declarations name such a type. A C header given alone (a
   header-only library's implementation): its statics; its types stay global, since they may be its C interface's.
+- No forward declaration of what the program defines, where the file sees the definition: a type's or a function's, one
+  that a macro's expansion writes (`struct NAME` at the end of a macro that defines functions, for the `;` after its
+  use), and one of what a macro's expansion defines. Of those last, a function's stays in C++, where the macro may
+  define another overload, and where it says that the function does not return, which the definition may not say. A
+  type that no file defines keeps one declaration, which is the opaque type.
 - A header's own names stay global: `private` would keep them from the files that include it. A renaming list
   (private-names.txt) stays for those that would clash, renamed with their file's name.
+- A source file's alias at namespace scope whose name another file declares as an alias too (each of two files'
+  `typedef struct MemHead {...} MemHead;`), or a C++ source file's whose name another file declares as a class or an
+  enumeration at a namespace's scope (`using LaplacianSystem = BLaplacianSystem;` beside a header's `struct
+  LaplacianSystem`; not an alias of a class of its file of that name), gets its file's name after it
+  (`MemHeadOfmallocn_guarded_impl`), wherever the file names it: in its code, bare or behind its namespace's name
+  (`debugging::MemHead`, an alias's or a using-directive's namespace too), and in the text its macros write there.
+- C++: a source file's class or enumeration at a namespace's scope that another source file defines too, of its name in
+  its namespace (an inline namespace's names are its enclosing one's), and that no header declares, is `private`: C++
+  keeps each in its translation unit, and kpp's one scope would make the name ambiguous in both files. One a typedef
+  declares goes with its alias, renamed.
 - A `.c` file's static that the headers it includes name only as a struct's member or a parameter is its file's,
   `private`, as any other; one a header names otherwise stays the program's.
 - C's scopes that kpp has not. The enumerators of an enumeration defined in a struct or a union are the file scope's
@@ -2110,28 +2467,110 @@ by one, again at every upstream update.
   `#define SIZE 1024*1024` (`x / SIZE` would change), strings (sizeof), bodies naming a variable (the use's local in
   C), macros defined twice, and every header's macro (each library's interface: its home is the library's scope,
   section 16).
+- C++: clang's nullability qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`) go, as kpp
+  has none and they change no code; so a macro of one (Vulkan Memory Allocator's `#define VMA_NULLABLE _Nullable` under
+  clang) is a macro of nothing, which goes at its uses.
 - C++: an object-like macro whose text is an operation, an operator between two operands outside any brackets (`#define
   SUM 1 + 2`, `1u << 1`, `a ? b : c`), is written out at its uses, as the preprocessor writes it, so that the operators
   around a use take its operands apart (`SUM * 3` is 7, `~FLAG` of `1u << 1` is `~1u << 1`); so is one whose text names
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
-  operation: such a macro is a constant as any other.
-- C++: an object-like macro that is a namespace's name (gflags' `#define GFLAGS_NAMESPACE google`; glog's and gflags'
-  MUTEX_NAMESPACE, each its own library's namespace) is written out after `namespace` and before `::`, in the code and
-  in other macros' bodies, as the definition the file reads there gives it: by its own #define, #undef and #include
-  lines, as their #if groups say C++ reads them (`#if 0` never, a condition it does not decide maybe, `#ifndef NAME`
-  `#define NAME body` where the name is undefined), a source file reading every name undefined but the build's -D
-  flags; or, in a header whose includer gives it, as the macro's one definition, where no #if group may give another.
-  The namespace is the one C++ names, and the macro is no constant. A use where none of these says is left as it is
-  written.
+  operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`). One
+  whose text is a value of type void (`((void)0)`, `static_cast<void>(0)`), which no constant holds, is written out too.
+- An object-like macro whose text is case labels (`#define ANY_STRUCT_CASE case CURVE: case BAND: case PROFILE`, used as
+  `ANY_STRUCT_CASE: {` among a switch's labels) is written out at its uses, in C++ and in C: where a use is a label, its
+  labels side by side are one label listing their values (`case CURVE, BAND, PROFILE:`), as a switch's own are, and a
+  label beside them that shares their statements gets `fallthrough;`. Left as a label of its name, no case would jump
+  to it: its values would run the switch's default, or nothing. So is one whose text goes on from a label (`#define
+  TOKENS Ampersand: case Not: case Colon`, used as `case TOKENS:`): `case Ampersand, Not, Colon:`.
+- C++: a macro that one of its definitions at least gives statements (`#define CHECK_TYPE static const Policy& checked
+  = *(T*)1; (void)checked;`, nothing in another build), a statement's head (`#define IF_GPU if (onGpu)`, `if
+  constexpr`, or a function-like one's `if constexpr ((mask & (FEATURE_##f)) != 0U)`) or initializer items that carry
+  their own comma (`#define LEFT {1, "left"},`) is written out in code where C++ reads it so, with the text the build
+  gives it there: at a statement's start, a head before the statement it heads, items after an initializer's `{` or an
+  item's `,`. Its name alone there would be read as an expression or a declaration, and the code after it with it. A
+  function-like head's text keeps the macros it names (`FEATURE_EMISSION` stays a constant), and a use whose text closes
+  a brace that no use before it opened stays as written.
+- C++: an object-like macro that the lines of its file which the configuration keeps define with more than one text, one
+  of them outside a function's body (`#define SORT_FUNC sort_ints`, `#undef SORT_FUNC`,
+  `#define SORT_FUNC sort_ints_reversed`), is written out at each use with the text of the definition that holds there,
+  as the preprocessor writes it, a declaration's name too (`static int SORT_FUNC(int x)` defines sort_ints), and so are
+  its includers' uses of the text it leaves them: a constant of each text would be another declaration of the name, and
+  a function's own would hide the redefinition from the code after the function. A name the file #undefs before it first
+  defines it has its includes' text before that, outside any function's body (a header's `#define LIMIT 4`, which a
+  function's `#undef LIMIT` and `#define LIMIT 8` replace for the code after it). A macro whose text names such a macro
+  (`#define TOTAL (LIMIT * 2)`, `#define HEADING "title " TITLE`) is written out at its uses too, that name kept in its
+  text, so that each use has the text of that macro which holds there: a constant, or literals joined where it is
+  defined, would have one of them at every use. Texts each in a function's body of its own are that function's
+  constants; one whose other definitions are in #if groups the configuration drops is a constant as any other.
+- C++: a macro constant (`const auto NAME = value;`, `private` in a source file, at its top level and in its namespaces'
+  blocks, as no other file sees its macros) is the rest of its file's and its includers', as the preprocessor makes it
+  every later line's, not its scope's alone. One defined in a namespace or among a function's statements, whose value is
+  literals (numbers, characters, strings, `true`, `false`, `nullptr`, `NULL`, the built-in types' names in a cast, the
+  file's constants written so before it and the headers' macros of such values, each of one text in the program; as
+  its function-like macros' uses leave it, OpenImageIO's `DDS_MAKE4CC('D', 'X', 'T', '1')`), is
+  written before its outermost namespace where the code after that namespace names it, or the code after the function
+  (one the file defines once and names nowhere before its #define); a header's in a namespace is written so where no
+  file of the conversion gives its name another text, its includers naming it in other namespaces, and one in the body
+  of a header's function outside any namespace, which the code after the function names, before that function on the
+  same conditions. One that only its scope's code names stays there, unless it is defined among a switch's statements:
+  before the first label a label after it would jump past its initialization, and in a case it would be that case's
+  alone, so it is written before the switch (the outermost one whose body holds it), where its value is literals, the
+  file defines it once and its block names it neither from the switch to the #define nor after the macro's #undef. A
+  `NULL` in a constant's value is `nullptr`, as in code. A number that the build defines (`-DCORE_DEFAULT=1`, which the
+  source defines only where the build does not) and `__cplusplus`, the one the conversion reads the #if lines with, are
+  written out, in code and in a constant's value: no converted file declares them.
+- C++: an object-like macro that stands for string literals, through other macros' texts too (`#define INTRO "Tool "
+  VERSION_STRING`, whose VERSION_STRING a function-like macro makes of numbers by `#a "." #b`, macros of nothing among
+  them), its file's and those of the headers it reaches (Blender's `#define UI_MENU_ARROW_SEP
+  BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`), is those literals, as the preprocessor writes them: the value of
+  its constant, and at its uses, where it may stand beside another literal. One that makes a string (`#a`) of a name that
+  no converted file defines as a macro, which may be a system header's, is left with a TODO.
+- C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
+  `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
+  (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)
+  is written out after `namespace`, before `::` and after `::`, in the code and in other macros' bodies, as the
+  definition the file reads there gives it: by its own #define, #undef and #include lines, as their #if groups say C++
+  reads them (`#if 0` never, a condition it does not decide maybe, `#ifndef NAME` `#define NAME body` where the name is
+  undefined), a source file reading every name undefined but the build's -D flags; or, for a namespace's name in a
+  header whose includer gives it, as the macro's one definition, where no #if group may give another. The namespace or
+  the member is the one C++ names, and the macro is no constant: its other uses, in its file and its includers, are
+  written out too. A use where none of these says is left as it is written.
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
   namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
-  libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an
-  enumeration's, which stay the program's. Not in a named namespace (private is no kpp there) nor in a header (other
-  files include it; a header's `static` goes). A function the file defines at that
-  scope beside a private one of the same name, which C++ overloads with it in one scope, is private too where no other
-  file spells the name, so the file's calls see both; one another file names (a header declares it) stays global, and
-  the file's calls see it beside the private one.
+  libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an enumeration's,
+  which stay the program's. So are its `static` functions and variables and its using-declarations in a named
+  namespace's block and the declarations of an anonymous namespace there, unwrapped, but for operators, which stay the
+  namespace's, their `static` gone. A named namespace inside an unwrapped anonymous one keeps its block, its
+  declarations each `private` in it. (An anonymous namespace that holds an unnamed or inline namespace, or a
+  using-directive that stays, keeps its braces.) A constant
+  without `static` at namespace scope (`const int DECIMALS = 7;`, `constexpr`), which C++ keeps to its translation unit
+  too, is `private` where a file that its own does not include spells its name; one that no other file names, and one
+  the program declares `extern`, stay global. Not in a header (other files include it; a header's `static` goes), but
+  for a header's using-declaration at the global namespace's scope (`using fmtlib::width;`, std's aside), which is
+  private too, and each file that the
+  translation units read after the header (those its file-scope using-directive reaches, below) declares it private at
+  its start: kpp's top-level one would be the program's, and overload or hide another file's names. A function the file
+  defines at the global namespace's scope beside a private one of the same name, which C++ overloads with it in one
+  scope, is private too where no other file spells the name, so the file's calls see both; one another file names (a
+  header declares it) stays global, and the file's calls see it beside the private one.
+- C++: a function that a source file defines at a namespace's scope, the global one's too, and that no other file
+  declares is `private` where a file that its own does not include spells its name: C++ finds it in its file alone,
+  where in kpp another file's bare call would find it before the function that C++ calls, or beside it. All of the
+  file's functions of the name in the namespace are, or none: they stay global where another file declares the name
+  there (a header, for other parameters too; a declaration in a block; a class's `friend`), or may (a macro whose text
+  has the name where a declaration does, or that a use outside a function's body gives it; a declaration in an `#if`
+  group that the conversion skips, whose macro the header's includer may define), where a header the file includes
+  names it (a template of the header finds it by an argument, `describe(value)`), where another source file defines one
+  alike that has a static variable (one variable in C++), and where C++ or its library finds it by an argument
+  without its name being written (`swap`, `begin`, `end`, `get`); so do a program's entry point, a function of a C
+  library function's name in the global namespace, and one whose name a file spells that is C or that the parse has
+  errors in.
+- C++: a file's own function that it defines out of its namespace's block (`static int lib::pick(int value) {...}`),
+  where the word has no place, is written in a block of it (`namespace lib { private i32 pick(i32 value) {...} }`),
+  those after one another in one. It stays the program's where its result names something that the namespace declares
+  too, which C++ looks up around the definition, where the namespace is an inline one, and where the file declares it in
+  no block of the namespace, which C++ asks for: the conversion does not see what declares it.
 - A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
   includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a
@@ -2150,14 +2589,51 @@ by one, again at every upstream update.
   (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where a namespace around the code
   declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
   every file's namespaces, and would find that one.
+- A bare call of a function that the translation unit declares (the file or a header it includes, directly or not) in a
+  namespace around the code, or in the global one, that a using-declaration or a using-directive of it brings there, that
+  an argument finds, or of a C library function, is written with that function's namespace (`lib::widthOf(3)`,
+  `::widthOf(3)`) where another file declares the name in a namespace nearer to the call, or brings one there with a
+  using-directive: C++ does not see that declaration, and kpp, which sees every file's, would find it before the
+  function that C++ calls, or beside it, an error or a call of the other function. Where the declaration of the call's one
+  argument says its class or enumeration and a function takes that as it is, C++ calls it before one that converts the
+  argument: the call is written with that function's namespace, or stays bare where the argument finds the function and
+  none of the other file's takes the argument as well. Where C++ may otherwise find another function by an argument, one
+  of the argument's namespace, a friend that its class alone declares, or any where the conversion does not know the
+  argument's type (a template parameter's), the call stays bare, below a using-declaration at the start of its block
+  (`using ::widthOf;`): that hides the other file's function, and an argument's is found beside it. Such a call outside a
+  function's body (a constructor's initializer list, a default argument) is an error. A call beside another file's
+  function templates that take an instance of a class template of their own file and namespace stays bare: an argument that
+  they take finds them in C++ too. One where the conversion does not know what C++ finds (two namespaces' functions, or
+  none that it sees) stays as it is written, and the report counts it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
-  namespace, unless C++ finds a declaration of the name before them: a local, or a member of a namespace or class around
-  the code (a nested namespace definition's block, `namespace a::b {`, is a's too) inside the namespace that the
-  directive's names are found in, the one around both the directive and the namespace it names. A declaration in that
-  namespace itself counts only where the translation unit declares it, the file or a header it includes, directly or
-  not: C++ finds the directive's names beside it, so a translation unit that compiles has one of the two, and kpp sees
-  every file's.
-- A header's using-directive at namespace scope stays, and kpp finds its names in every file, where C++ finds them in
+  namespace as the directive names it, `OIIO::ImageSpec` after `using namespace OIIO;`, an alias of the namespace (those
+  of the namespace's inline namespaces too, those that its using-declarations bring there, `tasks::Priority` of `using
+  low::Priority;`, and those a use of a function-like macro of the namespace's file declares
+  there: Eigen's Matrix2d of EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name
+  before them: a local, an enumerator (a scoped enumeration's in its braces, a function body's enumeration's in its
+  block, a `using enum`'s in its block, namespace or class, each after its definition or the declaration), or a member
+  of a namespace or class around the code (a nested namespace definition's block, `namespace a::b {`, is a's too, an
+  inline namespace's names are its enclosing one's, and the parameters and body of a function defined outside its
+  namespace, `void a::f() {...}`, are in a) inside the namespace that the directive's names
+  are found in, the one around both the directive and the namespace it names. An enumerator's own name where it is
+  declared stays as written. A declaration in that namespace itself counts only where the translation unit declares it,
+  the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit
+  that compiles has one of the two, and kpp sees every file's. A directive in a namespace's block is the code's after that
+  block too: in every later block of the namespace, and in its functions and classes defined outside its blocks (`void
+  a::f() {...}`, from the name on). One in the block of an unnamed or an inline namespace, or in an `extern "C"` one, is
+  the namespace's around it. A directive may name its namespace through another (`using namespace lib;`, then `using namespace units;`
+  for lib::units): it is looked up as C++ does, after a leading `::` in the global namespace alone, the translation
+  unit's namespace before another file's. One in a function's body stays, its namespace written whole where a directive
+  that goes finds it, and so is the first namespace of a using-declaration's name (`using lib::limits::most;`). The
+  namespace is written after `::` where the code is in a namespace, a class or a template that declares its first name.
+- A header's using-directive at file scope is private, and every file that the translation units read after the header
+  writes it private too, at its start: the files that include it, directly or not, and the files that every
+  translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
+  C++ has it in those translation units alone, and its names would meet other files' names of the same spelling, or
+  overload their functions. A source file's directives and using-declarations at file scope reach the files that it
+  includes after them the same way (`using namespace lib::shapes;`, then `#include "Shapes_Tests.inl"`): such a file writes
+  them private at its start where every translation unit that reads it has them before it.
+- A header's using-directive in a namespace's block stays, and kpp finds its names in every file, where C++ finds them in
   the translation units that read the header. In a file that no translation unit reads after the header, a name in an
   expression that the directive finds at the level of the namespace around both it and the namespace it names, where
   nothing closer declares one and no using-declaration of the name is seen there, is written as the translation unit
@@ -2167,7 +2643,13 @@ by one, again at every upstream update.
   know what the translation unit finds (a using-declaration of the name farther out, a name it declares nowhere that
   is not the library's), the name stays as it is written, and the report counts it. A call that C++ makes of a
   function found by an argument stays as it is written. A directive whose names are found at the global namespace's
-  level hides no global name: kpp finds both, as one overload set.
+  level hides no global name: kpp finds both, as one overload set. In the header after the directive, in a file that
+  the translation units read after the header, and in a file after a directive of its own that the conversion keeps, a
+  name that the directive finds, where kpp finds a declaration of the name before it that the translation unit does not
+  declare (another file's, in a namespace around the code, at or inside that level), is written qualified by the
+  directive's namespace; where two directives' names are found at that level, or a using-declaration of the name is
+  seen around the code, or a call that C++ makes finds a function by an argument, it stays as it is written, and the
+  report counts it.
 - A header is converted once, preprocessed with the build's macros, where C++ preprocesses it at each #include with the
   translation unit's macros there. A name its #if lines read that every #include of it in the program's translation
   units has, otherwise than the build, with one value (Eigen's EIGEN_COMP_CXXVER, which Macros.h defines and every unit
@@ -2183,10 +2665,38 @@ by one, again at every upstream update.
   namespace, in a function or a class, in an unnamed namespace or in an `extern "C"` block inside a namespace), or where
   the conversion cannot tell (a text whose #if groups' branches leave its braces differently, an #include whose name the
   paths of two of the program's files end with), stays as it is written.
+- An #include inside the braces of a function, a class, an enumeration or an initializer of a file with code and without
+  an include guard or `#pragma once` (Blender's generated shader descriptions, which gpu_shader_create_info_list.cc
+  includes in a function), or of a file that is none of the conversion's input, is an error: C++ reads the file's code
+  there, and the conversion writes each file once, on its own. A line of an override's in-place-includes.txt
+  (tools/ports/README.md) writes the file there.
 - C++: an object-like macro that is written out at its uses, no constant (its body names something the program may
   vary: Blender's `#define _BMESH_DUMMY_ABORT abort`, beside its variables named abort), is written out wherever the
   preprocessor writes it, before a `(` in another macro's expansion too (BMESH_ASSERT's text calls
   `_BMESH_DUMMY_ABORT()`: `abort()`), unless a function-like macro of its name is defined there.
+- C++: a function-like macro whose text, in each of its definitions, is a name (words pasted with `##`, a parameter
+  among them; a parameter alone; a call of such a macro), in parentheses too, after a `*` there, and with GCC's
+  attributes before it (Cycles' `#define BVH_FUNCTION_FULL_NAME(prefix) BVH_NAME_EVAL(prefix, BVH_FUNCTION_NAME)`,
+  wayland's `#define WL_DYN_FN(a) (*a)`, Blender's `#define UNUSED_FUNCTION(x) __attribute__((__unused__)) UNUSED_##x`),
+  one of the program's or of its system headers' (link.h's `#define ElfW(type) _ElfW (Elf, __ELF_NATIVE_CLASS, type)`,
+  which pastes Elf64_Half), and an object-like macro of the program whose text is such a macro's name, is written out at
+  its uses: before the parameters of the function or of the pointer to one that it names (`bool
+  BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals kg, ...)`), before a call's arguments, and where it names a type (glog's
+  `ElfW(Half) sh_num`), as the preprocessor writes it there, with the macros the file has at that line (a header written
+  in place, at each #include, its includer's). A use whose text keeps a name the preprocessor gives its line or its
+  count (`__LINE__`, `__COUNTER__`) stays as written.
+- C++: the program's macros in a statement or a declaration that the conversion's parse cannot read with them, and reads
+  with them written out, are written out in it, as the preprocessor writes them there: one of nothing between a
+  function's name and its arguments (Eigen's `isnan EIGEN_NOT_A_MACRO(x)`), one that is the parentheses of a cast's
+  operand (Blender's `static_cast<float *> POINTER_OFFSET(p, stride)`), one with an argument of nothing
+  (`UNPACK3_EX(&, v, )`), one that defines functions or variables (`ProcDef(voronoi);`), a brace of an initializer's
+  (`END_DVAR_TYPEDEF, };`), an enumeration's type (`enum Kind KIND_REPR {`), the head of a block (abseil's
+  `ABSL_INTERNAL_TRY { ... }`), and with one that closes braces those before it that open them (mantaflow's
+  `LOOP_NEIGHBORS_BEGIN(...) ... LOOP_NEIGHBORS_END`). A macro that a header has only from the files including it
+  (Eigen's `if EIGEN_PREDICT_FALSE (done)` in Visitor.h) is written out where every one of them defines it alike.
+  Constants in it keep their names, and so do system headers' macros. A use whose text has a count (`__COUNTER__`) or
+  makes a name of its line's number stays, and so does a statement that the parse reads neither way: a parse error,
+  converted word by word.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.
@@ -2250,15 +2760,33 @@ going on where `close` does not. So libraries decide, and scoped is the standard
   = (0ULL - 1);`) by section 15's rule for a `.c` file's own constant, public, and also when it is a choice
   (`((int)(sizeof(size_t) == 4 ? ... : ...))`), another constant's name or an enumerator's (of the enumeration's
   type). The library's files write it by name where C's code names it, and as its value inside another macro's
-  expansion, as the preprocessor rescans. A function-like macro computing a value from its arguments is a function,
-  each parameter its own template type, so the arithmetic is the macro's on the argument's type: `template<typename
-  T1> constexpr auto ZSTD_COMPRESSBOUND(T1 srcSize) { return ...; }`. Uses inside the library stay expanded. A macro
-  beside a function of its name is the function. Only a #define at the file's scope is an interface name (a header's
-  `extern "C" {` block is the file's scope); one inside a function stays the local macro it was.
-- **What is not expressed is reported, never left out silently:** each such macro (a version's text as tokens,
-  stringizing, configuration macros naming the C runtime's functions, words of declarations) is a TODO of the
-  conversion report, "macro of the library's interface not expressed in kpp, its users have no NAME". Guards and
-  linkage words are no value; C's standard names (SEEK_SET) stay the C headers'.
+  expansion, as the preprocessor rescans. Any other is written once all files are converted, of the text that C's
+  preprocessor makes of its use: string literals are an array of their characters, a type is an alias, a function's
+  name is a constant of the function, and a macro with arguments is a function. The text may name what the library's
+  other files declare, C's names and a used library's, and keeps the names of the interface's constants. Uses inside the
+  library stay expanded. A macro beside a function of its name is the function. A #define at the file's scope (a
+  header's `extern "C" {` block is the file's scope) or between the members of a type is an interface name; one inside
+  a function stays the local macro it was. Each platform may have its own of one #define line: a constant, a function
+  or none.
+- **A macro with arguments is a function template,** each parameter its own template type, so the arithmetic is the
+  macro's on the argument's type: `template<typename T1> constexpr auto ZSTD_COMPRESSBOUND(T1 srcSize) { return ...; }`.
+  A parameter that the text writes, or whose address, size or member it takes, is the argument itself (`T1&& name`).
+  Text that is an object in C (`((bio)->flags)`, `(*(name))`) is returned by reference (`auto&`), so a use may assign to
+  it, and a statement's text is a function that returns nothing. Where the text has the place of the macro's use
+  (`__FILE__`, `__LINE__`, `__func__`), the function has its call's: `const char* callerFile = caller.file_name()`.
+- **A function takes the value of each argument, once and before its body;** C's preprocessor puts the argument's text
+  wherever the macro names it. A program's conversion with the library (`--convert-library`) refuses the arguments that
+  tell the two apart: one that changes a variable where the macro does not evaluate it exactly once (`MAX(width++,
+  height)`), one of which an operator of the macro would take a part (`HALF(a + b)` of `#define HALF(x) (x / 2)`), one
+  that names what the macro writes before it reads the argument, and one that names what another changes, where the
+  macro evaluates one of the two before the other. A call in an argument that the macro does not evaluate exactly once,
+  or evaluates after another call, is a TODO of the conversion report.
+- **What is not expressed is reported, never left out silently:** each such macro is a TODO of the conversion report
+  with its reason, "macro of the library's interface not expressed in kpp, its users have no NAME, as it ...": it spells
+  an argument out (`#`) or makes a name of it (`##`), takes a type, a member's name or any number of arguments, is a
+  list, has an operator outside parentheses (whose operands its neighbours at the use would take), leaves the code of
+  its use (`return`), is a value of its use (`#define HERE __LINE__`), or names what neither the library nor C's
+  headers have. Guards, linkage words and attributes are no value; C's standard names (SEEK_SET) stay the C headers'.
 - **Its users:** kpp `--convert-library NAME DIR` gives the conversion the converted library; its names are the
   top-level declarations that are not private of its interface files, what C's users see by including the headers,
   not an internal header's. The users' uses are written qualified (`zstd::ZSTD_compress`, `zstd::ZSTD_inBuffer`), a
@@ -2266,7 +2794,9 @@ going on where `close` does not. So libraries decide, and scoped is the standard
   declares itself and a local's name shadowing a library name; the program's own redeclarations of the library's
   names are removed and their uses qualified; casts the converter inserts write the type qualified. An include of an
   interface header imports nothing, but still gives its includer the C headers the library imports; another header of
-  the library's directory stays the C import it was.
+  the library's directory stays the C import it was. An interface header is the one its users' includes name: a header
+  in a directory of the library's `include/` by its path there (`openssl/types.h`; the program's own `types.h` and C's
+  `sys/types.h` are others), any other by its name (`zstd.h`).
 
 #### The standard library in `std`
 The standard library is the scoped library `std`: `std::String`, `std::Vector`, `std::println`, `std::move`.
@@ -2458,8 +2988,8 @@ core language", "Grammar parseable without name lookup").
   diagnostic required); anywhere else in the class the name is the member, in a declaration before it too. Whether a
   base makes a class polymorphic (the struct rule) is read from the bases' scopes, so a struct walked before its base's
   base clause is checked the same.
-- **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a declarator only
-  group: `i32 (*twice)(i32)`, `i32 (&row)[4]`; `i32 (x);` is the expression `i32(x)`.
+- **`T(x);` is an expression**, a temporary T made from x (C++ declares x there), and so is `typename T::Type(x);`.
+  Parentheses in a declarator only group: `i32 (*twice)(i32)`, `i32 (&row)[4]`; `i32 (x);` is the expression `i32(x)`.
 - **No chained comparisons without parentheses.** A relational operator with a relational operand, or an equality
   operator with an equality operand, is an error: `a < b > c` (C++'s `(a < b) > c`, a template-id to a reader), `a <
   b < c`, `a == b != c`. Parenthesised, or a relational inside an equality (`a < b == c < d`), it is as C++. kpp's own
@@ -2476,18 +3006,31 @@ core language", "Grammar parseable without name lookup").
   end, or a binary operator that cannot start an operand (`==`, `!=`, `&&`, `||`, `?`, `/`, `%`, `|`, `^`, `=`, `<`,
   `<=`, `<<`, `<=>`); so `f(a<b, c>(d))` is a call of the template a, and `f(a < b, c > d)` passes two comparisons. An
   argument that can only be a type (`v<const T*>`) makes it a template-id whatever follows; one with `&&` or `||` at
-  its top level makes it a comparison. With the comparison chains an error, the guess can never pick a silent wrong
-  reading: `a < b > c` is an error either way.
+  its top level makes it a comparison (the converter writes such an argument of C++'s in parentheses, `Condition<(a ==
+  b && c == d)>::test()`). With the comparison chains an error, the guess can never pick a silent wrong reading: `a < b
+  > c` is an error either way. A `<` after the name of a constant parameter of a template being parsed, which is no
+  template, compares whatever follows: `Conditional<N < 0, First, Conditional<N == 0, Second, Third>>` with
+  `template<i32 N>`.
 - **The most vexing parse, by scope.** In a body `T x(...)` is always a variable, `T x();` too (value-initialized,
   where C++ declares a function); a body declares no function. At namespace and class scope `T f(...)` is always a
   function, and a variable there is written with `=` or `{}` (`Widget global{1, 2};`). kpp's own sources only: the
   converter's C++ input keeps C++'s guesses, and the converter writes namespace- and class-scope objects `T x{args}`.
-  In that input a lambda first makes an object, as C++ reads it: no parameter starts with `[` but an attribute's
-  `[[`. A body's `extern` declares a function whatever its parameters, since an extern takes no initializer, and the
-  converter removes a C++ one: it names the program's function, which kpp sees from every body. A typedef's declarator
-  is a function type wherever it looks like one (`typedef i32 Local(i32, i32);` in a body). A function's parameter
-  whose type names a variable is an error, so `Box box(four);` at namespace scope is "'four' is a variable, not a
-  type", never an object.
+  In that input an argument that starts as no parameter does makes an object, as C++ reads it: a lambda (no parameter
+  starts with `[` but an attribute's `[[`), `new`, `sizeof`, `alignof`, a prefix operator (`++steps`, `-1`, `&` before a
+  name), and names with operators between them, `Width * Count * 2`. At namespace scope, so do names followed by a call,
+  `NAME(...)` up to the `,` or `)` after it, where the list ends the declaration (`static const Span<const char *>
+  words(words_data, ARRAY_SIZE(words_data));`, a macro the input leaves unexpanded): as parameters, the call would be a
+  parenthesized name. Names alone make an object where each is a variable, an enumerator or a function, a static data
+  member's definition too (`const Style Widget::bold(WIDE, Mode::Bold);`), whose names are looked up in its class first.
+  A body's `extern` declares a function whatever its parameters, since an extern takes no initializer, and the converter
+  removes a C++ one: it names the program's function, which kpp sees from every body. A typedef's declarator is a
+  function type wherever it looks like one (`typedef i32 Local(i32, i32);` in a body), and one with an initializer is an
+  error: what its parentheses hold read as a value (`typedef i32 F(i32(x));`, whose parameter C++ reads as `i32 x`). A
+  C++ declaration that C++ reads as a function and kpp as an object, every argument readable as a parameter (`Guard
+  guard(Lock(mutex));`, in a body or outside one), is an error of the conversion: C++ makes no object there. So is a
+  statement in which C++ declares a variable and kpp makes an object of one (`Lock(mutex);`, a new Lock named mutex).
+  A function's parameter whose type names a variable is an error, so `Box box(four);` at namespace scope is "'four' is
+  a variable, not a type", never an object.
 - **Parenthesised declarators.** A statement's `T (*name)(...)`, with any run of `*`, `&`, `&&`, `C::*` and
   cv-qualifiers before the name, declares after any type; so a call of a call, `f(*p)(x);` and `f(**p)(x);`, reads as a
   declaration and is a compile error when f is no type (a grammar without lookup cannot tell them). Nested parentheses
@@ -2495,7 +3038,10 @@ core language", "Grammar parseable without name lookup").
   (`f32 (*rows)[4] = grid;`), a local type's, a qualified or a template name's type: `f(*(p))(x);`, `row(*p)[0] = v;`
   are calls, and `A::f(*p) = x;`, `f<T>(*p)[i] = x;` declare p, an error where A::f or f is a function, whose name is no
   type. The call is written `(A::f(*p)) = x;`, and another type's declarator after the type's qualified name,
-  `::uint (*tris)[3] = nullptr;`, as the converter writes C++'s.
+  `::uint (*tris)[3] = nullptr;`, as the converter writes C++'s. A parameter's name in parentheses, `It(hint)` before
+  a `,`, `)` or `=`, is its name, as C++ reads it where the name is no type; where it names a type there (a class, an
+  alias, an enumeration, a template's type parameter, a number type), C++ reads an unnamed parameter of a function
+  type, and it is an error.
 - **`(T)(x)` before a postfix operator.** A parenthesised name before a parenthesised operand is a call to the parser,
   which the resolver makes the cast `T(x)` when the name is a type's. Followed by `.`, `->`, `[`, `(`, `++` or `--` it
   is an error that asks for `T(x)` or `(T)((x)...)`: C++ casts the whole postfix expression there, `(T)((x).m)`, where
@@ -2507,7 +3053,10 @@ core language", "Grammar parseable without name lookup").
   with template arguments before a lambda casts the lambda, `(std::Function<i32(i32, i32)>)[](i32 w, i32 h) -> i32 {
   ... }`, as C++ does: there a `[` starts a lambda when its `]` is followed by the lambda's body, its template
   parameters, or its parameters and then its body, `->` or a specifier; otherwise it is a subscript,
-  `(Table<i32>::steps)[i](4)`, `(Table<i32>::limits)[i] < 5`.
+  `(Table<i32>::steps)[i](4)`, `(Table<i32>::limits)[i] < 5`. A name alone casts the lambda where that can be no
+  subscript, `(Allocator)[](i32 size) { ... }`: its brackets are `[]`, `[=...]`, `[&]` or `[&, ...]`, or no `->` follows
+  its parameters, as one could the call of an element, `(handlers)[i](x)->y`. A name alone before `++` or `--` casts the
+  increment's result when a name, `::` or `this` follows, `(Page)++count`, as nothing after a postfix increment is one.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4), with a
 difference that order independence makes: each declaration has them all, so a call before the declaration that adds
@@ -2602,6 +3151,13 @@ that `final`". So is a class deriving from one said `final`, or from one whose d
 written or not, would override that one): "FromSealed derives from Sealed, which is final (line 7): remove that
 `final`, or derive from another class".
 
+An override returns what each function it overrides returns, as in C++ ([class.virtual] 8): the same type, or a
+pointer or reference of the same kind (both pointers, both lvalue or both rvalue references, of the same cv
+themselves) to that one's class or a class derived from it, cv-qualified as that one's or less. Anything else is an
+error, a class template's at its instance: "id returns i64 and overrides Base::id, which returns i32 (line 4): an
+override returns the type the function it overrides returns, or a pointer or reference to a class derived from the
+class that one does".
+
 **A polymorphic class's destructor is virtual.** A class with a virtual function, its own or a base's, has a virtual
 destructor, written or not; `virtual ~X()` stays allowed and says nothing more. A non-virtual destructor has no point
 there: `delete` through a base of such a class is never undefined behaviour, and a destructor needs no `override`. A
@@ -2612,9 +3168,10 @@ deliberate difference from C++.
 - The slot, where no base has one: a declared destructor takes it where it is declared, as one written `virtual` does,
   so the word changes no layout; an implicit one after the class's own virtual functions. The functions declared
   before it keep their slots, so a C table of them still matches.
-- Such a destructor is not trivial ([class.dtor] 8: no virtual one is): isTriviallyDestructible<Shape> is false where
-  C++ answers true, as for `virtual ~Shape() = default`. A deleted one's slot is null, as a pure function's, a derived
-  class's too.
+- Such a destructor, virtual only by this rule, is trivial when it does nothing (implicit, every base and member
+  trivially destructible): isTriviallyDestructible<Shape> is true, as C++ answers for the class it reads, so code that
+  skips a trivial destruction skips one that does nothing. One written `virtual`, the class's own or a base's, is not
+  trivial ([class.dtor] 8), as in C++. A deleted one's slot is null, as a pure function's, a derived class's too.
 - An override that may throw of such a destructor, noexcept as its class's parts make it, is an error ([except.spec]
   4), as for one written virtual: the base says `noexcept(false)`, or the override does not throw.
 
@@ -2641,8 +3198,9 @@ A member is named through the class, so that a new local or global never changes
   keeps it a name. In the class's own base clause `This` names the class too (CRTP, `class Widget : public
   Counter<This>`; a class template's current instance, `Counter<Gadget<T>>`): the base clause is looked up outside the
   class, so the indexer marks each `This` written there, under a decltype or an operand too, with the class, and the
-  type lookup takes the mark first. `This::kind` is named through the type `This`, so it reads as the class's name
-  would. Nested, local and out-of-line code, member templates, operators, hidden friends and a static's initializer
+  type lookup takes the mark first. A static member of the class around it is named there by that class's name (`class
+  Side : public Row<Shape::sides>` in Shape), and the bare member error's fix says so. `This::kind` is named through the
+  type `This`, so it reads as the class's name would. Nested, local and out-of-line code, member templates, operators, hidden friends and a static's initializer
   all name their class so.
 - **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no value
   of the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
@@ -2677,7 +3235,13 @@ A member is named through the class, so that a new local or global never changes
   and "(a bare x will be the one around the class)" for a name with a global of its spelling, which would silently
   change. Not warned: a name that finds a local or a parameter first, types, enumerators, nested classes, the name a
   member initializer initializes, and a name inside a parameter's, a data member's or a function's leading return
-  type. Each name is listed once per line, whichever walks reached it.
+  type. Each name is listed once per line, whichever walks reached it. `--this-pointer` keeps the order of a class's
+  members too: where the class is not complete ([class.mem.general] 7: outside function bodies, default arguments,
+  default member initializers and noexcept-specifiers) a bare name finds no member declared further down, but its bases'
+  or the declaration around the class. In kpp a class's members have no order, so `--this-warnings` lists such a name
+  where its bare form would be the member, a type or a name in a declared type: "limit is a static member that the class
+  declares further down, where C++ finds the limit around it: write `::limit`, not `limit`". Any other is the one around
+  the class as it stands.
 
 **Dependent bases:** an unqualified name in a class template never finds a member of a base that depends on its
 parameters (`template<class T> struct D : B<T>`): it is what the scopes around the class have, the global, as in C++,
@@ -2747,6 +3311,12 @@ several bases kpp's is the first.
   naming another class would be a gotcha. Another base is named by its own name.
 - Being the class's own member, the built-in super hides the one its base has, so `super` is never the grandparent;
   in C++ a class without the alias inherits its base's.
+- Its type is the base clause's, named from where the class is, as the base clause names it ([class.derived] 2): a
+  member of the class (`struct Derived : Base { struct Base {}; }`) or of its bases never takes its place, and a base
+  named like a member two other bases reach is no ambiguity. In a class template (or a class in one) super is named in
+  the class, where the template's parameters are, so a name in the first base that the class's scope finds as another
+  entity is an error: "rename that member". A full specialization (`template<> class Vec<Real, 3> : math::Vec<Real>`)
+  has no parameters and is named as any class is.
 - Not for a base that is a pack's expansion (`struct overloaded : Ts...`), and not in imported C. `super` where no
   class around the code has a base is "`super` names the first base of the class it is in, and this code is in no
   class with a base".
@@ -2764,9 +3334,10 @@ refactorings that are clear wins are made without asking.
 - **Layout.** One directory per component under compiler/src (Resolver, Codegen, Converter, Driver, Lsp), PascalCase
   file names, one class per file where there is a class (`Walker.hpp`, `OverloadResolution.cpp`). A class too large for
   one file is split by topic into files named after it (`WalkerCalls.cpp`, `WalkerOperators.cpp`).
-- **Inside a class** (for all of kpp's sources): member functions, nested types and statics first, data members last;
-  a defaulted `operator==` where the comparison is memberwise; no constructor written that the language gives; private
-  data where the class keeps an invariant.
+- **Inside a class.** In the compiler's C++: member functions, nested types and statics first, data members last (kpp
+  code has its data members first: [code-style.md](code-style.md), "Classes"). In all of kpp's sources: a defaulted
+  `operator==` where the comparison is memberwise; no constructor written that the language gives; private data where
+  the class keeps an invariant.
 - **How a refactoring lands.** A split is a pure move first, pushed alone and checked byte-identical (object code or
   a program's IR), then made into real headers and classes one push at a time, so that other work's rebases stay
   short. The files' line endings stay as they were (resolver LF, codegen CRLF).
@@ -2984,9 +3555,10 @@ editors.
 A class's implicit default constructor is not dropped by the other constructors it declares (C++
 [class.default.ctor] 1 drops it once any constructor is declared). It is gone only when the class declares a default
 constructor of its own (`T()`, or one whose parameters all have default arguments, which replaces it) or deletes it
-(`T() = delete;`, how a class says it must be built from arguments). It is still deleted by a part that cannot be
-default-initialized ([class.default.ctor] 2): a reference or const scalar member without an initializer, a member or
-base without a default constructor. It does what the implicit one of a class without constructors does: zeroes the
+(`T() = delete;`, how a class says it must be built from arguments). One whose requires clause does not hold for an
+instance's arguments is declared all the same, so that instance has none, as in C++ (`Box() requires (sizeof(T) > 4);`
+of a Box<i8>). It is still deleted by a part that cannot be default-initialized ([class.default.ctor] 2): a reference
+or const scalar member without an initializer, a member or base without a default constructor. It does what the implicit one of a class without constructors does: zeroes the
 object, then the bases, the default member initializers and the members' default constructors. The traits follow
 (`isConstructible<T>`, `isNothrowDefaultConstructible`, `isTriviallyDefaultConstructible`), as do `T x;`, `T()`,
 `T{}`, `new T`, arrays, a member or base a constructor leaves out, and compile-time evaluation. The rule for a union
@@ -2995,6 +3567,16 @@ enum class's creators (8.5, a member of the creator's signature replaces that on
 A class that cannot be default-constructed is the checker's error where it is asked for, naming why: `T x;` (a local,
 a global, a static member's definition, an array of T) and `new T`. docs/differences-from-cpp.md, "A class keeps its
 implicit default constructor".
+
+`--convert` keeps C++'s answer: a C++ class (a class, struct or union, a class template, its partial and explicit
+specializations, a nested or local class, one a macro's expansion defines) that declares constructors and no default
+one gets `T() = delete;` before its first constructor, in that constructor's access section. Any constructor declared
+in the class takes the default one away, a copy, move or template one too; a default one takes no arguments (each
+parameter a default or a pack, C's `...`, and a template's parameters each a default or a pack). Nothing is written
+where C++ has one after all or kpp has none either: a class with a constructor that takes no arguments (a deleted or
+defaulted `T()` too), with `using Base::Base;` (a base's constructor that takes none default-constructs it in C++), with
+a reference member or a const scalar one without a default member initializer, or with a macro's use among its members
+that the parse does not read and that names the class (it may declare the default one).
 
 ### 30. A struct keeps its member-wise construction beside its constructors
 Writing a constructor that only takes every member in order and stores it is busywork, so a struct's aggregate
@@ -3240,7 +3822,8 @@ modules, and a release build, compile each such set once.
   sets they leave or join; a module's piece whose instances left out or aliases changed is assembled again (an
   instance left out is no part of its piece: an edit of its code alone assembles again the kept one's piece), and a
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
-  each build from scratch too and reports a difference).
+  each build from scratch too and reports a difference; `compiler/tests/random_edits.py` checks both after edits made at
+  random).
 - **In a release build** ThinLTO optimizes the code a set shares once. Its definitions are placed after the fold
   (compile-speed.md, "Release builds"): an instance left out is placed nowhere, a call of it counts as a call of the
   kept one, and the aliases are defined where the kept one is placed. A module that calls an instance left out imports
@@ -3286,7 +3869,7 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   stdlib/io/README.md
   # io
 
-  File streams, string streams and console output: InFileStream, OutFileStream, StringStream, cerr.
+  Streams over files, strings and the console, and their formatting: docs/stdlib/streams.md.
   ```
 - Siblings are listed alphabetically.
 - A `namespace` is an ordinary qualifying scope, for code that wants qualification on purpose (the `config::`
@@ -3303,14 +3886,19 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   not a clash (they are one name, as in C++), and neither are two files' `private` names (section 15), which are
   local to their file; a program's function with the parameters of one of the standard library's is that function
   defined twice, an error.
-- Two files declaring one name, or a variable and a function of one name, are the same error, at the later file. Two
+- Two files declaring one name, or a variable and a function of one name, are the same error, at the later file; two
+  of the standard library's own files too (`... is declared here and at ..., both in the standard library`). Two
   declarations that are one entity are no clash: one type named twice (`typedef struct Cell {...} Cell;`, an alias
-  written in two files), one constant written alike in two files with no other name in it (`const auto M_1_2_PI =
-  0.159...;` from two libraries' macros), a variable template's partial specialisation.
+  written in two files), an alias template written twice (`template<typename T> using Ref = T*;`, its parameters
+  compared by position; not one with default arguments), one constant written alike in two files with no other name in
+  it (`const auto M_1_2_PI = 0.159...;` from two libraries' macros), a variable template's partial specialisation.
 - A using-declaration (`using Gpu::float4;`) declares its name as what it names, so it is in the same check: beside a
   class, an alias of another type or a variable of the name it is the error, beside an alias of the same type or
   another using-declaration of the same entity it is one name, of functions it joins the functions of the name, and of
-  a member of its own namespace it declares that member again.
+  a member of its own namespace it declares that member again. One that names nothing is an error where it is written, as
+  in C++ ("'std::tan' is not declared", "'price' is private to PATH"), whatever else of the name is visible there, and so
+  is a `using enum` of a name that is no enumeration, or of one that is only declared ("`using enum` names an
+  enumeration, and 'Shape' is none").
 - A name local to its file in C++ is the program's in kpp unless it is written `private` (section 15): a name in an
   unnamed namespace that another declaration also claims is an error, "a name local to its file in C++ (static, or in
   an unnamed namespace) is the program's in kpp: write private for a name of its file (design.md 15), or rename one
@@ -3336,7 +3924,7 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
 - Moving between packages is a file move: since names are global, no reference anywhere changes. A rename of a class
   is the only refactor that touches its users.
 - The package is a field of the file, found once when the file list is built. Name lookup does not look at it, so it
-  costs the front end nothing.
+  costs the front end nothing. A package is also a name's audience, `private(package)` (section 15).
 - Not built yet: the editor's package tree (package, its files, the types and free functions each declares, the
   description on hover), symbol search that shows and narrows by the package path (`Inserter: src > entity`; `entity
   ins` finds `Inserter`), and `packageof(T)`, a constant descriptor (`name`, `description`, `parent`) with which the
@@ -3379,7 +3967,9 @@ allowed, in templates and local structs too. Imported C structs, unions and type
 members and bases start private, as in C++. The converter writes a C++ struct that breaks the rule (a private or
 protected member, a base that is not public, a virtual function, a polymorphic base, followed across files) as a
 class: `class`, then `public:` first so that the members keep their access, and `public` before each base written
-without an access. It keeps friend declarations and hidden friends as written.
+without an access. A struct that a macro's text defines is written so where the macro's use is written out (Blender's
+`#define DEG_COMPONENT_NODE_DECLARE_GENERIC(name) struct name##ComponentNode : public ComponentNode { ... }`), its bases
+known by their names. It keeps friend declarations and hidden friends as written.
 
 **Access is checked as in C++**, private and protected, with friend classes and friend functions. A use of a private
 or protected member that its code may not name is an error: in a function's or variable's walk an error of that
@@ -3390,6 +3980,10 @@ constructors as the class (a protected base constructor is the derived class's t
 user copy constructor is not checked. A static data member's initializer is checked in its member's scope, in each
 instance of a class template too. `--access-warnings` adds notes of the uses that friends allow, with counts. A
 conversion's resolve of the C++ it reads does not check.
+
+A member that a qualified name names (`Derived::count()`, `&T::field`, `typename T::Kind`, `decltype(x)::count()`) is
+named through its qualifier's class, not through the class that declares it ([class.access.base] 5): the friends and
+members of Derived may name what a base gives it, and what `public: using Base::count;` in it opens is public there.
 
 **Hidden friends, as C++ has them.** A friend function defined in its class is a function of the class's namespace
 that no ordinary lookup finds: only argument-dependent lookup, through an argument of the class, of a class deriving
@@ -3443,11 +4037,12 @@ conversion only by a public converting constructor or conversion operator; a req
 pointer (`std::isAssignable<Base*&, Hidden*>`) converts a derived class's pointer through an accessible base alone.
 
 Not checked yet: in plain code, a conversion to a base through a base that is not public and a member named through
-it, a conversion operator or converting constructor an implicit conversion calls (`i32 n = narrowing;` of a private
-one compiles), and a comparison C++ rewrites (`a != b` of a private operator==); in a requirement, the conversion a
-cast, a braced construction, a condition or a built-in operator's operand makes (`static_cast<i32>(t)`, `Sealed{t}`,
-`!t`, `t + 1` through a private conversion), and the object [class.protected] requires of a protected member named
-in a member or friend of a derived class.
+it, also in the type of a template that a call takes (`template<typename C> C::Id first(const C&)`, called where no
+other function takes the arguments), a conversion operator or converting constructor an implicit conversion calls
+(`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites (`a != b` of a private operator==); in
+a requirement, the conversion a cast, a braced construction, a condition or a built-in operator's operand makes
+(`static_cast<i32>(t)`, `Sealed{t}`, `!t`, `t + 1` through a private conversion), and the object [class.protected]
+requires of a protected member named in a member or friend of a derived class.
 
 **isStruct, isInstanceOf, hasConstructor.** Compiler traits for generic code that works by inspection:
 - `std::isStruct<T>` is true for a class declared `struct` (through const and a reference, a class template's
@@ -3468,6 +4063,14 @@ in a member or friend of a derived class.
   whose class converts to T, all of which isConstructible counts; false for a type that is no class, not a constant
   for a class without a definition. A loader asks it: a struct's own `(Deserialiser&)` constructor loads it, else it
   is default-constructed and loaded field by field.
+
+**An operator a class inherits takes the object as its base.** A class's member operators and the free ones are ranked
+together ([over.match.oper]), and the object of a member that a base declares is converted to that base, a conversion
+as any argument's ([over.match.funcs] 4, [over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const
+Size&, float)`, whose base has an operator*(float), calls the friend, and so do `size *= 2.0f`, `-size`, `size == other`
+and what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
+that a using-declaration brings in is the class's own. A free operator better for one operand and worse for the other
+is ambiguous with the member: an error.
 
 **A comparison's operators and its rewritten candidates are ranked together.** `a == b`, `a != b` and the relations
 rank the operators that take the operands as written beside the rewritten candidates, forward and reversed, as C++
@@ -3555,8 +4158,11 @@ special). Any function with a body may run, marked `constexpr` or not.
   declared with, bool and char of every width (wrapping as their types do), float and double (IEEE, as the target
   computes them), nullptr, a function or member pointer (to compare and to call), class objects (a value per part,
   bases first, then data members in declaration order), arrays, string literals (read-only char arrays), SSE vectors
-  (below), and references and pointers into the interpreter's own objects (a local, a field, an element; arithmetic
-  and order within one array, one past the end included).
+  (below), and references and pointers into the interpreter's own objects (a local, a field, an element, a temporary
+  that a reference parameter is bound to; arithmetic and order within one array, one past the end included). Of a local
+  variable of the function that the constant is written in, which is no constant itself, the evaluation has the address
+  alone (`static_assert(std::size(names) == 3);` of a local array): reading its value is an error, and so is a constant
+  whose value holds that address, as in C++ ([expr.const] 5, 14).
 - Expressions: every operator on those values (literals with every suffix and escape, integral promotion and the
   usual arithmetic conversions, modular conversions between integer types, shifts in the promoted left type),
   conversions (implicit and the casts between arithmetic, enumeration and class types along bases), calls of
@@ -3567,9 +4173,15 @@ special). Any function with a body may run, marked `constexpr` or not.
   expressions (over template packs and function parameter packs), `.*` and `->*`, `dynamic_cast`, class template
   argument deduction, `"type"sv`. The walk types number literals with the same function, so a literal's type and
   value cannot disagree.
+- A member function runs on the object where it stands, a part of a larger one included: a virtual call runs the
+  override of the object's own class, also through a reference or a pointer to a base of it, and a reference bound to
+  a base's part refers to that part. An object whose own class is not known (what a reference bound at run time refers
+  to) runs no virtual function: such a call is no constant.
 - Statements: local declarations, assignment and compound assignment, `++`/`--`, `if`/`else`, `switch`, `for`,
   `while`, `do`, range-for over arrays, brace lists and objects with begin/end, `break`, `continue`, `return`, `if
-  constexpr`, `for constexpr`, `static_assert`, `assert`, `using namespace`. A void function runs for what it checks.
+  constexpr`, `for constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,
+  using-declarations and `using namespace` name for the statements after them what they name when the program runs,
+  in a switch's labels and groups too. A void function runs for what it checks.
 - C functions: none has a body to run, but for these over the evaluation's own objects: `strlen`, `memcmp`, `memchr`
   and `strcmp` over chars; `memcpy`, `memmove` and `memset` by the objects' types (a whole object, a scalar's bits as
   another scalar of its size, element runs; anything else is no constant: the evaluator has typed values, not bytes);
@@ -3615,11 +4227,13 @@ deep, [implimits]' recommended limits and clang's defaults. A cached answer (a s
 answer, a class's layout, a partial specialisation's match) keeps how much deeper its own computation nested, and an
 asker it answers nests that much deeper; past a bound the evaluation trips: no answer, why "constants nested more
 than 1024 deep", and nothing computed while it tripped is cached. Each cached computation also has its own budget of
-steps and values and its own const globals' values. A constant function's call on no object, its parameters all by
-value, is cached by the function and its arguments' values, but within its asker's budget: an asker it answers takes
-the steps and values its run took, as running it there would, and a run that read what the evaluation keeps for its
-later reads (a const global's value, a class's layout, a static variable) or left memory allocated is not cached. C++
-compilers count only the instantiations not made yet, so
+steps and values and its own const globals' values. So has the walk of an instance (a function's, a class's, a
+lambda's) and of a constant's initializer, which the evaluation that needs it first runs: the constants written there
+are no steps of that evaluation, which takes as many as the next one to need it. A constant function's call on no
+object, its parameters all by value, is cached by the function and its arguments' values, but within its asker's
+budget: an asker it answers takes the steps and values its run took, as running it there would, and a run that read
+what the evaluation keeps for its later reads (a const global's value, a class's layout, a static variable) or left
+memory allocated is not cached. C++ compilers count only the instantiations not made yet, so
 whether a deep recursion compiles depends on the order things are asked; kpp's declarations have no order and its
 threads no fixed one, so the count is the one with nothing made before ([differences][diffnest]). Every thread kpp
 starts has the same stack, 1 GB reserved (host::compilerStack: /STACK on Windows, glibc's thread default and main on
@@ -3630,14 +4244,26 @@ cached computations nested in one another count as a third bound, 4096. So is a 
 template's type under its arguments; a written type's own parts (a pointee, a template argument) take no step of
 depth, only a name leading to another declaration's text does (the parser bounds how deep a written type nests). A
 declaration keeps how much deeper its type's computation nested beside the type (Decl::typeNeeded), and a type under
-a substitution, kept in no declaration, is computed once within the outermost such computation. A declaration whose
+a substitution, kept in no declaration, is computed once within the outermost such computation, and a known one is kept
+by the declaration and the arguments, as a template parameter's default, a class instance's bases and a variable
+template's value are; a static_assert's are kept apart (its layouts are the code generator's), and one that needed a
+layout is not kept. A declaration whose
 type is asked while it is being computed, under the same arguments if any (a C struct's member `UOW UOW;`, the name
 finding the member before the typedef; a class template's member whose return type names its class's next instance's,
 `S<n - 1>::next`, in the template's own check, where `n - 1` is not known), has no type there, at once, and the
 computation takes the name's other meaning; a computation a cycle was
-cut through from outside it is not kept (it holds for the way in, not for every asker). Past 4096 levels the
+cut through from outside it is not kept (it holds for the way in, not for every asker). Nor has a template
+parameter's default that is asked while it is being computed under the same arguments. Past 4096 levels the
 variable whose type it is gets the error "the type of d: ... nested more than 4096 deep" (clang's bound is 1024
-nested instantiations).
+nested instantiations). Since nothing computed while it tripped is cached, a recursion with no end that names itself
+twice would try each of its ways to a bound: after 256 trips within one outermost cached computation nothing more is
+computed in it. The code generator emits a static member of a class template's instance where an
+initializer first names it, inside the startup function of the member being built, so such members nest too: past
+1024, one inside the next, the next is an error, "static members of class templates' instances nested more than 1024
+deep", and is not built (`static i32 value = N + Count<N - 1>::value;` asked from Count<-1>; clang stops at the same
+Count<-1025>). A constexpr variable, or a const integral static member initialized in its class, that is no constant
+(the checker's error or the code generator's) gets no startup function either, whose initializer would name the next
+instance's member: a build ends at a recursion with no end as a check does.
 
 [diffnest]: differences-from-cpp.md#constants-nest-1024-deep-counted-with-nothing-made-before-built
 
@@ -3677,9 +4303,9 @@ brace list's elements), an Address of a declaration or of a part of a variable (
 function's name decaying to a pointer: the declaration, the class template instance it belongs to, a function
 template's arguments and the path into the value), and a MemberPointer (`&Point::y`, `&Calc::mul`). Pointers to data
 members, alone or in arrays, are constant data, and so is a scalar whose braced initializer (`{ID(-1)}`) the fold did
-not read. Brace lists are values until their type is known (an argument, an element of another list); an
-InitializerList is a constant array of the elements and the list's pointer and count, and a class's InitializerList
-constructor comes first in list-initialization. A bit field holds its value at its width, an unnamed bit field takes
+not read. Brace lists are values until their type is known (an argument, an element of another list), an object among
+their elements with its value category and its place; an InitializerList is an array of the elements and the list's
+pointer and count, and a class's InitializerList constructor comes first in list-initialization. A bit field holds its value at its width, an unnamed bit field takes
 no aggregate initializer, a member initializer is a direct-initialization, explicit(cond) with cond false converts, a
 function template called with the running function's parameters deduces from their values, and a literal is read from
 the tokens of the file it was parsed from.
@@ -3703,11 +4329,20 @@ and String (section 12):
   objects where they are.
 - Destructors run where the program runs them: a scope's locals at its end, the last first, also on return, break
   and continue; a by-value parameter's at the end of its call; a temporary's at the end of its full expression (one a
-  reference parameter binds, the object a member function runs on, a value discarded, a class prvalue converted for a
-  parameter of another type; a `const T&` local extends it to its scope); members after the body, then bases; an
-  array's elements the last first. The run destroys only what it knows it made: a binding that copies an object it
+  reference parameter binds, the object a member function runs on or a member is read out of, a value discarded, one
+  that a conversion, a condition or an assertion reads, a class prvalue converted for a parameter of another type);
+  members after the body, then bases; an array's elements the last first. A local reference bound to a temporary or to
+  a part of one (`const String& name = make().name;`, also through a cast to a reference, a comma, a conditional or an
+  aggregate's reference member) extends the whole temporary to its scope; a read through one whose temporary has ended
+  is an error that says so. The run destroys only what it knows it made: a binding that copies an object it
   could not refer to is never destroyed and gives no address, and an object an operator takes by value is not
   destroyed yet.
+- The elements of a brace list are objects of their own, made as the program makes them: a prvalue is the element
+  itself, an lvalue is copied, an xvalue moved, and one of another class converted, then destroyed with the full
+  expression if it is a temporary. The array of an InitializerList is a temporary of the full expression too; one that
+  a variable's initializer makes, for the variable or a part of it, is destroyed after the variable. All elements are
+  evaluated before the first becomes an object (the program makes one of each before it evaluates the next); one whose
+  object a later one changes, `{s, T(move(s))}`, is what it was before.
 - The run takes the address of its own locals and parameters (`&x`, an array decaying to its first element) and
   works through it as through any pointer: `*p`, `p->m`, `p[i]`, member calls, arithmetic and order within an array,
   comparison; an address into a local whose lifetime ended is an error naming it, never the value it had nor what
@@ -3733,7 +4368,10 @@ and String (section 12):
   reference type, through move() or forward() or a call returning `T&&`, refers to the object too. A local rvalue
   reference bound to a temporary holds the temporary as an rvalue reference parameter does and may change it. A string
   literal or an array binds a reference to an array (`const char (&)[4]`, a forwarding `T&&`). A structured binding's
-  names refer into its hidden object, and `c ? a : b` of two lvalues is one.
+  names refer into its hidden object, and `c ? a : b` is one of its operands where it is one at run time ("What
+  `c ? a : b` is" in More language rules). A part of a temporary or of an object that ends does so too: `make().name`,
+  `make().*member` and `move(line).items[1]` are moved from, a const one copied. A conversion function gives a value of
+  the type it names, or the object that its reference refers to. A reference given a bit field holds its value.
 - A virtual call runs the overrider of the most-derived object that its object is a base part of, wherever a pointer
   or a reference to that part leads, and in a base's destructor the base's own; an object given by value is sliced. A
   function named with its class (`A::f()`, `super::bump()`, `b.A::f()`) is that function, run on the object's part of
@@ -3823,7 +4461,14 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   defined later, `extern` declarations of one variable, an alias repeated with the same type, a class or an
   enumeration beside a variable, an enumerator or a function of its name (which hides the type's name), and `_`, which
   declares a name of its own each time (7.7) but as two parameters. Two `when` declarations of one name clash where
-  both conditions hold (section 19).
+  both conditions hold (section 19). A class's members declare their names once too ([class.mem] 5): two data
+  members of one name, static or not, a data member beside a member function, an alias or an enumerator of an
+  unscoped enumeration the class declares, two aliases of one name (of one type too, as clang and GCC have it in a
+  class) and two definitions of a nested class are errors, "x is declared twice in Point". Member functions of one
+  name are overloads, and a nested class or enumeration beside another member of its name is hidden by it (an alias
+  beside it may name it: `typedef struct Node {...} Node;`). An enum class names each enumerator once, and a typed
+  union each alternative. A specialization of a static data member template declared in the class (`values<Named<T>>`
+  beside `values`) declares no name of its own.
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
   of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
   enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its
@@ -3833,17 +4478,35 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   member, a local or something other than a function. Without it the converter would have to invent a qualification
   for each unqualified call that C++ resolves so (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from
   namespace TimeUtil), a language rule hidden in the converter.
+- **A range-for's begin and end.** Over a class with both as members, `for (T x : range)` calls `range.begin()` and
+  `range.end()`; over any other it calls the free functions `begin(range)` and `end(range)` that argument-dependent
+  lookup finds, as C++ does ([stmt.ranged] 1). Where that finds none that takes the range, it calls those that a call
+  written in the loop's code finds: a program adds no function to a library's namespace (section 16), so its file's
+  `private` pair makes a library's class a range there. Two that take the range equally well are an error, as in any
+  call, and so are functions private to other code: "a range-for over Shelf, which has no begin() and end(), neither
+  members nor free functions that take it (begin is private to load)". A loop in a constant calls the same functions.
+- **A range-for's variable** is declared from each element as `T x = *iterator;` declares it, where the iterator is a
+  variable, no const one and no object that ends: an element that `operator*` returns by value is the variable itself,
+  or the object that `const T& x` and `auto&& x` refer to, and lives until the body has run. `T&& x` binds such an
+  element, and one of another type converted; over elements that are lvalues of `T` it is an error, as `T&& x = lvalue;`
+  is.
 - **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct
-  Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and
-  wins a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A guide's constant template
+  Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and wins
+  a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A list in braces is first given whole
+  to the constructors and guides that take an InitializerList, `Box b{1, 2}` to `Box(std::InitializerList<T>)`, and only
+  where none of them takes it its elements to the others. Two that take the arguments equally well and give different
+  classes are an error that names both. A guide's constant template
   parameter of a named type (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a
-  function template's, and so is an out-of-line static data member definition's. With nothing to deduce from (`NP
-  p;`, `NP()`, `new NP`) a pack is empty and a parameter takes its default, a class of no constructor having the
-  guide of `C()`; a template's own walk leaves `NP p;` to its instances, as the name inside the class is the injected
-  one, in a specialization that specialization. A variable whose arguments are deduced keeps its declaration's const
-  and volatile (`const Box b{1};` is a const Box<i32>).
+  function template's, and so is an out-of-line static data member definition's. A guide names a class template that
+  its file sees and gives an instance of it; any other is an error ("'Box' is not declared (a deduction guide names
+  its class template)", "is private to PATH", "is no class template", "a deduction guide of 'Box' gives an instance of
+  it: 'Box(...) -> Box<...>;'"), as is what is not declared among its own names. With nothing to deduce from (`NP p;`,
+  `NP()`, `new NP`) a pack is empty and a parameter takes its default, a class of no constructor having the guide of
+  `C()`; a template's own walk leaves `NP p;` to its instances, as the name inside the class is the injected one, in a
+  specialization that specialization. A variable whose arguments are deduced keeps its declaration's const and
+  volatile (`const Box b{1};` is a const Box<i32>).
 - **Packs of bases.** A pack of base classes (`struct Overload : Ts...`) is a base per element of its pack, and so is
   the expansion of a pattern, `struct Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`)
   initializes each base from the pattern's element.
@@ -3870,13 +4533,17 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   something uses the instance: a static or a global holding the pointer to one written in another instance's
   function is set at run time. Not built yet: such a pointer as a constexpr global or static member (an error that
   says so).
-- **Lambdas in a pack expansion.** A lambda in a pack expansion's pattern is a closure per element, each of a type of
-  its own, and its capture of the pack without `...` (`sumOf([&args] { return args * 10; }...)`) holds its own
-  element; `[&args...]` holds every element, and `[&args]` outside an expansion is an error, the pack not expanded
-  ([temp.variadic] 5). The type checker names the closure of element i by the instance's arguments and i, the same in
-  the instance's walk and in the code generator's for that element, so that the closure built is the one a call
-  deduced. Not built yet, errors both: such an expansion in a constant expression, and a fold or expansion of the
-  same pack in such a lambda's body.
+- **Lambdas in a pack expansion.** A lambda in the pattern of a pack expansion or a fold is a closure per element, each
+  of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
+  capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {
+  use<Ts>(args); }(), ...)`), which is that element's, a default capture holding it. `[&args...]` holds every element,
+  and `[&args]` outside an expansion is an error, the pack not expanded. What such a lambda declares (a variable, an
+  alias, a constant, an array) is its own element's, also in an expansion or a fold in its body, which takes the same
+  pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each element's copy with every one
+  of `args`. An `if constexpr` in it takes the element's branch. The type checker names the closure of element i by the
+  instance's arguments and i (in an expansion inside another one, by the element of each), the same in the instance's
+  walk and in the code generator's for that element, so that the closure built is the one a call deduced. Not built yet,
+  an error: such an expansion in a constant expression.
 - **nullptr is the null pointer; the literal 0 is no pointer.** An integer 0 of kpp's own sources that would become a
   pointer or member pointer without a cast is an error at the 0 itself: "the literal 0 is no pointer: write nullptr"
   (an initializer, a member initializer, a brace list's element, an assignment, a comparison either way round, an
@@ -3885,8 +4552,9 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   overloads C++ finds alike, one that would take a literal 0 as a pointer is no candidate while another remains:
   `take(0)` with take(u64) and take(const char*) is take(u64), where C++ finds the two conversions alike and the call
   ambiguous. One that C++ prefers, its pointer conversion the better (`show(0)` with show(const char*) and show(Big),
-  Big made from a u64), stays the choice, and its 0 is the error above, never another overload's call. Imported C
-  keeps C's rule (its 0 and NULL are null pointers).
+  Big made from a u64), stays the choice, and its 0 is the error above, never another overload's call. So is the 0 of
+  `Name n = 0;` where C++ calls Name's converting constructor of a pointer, and Name has another taking a number, explicit
+  by default. Imported C keeps C's rule (its 0 and NULL are null pointers).
 - **A pointer converts without a cast only as in C++**: to the same type with added qualifiers (at every level as
   [conv.qual] allows: `T* const*` to `const T* const*`), to `void*` from an object pointer, from a derived class to
   its base; a function or array to a pointer to it. Any other (`f32*` to `i32*`, `const i32*` to `i32*`, one
@@ -4172,11 +4840,11 @@ kpp's, whatever version the triple says.
 | `long` | 32 bits | 64 bits in C (LP64) | C's size on each target (Q1; "The core language", "Types"). |
 | `wchar_t` | 16 bits, UTF-16 | 32 bits | The target's C wchar_t, for interop only (Q2); UTF-8 String is the portable text. |
 | plain `char` | signed | unsigned on Linux AArch64, signed on Apple arm64 and x86-64 | kpp's `char` is signed on every target (kpp's meaning does not change with the target). An imported C `char` is the same type; a C function that relies on unsigned `char` sees the same bits. |
-| `long double` | = double | x87 80-bit on x86-64 SysV, 128-bit on Linux AArch64, = double on Apple arm64 | kpp's is double. An imported C function whose signature has `long double` (by value, through a pointer or a typedef) is an error where the C type differs, at each call and each use of its address, and so is a C function that a kpp declaration names (`extern "C"`) and no kpp body defines. The library's strtold is kpp's own, strtod's value, on every target. |
+| `long double` | = double | x87 80-bit on x86-64 SysV, 128-bit on Linux AArch64, = double on Apple arm64 | kpp's is double. An imported C function whose signature has `long double` (by value, through a pointer or a typedef) is an error where the C type differs, at each call and each use of its address, and so is a C function that a kpp declaration names (`extern "C"`) and no kpp body defines. An imported C struct that stores one (by value, in an array, through a typedef: clang's max_align_t) has no layout there, an error where a use needs it, and a header's `sizeof(long double)` is no constant. The library's strtold is kpp's own, strtod's value, on every target. |
 | Bit fields | MSVC's rules | SysV's (Itanium): a unit straddles less, and types of different sizes may share one | The target's C rules for every class (a struct shared with C must match; section 9's bit field paragraph); a polymorphic base's tail padding stays unused (Itanium reuses it for C++, which kpp does not share classes with). |
 | Memory ordering | x86's: stores are seen in order | AArch64 is weakly ordered | The library's atomics are LLVM atomics with explicit orderings, so they hold. Lock-free code that relies on x86's ordering through plain loads and stores is a bug on AArch64. |
 | Symbol names | quoted IR names (`@"twice(int32)"`), C names unmangled | the same names are valid in ELF and Mach-O; Mach-O prefixes `_`, which LLVM adds through the data layout's `m:o` | The same IR names everywhere. No `dllimport` off Windows. |
-| COMDAT | `linkonce_odr` with `comdat any` | ELF has COMDATs. Mach-O has none (LLVM rejects them) and coalesces weak definitions instead. | Emitted on Windows and ELF, left out on Mach-O: each module's `$NAME = comdat any` lines and its definitions' `comdat` go, and the shared definitions stay `linkonce_odr` or `weak_odr`, weak external symbols the linker coalesces by name. |
+| COMDAT | `linkonce_odr` with `comdat any` | ELF has COMDATs. Mach-O has none (LLVM rejects them) and coalesces weak definitions instead. | Emitted on Windows and ELF, left out on Mach-O: each module's `$NAME = comdat any` lines and its definitions' `comdat` go, and the shared definitions stay `linkonce_odr` or `weak_odr`, weak external symbols the linker coalesces by name. A debug build's TPDE writes a shared constant or variable on ELF as such a weak symbol too, in the module's section of its kind, with no section and group of its own (the linker keeps every section there, and each one it reads costs an edit's link time); a function has its group. |
 | TLS | `thread_local` globals, lazily built per thread | ELF TLS; Mach-O's TLV descriptors (`__tlv_bootstrap`); both through LLVM | Every access goes through `llvm.threadlocal.address`, as clang's does (stage 8). |
 | Global constructors | `llvm.global_ctors` | `.init_array` on ELF, `__mod_init_func` on Mach-O, from the same IR | The same IR. Destructors at exit: kpp_atexit, on Mach-O `__cxa_atexit` as on ELF; a thread_local's destructor through libSystem's `_tlv_atexit` on Mach-O. |
 | Entry | `main`, or `wmain` | `main`, with UTF-8 `argv` | `main`, with UTF-8 `argv`, on every target. On Windows a `main` that takes arguments is entered through a generated `wmain`, which makes the C runtime's wide `argv` UTF-8 (the narrow one is the ANSI code page's), the link naming `wmainCRTStartup`; an argument holding a lone surrogate, which has no UTF-8 form, ends the program before `main` with a message naming it. `getenv` is UTF-8 too: on Windows it is the stdlib's (FilesWindows.kpp), reading the wide environment (`_wgetenv`) into a UTF-8 copy kept until the variable changes; a value holding a lone surrogate throws SystemError, as a path does. C code linked in (`--lib`) keeps the C runtime's, and a program's own `extern "C"` declaration of getenv is a link error on Windows. `kpp --run` passes the program's arguments on as UTF-8. `wmain` is Windows-only (a program with only `wmain` is an error elsewhere), and a program with `main` and `wmain` is entered at `main`, as the C++ linkers choose. `main` is C++'s `int main()` or `int main(int argc, char** argv)` (`wmain`'s `wchar_t**`) and nothing else: another form (one parameter, the environment's third, a `void` result) is an error, as is an `extern "C"` main; a namespace's `main` is an ordinary function. |
@@ -4365,11 +5033,11 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
     clang lowers it for the target (stage 7).
   - **`intrin.h`:** MSVC's header becomes clang's `immintrin.h` and `x86intrin.h` off Windows: the same SSE
     intrinsics.
-- **An imported typedef of a name kpp builds in is kpp's type** when the two agree in width and signedness: glibc
-  and FreeBSD declare `int64_t`, `ptrdiff_t`, `intptr_t` and `ssize_t` as `long` and `uint64_t`, `size_t` and
-  `uintptr_t` as `unsigned long` on LP64 targets (MSVC as `long long`), and with `long` a type of its own a C
-  function taking `int64_t*` or `size_t*` would refuse kpp's `i64*` and `usize*`. The same C type on the target, so
-  no call changes; one that differs in width stays the header's (glibc's 64-bit `int_fast32_t`), and C's `long`
+- **An imported typedef of a name kpp builds in is kpp's type** when the two agree in width and signedness: glibc and
+  FreeBSD declare `int64_t`, `ptrdiff_t`, `intptr_t`, `intmax_t` and `ssize_t` as `long` and `uint64_t`, `size_t`,
+  `uintptr_t` and `uintmax_t` as `unsigned long` on LP64 targets (MSVC as `long long`), and with `long` a type of its
+  own a C function taking `int64_t*` or `size_t*` would refuse kpp's `i64*` and `usize*`. The same C type on the target,
+  so no call changes; one that differs in width stays the header's (glibc's 64-bit `int_fast32_t`), and C's `long`
   itself stays `long`.
 - **Asm labels:** a function a header gives another symbol (`__asm("_" "freopen")`, macOS's __DARWIN_ALIAS; glibc's
   __REDIRECT) is declared, and every declaration of it, kpp's own `extern "C"` ones too, links the label
@@ -4426,6 +5094,14 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
   product of more than 64 bits (`u64` times `i64`) is an error until it is built: LLVM's 128-bit operation may call
   compiler-rt's __muloti4, which GCC's runtime has not. The fixed forms (`__builtin_sadd_overflow` and their kin) are
   undeclared.
+- **clang's type-generic builtins** `__builtin_clzg`, `__builtin_ctzg` and `__builtin_popcountg` count the leading
+  zeros, trailing zeros and ones of an unsigned integer of any width, an int; the first two take a second argument, an
+  int, that a zero gives, and without one a zero gives its width, as `__builtin_clz` does here (clang leaves it
+  undefined). `__builtin_assume(condition)` does nothing, its condition not evaluated (clang leaves one with side effects
+  unevaluated, and only lets its optimizer assume one without). The walker leaves the names undeclared, as GCC's atomic
+  builtins, and types a call as int or void (gccGeneric); the code generator builds it (genericBuiltin: llvm.ctlz,
+  llvm.cttz, llvm.ctpop of the operand's width); the interpreter evaluates the counts of a constant, a zero's without a
+  second argument no constant, as clang's. An operand that is no unsigned integer is an error, as clang's.
 - **GCC's asm statement.** The parser reads GCC's form after asm, __asm or __asm__: the qualifiers volatile, inline
   and goto, then in parentheses the template and after colons the outputs, inputs, clobbers and an asm goto's labels,
   each operand `[name] "constraint" (expression)`; a string of it is string literals alone (adjacent ones joined, as
@@ -4802,7 +5478,7 @@ cast of the argument, or a qualified name.
 
 kpp's file streams are binary on every platform: `"\n"` is written as LF on Windows too, and nothing is translated
 when reading. getline with the newline as its delimiter drops a `\r` right before it, on every platform, so CRLF files
-still read as lines (stdlib/io/README.md).
+still read as lines ([streams](stdlib/streams.md)).
 
 ### noexcept in the function type
 
@@ -4849,7 +5525,10 @@ Every group of statements after a label ends with an implicit `break`:
    is a case that does nothing. A body several values share is one label, `case A, B, C: build();`, as in Go and C#
    (C++'s case takes a conditional-expression, so the comma is no comma operator): each value is a case of the
    label's block, and a kpp enum's exhaustive switch counts every value. A value that two labels of a switch share,
-   or one label lists twice, is an error, as C++'s duplicate case value ([stmt.switch] 2; Walker::checkCaseValues).
+   or one label lists twice, is an error, as C++'s duplicate case value ([stmt.switch] 2; Walker::checkCaseValues),
+   and so is one that the type switched on has not (`case 300:` of a u8), whose case is never taken. `case A ... B:`
+   is a label of every value from A to B, GCC's and clang's range (C2y's): it shares no value with another label, holds
+   at least one, and names the enumerators it spans.
    A label of another enum in a switch on an enum class, a kpp enum or a union enum's tag is an error too, as C++'s
    scoped enums convert to no other type (Walker::checkCaseTypes), and a qualified name whose qualifier names nothing
    says which part is not declared.
@@ -4859,7 +5538,9 @@ Every group of statements after a label ends with an implicit `break`:
 3. A label nested in another statement (Duff's device) is an error: it means nothing with implicit breaks. The
    converter writes one as a label of the function that a case of the switch jumps to: `case 3: goto switch1Case3;`.
 4. Each group is a scope of its own: `case 1: Foo f; ...` needs no braces, two groups may declare one name, and a
-   group's objects are destroyed at its end. A `for constexpr`'s element is its group.
+   group's objects are destroyed at its end. A `for constexpr`'s element is its group. What the body declares before
+   its first label is in scope through the body, as in C++'s one block: `switch (ty) { using enum Kind; case Motion:
+   ...`.
 5. `break;` keeps only its early-exit meaning (inside an `if`, in the middle of a group); a `break;` that is a group's
    last statement, also as the last statement of a block that ends it, is an error naming the fix ("every case ends
    with a break: remove `break;`"). `case A: break;` is written `case A:`.
@@ -4874,10 +5555,13 @@ a block or both branches of an `if` ending so. `--no-implicit-fallthrough` is ac
 
 The converter writes C++'s switches by these rules (FileConverterBodies.inl's walkSwitchBody):
 - A group's trailing `break;` goes, also as a block's last statement and as a group's only statement (`case A:
-  break;` becomes the empty `case A:`), and so does one a macro's expansion writes where the text proves it ends a
-  case (dropTrailingBreaksInExpansion).
+  break;` becomes the empty `case A:`), with a `break;` right before it, which C++ never reaches (`break; break;`),
+  and so does one a macro's expansion writes where the text proves it ends a case (dropTrailingBreaksInExpansion):
+  after a label of the expansion, or at its top level where the use is the last statement of its group, with the
+  empty statements after it (`} break;;`).
 - C++'s running on into the next case is written `fallthrough;`, after the brace of a block that ends the case; none
-  follows a macro's use whose expansion ends its case.
+  follows a macro's use whose expansion ends its case, nor declarations before the first label that run nothing (a
+  using-declaration, `using enum`, an alias, a class).
 - A `case` label directly followed by another (comments between too, and C++'s `[[fallthrough]];` as its only
   statement) is one label with it (shareLabels): the text from its `:` to the next one's value is `, `, the comments
   in it go on lines of their own above the label, and in a macro's expansion `case a: case b:` is `case a, b:`. Two
@@ -4893,7 +5577,8 @@ C++'s `explicit` one is.
    aggregate, a class through an InitializerList constructor without `implicit`, or `{}`: `move(Point{1, 2})`,
    `reset(Color())`, not `draw({1, 0, 0})`, which is an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`").
    Two exceptions:
-   - A parameter that is an InitializerList itself: `max({a, b, c})`.
+   - A parameter that is an InitializerList itself, `max({a, b, c})`, or a reference to an array, `clear({v, v, v, v})`
+     of a `const u32 (&)[4]`: the braces are the list or the array's elements.
    - A list given where a list is wanted: braces that build the parameter's class through its InitializerList
      constructor marked `implicit`, as every container of the standard library marks its own (Vector, the maps and
      sets, Deque, List, ForwardList, a Span of const elements), name none: `fill({1, 2, 3})`, `fill({})`,
@@ -4993,7 +5678,9 @@ and insert ask). The errors name their fix, which the converter applies:
   yet.
 
 `--explicit-by-default` is accepted and does nothing. `--convert` reads its C++ as C++, an unmarked constructor
-converting.
+converting: it marks such a constructor or conversion operator `implicit`, drops an `explicit` and writes
+`explicit(condition)` as `implicit(!condition)`, also where a macro's expansion declares one in a class's body, or in a
+class the expansion defines.
 
 `--implicit-uses FILE` lists each `implicit` mark with its uses (the places code generation converted through it)
 and how often whether it converts implicitly was asked (isExplicit: every conversion, overload candidate, requires
@@ -5019,6 +5706,29 @@ temporary, is destroyed. In a template's own walk it stays undecided; a noexcept
 (the evaluator's NoexceptExpr, as typeOfSignatureExpression does for decltype). Not built yet: a comparison C++
 rewrites, a braced list as an argument, a lambda whose captures are not known and a fold are errors naming what the
 operator does not decide.
+
+### What `c ? a : b` is
+
+One of its operands, or an object of its own, as C++ has it ([expr.cond]):
+
+- Two operands of one type that are both lvalues, or both objects that end (`c ? std::move(a) : std::move(b)`), are
+  one of them: `(c ? x : y) = 5` writes the one picked. Of a const one and one that is not, it is const; of a class
+  and one derived from it, the base's part of the derived one. A const lvalue beside an object that ends is a const
+  lvalue, so either is copied, never moved from (CWG 2226; clang and g++ make an object of its own).
+- An operand of another class, whose conversion function gives a reference to the other operand's type (`implicit
+  operator const Text&() const`), is what that refers to.
+- Any other mix is an object of its own, which the operand picked initializes: `text = c ? name : Text(1);` copies
+  name, and `c ? std::move(a) : b` moves a or copies b.
+- A reference bound to a conditional, or to a part of one, keeps the temporary that the operand picked is, or is a
+  part of, as long as itself, as a reference bound to that operand does.
+
+### A bit field given to a reference
+
+A `const T&` or a `T&&` given a bit field refers to a temporary of its value ([dcl.init.ref] 5), which later writes to
+the field do not change; through a comma, an assignment and a conditional (`c ? x.a : y.b`) too. Errors: a `T&` given
+one, a capture by reference of one, and a constructor's initializer that binds a reference member to one, whose
+temporary would end with the constructor ([class.base.init] 8). Not built: a conditional of bit fields as an lvalue,
+`(c ? x.a : y.a) = 5`.
 
 ### A member function's qualifiers are part of its pointer's type
 
@@ -5064,4 +5774,6 @@ Decided, not built yet:
   (`both_const B* getB() both_const`), `class_const` a class once for both (an iterator and its const iterator). Their
   details are not decided yet.
 - **Named arguments**, passing only the defaults a call changes, by name; the syntax is not chosen yet.
+- **A name's audience beyond its file** (section 15): `private(package)`, `private(library)`, `private(namespace)` and
+  lists of functions and classes, in the order section 15 lists them.
 - **A localisation library**, with its own tools, for text whose word order changes per language (section 14).

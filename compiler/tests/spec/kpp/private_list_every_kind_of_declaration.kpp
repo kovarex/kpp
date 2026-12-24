@@ -1,0 +1,65 @@
+// spec: every kind of declaration that names something may be private to a list of functions and classes (design.md 15): flags, a typed union, explicit types, aliases and alias templates, variable templates, a concept, enumerations, a union, a struct, constants, variables, a thread_local, class and function templates, and what using-declarations and `using enum` bring in; `3 8 4 3 0.5 7 Right 1 1 12 5 6 11 1 50 120 Flat true true`
+// factorio: none
+private(Belt) flags Usage : u8 { Damaged, Marked };
+private(Belt) union enum class Action : u8
+{
+  { {Move, i32}, {Stop, void} }
+
+  i32 cost() const { return this == Tag::Stop ? 0 : this[Tag::Move]; }
+};
+private(Belt) using ItemIndex = explicit u16;
+private(Belt) using Fast = explicit bool;
+private(Belt) using Numbers = std::Vector<i32>;
+private(Belt) template <typename T> using ListOf = std::Vector<T>;
+private(Belt) template <typename T> const T HALF = T(1) / T(2);
+private(Belt, narrow) template <typename T> concept Small = sizeof(T) <= 4;
+private(Belt) enum Old { OLD_ONE, OLD_TWO = 7 };
+private(Belt) enum class Side : u8 { Left, Right };
+private(Belt) union Bits { u32 whole; f32 real; };
+private(Belt) struct Pair { i32 x = 1; i32 y = 2; };
+private(Belt) constexpr i32 LIMIT = 12;
+private(Belt) i32 counter = 5;
+private(Belt) thread_local i32 perThread = 6;
+private(Belt) template <typename T, typename U = i32> struct Holder { T t; U u; Holder(T t) : t(t), u(9) {} };
+private(Belt) template <Small T> T narrow(T t) { return t; }
+
+namespace shapes
+{
+  enum class Kind : u8 { Round, Flat };
+  i32 area() { return 50; }
+  struct Shape { i32 n = 60; };
+}
+
+private(Belt) using shapes::area;
+private(Belt) using shapes::Shape;
+private(Belt) using enum shapes::Kind;
+private(Belt) using OtherShape = shapes::Shape;
+
+class Belt
+{
+public:
+  void run() const
+  {
+    Usage usage = Usage::Damaged;
+    usage.set(Usage::Marked);
+    Action action = Action::Move(8);
+    ItemIndex index(4);
+    Numbers numbers{1, 2};
+    ListOf<i32> list{3};
+    Side side = Side::Right;
+    Bits bits;
+    bits.whole = 0x3f800000;
+    Holder<i32> holder(2);
+    Shape shape;
+    OtherShape other;
+    std::print(usage.bits(), " ", action.cost(), " ", u16(index), " ", numbers.size() + list.size(), " ", HALF<f64>, " ", i32(OLD_TWO), " ");
+    std::print(side, " ", bits.real, " ", Pair().x, " ", LIMIT, " ", counter++, " ", perThread, " ", holder.t + holder.u, " ", narrow(1), " ");
+    std::println(area(), " ", shape.n + other.n, " ", Flat, " ", bool(Fast::True), " ", Small<i32>);
+  }
+};
+
+int main()
+{
+  Belt().run();
+  return 0;
+}

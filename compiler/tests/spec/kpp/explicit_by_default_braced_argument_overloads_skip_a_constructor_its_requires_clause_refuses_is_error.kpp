@@ -1,0 +1,52 @@
+// spec: a function argument's braces initialize a class only by a constructor that takes them, its requires clause included (a class template's constructor that is no template itself, `Vec(T x, T y) requires(Size == 2)`), so of `value(Vec<f32, 2>)`, `value(Vec<f32, 3>)` and `value(Vec<f32, 4>)` given `{1.0f, 2.0f}` the first alone takes them, as in C++, and the fix names it, where until 2026-12-14 every Vec took them and the call was ambiguous (Blender's VectorBuilder::default_value of float2, float3 and float4: 72 calls)
+// error: explicit_by_default_braced_argument_overloads_skip_a_constructor_its_requires_clause_refuses_is_error.kpp:48: error: the braces of a function argument name their type: write `Vec<f32, 2>{1.0f, 2.0f}`, not `{1.0f, 2.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_overloads_skip_a_constructor_its_requires_clause_refuses_is_error.kpp:49: error: the braces of a function argument name their type: write `Vec<f32, 3>{1.0f, 2.0f, 3.0f}`, not `{1.0f, 2.0f, 3.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_overloads_skip_a_constructor_its_requires_clause_refuses_is_error.kpp:50: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+template <typename T, i32 Size> struct Vec
+{
+  T x = T(0);
+  T y = T(0);
+  T z = T(0);
+  T w = T(0);
+
+  Vec() = default;
+  Vec(T x, T y) requires(Size == 2) : x(x), y(y) {}
+  Vec(T x, T y, T z) requires(Size == 3) : x(x), y(y), z(z) {}
+  Vec(T x, T y, T z, T w) requires(Size == 4) : x(x), y(y), z(z), w(w) {}
+};
+
+class Builder
+{
+public:
+  Builder& value(Vec<f32, 2> v)
+  {
+    this.sum += i32(v.x + v.y);
+    return this;
+  }
+
+  Builder& value(Vec<f32, 3> v)
+  {
+    this.sum += i32(v.x + v.y + v.z);
+    return this;
+  }
+
+  Builder& value(Vec<f32, 4> v)
+  {
+    this.sum += i32(v.x + v.y + v.z + v.w);
+    return this;
+  }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Builder b;
+  b.value(Vec<f32, 2>{1.0f, 2.0f});
+  b.value(Vec<f32, 3>{1.0f, 2.0f, 3.0f});
+  b.value(Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f});
+  b.value({1.0f, 2.0f});
+  b.value({1.0f, 2.0f, 3.0f});
+  b.value({1.0f, 2.0f, 3.0f, 4.0f});
+  return b.sum - 19;
+}

@@ -1,0 +1,27 @@
+// spec: a `private` name in a namespace's block is its file's own name in that namespace (design.md 15): two files' private names of one spelling in one namespace never clash, each file has its own function, constant, variable and type of the name, named bare in the namespace's blocks and the namespaces nested in it and qualified (`geometry::helper()`) anywhere in the file, beside the namespace's names of the program
+// factorio: none; Blender's static functions and variables inside its namespaces (2026-12-13: 1,081 of its functions defined in two files, 657 of them in its modifiers, and 173 `static CLG_LogRef LOG`s)
+namespace geometry
+{
+  private i32 helper() { return 1; }
+  private const i32 SCALE = 2;
+  private i32 counter = 5;
+  private struct Node { i32 a; };
+
+  i32 fromHere()
+  {
+    counter += 1;
+    return helper() * SCALE + counter + i32(sizeof(Node)) + shared();
+  }
+
+  namespace inner
+  {
+    i32 deep() { return helper() + SCALE; }
+  }
+}
+
+i32 main()
+{
+  std::println(geometry::fromHere(), " ", geometry::fromThere(), " ", geometry::helper(), " ", geometry::inner::deep());
+  std::println(geometry::fromHere(), " ", geometry::fromThere(), " ", geometry::counter);
+  return 0;
+}

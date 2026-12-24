@@ -8,9 +8,10 @@ Sizes, counts, capacities, lengths, indices and positions are `ContainerSize`: u
 `size_t`, so `size() - 1` on an empty container is the largest size here as there, and a negative
 `int` passed as a count becomes a huge one. It is `u64`, as wide as `size_t` (stdlib/core/Sizes.kpp;
 design.md, "Container sizes are u64": one width, so that there is one String and one Vector).
-`npos` is its largest value; a container holds at most one less, `maxContainerSize` (2^64 - 2). A
-size past that throws LengthError (C++'s length_error past max_size()), and memory that cannot be
-had throws BadAlloc, as does a count whose bytes a `size_t` cannot count.
+`npos` is its largest value; a container holds at most one less, `maxContainerSize` (2^64 - 2), which
+`max_size()` of every container and of String gives. A size past that throws LengthError (C++'s
+length_error past max_size()), and memory that cannot be had throws BadAlloc, as does a count whose
+bytes a `size_t` cannot count.
 
 What stays signed is what can be negative: a difference of positions (`difference_type`,
 `ptrdiff_t`, an iterator's `-`), an iterator's offset, and a comparison's result (`compare`).
@@ -38,6 +39,14 @@ than malloc's 16 bytes, a block of T's alignment, as a container's are), and thr
 not fit in a usize (C++'s bad_array_new_length, a bad_alloc); `deallocate(p, n)` gives back what `allocate(n)` gave.
 An allocator of one type converts to one of another, and two are equal. The library's containers take none: they
 have no allocator parameter (each container's page).
+
+`AllocatorTraits<A>` (std::allocator_traits, stdlib/core/AllocatorTraits.kpp) is what a class written over an
+allocator asks of it, with C++'s member names: each member is A's own where A declares it, otherwise C++'s default
+(`pointer` value_type*, `size_type` usize, `difference_type` i64, the three `propagate_on_container_*` false,
+`is_always_equal` whether A is empty, `rebind_alloc<T>` A's `rebind<T>::other`, otherwise the template A is an instance
+of with T for its first argument); `allocate` (with a hint where A takes one), `deallocate`, `max_size` and
+`select_on_container_copy_construction` are A's where it has them, `construct` and `destroy` A's, otherwise constructAt
+and destroyAt.
 
 Every element a container holds, and every element stableSort sets aside, is at an address of its
 type's alignment, as std::allocator's are: the blocks and nodes for a type aligned to more than
@@ -75,14 +84,20 @@ equal values must have equal hashes. A container keeps a copy of its comparator 
 key equality), made when the container is constructed and copied along with it, so comparators
 that carry state work.
 
-The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `EqualTo<T>` (`a == b`),
-`NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same
-reference). `Less<>`, `Greater<>`, `EqualTo<>` and `NotEqualTo<>` (T left at its default, void)
-take operands of any two types and are **transparent**: they declare a member type
-`is_transparent`. When an ordered container's comparator is transparent (any comparator that
+The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `LessEqual<T>` (`a <= b`), `GreaterEqual<T>`
+(`a >= b`), `EqualTo<T>` (`a == b`), `NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity:
+its argument as it is, as the same reference). `Less<>`, `Greater<>`, `LessEqual<>`, `GreaterEqual<>`, `EqualTo<>` and
+`NotEqualTo<>` (T left at its default, void) take operands of any two types and are **transparent**: they declare a
+member type `is_transparent`. When an ordered container's comparator is transparent (any comparator that
 declares `is_transparent`; `isTransparent<C>` tells), its lookups (find, contains, count,
 lowerBound, upperBound, equal_range) take a key of any type the comparator accepts and compare it
 as it is; otherwise a key of another type is converted to the key type once, before the search.
+
+The arithmetic, logical and bitwise function objects (std::plus ... std::bit_not): `Plus<T>` (`a + b`), `Minus<T>`,
+`Multiplies<T>`, `Divides<T>`, `Modulus<T>` (`a % b`), `Negate<T>` (`-a`), `BitAnd<T>` (`a & b`), `BitOr<T>`,
+`BitXor<T>` and `BitNot<T>` (`~a`) give a T, the result converted to T (`Plus<i8>()(100, 100)` is -56); `LogicalAnd<T>`
+(`a && b`), `LogicalOr<T>` and `LogicalNot<T>` (`!a`) give a bool. With T left at void each takes operands of any types,
+gives what its operator gives for them, as it is, and is transparent.
 
 ## Member types
 
@@ -135,6 +150,9 @@ their pops on an empty Vector, String, StringView, Deque, List or ForwardList; `
 fails). A release build checks none of it. Vector's and Array's iterators are pointers, so `*end()` of them is not
 checked.
 
+`terminate()` (std::terminate) calls the handler setTerminate installed, then ends the program by abort, as the default
+handler does; a handler that returns ends it so too.
+
 ## Comparison
 
 The sequences (Vector, Deque, List, ForwardList, Array, String, StringView, WString), the ordered
@@ -151,6 +169,9 @@ The hash containers (HashMap, HashSet, FastHashMap, FastHashSet) compare with `=
 size, and every entry of one is in the other (a HashMap's with an equal value), in any order.
 Optional's comparisons are on its page.
 
+`isEq(order)`, `isNeq`, `isLt`, `isLteq`, `isGt` and `isGteq` (std::is_eq, is_neq, is_lt, is_lteq, is_gt, is_gteq) say of
+what a `<=>` gave what `order == 0`, `!= 0`, `< 0`, `<= 0`, `> 0` and `>= 0` say; an unordered result is only isNeq.
+
 ## Copies and moves of containers
 
 Copying a container copies every element (O(n)); the copy is independent of the original.
@@ -162,7 +183,8 @@ Swapping two containers exchanges their contents in O(1) with the same rule. Eac
 member `swap(other)` (the containers, String, Optional, Pair, the smart pointers, Thread, UniqueLock,
 SharedLock, filesystem::path) has a free `swap(a, b)` that calls it, as C++'s std has, noexcept as the
 member is: more specialized than the generic `swap<T>`, so a program's own `template<typename T> void
-swap(T&, T&)` beside it leaves `swap(vectorA, vectorB)` the container's, not ambiguous.
+swap(T&, T&)` beside it leaves `swap(vectorA, vectorB)` the container's, not ambiguous. The generic one takes a T that
+its move constructor and move assignment can move, and two arrays of one length swap element by element, as C++'s do.
 
 ## What throws nothing
 
@@ -187,8 +209,9 @@ answer as C++'s (`noexcept(T(move(x)))` is T's move constructor's answer):
   length, capacity, empty, c_str, data and begin/end (String's cbegin/cend, operator== of two Strings too);
   StringView's default constructor and the one from a String, size, length, data, empty, begin/end, cbegin/cend,
   max_size and operator==; UniquePtr's default, nullptr and pointer constructors, get, operator->, operator bool,
-  release and reset (DefaultDelete's constructors); Optional's default and nullopt constructors, hasValue/has_value,
-  operator bool and reset; Function's default and nullptr constructors and operator bool; Vector's default
+  release and reset (DefaultDelete's constructors); SharedPtr's get, operator* and operator->; Optional's default and
+  nullopt constructors, hasValue/has_value, operator bool and reset; Function's default and nullptr constructors and
+  operator bool; ReferenceWrapper's constructor, get and conversion, ref and cref; Vector's default
   constructor, size, capacity, data, empty, begin/end and clear; Limits' max, min, lowest, epsilon, round_error and
   denorm_min; TypeInfo's name and hashCode; filesystem::path's default constructor. A call of one takes no part in its
   caller's unwinding. Not those whose precondition an assert checks, though std's are noexcept or not: operator[],
@@ -209,13 +232,35 @@ and no private or protected base; a struct with constructors is none, though it 
 design.md 30). And isTrivial (std::is_trivial_v, [class.prop] 2: trivially copyable with a trivial default
 constructor; a class with only other constructors is trivial, as it keeps its implicit default one, design.md 29),
 isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v, deprecated in C++20 but there:
-trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). core/TypeTraits.kpp has
-IsConstructible (std::is_constructible, isConstructible as a type with `::value`, for conjunction and disjunction),
-IsEnum, IsConvertible and Negation (std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and
-`!B::value` so), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
+trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). And isUnion (a class declared
+`union`, no `union enum`), isDestructible (a reference, a scalar, or a class whose destructor, an implicit one's
+bases' and members' too, is neither deleted nor kept from the code outside it), isNothrowDestructible,
+hasVirtualDestructor (a class with a virtual function has one, design.md 23b), hasUniqueObjectRepresentations
+(trivially copyable, with neither padding nor a float in it, so that equal values are equal bytes) and
+isTriviallyConstructible<T, Args...> (no constant, an error, for a class built member by member from given values).
+core/TypeTraits.kpp has isScopedEnum (an enumeration that does not convert to an integer), isCompound, isBoundedArray,
+isUnboundedArray, isNothrowConvertible, isNothrowConstructible, isNothrowAssignable and core/Function.kpp
+isNothrowInvocable and isNothrowInvocableR: the trait without Nothrow, and no function the conversion, construction,
+assignment or call makes may throw. core/TypeTraits.kpp has
+each boolean trait's class form, named as the trait in UpperCamelCase (IsIntegral, IsPointer, IsBaseOf<Base, Derived>,
+IsInvocable<F, Args...>, IsInvocableR<R, F, Args...>, IsConstructible, IsEnum, IsConvertible, IsAssignable, ...:
+std::is_integral and the rest): a class of its own derived from BoolConstant of the trait's value, as C++'s is from
+std::bool_constant, so a partial specialization deduces T from it and a call given one picks a template's `f(U)`
+over `f(TrueType)` (IsSame and IsConst: derived from FalseType, and from TrueType by a partial specialization). Also Negation
+(std::negation: `!B::value` so), negation (std::negation_v: `!B::value`), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
 declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_result_t: invoke's result type),
-AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ?
-a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&) and launder.
+AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Conjunction and Disjunction
+(std::conjunction and std::disjunction, the classes: derived from the first B whose `::value` is false, for Disjunction
+true, or from the last B, as C++'s are, the B after it not instantiated) and CommonType (std::common_type_t: `c ?
+a : b`'s type, decayed) with its class CommonTypeOf (std::common_type), which has no Type where there is none and which a
+program specializes for its own classes, `struct std::CommonTypeOf<Angle, f64> { using Type = Angle; };`;
+AddRvalueReference; rank and extent, with their classes Rank and Extent (std::rank_v, std::extent_v<T, I>: the number of
+an array type's dimensions, and the length of its dimension I, 0 for one without a length); isSwappable<T>,
+isSwappableWith<T, U>, isNothrowSwappable and isNothrowSwappableWith, with their classes (std::is_swappable_v and its kin:
+whether `swap(a, b)` compiles, the swap being the library's or one of the types' namespaces, and whether it may throw);
+core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&), launder, moveIfNoexcept
+(std::move_if_noexcept: `move(x)`, but a const T& where T's move constructor may throw and T can be copied) and
+assumeAligned (std::assume_aligned: the pointer as it is, kpp's optimizer making no use of the promise).
 core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to: isConvertible<From, To>;
 std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names (`{ a.base() } ->
 std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`), so they are concepts: a type-constraint names no
@@ -230,4 +275,11 @@ calls it), RegularInvocable is Invocable (each subsumes the other, as in C++), P
 result converts to bool. MakeSigned (std::make_signed_t, [meta.trans.sign]) of an unsigned integer type is the signed
 one of its size (MakeSigned<u32> is i32), of a signed one itself, of a character type or an enumeration the signed
 integer type of its size, keeping const and volatile; of bool, a class or a float no type. MakeUnsigned
-(std::make_unsigned_t) is the same with unsigned types.
+(std::make_unsigned_t) is the same with unsigned types. TypeIdentity (std::type_identity_t) is T itself, where no argument
+deduces T: a parameter of it takes its T from the other parameters or the template's arguments.
+
+The predicates have no class of their own: C++'s `std::is_integral<T>` as an argument of std::conjunction, disjunction
+or negation, or before `::` (`::type`), is `BoolConstant<isIntegral<T>>`, with its `::value`, `::type` and conversion to
+bool, so two predicates true of their arguments are one type there, TrueType. The in-place tags are InPlaceType<T> and InPlaceIndex<I> (std::in_place_type_t,
+std::in_place_index_t), whose values are inPlaceType<T> and inPlaceIndex<I> (std::in_place_type, std::in_place_index),
+and InPlaceTag with its value inPlace (std::in_place_t, std::in_place; Optional's).

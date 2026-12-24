@@ -8,6 +8,7 @@ enum class EngineClass { Steam, Diesel };
 
 struct LandscapeTypes
 {
+	LandscapeTypes() = delete;
 	implicit LandscapeTypes(std::InitializerList<LandscapeType> types)
 	{
 		for (LandscapeType type : types) {

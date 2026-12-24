@@ -121,14 +121,24 @@
     std::string derivedAddress(const std::vector<std::pair<std::string, uint32_t>>& path, const std::string& baseAddr);
 
     // The type of the object a conditional's operand x names when the conditional, of type t, can
-    // be that object (C++'s lvalue conditional): x an lvalue or a reference of type t or, for a
-    // class, of a class derived from it (whose t part it is). Null when x converts to t, so that
-    // the conditional is a new value (`p ? p->name : Mod::CORE_MOD`, a String and a `const char*`).
+    // be that object (C++'s lvalue conditional): x an lvalue, a reference or a part of an object that ends
+    // (`make().text`) of type t or, for a class, of a class derived from it (whose t part it is); or x an object of another
+    // class, whose conversion function gives that object (conditionalConverts). Null when x converts to t,
+    // so that the conditional is a new value (`p ? p->name : Mod::CORE_MOD`, a String and a `const char*`).
     const Ty* conditionalObject(Expr* x, const Ty* t, Node* at);
 
+    // Whether x, an operand of a conditional that is a glvalue of t, is an object of another class, whose conversion function
+    // gives what the conditional refers to (`first ? text : wrapper`, Walker::conditionalByConversion).
+    bool conditionalConverts(Expr* x, const Ty* t, Node* at);
+
     // The address of the object the operand x names (of type xt, conditionalObject's), as an
-    // object of t: its t part for a class derived from t.
+    // object of t, the conditional's type, a reference or an lvalue's: its t part for a class derived from t, what x's
+    // conversion function gives for another class.
     std::string conditionalAddress(Expr* x, const Ty* xt, const Ty* t, Node* at);
+
+    // The address of the operand that the conditional c, a glvalue, is one of (`first ? a : b`, `first ? std::move(a) : make().text`),
+    // the condition and the operand taken evaluated. Null, and nothing emitted, for one that is a value of its own.
+    std::optional<std::string> conditionalPlace(ConditionalExpr* c);
 
     bool baseAddress(const Ty* derived, const Ty* base, const std::string& addr, std::string& out, Node* at);
 
@@ -162,21 +172,38 @@
     // `operator[](const K&)` passed the rail pointer as the key's address.
     std::string resultAddress(const Value& v, Node* at);
 
-    // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
-    // reference bound to it): a constant global per argument list, holding the value the use folds
-    // to (its rvalue). Never one global named by the template alone: that would be every
-    // instance's, its initializer evaluated without the arguments (`hasBegin<Vector<int>>` read
-    // false). Only a const one: a mutable instance would need its own storage, built at startup.
     bool isConstValue(VariableDecl* v);
+    // What n, a use of variable template v, names: the arguments of v's own parameters, the instance of the class template
+    // that v is a member of (or null), and what defines its object: v, or the specialization that the arguments pick
+    // (GlobalScope::variableTemplateFor, args its own and its classes'), const as that one is.
+    struct VariableInstance
+    {
+      TemplateArgs own;
+      const Ty* holder = nullptr;
+      VariableDecl* source = nullptr;
+      TemplateArgs args;
+      bool isConst = false;
+    };
+    VariableInstance variableInstance(VariableDecl* v, TemplateArgs own, const Ty* holder);
+    VariableInstance variableInstance(NameExpr* n, VariableDecl* v, Node* at);
+    // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
+    // reference bound to it): a global per argument list, holding the value the evaluator computes for them. Never one global
+    // named by the template alone: that would be every instance's, its initializer evaluated without the arguments
+    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is refused: none is built at startup. One that is a
+    // reference has no object, but the address of what it refers to, or the temporary that it keeps.
     std::string variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at);
+    // The same of the instance of, whose object is of type t.
+    std::string variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
     std::optional<Value> variableTemplateConstant(Expr* e, const Ty* t);
-    // A variable template's value as the scalar constant of type vt it is (null: of the type the evaluator gave the value).
-    std::optional<Value> scalarConstantOf(std::optional<ConstValue> c, const Ty* vt);
+    // A variable template's value as the scalar constant of type vt it is (null: of the type the evaluator gave the value),
+    // written at.
+    std::optional<Value> scalarConstantOf(std::optional<ConstValue> c, const Ty* vt, Node* at);
     // The definition of a variable template's object (variableTemplateObject's line after its comdat's) holding value: empty
     // when the value is none it can hold.
-    std::string variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
+    std::string variableObjectLine(const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
 
     std::string lvalue(Expr* e);
+    std::string lvalueOf(Expr* e);
     std::string prefixTarget; // The address the last built-in `++`/`--` wrote: lvalue's for a prefix one.
 
     // A global built at startup (a class with a constructor, or an initializer that is not a
@@ -223,6 +250,8 @@
     Value implicitAssignment(const std::string& addr, const Ty* objectTy, const Ty* target, Expr* arg, Node* at);
 
     const Ty* memberQualifier(MemberExpr* m, Node* at);
+    // The class `Base` of `object.Base::~Base()`, null for a name without a qualifier; an error when it names no class.
+    const Ty* destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at);
     // The class a member named with no object is qualified with (`Right::pad` in a member
     // function), if it names one of its own.
     const Ty* implicitThisQualifier(NameExpr* n, Node* at);

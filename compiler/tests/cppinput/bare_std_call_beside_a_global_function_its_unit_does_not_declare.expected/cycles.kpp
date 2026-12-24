@@ -1,0 +1,17 @@
+// Cycles (bvh/sort.cpp, scene/stats.cpp): a bare sort in namespace ccl is the library's through util/algorithm.h's
+// `using std::sort;`, of pointers too, which no argument's namespace adds to; general.h's global sort is in no
+// translation unit of this file
+
+namespace ccl
+{
+	private bool greater(i32 a, i32 b) { return a > b; }
+
+	i32 sortedDescending()
+	{
+		std::Vector<i32> v = {2, 5, 1};
+		std::sort(v.begin(), v.end(), greater);
+		i32 data[3] = {7, 9, 8};
+		std::sort(data, data + 3, greater);
+		return v[0] * 100 + v[1] * 10 + v[2] + data[0] * 100000 + data[1] * 10000 + data[2] * 1000;
+	}
+}

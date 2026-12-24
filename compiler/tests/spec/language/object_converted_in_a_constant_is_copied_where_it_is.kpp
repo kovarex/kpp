@@ -1,0 +1,106 @@
+// spec: in a constant a reference parameter given an object whose class converts to a reference refers to what the conversion function refers to, and an object made of it, a variable, a by-value parameter or a member, is copied by its copy constructor, as at run time; a by-value parameter given an object of a derived class is made of its base part by that class's constructor ([dcl.init.ref] 5.1.2, [dcl.init] 17.6.3)
+// factorio: none; until 2026-12-22 the copy constructor was not called at compile time, and the parameter referred to a copy, silently
+struct Log
+{
+  constexpr void add(i32 event)
+  {
+    this.events[this.count] = event;
+    ++this.count;
+  }
+
+  i32 events[40] = {};
+  i32 count = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->add(1000 + this.length); }
+
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    other.length = 0;
+    this.log->add(3000 + this.length);
+  }
+
+  constexpr ~Text() { this.log->add(2000 + this.length); }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+struct Holder
+{
+  constexpr Holder(Log* log, i32 length) : text(log, length) {}
+
+  constexpr implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+struct Page : Text
+{
+  constexpr Page(Log* log, i32 length) : Text(log, length) {}
+
+  i32 number = 3;
+};
+
+struct Line
+{
+  Text text;
+  i32 number = 0;
+};
+
+constexpr i32 lengthOf(const Text& text) { return text.length; }
+constexpr i32 lengthOfCopy(Text text) { return text.length; }
+constexpr const Text* addressOf(const Text& text) { return &text; }
+
+constexpr Log made()
+{
+  Log log;
+  Holder holder(&log, 1);
+  log.add(addressOf(holder) == &holder.text ? 1 : 0);
+  log.add(lengthOf(holder));
+  Text a = holder;
+  Text b = std::move(holder);
+  i32 length = lengthOfCopy(holder);
+  log.add(length);
+  length = lengthOfCopy(std::move(holder));
+  log.add(length);
+  Line line{holder, 4};
+  log.add(line.text.length + holder.text.length);
+  return log;
+}
+
+constexpr Log ofDerived()
+{
+  Log log;
+  Page page(&log, 5);
+  i32 length = lengthOfCopy(page);
+  log.add(length);
+  length = lengthOfCopy(std::move(page));
+  log.add(length);
+  length = lengthOfCopy(Page(&log, 6));
+  log.add(length);
+  log.add(page.length);
+  return log;
+}
+
+constexpr Log MADE = made();
+constexpr Log OF_DERIVED = ofDerived();
+
+void show(const Log& log)
+{
+  for (i32 i = 0; i < log.count; ++i)
+    std::print(log.events[i], " ");
+  std::println();
+}
+
+i32 main()
+{
+  show(MADE);
+  show(made());
+  show(OF_DERIVED);
+  show(ofDerived());
+  return 0;
+}

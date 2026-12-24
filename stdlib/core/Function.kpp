@@ -28,6 +28,10 @@ struct FunctionOperations
 template<typename R, typename... Args>
 struct FunctionImpl
 {
+  R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
+  const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
+  void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap
+
   // The bytes of a callable held in the Function itself: as many as MSVC's std::function holds (64 bytes in all), which
   // the game was written against. A larger callable is on the heap, the storage holding its address.
   static constexpr usize capacity = 48;
@@ -44,7 +48,7 @@ struct FunctionImpl
   // (SimulationWidget's `hasGradient ? GameViewWidgetLogic::drawGradient : nullptr`).
   template<typename F>
   implicit FunctionImpl(F callable)
-    requires(!isArithmetic<F> && !(isPointer<F> && !isFunction<RemovePointer<F>>) && isInvocable<F, Args...>)
+    requires(!isArithmetic<F> && !(isPointer<F> && !isFunction<RemovePointer<F>>) && isInvocable<F&, Args...>)
   {
     if constexpr (isPointer<F>)
       if (callable == nullptr)
@@ -156,10 +160,6 @@ struct FunctionImpl
   static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(forward<Args>(args)...); }
   template<typename F>
   static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(forward<Args>(args)...); }
-
-  R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
-  const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
-  void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap
 };
 
 // The operations of a callable of type F held in a Function's storage: copied, moved and destroyed by its own
@@ -226,32 +226,31 @@ struct FunctionBytes
 template<typename T>
 class ReferenceWrapper
 {
+  T* pointer;
+
 public:
   using type = T;
 
   // std also deletes the constructor from T&&, so that a ReferenceWrapper<const T> never refers to
   // a temporary; with that declared, codegen copies the wrapper through it
   // (classes/deleted_constructor_beside_implicit_copy, pending), so it waits for that fix.
-  implicit ReferenceWrapper(T& value) : pointer(&value) {}
+  implicit ReferenceWrapper(T& value) noexcept : pointer(&value) {}
 
-  T& get() const { return *this.pointer; }
-  implicit operator T&() const { return *this.pointer; }
+  T& get() const noexcept { return *this.pointer; }
+  implicit operator T&() const noexcept { return *this.pointer; }
 
   template<typename... CallArgs>
   decltype(auto) operator()(CallArgs&&... args) const
   {
     return (*this.pointer)(forward<CallArgs>(args)...);
   }
-
-private:
-  T* pointer;
 };
 
 // A ReferenceWrapper to value (std::ref, std::cref).
 template<typename T>
-ReferenceWrapper<T> ref(T& value) { return ReferenceWrapper<T>(value); }
+ReferenceWrapper<T> ref(T& value) noexcept { return ReferenceWrapper<T>(value); }
 template<typename T>
-ReferenceWrapper<const T> cref(const T& value) { return ReferenceWrapper<const T>(value); }
+ReferenceWrapper<const T> cref(const T& value) noexcept { return ReferenceWrapper<const T>(value); }
 
 template<typename T>
 struct IsReferenceWrapper { static constexpr bool value = false; };
@@ -270,7 +269,7 @@ struct MemberPointerClass<R C::*> { using Type = C; };
 // ReferenceWrapper of one, or anything else `*` turns into one (a pointer, a UniquePtr, a
 // SharedPtr). A pointer to a data member gives that member of the one argument, found the same
 // way. Anything else is called with all the arguments. Specified in docs/stdlib/function.md.
-template<typename F, typename... Args>
+template<typename F, typename... Args> requires isInvocable<F, Args...>
 decltype(auto) invoke(F&& f, Args&&... args)
 {
   if constexpr (isMemberPointer<Decay<F>>)
@@ -303,11 +302,73 @@ decltype(auto) invokeMember(M member, T&& object, Args&&... args)
   }
 }
 
+// std::is_nothrow_invocable_v and is_nothrow_invocable_r_v: isInvocable and isInvocableR, and no function that
+// invoke(f, args...) calls may throw, the conversion of its result to R among them.
+template<typename F, typename... Args>
+constexpr bool invokesWithoutThrowing()
+{
+  if constexpr (isMemberPointer<RemoveCvRef<F>>)
+    return invokesMemberWithoutThrowing<F, Args...>();
+  else if constexpr (isInvocable<F, Args...>)
+    return noexcept(declval<F>()(declval<Args>()...));
+  else
+    return false;
+}
+
+template<typename M, typename T, typename... Args>
+constexpr bool invokesMemberWithoutThrowing()
+{
+  using Class = typename MemberPointerClass<RemoveCvRef<M>>::Type;
+  if constexpr (isMemberFunctionPointer<RemoveCvRef<M>> && !isInvocable<M, T, Args...>)
+    return false;
+  else if constexpr (isMemberFunctionPointer<RemoveCvRef<M>>)
+  {
+    if constexpr (isBaseOf<Class, Decay<T>>)
+      return noexcept((declval<T>().*declval<M>())(declval<Args>()...));
+    else if constexpr (IsReferenceWrapper<Decay<T>>::value)
+      return noexcept((declval<T>().get().*declval<M>())(declval<Args>()...));
+    else
+      return noexcept(((*declval<T>()).*declval<M>())(declval<Args>()...));
+  }
+  else if constexpr (sizeof...(Args) != 0)
+    return false;
+  else if constexpr (isBaseOf<Class, Decay<T>> || IsReferenceWrapper<Decay<T>>::value)
+    return true;
+  else
+    return noexcept(*declval<T>());
+}
+
+template<typename F, typename... Args>
+constexpr bool isNothrowInvocable = invokesWithoutThrowing<F, Args...>();
+template<typename F, typename... Args>
+struct IsNothrowInvocable : BoolConstant<isNothrowInvocable<F, Args...>> {};
+
+template<typename F, typename... Args>
+InvokeResult<F, Args...> invokeResultOf() noexcept; // (never called)
+
+template<typename R, typename F, typename... Args>
+constexpr bool invokesToWithoutThrowing()
+{
+  if constexpr (!isInvocableR<R, F, Args...>)
+    return false;
+  else if constexpr (isVoid<R>)
+    return isNothrowInvocable<F, Args...>;
+  else
+    return isNothrowInvocable<F, Args...> && noexcept(takeNoexcept<R>(invokeResultOf<F, Args...>()));
+}
+
+template<typename R, typename F, typename... Args>
+constexpr bool isNothrowInvocableR = invokesToWithoutThrowing<R, F, Args...>();
+template<typename R, typename F, typename... Args>
+struct IsNothrowInvocableR : BoolConstant<isNothrowInvocableR<R, F, Args...>> {};
+
 // What notFn(f) gives (std::not_fn's call wrapper): a copy of f, whose call with args is !invoke(f, args...), the
 // copy as const and as much an rvalue as the wrapper is. Specified in docs/stdlib/function.md.
 template<typename F>
 class NotFn
 {
+  F f;
+
 public:
   NotFn(F f) : f(move(f)) {}
 
@@ -319,9 +380,6 @@ public:
   decltype(auto) operator()(Args&&... args) && { return !invoke(move(this.f), forward<Args>(args)...); }
   template<typename... Args>
   decltype(auto) operator()(Args&&... args) const&& { return !invoke(move(this.f), forward<Args>(args)...); }
-
-private:
-  F f;
 };
 
 // The negation of f (std::not_fn): a NotFn holding a copy of f, moved from an rvalue.

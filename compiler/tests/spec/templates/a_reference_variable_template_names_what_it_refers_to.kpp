@@ -1,0 +1,51 @@
+// spec: a variable template that is a reference is what it refers to, for each arguments, in a member of a class template and in a constant too: its address, a write through it, its class's members, an array; one of a constexpr array, or a pointer to a variable template's object, is that object; one that keeps a temporary is that
+// found by the variable templates of Blender's blenlib (2026-12-22): `template<typename T> constexpr const i32 &limitFor = limits[...];` was an object that held a copy, `&limitFor<i64> == &limits[2]` false, silently; one that refers to a variable was "a variable template built at startup", and `constexpr const i32 *second = &sizes<T>[1];` "the constexpr variable sizes is no constant the compiler could evaluate"
+constexpr i32 limits[3] = {10, 20, 30};
+struct Pair { i32 a = 0; i32 b = 0; };
+constexpr Pair pair{7, 8};
+i32 counter = 3;
+Pair shared{1, 2};
+
+template<typename T> constexpr const i32 &limitFor = limits[sizeof(T) / 4];
+template<typename T> constexpr const Pair &whole = pair;
+template<typename T> constexpr const i32 &part = pair.b;
+template<typename T> inline i32 &counted = counter;
+template<typename T> inline Pair &both = shared;
+template<typename T> constexpr const i32 (&all)[3] = limits;
+
+template<typename T> constexpr i32 sizes[2] = {i32(sizeof(T)), 2 * i32(sizeof(T))};
+template<typename T> constexpr const i32 &second = sizes<T>[1];
+template<typename T> constexpr const i32 *atSecond = &sizes<T>[1];
+template<typename T> constexpr i32 limit = 7;
+template<typename T> constexpr const i32 *atLimit = &limit<T>;
+
+template<typename T> constexpr const i32 &bytes = i32(sizeof(T));
+template<typename T> constexpr const Pair &made = Pair{i32(sizeof(T)), 2};
+template<typename T> const i32 *bytesOf() { return &bytes<T>; }
+
+template<typename T> struct Holder
+{
+  template<i32 N> static constexpr const i32 &at = limits[N + i32(sizeof(T)) / 8];
+};
+
+static_assert(&limitFor<i64> == &limits[2] && limitFor<i64> == 30 && &second<i16> == &sizes<i16>[1] && &second<i16> != &sizes<i32>[1]);
+static_assert(atLimit<i32> == &limit<i32> && atLimit<i64> != &limit<i32> && *atSecond<i64> == 16);
+
+template<typename T> void show()
+{
+  i32 &count = counted<T>;
+  count += i32(sizeof(T));
+  both<T>.b++;
+  std::println(limitFor<T>, " ", &limitFor<T> == &limits[sizeof(T) / 4], " ", &whole<T> == &pair, " ", whole<T>.a, " ", &part<T> == &pair.b, " ", part<T>);
+  std::println(second<T>, " ", &second<T> == &sizes<T>[1], " ", *atSecond<T>, " ", atSecond<T> == &sizes<T>[1], " ", atLimit<T> == &limit<T>);
+  std::println(all<T>[1], " ", all<T> == limits, " ", Holder<T>::at<1>, " ", &Holder<T>::at<0> == &limits[sizeof(T) / 8]);
+  std::println(bytes<T>, " ", bytesOf<T>() == &bytes<T>, " ", bytesOf<i64>() == &bytes<T>, " ", made<T>.a + made<T>.b);
+}
+
+i32 main()
+{
+  show<i32>();
+  show<i64>();
+  std::println(counter, " ", &counted<i32> == &counter, " ", &both<i64> == &shared, " ", shared.a, " ", shared.b);
+  return 0;
+}

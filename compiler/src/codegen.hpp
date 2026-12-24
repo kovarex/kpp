@@ -4,6 +4,7 @@
 #include "Ast/Ast.hpp"
 #include "resolver.hpp"
 #include "target.hpp"
+#include "ModulePieces.hpp"
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -53,6 +54,9 @@ struct CodegenResult
 
   std::string ir;                   // the whole program as one module (moduleCount == 1)
   std::vector<std::string> modules; // or one module per group of files, each complete on its own (codegenOutputModules)
+  // A build without errors whose CodegenOptions::form asks for them: each module's pieces (ModulePieces), its text in
+  // modules being empty (ModuleForm::Pieces) or theirs (Both). A build with errors has texts alone.
+  std::vector<ModulePieces> pieces;
   std::vector<std::string> errors; // "file:line: message"
   size_t hiddenErrors = 0;         // failures not in errors: each follows from an error the checker reported (not shown again)
   std::vector<std::string> failedFunctions; // IR names of the functions an error left out
@@ -72,7 +76,8 @@ struct CodegenResult
   double unreachedAsked = 0;        // rebuildLLVM: the seconds it took asking every text for them (0: no name was lost, nothing asked)
   std::string declined;             // rebuildLLVM: why it did not rebuild (rebuilt false), for the server's log
   size_t instanceAssertsChecked = 0; // the class template instances whose static_asserts it checked (GlobalScope::checkerErrors)
-  std::vector<DebugClass> debugClasses; // --debug-info: the classes the program's modules define, sorted by name
+  // --debug-info: the classes the program's modules define, sorted by name (null without it; a kept session holds it too).
+  std::shared_ptr<const std::vector<DebugClass>> debugClasses;
   // Every build: the classes laid out whose definition has a debugValue() (docs/debugging.md, "debugValue"),
   // sorted by name, whose bodies the driver checks (debugValueErrors) whether or not it writes a .natvis.
   std::vector<DebugClass> debugValueClasses;
@@ -95,11 +100,22 @@ using CodegenSessionPtr = std::unique_ptr<CodegenSession, CodegenSessionDeleter>
 // Streaming (docs/compile-speed.md, "Codegen"): a debug build's program pieces handed over at level 0's barrier,
 // so that the back end compiles them while codegen emits the instances. piece(k, text) is called on
 // codegen's threads, once for each program piece the barrier has whole (k < the module count, its index
-// in CodegenResult::modules), when no error came before, and takes the text. The end assembles every
-// piece again: CodegenResult::streamed says which are the text handed over.
+// in CodegenResult::modules), when no error came before, and takes the text, its pieces, or both (CodegenOptions::form:
+// the text empty when it has none). The end assembles every piece again: CodegenResult::streamed says which are the one
+// handed over.
 struct PieceStream
 {
-  std::function<void(unsigned k, std::string&& text)> piece;
+  std::function<void(unsigned k, std::string&& text, ModulePieces* pieces)> piece;
+};
+
+// How codegen hands each module over (CodegenResult::modules, pieces; PieceStream): its text; its pieces alone, which kir's
+// reader reads where they are (ModulePieces.hpp: a build TPDE compiles); or both, KPP_KIR=check's, which compiles each
+// way and compares (a run with KPP_CHECK_REBUILD has both where it would have pieces, for its check of the texts).
+enum class ModuleForm : uint8_t
+{
+  Text,
+  Pieces,
+  Both,
 };
 
 // What a build asks of codegen (generateLLVM), each by its name (J's refactoring list, item 14: the
@@ -128,6 +144,8 @@ struct CodegenOptions
   bool sanitizeOverflow = false;
   // --sanitize thread: a vtable pointer's loads and stores carry TBAA's "vtable pointer" tag (vptrAccess).
   bool sanitizeThread = false;
+  // --sanitize address: the startup functions run from one (Emitter::ctorsText).
+  bool sanitizeAddress = false;
   // --coverage (design.md 28): probes in the program's own functions, and module 0's table of them
   // (Codegen/CoverageProbes.hpp).
   bool coverage = false;
@@ -153,6 +171,7 @@ struct CodegenOptions
   // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
   // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
   bool foldInstances = false;
+  ModuleForm form = ModuleForm::Text; // (each module's text, its pieces or both: ModuleForm)
 };
 
 // keep: hand the session back (a build of several modules) instead of freeing it: one with errors only
@@ -200,6 +219,12 @@ void addEditPieces(CodegenSession& session, const std::vector<std::string>& path
 // movedPositions (every build): the files whose kept tokens an edit moved, with each kept line's place now: what holds a
 // position whose line or column moved (Shared::Definition::positions: an assert's, a test call's, a caller location's, an
 // inlined callee's) is emitted again.
+// changedEnums: the enumerations whose enumerators an edit changed (added, taken out, given other values; the enumeration kept):
+// what codegen generated for each is made again as a build from scratch makes it, its values and its count (constant data in the
+// shared declarations) and the functions that switch on its values (str(), isValid(), enumeratorName(), the enum-name
+// intrinsic's), homed in one module each; with --debug-info its debug type, in the modules that hold it. What read its list or
+// its enumerators comes in changedBodies and instancesOf. (Declined: a build of one module, a release build, and an enumerator's
+// name that the functions name no more.)
 // A build that assembled modules and compiled none of them (it stopped at an error outside codegen: the
 // checker's): those modules (changedModules, a build's result; empty: all of them, a build in full)
 // are assembled again by the next build, whose own changes may leave their texts as this build had
@@ -229,4 +254,6 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed, const std::vector<const Decl*>& changedLayouts,
                           const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
-                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules = true);
+                          const std::vector<const Decl*>& removedConstants, const std::vector<const Decl*>& changedEnums,
+                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules = true,
+                          ModuleForm form = ModuleForm::Text);

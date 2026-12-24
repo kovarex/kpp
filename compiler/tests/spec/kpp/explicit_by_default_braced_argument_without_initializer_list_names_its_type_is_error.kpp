@@ -1,0 +1,58 @@
+// spec: in a program without the standard library (--no-std) a function argument's braces given among overloads name their type as with the library (design.md "Explicit by default"): of value(Vec<f32, 2>), value(Vec<f32, 3>) and value(Vec<f32, 4>), of a function template's two and of a class's two constructors, `{1.0f, 2.0f, 3.0f, 4.0f}` is the fix's `Vec<f32, 4>{...}`, the one the list fits, as C++ takes it
+// found checking the brace list constraint fix (2026-12-14): the list had no type where no InitializerList is, every overload took it alike and the first declared was called, silently: value(Vec<f32, 2>), its struct built member by member
+// kpp: --no-std
+// error: explicit_by_default_braced_argument_without_initializer_list_names_its_type_is_error.kpp:50: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_without_initializer_list_names_its_type_is_error.kpp:51: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_without_initializer_list_names_its_type_is_error.kpp:52: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_without_initializer_list_names_its_type_is_error.kpp:53: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_without_initializer_list_names_its_type_is_error.kpp:54: error: the braces of a function argument name their type: write `Vec<f32, 4>{1.0f, 2.0f, 3.0f, 4.0f}`, not `{1.0f, 2.0f, 3.0f, 4.0f}` (design.md "Explicit by default")
+template<typename T, i32 Size>
+struct Vec
+{
+  T x = 0;
+  T y = 0;
+  T z = 0;
+  T w = 0;
+
+  Vec(T x, T y) requires(Size == 2) : x(x), y(y) {}
+  Vec(T x, T y, T z) requires(Size == 3) : x(x), y(y), z(z) {}
+  Vec(T x, T y, T z, T w) requires(Size == 4) : x(x), y(y), z(z), w(w) {}
+};
+
+class Builder
+{
+public:
+  i32 value(Vec<f32, 2> v) { return 20 + i32(v.x); }
+  i32 value(Vec<f32, 3> v) { return 30 + i32(v.x); }
+  i32 value(Vec<f32, 4> v) { return 40 + i32(v.x); }
+};
+
+i32 pick(Vec<f32, 2> v) { return 20 + i32(v.y); }
+i32 pick(Vec<f32, 4> v) { return 40 + i32(v.y); }
+
+template<typename T>
+i32 scaled(T by, Vec<f32, 2> v) { return i32(by) * (20 + i32(v.z)); }
+template<typename T>
+i32 scaled(T by, Vec<f32, 4> v) { return i32(by) * (40 + i32(v.z)); }
+
+class Holder
+{
+public:
+  Holder(Vec<f32, 2> v) : got(20 + i32(v.x)) {}
+  Holder(Vec<f32, 4> v) : got(40 + i32(v.x)) {}
+
+  i32 got = 0;
+};
+
+i32 main()
+{
+  Builder b;
+  i32 built = b.value({1.0f, 2.0f, 3.0f, 4.0f}) - 41;
+  i32 picked = pick({1.0f, 2.0f, 3.0f, 4.0f}) - 42;
+  i32 times = scaled(1, {1.0f, 2.0f, 3.0f, 4.0f}) - 43;
+  Holder made({1.0f, 2.0f, 3.0f, 4.0f});
+  Holder* owned = new Holder({1.0f, 2.0f, 3.0f, 4.0f});
+  i32 constructed = made.got - 41 + owned->got - 41;
+  delete owned;
+  return built + picked + times + constructed;
+}

@@ -1,0 +1,29 @@
+// spec: `using ::Busy;` names an unscoped enumeration's enumerator of the global namespace, as `using lib::Busy;` a named one's: in a namespace, in a block and in a function template, at run time, in a constant and in an array's bound
+// found beside language/using_declaration_of_an_undeclared_global_name_is_error (2026-12-22): "taking the address of Busy", "the bound of the array cells is no constant"
+enum Mode { Idle, Busy, Broken };
+
+namespace machine
+{
+  using ::Busy;
+  using ::Broken;
+
+  constexpr i32 WORST = Broken * 10;
+
+  i32 busy() { return Busy; }
+}
+
+i32 cells[machine::Broken + 1] = {4, 5, 6};
+
+template <typename T> T plusBusy(T x)
+{
+  using ::Busy;
+  return x + Busy;
+}
+
+i32 main()
+{
+  using ::Broken;
+  Mode mode = machine::Busy;
+  std::println(machine::busy(), " ", machine::WORST, " ", cells[Broken], " ", plusBusy(7), " ", i32(mode), " ", mode == machine::Busy);
+  return 0;
+}

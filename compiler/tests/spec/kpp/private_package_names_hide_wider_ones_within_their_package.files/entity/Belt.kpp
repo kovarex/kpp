@@ -1,0 +1,15 @@
+private(package) i32 helper() { return 2; }
+private(package) struct Lane
+{
+  i32 speed = 7;
+};
+private(package) template <typename T> T doubled(T x) { return x * 2; }
+namespace geometry
+{
+  private(package) i32 area() { return 20; }
+}
+i32 beltSpeed()
+{
+  Lane lane;
+  return lane.speed * 1000 + helper() * 100 + geometry::area() + ::geometry::area() / 10;
+}

@@ -1,0 +1,76 @@
+// spec: code that no function's body holds is the function's or the class's that it is written in, for a list of functions and classes as `private`'s audience (design.md 15): default arguments and the lambdas in them, a default template argument, constraints, an array's bound and an enumerator, in a class and in a static member's definition out of it, whose lambdas' parameters, bodies and local classes are the class's too; `240 45 105 | 1=14 2=4 3=11 16 | 4 10 8 4 4 1`
+// factorio: none
+class Shop
+{
+public:
+  i32 cost(i32 (*f)(i32) = [](i32 v) { return raise(v, Rate{20}); }) const { return f(this.base); }
+
+  template <class T = decltype([] { return Rate{1}; }())>
+  static i32 made() { return T{4}.percent; }
+
+  template <class T> requires (sizeof(T) == [] { return sizeof(Rate); }())
+  static i32 needs() { return 5; }
+
+  static i32 plain(i32 x = [] { return raise(100, Rate{5}); }());
+
+private:
+  i32 base = 200;
+};
+
+private(Shop::cost, Shop::made, Shop::needs, Shop::plain, raise) struct Rate { i32 percent = 10; };
+private(Shop::cost, Shop::plain) i32 raise(i32 x, Rate rate) { return x + x * rate.percent / 100; }
+i32 Shop::plain(i32 x) { return x; }
+
+class Belt
+{
+public:
+  static const std::Map<i32, i32> costs;
+  static i32 total;
+};
+
+private(Belt) struct Row { i32 a = 1; i32 b = 2; };
+private(Belt) i32 twice(i32 x) { return x * 2; }
+private(Belt) const i32 STEP = 7;
+
+const std::Map<i32, i32> Belt::costs = []
+{
+  std::Map<i32, i32> result;
+  Row row;
+  result.try_emplace(row.a, twice(STEP));
+  struct Local { i32 get(Row r) const { return r.b + twice(1); } };
+  result.try_emplace(row.b, Local().get(row));
+  auto inner = [](Row r) { return twice(r.b) + STEP; };
+  result.try_emplace(3, inner(row));
+  return result;
+}();
+i32 Belt::total = [](Row row, auto k) { return twice(row.b) + STEP + k; }(Row{3, 4}, 1);
+
+private(Gauge) i32 half(i32 x) { return x / 2; }
+private(Gauge) const i32 BASE = 8;
+
+class Gauge
+{
+public:
+  enum class Kind : u8 { Wide = u8([] { return BASE; }()) };
+
+  template <class T> requires ([] { return half(BASE) == 4; }())
+  static i32 sized() { return 1; }
+
+  static constexpr i32 most = [](i32 k) { return half(k) + BASE; }(4);
+  static i32 later;
+  i32 least = [] { return half(BASE); }();
+  i32 cells[([] { return half(BASE); }())];
+};
+
+i32 Gauge::later = i32(sizeof(i32[([] { return BASE; }())]));
+
+int main()
+{
+  std::print(Shop().cost(), " ", Shop::made(), Shop::needs<i32>(), " ", Shop::plain(), " | ");
+  for (const auto& [key, value] : Belt::costs)
+    std::print(key, "=", value, " ");
+  Gauge gauge;
+  std::println(Belt::total, " | ", gauge.least, " ", Gauge::most, " ", i32(Gauge::Kind::Wide), " ", sizeof(gauge.cells) / 4, " ", Gauge::later / 8,
+               " ", Gauge::sized<i32>());
+  return 0;
+}

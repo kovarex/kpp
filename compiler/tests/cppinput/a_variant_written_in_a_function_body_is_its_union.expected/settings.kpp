@@ -1,0 +1,46 @@
+// A variant in a function's body that has an alternative of main.cpp's Entry::value, Pointer (Blender's
+// interface_handlers.cc's `std::Variant<bool, int, float, std::String, PointerRNA>` beside BKE_context.hh's
+// bContextStoreEntry::value): its union is the type of nothing that main.cpp reads, so it leaves main.cpp's
+// std::get<Pointer> on an `auto` iterator's member, whose variant the converter cannot tell, to the member's union.
+
+i32 setting_id(bool use_pointer)
+{
+  BoolOrPointer setting = use_pointer;
+  if (use_pointer) {
+    setting = Pointer{11};
+  }
+  return ((setting) == ::BoolOrPointer::Pointer) ? (setting)[::BoolOrPointer::Pointer].id : -1;
+}
+
+union enum BoolOrPointer
+{
+  { {Bool, bool}, {Pointer, ::Pointer} }
+  template<typename Other> requires (std::isSame<Other, BoolOrPointer>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(BoolOrPointer))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (std::isSame<a.type, T>) { this->~BoolOrPointer(); new (this) BoolOrPointer(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, BoolOrPointer>& get() & { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, BoolOrPointer>& get() const& { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, BoolOrPointer>&& get() && { for constexpr (auto a : alternatives(BoolOrPointer)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};

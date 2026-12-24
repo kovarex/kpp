@@ -1,0 +1,420 @@
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) compiles a function with cleanups, Windows' funclets (a local's destructor, a member's, a new-expression's memory freed, run while an exception passes): each funclet is code of its own after the function's, with its own unwind information, which __C_specific_handler's scope table names for the ranges of the invokes it cleans up after, and reads the function's values from its frame; values of every kind (an argument, `this`, a new-expression's memory, a member of it, a local) beside six long-lived values and in a loop, frames that save 0 to 7 callee-saved registers and one of 8 KB, a chain of 17 objects (pads of 1 and of 8), cleanups in a catch's code, a catch in a loop reached through two cleanups with values live at the catch, a destructor that throws and catches while a funclet runs it, longjmp through a frame with an object, and a crash in a destructor a funclet runs, whose walk goes through that funclet (a large allocation in its unwind codes) to main (`values 1026 ~202 ~201 ~200 ~20 ...`, `saved 0 4 ~4 |-4 |-5 ~4` to `saved 7 174494 ~4 |-5 ~4`, `frame 8192 1044 ~4 |-5 ~4`, `chain 36 ~17 ~16 ...`, `in catch 38 ~3 ~14 |36 ~13 |-14 ~3 |-24 ~3 ~14`, `loop 172177 ~3997 ~3996 (2000 destroyed) ...`, `careful 5 careful -1 |-5 careful 5`, `jumped 42 ~41`, `the walk: withCrasher's funclet thrower withCrasher crashCatcher main`, `funclets tpde's`; a release build's funclets are LLVM's: `funclets llvm's`)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (__C_specific_handler's scope table, windows.h's RtlVirtualUnwind, setjmp.h's longjmp)
+extern "C" import "windows.h";
+extern "C" import "setjmp.h";
+extern "C" import "stdlib.h";
+
+struct Thrown
+{
+  i64 value = 0;
+};
+
+std::String drops;
+i64 destroyed = 0;
+i64 failAt = -1;
+
+[[noinline]] i64 opaque(i64 x) { return x; }
+
+[[noinline]] i64 mayThrow(i64 x)
+{
+  if (x == failAt)
+    throw Thrown{x};
+  return x;
+}
+
+struct Part
+{
+  Part(i64 id) : id(mayThrow(id)) {}
+
+  ~Part()
+  {
+    ++destroyed;
+    drops << " ~" << this.id;
+  }
+
+  i64 id = 0;
+};
+
+// A constructor's cleanups destroy the members built so far: a member of `this`, an argument.
+struct Whole
+{
+  Whole(i64 base) : a(base), b(base + 1), c(base + 2) {}
+
+  Part a;
+  Part b;
+  Part c;
+};
+
+// Six values live across calls, objects destroyed by funclets in a loop, a new-expression's
+// memory freed by one when its constructor throws.
+[[noinline]] i64 values(i64 n)
+{
+  i64 a = opaque(n + 1);
+  i64 b = opaque(n + 2);
+  i64 c = opaque(n + 3);
+  i64 d = opaque(n + 4);
+  i64 e = opaque(n + 5);
+  i64 f = opaque(n + 6);
+  i64 sum = 0;
+  for (i64 i = 0; i < 3; ++i)
+  {
+    Part p(n * 10 + i);
+    Whole* w = new Whole(n * 100 + i * 10);
+    sum += a * b + c * d + e * f + w->c.id + p.id;
+    delete w;
+  }
+  return sum + a + b + c + d + e + f;
+}
+
+// Frames that save 0 to 7 callee-saved registers (pushes even and odd), each with a funclet reading its frame: an
+// expression nested n deep keeps n values in registers at once.
+[[noinline]] void fill(i64* v, i64 n)
+{
+  for (i64 i = 0; i < 13; ++i)
+    v[i] = opaque(n + i);
+}
+
+[[noinline]] i64 saved0(i64 n)
+{
+  Part p(n);
+  mayThrow(n + 1);
+  return p.id;
+}
+
+[[noinline]] i64 saved1(i64 n)
+{
+  Part p(n);
+  return mayThrow(n + 1) + p.id;
+}
+
+[[noinline]] i64 saved2(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ p.id));
+  return s + mayThrow(n + 1);
+}
+
+[[noinline]] i64 saved3(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ (v[3] + (v[4] * p.id))));
+  return s + mayThrow(n + 1);
+}
+
+[[noinline]] i64 saved4(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ (v[3] + (v[4] * (v[5] ^ (v[6] + (v[7] * (v[8] ^ (v[9] + p.id)))))))));
+  return s + mayThrow(n + 1);
+}
+
+[[noinline]] i64 saved5(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ (v[3] + (v[4] * (v[5] ^ (v[6] + (v[7] * (v[8] ^ (v[9] + (v[10] * p.id))))))))));
+  return s + mayThrow(n + 1);
+}
+
+[[noinline]] i64 saved6(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ (v[3] + (v[4] * (v[5] ^ (v[6] + (v[7] * (v[8] ^ (v[9] + (v[10] * (v[11] ^
+    p.id)))))))))));
+  return s + mayThrow(n + 1);
+}
+
+[[noinline]] i64 saved7(i64 n)
+{
+  i64 v[13];
+  fill(v, n);
+  Part p(n);
+  i64 s = v[0] + (v[1] * (v[2] ^ (v[3] + (v[4] * (v[5] ^ (v[6] + (v[7] * (v[8] ^ (v[9] + (v[10] * (v[11] ^ (v[12] +
+    p.id))))))))))));
+  return s + mayThrow(n + 1);
+}
+
+// A frame of 8 KB, probed first: its funclet reads a slot far below rbp.
+[[noinline]] i64 bigFrame(i64 n)
+{
+  i64 values[1024];
+  for (i64 i = 0; i < 1024; ++i)
+    values[i] = n + i;
+  Part p(n);
+  return values[n % 1024] + mayThrow(n + 1) + p.id + values[1023];
+}
+
+// 17 objects: a chain of pads that destroy 8, 8 and 1.
+[[noinline]] i64 chain(i64 n)
+{
+  Part p0(n), p1(n + 1), p2(n + 2), p3(n + 3), p4(n + 4), p5(n + 5), p6(n + 6), p7(n + 7), p8(n + 8);
+  Part p9(n + 9), p10(n + 10), p11(n + 11), p12(n + 12), p13(n + 13), p14(n + 14), p15(n + 15), p16(n + 16);
+  return mayThrow(n + 17) + p0.id + p16.id;
+}
+
+// Cleanups in a catch's code, which is the function's own code under __C_specific_handler.
+[[noinline]] i64 inCatch(i64 n)
+{
+  try
+  {
+    Part outer(n);
+    throw Thrown{n + 1};
+  }
+  catch (Thrown& thrown)
+  {
+    Part inside(thrown.value + 10);
+    return mayThrow(thrown.value + 20) + inside.id;
+  }
+}
+
+// A catch in a loop, reached through two cleanups; values live at the catch.
+[[noinline]] i64 loopCatch(i64 n)
+{
+  i64 a = opaque(n * 3);
+  i64 b = opaque(n * 5);
+  i64 caught = 0;
+  i64 before = destroyed;
+  for (i64 i = 0; i < 1000; ++i)
+  {
+    drops.clear();
+    try
+    {
+      Part first(i * 4);
+      Part second(i * 4 + 1);
+      mayThrow(i % 3 == 0 ? failAt : -2);
+    }
+    catch (Thrown&)
+    {
+      caught += a + b + i;
+    }
+  }
+  drops << " (" << destroyed - before << " destroyed)";
+  return caught;
+}
+
+// A destructor that throws and catches inside itself, run by a funclet.
+struct Careful
+{
+  ~Careful()
+  {
+    try
+    {
+      Part inner(failAt);
+    }
+    catch (Thrown& thrown)
+    {
+      drops << " careful " << thrown.value;
+    }
+  }
+
+  i64 id = 0;
+};
+
+[[noinline]] i64 careful(i64 n)
+{
+  Careful c;
+  c.id = n;
+  return mayThrow(n);
+}
+
+// longjmp through a frame with an object to destroy: Windows' longjmp unwinds it, through its funclet (longjmp is a C
+// function's call, which unwinds nothing of its caller's: jumpOut's object stays, as LLVM's code leaves it).
+jmp_buf env;
+
+[[noinline]] void jumpOut(i64 n)
+{
+  Part p(n);
+  longjmp(env, i32(n));
+}
+
+[[noinline]] i64 jumpThrough(i64 n)
+{
+  Part q(n + 1);
+  jumpOut(n + 2);
+  return q.id;
+}
+
+[[noinline]] i64 jumpFrom(i64 n)
+{
+  i32 jumped = setjmp(env);
+  if (jumped != 0)
+    return jumped;
+  return jumpThrough(n);
+}
+
+// A crash in a destructor a funclet runs: the crash's walk (RtlVirtualUnwind, as a crash report's) goes through the
+// funclet's frame, then the unwinder's, to main. The function's call of 17 arguments makes its funclet reserve 144
+// bytes for calls, as its own body does (a large allocation in the funclet's unwind codes).
+i32* volatile nowhere = nullptr;
+
+[[noinline]] void crashes() { *nowhere = 1; }
+
+struct Crasher
+{
+  ~Crasher() { crashes(); }
+};
+
+[[noinline]] i64 thrower(i64 n) { return mayThrow(n) + 1; }
+
+[[noinline]] i64 seventeen(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f, i64 g, i64 h, i64 i, i64 j, i64 k, i64 l, i64 m,
+                           i64 o, i64 p, i64 q, i64 r)
+{
+  return a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + r;
+}
+
+[[noinline]] i64 withCrasher(i64 n)
+{
+  Crasher crasher;
+  return thrower(n) + seventeen(n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n);
+}
+
+[[noinline]] i64 crashCatcher(i64 n)
+{
+  try
+  {
+    return withCrasher(n);
+  }
+  catch (Thrown&)
+  {
+    return -1;
+  }
+}
+
+// A function's first funclet: its scope table (after the unwind information's handler address) names it, as a
+// __finally entry's handler; 0 when it has none.
+DWORD64 firstFunclet(DWORD64 fn)
+{
+  DWORD64 imageBase = 0;
+  PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(fn, &imageBase, nullptr);
+  if (!function)
+    return 0;
+  const u8* info = reinterpret_cast<const u8*>(imageBase + function->UnwindData);
+  if ((info[0] >> 3 & 3) != 3) // (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER)
+    return 0;
+  u32 slots = (u32(info[2]) + 1) / 2 * 2;
+  const u32* table = reinterpret_cast<const u32*>(info + 4 + 2 * slots + 4);
+  for (u32 i = 0; i < table[0]; ++i)
+    if (table[1 + 4 * i + 3] == 0)
+      return imageBase + table[1 + 4 * i + 2];
+  return 0;
+}
+
+// Whose code a function's first funclet is: TPDE's begins `push rbp; sub rsp, imm32`, LLVM's `mov [rsp+16], rdx`.
+std::StringView funcletsOf(DWORD64 fn)
+{
+  const u8* code = reinterpret_cast<const u8*>(firstFunclet(fn));
+  if (!code)
+    return "none";
+  if (code[0] == 0x55 && code[1] == 0x48 && code[2] == 0x81 && code[3] == 0xEC)
+    return "tpde's";
+  return "llvm's";
+}
+
+// The function whose code starts at start, of those the walk names.
+std::StringView nameOf(DWORD64 start)
+{
+  if (start == DWORD64(&thrower))
+    return "thrower";
+  if (start == DWORD64(&withCrasher))
+    return "withCrasher";
+  if (start == firstFunclet(DWORD64(&withCrasher)))
+    return "withCrasher's funclet";
+  if (start == DWORD64(&crashCatcher))
+    return "crashCatcher";
+  if (start == DWORD64(&main))
+    return "main";
+  return "";
+}
+
+LONG walk(EXCEPTION_POINTERS* e)
+{
+  if (e->ExceptionRecord->ExceptionCode != 0xC0000005u) // (EXCEPTION_ACCESS_VIOLATION)
+    return EXCEPTION_CONTINUE_SEARCH;
+  CONTEXT context = *e->ContextRecord;
+  std::String names = "the walk:";
+  for (i32 frame = 0; frame < 128 && context.Rip != 0; ++frame)
+  {
+    DWORD64 imageBase = 0;
+    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+    if (!function)
+    {
+      context.Rip = *(DWORD64*)context.Rsp;
+      context.Rsp += 8;
+      continue;
+    }
+    std::StringView name = nameOf(imageBase + function->BeginAddress);
+    if (!name.empty())
+      names << " " << name;
+    if (name == "main")
+      break;
+    DWORD64 establisher = 0;
+    void* handlerData = nullptr;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData, &establisher, nullptr);
+  }
+  std::println(names);
+  std::println("funclets ", funcletsOf(DWORD64(&values)));
+  exit(0); // (the C library's exit: the output flushed)
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// Each case with no throw, then a throw at each place in turn: what it returned or threw, and the destructors run.
+i64 attempt(i64 (*f)(i64), i64 n, i64 at)
+{
+  drops.clear();
+  failAt = at;
+  i64 result = 0;
+  try
+  {
+    result = f(n);
+  }
+  catch (Thrown& thrown)
+  {
+    result = -thrown.value;
+  }
+  return result;
+}
+
+void run(std::StringView name, i64 (*f)(i64), i64 n, const std::Vector<i64>& places)
+{
+  std::String line = std::toString(name, " ", attempt(f, n, -1), drops);
+  for (i64 at : places)
+    line << " |" << attempt(f, n, at) << drops;
+  std::println(line);
+}
+
+i32 main()
+{
+  run("values", values, 2, {20, 201, 212, 222, 999});
+  run("saved 0", saved0, 4, {4, 5});
+  run("saved 1", saved1, 4, {5});
+  run("saved 2", saved2, 4, {5});
+  run("saved 3", saved3, 4, {5});
+  run("saved 4", saved4, 4, {5});
+  run("saved 5", saved5, 4, {5});
+  run("saved 6", saved6, 4, {5});
+  run("saved 7", saved7, 4, {5});
+  run("frame 8192", bigFrame, 4, {5});
+  run("chain", chain, 1, {9, 17, 18});
+  run("in catch", inCatch, 3, {3, 14, 24});
+  run("loop", loopCatch, 2, {-7});
+  run("careful", careful, 5, {5});
+  drops.clear();
+  i64 jumped = jumpFrom(40);
+  std::println("jumped ", jumped, drops);
+  AddVectoredExceptionHandler(1, walk);
+  failAt = 7;
+  crashCatcher(7);
+  std::println("no crash");
+  return 0;
+}

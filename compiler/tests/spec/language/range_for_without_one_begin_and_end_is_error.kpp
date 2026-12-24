@@ -1,0 +1,35 @@
+// spec: a range-for over a class that has not both a begin() and an end(), as members or as free functions that take it, is an error, and one whose free begin(range) two functions take equally well too, as C++ says of `begin(range)` ([stmt.ranged] 1)
+// factorio: none; until 2026-12-22 the first of two equally good begin functions was called, silently
+// error: range_for_without_one_begin_and_end_is_error.kpp:26: error: a range-for over Nothing, which has no begin() and end(), neither members nor free functions that take it
+// error: range_for_without_one_begin_and_end_is_error.kpp:29: error: a range-for over Half, which has no begin() and end(), neither members nor free functions that take it
+// error: range_for_without_one_begin_and_end_is_error.kpp:32: error: the call of begin with (Bag&) is ambiguous between
+i32 ones[4] = {1, 2, 3, 4};
+
+struct Bag { i32 count = 3; };
+const i32* begin(Bag&, i32 = 0) { return ones; }
+const i32* begin(Bag&, f64 = 0) { return ones + 1; }
+const i32* end(Bag&) { return ones + 3; }
+
+struct Nothing { i32 count = 0; };
+
+struct Half
+{
+  i32 value = 0;
+
+  i32* begin() { return &this.value; }
+};
+
+i32 main()
+{
+  i32 sum = 0;
+  Nothing none;
+  for (i32 value : none) // error
+    sum += value;
+  Half half;
+  for (auto value : half) // error
+    sum += value;
+  Bag bag;
+  for (i32 value : bag) // error
+    sum += value;
+  return sum;
+}

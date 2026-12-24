@@ -17,6 +17,8 @@
   std::map<std::string, AccessViolation> accessViolations;
   std::set<std::string> accessFriendUses;      // the uses a friend declaration allows, `path:line: note: ...`, each once
   std::unordered_set<Decl*> accessFriendsUsed; // the friend declarations that allowed one
+  // The uses the audience of a class's label allows (`private(package):`, design.md 15), `path:line: note: ...`, each once.
+  std::set<std::string> accessAudienceUses;
 
   // The classes whose private members the code of d may name: the class d is a member of and the
   // classes around it, also through the function d is local to (a local class's members, like a
@@ -50,6 +52,8 @@
   // RollingStock* names Vehicle's driver as RollingStock's, [class.access.base] 5); self: the class
   // template instance the code is in, whose bases its arguments choose. member is set when the
   // answer took the friends (allowed then by grantedBy, else denied), for a warning's message.
+  // from: the declaration the code is of (fn where not given), for a member under a label with an audience,
+  // `private(package):` (design.md 15), which allows the code of that audience (byAudience).
   struct AccessDecision
   {
     bool allowed = true;
@@ -57,9 +61,19 @@
     Decl* owner = nullptr;  // its class
     bool isProtected = false;
     Decl* grantedBy = nullptr; // the friend declaration that allows it
+    bool byAudience = false;   // allowed by the audience of member's label
   };
   AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
-                          const Ty* namingType = nullptr);
+                          const Ty* namingType = nullptr, const Decl* from = nullptr);
+
+  // Whether the code of the declaration code is in the audience a class's label gives member beside its class
+  // (Decl::labelAudience, design.md 15): `private(file):` its file's, `private(package):` its package's and those of the
+  // packages under it, `private(library):` its library's (the program's files, for the program's),
+  // `private(Belt::drop, Crane):` that of those functions and classes. False for a member without one.
+  bool labelAudienceHolds(const Decl* member, const Decl* code);
+  // That audience as an error names it: the file's path, `package src/entity`, `library zlib`, `the program's files`,
+  // `Belt::drop and Crane`.
+  std::string labelAudienceShown(const Decl* member);
 
   // A use of the declaration used at node at, in the code of d (fn: the function it is in, if any)
   // whose context classes are context: what accessOf denies (`Account::balance is private, named in
@@ -86,13 +100,21 @@
   };
   using ProbedOperatorCalls = std::unordered_map<const Node*, ProbedOperator>;
 
+  // The classes a walk's qualified names name members through, by node ([class.access.base] 5: the naming class, Derived of
+  // `Derived::count()` with count a base's, `T` of `&T::count` with T a local alias or a template's parameter), which the
+  // walk alone knows, having the locals and the arguments the qualifier names (Walker::noteNamingClass). Of a name whose
+  // access may depend on it, none kept for another.
+  using NamingClasses = std::unordered_map<const Node*, const Ty*>;
+
   // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
   // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
   // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent),
-  // and namingType, where given, that class's type, an instance's with its arguments (null where not known).
+  // and namingType, where given, that class's type, an instance's with its arguments (null where not known); for a
+  // qualified name both are its qualifier's class where through has it.
   // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
   // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
-  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr, const Ty** namingType = nullptr);
+  Decl* usedAt(Node* n, Scope*& naming, const NamingClasses& through, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr,
+               const Ty** namingType = nullptr);
 
   // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
   // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
@@ -102,11 +124,31 @@
   // It also converts a derived class's object, reference or pointer to a base only where that base is accessible, and a value
   // by a user-defined conversion only through a function that code may call (convertsOnlyAccessibly):
   // `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's FCbFieldView a protected base.
-  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
-                           const ProbedOperatorCalls* probed = nullptr);
+  // from: the declaration whose code it is, where fn is null (a class's own, whose file an audience asks for); why: set to
+  // what is denied, "Secret::info is private".
+  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const NamingClasses& through,
+                           const ProbedOperatorCalls* probed = nullptr, const Decl* from = nullptr, std::string* why = nullptr);
+  // Whether code (writtenForms), under ctx's arguments, may access what the names in expression e name, e typed anew; the
+  // members that the parts of written name n name through a class that naming's parameters decide (null: any class), its last
+  // part's too unless that names functions; and constant value of a template's or an array's, made its value if known. note:
+  // why not. type: e's type (null: too deep to follow, unknown: e has none).
+  bool expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type = nullptr);
+  bool nameAccessible(const QualifiedName& name, uint32_t token, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
+  bool constantAccessible(Node* value, const Ty* made, Decl* code, const TypeContext& ctx, int depth, FormingNote* note);
+  // Whether that code may name used through class namingType (naming, its scope), a member of it or of a base of it that is
+  // accessible there (accessOf, reachesMember); true for a name through no class. why: as namesOnlyAccessible's. unreached:
+  // whether only a base between them is not accessible.
+  bool mayName(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType, const Decl* from,
+               std::string* why, bool* unreached = nullptr);
+  // The declaration that part `part` of a written name names as a member of the class its qualifier gives under ctx (through:
+  // that class); null where the qualifier is no class (a namespace, an enumeration) or has no such member.
+  Decl* memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through);
+  // The class whose code ctx's is, under its arguments, for the protected members of a base that they choose; null for none.
+  const Ty* selfUnder(const TypeContext& ctx);
 
-  // The symbol a using-declaration names member by: its name's, an operator's by functionSymbol (its name part has none);
-  // none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with the base's access.
+  // The symbol a using-declaration names member by: its name's (a type's and an enumerator's too), an operator's by
+  // functionSymbol (its name part has none); none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with
+  // the base's access.
   uint32_t usingSymbol(Decl* member) const;
   // The using-declarations of a member named symbol (usingSymbol) in the class naming it and in each
   // class between that one and owner, the member's class, with the class declaring each: `class C : public M` naming B's
@@ -136,10 +178,10 @@
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its
-  // body) checked against the access of what it names. root: the walked copy of a part of d to check
-  // in its place, as d's code (a class template instance's copy of a static member's initializer,
+  // body) checked against the access of what it names, through the walk's own naming classes. root: the walked copy of a
+  // part of d to check in its place, as d's code (a class template instance's copy of a static member's initializer,
   // GlobalScope::instanceInitializer).
-  void checkAccessIn(Decl* d, const Ty* self = nullptr, Node* root = nullptr);
+  void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one
@@ -172,6 +214,10 @@
   // values the instance's (`enum Index : u8 { At = V }` of Table<300>): an error where one is no value of that type
   // ([dcl.enum] 5), as Walker::checkEnumeratorFits has it of an enumeration outside a class template.
   void checkInstanceEnumerators(EnumDecl* e, const Ty* cls, const std::string& instance);
+  // The using-declarations of members in c, a class template's class, in its instance cls (`using T::value;`, `using
+  // Base<T>::value;`): an error where the class the qualifier names under cls's arguments has no such member
+  // (Walker::checkUsingDeclaredMember).
+  void checkInstanceUsingDeclarations(const Ty* cls, ClassDecl* c);
   // Whether the enumerator after one of value before (as type u holds it) with no value written, before plus one, is
   // past u's greatest value; shown: that value.
   static bool enumeratorPastType(const Ty* u, int64_t before, std::string& shown);
@@ -248,10 +294,26 @@
     const ConstHooks* hooks = constHooks(); // and the code generator's hooks are not its
   };
 
+  // Around a kept answer's computation: whether it needed a class's layout (layoutNeeded) by itself, whatever was computed
+  // before it. While a static_assert is checked such an answer is not kept, and the others are kept as answers of
+  // their own (inStaticAssert in their key): memberConstant, declaredTypeOf, directBaseInstances, variableInstanceValue.
+  // None is with the code generator's hooks (constHooks), which lend it a layout.
+  struct LayoutOfItsOwn
+  {
+    LayoutOfItsOwn() : outer(layoutNeeded) { layoutNeeded = false; }
+    ~LayoutOfItsOwn() { layoutNeeded = outer || layoutNeeded; }
+    LayoutOfItsOwn(const LayoutOfItsOwn&) = delete;
+    LayoutOfItsOwn& operator=(const LayoutOfItsOwn&) = delete;
+
+    bool outer;
+  };
+  static constexpr char inStaticAssert = 0;
+
   // An alignas(N) written in class cls (on it, or on one of its data members), N under the class's
   // arguments; 1 when there is none or N is 0 (no effect), nothing when N is no constant. A typed union's
   // inline(N) limit too (limit: 0 is no limit's value either, nothing).
-  std::optional<int64_t> constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit = false);
+  // (in: the scope its names are looked up in, a member's alignas its class's; none: the class's, its own alignas's)
+  std::optional<int64_t> constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit = false, Scope* in = nullptr);
   // Whether the alternative (a storage member of typed union u, of type altTy) is kept on the heap:
   // u is `inline(N)` and altTy is larger than N bytes (design.md 8.5, "inline(N)"); none when not known.
   std::optional<bool> constBoxedAlternative(ClassDecl* u, const Ty* altTy, const Subst* sp, int depth);
@@ -262,6 +324,9 @@
   std::optional<bool> boxesAnyAlternative(const Ty* cls, ClassDecl* def);
 
   std::optional<int64_t> constSizeOf(const Ty* t, int depth);
+  // Whether t is an array, or an array of arrays, whose length is not written (`T[]`) or no constant the compiler could
+  // evaluate (`i32 cells[slots<T>()]`): it has no size ([expr.sizeof] 1), where `T[0]` has 0.
+  bool arrayWithoutLength(const Ty* t);
   // A class's or a closure's layout as the code generator makes it (Codegen/Layout.cpp: buildStruct, alignPadding and
   // fieldsSize; Codegen/Lambdas.cpp: a closure's fields its captures), for sizeof, alignof and offsetof in a constant
   // the front end evaluates without the code generator (a template argument, an array's length, an if constexpr, a
@@ -284,6 +349,7 @@
     std::vector<const Ty*> held;                          // its fields' types (bases, data members): holdsClass's
     std::vector<std::pair<const Decl*, int64_t>> members; // each data member's offset (not a bit field's)
     std::vector<std::pair<const Ty*, int64_t>> bases;     // each base's offset
+    std::vector<std::pair<const Ty*, int64_t>> anonymous; // each anonymous struct's or union's offset (its members' own)
   };
   // A type's size and alignments as a field of a layout sees them (codegen's sizeOf, alignOf, llvmAlignOf,
   // requiredAlignment, overAlignedType), and its layout where it is a class or a closure.
@@ -300,6 +366,11 @@
   std::shared_ptr<const ByteLayout> byteLayoutOf(const Ty* t, int depth);
   std::optional<FieldBytes> fieldBytes(const Ty* t, int depth);
   std::optional<ByteLayout> classByteLayout(const Ty* t, int depth);
+  // Whether an object of type t, as an imported C header writes it, stores C's long double where that is no double
+  // (cLongDoubleWider): itself, in an array, or through a typedef or an alias, which scope and locals find where the walk has
+  // not.
+  bool storesCLongDouble(const Type* t, Scope* scope, const LocalStack* locals, int depth);
+  Decl* cLongDoubleMember(ClassDecl* c); // (GlobalScope::cLongDoubleMember)
   std::optional<ByteLayout> closureByteLayout(const Ty* t, int depth);
   // Whether a field of type t (arrays stripped) is of class wanted or holds one in its fields, down (codegen's holdsClass).
   bool layoutHoldsClass(const Ty* t, const Ty* wanted, int depth);
@@ -390,6 +461,11 @@
   static thread_local int nameEvaluations, cachedLevels;
   static thread_local int deepestNames, deepestCalls, deepestLevels; // the most nested so far in the innermost CachedEvaluation
   static thread_local uint64_t evaluationTrips;
+  // The trips before the outermost CachedEvaluation, and how many one may have: past them nothing more is computed inside it.
+  // Nothing that tripped is kept, so a recursion without an end that names itself twice (`template<i32 N, typename A =
+  // typename Both<N - 1>::Type, typename B = typename Both<N - 1>::Type> struct Both;`) tried each of its 2^levels ways.
+  static thread_local uint64_t outermostTrips;
+  static constexpr uint64_t maxTrips = 256;
   static void evaluationTrip(const char* why);
   static bool enterName(); // ++nameEvaluations; false (a trip) past the bound or the stack
   static bool enterCall(); // ++constCalls(); likewise
@@ -407,25 +483,15 @@
 
     bool ok;
   };
-  // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
-  // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),
-  // whether it tripped (then it is not cached), whether a recursion inside it was cut through a computation around it
-  // (cutFromOutside: then it is not cached either), and its own budget of steps and values and its own
-  // const globals' values (constGlobalValues), as if nothing had been evaluated before it: an answer,
-  // and what it needed, are the same whoever asked first.
-  struct CachedEvaluation
+  // What is computed once and kept for whoever asks next (a cached answer; the walk of a function's, a class's or a
+  // lambda's instance, or of a constant's initializer, which evaluates the constants written in it): its own budget of
+  // steps and values and its own const globals' values (constGlobalValues), as if nothing had been evaluated before it.
+  // An evaluation that is the first to need it takes as many steps as the next one, so what stops at its budget does not
+  // depend on what was evaluated before, or by which thread.
+  struct OwnBudget
   {
-    CachedEvaluation()
-      : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade()), globalReads(globalValueReads)
+    OwnBudget() : steps(constSteps()), made(constValuesMade()), globalReads(globalValueReads)
     {
-      cycleCutAt = INT_MAX;
-      deepestNames = names;
-      deepestCalls = calls;
-      deepestLevels = ++cachedLevels;
-      ok = cachedLevels <= maxNestedLevels;
-      if (!ok)
-        evaluationTrip(levelsTooDeep());
       constSteps() = 0;
       constValuesMade() = 0;
       if (!constGlobalValues().empty()) // (an empty map is no allocation: most computations evaluate no global)
@@ -434,13 +500,8 @@
         std::swap(*globals, constGlobalValues());
       }
     }
-    ~CachedEvaluation()
+    ~OwnBudget()
     {
-      --cachedLevels;
-      cycleCutAt = std::min(outerCut, cycleCutAt);
-      deepestNames = std::max(outerNames, deepestNames);
-      deepestCalls = std::max(outerCalls, deepestCalls);
-      deepestLevels = std::max(outerLevels, deepestLevels);
       constSteps() = steps;
       constValuesMade() = made;
       globalValueReads = globalReads; // (its globals are its own: keptCalls)
@@ -448,6 +509,43 @@
         std::swap(*globals, constGlobalValues());
       else
         constGlobalValues().clear();
+    }
+    OwnBudget(const OwnBudget&) = delete;
+    OwnBudget& operator=(const OwnBudget&) = delete;
+
+    uint64_t steps;
+    uint64_t made;
+    uint64_t globalReads;
+    std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
+  };
+  // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
+  // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),
+  // whether it tripped (then it is not cached), whether a recursion inside it was cut through a computation around it
+  // (cutFromOutside: then it is not cached either), and its own budget (OwnBudget): an answer,
+  // and what it needed, are the same whoever asked first.
+  struct CachedEvaluation
+  {
+    CachedEvaluation()
+      : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
+        outerCut(cycleCutAt), trips(evaluationTrips)
+    {
+      cycleCutAt = INT_MAX;
+      deepestNames = names;
+      deepestCalls = calls;
+      deepestLevels = ++cachedLevels;
+      if (cachedLevels == 1)
+        outermostTrips = evaluationTrips;
+      ok = cachedLevels <= maxNestedLevels && evaluationTrips - outermostTrips < maxTrips;
+      if (!ok)
+        evaluationTrip(levelsTooDeep());
+    }
+    ~CachedEvaluation()
+    {
+      --cachedLevels;
+      cycleCutAt = std::min(outerCut, cycleCutAt);
+      deepestNames = std::max(outerNames, deepestNames);
+      deepestCalls = std::max(outerCalls, deepestCalls);
+      deepestLevels = std::max(outerLevels, deepestLevels);
     }
     CachedEvaluation(const CachedEvaluation&) = delete;
 
@@ -467,10 +565,7 @@
     int outerLevels;
     int outerCut;
     uint64_t trips;
-    uint64_t steps;
-    uint64_t made;
-    uint64_t globalReads;
-    std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
+    OwnBudget budget;
     CachedEvaluation& operator=(const CachedEvaluation&) = delete;
   };
   // A cached answer whose computation nested `needed` deeper, asked here: false (a trip) when that
@@ -500,6 +595,7 @@
       const Ty* type;
       Nesting needed;
       std::vector<CollectedUse> uses;
+      bool layout; // it needed a class's layout (layoutNeeded), as each asker it answers does
     };
     std::optional<std::map<std::vector<const void*>, Entry>> types; // made at the first entry (most computations keep none)
     int rootLevel = 0; // the outermost computation's level
@@ -509,22 +605,20 @@
     static constexpr int fromLevel = 4;
   };
   static thread_local SubstTypeMemo* substTypeMemo; // the outermost computation's, none outside one
-  // Declarations whose types this thread is computing, each with its substitution (null for none) and, under one, the
-  // file its lookups are made for (lookupFile, as a kept answer's: DeclaredAnswer), and its computation's level; and the
-  // lowest level a cycle was cut at inside the current computation.
+  // Declarations whose types this thread is computing, each with its substitution (null for none) and its computation's
+  // level; and the lowest level a cycle was cut at inside the current computation.
   struct TypeInProgress
   {
     Decl* decl;
     const Subst* subst;
-    const ParsedFile* file;
     int level;
   };
   static thread_local std::vector<TypeInProgress> typesInProgress;
   static thread_local int cycleCutAt;
 
   // A static member's value for a class instance's arguments, kept: a template recursion asks for
-  // the same ones over and over. Not while a static_assert is checked (its class layouts are the
-  // code generator's, see exactLayoutOnly), and only values that were found.
+  // the same ones over and over. Only values that were found; while a static_assert is checked, under a key of its own,
+  // and not one that needed a class's layout (the code generator's, see exactLayoutOnly).
   struct MemberConstant
   {
     ConstValue value;
@@ -677,4 +771,5 @@
     int level;
   };
   static thread_local std::vector<ValueInProgress> valuesInProgress;
+  static thread_local uint64_t valueCycles; // (how many times one was asked again so)
 

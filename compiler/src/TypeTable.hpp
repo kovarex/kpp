@@ -85,7 +85,10 @@ public:
   const Ty* pointer(const Ty* pointee);
   const Ty* lref(const Ty* t);
   const Ty* rref(const Ty* t);
-  const Ty* array(const Ty* element, uint32_t count);
+  // zeroBound: `T[0]`, a bound of 0 written (count 0), another type than `T[]` (Ty::isZeroBound).
+  const Ty* array(const Ty* element, uint32_t count, bool zeroBound = false);
+  // An array of element with like's bound (its count, or its written 0): `const T[0]` from `T[0]`.
+  const Ty* arrayLike(const Ty* like, const Ty* element) { return array(element, like->count, like->isZeroBound()); }
   // `T (&array)[N]` in a template: an array whose bound is the constant parameter N (decl), until
   // N is known; dependent.
   const Ty* dependentArray(const Ty* element, Decl* boundParam);
@@ -177,6 +180,8 @@ public:
   const Ty* stripRef(const Ty* t) const { return t && t->isReference() ? t->inner : t; }
 
   bool isDependent(const Ty* t) const;
+  // Whether t is dependent on another template parameter than those of bound.
+  bool isDependentBeside(const Ty* t, Span<Decl*> bound) const;
   // qualified: classes and enums with the namespaces and classes they are declared in, and a
   // local class with its number in its file (DebugInfoRenderer::LineInfo and
   // DebugVisualizationRenderer::LineInfo are two classes): what the code generator's IR names
@@ -203,7 +208,7 @@ public:
   // (A lookup another thread has not finished yet answers unknown for a moment, and a type made of
   // that answer, `IntrusiveListImplementation<<unknown>, ...>` while UnitGroup's bases are resolved,
   // was made in some runs only: the count of all of them differed between -j 8 and -j 32.)
-  size_t sizeWithoutUnknown() const;
+  size_t sizeWithoutUnknown(unsigned threads = 1) const;
   // Every class type with template arguments made so far, from the from-th on (in the order they
   // were made: an index into a list kept as they are interned, not a walk of every type).
   std::vector<const Ty*> classInstances(size_t from = 0);

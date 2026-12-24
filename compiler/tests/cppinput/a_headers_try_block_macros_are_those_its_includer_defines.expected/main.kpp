@@ -1,0 +1,41 @@
+struct Counted
+{
+  static i32 alive;
+  i32 value;
+  Counted() = delete;
+  implicit Counted(i32 v) : value(v) { ++alive; }
+  Counted(const Counted& other) : value(other.value)
+  {
+    if (this->value == 3)
+      throw 42;
+    ++alive;
+  }
+  ~Counted() { --alive; }
+};
+i32 Counted::alive = 0;
+
+i32 main()
+{
+  Counted from[3] = {1, 2, 3};
+  alignas(Counted) char room[sizeof(Counted) * 3];
+  i32 caught = 0;
+  try
+  {
+    lib::copyAll(reinterpret_cast<Counted*>(room), from, 3);
+  }
+  catch (i32 e)
+  {
+    caught = e;
+  }
+  i32 thrown = 0;
+  try
+  {
+    lib::checked(-5);
+  }
+  catch (i32 e)
+  {
+    thrown = e;
+  }
+  std::print(caught, " ", Counted::alive, " ", lib::checked(4), " ", thrown, " ", lib::after(), "\n");
+  return 0;
+}

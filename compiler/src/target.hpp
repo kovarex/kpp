@@ -29,6 +29,9 @@ struct Target
   bool seh() const { return os == Os::Windows && !cpp; }
   bool mac() const { return os == Os::Mac; } // Mach-O, ld64.lld, the SDK (--sysroot or SDKROOT)
   bool arm64() const { return arch == Arch::Arm64; }
+  // Whether C's long double is double, as kpp's is: on Windows and Apple's arm64. Elsewhere it is x87's 80 bits (x86-64) or
+  // 128 bits (AArch64), in 16 bytes.
+  bool longDoubleIsDouble() const { return windows() || (mac() && arm64()); }
   // Whether the target's C reads a char, short or bool argument or result from its whole 32-bit
   // register, extended by the caller (an argument) or the callee (a result): SysV x86-64, as clang
   // reads it, and Apple's arm64, as Apple's ABI says (LLVM's `signext`/`zeroext`). Not MS x64, and not

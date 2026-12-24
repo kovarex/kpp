@@ -8,6 +8,7 @@ void build(Project& project)
   numbers.source("cpp");
   numbers.include("c");
   numbers.define("SCALE=3");
+  numbers.define("NAME=\\\"two words\\\""); // (numbers.c checks that the compiler gets it whole)
   numbers.define("PLATFORM_ID=1", Platform::Windows);
   numbers.define("PLATFORM_ID=2", Platform::Linux);
   numbers.define("PLATFORM_ID=3", Platform::FreeBSD);
@@ -15,6 +16,12 @@ void build(Project& project)
   // numbers.c includes numbers.h first, from beside it (the include directory's file): it compiles with
   // the header precompiled; sum.cpp includes <numeric> first, and compiles as it is.
   numbers.precompiledHeader("numbers.h");
+  // Every file after a header that it does not include, but one that defines a macro first and one named here.
+  CLibrary& prefixed = project.cLibrary("prefixed");
+  prefixed.source("prefixed");
+  prefixed.include("prefixed");
+  prefixed.prefixHeader("prefix.h");
+  prefixed.withoutPrefixHeader("prefixed/without.c");
   // Linux's own library, with a directory of the target's sysroot (`=`) as its include directory.
   CLibrary& kernel = project.cLibrary("kernel");
   kernel.source("kernel", Platform::Linux);
@@ -25,9 +32,11 @@ void build(Project& project)
   windows.resource("windows/app.rc", Platform::Windows);
   Executable& app = project.executable("app", {"src"});
   app.link("numbers");
+  app.link("prefixed");
   app.link("kernel");
   app.link("windows");
   app.cInclude("c");
+  app.cInclude("prefixed");
   // Each has an included_for.h, which main.kpp imports: its own platform's alone is on the path.
   app.cInclude("include-windows", Platform::Windows);
   app.cInclude("include-linux", Platform::Linux);

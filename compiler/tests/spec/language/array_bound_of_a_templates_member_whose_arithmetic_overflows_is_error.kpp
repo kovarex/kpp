@@ -1,0 +1,13 @@
+// spec: a member array's bound whose arithmetic overflows for an instance's arguments is an error with its reason (design.md "Two modes": an array bound is a required constant; C++ [dcl.array] 1)
+// found by the fix of constants_of_a_template_whose_arithmetic_overflows_are_errors: `sizeof(Table<9999999999>)` was 8, the bound taken from the wrapped product, silently
+// error: signed overflow in int64 (multiplication)
+template<i64 N>
+struct Table
+{
+  i32 cells[N * N > 0 ? 2 : 3];
+};
+int main()
+{
+  std::println(sizeof(Table<9999999999>));
+  return 0;
+}

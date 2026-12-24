@@ -1,0 +1,58 @@
+// spec: SharedPtr<T[]> is std::shared_ptr<T[]> ([util.smartptr.shared]): it owns an array made with new[], which the last owner deletes with delete[] (each element's destructor runs), get() points to its first element and [] gives one; from a UniqueArray, with a deleter, as a SharedPtr<const T[]>, through a WeakPtr, by makeShared<T[]>(n), whose elements are value-initialized; a SharedPtr<T[N]> the same, and a SharedPtr<T[]> shares it; not from a pointer to a derived class, and no SharedPtr<T> from a UniqueArray
+// found by Blender's conversion (2026-12-22, UI_tree_view.hh's `std::shared_ptr<char[]> search_string_{new char[256]{}};`)
+struct Loud
+{
+  i32 n = 0;
+  ~Loud() { std::print("~", this.n, " "); }
+};
+
+struct Louder : public Loud
+{
+  i32 more = 0;
+};
+
+struct Search
+{
+  std::SharedPtr<char[]> text{new char[8]{}};
+};
+
+static_assert(std::isSame<std::SharedPtr<char[]>::element_type, char> && std::isSame<std::WeakPtr<char[4]>::element_type, char>);
+static_assert(std::isConstructible<std::SharedPtr<Loud[]>, Loud*> && !std::isConstructible<std::SharedPtr<Loud[]>, Louder*>);
+static_assert(std::isConstructible<std::SharedPtr<Loud>, Louder*>);
+static_assert(std::isConvertible<std::UniqueArray<i32>, std::SharedPtr<i32[]>> && !std::isConvertible<std::UniqueArray<i32>, std::SharedPtr<i32>>);
+
+i32 main()
+{
+  Search search;
+  search.text[0] = 'a';
+  search.text.get()[1] = 'b';
+  std::SharedPtr<const char[]> seen = search.text;
+  std::println(seen.get(), " ", seen.use_count(), " ", seen[1], " ", i32(seen[2]));
+
+  std::SharedPtr<Loud[]> loud(new Loud[3]);
+  for (i32 i = 0; i < 3; ++i)
+    loud[i].n = i + 1;
+  std::WeakPtr<Loud[]> weak = loud;
+  std::SharedPtr<Loud[]> again = weak.lock();
+  again[1].n = 7;
+  std::println(loud.use_count(), " ", loud[1].n, " ", again == loud);
+  loud.reset(new Loud[2]);
+  again = nullptr;
+  std::println(weak.expired());
+  loud.reset();
+  std::println();
+
+  std::SharedPtr<i32[]> counted = std::makeShared<i32[]>(4);
+  counted[3] = 2;
+  std::SharedPtr<i32[]> taken = std::makeUniqueArray<i32>(2);
+  std::println(counted[0], " ", counted[3], " ", taken[1], " ", taken.use_count());
+  std::SharedPtr<i32[2]> two(new i32[2]{8, 9});
+  std::SharedPtr<i32[]> any = two;
+  std::println(any[1], " ", two.use_count());
+  std::SharedPtr<i32[]> given(new i32[2]{5, 6}, [](i32* p)
+  {
+    std::println("deleter ", p[1]);
+    delete[] p;
+  });
+  return 0;
+}

@@ -1,0 +1,59 @@
+// spec: sizeof and alignof of a type without a size ([expr.sizeof] 1, [expr.alignof] 1) do not form in a requirement and in a substitution, as in C++: of a class that the program only declares (also a class template's instance that only its declaration matches), an array of them, a reference to one, void, a function type, and for sizeof an array without a length. `requires { sizeof(T); }`, `std::VoidT<decltype(sizeof(T))>`, `decltype(void(sizeof(T)))` in a partial specialization's argument and in a trailing return type tell a complete type so; a closure's type, an enumeration declared with its type, a union and a class asked inside its own body are complete
+// found by Blender's conversion (2026-12-22, nlohmann::json's is_complete_type, true for every class)
+struct Later;
+struct Sized { i32 size() const { return 1; } };
+template<typename T, typename = void> struct A1 { static constexpr i32 v = 0; };
+template<typename T> struct A1<T, decltype(void(sizeof(T)))> { static constexpr i32 v = 1; };
+template<typename T, typename = void> struct A2 { static constexpr i32 v = 0; };
+template<typename T> struct A2<T, std::VoidT<decltype(sizeof(T))>> { static constexpr i32 v = 1; };
+template<typename T, typename = void> struct A3 { static constexpr i32 v = 0; };
+template<typename T> struct A3<T, decltype(void(std::declval<const T&>().size()))> { static constexpr i32 v = 1; };
+template<typename T, typename = void> struct A4 { static constexpr i32 v = 0; };
+template<typename T> struct A4<T, decltype(static_cast<void>(std::declval<const T&>().size()))> { static constexpr i32 v = 1; };
+template<typename T, typename = void> struct A5 { static constexpr i32 v = 0; };
+template<typename T> struct A5<T, decltype((void)std::declval<const T&>().size())> { static constexpr i32 v = 1; };
+template<typename T, i32 = sizeof(T)> constexpr i32 a6(i32) { return 1; }
+template<typename T> constexpr i32 a6(...) { return 0; }
+template<typename T> constexpr auto a7(i32) -> decltype(sizeof(T), 1) { return 1; }
+template<typename T> constexpr i32 a7(...) { return 0; }
+template<typename T> constexpr auto a8(i32) -> decltype(void(sizeof(T)), 1) { return 1; }
+template<typename T> constexpr i32 a8(...) { return 0; }
+template<typename T> concept C9 = requires { sizeof(T); };
+template<typename T> concept C10 = requires(T* p) { *p; sizeof(*p); };
+template<typename T, typename = void> struct A11 { static constexpr i32 v = 0; };
+template<typename T> struct A11<T, std::EnableIf<sizeof(T) != 0>> { static constexpr i32 v = 1; };
+template<typename T, usize = sizeof(T)> constexpr std::TrueType completeness(i32) { return {}; }
+template<typename T> constexpr std::FalseType completeness(...) { return {}; }
+template<typename T> struct A12 : decltype(completeness<T>(0)) {};
+template<typename T, typename = void> struct A13 { static constexpr i32 v = 0; };
+template<typename T> struct A13<T, std::EnableIf<(sizeof(T) > 0) && !std::isVoid<T>>> { static constexpr i32 v = 1; };
+template<typename T> void show(const char* n)
+{
+  std::println(n, " ", A1<T>::v, A2<T>::v, A3<T>::v, A4<T>::v, A5<T>::v, " ", a6<T>(0), a7<T>(0), a8<T>(0), " ", i32(C9<T>), i32(C10<T>), " ", A11<T>::v, i32(A12<T>::value), A13<T>::v);
+}
+template<typename T> struct Never;
+template<> struct Never<i32> { i32 x; };
+template<typename T> struct Never<T*> { T* x; };
+template<typename T> concept Complete = requires { sizeof(T); };
+template<typename T> concept CompleteObject = requires(T& t) { sizeof(t); };
+template<typename T> concept Aligned = requires { alignof(T); };
+struct Holder { static constexpr bool inside = Complete<Holder>; i32 x; };
+enum class E : u8;
+union U { i32 a; f64 b; };
+template<typename T> bool of(const T& t) { (void)t; return Complete<T> && CompleteObject<T> && Aligned<T>; }
+i32 main()
+{
+  show<Later>("Later");
+  show<Sized>("Sized");
+  show<i32>("i32");
+  auto plain = [](i32 x) { return x; };
+  i32 k = 3;
+  auto holding = [k](i32 x) { return x + k; };
+  std::println("complete ", Complete<Never<i32>>, Complete<Never<f32>>, Complete<Never<f32*>>, Complete<Later>, Complete<Holder>, Holder::inside, Complete<E>, Complete<U>, " ", of(plain), of(holding));
+  std::println("others ", Complete<i32[3]>, Complete<Later[3]>, Complete<Later*>, Complete<Later&>, Complete<Holder&>, Complete<std::String>, Complete<std::Vector<i32>>, Complete<std::Array<i32, 3>>);
+  std::println("aligned ", Aligned<Never<i32>>, Aligned<Never<f32>>, Aligned<Later>, Aligned<Holder>, Aligned<i32[3]>, Aligned<Later[3]>);
+  std::println("objects ", CompleteObject<Never<i32>>, CompleteObject<Never<f32>>, CompleteObject<Later>, CompleteObject<Holder>, CompleteObject<i32[3]>, CompleteObject<Later[3]>);
+  std::println("no objects ", Complete<void>, Complete<void(i32)>, Complete<i32[]>, Complete<void*>, Complete<void (*)(i32)>);
+  std::println("aligned no objects ", Aligned<void>, Aligned<void(i32)>, Aligned<i32[]>, Aligned<Later[]>);
+  return 0;
+}

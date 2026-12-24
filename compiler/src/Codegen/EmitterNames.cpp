@@ -11,6 +11,11 @@ auto codegen::Emitter::qualifiedName(Decl* d) -> const std::string&
   return it->second;
 }
 
+auto codegen::Emitter::shownVariable(VariableDecl* v, const Ty* classTy) -> std::string
+{
+  return classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : writtenName(v);
+}
+
 auto codegen::Emitter::declaredInFunction(const Decl* d) -> bool
 {
   for (const Decl* p = d ? d->parent : nullptr; p; p = p->parent)
@@ -61,7 +66,7 @@ auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
                            (p && p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"), shown);
             }
       unsupported(at, "the type " + types.toString(t, &symbols) + (t->kind == TyKind::Pack ? " (a parameter pack)" : t->kind == TyKind::Param ? " (a template parameter)" : "") +
-                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()));
+                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()), !followsUndeclared(t));
   }
 }
 
@@ -104,7 +109,7 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
   // and the elements after an array's initializers pointed at the first member, silently.
   if (isDataMemberPointer(t))
   {
-    fn += "  store " + memberOffsetType() + " -1, ptr " + addr + "\n";
+    append(fn, "  store ", memberOffsetType(), " -1, ptr ", addr, "\n");
     return;
   }
   std::string ty = llType(t, at);
@@ -112,7 +117,7 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
   {
     if (declaredNames.claim("@llvm.memset.p0.i64"))
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
-    fn += "  call void @llvm.memset.p0.i64(ptr " + addr + ", i8 0, i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64), i1 false)\n";
+    append(fn, "  call void @llvm.memset.p0.i64(ptr ", addr, ", i8 0, i64 ptrtoint (ptr getelementptr (", ty, ", ptr null, i32 1) to i64), i1 false)\n");
     if (holdsDataMemberPointer(t, at))
       storeNullMemberPointers(t, addr, at);
     return;
@@ -168,7 +173,7 @@ auto codegen::Emitter::storeNullMemberPointers(const Ty* t, const std::string& a
   t = types.unqualified(t);
   if (isDataMemberPointer(t))
   {
-    fn += "  store " + memberOffsetType() + " -1, ptr " + addr + "\n";
+    append(fn, "  store ", memberOffsetType(), " -1, ptr ", addr, "\n");
     return;
   }
   if (t->kind == TyKind::Array)
@@ -176,7 +181,7 @@ auto codegen::Emitter::storeNullMemberPointers(const Ty* t, const std::string& a
     std::string element = llType(t->inner, at);
     auto clearElement = [&](const std::string& index) {
       std::string e = newTemp();
-      fn += "  " + e + " = getelementptr inbounds " + element + ", ptr " + addr + ", i64 " + index + "\n";
+      append(fn, "  ", e, " = getelementptr inbounds ", element, ", ptr ", addr, ", i64 ", index, "\n");
       storeNullMemberPointers(t->inner, e, at);
     };
     if (t->count <= 8)
@@ -186,20 +191,20 @@ auto codegen::Emitter::storeNullMemberPointers(const Ty* t, const std::string& a
       return;
     }
     std::string slot = "%v" + std::to_string(temp++);
-    allocas += "  " + slot + " = alloca i64\n";
-    fn += "  store i64 0, ptr " + slot + "\n";
+    append(allocas, "  ", slot, " = alloca i64\n");
+    append(fn, "  store i64 0, ptr ", slot, "\n");
     std::string loopL = newLabel("nullmembers.loop"), bodyL = newLabel("nullmembers.body"), endL = newLabel("nullmembers.end");
     emitBranch(loopL);
     startBlock(loopL);
     std::string index = newTemp(), done = newTemp();
-    fn += "  " + index + " = load i64, ptr " + slot + "\n";
-    fn += "  " + done + " = icmp eq i64 " + index + ", " + std::to_string(t->count) + "\n";
-    fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+    append(fn, "  ", index, " = load i64, ptr ", slot, "\n");
+    append(fn, "  ", done, " = icmp eq i64 ", index, ", ", decimal(t->count), "\n");
+    append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
     startBlock(bodyL);
     clearElement(index);
     std::string next = newTemp();
-    fn += "  " + next + " = add i64 " + index + ", 1\n";
-    fn += "  store i64 " + next + ", ptr " + slot + "\n";
+    append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+    append(fn, "  store i64 ", next, ", ptr ", slot, "\n");
     emitBranch(loopL);
     startBlock(endL);
     return;
@@ -221,10 +226,10 @@ auto codegen::Emitter::copyBytes(const std::string& dst, const std::string& src,
   {
     if (declaredNames.claim("@llvm.memcpy.p0.p0.i64"))
       decls += "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n";
-    fn += "  call void @llvm.memcpy.p0.p0.i64(ptr " + dst + ", ptr " + src + ", i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64), i1 false)\n";
+    append(fn, "  call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src, ", i64 ptrtoint (ptr getelementptr (", ty, ", ptr null, i32 1) to i64), i1 false)\n");
     return;
   }
   std::string v = newTemp();
-  fn += "  " + v + " = load " + ty + ", ptr " + src + "\n";
-  fn += "  store " + ty + " " + v + ", ptr " + dst + "\n";
+  append(fn, "  ", v, " = load ", ty, ", ptr ", src, "\n");
+  append(fn, "  store ", ty, " ", v, ", ptr ", dst, "\n");
 }

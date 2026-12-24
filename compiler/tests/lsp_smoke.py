@@ -2,10 +2,10 @@
 `kpp --lsp --stdio --check-each-change` on a program with an error, opened, then fixed: the server
 answers initialize, publishes the error as a diagnostic at its place, then none once the file is
 fixed, finds a function a namespace declares and defines outside itself by its name (workspace/symbol),
-and ends on shutdown and exit.
+names a file that is not open by its URI, and ends on shutdown and exit.
     python3 compiler/tests/lsp_smoke.py [path/to/kpp]
 """
-import json, os, subprocess, sys, tempfile, threading, queue
+import json, os, re, subprocess, sys, tempfile, threading, queue
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KPP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "kpp.exe" if os.name == "nt" else "kpp")
@@ -18,6 +18,9 @@ def main():
     fixed = "namespace shapes\n{\n  int area();\n}\nint shapes::area() { return 0; }\nint main()\n{\n  return shapes::area();\n}\n"
     with open(source, "w", newline="\n") as f:
         f.write(broken)
+    # A file the client never opens: the server writes its URI itself, where an opened one goes by the client's.
+    with open(os.path.join(work, "unopened.kpp"), "w", newline="\n") as f:
+        f.write("int unopenedVolume() { return 0; }\n")
     uri = "file://" + ("/" if os.name == "nt" else "") + source.replace("\\", "/")
     server = subprocess.Popen([KPP, "--lsp", "--stdio", "--check-each-change"], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
@@ -79,6 +82,13 @@ def main():
     found = wait_for(lambda m: m.get("id") == 3, "the answer to workspace/symbol").get("result") or []
     if not any(s["name"] == "area" and s.get("containerName") == "shapes" and s["location"]["range"]["start"]["line"] == 2 for s in found):
         fail(f"workspace/symbol found no shapes::area on line 3: {found[:5]}")
+    # The URI of a file that is not open: three slashes, the path's own first one among them. VS Code refuses
+    # file:////home/... and drops the whole answer with it, so its Ctrl+T listed nothing.
+    send({"jsonrpc": "2.0", "id": 4, "method": "workspace/symbol", "params": {"query": "unopenedVolume"}})
+    found = wait_for(lambda m: m.get("id") == 4, "the answer to workspace/symbol").get("result") or []
+    uris = [s["location"]["uri"] for s in found if s["name"] == "unopenedVolume"]
+    if len(uris) != 1 or not re.fullmatch(r"file:///[^/].*/unopened\.kpp", uris[0]):
+        fail(f"workspace/symbol gave unopenedVolume's file no file:///... URI: {uris}")
     send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
     wait_for(lambda m: m.get("id") == 2, "the answer to shutdown")
     send({"jsonrpc": "2.0", "method": "exit", "params": None})
@@ -86,7 +96,7 @@ def main():
         code = server.wait(timeout=30)
     except subprocess.TimeoutExpired:
         fail("the server did not end after exit")
-    print(f"ok   lsp_smoke: an error published at its place, none once fixed, shapes::area found by workspace/symbol, ended with exit code {code}")
+    print(f"ok   lsp_smoke: an error published at its place, none once fixed, shapes::area found by workspace/symbol, an unopened file by its URI, ended with exit code {code}")
 
 
 main()

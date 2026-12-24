@@ -1,0 +1,145 @@
+// spec: at compile time a virtual call finds the override as at run time where a class has two bases (each base's own function where the class overrides neither, of one base part of two of the same class its own), where a base is a class template (an override of `f(T x)` in a class derived from Base<i32>) and where a class derives from another instance of its own template
+// found by the visibility lists' thread (2026-12-22): a class with two bases that declare the same virtual function crashed the compiler; an override of a template base's `f(T x)` was not found (`3` where the program prints 30)
+class First
+{
+public:
+  constexpr First() {}
+
+  constexpr virtual i32 id() const { return 1; }
+  constexpr i32 callFirst() const { return this.id(); }
+
+  i32 a = 10;
+};
+class Second
+{
+public:
+  constexpr Second() {}
+
+  constexpr virtual i32 id() const { return 2; }
+  constexpr i32 callSecond() const { return this.id(); }
+
+  i32 b = 20;
+};
+class Neither : public First, public Second
+{
+public:
+  constexpr Neither() {}
+};
+class Both : public First, public Second
+{
+public:
+  constexpr Both() {}
+
+  constexpr virtual i32 id() const override { return this.c; }
+
+  i32 c = 7;
+};
+class Overriding : public First
+{
+public:
+  constexpr Overriding() {}
+
+  constexpr virtual i32 id() const override { return 3; }
+};
+class Plain : public First
+{
+public:
+  constexpr Plain() {}
+};
+class Twice : public Overriding, public Plain
+{
+public:
+  constexpr Twice() {}
+};
+
+constexpr i32 ofFirst(const First& first) { return first.id() * 10 + first.callFirst(); }
+constexpr i32 ofSecond(const Second* second) { return second->id() * 10 + second->callSecond(); }
+
+constexpr i32 neither()
+{
+  Neither object;
+  return ofFirst(object) * 100 + ofSecond(&object);
+}
+
+constexpr i32 both()
+{
+  Both object;
+  return ofFirst(object) * 100 + ofSecond(&object);
+}
+
+constexpr i32 twice()
+{
+  Twice object;
+  const Plain& plain = object;
+  const Overriding& overriding = object;
+  return ofFirst(plain) * 100 + ofFirst(overriding);
+}
+
+template<class T>
+class Base
+{
+public:
+  constexpr Base() {}
+
+  constexpr virtual i32 f(T x) const { return i32(x); }
+};
+class Derived : public Base<i32>
+{
+public:
+  constexpr Derived() {}
+
+  constexpr virtual i32 f(i32 x) const override { return x * 10; }
+};
+
+constexpr i32 ofBase(const Base<i32>& base) { return base.f(3); }
+
+constexpr i32 templateBase()
+{
+  Derived derived;
+  return ofBase(derived);
+}
+
+template<i32 N>
+class Rank : public Rank<N - 1>
+{
+public:
+  constexpr Rank() {}
+
+  constexpr virtual i32 id() const override { return N * 100 + this.at; }
+  constexpr i32 call() const { return this.id(); }
+
+  i32 at = N;
+};
+template<>
+class Rank<0>
+{
+public:
+  constexpr Rank() {}
+
+  constexpr virtual i32 id() const { return this.at; }
+  constexpr i32 call() const { return this.id(); }
+
+  i32 at = 7;
+};
+
+constexpr i32 ofRank(const Rank<1>& rank) { return rank.id() + rank.at; }
+
+constexpr i32 ranks()
+{
+  Rank<3> three;
+  const Rank<0>* zero = &three;
+  return ofRank(three) * 1000 + zero->call() + zero->at;
+}
+
+constexpr i32 NEITHER = neither();
+constexpr i32 BOTH = both();
+constexpr i32 TWICE = twice();
+constexpr i32 TEMPLATE_BASE = templateBase();
+constexpr i32 RANKS = ranks();
+
+i32 main()
+{
+  std::println(NEITHER, " ", BOTH, " ", TWICE, " ", TEMPLATE_BASE, " ", RANKS);
+  std::println(neither(), " ", both(), " ", twice(), " ", templateBase(), " ", ranks());
+  return 0;
+}

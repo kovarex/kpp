@@ -1,0 +1,12 @@
+union Stream { char words[64]; i64 first; };
+struct Table { i64 count; };
+struct Later { i64 count; };
+
+i32 other()
+{
+  Stream s;
+  s.first = 1;
+  Table t{1};
+  Later l{1};
+  return i32(sizeof(Stream) + sizeof(Table)) + i32(s.first + t.count + l.count);
+}

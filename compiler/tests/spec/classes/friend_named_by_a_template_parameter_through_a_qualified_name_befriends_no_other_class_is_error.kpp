@@ -1,0 +1,38 @@
+// spec: a friend named by a class template's parameter, its private members named through a qualified name, befriends the instance's argument alone: a class that is not the argument, and the argument naming another instance's members, may not name them
+// error: friend_named_by_a_template_parameter_through_a_qualified_name_befriends_no_other_class_is_error.kpp:24: error: TypeID::registerType is private, named in Stranger::make
+// error: friend_named_by_a_template_parameter_through_a_qualified_name_befriends_no_other_class_is_error.kpp:30: error: TypeID::registerType is private, named in Camera::other
+// error: friend_named_by_a_template_parameter_through_a_qualified_name_befriends_no_other_class_is_error.kpp:31: error: TypeID::Raw is private, named in Camera::raw
+template<typename T>
+class TypeID
+{
+  friend T;
+
+public:
+  i32 id = 0;
+
+private:
+  using Raw = i32;
+
+  TypeID(i32 id) : id(id) {}
+
+  static TypeID registerType(i32 id) { return TypeID(id); }
+};
+
+class Stranger
+{
+public:
+  static i32 make() { return TypeID<Camera>::registerType(1).id; }
+};
+
+class Camera
+{
+public:
+  static i32 other() { return TypeID<Stranger>::registerType(2).id; }
+  static i32 raw() { return TypeID<Stranger>::Raw(3); }
+};
+
+i32 main()
+{
+  std::println(Stranger::make(), " ", Camera::other(), " ", Camera::raw());
+  return 0;
+}

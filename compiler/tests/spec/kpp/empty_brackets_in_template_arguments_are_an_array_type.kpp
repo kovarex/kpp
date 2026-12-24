@@ -1,0 +1,35 @@
+// spec: an array type of unknown bound among a template's arguments, `dims<i32[]>` and `dims<i32[][4]>` too, is a type (design.md 8.5: no typed union's `u[]`), and a `u[]` before a `>` or a `>>` is a `u[]`; prints `1 2 3 2`, `6`, `two`, `7`, `more than two`, `false true`, `1`
+// found by the Blender conversion (2026-12-22): std::rank<T[][4]>: "u[] repeats its statement once per alternative of a typed union, and this value is of type int32", and `number[] > 2` was "u[] (its statement once per alternative of a typed union, design.md 8.5) is written in an expression statement, ..."
+template<typename T>
+constexpr i32 dims = 0;
+template<typename T>
+constexpr i32 dims<T[]> = 1 + dims<T>;
+template<typename T, usize N>
+constexpr i32 dims<T[N]> = 1 + dims<T>;
+template<typename T>
+struct Dims { static constexpr i32 value = dims<T>; };
+template<typename... Ts>
+i32 total() { return (dims<Ts> + ...); }
+
+union enum Number
+{
+  { {Whole, i32}, {Small, i16} }
+};
+
+int main()
+{
+  std::println(dims<i32[]>, " ", dims<i32[][4]>, " ", dims<i32[][4][5]>, " ", Dims<i32[][2]>::value);
+  std::println(total<i32[], i32[][3], i32, i32[2][2][2]>());
+  if (dims<i32[][4]> == 2)
+    std::println("two");
+  i32 left = 10 - dims<i32[][4][5]>;
+  std::println(left);
+  Number number(Number::Whole, 3);
+  if (number[] > 2)
+    std::println("more than two");
+  bool big = number[] > 5;
+  std::println(big, " ", dims<i32[][4]> > 1);
+  i32 half = number[] >> 1;
+  std::println(half);
+  return 0;
+}

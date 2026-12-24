@@ -51,7 +51,7 @@ Add 'plain diagnostics' (Inline @('diagnostics', 'plain')) -seconds 2
 Add 'msvc diagnostics' (Inline @('diagnostics', 'msvc')) -seconds 2
 Add 'clashes' (Inline @('clashes')) -seconds 1
 Add 'missing input' (Inline @('missing')) -seconds 1
-Add 'runbuild' (Inline @('runbuild')) -seconds 4
+Add 'runbuild' (Inline @('runbuild')) -seconds 15
 Add 'clashes allowed' (Inline @('allowed')) -seconds 2
 Add 'rejected module' (Inline @('rejected')) -seconds 2
 # The same through LLVM's back end in kpp (tests\backend.ps1), when this kpp has it: an IR bug (the
@@ -72,6 +72,10 @@ Add 'lto' (PsCheck 'tests\lto.ps1') -seconds 8
 Add 'sections' (PsCheck 'tests\sections.ps1') -seconds 2
 Add 'debug info' (PsCheck 'tests\debuginfo.ps1') -seconds 8
 Add 'natvis' (PsCheck 'tests\natvis.ps1') -seconds 2
+# The same with KPP_BACKEND=tpde (TPDE's functions, whose CodeView kpp writes: docs/compile-speed.md, "The back end"),
+# when this kpp has TPDE.
+Add 'debug info tpde' ((PsCheck 'tests\debuginfo.ps1') + @('-Backend', 'tpde')) -seconds 8 -skip @{ 3 = 'debug info tpde (no TPDE in this kpp)' }
+Add 'natvis tpde' ((PsCheck 'tests\natvis.ps1') + @('-Backend', 'tpde')) -seconds 2 -skip @{ 3 = 'natvis tpde (no TPDE in this kpp)' }
 # Paths near MAX_PATH: kpp's error for a too long --exe, the spec runner's short names (tests\longpaths.ps1).
 Add 'long paths' (PsCheck 'tests\longpaths.ps1') -seconds 9
 # --target (tests\targets.ps1): Linux run under WSL, skipped without it (3) or when it does not answer
@@ -119,6 +123,8 @@ Add 'format ours' @('python', '-I', 'tests\format\run_format.py', '--corpus', 'o
 # with its README.md's first paragraph and the names each file declares.
 Add 'packages' (PsCheck 'tests\packages.ps1') -seconds 1
 Add 'lsp' (PsCheck 'tests\lsp.ps1') -seconds 9
+# What an edit costs the language server, in work (tests\lsp_edit_work.py, docs/editors.md "Tests").
+Add 'lsp edit work' @('python', '-I', 'tests\lsp_edit_work.py', $kpp) -seconds 3 -note 'FAIL lsp edit work: python tests\lsp_edit_work.py shows each check that did more than its edit'
 # Code queries (docs/code-queries.md): tests\query\queries.txt, kpp query's session on tests\query\project, through
 # the compile servers and in its own processes, each answer as tests\query\queries.expected has it (run_query.py).
 Add 'query' @('python', '-I', 'tests\query\run_query.py', '--kpp', $kpp) -seconds 20 -note 'FAIL query: python tests\query\run_query.py shows it (--update rewrites queries.expected and mcp.expected, for review in the diff)'

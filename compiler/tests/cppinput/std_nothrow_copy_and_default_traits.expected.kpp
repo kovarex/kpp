@@ -1,0 +1,36 @@
+// cppinput: std::IsNothrowCopyConstructible, std::IsNothrowDefaultConstructible and std::IsNothrowCopyAssignable,
+// as classes (`::value`) and as _v variables, convert to the library's isNothrowCopyConstructible,
+// isNothrowDefaultConstructible and isNothrowCopyAssignable, where they lost their std:: and were undeclared (TBB's
+// raii_guard, whose static_assert was "a condition the compiler cannot evaluate yet" in kpp's check of Blender)
+
+template <typename Func>
+class raii_guard
+{
+public:
+  static_assert(std::isNothrowCopyConstructible<Func> && std::isNothrowMoveConstructible<Func>,
+                "Throwing an exception during the Func copy or move construction cause an unexpected behavior.");
+  raii_guard() = delete;
+  implicit raii_guard(Func f) noexcept : my_func(f) {}
+  Func my_func;
+};
+
+struct Quiet
+{
+  i32 operator()() const { return 0; }
+};
+
+struct Loud
+{
+  Loud() {}
+  Loud(const Loud&) {}
+  Loud& operator=(const Loud&) { return *this; }
+};
+
+i32 main()
+{
+  static_assert(std::isNothrowDefaultConstructible<Quiet> && !std::isNothrowDefaultConstructible<Loud>);
+  static_assert(std::isNothrowCopyAssignable<Quiet> && !std::isNothrowCopyAssignable<Loud>);
+  static_assert(std::isNothrowCopyConstructible<Quiet> && !std::isNothrowCopyConstructible<Loud>);
+  raii_guard<Quiet> guard(Quiet{});
+  return guard.my_func();
+}

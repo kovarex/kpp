@@ -1,0 +1,1 @@
+inline i32 matchOf(i32 value) { return value + 100; }

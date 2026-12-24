@@ -89,7 +89,84 @@ private i32 twice(i32 x)
 nothing is named Doubling.kpp@00000000::twice in the program of <project> (branch query-tests); names like it:
   function twice  src/Doubling.kpp:2
   suite Twice  src/ShapeTests.kpp:68
+  function countsTwice  src/Kept.kpp:143
 [exit 1]
+
+> declaration tilesOf
+function tilesOf  src/geometry/Tiles.kpp:2
+  private(package) i32 tilesOf(i32 side)
+  // The tiles of a side, for the geometry package's code alone.
+
+> callers tilesOf
+1 function uses tilesOf
+tileCount  src/geometry/Tiles.kpp:7
+
+> body src/geometry@package::tilesOf
+function tilesOf  src/geometry/Tiles.kpp:2-5
+1 // The tiles of a side, for the geometry package's code alone.
+private(package) i32 tilesOf(i32 side)
+{
+  return side * side;
+}
+
+> members TileGrid
+class TileGrid  src/geometry/Tiles.kpp:10
+fields:
+  16 private(package) i32 cells = 4
+  19 private i32 rows = 2
+methods:
+  13 public i32 area() const
+
+> declaration roomOn Ferry::loaded
+function roomOn  src/Ferry.kpp:2
+  private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  // The room on a ferry's deck, for its loading and the harbour alone.
+
+field Ferry::loaded  src/Ferry.kpp:15
+  i32 loaded = 0
+
+> members Ferry
+class Ferry  src/Ferry.kpp:8
+fields:
+  15 private(Harbour::inspect) i32 loaded = 0
+  18 private i32 deck = 1
+methods:
+  11 public i32 load(i32 boxes)
+  12 public i32 load(i32 boxes, i32 crates)
+
+> references Ferry::load Harbour
+2 uses of Ferry::load (i32 load(i32 boxes), src/Ferry.kpp:11) in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  12 Ferry::load: i32 load(i32 boxes, i32 crates) { return this.load(boxes + 2 * crates); }
+2 uses of Ferry::load (i32 load(i32 boxes, i32 crates), src/Ferry.kpp:12) in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  32 test HarbourInspects: ferry.load(1, 1);
+
+3 uses of Harbour in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  14 Ferry: private(Harbour::inspect):
+  33 test HarbourInspects: check(Harbour().inspect(ferry) == 6);
+
+> callers Harbour::inspect Ferry::load
+1 function uses Harbour::inspect
+test HarbourInspects  src/Ferry.kpp:33
+
+2 functions use Ferry::load
+src/Ferry.kpp
+  12 Ferry::load
+  32 test HarbourInspects
+
+> callees Harbour::inspect
+Harbour::inspect calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  roomOn  src/Ferry.kpp:2  (called at src/Ferry.kpp:24)
+
+> tests Harbour::inspect
+1 test reaches Harbour::inspect
+test HarbourInspects  src/Ferry.kpp:29
+the runner's arguments that run them: --filter "> HarbourInspects"
 
 > declaration geometry::Circle::grow
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
@@ -257,6 +334,17 @@ src/main.kpp
 1 use of Shelf in 1 file
 src/BoxTests.kpp
   19 test Stacking::StartsWithBoxes: test StartsWithBoxes : Shelf(3)
+
+> references Registered Registered::at
+3 uses of Registered in 1 file
+src/Registered.kpp
+  9 (file scope): usize Registered<T>::at = sizeof(T);
+  10 (file scope): template class Registered<Box>;
+  11 (file scope): template usize Registered<Parcel>::at;
+
+1 use of Registered::at in 1 file (0 writes)
+src/Registered.kpp
+  11 read (file scope): template usize Registered<Parcel>::at;
 
 > references Square::grown
 1 use of geometry::Shape::grown in 1 file (1 write)
@@ -1106,7 +1194,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   7 T first
   8 T second
@@ -1117,7 +1205,7 @@ methods:
 struct Pair<bool>  src/Pair.kpp:13
 the specialization Pair<bool> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   17 u8 bits = 0
 methods:
@@ -1126,7 +1214,7 @@ methods:
 struct Pair<T*>  src/Pair.kpp:22
 the specialization Pair<T*> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   24 T* first = nullptr
   25 T* second = nullptr
@@ -1136,7 +1224,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   7 T first
   8 T second
@@ -1165,23 +1253,23 @@ methods:
 
 ShapeList is an alias of std::Vector<geometry::Shape*> (src/main.kpp:1)
 class std::Vector  <std>/core/Vector.kpp:13
-95 members, 7962 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
+95 members, 7957 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
   types: 13
   fields: 3
   methods: 79
 
 > members std::Pair --what fields
-struct std::Pair  <std>/core/Utility.kpp:269
+struct std::Pair  <std>/core/Utility.kpp:267
 fields:
-  271 A first
-  272 B second
+  269 A first
+  270 B second
 
 > declaration Ledger::grow
 nothing is named Ledger::grow in the program of <project> (branch query-tests); did you mean:
   function Box::grow  src/Box.kpp:11
   function geometry::Shape::grow  src/geometry/Shape.kpp:9
   function geometry::Square::grow  src/geometry/Square.kpp:10
-  function std::HashTable::grow  <std>/core/HashMap.kpp:404
+  function std::HashTable::grow  <std>/core/HashMap.kpp:412
 [exit 1]
 
 > references Circle::volume
@@ -1358,7 +1446,7 @@ Depot::receive writes 7 data members and globals, itself and the 2 functions it 
 globals: depotVisits
 Depot: boxes, last, received
 std::Vector: allocated, items, length
-calls deeper than depth 1, not followed (9)
+calls deeper than depth 1, not followed (4)
 
 > effects Depot::receive --depth 1 --functions
 Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
@@ -1369,10 +1457,10 @@ Depot
   last  written in Depot::receive  src/Depot.kpp:9
   received  written in Depot::note  src/Depot.kpp:16
 std::Vector
-  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:276
-  items  written in std::Vector::push_back  <std>/core/Vector.kpp:276
-  length  written in std::Vector::push_back  <std>/core/Vector.kpp:293
-calls deeper than depth 1, not followed (9)
+  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:287
+  items  written in std::Vector::push_back  <std>/core/Vector.kpp:287
+  length  written in std::Vector::push_back  <std>/core/Vector.kpp:304
+calls deeper than depth 1, not followed (4)
 
 > effects Depot::receive --depth 0
 Depot::receive writes 2 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
@@ -1389,16 +1477,16 @@ globals: depotVisits
 Depot: received
 
 > effects Depot::growAll --depth 2
-Depot::growAll writes 7 data members and globals, itself and the 11 functions it can call through 2 calls or fewer (a virtual call: every override; the destructors it runs too); (N): in N functions
+Depot::growAll writes 6 data members and globals, itself and the 11 functions it can call through 2 calls or fewer (a virtual call: every override; the destructors it runs too); (N): in N functions
 globals: depotVisits
 Box: height, width
 Depot: received
-std::FunctionImpl: invoke, operations, storage (3)
-calls deeper than depth 2, not followed (4)
+std::FunctionImpl: invoke, storage (3)
+calls deeper than depth 2, not followed (3)
 calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:128: return this.invoke((void*)&this.storage, forward<Args>(args)...);
-  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:94: this.operations->destroy(&this.storage);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
 
 > effects Depot::paint
 Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
@@ -1410,20 +1498,21 @@ Depot::receive writes 7 data members and globals, itself and the 2 functions it 
 globals: depotVisits
 Depot: boxes
 ... 5 more (limit shows more)
-calls deeper than depth 1, not followed (9)
+calls deeper than depth 1, not followed (4)
 
 > effects Depot
 effects: of a function, not class Depot  src/Depot.kpp:4
 [exit 1]
 
 > effects unpack strengthOfNew
-unpack writes 1 data member or global, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
+unpack writes 1 data member or global, itself and the 4 functions it can call (a virtual call: every override; the destructors it runs too)
 globals: sealsBroken
 
-strengthOfNew writes 3 data members and globals, itself and the 3 functions it can call (a virtual call: every override; the destructors it runs too)
+strengthOfNew writes 4 data members and globals, itself and the 7 functions it can call (a virtual call: every override; the destructors it runs too)
 globals: sealsBroken
 Parcel: seal
 Seal: strength
+std::UniquePtr: held
 
 > callees Depot::growAll
 Depot::growAll calls 5 functions in its own code (a virtual call: every override; the destructors it runs too)
@@ -1431,30 +1520,30 @@ Depot::growAll calls 5 functions in its own code (a virtual call: every override
   Box::grow  src/Box.kpp:15  (called at src/Depot.kpp:30)
   Depot::each  src/Depot.kpp:22  (called at src/Depot.kpp:30)
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:35)
-  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:46  (called at src/Depot.kpp:30)
-calls deeper than depth 1, not followed (7)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Depot.kpp:30)
+calls deeper than depth 1, not followed (6)
 calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
   Depot::each  src/Depot.kpp:25: visit(*box);
 
 > callees Depot::receive unpack --depth 2
-Depot::receive calls 10 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+Depot::receive calls 6 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (2):
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:11)
-  std::Vector::push_back  <std>/core/Vector.kpp:262  (called at src/Depot.kpp:10)
-depth 2 (8):
-  std::OwnedBlock::release  <std>/core/Utility.kpp:156  (called in std::Vector::push_back at <std>/core/Vector.kpp:285)
-  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:149  (called in std::Vector::push_back at <std>/core/Vector.kpp:283)
-  std::Vector::adoptBlock  <std>/core/Vector.kpp:943  (called in std::Vector::push_back at <std>/core/Vector.kpp:286)
-  std::Vector::moveToBlock  <std>/core/Vector.kpp:916  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
-  std::allocateElements  <std>/core/Sizes.kpp:125  (called in std::Vector::push_back at <std>/core/Vector.kpp:282)
-  std::growElementBytes  <std>/core/Vector.kpp:1056  (called in std::Vector::push_back at <std>/core/Vector.kpp:276)
-  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:277)
-  std::vectorCapacityFor  <std>/core/Vector.kpp:1027  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
-calls deeper than depth 2, not followed (8)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called at src/Depot.kpp:10)
+depth 2 (4):
+  std::Vector::moveToBlock  <std>/core/Vector.kpp:925  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
+  std::growElementBytes  <std>/core/Vector.kpp:1061  (called in std::Vector::push_back at <std>/core/Vector.kpp:287)
+  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:288)
+  std::vectorCapacityFor  <std>/core/Vector.kpp:1032  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
+calls deeper than depth 2, not followed (5)
 
-unpack calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+unpack calls 4 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (2):
   Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:22)
-  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:37  (called at src/Parcel.kpp:24)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:24)
+depth 2 (2):
+  std::DefaultDelete::DefaultDelete  <std>/core/UniquePtr.kpp:12  (called in std::UniquePtr::~UniquePtr at <std>/core/UniquePtr.kpp:44)
+  std::DefaultDelete::operator()  <std>/core/UniquePtr.kpp:15  (called in std::UniquePtr::~UniquePtr at <std>/core/UniquePtr.kpp:44)
 
 > callees Depot::paint strengthOfNew
 Depot::paint calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
@@ -1463,8 +1552,9 @@ Depot::paint calls 2 functions in its own code (a virtual call: every override; 
 
 strengthOfNew calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
   Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:36)
-  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:37  (called at src/Parcel.kpp:36)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:36)
   wrapped  src/Parcel.kpp:28  (called at src/Parcel.kpp:36)
+calls deeper than depth 1, not followed (4)
 
 > callees Depot
 callees: of a function, not class Depot  src/Depot.kpp:4
@@ -1500,6 +1590,784 @@ path: of two functions, the one the chain starts at and the one it ends at, not 
 > path Depot main
 path: of a function, not class Depot  src/Depot.kpp:4
 [exit 1]
+
+> callees Laboratory::addProgress Laboratory::transmit Laboratory::hand
+Laboratory::addProgress calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  showAlert  src/Passes.kpp:31  (called at src/Passes.kpp:87)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called at src/Passes.kpp:84)
+calls deeper than depth 1, not followed (4)
+
+Laboratory::transmit calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Pass::defer  src/Passes.kpp:6  (called at src/Passes.kpp:92)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:92)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Passes.kpp:92)
+calls deeper than depth 1, not followed (4)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+Laboratory::hand calls 5 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Pass::defer  src/Passes.kpp:6  (called at src/Passes.kpp:100)
+  Pass::owns  src/Passes.kpp:14  (called at src/Passes.kpp:100)
+  showAlert  src/Passes.kpp:31  (called at src/Passes.kpp:102)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:100)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Passes.kpp:100)
+calls deeper than depth 1, not followed (4)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+> callees Laboratory::addProgress --assume "Pass::current != nullptr"
+Laboratory::addProgress calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called at src/Passes.kpp:84)
+calls deeper than depth 1, not followed (2)
+
+> callees Laboratory::transmit --assume "Pass::current != nullptr" --without-lambdas-passed-to Pass::defer
+Laboratory::transmit calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Pass::defer  src/Passes.kpp:6  (called at src/Passes.kpp:92)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:92)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Passes.kpp:92)
+calls deeper than depth 1, not followed (4)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+note: 1 lambda is left out, passed to the functions given
+
+> callees Laboratory::hand --assume "Pass::current != nullptr" --assume "!Pass::owns()" --without-lambdas-passed-to Pass::defer
+Laboratory::hand calls 4 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Pass::defer  src/Passes.kpp:6  (called at src/Passes.kpp:100)
+  Pass::owns  src/Passes.kpp:14  (called at src/Passes.kpp:100)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:100)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Passes.kpp:100)
+calls deeper than depth 1, not followed (4)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+note: 1 lambda is left out, passed to the functions given
+
+> callees Laboratory::outside --assume Pass::current
+Laboratory::outside calls 0 functions in its own code (a virtual call: every override; the destructors it runs too)
+
+> callees Laboratory::platformWork --assume "Pass::current && !Pass::current->isPlatform && Machine::active"
+Laboratory::platformWork calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Machine::work  src/Passes.kpp:52  (called at src/Passes.kpp:115)
+
+> callees Laboratory::act --assume "Laboratory::mode == Mode::Busy"
+Laboratory::act calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Machine::work  src/Passes.kpp:52  (called at src/Passes.kpp:125)
+
+> callees Laboratory::act --assume "Pass::current != nullptr"
+Laboratory::act calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Machine::work  src/Passes.kpp:52  (called at src/Passes.kpp:125)
+  showAlert  src/Passes.kpp:31  (called at src/Passes.kpp:123)
+note: no code reached asks `Pass::current != nullptr`: the assumption left nothing out
+
+> callees Laboratory::act --assume "Nothing != nullptr"
+assume: nothing is named Nothing in the program of <project> (branch query-tests)
+[exit 1]
+
+> callees Laboratory::act --assume "Mode::Busy < Mode::Idle"
+assume: `Mode::Busy < Mode::Idle` is no name, nor names joined by `->` and `.`
+[exit 1]
+
+> callees Laboratory::act --assume Laboratory
+assume: Laboratory is no variable, data member, function or enumerator but class Laboratory  src/Passes.kpp:66
+[exit 1]
+
+> callees Laboratory::hand Factory::watch --lambdas
+Laboratory::hand calls 6 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Laboratory::hand::lambda#1  src/Passes.kpp:100  (written at src/Passes.kpp:100, passed to Pass::defer (argument 1))
+  Pass::defer  src/Passes.kpp:6  (called at src/Passes.kpp:100)
+  Pass::owns  src/Passes.kpp:14  (called at src/Passes.kpp:100)
+  showAlert  src/Passes.kpp:31  (called at src/Passes.kpp:102)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:100)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Passes.kpp:100)
+calls deeper than depth 1, not followed (4)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+Factory::watch calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Factory::setDone  src/Passes.kpp:176  (called at src/Passes.kpp:175)
+  Factory::watch::lambda#1  src/Passes.kpp:175  (written at src/Passes.kpp:175, passed to Factory::setDone (argument 1))
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:175)
+calls deeper than depth 1, not followed (6)
+
+> callees Factory::run --lambdas --sites
+Factory::run calls 8 functions at 8 places in its own code (a virtual call: every override; the destructors it runs too)
+  Factory::watch::lambda#1  src/Passes.kpp:175  (a value called at src/Passes.kpp:172:12, on this.onDone)
+  Laboratory::update  src/Passes.kpp:69  (called at src/Passes.kpp:170:16, on this.machines[], an override of Machine::update)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:170:16, on this.machines[])
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171:13)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172:18, on this.onDone)
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170:14)
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169:5, on this.machines)
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169:5, on this.machines)
+calls deeper than depth 1, not followed (8)
+calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+
+> path Factory::run showAlert
+Factory::run reaches showAlert through 3 calls, a shortest chain (calls at: the line of the next call):
+src/Passes.kpp
+  167 Factory::run, calls at 170
+  69 Laboratory::update (an override of Machine::update), calls at 72
+  80 Laboratory::addProgress, calls at 87
+  31 showAlert
+
+> path Factory::run showAlert --lambdas
+Factory::run reaches showAlert through 2 calls, a shortest chain (calls at: the line of the next call):
+src/Passes.kpp
+  167 Factory::run, calls at 172
+  175 Factory::watch::lambda#1, calls at 175
+  31 showAlert
+
+> callees Laboratory::hand --without-lambdas-passed-to Laboratory
+withoutLambdasPassedTo: Laboratory is no variable, data member, function or enumerator but class Laboratory  src/Passes.kpp:66
+[exit 1]
+
+> callees Laboratory::update Machine::stop
+Laboratory::update calls 4 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Laboratory::addProgress  src/Passes.kpp:80  (called at src/Passes.kpp:72)
+  Laboratory::transmit  src/Passes.kpp:90  (called at src/Passes.kpp:73)
+  Machine::stop  src/Passes.kpp:46  (called at src/Passes.kpp:75)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:71)
+calls deeper than depth 1, not followed (9)
+
+Machine::stop calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Laboratory::onStop  src/Passes.kpp:78  (called at src/Passes.kpp:49, an override of Machine::onStop)
+  Machine::onStop  src/Passes.kpp:44  (called at src/Passes.kpp:49)
+  Miner::onStop  src/Passes.kpp:147  (called at src/Passes.kpp:49, an override of Machine::onStop)
+calls deeper than depth 1, not followed (1)
+
+> callees Machine::stop --as Laboratory
+Machine::stop calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Laboratory::onStop  src/Passes.kpp:78  (called at src/Passes.kpp:49, an override of Machine::onStop)
+
+> callees Factory::run --types Miner,Laboratory
+Factory::run calls 7 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
+  Laboratory::update  src/Passes.kpp:69  (called at src/Passes.kpp:170, an override of Machine::update)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:170)
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172)
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170)
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169)
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169)
+calls deeper than depth 1, not followed (5)
+calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+
+> callees Factory::run --types Miner --types-under Machine,Tank
+Factory::run calls 6 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:170)
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172)
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170)
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169)
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169)
+calls deeper than depth 1, not followed (2)
+calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+
+> callees Machine::stop --types Tank
+Machine::stop calls 0 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
+virtual calls that no object of the types given receives (1), left out:
+  Machine::stop  src/Passes.kpp:49: this.onStop();
+
+> callees Machine::stop --as Tank
+as: Machine::stop runs on no object of Tank, which does not derive from Machine
+[exit 1]
+
+> callees Machine::stop --types-under Machine
+typesUnder: which class's objects types is about: give types too
+[exit 1]
+
+> callees Passes::mustWait
+Passes::mustWait calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Miner::onStop  src/Passes.kpp:147  (called at src/Passes.kpp:192)
+calls deeper than depth 1, not followed (1)
+
+> callees Passes::mustWait --instantiation T=Laboratory
+Passes::mustWait calls 0 functions in its own code (a virtual call: every override; the destructors it runs too)
+
+> callees Passes::mustWait --instantiation T=Miner
+Passes::mustWait calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Miner::onStop  src/Passes.kpp:147  (called at src/Passes.kpp:192)
+calls deeper than depth 1, not followed (1)
+
+> callees Passes::mustWait --instantiation T=Tank
+instantiation: Passes::mustWait has no instance with T = Tank; its instances:
+  T = Laboratory
+  T = Miner
+[exit 1]
+
+> callees SlotRow::~SlotRow
+SlotRow::~SlotRow calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Slot::~Slot  src/Passes.kpp:153  (called at src/Passes.kpp:159)
+calls deeper than depth 1, not followed (1)
+
+> effects Laboratory::drain --sites
+Laboratory::drain writes 3 data members and globals, itself and the 1 function it can call (a virtual call: every override; the destructors it runs too)
+globals
+  Laboratory::drains [static]  written in Laboratory::drain  src/Passes.kpp:135:11  through drains
+  Laboratory::drains [static]  written in Laboratory::drain  src/Passes.kpp:136:7  through drains
+Machine
+  tank  written in Laboratory::drain  src/Passes.kpp:131:31  through this.target->tank
+  tank  written in Laboratory::drain  src/Passes.kpp:133:10  through this.tank
+Tank
+  amount  written in Laboratory::drain  src/Passes.kpp:131:36  through this.target->tank.amount
+  amount  written in Laboratory::drain  src/Passes.kpp:133:15  through this.tank.level()
+
+> effects Laboratory::drain Laboratory::addProgress --functions --depth 0
+Laboratory::drain writes 3 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
+globals
+  Laboratory::drains [static]  written in Laboratory::drain  src/Passes.kpp:135
+Machine
+  tank  written in Laboratory::drain  src/Passes.kpp:131
+Tank
+  amount  written in Laboratory::drain  src/Passes.kpp:131
+calls deeper than depth 0, not followed (1)
+
+Laboratory::addProgress writes 1 data member or global, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
+Pass
+  progress  written in Laboratory::addProgress  src/Passes.kpp:84
+calls deeper than depth 0, not followed (2)
+
+> reach Laboratory::act Factory::watch
+Laboratory::act, Factory::watch can run 11 functions at any depth (a virtual call: every override; the destructors it runs too)
+depth 1 (4):
+  Factory::setDone  src/Passes.kpp:176  (called at src/Passes.kpp:175)
+  Machine::work  src/Passes.kpp:52  (called at src/Passes.kpp:125)
+  showAlert  src/Passes.kpp:31  (called at src/Passes.kpp:123)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Passes.kpp:175)
+depth 2 (4):
+  std::FunctionImpl::callInPlace  <std>/core/Function.kpp:160  (called in std::FunctionImpl::FunctionImpl at <std>/core/Function.kpp:64)
+  std::FunctionImpl::operator=  <std>/core/Function.kpp:109  (called in Factory::setDone at src/Passes.kpp:176)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Factory::setDone at src/Passes.kpp:176)
+  std::move  <std>/core/Utility.kpp:6  (called in Factory::setDone at src/Passes.kpp:176)
+depth 3 (2):
+  std::FunctionImpl::reset  <std>/core/Function.kpp:136  (called in std::FunctionImpl::operator= at <std>/core/Function.kpp:113)
+  std::FunctionImpl::take  <std>/core/Function.kpp:146  (called in std::FunctionImpl::operator= at <std>/core/Function.kpp:114)
+depth 4 (1):
+  std::memcpy  <std>/core/Memory.kpp:8  (called in std::FunctionImpl::take at <std>/core/Function.kpp:153, no body here)
+calls it cannot follow (3): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::reset  <std>/core/Function.kpp:142: held->destroy(&this.storage);
+  std::FunctionImpl::take  <std>/core/Function.kpp:151: this.operations->relocate(&other.storage, &this.storage);
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+> reach Laboratory::update --as Laboratory --assume "Pass::current != nullptr" --without-lambdas-passed-to Pass::defer --cut "Pass::*,<std>/,std::*" --effects
+Laboratory::update can run 10 functions at any depth (a virtual call: every override; the destructors it runs too)
+depth 0 (1):
+  Laboratory::update  src/Passes.kpp:69
+depth 1 (4):
+  Laboratory::addProgress  src/Passes.kpp:80  (called at src/Passes.kpp:72)
+      writes Pass::progress  src/Passes.kpp:84
+  Laboratory::transmit  src/Passes.kpp:90  (called at src/Passes.kpp:73)
+  Machine::stop  src/Passes.kpp:46  (called at src/Passes.kpp:75)
+      writes Machine::active  src/Passes.kpp:48
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:71)
+depth 2 (6):
+  Laboratory::onStop  src/Passes.kpp:78  (called in Machine::stop at src/Passes.kpp:49, an override of Machine::onStop)
+      writes Laboratory::stopped  src/Passes.kpp:78
+  Machine::work  src/Passes.kpp:52  (called in Machine::update at src/Passes.kpp:43)
+      writes Machine::worked  src/Passes.kpp:52
+  Pass::defer  src/Passes.kpp:6  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called in Laboratory::addProgress at src/Passes.kpp:84)  cut
+note: 1 lambda is left out, passed to the functions given
+
+> reach Laboratory::act --cut nothing
+cut: nothing is named nothing in the program of <project> (branch query-tests)
+[exit 1]
+
+> reach Laboratory::drain --effects --format jsonl
+{"record":"function","id":"Laboratory::drain()","name":"Laboratory::drain","kind":"member function","file":"src/Passes.kpp","line":129,"endLine":137,"depth":0}
+{"record":"write","in":"Laboratory::drain()","variable":"Machine::tank","storage":"member","file":"src/Passes.kpp","line":131,"column":31,"path":"this.target->tank","root":"this"}
+{"record":"write","in":"Laboratory::drain()","variable":"Tank::amount","storage":"member","file":"src/Passes.kpp","line":131,"column":36,"path":"this.target->tank.amount","root":"this"}
+{"record":"write","in":"Laboratory::drain()","variable":"Machine::tank","storage":"member","file":"src/Passes.kpp","line":133,"column":10,"path":"this.tank","root":"this"}
+{"record":"write","in":"Laboratory::drain()","variable":"Tank::amount","storage":"member","file":"src/Passes.kpp","line":133,"column":15,"path":"this.tank.level()","root":"this"}
+{"record":"write","in":"Laboratory::drain()","variable":"Laboratory::drains","storage":"static","file":"src/Passes.kpp","line":135,"column":11,"path":"drains","root":"global"}
+{"record":"write","in":"Laboratory::drain()","variable":"Laboratory::drains","storage":"static","file":"src/Passes.kpp","line":136,"column":7,"path":"drains","root":"global"}
+{"record":"function","id":"Tank::level()","name":"Tank::level","kind":"member function","file":"src/Passes.kpp","line":35,"endLine":35,"depth":1,"from":"Laboratory::drain()"}
+{"record":"end","functions":2,"deeper":0}
+
+> callees Machine::stop --format jsonl
+{"record":"function","id":"Machine::stop()","name":"Machine::stop","kind":"member function","file":"src/Passes.kpp","line":46,"endLine":50,"depth":0}
+{"record":"function","id":"Machine::onStop()","name":"Machine::onStop","kind":"member function","file":"src/Passes.kpp","line":44,"endLine":44,"depth":1,"from":"Machine::stop()"}
+{"record":"function","id":"Laboratory::onStop()","name":"Laboratory::onStop","kind":"member function","file":"src/Passes.kpp","line":78,"endLine":78,"depth":1,"from":"Machine::stop()"}
+{"record":"function","id":"Miner::onStop()","name":"Miner::onStop","kind":"member function","file":"src/Passes.kpp","line":147,"endLine":147,"depth":1,"from":"Machine::stop()"}
+{"record":"call","from":"Machine::stop()","to":"Machine::onStop()","how":"call","file":"src/Passes.kpp","line":49,"column":10,"depth":1,"receiverClass":"Machine","object":"this","root":"this"}
+{"record":"call","from":"Machine::stop()","to":"Laboratory::onStop()","how":"call","file":"src/Passes.kpp","line":49,"column":10,"depth":1,"overrides":"Machine::onStop()","receiverClass":"Machine","object":"this","root":"this"}
+{"record":"call","from":"Machine::stop()","to":"Miner::onStop()","how":"call","file":"src/Passes.kpp","line":49,"column":10,"depth":1,"overrides":"Machine::onStop()","receiverClass":"Machine","object":"this","root":"this"}
+{"record":"end","functions":4,"deeper":1}
+
+> effects Laboratory::act --depth 0 --format jsonl
+{"record":"function","id":"Laboratory::act()","name":"Laboratory::act","kind":"member function","file":"src/Passes.kpp","line":118,"endLine":127,"depth":0}
+{"record":"end","functions":1,"deeper":2}
+
+> callees Laboratory::act Nothing --format jsonl
+{"record":"function","of":"Laboratory::act","id":"Laboratory::act()","name":"Laboratory::act","kind":"member function","file":"src/Passes.kpp","line":118,"endLine":127,"depth":0}
+{"record":"function","of":"Laboratory::act","id":"showAlert()","name":"showAlert","kind":"function","file":"src/Passes.kpp","line":31,"endLine":31,"depth":1,"from":"Laboratory::act()"}
+{"record":"function","of":"Laboratory::act","id":"Machine::work()","name":"Machine::work","kind":"member function","file":"src/Passes.kpp","line":52,"endLine":52,"depth":1,"from":"Laboratory::act()"}
+{"record":"call","of":"Laboratory::act","from":"Laboratory::act()","to":"showAlert()","how":"call","file":"src/Passes.kpp","line":123,"column":9,"depth":1}
+{"record":"call","of":"Laboratory::act","from":"Laboratory::act()","to":"Machine::work()","how":"call","file":"src/Passes.kpp","line":125,"column":14,"depth":1,"receiverClass":"Laboratory","object":"this","root":"this"}
+{"record":"end","of":"Laboratory::act","functions":3,"deeper":0}
+{"record":"error","of":"Nothing","text":"nothing is named Nothing in the program of <project> (branch query-tests)"}
+
+> graph --under src/Doubling.kpp --format jsonl
+{"record":"function","id":"twice(i32)","name":"twice","kind":"function","file":"src/Doubling.kpp","line":2,"endLine":5}
+{"record":"function","id":"quadruple(i32)","name":"quadruple","kind":"function","file":"src/Doubling.kpp","line":7,"endLine":10}
+{"record":"call","from":"quadruple(i32)","to":"twice(i32)","how":"call","file":"src/Doubling.kpp","line":9,"column":10}
+{"record":"call","from":"quadruple(i32)","to":"twice(i32)","how":"call","file":"src/Doubling.kpp","line":9,"column":16}
+{"record":"end","functions":2,"calls":2,"accesses":0}
+
+> callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
+Keeper::afterLoop calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:202)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:206)
+  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:197)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::throughConstructor calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:213)
+  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:214)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:216)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::afterAnyBig calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Keeper::anyBig  src/Kept.kpp:239  (called at src/Kept.kpp:251)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:252)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::afterNever calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Keeper::never  src/Kept.kpp:256  (called at src/Kept.kpp:260)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:261)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+> callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
+Keeper::pointedTo calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:226)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:224)
+note: no code reached asks `Keeper::flag != nullptr`: the assumption left nothing out
+
+> callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
+Keeper::twoNames calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:233)
+
+> reach Keeper::fires --cut "std::*"
+Keeper::fires can run 13 functions at any depth (a virtual call: every override; the destructors it runs too)
+depth 1 (3):
+  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:266)
+  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:267)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:266)  cut
+depth 2 (8):
+  LoudSignal::changed  src/Kept.kpp:58  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
+  QuietSignal::changed  src/Kept.kpp:66  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
+  Signal::changed  src/Kept.kpp:49  (called in Signal::Signal at src/Kept.kpp:48)
+  Wrapped::changed  src/Kept.kpp:73  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:39  (called in Signal::Signal at src/Kept.kpp:48)  cut
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Signal::Signal at src/Kept.kpp:48)  cut
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called in Signal::fire at src/Kept.kpp:50)  cut
+  std::FunctionImpl::operator=  <std>/core/Function.kpp:109  (called in Signal::Signal at src/Kept.kpp:48)  cut
+depth 3 (2):
+  alsoKept  src/Kept.kpp:5  (called in LoudSignal::changed at src/Kept.kpp:58)
+  kept  src/Kept.kpp:4  (called in Signal::changed at src/Kept.kpp:49)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  Signal::fire  src/Kept.kpp:50: void fire() { this.onChange(); }
+
+> callers LoudSignal::changed QuietSignal::changed --runs
+2 functions run LoudSignal::changed
+src/Kept.kpp
+  48 Signal::Signal
+  78 changeIt
+
+2 functions run QuietSignal::changed
+src/Kept.kpp
+  48 Signal::Signal
+  78 changeIt
+
+> callees Tray::Tray
+Tray::Tray calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Latch::~Latch  src/Kept.kpp:27  (called at src/Kept.kpp:39)
+  fillTray  src/Kept.kpp:30  (called at src/Kept.kpp:39)
+calls deeper than depth 1, not followed (1)
+
+> effects Tray::Tray --depth 0 --sites
+Tray::Tray writes 1 data member or global, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
+globals
+  keptCount  written in Tray::Tray  src/Kept.kpp:42:18  through keptCount
+calls deeper than depth 0, not followed (2)
+
+> effects fillGauge Keeper::bound
+fillGauge writes 2 data members and globals, itself and the 3 functions it can call (a virtual call: every override; the destructors it runs too)
+Gauge: amount, spare
+
+Keeper::bound writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too); (N): in N functions
+Keeper: on
+Switch: flag (2)
+
+> callees mixed weighed
+mixed calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  operator+  src/Kept.kpp:162  (called at src/Kept.kpp:166)
+  operator+  src/Kept.kpp:163  (called at src/Kept.kpp:166)
+
+weighed calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Weight::operator int32  src/Kept.kpp:174  (called at src/Kept.kpp:178)
+
+> callees readThrough --depth 2
+readThrough calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Handle::operator->  src/Kept.kpp:128  (called at src/Kept.kpp:135)
+depth 2 (1):
+  Handle::seen  src/Kept.kpp:130  (called in Handle::operator-> at src/Kept.kpp:128)
+
+> owners Latch
+2 data members and globals own Latch, or what owns it, by value or by an owning pointer
+depth 1 (2):
+  Tray::latch  src/Kept.kpp:41  (Latch, by value)
+  latchNiche  src/Kept.kpp:122  (Latch, by value, global)
+owned by no data member or global (1): Tray
+
+> graph --under src/Doub --format jsonl
+graph: no function of the program is in a file under src/Doub
+[exit 1]
+
+> effects Laboratory::update --cut "Pass::*,std::*"
+Laboratory::update writes 6 data members and globals, itself and the 13 functions it can call (a virtual call: every override; the destructors it runs too)
+globals: alertsShown
+Laboratory: sent, stopped
+Machine: active, worked
+Pass: progress
+functions cut, not entered (4):
+  Pass::defer
+  std::FunctionImpl::FunctionImpl
+  std::FunctionImpl::~FunctionImpl
+  std::Vector::push_back
+
+> effects countsBoth
+countsBoth writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
+globals: n [static] (src/Kept.kpp:139), n [static] (src/Kept.kpp:145)
+
+> callees changeIt
+changeIt calls 4 functions in its own code (a virtual call: every override; the destructors it runs too)
+  LoudSignal::changed  src/Kept.kpp:58  (called at src/Kept.kpp:78, an override of Signal::changed)
+  QuietSignal::changed  src/Kept.kpp:66  (called at src/Kept.kpp:78, an override of Signal::changed)
+  Signal::changed  src/Kept.kpp:49  (called at src/Kept.kpp:78)
+  Wrapped::changed  src/Kept.kpp:73  (called at src/Kept.kpp:78, an override of Signal::changed)
+calls deeper than depth 1, not followed (3)
+
+> callees runsLater --lambdas --depth 3 --cut "std::*"
+runsLater calls 5 functions through 3 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (2):
+  laterAction::lambda#1  src/Kept.kpp:80  (a value called at src/Kept.kpp:87)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Kept.kpp:87)  cut
+depth 2 (2):
+  kept  src/Kept.kpp:4  (called in laterAction::lambda#1 at src/Kept.kpp:82)
+  laterAction::lambda#2  src/Kept.kpp:83  (written in laterAction::lambda#1 at src/Kept.kpp:83, stored in inner)
+depth 3 (1):
+  alsoKept  src/Kept.kpp:5  (called in laterAction::lambda#2 at src/Kept.kpp:83)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  runsLater  src/Kept.kpp:87: void runsLater() { laterAction(); }
+
+> callees Passes::mustWait --instantiation T=Nothing
+instantiation: Passes::mustWait has no instance with T = Nothing; its instances:
+  T = Laboratory
+  T = Miner
+[exit 1]
+
+> graph --under src/Doubling.kpp --format jsonl --max-chars 300
+{"record":"function","id":"twice(i32)","name":"twice","kind":"function","file":"src/Doubling.kpp","line":2,"endLine":5}
+{"record":"function","id":"quadruple(i32)","name":"quadruple","kind":"function","file":"src/Doubling.kpp","line":7,"endLine":10}
+{"record":"next","cursor":"2@39ef580f","more":3}
+
+> declaration "Amount::operator ()"
+function Amount::operator()  src/Amount.kpp:12
+  i64 operator()() const
+
+> callees Laboratory::update --depth 2 --cut "Ledger::add(i32, i32),Pass::*"
+Laboratory::update calls 13 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (4):
+  Laboratory::addProgress  src/Passes.kpp:80  (called at src/Passes.kpp:72)
+  Laboratory::transmit  src/Passes.kpp:90  (called at src/Passes.kpp:73)
+  Machine::stop  src/Passes.kpp:46  (called at src/Passes.kpp:75)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:71)
+depth 2 (9):
+  Laboratory::onStop  src/Passes.kpp:78  (called in Machine::stop at src/Passes.kpp:49, an override of Machine::onStop)
+  Machine::onStop  src/Passes.kpp:44  (called in Machine::stop at src/Passes.kpp:49)
+  Machine::work  src/Passes.kpp:52  (called in Machine::update at src/Passes.kpp:43)
+  Miner::onStop  src/Passes.kpp:147  (called in Machine::stop at src/Passes.kpp:49, an override of Machine::onStop)
+  Pass::defer  src/Passes.kpp:6  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  showAlert  src/Passes.kpp:31  (called in Laboratory::addProgress at src/Passes.kpp:87)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called in Laboratory::addProgress at src/Passes.kpp:84)
+calls deeper than depth 2, not followed (6)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+> changed --stamp src/Color.kpp
+changed: the file given for the stamp holds something else: it is not written over
+[exit 1]
+
+> callees Tests::copied Tests::assigned Tests::compared Cellar::~Cellar Tests::inCondition
+Tests::copied calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:105)
+  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:105)
+
+Tests::assigned calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Lid::operator=  src/Unnamed.kpp:10  (called at src/Unnamed.kpp:106)
+
+Tests::compared calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Lid::operator==  src/Unnamed.kpp:16  (called at src/Unnamed.kpp:107)
+
+Cellar::~Cellar calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:32)
+
+Tests::inCondition calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:115)
+  Lid::operator bool  src/Unnamed.kpp:17  (called at src/Unnamed.kpp:115)
+  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:115)
+
+> callees Tests::covered Tests::discarded Tests::filtered --depth 2
+Tests::covered calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  TightCover::operator=  src/Unnamed.kpp:54  (called at src/Unnamed.kpp:108)
+depth 2 (1):
+  Cover::operator=  src/Unnamed.kpp:41  (called in TightCover::operator= at src/Unnamed.kpp:56)
+calls deeper than depth 2, not followed (1)
+
+Tests::discarded calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  discard  src/Unnamed.kpp:62  (called at src/Unnamed.kpp:109)
+depth 2 (1):
+  Lid::~Lid  src/Unnamed.kpp:8  (called in discard at src/Unnamed.kpp:62)
+
+Tests::filtered calls 4 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (2):
+  chosen  src/Unnamed.kpp:65  (called at src/Unnamed.kpp:111)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:40  (called at src/Unnamed.kpp:111)
+depth 2 (2):
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called in chosen at src/Unnamed.kpp:65)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in chosen at src/Unnamed.kpp:65)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+> callees Tests::measured --lambdas
+Tests::measured calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Jars::half  src/Unnamed.kpp:70  (a value called at src/Unnamed.kpp:110)
+  Jars::whole  src/Unnamed.kpp:69  (a value called at src/Unnamed.kpp:110)
+  measures::lambda#1  src/Unnamed.kpp:75  (a value called at src/Unnamed.kpp:110)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  Tests::measured  src/Unnamed.kpp:110: static i32 measured(const Jar& jar, i32 how) { return measures[how](jar); }
+
+> callees Tests::eachMember Tests::bothTypes --depth 2
+Tests::eachMember calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+  showLid  src/Unnamed.kpp:99  (called at src/Unnamed.kpp:125)
+  showSize  src/Unnamed.kpp:100  (called at src/Unnamed.kpp:127)
+
+Tests::bothTypes calls 3 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Tests::eachType  src/Unnamed.kpp:132  (called at src/Unnamed.kpp:134)
+depth 2 (2):
+  RoundJar::describe  src/Unnamed.kpp:139  (called in Tests::eachType at src/Unnamed.kpp:132)
+  SquareJar::describe  src/Unnamed.kpp:144  (called in Tests::eachType at src/Unnamed.kpp:132)
+
+> callers Lid::operator= Lid::~Lid
+1 function uses Lid::operator=
+Tests::covered  src/Unnamed.kpp:108
+
+0 functions use Lid::~Lid
+
+> callers "Lid::Lid(const Lid&)" Lid::~Lid Jars::half --runs
+2 functions run Lid::Lid
+src/Unnamed.kpp
+  105 Tests::copied  (construction)
+  115 Tests::inCondition  (construction)
+
+4 functions run Lid::~Lid
+src/Unnamed.kpp
+  32 Cellar::~Cellar  (destruction)
+  62 discard  (destruction)
+  105 Tests::copied  (destruction)
+  115 Tests::inCondition  (destruction)
+
+1 function runs Jars::half
+Tests::measured  (stored)  src/Unnamed.kpp:110
+
+> callers Jar::size --runs
+callers: of a function, not field Jar::size  src/Unnamed.kpp:26
+[exit 1]
+
+> callees Tests::helped Helper::help --depth 2
+Tests::helped calls 5 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (3):
+  Helper::help  src/Unnamed.kpp:81  (called at src/Unnamed.kpp:133)
+  Local::help  src/Unnamed.kpp:94  (called at src/Unnamed.kpp:133, an override of Helper::help)
+  helperOf  src/Unnamed.kpp:86  (called at src/Unnamed.kpp:133)
+depth 2 (2):
+  Local::Local  src/Unnamed.kpp:93  (called in helperOf at src/Unnamed.kpp:96)
+  discard  src/Unnamed.kpp:62  (called in Local::help at src/Unnamed.kpp:94)
+calls deeper than depth 2, not followed (1)
+
+Helper::help calls 0 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+
+> graph --under src/Unnamed.kpp --format jsonl
+{"record":"function","id":"Lid::Lid()","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":5,"endLine":5}
+{"record":"function","id":"Lid::Lid(const Lid&)","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":6,"endLine":6}
+{"record":"write","in":"Lid::Lid(const Lid&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":6,"column":27,"path":"this.opened","root":"this"}
+{"record":"read","in":"Lid::Lid(const Lid&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":6,"column":40,"path":"other.opened","root":"parameter"}
+{"record":"function","id":"Lid::Lid(Lid&&)","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":7,"endLine":7}
+{"record":"write","in":"Lid::Lid(Lid&&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":7,"column":22,"path":"this.opened","root":"this"}
+{"record":"read","in":"Lid::Lid(Lid&&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":7,"column":35,"path":"other.opened","root":"parameter"}
+{"record":"function","id":"Lid::~Lid()","name":"Lid::~Lid","kind":"member function","file":"src/Unnamed.kpp","line":8,"endLine":8}
+{"record":"function","id":"Lid::operator=(const Lid&)","name":"Lid::operator=","kind":"member function","file":"src/Unnamed.kpp","line":10,"endLine":14}
+{"record":"write","in":"Lid::operator=(const Lid&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":12,"column":10,"path":"this.opened","root":"this"}
+{"record":"read","in":"Lid::operator=(const Lid&)","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":12,"column":25,"path":"other.opened","root":"parameter"}
+{"record":"function","id":"Lid::operator==(const Lid&) const","name":"Lid::operator==","kind":"member function","file":"src/Unnamed.kpp","line":16,"endLine":16}
+{"record":"read","in":"Lid::operator==(const Lid&) const","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":16,"column":57,"path":"this.opened","root":"this"}
+{"record":"read","in":"Lid::operator==(const Lid&) const","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":16,"column":73,"path":"other.opened","root":"parameter"}
+{"record":"function","id":"Lid::operator bool() const","name":"Lid::operator bool","kind":"member function","file":"src/Unnamed.kpp","line":17,"endLine":17}
+{"record":"read","in":"Lid::operator bool() const","variable":"Lid::opened","storage":"member","file":"src/Unnamed.kpp","line":17,"column":48,"path":"this.opened","root":"this"}
+{"record":"function","id":"Cellar::~Cellar()","name":"Cellar::~Cellar","kind":"member function","file":"src/Unnamed.kpp","line":32,"endLine":32}
+{"record":"call","from":"Cellar::~Cellar()","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":32,"column":3,"receiverClass":"Lid"}
+{"record":"function","id":"Cover::operator=(const T&)","name":"Cover::operator=","kind":"member function","file":"src/Unnamed.kpp","line":41,"endLine":45}
+{"record":"call","from":"Cover::operator=(const T&)","to":"Lid::operator=(const Lid&)","how":"operator","file":"src/Unnamed.kpp","line":43,"column":16,"receiverClass":"Lid","object":"this.value","root":"this"}
+{"record":"write","in":"Cover::operator=(const T&)","variable":"Cover::value","storage":"member","file":"src/Unnamed.kpp","line":43,"column":10,"path":"this.value","root":"this"}
+{"record":"function","id":"TightCover::operator=(const T&)","name":"TightCover::operator=","kind":"member function","file":"src/Unnamed.kpp","line":54,"endLine":58}
+{"record":"call","from":"TightCover::operator=(const T&)","to":"Cover::operator=(const T&)","how":"call","file":"src/Unnamed.kpp","line":56,"column":5,"receiverClass":"TightCover","object":"this","root":"this"}
+{"record":"function","id":"discard(T*)","name":"discard","kind":"function","file":"src/Unnamed.kpp","line":61,"endLine":62}
+{"record":"call","from":"discard(T*)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":62,"column":29,"receiverClass":"Lid"}
+{"record":"function","id":"chosen(std::FunctionImpl<bool, T*>)","name":"chosen","kind":"function","file":"src/Unnamed.kpp","line":64,"endLine":65}
+{"record":"call","from":"chosen(std::FunctionImpl<bool, T*>)","to":"std::FunctionImpl::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":65,"column":62,"receiverClass":"std::FunctionImpl"}
+{"record":"call","from":"chosen(std::FunctionImpl<bool, T*>)","to":"std::FunctionImpl::~FunctionImpl()","how":"destruction","file":"src/Unnamed.kpp","line":65,"column":11,"receiverClass":"std::FunctionImpl"}
+{"record":"function","id":"Jars::whole(const Jar&)","name":"Jars::whole","kind":"function","file":"src/Unnamed.kpp","line":69,"endLine":69}
+{"record":"read","in":"Jars::whole(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":69,"column":42,"path":"jar.size","root":"parameter"}
+{"record":"function","id":"Jars::half(const Jar&)","name":"Jars::half","kind":"function","file":"src/Unnamed.kpp","line":70,"endLine":70}
+{"record":"read","in":"Jars::half(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":70,"column":41,"path":"jar.size","root":"parameter"}
+{"record":"function","id":"Helper::~Helper()","name":"Helper::~Helper","kind":"member function","file":"src/Unnamed.kpp","line":80,"endLine":80}
+{"record":"function","id":"Helper::help()","name":"Helper::help","kind":"member function","file":"src/Unnamed.kpp","line":81,"endLine":81}
+{"record":"function","id":"helperOf(T*)","name":"helperOf","kind":"function","file":"src/Unnamed.kpp","line":85,"endLine":97}
+{"record":"call","from":"helperOf(T*)","to":"Local::Local(T*)","how":"construction","file":"src/Unnamed.kpp","line":96,"column":10,"receiverClass":"Local"}
+{"record":"function","id":"Local::Local(T*)","name":"Local::Local","kind":"constructor","file":"src/Unnamed.kpp","line":93,"endLine":93}
+{"record":"write","in":"Local::Local(T*)","variable":"Local::at","storage":"member","file":"src/Unnamed.kpp","line":93,"column":20,"path":"this.at","root":"this"}
+{"record":"function","id":"Local::help()","name":"Local::help","kind":"member function","file":"src/Unnamed.kpp","line":94,"endLine":94}
+{"record":"call","from":"Local::help()","to":"discard(T*)","how":"call","file":"src/Unnamed.kpp","line":94,"column":36}
+{"record":"read","in":"Local::help()","variable":"Local::at","storage":"member","file":"src/Unnamed.kpp","line":94,"column":49,"path":"this.at","root":"this"}
+{"record":"function","id":"showLid(const Lid&)","name":"showLid","kind":"function","file":"src/Unnamed.kpp","line":99,"endLine":99}
+{"record":"function","id":"showSize(const i32&)","name":"showSize","kind":"function","file":"src/Unnamed.kpp","line":100,"endLine":100}
+{"record":"function","id":"Tests::copied(const Jar&)","name":"Tests::copied","kind":"member function","file":"src/Unnamed.kpp","line":105,"endLine":105}
+{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":105,"column":40,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":105,"column":40,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::assigned(Jar&, const Jar&)","name":"Tests::assigned","kind":"member function","file":"src/Unnamed.kpp","line":106,"endLine":106}
+{"record":"call","from":"Tests::assigned(Jar&, const Jar&)","to":"Lid::operator=(const Lid&)","how":"operator","file":"src/Unnamed.kpp","line":106,"column":55,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::compared(const Jar&, const Jar&)","name":"Tests::compared","kind":"member function","file":"src/Unnamed.kpp","line":107,"endLine":107}
+{"record":"call","from":"Tests::compared(const Jar&, const Jar&)","to":"Lid::operator==(const Lid&) const","how":"operator","file":"src/Unnamed.kpp","line":107,"column":63,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::covered(TightCover<Lid>&, const Lid&)","name":"Tests::covered","kind":"member function","file":"src/Unnamed.kpp","line":108,"endLine":108}
+{"record":"call","from":"Tests::covered(TightCover<Lid>&, const Lid&)","to":"TightCover::operator=(const T&)","how":"operator","file":"src/Unnamed.kpp","line":108,"column":71,"receiverClass":"TightCover","object":"cover","root":"parameter"}
+{"record":"function","id":"Tests::discarded(Jar*)","name":"Tests::discarded","kind":"member function","file":"src/Unnamed.kpp","line":109,"endLine":109}
+{"record":"call","from":"Tests::discarded(Jar*)","to":"discard(T*)","how":"call","file":"src/Unnamed.kpp","line":109,"column":37}
+{"record":"function","id":"Tests::measured(const Jar&, i32)","name":"Tests::measured","kind":"member function","file":"src/Unnamed.kpp","line":110,"endLine":110}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::whole(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::half(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"measures::lambda#1","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"read","in":"Tests::measured(const Jar&, i32)","variable":"measures","storage":"global","file":"src/Unnamed.kpp","line":110,"column":57,"path":"measures","root":"global"}
+{"record":"unfollowed","in":"Tests::measured(const Jar&, i32)","why":"function value","file":"src/Unnamed.kpp","line":110,"column":65}
+{"record":"function","id":"Tests::filtered()","name":"Tests::filtered","kind":"member function","file":"src/Unnamed.kpp","line":111,"endLine":111}
+{"record":"call","from":"Tests::filtered()","to":"chosen(std::FunctionImpl<bool, T*>)","how":"call","file":"src/Unnamed.kpp","line":111,"column":35}
+{"record":"call","from":"Tests::filtered()","to":"std::FunctionImpl::FunctionImpl(nullptr_t)","how":"construction","file":"src/Unnamed.kpp","line":111,"column":46,"receiverClass":"std::FunctionImpl"}
+{"record":"function","id":"Tests::inCondition(const Jar&)","name":"Tests::inCondition","kind":"member function","file":"src/Unnamed.kpp","line":113,"endLine":118}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":117,"column":15,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":115,"column":29,"path":"jar.lid","root":"parameter"}
+{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":117,"column":16,"path":"jar.lid","root":"parameter"}
+{"record":"function","id":"Tests::eachMember(const Jar&)","name":"Tests::eachMember","kind":"member function","file":"src/Unnamed.kpp","line":121,"endLine":128}
+{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showLid(const Lid&)","how":"call","file":"src/Unnamed.kpp","line":125,"column":9}
+{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showSize(const i32&)","how":"call","file":"src/Unnamed.kpp","line":127,"column":9}
+{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":125,"column":20,"path":"jar.lid","root":"parameter"}
+{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":127,"column":21,"path":"jar.size","root":"parameter"}
+{"record":"function","id":"Tests::eachType()","name":"Tests::eachType","kind":"member function","file":"src/Unnamed.kpp","line":132,"endLine":132}
+{"record":"call","from":"Tests::eachType()","to":"RoundJar::describe()","how":"call","file":"src/Unnamed.kpp","line":132,"column":33}
+{"record":"call","from":"Tests::eachType()","to":"SquareJar::describe()","how":"call","file":"src/Unnamed.kpp","line":132,"column":33}
+{"record":"function","id":"Tests::helped(Jar*)","name":"Tests::helped","kind":"member function","file":"src/Unnamed.kpp","line":133,"endLine":133}
+{"record":"call","from":"Tests::helped(Jar*)","to":"helperOf(T*)","how":"call","file":"src/Unnamed.kpp","line":133,"column":34}
+{"record":"call","from":"Tests::helped(Jar*)","to":"Helper::help()","how":"call","file":"src/Unnamed.kpp","line":133,"column":49,"receiverClass":"Helper","object":"helperOf()","root":"result"}
+{"record":"call","from":"Tests::helped(Jar*)","to":"Local::help()","how":"call","file":"src/Unnamed.kpp","line":133,"column":49,"overrides":"Helper::help()","receiverClass":"Helper","object":"helperOf()","root":"result"}
+{"record":"function","id":"Tests::bothTypes()","name":"Tests::bothTypes","kind":"member function","file":"src/Unnamed.kpp","line":134,"endLine":134}
+{"record":"call","from":"Tests::bothTypes()","to":"Tests::eachType()","how":"call","file":"src/Unnamed.kpp","line":134,"column":36}
+{"record":"function","id":"RoundJar::describe()","name":"RoundJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":139,"endLine":139}
+{"record":"function","id":"SquareJar::describe()","name":"SquareJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":144,"endLine":144}
+{"record":"function","id":"measures::lambda#1","name":"measures::lambda#1","kind":"lambda","in":"measures","file":"src/Unnamed.kpp","line":75,"column":54}
+{"record":"call","from":"measures::lambda#1","to":"Jars::whole(const Jar&)","how":"call","file":"src/Unnamed.kpp","line":75,"column":88}
+{"record":"end","functions":36,"calls":32,"accesses":19}
+
+> graph --under src/nowhere/ --format jsonl
+graph: no function of the program is in a file under src/nowhere/
+[exit 1]
+
+> owners Tank Miner
+5 data members and globals own Tank, or what owns it, by value or by an owning pointer
+depth 1 (1):
+  Machine::tank  src/Passes.kpp:56  (Tank, by value)
+depth 2 (3):
+  Factory::machines  src/Passes.kpp:178  (Laboratory as Machine, owning pointer)
+  Factory::machines  src/Passes.kpp:178  (Machine, owning pointer)
+  Factory::machines  src/Passes.kpp:178  (Miner as Machine, owning pointer)
+depth 3 (1):
+  mainFactory  src/Passes.kpp:182  (Factory, by value, global)
+
+2 data members and globals own Miner, or what owns it, by value or by an owning pointer
+depth 1 (1):
+  Factory::machines  src/Passes.kpp:178  (Miner as Machine, owning pointer)
+depth 2 (1):
+  mainFactory  src/Passes.kpp:182  (Factory, by value, global)
+
+> owners Tank --format jsonl
+{"record":"owner","holder":"Machine::tank","holds":"Tank","how":"by value","depth":1,"storage":"member","in":"Machine","file":"src/Passes.kpp","line":56,"column":8}
+{"record":"owner","holder":"Factory::machines","holds":"Machine","how":"owning pointer","depth":2,"storage":"member","in":"Factory","file":"src/Passes.kpp","line":178,"column":25}
+{"record":"owner","holder":"mainFactory","holds":"Factory","how":"by value","depth":3,"storage":"global","file":"src/Passes.kpp","line":182,"column":9}
+{"record":"owner","holder":"Factory::machines","holds":"Laboratory","how":"owning pointer","depth":2,"storage":"member","in":"Factory","as":"Machine","file":"src/Passes.kpp","line":178,"column":25}
+{"record":"owner","holder":"Factory::machines","holds":"Miner","how":"owning pointer","depth":2,"storage":"member","in":"Factory","as":"Machine","file":"src/Passes.kpp","line":178,"column":25}
+
+> body Machine::stop --format jsonl
+{"record":"declaration","id":"Machine::stop()","name":"Machine::stop","kind":"member function","file":"src/Passes.kpp","line":46,"endLine":50,"commentLine":46,"text":"  void stop()\n  {\n    this.active = false;\n    this.onStop();\n  }"}
+
+> references Machine::tank --format jsonl
+{"record":"use","id":"Machine::tank","file":"src/Passes.kpp","line":131,"column":31,"access":"write","in":"Laboratory::drain()"}
+{"record":"use","id":"Machine::tank","file":"src/Passes.kpp","line":133,"column":10,"access":"write","in":"Laboratory::drain()"}
+
+> references Tank --as field --format jsonl
+{"record":"field","name":"Machine::tank","how":"by value","file":"src/Passes.kpp","line":56,"column":8}
+
+> implementations Machine::onStop --format jsonl
+{"record":"override","id":"Laboratory::onStop()","name":"Laboratory::onStop","kind":"member function","file":"src/Passes.kpp","line":78,"endLine":78,"overrides":"Machine::onStop()"}
+{"record":"override","id":"Miner::onStop()","name":"Miner::onStop","kind":"member function","file":"src/Passes.kpp","line":147,"endLine":147,"overrides":"Machine::onStop()"}
+
+> outline src/Doubling.kpp --format jsonl
+{"record":"declaration","id":"twice(i32)","name":"twice","kind":"function","file":"src/Doubling.kpp","line":2,"endLine":5,"depth":0,"text":"i32 twice(i32 x)"}
+{"record":"declaration","id":"quadruple(i32)","name":"quadruple","kind":"function","file":"src/Doubling.kpp","line":7,"endLine":10,"depth":0,"text":"i32 quadruple(i32 x)"}
+
+> body Machine::stop --format xml
+body: format is text or jsonl, not xml
+[exit 2]
+
+> body Passes.kpp:34 --only function
+body: of a function, not struct Tank  src/Passes.kpp:33
+[exit 1]
+
+> body Passes.kpp:49 --only function
+function Machine::stop  src/Passes.kpp:46-50
+46   void stop()
+  {
+    this.active = false;
+    this.onStop();
+50   }
+
+> callees "Box::grow(i32)" "Box::grow()"
+Box::grow calls 0 functions in its own code (a virtual call: every override; the destructors it runs too)
+
+Box::grow calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Box::grow  src/Box.kpp:15  (called at src/Box.kpp:12)
 
 > type src/Amount.kpp:22
 src/Amount.kpp:22  Amount sum = a + b + 1;
@@ -1606,7 +2474,7 @@ layout: Depot::note is a member function (src/Depot.kpp:14), not a class or stru
 5 data members hold Box (itself, a pointer, a reference or an owning pointer to it, or a container of those) in 2 files
 src/Depot.kpp
   42 Depot::last: Box* last = nullptr  (pointer)
-  43 Depot::boxes: std::Vector<Box*> boxes  (pointer)
+  43 Depot::boxes: std::Vector<Box*> boxes  (elements: pointer)
   44 Depot::spare: Box^ spare  (owning pointer)
   45 Depot::sample: Box sample  (by value)
 src/Parcel.kpp
@@ -1786,6 +2654,25 @@ function Stock::changes  src/Stock.kpp:16 at before
 test BoxGrows  src/BoxTests.kpp:1
 the runner's arguments that run them: --filter "> BoxGrows"
 
+> changed --since before
+functions whose code changed (2):
+  Box::grow()  src/Box.kpp:12
+  Box::grow(i32)  src/Box.kpp:15
+note: a revision's files are read, not resolved: a function whose calls resolve otherwise with its text as it was shows only against a stamp (changed --stamp FILE, later --since FILE)
+
+> changed --since before --format jsonl
+{"record":"changed","what":"code","id":"Box::grow()","name":"Box::grow","kind":"member function","file":"src/Box.kpp","line":12,"endLine":12}
+{"record":"changed","what":"code","id":"Box::grow(i32)","name":"Box::grow","kind":"member function","file":"src/Box.kpp","line":15,"endLine":19}
+{"record":"note","text":"a revision's files are read, not resolved: a function whose calls resolve otherwise with its text as it was shows only against a stamp (changed --stamp FILE, later --since FILE)"}
+
+> changed --since nowhere
+nowhere is no revision of the repository of <project> (branch query-tests) (a commit, a branch or a tag is)
+[exit 1]
+
+> changed
+changed: since what (since: a revision or a stamp's file), or where a stamp is to go (stamp)
+[exit 1]
+
 > tests --changed before --limit 2
 2 functions' code is changed in the files as they are now against before:
   function Box::grow  src/Box.kpp:12
@@ -1897,21 +2784,25 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
   declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
-  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
-  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
-  body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
-  implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  callers NAME... [--line N] [--limit N] [--access read|write] [--runs] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--only function|class|variable] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  implementations NAME... [--line N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
   replace NAME [--text TEXT] [--from FILE] [--line N]
   insertAfter NAME [--text TEXT] [--from FILE] [--line N]
   edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--functions] [--depth N] [--max-chars N] [--cursor TEXT]
-  callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
-  path NAME... [--max-chars N] [--cursor TEXT]
+  effects NAME... [--line N] [--limit N] [--reads] [--functions] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  callees NAME... [--line N] [--limit N] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  path NAME... [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--max-chars N] [--cursor TEXT]
+  reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  graph [--under TEXT] [--limit N] [--lambdas] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  owners NAME... [--line N] [--limit N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  changed [--since REV|FILE] [--stamp FILE] [--limit N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
   layout NAME... [--max-chars N] [--cursor TEXT]
-  outline FILE... [--depth N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  outline FILE... [--depth N] [--rev REV] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   check [--since-last] [--client TEXT] [--max-chars N] [--cursor TEXT]
 [exit 2]
 
@@ -1972,6 +2863,23 @@ src/main.kpp: 34
 renamed Stock to Store: 3 places in 1 file, at its lines:
 src/Stock.kpp: 4, 17, 19
 note: src/Stock.kpp is named after it and keeps its name: rename the file too
+
+> rename Ferry::load --line 11 --to put
+cannot rename load: the list of an audience at src/Ferry.kpp:2 names it and its overloads in one, which would keep the old name (design.md 15)
+[exit 1]
+
+> rename Harbour::inspect --to survey
+renamed Harbour::inspect to survey: 3 places in 1 file, at its lines:
+src/Ferry.kpp: 14, 24, 33
+
+> rename Ferry --to Barge
+renamed Ferry to Barge: 4 places in 1 file, at its lines:
+src/Ferry.kpp: 2, 8, 24, 31
+note: src/Ferry.kpp is named after it and keeps its name: rename the file too
+
+> rename Registered::at --to place
+renamed Registered::at to place: 3 places in 1 file, at its lines:
+src/Registered.kpp: 6, 9, 11
 
 > rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 renamed Store::history to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit: 9 places in 1 file, at its lines:
@@ -2136,3 +3044,26 @@ function Ledger::add  src/Ledger.kpp:80-84
     this.entries.push_back(Entry(amount, shelf));
     this.balance += amount * 1;
   }
+
+> changed --stamp stamp.txt
+note: the stamp of 300 functions and classes is written to <project>/stamp.txt
+
+> changed --since stamp.txt
+functions whose code changed (0)
+
+edit src/Passes.kpp:   void work() { =>   // (moved)\n  void work() {
+> changed --since stamp.txt
+functions whose code changed (0)
+
+edit src/Passes.kpp: this.sent += value; => this.sent -= value;
+edit src/Passes.kpp:   i32 sent = 0; =>   i32 sent = 0;\n  void work() { this.sent = 0; }\n  i32 handed = 0;
+> changed --since stamp.txt
+functions whose code changed (1):
+  Laboratory::transmit(i32)  src/Passes.kpp:91
+functions whose calls, reads or writes resolve otherwise, their code as it was (2):
+  Laboratory::act()  src/Passes.kpp:119
+  Laboratory::platformWork()  src/Passes.kpp:112
+classes whose data members or bases changed (1):
+  Laboratory  src/Passes.kpp:67
+new functions and classes (1):
+  Laboratory::work()  src/Passes.kpp:143

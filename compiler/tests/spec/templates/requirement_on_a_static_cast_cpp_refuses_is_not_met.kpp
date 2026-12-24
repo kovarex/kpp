@@ -1,0 +1,54 @@
+// spec: a requirement or a concept that probes a static_cast of scalars is met only where C++'s static_cast converts ([expr.static.cast], [expr.reinterpret.cast]): not an integer to a pointer or a pointer to an integer, a double to a pointer or a pointer to a double, std::nullptr_t to an int, a double or an enumeration, an int or a pointer to std::nullptr_t, a pointer to a function to a void*, an int* or another function's pointer, nor a void* to one, a pointer to a class to one to an unrelated class, an i32* to an i64* or an f32*, an i32** to a void**, a pointer to a member to an int or a pointer, an int to a pointer to a member, an enumeration to a pointer or a pointer to one; those C++ has stay met (a bool of a pointer, of std::nullptr_t and of a pointer to a member, std::nullptr_t to a pointer, a pointer to a member and a pointer to a function, a void* to an i32*, an i32* to a const void* and a const i32*, a pointer to a class to one to a class derived from it and back, a double to an enumeration and back, an enumeration to a bool, an int to an enumeration); clang's output (until 2026-12-14 each of the first held, as a C cast's would, and `describe(&x)` took the overload for types an integer converts to; found by a matrix of requirements against clang, run through the converter)
+struct Holder
+{
+  i32 x = 0;
+};
+
+struct A
+{
+  i32 a = 0;
+};
+
+struct B
+{
+  i32 b = 0;
+};
+
+struct D : A
+{
+  i32 d = 0;
+};
+
+enum class Mode : i32 { On, Off };
+
+using Fn = void (*)();
+using Fn2 = void (*)(i32);
+using Null = decltype(nullptr);
+using Member = i32 Holder::*;
+
+template<typename F, typename T> concept Castable = requires (F f) { static_cast<T>(f); };
+
+template<typename T> requires Castable<i64, T>
+std::String describe(T) { return "from an integer"; }
+template<typename T> requires (!Castable<i64, T>)
+std::String describe(T) { return "other"; }
+
+i32 main()
+{
+  i32 x = 5;
+  std::println(Castable<i64, i32*>, " ", Castable<i32*, i64>, " ", Castable<f64, i32*>, " ", Castable<i32*, f64>);
+  std::println(Castable<Null, i32>, " ", Castable<Null, f64>, " ", Castable<Null, Mode>, " ", Castable<i32, Null>, " ",
+               Castable<i32*, Null>);
+  std::println(Castable<Fn, void*>, " ", Castable<void*, Fn>, " ", Castable<Fn, i32*>, " ", Castable<Fn, Fn2>);
+  std::println(Castable<A*, B*>, " ", Castable<i32*, i64*>, " ", Castable<i32*, f32*>, " ", Castable<i32**, void**>);
+  std::println(Castable<Member, i32>, " ", Castable<i32, Member>, " ", Castable<Member, i32*>, " ", Castable<Mode, i32*>, " ",
+               Castable<i32*, Mode>);
+  std::println(Castable<i32*, bool>, " ", Castable<Null, bool>, " ", Castable<Member, bool>, " ", Castable<Null, i32*>, " ",
+               Castable<Null, Member>, " ", Castable<Null, Fn>);
+  std::println(Castable<void*, i32*>, " ", Castable<i32*, const void*>, " ", Castable<A*, D*>, " ", Castable<D*, A*>, " ",
+               Castable<i32*, const i32*>);
+  std::println(Castable<f64, Mode>, " ", Castable<Mode, f64>, " ", Castable<Mode, bool>, " ", Castable<i32, Mode>, " ",
+               Castable<Fn, Fn>);
+  std::println(describe(7), " ", describe(&x));
+  return 0;
+}

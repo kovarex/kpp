@@ -1,0 +1,53 @@
+// spec: a pack in a function type's parameters, `void(const Box<Ts>&..., i32)`, is one parameter per element of its pattern ([temp.variadic] 5), as in a function's own parameter list: in a template argument, a function pointer, a member alias, a default template argument, a lambda's parameters; no class is named with the pack whole (View<A, B>). Every line is clang's and g++'s output of the C++ twin
+template<typename T> struct Box { T value; };
+template<typename T, typename Size = i32>
+struct View
+{
+  static_assert(std::isSigned<Size>, "View only supports signed index types");
+  T* data;
+  T& operator[](Size index) const { return this.data[index]; }
+};
+template<typename Signature> struct Count;
+template<typename Result, typename... Arguments> struct Count<Result(Arguments...)> { static constexpr i32 count = i32(sizeof...(Arguments)); };
+template<typename Result, typename... Arguments> struct Count<Result (*)(Arguments...)> { static constexpr i32 count = i32(sizeof...(Arguments)) + 100; };
+
+template<typename... Ts> i32 boxes() { return Count<void(const Box<Ts>&..., i32, i32)>::count; }
+template<typename... Ts> i32 plain() { return Count<void(Ts..., i32)>::count; }
+template<typename... Ts> i32 references() { return Count<void(Ts&&...)>::count; }
+template<typename... Ts> i32 pointers() { return Count<void (*)(Ts*..., Box<Ts>...)>::count; }
+template<typename... Ts, typename F = Count<void(const View<Ts>&..., i32)>> i32 byDefault() { return F::count; }
+template<typename... Ts> struct Holder
+{
+  using Call = void (*)(const Box<Ts>&..., Ts&...);
+  static constexpr i32 count = Count<Call>::count;
+};
+template<typename... Ts> bool same() { return std::isSame<void(Box<Ts>...), void(Box<i32>, Box<bool>)>; }
+i32 sumOfBoxes(const Box<i32>& a, const Box<char>& b) { return a.value + b.value; }
+template<typename... Ts> i32 through(const Ts&... values)
+{
+  i32 (*sum)(const Box<Ts>&...) = &sumOfBoxes;
+  return sum(Box<Ts>{values}...);
+}
+template<typename... Ts> i32 each(View<Ts>... views)
+{
+  auto range = [](const View<Ts>&... inner, i32 start, i32 count)
+  {
+    i32 sum = 0;
+    for (i32 j = 0; j < count; ++j)
+      sum += (i32(inner[j]) + ... + start);
+    return sum;
+  };
+  return range(views..., 10, 2);
+}
+i32 main()
+{
+  std::println(boxes<>(), " ", boxes<i32>(), " ", boxes<i32, bool, f64>());
+  std::println(plain<i32, bool, f64>(), " ", references<i32, bool, f64>(), " ", pointers<i32, bool, f64>());
+  std::println(byDefault<i32, bool, f64>(), " ", byDefault<>(), " ", Holder<i32, bool, f64>::count, " ", Holder<>::count);
+  std::println(same<i32, bool>(), " ", same<bool, i32>());
+  std::println(through(3, char(4)));
+  i32 numbers[2] = {1, 2};
+  char letters[2] = {3, 4};
+  std::println(each(View<i32>{numbers}, View<char>{letters}), " ", each(View<i32>{numbers}, View<i32>{numbers}, View<char>{letters}));
+  return 0;
+}

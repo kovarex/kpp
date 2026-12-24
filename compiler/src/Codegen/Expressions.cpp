@@ -61,9 +61,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
 {
   const NamePart& last = n->name.last();
   size_t given = 0;
-  // A trailing pack takes the rest (`getOrCreate<Expression, const NoiseExpression&, const
-  // NoiseExpression&>`), and is empty when nothing is left for it.
-  bool packLast = !f->templateParams.empty() && static_cast<TemplateParamDecl*>(f->templateParams[f->templateParams.size() - 1])->isPack;
+  // A pack takes the rest (`getOrCreate<Expression, const NoiseExpression&, const NoiseExpression&>`), wherever it stands (the
+  // parameters after it are deduced or their defaults), and is empty when nothing is left for it.
+  size_t packAt = paramOfWritten(f->templateParams, f->templateParams.size());
   std::vector<const Ty*> packElements;
   for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
@@ -74,7 +74,7 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
     {
       // `checkArray<16>`: a constant argument, its parameter's type.
       Decl* param = i < f->templateParams.size() ? f->templateParams[i] : nullptr;
-      std::optional<int64_t> v = evalConst(static_cast<Expr*>(arg));
+      std::optional<int64_t> v = requiredInteger(static_cast<Expr*>(arg));
       if (const Ty* of = v ? valueParamType(param, arg, typingContext(), currentArgs ? *currentArgs : none) : nullptr)
         t = types.valueType(of, *v);
       else
@@ -89,11 +89,11 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       }
     }
     else if (Decl* param = f->templateParams.empty() ? nullptr : f->templateParams[std::min(i, f->templateParams.size() - 1)];
-             arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`: a name the parser read as a type
+             arg->kind != NodeKind::PackType && param && !static_cast<TemplateParamDecl*>(param)->isType)
+      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`, `&choose<bool(flag)>`: a name, a cast that the parser read as a type
     else
       t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
-    if (packLast && i + 1 >= f->templateParams.size())
+    if (packAt < f->templateParams.size() && i >= packAt)
     {
       if (t && t->kind == TyKind::Pack)
         packElements.insert(packElements.end(), t->args.begin(), t->args.end()); // `Args...` of the enclosing instance
@@ -106,14 +106,20 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
     fargs.pairs.push_back({f->templateParams[i], t});
     ++given;
   }
+  auto bindPack = [&]
+  {
+    fargs.pairs.push_back({f->templateParams[packAt], types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
+    ++given;
+  };
+  if (!packElements.empty())
+    bindPack();
   // The checker typed the name as the instance a function pointer of a known type wants
   // (`construct<Neg>` for a `const Expr& (*)(const Expr&)`, the trailing pack deduced
   // from its parameters): the arguments not written, deduced the same way.
   const Ty* typed = e->ty ? withCurrentArgs(types.unqualified(types.stripRef(e->ty))) : nullptr;
   if (typed && (typed->kind == TyKind::Pointer || typed->kind == TyKind::MemberPointer))
     typed = typed->inner;
-  if (given < f->templateParams.size() && packElements.empty() && typed && typed->kind == TyKind::Function && typed->isKnown() &&
-      !types.isDependent(typed))
+  if (given < f->templateParams.size() && typed && typed->kind == TyKind::Function && typed->isKnown() && !types.isDependent(typed))
   {
     std::vector<const Ty*> paramTypes(typed->args.begin(), typed->args.end());
     global.deduceArgs(f, paramTypes, fargs);
@@ -126,22 +132,24 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
           break;
         }
   }
-  if (packLast && given + 1 == f->templateParams.size())
-  {
-    fargs.pairs.push_back({f->templateParams[f->templateParams.size() - 1], types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-    ++given;
-  }
+  if (packAt < f->templateParams.size() && given + 1 == f->templateParams.size() &&
+      std::none_of(fargs.pairs.begin(), fargs.pairs.end(), [&](const auto& pair) { return pair.first == f->templateParams[packAt]; }))
+    bindPack();
   if (given < f->templateParams.size())
     unsupported(e, "taking the address of a function template without all its arguments");
 }
 
+auto codegen::Emitter::operatorRvalue(Value v, Node* e) -> Value
+{
+  if (!operatorWatch || e != operatorWatch->step)
+    return callRvalue(v, e);
+  operatorWatch->seen = true;
+  operatorWatch->returned = v;
+  return operatorWatch->place ? v : callRvalue(v, e);
+}
+
 auto codegen::Emitter::callRvalue(Value v, Node* at) -> Value
 {
-  if (operatorWatch && at == operatorWatch->step)
-  {
-    operatorWatch->seen = true;
-    operatorWatch->returned = v;
-  }
   if (v.ty && v.ty->isReference())
   {
     if (isClass(types.stripRef(v.ty)))
@@ -149,6 +157,34 @@ auto codegen::Emitter::callRvalue(Value v, Node* at) -> Value
     return load(v.text, v.ty, at);
   }
   return v;
+}
+
+auto codegen::Emitter::freeDereference(UnaryExpr* u) -> FunctionDecl*
+{
+  const Ty* cls = u->operand->ty && u->operand->ty->isKnown() ? types.unqualified(types.stripRef(u->operand->ty)) : nullptr;
+  if (!cls || !isClass(cls) || u->calleeMember)
+    return nullptr;
+  if (FunctionDecl* chosen = recordedOperator(u))
+    return chosen;
+  if (choicesRecorded && u->call != OperatorCall::Undecided)
+    return nullptr;
+  const Ty* object = argumentType(u->operand, u->operand->ty, types);
+  const Ty* in = nullptr;
+  FunctionDecl* member = findMemberFunction(cls, operatorName(P::Star), {}, object, u, &in, true);
+  if (member && !freeOperatorBeats(member, in, P::Star, object, nullptr, u))
+    return nullptr;
+  return global.findFreeOperator(uint32_t(P::Star), object, nullptr, currentFunction);
+}
+
+auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std::string>
+{
+  OperatorWatch watch{e, true};
+  {
+    Restore restoreWatch(operatorWatch);
+    operatorWatch = &watch;
+    value = rvalue(e);
+  }
+  return watch.seen ? std::optional<std::string>(resultAddress(watch.returned, e)) : std::nullopt;
 }
 
 auto codegen::Emitter::rvalue(Expr* e) -> Value
@@ -162,6 +198,8 @@ auto codegen::Emitter::rvalue(Expr* e) -> Value
   // (an lvalue: a name, a member, a call or cast giving T&; an rvalue: a temporary, `move(x)`, a call giving T or T&&)
   if (isClass(v.ty) && e->ty && e->ty->isKnown() && !types.isDependent(e->ty))
     v.category = isLvalueExpression(e) || e->ty->kind == TyKind::LRef ? Value::Category::Lvalue : Value::Category::Rvalue;
+  if (boundTemporaries)
+    boundTemporaries->note(e, v.text);
   return v;
 }
 
@@ -485,6 +523,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         return {stringConstant(l), t};
       if (l->literalKind == TokenKind::Keyword)
         return {l->keyword == Kw::nullptr_ ? "null" : l->keyword == Kw::true_ ? "true" : "false", t};
+      if (t->kind == TyKind::Nullptr) // (a literal 0 that the checker took as the nullptr it is to be: --zero-null-warnings)
+        return {"null", t};
       if (t->kind == TyKind::Float)
       {
         std::string digits;
@@ -596,7 +636,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
               if (!cls || !isClass(cls) || !fieldAddress(cls, bound->decl, "null", addr, e))
                 unsupported(e, "a pointer to a member given as a template argument that is no field of its class");
               std::string r = newTemp();
-              fn += "  " + r + " = ptrtoint ptr " + addr + " to " + memberOffsetType() + "\n";
+              append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
               return {r, mp};
             }
           }
@@ -658,15 +698,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         const Ty* classTy = nullptr;
         if (global.owningClass(f))
         {
-          if (n->name.parts.size() > 1)
+          if (n->name.qualified())
           {
-            NamedType qualifier;
-            qualifier.kind = NodeKind::NamedType;
-            qualifier.token = n->token;
-            qualifier.name = n->name;
-            qualifier.name.parts.count -= 1;
-            TemplateArgs none;
-            const Ty* q = global.typeOfAstIn(&qualifier, typingContext(), currentArgs ? *currentArgs : none);
+            // (`&decltype(other)::make` too: until 2026-12-22 this instance's own function, silently)
+            const Ty* q = qualifierOf(n);
+            q = q ? types.unqualified(types.stripRef(q)) : nullptr;
             if (q && isClass(q))
               classTy = canonicalClass(q, e);
           }
@@ -690,17 +726,25 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (d && d->kind == NodeKind::VariableDecl && !locals.count(d))
       {
         const Ty* t = types.stripRef(declType(d));
-        if (!d->templateParams.empty() && isConstValue(static_cast<VariableDecl*>(d))) // (another is an object, read as one: variableTemplateObject)
+        std::string why;
+        if (!d->templateParams.empty())
         {
+          GlobalScope::clearConstantReason();
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
-          // (a class object: its constant object, whose address is its value as a class object's is)
-          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && isClass(object))
-            return {variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object};
+          why = GlobalScope::constantReason();
+        }
+        if (!d->templateParams.empty() && variableInstance(n, static_cast<VariableDecl*>(d), e).isConst) // (another is an object, read as one: variableTemplateObject)
+        {
+          // (a class object or an array: its constant object, whose address is its value)
+          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isClass(object) || object->kind == TyKind::Array))
+            return load(variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object, e);
           if (getenv("KPP_DEBUG_VT"))
             fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",
                     typingContext() ? nodeKindName(typingContext()->kind) : "null", currentArgs ? int(currentArgs->pairs.size()) : -1,
                     constContext ? nodeKindName(constContext->kind) : "null");
+          if (!why.empty())
+            fail(e, "a variable template whose value is not a constant (" + writtenName(d) + "): " + why);
           unsupported(e, "a variable template whose value is not a constant");
         }
         if (t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Enum || t->kind == TyKind::Char || t->kind == TyKind::Bool))
@@ -733,7 +777,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (t && t->kind == TyKind::Enum)
       {
         std::string r = newTemp(); // in an enum's methods `this` is the value
-        fn += "  " + r + " = load " + llType(t, e) + ", ptr " + p + "\n";
+        append(fn, "  ", r, " = load ", llType(t, e), ", ptr ", p, "\n");
         return {r, t};
       }
       return {p, e->ty};
@@ -840,7 +884,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           if (!cls || !fieldAddress(cls, field, "null", addr, e))
             unsupported(e, "the offset of a member that is not a field");
           std::string r = newTemp();
-          fn += "  " + r + " = ptrtoint ptr " + addr + " to i64\n";
+          append(fn, "  ", r, " = ptrtoint ptr ", addr, " to i64\n");
           return {r, e->ty};
         }
         if (which == "initializer")
@@ -887,14 +931,14 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         std::optional<Value> pointer = subscriptPointer(base, i, e); // (`scoped[i]` of a class with no operator[])
         if (!pointer)
-          return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+          return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true, operatorResult(e)), e);
         base = *pointer;
       }
       Value index = i->indexFirst ? written : subscriptIndex(i, e);
       if (base.ty->kind != TyKind::Pointer)
         unsupported(e, "indexing a non-pointer");
       std::string r = newTemp();
-      fn += "  " + r + " = getelementptr inbounds " + llType(base.ty->inner, e) + ", ptr " + base.text + ", i64 " + index.text + "\n";
+      append(fn, "  ", r, " = getelementptr inbounds ", llType(base.ty->inner, e), ", ptr ", base.text, ", i64 ", index.text, "\n");
       noteElementAlignment(base.text, r, base.ty->inner, e);
       return load(r, base.ty->inner, e);
     }
@@ -974,8 +1018,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           if (inner->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(inner)->isKeyword && P(static_cast<UnaryExpr*>(inner)->op) == P::Star)
           {
             std::string isNull = newTemp(), nullL = newLabel("typeid.null"), okL = newLabel("typeid.ok");
-            fn += "  " + isNull + " = icmp eq ptr " + object + ", null\n";
-            fn += "  br i1 " + isNull + ", label %" + nullL + ", label %" + okL + "\n";
+            append(fn, "  ", isNull, " = icmp eq ptr ", object, ", null\n");
+            append(fn, "  br i1 ", isNull, ", label %", nullL, ", label %", okL, "\n");
             startBlock(nullL);
             throwFromLibrary("throwBadTypeid", e, "typeid of the object a null pointer points to");
             blockTerminated = true;
@@ -1008,8 +1052,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       const StructInfo& info = structFor(infoTy, e);
       if (info.fieldDecls.size() < 2)
         unsupported(e, "a TypeInfo class without its name and identity fields");
-      fn += "  store ptr " + namePtr + ", ptr " + gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[0])) + "\n";
-      fn += "  store ptr " + identity + ", ptr " + gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[1])) + "\n";
+      append(fn, "  store ptr ", namePtr, ", ptr ", gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[0])), "\n");
+      append(fn, "  store ptr ", identity, ", ptr ", gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[1])), "\n");
       return {slot, infoTy, true};
     }
     case NodeKind::NoexceptExpr:
@@ -1031,6 +1075,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     {
       Expr* o = static_cast<NameofExpr*>(e)->operand;
       std::string text;
+      if (!o && static_cast<NameofExpr*>(e)->text == UINT32_MAX)
+        unsupported(e, "`__PRETTY_FUNCTION__` whose text the walk did not write", !holdsCheckerError(e)); // (the walk said why)
       if (!o)
         text = sym(static_cast<NameofExpr*>(e)->text);
       else if (o->kind == NodeKind::NameExpr)
@@ -1073,6 +1119,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (e->ty && isLambda(e->ty))
+        return constructClosure(e->ty, Span<Expr*>{&static_cast<CastExpr*>(e)->operand, 1}, "", e); // `(D)f`: a copy
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {
@@ -1099,6 +1147,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (c->castKind == Kw::static_cast_ && e->ty && isLambda(e->ty))
+        return constructClosure(e->ty, Span<Expr*>{&c->operand, 1}, "", e); // `static_cast<D>(f)`: a copy
       if (c->castKind != Kw::reinterpret_cast_ && e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
       {
         // `static_cast<A&&>(a)` with `A` = `const char (&)[6]` (forward's cast, a string literal to a forwarding template): the
@@ -1135,10 +1185,14 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (isClass(t))
       {
         std::string addr = newObjectSlot(t, e);
+        if (e == extendingObject)
+          extendingParts.insert(addr);
         directInitialize(addr, t, c->args, c->braced, e, !c->braced); // `T(list)`: the list is a constructor's argument
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (isLambda(t))
+        return constructClosure(t, c->args, "", e);
       if (t->kind == TyKind::Array) // (arrayTemporary makes one for a reference to an array, an aggregate's reference member and a pointer parameter: isArrayBraces)
         unsupported(e, "a temporary array (`" + types.toString(t, &symbols) + "{...}`) other than for a reference to an array or a pointer parameter");
       if (t->kind == TyKind::Vector && c->braced)
@@ -1229,16 +1283,26 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (named && named->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(named)->isPack && s->sizeofKind != Kw::alignof_)
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
+      GlobalScope::clearConstantReason();
       auto v = evalConst(e);
       // `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a template's instance: the
       // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
       // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
       // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
       if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
-        if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
-          return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
+        if (auto local = locals.find(named); local != locals.end())
+        {
+          const Ty* t = local->second.ty;
+          if (auto* object = static_cast<VariableDecl*>(named); t && t->isKnown() && !object->structuredBindings.empty() && s->type)
+            t = global.bindingType(object, static_cast<NamedType*>(s->type)->name.last().symbol, t); // (a binding's own type)
+          if (t && t->isKnown())
+            return {std::to_string(sizeOf(types.stripRef(t), e)), types.sizeType()};
+        }
       if (!v)
-        unsupported(e, "this sizeof");
+      {
+        std::string why = GlobalScope::constantReason();
+        fail(e, why.empty() ? "codegen does not support this sizeof yet" : "this sizeof is no constant the compiler could evaluate: " + why);
+      }
       return {std::to_string(*v), types.sizeType()};
     }
     case NodeKind::FoldExpr:
@@ -1272,11 +1336,24 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // and takes the built-in operator where none does. Until 2026-11-10 these three were the built-in ones
       // for every operand: a class's operator was never called, silently where the class converts to bool or
       // the comma fold's value is not used.
+      // The walk's word for it, read before its elements are typed below, one by one; foldCallsOperator's, which asks each
+      // operand's type for an operator of two such operands, only where no walk decided: `(v && ...)` of a Box and a Tag was
+      // the built-in one beside an `operator&&(Box, Tag)` until 2026-12-22, silently where both convert to bool.
       if (op == P::Comma || op == P::AndAnd || op == P::OrOr)
       {
-        std::vector<const Ty*> operandTypes;
-        eachOperand([&](Expr* x) { operandTypes.push_back(x->ty ? types.stripRef(x->ty) : nullptr); });
-        if (foldCallsOperator(f, op, operandTypes))
+        const bool mixed = f->mixed;
+        bool calls = f->call == OperatorCall::Function;
+        if (f->call == OperatorCall::Undecided)
+        {
+          std::vector<const Ty*> operandTypes;
+          eachOperand([&](Expr* x) { operandTypes.push_back(x->ty ? types.stripRef(x->ty) : nullptr); });
+          calls = foldCallsOperator(f, op, operandTypes);
+        }
+        // (foldOverOperators evaluates a right fold's operands before its first step, which is the innermost: the built-in
+        // operator evaluates what is right of it only where its left operand asks for it)
+        if (calls && mixed && right && op != P::Comma)
+          unsupported(e, "a right fold over " + std::string(op == P::AndAnd ? "`&&`" : "`||`") + " whose steps are the built-in operator and an operator function");
+        if (calls)
           return foldOverOperators(f, pattern, init, right, typePack);
       }
       if (op == P::Comma)
@@ -1315,15 +1392,15 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           Value v = convert(rvalue(x), types.boolType(), e, false, ConversionContext::Direct);
           keepOperandTemps(temps); // an operand runs only when the ones before did not decide
           std::string next = newLabel("fold.next");
-          fn += "  br i1 " + v.text + ", label %" + (isAnd ? next : endL) + ", label %" + (isAnd ? endL : next) + "\n";
-          phi += std::string(phi.empty() ? "" : ", ") + "[ " + (isAnd ? "false" : "true") + ", %" + currentBlock + " ]";
+          append(fn, "  br i1 ", v.text, ", label %", (isAnd ? next : endL), ", label %", (isAnd ? endL : next), "\n");
+          append(phi, std::string(phi.empty() ? "" : ", "), "[ ", (isAnd ? "false" : "true"), ", %", currentBlock, " ]");
           startBlock(next);
         });
-        phi += std::string(phi.empty() ? "" : ", ") + "[ " + (isAnd ? "true" : "false") + ", %" + currentBlock + " ]";
+        append(phi, std::string(phi.empty() ? "" : ", "), "[ ", (isAnd ? "true" : "false"), ", %", currentBlock, " ]");
         emitBranch(endL);
         startBlock(endL);
         std::string r = newTemp();
-        fn += "  " + r + " = phi i1 " + phi + "\n";
+        append(fn, "  ", r, " = phi i1 ", phi, "\n");
         return {r, types.boolType()};
       }
       if (isAssignment(op))
@@ -1377,40 +1454,22 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           Value v = rvalue(beside);
           return isClass(t) || isLambda(t) || v.ty == t ? v : convert(v, t, e, false, ConversionContext::Copy);
         }
-      Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
-      coverCondition(c->cond, cond.text);
-      std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-      fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
       // A closure is an object as a class is (`c ? make(1) : make(2)` of one lambda's type): until
       // 2026-11-07 it took the scalars' path below, a phi of the closure's struct given the branches'
       // addresses, which clang rejected (thread J's lambda generator).
-      bool object = isClass(t) || isLambda(t);
-      const Ty* thenObject = object ? conditionalObject(c->then, t, e) : nullptr;
-      const Ty* elseObject = object ? conditionalObject(c->else_, t, e) : nullptr;
-      if (thenObject && elseObject)
-      {
-        // Both branches name objects (`cond ? a : b` with lvalues or references): the result
-        // is one of them, not a copy.
-        size_t temps = statementTemps.size();
-        startBlock(tL);
-        std::string a = conditionalAddress(c->then, thenObject, t, e);
-        keepOperandTemps(temps);
-        std::string aEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(eL);
-        std::string b = conditionalAddress(c->else_, elseObject, t, e);
-        keepOperandTemps(temps);
-        std::string bEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(jL);
-        std::string r = newTemp();
-        fn += "  " + r + " = phi ptr [ " + a + ", %" + aEnd + " ], [ " + b + ", %" + bEnd + " ]\n";
-        return {r, t, false};
-      }
+      const bool object = isClass(t) || isLambda(t);
+      if (std::optional<std::string> place = object ? conditionalPlace(c) : std::nullopt)
+        return {*place, t, false}; // (one of its operands, not a copy)
+      Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
+      coverCondition(c->cond, cond.text);
+      std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
+      append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
       if (object)
       {
         // Both branches build the one temporary (a copy of an lvalue, or the value itself).
         std::string slot = newObjectSlot(t, e);
+        if (e == extendingObject)
+          extendingParts.insert(slot);
         size_t temps = statementTemps.size();
         startBlock(tL);
         initializeFrom(slot, t, c->then, e);
@@ -1430,6 +1489,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // clang's of int64; MMX's __m64 takes a 64-bit integer's bits, as a conversion does.
       auto branchValue = [&](Expr* x) -> Value
       {
+        if (e->ty->isReference() && conditionalConverts(x, e->ty, e)) // `first ? count : counter` with `operator i32&()`
+          return load(conditionalAddress(x, withCurrentArgs(types.unqualified(types.stripRef(x->ty))), e->ty, e), e->ty, e);
         Value v = rvalue(x);
         if (t->kind == TyKind::Void)
           return v;
@@ -1463,7 +1524,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (t->kind == TyKind::Void)
         return {"", t};
       std::string r = newTemp();
-      fn += "  " + r + " = phi " + llType(t, e) + " [ " + a.text + ", %" + aEnd + " ], [ " + b.text + ", %" + bEnd + " ]\n";
+      append(fn, "  ", r, " = phi ", llType(t, e), " [ ", a.text, ", %", aEnd, " ], [ ", b.text, ", %", bEnd, " ]\n");
       return {r, t};
     }
     case NodeKind::NewExpr:
@@ -1504,8 +1565,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         {
           std::string isNull = newTemp(), buildL = newLabel("new.build");
           endL = newLabel("new.end");
-          fn += "  " + isNull + " = icmp eq ptr " + r + ", null\n";
-          fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + buildL + "\n";
+          append(fn, "  ", isNull, " = icmp eq ptr ", r, ", null\n");
+          append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", buildL, "\n");
           blockTerminated = true;
           startBlock(buildL);
           buildTemps = statementTemps.size();
@@ -1643,8 +1704,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // `delete p` with p null does nothing (C++): no destructor runs on address 0.
         std::string isNull = newTemp(), objectL = newLabel("delete.object"), endL = newLabel("delete.end");
-        fn += "  " + isNull + " = icmp eq ptr " + p.text + ", null\n";
-        fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + objectL + "\n";
+        append(fn, "  ", isNull, " = icmp eq ptr ", p.text, ", null\n");
+        append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", objectL, "\n");
         blockTerminated = true;
         startBlock(objectL);
         // Through a base with a virtual destructor the object may be of a class that has this
@@ -1657,21 +1718,21 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           std::string vptr = newTemp(), slot = newTemp(), offset = newTemp(), bytes = newTemp(), back = newTemp(), deleterSlot = newTemp();
           block = newTemp();
           deleter = newTemp();
-          fn += "  " + vptr + " = load ptr, ptr " + p.text + vptrAccess(sh.sanitizeThread) + "\n";
-          fn += "  " + slot + " = getelementptr inbounds ptr, ptr " + vptr + ", i64 -2\n";
-          fn += "  " + offset + " = load ptr, ptr " + slot + "\n";
-          fn += "  " + bytes + " = ptrtoint ptr " + offset + " to i64\n";
-          fn += "  " + back + " = sub i64 0, " + bytes + "\n";
-          fn += "  " + block + " = getelementptr i8, ptr " + p.text + ", i64 " + back + "\n";
-          fn += "  " + deleterSlot + " = getelementptr inbounds ptr, ptr " + vptr + ", i64 -3\n";
-          fn += "  " + deleter + " = load ptr, ptr " + deleterSlot + "\n";
+          append(fn, "  ", vptr, " = load ptr, ptr ", p.text, vptrAccess(sh.sanitizeThread), "\n");
+          append(fn, "  ", slot, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 -2\n");
+          append(fn, "  ", offset, " = load ptr, ptr ", slot, "\n");
+          append(fn, "  ", bytes, " = ptrtoint ptr ", offset, " to i64\n");
+          append(fn, "  ", back, " = sub i64 0, ", bytes, "\n");
+          append(fn, "  ", block, " = getelementptr i8, ptr ", p.text, ", i64 ", back, "\n");
+          append(fn, "  ", deleterSlot, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 -3\n");
+          append(fn, "  ", deleter, " = load ptr, ptr ", deleterSlot, "\n");
         }
         destroy(p.text, p.ty->inner, e, true);
         if (!deleter.empty())
         {
           std::string isFree = newTemp(), freeL = newLabel("delete.free"), ownL = newLabel("delete.own");
-          fn += "  " + isFree + " = icmp eq ptr " + deleter + ", null\n";
-          fn += "  br i1 " + isFree + ", label %" + freeL + ", label %" + ownL + "\n";
+          append(fn, "  ", isFree, " = icmp eq ptr ", deleter, ", null\n");
+          append(fn, "  br i1 ", isFree, ", label %", freeL, ", label %", ownL, "\n");
           blockTerminated = true;
           startBlock(ownL);
           emitCall("", "void " + deleter + "(ptr " + block + ")", false);
@@ -1696,8 +1757,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // FunctionImpl's `delete (F*)target` of a closure: its captures by value are destroyed.
         std::string isNull = newTemp(), objectL = newLabel("delete.object"), endL = newLabel("delete.end");
-        fn += "  " + isNull + " = icmp eq ptr " + p.text + ", null\n";
-        fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + objectL + "\n";
+        append(fn, "  ", isNull, " = icmp eq ptr ", p.text, ", null\n");
+        append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", objectL, "\n");
         blockTerminated = true;
         startBlock(objectL);
         destroy(p.text, p.ty->inner, e);
@@ -1713,8 +1774,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // The class's own operator delete, not called for a null pointer (as clang has it).
         std::string isNull = newTemp(), objectL = newLabel("delete.object"), endL = newLabel("delete.end");
-        fn += "  " + isNull + " = icmp eq ptr " + p.text + ", null\n";
-        fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + objectL + "\n";
+        append(fn, "  ", isNull, " = icmp eq ptr ", p.text, ", null\n");
+        append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", objectL, "\n");
         blockTerminated = true;
         startBlock(objectL);
         emitCall("", deallocationCall(d->deallocator, d->sizedDeallocation ? std::to_string(sizeOf(p.ty->inner, e)) : "", p.ty->inner, p.text,
@@ -1730,8 +1791,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // The global operator delete, not called for a null pointer (as clang has it).
         std::string isNull = newTemp(), objectL = newLabel("delete.object"), endL = newLabel("delete.end");
-        fn += "  " + isNull + " = icmp eq ptr " + p.text + ", null\n";
-        fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + objectL + "\n";
+        append(fn, "  ", isNull, " = icmp eq ptr ", p.text, ", null\n");
+        append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", objectL, "\n");
         blockTerminated = true;
         startBlock(objectL);
         const Ty* pointee = types.unqualified(p.ty->inner);
@@ -1759,9 +1820,9 @@ auto codegen::Emitter::deallocationCall(FunctionDecl* f, const std::string& size
     unsupported(at, "the operator delete chosen for a class that does not declare it");
   std::string text = "void " + useFunction(f, allocationArgs(f, in, own, at), in, at) + "(ptr " + block;
   if (!size.empty())
-    text += ", i64 " + size;
+    append(text, ", i64 ", size);
   for (const std::string& x : extra)
-    text += ", " + x;
+    append(text, ", ", x);
   return text + ")";
 }
 
@@ -1771,7 +1832,7 @@ auto codegen::Emitter::allocationArgs(FunctionDecl* f, const Ty* in, Span<const 
   if (f->templateParams.empty())
     return args;
   if (own.size() != f->templateParams.size()) // (a class's own template, which the type checker refuses)
-    unsupported(at, "a call of " + qualifiedName(f) + " whose template arguments the type checker did not deduce");
+    unsupported(at, "a call of " + writtenName(f) + " whose template arguments the type checker did not deduce");
   for (size_t i = 0; i < own.size(); ++i)
     args.pairs.push_back({f->templateParams[i], withCurrentArgs(own[i])});
   return args;
@@ -1863,7 +1924,7 @@ auto codegen::Emitter::deleterFor(const Ty* key, const std::string& irName, std:
   std::string name = "@\"delete." + irName + "\"";
   std::string call = f ? deallocationCall(f, sized ? std::to_string(sizeOf(key, at)) : "", owner, "%block", {}, at)
                        : globalFreeCall("%block", std::to_string(sizeOf(key, at)), false, at, heapOverAligned(key, at) ? alignOf(key, at) : 0);
-  definitions += "$" + name.substr(1) + " = comdat any\ndefine linkonce_odr void " + name + "(ptr %block) comdat {\nentry:\n  call " + call + "\n  ret void\n}\n";
+  append(definitions, "$", name.substr(1), " = comdat any\ndefine linkonce_odr void ", name, "(ptr %block) comdat {\nentry:\n  call ", call, "\n  ret void\n}\n");
   return name;
 }
 
@@ -1883,7 +1944,7 @@ auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
     unsupported(at, "the object " + types.toString(bound, &symbols) + " given as a template argument");
   std::string name = "@\"template.object." + types.toString(bound, &symbols) + "\"";
   if (declaredNames.claim(name))
-    decls += "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant " + llType(cls, at) + " " + *text + ", comdat\n";
+    append(decls, "$", name.substr(1), " = comdat any\n", name, " = linkonce_odr constant ", llType(cls, at), " ", *text, ", comdat\n");
   return name;
 }
 
@@ -1928,8 +1989,8 @@ auto codegen::Emitter::alignedAllocBytesCall(const std::string& bytes, uint64_t 
 {
   // (at least one byte, as malloc's block for new[] of no elements: aligned_alloc of 0 may give null, which is BadAlloc)
   std::string isEmpty = newTemp(), size = newTemp();
-  fn += "  " + isEmpty + " = icmp eq i64 " + bytes + ", 0\n";
-  fn += "  " + size + " = select i1 " + isEmpty + ", i64 1, i64 " + bytes + "\n";
+  append(fn, "  ", isEmpty, " = icmp eq i64 ", bytes, ", 0\n");
+  append(fn, "  ", size, " = select i1 ", isEmpty, ", i64 1, i64 ", bytes, "\n");
   if (sh.target.windows())
   {
     if (declaredNames.claim("@_aligned_malloc"))
@@ -1940,8 +2001,8 @@ auto codegen::Emitter::alignedAllocBytesCall(const std::string& bytes, uint64_t 
     decls += "declare ptr @aligned_alloc(i64, i64)\n";
   // (C11's aligned_alloc: a size its alignment divides; new[]'s byte count is below 2^63, so the rounding cannot wrap)
   std::string up = newTemp(), rounded = newTemp();
-  fn += "  " + up + " = add i64 " + size + ", " + std::to_string(align - 1) + "\n";
-  fn += "  " + rounded + " = and i64 " + up + ", " + std::to_string(~(align - 1)) + "\n";
+  append(fn, "  ", up, " = add i64 ", size, ", ", decimal(align - 1), "\n");
+  append(fn, "  ", rounded, " = and i64 ", up, ", ", decimal(~(align - 1)), "\n");
   return "ptr @aligned_alloc(i64 " + std::to_string(align) + ", i64 " + rounded + ")";
 }
 
@@ -2001,7 +2062,7 @@ auto codegen::Emitter::enterBranchBesideThrow(ConditionalExpr* c) -> Expr*
   coverCondition(c->cond, cond.text);
   std::string on = newLabel("cond.on"), leaves = newLabel("cond.throw");
   bool thenThrows = beside == c->else_;
-  fn += "  br i1 " + cond.text + ", label %" + (thenThrows ? leaves : on) + ", label %" + (thenThrows ? on : leaves) + "\n";
+  append(fn, "  br i1 ", cond.text, ", label %", (thenThrows ? leaves : on), ", label %", (thenThrows ? on : leaves), "\n");
   // (What the throw's operand made is not made on the way on, and what the condition made is still there: the
   // throw destroys the statement's temporaries on its way out (emitThrow's destroyTemps), which left the list empty,
   // and a resize grew it again with empty records, kpp's crash on `c ? 1 : throw 2` where c made an object with a
@@ -2020,7 +2081,7 @@ auto codegen::Emitter::conditionalOfBranches(ConditionalExpr* c) -> Value
   Value cond = convert(rvalue(c->cond), types.boolType(), c, false, ConversionContext::Direct);
   coverCondition(c->cond, cond.text);
   std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-  fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
+  append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
   size_t temps = statementTemps.size();
   // Each branch's value kept in a slot of its own type, the two met where they join, converted
   // there to their common type: which branch ran picks one (no conversion has side effects).
@@ -2035,8 +2096,8 @@ auto codegen::Emitter::conditionalOfBranches(ConditionalExpr* c) -> Value
     if (vt->kind != TyKind::Void)
     {
       slot = "%condbranch" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca " + llType(vt, c) + "\n";
-      fn += "  store " + llType(vt, c) + " " + v.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ", llType(vt, c), "\n");
+      append(fn, "  store ", llType(vt, c), " ", v.text, ", ptr ", slot, "\n");
     }
     end = currentBlock;
     emitBranch(jL);
@@ -2063,10 +2124,10 @@ auto codegen::Emitter::conditionalOfBranches(ConditionalExpr* c) -> Value
   if (!ct)
     unsupported(c, "a conditional of " + types.toString(a.ty, &symbols) + " and " + types.toString(b.ty, &symbols) + " whose type the checker could not tell");
   std::string took = newTemp();
-  fn += "  " + took + " = phi i1 [ true, %" + aEnd + " ], [ false, %" + bEnd + " ]\n";
+  append(fn, "  ", took, " = phi i1 [ true, %", aEnd, " ], [ false, %", bEnd, " ]\n");
   Value ca = convert(load(slotA, a.ty, c), ct, c), cb = convert(load(slotB, b.ty, c), ct, c);
   std::string r = newTemp();
-  fn += "  " + r + " = select i1 " + took + ", " + llType(ct, c) + " " + ca.text + ", " + llType(ct, c) + " " + cb.text + "\n";
+  append(fn, "  ", r, " = select i1 ", took, ", ", llType(ct, c), " ", ca.text, ", ", llType(ct, c), " ", cb.text, "\n");
   return {r, ct};
 }
 
@@ -2129,7 +2190,7 @@ auto codegen::Emitter::throwFromLibrary(const char* name, Node* at, const std::s
 
 auto codegen::Emitter::missingOperator(Node* at, const Ty* cls, const std::string& name) -> void
 {
-  std::string className = qualifiedName(cls->decl);
+  std::string className = writtenName(cls->decl);
   if (name == "operator+=" && (global.isLibraryClass(cls, "String") || global.isLibraryClass(cls, "WString")))
     fail(at, className + " has no operator+=: `<<` appends to a " + className + " (docs/stdlib/text.md; design.md 14)");
   // A range-for's `__begin != __end` (iteratorLoop): the program's error, C++'s too, not a construct to build.
@@ -2144,8 +2205,8 @@ auto codegen::Emitter::checkAllocation(const std::string& block, Node* at) -> vo
   // (C++'s operator new throws std::bad_alloc when it cannot have the block, [basic.stc.dynamic.allocation]
   // 3; until 2026-11-06 the object was built at the null pointer malloc gave.)
   std::string isNull = newTemp(), okL = newLabel("new.ok"), failL = newLabel("new.fail");
-  fn += "  " + isNull + " = icmp eq ptr " + block + ", null\n";
-  fn += "  br i1 " + isNull + ", label %" + failL + ", label %" + okL + "\n";
+  append(fn, "  ", isNull, " = icmp eq ptr ", block, ", null\n");
+  append(fn, "  br i1 ", isNull, ", label %", failL, ", label %", okL, "\n");
   startBlock(failL);
   allocationFailure(at, "new could not have the block it needs: malloc gave none");
   startBlock(okL);
@@ -2236,16 +2297,16 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     // (allocationFailure), never a size that wrapped and a block too small.
     uint64_t element = std::max<uint64_t>(sizeOf(t, n), 1);
     std::string bad = newTemp();
-    fn += "  " + bad + " = icmp ugt i64 " + count + ", " + std::to_string((uint64_t(INT64_MAX) - cookie) / element) + "\n";
+    append(fn, "  ", bad, " = icmp ugt i64 ", count, ", ", decimal((uint64_t(INT64_MAX) - cookie) / element), "\n");
     if (!list.empty())
     {
       std::string fewer = newTemp(), either = newTemp();
-      fn += "  " + fewer + " = icmp ult i64 " + count + ", " + std::to_string(runs.size()) + "\n";
-      fn += "  " + either + " = or i1 " + bad + ", " + fewer + "\n";
+      append(fn, "  ", fewer, " = icmp ult i64 ", count, ", ", decimal(runs.size()), "\n");
+      append(fn, "  ", either, " = or i1 ", bad, ", ", fewer, "\n");
       bad = either;
     }
     std::string okL = newLabel("newarray.ok"), failL = newLabel("newarray.fail");
-    fn += "  br i1 " + bad + ", label %" + failL + ", label %" + okL + "\n";
+    append(fn, "  br i1 ", bad, ", label %", failL, ", label %", okL, "\n");
     startBlock(failL);
     if (!nullL.empty())
     {
@@ -2258,12 +2319,12 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   }
   ensureMalloc();
   std::string bytes = newTemp();
-  fn += "  " + bytes + " = mul i64 " + count + ", " + stride + "\n";
+  append(fn, "  ", bytes, " = mul i64 ", count, ", ", stride, "\n");
   std::string total = bytes;
   if (cookie)
   {
     total = newTemp();
-    fn += "  " + total + " = add i64 " + bytes + ", " + std::to_string(cookie) + "\n";
+    append(fn, "  ", total, " = add i64 ", bytes, ", ", decimal(cookie), "\n");
   }
   std::string block;
   std::vector<std::string> placed; // the placement arguments as the class's operator new[] took them
@@ -2282,8 +2343,8 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     if (!nullL.empty())
     {
       std::string isNull = newTemp(), buildL = newLabel("newarray.build");
-      fn += "  " + isNull + " = icmp eq ptr " + block + ", null\n";
-      fn += "  br i1 " + isNull + ", label %" + nullL + ", label %" + buildL + "\n";
+      append(fn, "  ", isNull, " = icmp eq ptr ", block, ", null\n");
+      append(fn, "  br i1 ", isNull, ", label %", nullL, ", label %", buildL, "\n");
       nullFrom.push_back(currentBlock);
       blockTerminated = true;
       startBlock(buildL);
@@ -2312,10 +2373,10 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   if (cookie)
   {
     base = newTemp();
-    fn += "  " + base + " = getelementptr inbounds i8, ptr " + block + ", i64 " + std::to_string(cookie) + "\n";
+    append(fn, "  ", base, " = getelementptr inbounds i8, ptr ", block, ", i64 ", decimal(cookie), "\n");
     std::string countAddr = newTemp();
-    fn += "  " + countAddr + " = getelementptr inbounds i8, ptr " + base + ", i64 -8\n";
-    fn += "  store i64 " + count + ", ptr " + countAddr + "\n";
+    append(fn, "  ", countAddr, " = getelementptr inbounds i8, ptr ", base, ", i64 -8\n");
+    append(fn, "  store i64 ", count, ", ptr ", countAddr, "\n");
   }
   // An element's constructor or an initializer of the list that throws leaves with the elements
   // built so far destroyed, the last first, and the block freed ([expr.new] 26), as one object's
@@ -2343,8 +2404,8 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   if (released)
     statementTemps.push_back(allocation);
   std::string builtSlot = "%v" + std::to_string(temp++);
-  allocas += "  " + builtSlot + " = alloca i64\n";
-  fn += "  store i64 0, ptr " + builtSlot + "\n";
+  append(allocas, "  ", builtSlot, " = alloca i64\n");
+  append(fn, "  store i64 0, ptr ", builtSlot, "\n");
   bool counted = needsDestruction(t, n);
   if (counted)
   {
@@ -2359,12 +2420,12 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     // (pointers to a data member: all ones, -1, their null; storeZero's)
     if (declaredNames.claim("@llvm.memset.p0.i64"))
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
-    fn += "  call void @llvm.memset.p0.i64(ptr " + base + ", i8 " + (isDataMemberPointer(t) ? "-1" : "0") + ", i64 " + bytes + ", i1 false)\n";
+    append(fn, "  call void @llvm.memset.p0.i64(ptr ", base, ", i8 ", (isDataMemberPointer(t) ? "-1" : "0"), ", i64 ", bytes, ", i1 false)\n");
   }
   for (size_t i = 0; i < runs.size(); ++i)
   {
     std::string element = newTemp();
-    fn += "  " + element + " = getelementptr inbounds " + llType(t, n) + ", ptr " + base + ", i64 " + std::to_string(i) + "\n";
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(t, n), ", ptr ", base, ", i64 ", decimal(i), "\n");
     auto [first, take] = runs[i];
     if (take == 1 && initializesWhole(t, list[first], n))
       initializeFrom(element, t, list[first], n);
@@ -2376,31 +2437,33 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
       initializeFromElided(element, t, Span<Expr*>{list.begin() + first, uint32_t(take)}, n);
     }
     if (counted)
-      fn += "  store i64 " + std::to_string(i + 1) + ", ptr " + builtSlot + "\n";
+      append(fn, "  store i64 ", decimal(i + 1), ", ptr ", builtSlot, "\n");
   }
   bool rest = !known || uint64_t(*known) > runs.size();
   if (rest && !scalar && (valueInit || needsConstruction(t, n)))
   {
-    fn += "  store i64 " + std::to_string(runs.size()) + ", ptr " + builtSlot + "\n";
+    append(fn, "  store i64 ", decimal(runs.size()), ", ptr ", builtSlot, "\n");
     std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
     emitBranch(loopL);
     startBlock(loopL);
     std::string index = newTemp(), done = newTemp();
-    fn += "  " + index + " = load i64, ptr " + builtSlot + "\n";
-    fn += "  " + done + " = icmp uge i64 " + index + ", " + count + "\n";
-    fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+    append(fn, "  ", index, " = load i64, ptr ", builtSlot, "\n");
+    append(fn, "  ", done, " = icmp uge i64 ", index, ", ", count, "\n");
+    append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
     startBlock(bodyL);
     std::string element = newTemp();
-    fn += "  " + element + " = getelementptr inbounds " + llType(t, n) + ", ptr " + base + ", i64 " + index + "\n";
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(t, n), ", ptr ", base, ", i64 ", index, "\n");
+    size_t temps = statementTemps.size();
     if (isClass(t))
       defaultConstruct(element, t, n);
     else if (global.enumWithConstructors(t))
       constructEnum(element, t, {}, n);
     else
       constructArray(element, t, n);
+    destroyTempsFrom(temps); // (its default arguments', before the next element is built: [class.temporary] 5)
     std::string next = newTemp();
-    fn += "  " + next + " = add i64 " + index + ", 1\n";
-    fn += "  store i64 " + next + ", ptr " + builtSlot + "\n";
+    append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+    append(fn, "  store i64 ", next, ", ptr ", builtSlot, "\n");
     emitBranch(loopL);
     startBlock(endL);
   }
@@ -2412,13 +2475,13 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   keepOperandTemps(mark);
   std::string incoming;
   for (const std::string& from : nullFrom)
-    incoming += (incoming.empty() ? "[ null, %" : ", [ null, %") + from + " ]";
+    append(incoming, (incoming.empty() ? "[ null, %" : ", [ null, %"), from, " ]");
   if (!blockTerminated)
-    incoming += ", [ " + base + ", %" + currentBlock + " ]";
+    append(incoming, ", [ ", base, ", %", currentBlock, " ]");
   emitBranch(nullL);
   startBlock(nullL);
   std::string result = newTemp();
-  fn += "  " + result + " = phi ptr " + incoming + "\n";
+  append(fn, "  ", result, " = phi ptr ", incoming, "\n");
   return result;
 }
 
@@ -2440,8 +2503,8 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
   {
     // The class's own operator delete[], not called for a null pointer (as clang has it).
     std::string isNull = newTemp(), callL = newLabel("delete.array"), endL = newLabel("delete.end");
-    fn += "  " + isNull + " = icmp eq ptr " + p + ", null\n";
-    fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + callL + "\n";
+    append(fn, "  ", isNull, " = icmp eq ptr ", p, ", null\n");
+    append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", callL, "\n");
     blockTerminated = true;
     startBlock(callL);
     emitCall("", dealloc ? deallocationCall(dealloc, "", t, p, alignment, at) : globalFreeCall(p, "", true, at, overAligned), false);
@@ -2450,16 +2513,16 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
     return;
   }
   std::string isNull = newTemp(), arrayL = newLabel("delete.array"), endL = newLabel("delete.end");
-  fn += "  " + isNull + " = icmp eq ptr " + p + ", null\n";
-  fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + arrayL + "\n";
+  append(fn, "  ", isNull, " = icmp eq ptr ", p, ", null\n");
+  append(fn, "  br i1 ", isNull, ", label %", endL, ", label %", arrayL, "\n");
   blockTerminated = true;
   startBlock(arrayL);
   std::string countAddr = newTemp(), count = newTemp();
-  fn += "  " + countAddr + " = getelementptr inbounds i8, ptr " + p + ", i64 -8\n";
-  fn += "  " + count + " = load i64, ptr " + countAddr + "\n";
+  append(fn, "  ", countAddr, " = getelementptr inbounds i8, ptr ", p, ", i64 -8\n");
+  append(fn, "  ", count, " = load i64, ptr ", countAddr, "\n");
   forEachElement(p, t, "0", count, true, at, [&](const std::string& element) { destroy(element, t, at); });
   std::string block = newTemp();
-  fn += "  " + block + " = getelementptr inbounds i8, ptr " + p + ", i64 -" + std::to_string(cookie) + "\n";
+  append(fn, "  ", block, " = getelementptr inbounds i8, ptr ", p, ", i64 -", decimal(cookie), "\n");
   if (dealloc)
   {
     std::string size;
@@ -2468,8 +2531,8 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
       // The size operator new[] was asked for: the elements' and the cookie's.
       std::string bytes = newTemp();
       size = newTemp();
-      fn += "  " + bytes + " = mul i64 " + count + ", " + std::to_string(sizeOf(t, at)) + "\n";
-      fn += "  " + size + " = add i64 " + bytes + ", " + std::to_string(cookie) + "\n";
+      append(fn, "  ", bytes, " = mul i64 ", count, ", ", decimal(sizeOf(t, at)), "\n");
+      append(fn, "  ", size, " = add i64 ", bytes, ", ", decimal(cookie), "\n");
     }
     emitCall("", deallocationCall(dealloc, size, t, block, alignment, at), false);
   }
@@ -2477,8 +2540,8 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
   {
     // The global operator delete[] with the size operator new[] was asked for.
     std::string bytes = newTemp(), size = newTemp();
-    fn += "  " + bytes + " = mul i64 " + count + ", " + std::to_string(sizeOf(t, at)) + "\n";
-    fn += "  " + size + " = add i64 " + bytes + ", " + std::to_string(cookie) + "\n";
+    append(fn, "  ", bytes, " = mul i64 ", count, ", ", decimal(sizeOf(t, at)), "\n");
+    append(fn, "  ", size, " = add i64 ", bytes, ", ", decimal(cookie), "\n");
     emitCall("", globalFreeCall(block, size, true, at, overAligned), false);
   }
   else
@@ -2495,7 +2558,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value v = convert(rvalue(u->operand), types.boolType(), u, false, ConversionContext::Direct);
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + v.text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", v.text, ", true\n");
       return {r, types.boolType()};
     }
     unsupported(u, "this keyword operator");
@@ -2510,19 +2573,14 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     // (`&Proto::read` in a member of the class template: this instance's class, not the
     // template's own parameters the shared expression was typed with.)
     const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
-    if (cls && types.isDependent(cls) && n->name.parts.size() > 1)
+    if (cls && types.isDependent(cls) && n->name.qualified())
     {
       // `&T::luaNewIndex` in LuaBinder<T>: typed with the declaring template's own parameters
       // (LuaPrototypeTemplate<TemplateType, ...>), which this instance does not bind; the
       // qualifier under this instance's arguments names the class.
-      QualifiedName qualifier = n->name;
-      qualifier.parts.count -= 1;
-      NamedType tmp{};
-      tmp.kind = NodeKind::NamedType;
-      tmp.token = n->token;
-      tmp.name = qualifier;
-      TemplateArgs none;
-      if (const Ty* q = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none); q && isClass(q) && !types.isDependent(q))
+      const Ty* q = qualifierOf(n);
+      q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+      if (q && isClass(q) && !types.isDependent(q))
         cls = q;
     }
     if (const Ty* closure = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
@@ -2606,7 +2664,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     if (!fieldAddress(cls, d, "null", addr, u))
       unsupported(u, "a pointer to a member that is not a field");
     std::string r = newTemp();
-    fn += "  " + r + " = ptrtoint ptr " + addr + " to " + memberOffsetType() + "\n";
+    append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
     return {r, mp};
   }
   if (op == P::Amp && u->operand->kind == NodeKind::NameExpr && static_cast<NameExpr*>(u->operand)->resolved &&
@@ -2629,7 +2687,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       const Ty* cls = types.unqualified(ot);
       const Ty* foundIn = nullptr;
       if (!declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
-        return callRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true), u);
+        return operatorRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true, operatorResult(u)), u);
       const Ty* rt = u->ty ? types.stripRef(u->ty) : nullptr;
       if (!rt || rt->kind != TyKind::Pointer || !rt->inner || types.unqualified(rt->inner) != cls)
         unsupported(u, "a unary operator& that is no member function");
@@ -2638,8 +2696,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   }
   if (op == P::Star)
   {
-    // `*g` with a free operator*(const G&), the one the checker chose.
-    if (FunctionDecl* chosen = isClass(types.stripRef(u->operand->ty)) && !u->calleeMember ? recordedOperator(u) : nullptr)
+    if (FunctionDecl* chosen = freeDereference(u))
     {
       Expr* operand = u->operand;
       return callChosenOperator(u, chosen, false, Span<Expr*>{&operand, 1});
@@ -2654,7 +2711,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         if (std::optional<Value> pointer = toPointer(p, u))
           p = *pointer;
       if (isClass(p.ty))
-        return callRvalue(operatorCall(p, operatorName(P::Star), {}, u, true), u);
+        return operatorRvalue(operatorCall(p, operatorName(P::Star), {}, u, true, operatorResult(u)), u);
     }
     if (p.ty->kind != TyKind::Pointer)
       unsupported(u, "* on something that is not a pointer");
@@ -2699,11 +2756,13 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           ret = declType(pf)->inner;
         }
         std::string argText = "ptr " + thisArg;
-        std::string resultAddr;
+        std::string resultAddr = s.hasSret ? operatorResult(u) : std::string();
+        const bool inPlace = !resultAddr.empty(); // (`T old = x++;`)
         if (s.hasSret)
         {
-          resultAddr = newObjectSlot(ret, u);
-          argText += ", ptr " + resultAddr;
+          if (!inPlace)
+            resultAddr = newObjectSlot(ret, u);
+          append(argText, ", ptr ", resultAddr);
         }
         argText += ", i32 0";
         std::string sig = s.returnType + " ";
@@ -2711,15 +2770,15 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         if (s.returnType == "void")
         {
           emitCall("", sig + fname + "(" + argText + ")", mayThrow);
-          if (s.hasSret)
+          if (s.hasSret && !inPlace)
             statementTemps.push_back({resultAddr, ret}); // not before: a call that throws built no result to destroy
-          return s.hasSret ? callRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
+          return s.hasSret ? operatorRvalue({resultAddr, ret, !inPlace}, u) : Value{"", types.voidType(), false};
         }
         std::string r = newTemp();
         emitCall(r + " = ", sig + fname + "(" + argText + ")", mayThrow);
-        return callRvalue({r, ret, false}, u);
+        return operatorRvalue({r, ret, false}, u);
       }
-      return callRvalue(operatorCall(o, opName, {}, u, true), u);
+      return operatorRvalue(operatorCall(o, opName, {}, u, true, operatorResult(u)), u);
     }
     // `++direction`, `direction++` with an operator function declared for the enumeration: the one
     // the checker chose (Walker::enumUnaryOperator), never the built-in increment, which C++ does
@@ -2751,7 +2810,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         {
           global.deduceArgs(chosen, argTypes, fnArgs);
           if (fnArgs.pairs.size() < chosen->templateParams.size() + (classTy ? classTy->args.size() : 0))
-            unsupported(u, "a call to " + qualifiedName(chosen) + " whose template arguments could not be deduced");
+            unsupported(u, "a call to " + writtenName(chosen) + " whose template arguments could not be deduced");
         }
         const Ty* ft;
         Signature s;
@@ -2760,7 +2819,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           ArgsScope scope(*this, &fnArgs);
           ft = declType(chosen);
           if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef)
-            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
+            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + writtenName(chosen) +
                              " takes no reference to the operand and an int");
           s = signatureOf(chosen);
           intType = llType(ft->args[1], u);
@@ -2773,18 +2832,18 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           resultAddr = newObjectSlot(ret, u);
           argText = "ptr " + resultAddr + ", ";
         }
-        argText += "ptr " + lvalue(u->operand) + ", " + intType + " 0";
+        append(argText, "ptr ", lvalue(u->operand), ", ", intType, " 0");
         bool mayThrow = callMayThrow(chosen, fnArgs, false);
         if (s.returnType == "void")
         {
           emitCall("", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
           if (s.hasSret)
             statementTemps.push_back({resultAddr, ret}); // (after the call: one that throws built no result)
-          return s.hasSret ? callRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
+          return s.hasSret ? operatorRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
         }
         std::string r = newTemp();
         emitCall(r + " = ", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
-        return callRvalue({r, ret, false}, u);
+        return operatorRvalue({r, ret, false}, u);
       }
     }
     std::string addr = lvalue(u->operand);
@@ -2822,7 +2881,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     // On the object's const as the checker typed it (`~blankPosition` of a const one captured by
     // reference: `const BaseClass& operator~() const`).
     const Ty* object = constObject(u->operand) ? types.qualified(ct, true, ct->isVolatile) : ct;
-    if (FunctionDecl* member = findMemberFunction(ct, operatorName(op), {}, object, u, &in))
+    if (FunctionDecl* member = findMemberFunction(ct, operatorName(op), {}, object, u, &in); member && !freeOperatorBeats(member, in, op, operand, nullptr, u))
       verifyOperatorCall(u, OperatorCall::Function, member, true);
     else
     {
@@ -2836,10 +2895,10 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         {
           global.deduceArgs(f, {operand}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size() + (classTy ? classTy->args.size() : 0))
-            unsupported(u, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(u, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* arg = u->operand;
-        return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(u), Span<Expr*>{&arg, 1}, u), u);
+        return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(u), Span<Expr*>{&arg, 1}, u), u);
       }
     }
   }
@@ -2866,7 +2925,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       verifyOperatorCall(u, OperatorCall::Builtin);
       Value b = convert(v, types.boolType(), u, false, ConversionContext::Direct);
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + b.text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", b.text, ", true\n");
       return {r, types.boolType()};
     }
     // No operator function: the built-in operator on the class's conversion to a scalar
@@ -2880,7 +2939,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         global.builtinOperands(uint32_t(op), conversionObject(v), nullptr, &scalar, nullptr);
     }
     if (!scalar)
-      return callRvalue(operatorCall(withCheckedConst(v, u->operand), operatorName(op), {}, u, true, operatorResult(u)), u);
+      return operatorRvalue(operatorCall(withCheckedConst(v, u->operand), operatorName(op), {}, u, true, operatorResult(u)), u);
     verifyOperatorCall(u, OperatorCall::Builtin);
     v = convert(v, scalar, u);
   }
@@ -2901,7 +2960,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value b = convert(v, types.boolType(), u, false, ConversionContext::Direct);
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + b.text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", b.text, ", true\n");
       return {r, types.boolType()};
     }
     case P::Minus:
@@ -2913,24 +2972,24 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         // An SSE vector's, lane by lane as clang's: a float vector's fneg; an integer vector's is not built.
         if (!ct->inner || ct->inner->kind != TyKind::Float)
           integerVectorNotBuilt("-", ct, nullptr, u);
-        fn += "  " + r + " = fneg " + llType(ct, u) + " " + c.text + "\n";
+        append(fn, "  ", r, " = fneg ", llType(ct, u), " ", c.text, "\n");
         return {r, ct};
       }
       if (c.ty->kind == TyKind::Float)
-        fn += "  " + r + " = fneg " + llType(c.ty, u) + " " + c.text + "\n";
+        append(fn, "  ", r, " = fneg ", llType(c.ty, u), " ", c.text, "\n");
       else if (!c.ty->isUnsigned && c.ty->kind != TyKind::Bool && checksOverflow(u))
       {
         // (--sanitize overflow: -INT_MIN overflows)
         std::string t = llType(c.ty, u), intrinsic = "@llvm.ssub.with.overflow." + t, pair = newTemp(), over = newTemp();
         if (declaredNames.claim(intrinsic))
-          decls += "declare {" + t + ", i1} " + intrinsic + "(" + t + ", " + t + ")\n";
-        fn += "  " + pair + " = call {" + t + ", i1} " + intrinsic + "(" + t + " 0, " + t + " " + c.text + ")\n";
-        fn += "  " + r + " = extractvalue {" + t + ", i1} " + pair + ", 0\n";
-        fn += "  " + over + " = extractvalue {" + t + ", i1} " + pair + ", 1\n";
+          append(decls, "declare {", t, ", i1} ", intrinsic, "(", t, ", ", t, ")\n");
+        append(fn, "  ", pair, " = call {", t, ", i1} ", intrinsic, "(", t, " 0, ", t, " ", c.text, ")\n");
+        append(fn, "  ", r, " = extractvalue {", t, ", i1} ", pair, ", 0\n");
+        append(fn, "  ", over, " = extractvalue {", t, ", i1} ", pair, ", 1\n");
         undefinedCheck(over, "signed overflow in int" + std::to_string(sizeOf(c.ty, u) * 8) + " (negation)", u);
       }
       else
-        fn += "  " + r + " = sub " + llType(c.ty, u) + " 0, " + c.text + "\n";
+        append(fn, "  ", r, " = sub ", llType(c.ty, u), " 0, ", c.text, "\n");
       return {r, c.ty};
     }
     case P::Plus: return convert(v, u->ty, u);
@@ -2945,11 +3004,11 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           fail(u, "~ on " + types.toString(ct, &symbols) + " is not built: a float vector has + - * / only (clang refuses the others too)");
         std::string ones = "<";
         for (uint32_t i = 0; i < ct->count; ++i)
-          ones += (i ? ", " : "") + llType(ct->inner, u) + " -1";
-        fn += "  " + r + " = xor " + llType(ct, u) + " " + c.text + ", " + ones + ">\n";
+          append(ones, (i ? ", " : ""), llType(ct->inner, u), " -1");
+        append(fn, "  ", r, " = xor ", llType(ct, u), " ", c.text, ", ", ones, ">\n");
         return {r, ct};
       }
-      fn += "  " + r + " = xor " + llType(c.ty, u) + " " + c.text + ", -1\n";
+      append(fn, "  ", r, " = xor ", llType(c.ty, u), " ", c.text, ", -1\n");
       return {r, c.ty};
     }
     default:
@@ -2995,19 +3054,19 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
       {
         Value o = rvalue(operands[0]);
         thisArg = "%v" + std::to_string(temp++);
-        allocas += "  " + thisArg + " = alloca " + llType(et, e) + "\n";
-        fn += "  store " + llType(et, e) + " " + o.text + ", ptr " + thisArg + "\n";
+        append(allocas, "  ", thisArg, " = alloca ", llType(et, e), "\n");
+        append(fn, "  store ", llType(et, e), " ", o.text, ", ptr ", thisArg, "\n");
       }
       const Ty* objectTy = enumInstance(et);
-      return callRvalue(callFunction(f, global.classArgsOf(objectTy), objectTy, thisArg, operatorResult(e),
+      return operatorRvalue(callFunction(f, global.classArgsOf(objectTy), objectTy, thisArg, operatorResult(e),
                                      Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e),
                         e);
     }
     Value object = withCheckedConst(rvalue(operands[0]), operands[0]);
     const Ty* foundIn = isClass(object.ty) ? declaringClass(object.ty, f, e) : nullptr;
     if (!foundIn)
-      unsupported(e, "a call of the operator " + qualifiedName(f) + " the checker chose, on an object of a class that does not declare it");
-    return callRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
+      unsupported(e, "a call of the operator " + writtenName(f) + " the checker chose, on an object of a class that does not declare it");
+    return operatorRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
   }
   std::vector<const Ty*> argTypes;
   for (Expr* o : operands)
@@ -3018,9 +3077,9 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
   {
     global.deduceArgs(f, argTypes, fnArgs);
     if (fnArgs.pairs.size() < f->templateParams.size() + (operands.size() == 1 && classTy ? classTy->args.size() : 0)) // (as unary() and binary() had it)
-      unsupported(e, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+      unsupported(e, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
   }
-  return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(e), operands, e), e);
+  return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(e), operands, e), e);
 }
 
 codegen::Emitter::PlaceName::PlaceName(Emitter& emitter, const std::string& at, const Ty* t, uint32_t token) : e(emitter)
@@ -3084,8 +3143,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     verifyOperatorCall(b, OperatorCall::Builtin);
     return logical(op == P::AndAnd, b->lhs, b->rhs, b);
   }
-  // (a class's operator, the walk chose: called below; and one a fold's step finds, no walk having typed the step)
-  if (op == P::Comma && !chosen && !(b->call == OperatorCall::Undecided && (userLogicalOperator(b, op) || userEnumLogicalOperator(b, op))))
+  if (builtinComma(b))
   {
     rvalue(b->lhs);
     return rvalue(b->rhs);
@@ -3150,6 +3208,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
   {
     Expr* operands[2] = {b->rewrittenReversed ? b->rhs : b->lhs, b->rewrittenReversed ? b->lhs : b->rhs};
+    Restore restoreWatch(operatorWatch);
+    operatorWatch = nullptr; // (b is not what that function returns: `!(a == b)`)
     Value result = callChosenOperator(b, b->callee, b->calleeMember, Span<Expr*>{operands, 2});
     switch (op)
     {
@@ -3158,7 +3218,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       case P::NotEq:
       {
         std::string r = newTemp();
-        fn += "  " + r + " = xor i1 " + convert(result, types.boolType(), b, false, ConversionContext::Direct).text + ", true\n";
+        append(fn, "  ", r, " = xor i1 ", convert(result, types.boolType(), b, false, ConversionContext::Direct).text, ", true\n");
         return Value{r, types.boolType()};
       }
       case P::Spaceship:
@@ -3204,7 +3264,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         if (op == P::EqEq)
           return eq;
         std::string ne = newTemp();
-        fn += "  " + ne + " = xor i1 " + eq.text + ", true\n";
+        append(fn, "  ", ne, " = xor i1 ", eq.text, ", true\n");
         return {ne, types.boolType(), false};
       }
       Value order = typedUnionOrder(u, l.text, r.text, lt, b);
@@ -3212,7 +3272,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         return orderingObject(order, b);
       const char* predicate = op == P::Less ? "slt" : op == P::Greater ? "sgt" : op == P::LessEq ? "sle" : "sge";
       std::string res = newTemp();
-      fn += "  " + res + " = icmp " + predicate + " i8 " + order.text + ", 0\n";
+      append(fn, "  ", res, " = icmp ", predicate, " i8 ", order.text, ", 0\n");
       return {res, types.boolType(), false};
     }
   }
@@ -3250,30 +3310,24 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       member = nullptr;
       implicitAssignment = true;
     }
-    // `one < 1.5` that the checker rewrote as `(one <=> 1.5) < 0`, `w != x` as `!(w == x)`, each a
-    // better match than the class's own operator (Walker::rewrittenBeats): neither the member nor a
-    // free operator of its own.
+    // `one < 1.5` that the checker rewrote as `(one <=> 1.5) < 0`, `w != x` as `!(w == x)`, `a <=> b` as `0 <=> (b <=> a)`,
+    // each a better match than the class's own operator (Walker::rewrittenBeats): neither the member nor a free operator of
+    // its own.
     bool rewrittenRelation = b->call == OperatorCall::Rewritten && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
-                                                                    op == P::EqEq || op == P::NotEq);
+                                                                    op == P::EqEq || op == P::NotEq || op == P::Spaceship);
     if (rewrittenRelation)
       member = nullptr;
     // A free operator taking the operands strictly better than the member is called: C++ ranks
     // them together, as the checker does (classes/operator_member_and_free_ranked_together).
     if (member && op != P::Assign && b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
     {
-      const Ty* la = argumentType(b->lhs, b->lhs->ty, types);
-      const Ty* ra = argumentType(b->rhs, b->rhs->ty, types);
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), la, ra, currentFunction))
-      {
-        const Ty* friendOf = friendClass(f, {la, ra}, b);
-        if (global.freeOperatorBeatsMember(f, friendOf ? global.classArgsOf(friendOf) : TemplateArgs{}, member, global.classArgsOf(foundIn), la, ra))
-          member = nullptr;
-      }
+      if (freeOperatorBeats(member, foundIn, op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b))
+        member = nullptr;
     }
     if (member)
     {
       verifyOperatorCall(b, OperatorCall::Function, member, true);
-      return callRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
+      return operatorRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
     }
     // A free `operator+(const char*, const String&)` and the like, templates among them
     // (`template<class B, class E> bool operator!=(const Opt<B, E>&, const Opt<B, E>&)`).
@@ -3287,10 +3341,10 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         {
           global.deduceArgs(f, {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size())
-            unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* args[2] = {b->lhs, b->rhs};
-        return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
+        return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
       }
     if (std::optional<Value> rewritten = rewrittenComparison(b, op, lt, rt))
       return *rewritten;
@@ -3464,7 +3518,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     Span<Expr*> one{&rhsExpr, 1};
     Value result = operatorCall(l, name, one, b, false, operatorResult(b));
     if (result.ty)
-      return callRvalue(result, b);
+      return operatorRvalue(result, b);
     if (std::optional<Value> rewritten = rewrittenComparison(b, op, l.ty, nullptr))
       return *rewritten;
     missingOperator(b, l.ty, name);
@@ -3500,10 +3554,10 @@ auto codegen::Emitter::orderOfScalars(Value l, Value r, Node* at) -> Value
   {
     Value equal = compare(P::EqEq, l, r, at);
     otherwise = newTemp();
-    fn += "  " + otherwise + " = select i1 " + equal.text + ", i8 0, i8 2\n";
+    append(fn, "  ", otherwise, " = select i1 ", equal.text, ", i8 0, i8 2\n");
   }
-  fn += "  " + g + " = select i1 " + greater.text + ", i8 1, i8 " + otherwise + "\n";
-  fn += "  " + res + " = select i1 " + less.text + ", i8 -1, i8 " + g + "\n";
+  append(fn, "  ", g, " = select i1 ", greater.text, ", i8 1, i8 ", otherwise, "\n");
+  append(fn, "  ", res, " = select i1 ", less.text, ", i8 -1, i8 ", g, "\n");
   return {res, types.intType(8)};
 }
 
@@ -3513,8 +3567,8 @@ auto codegen::Emitter::orderHolds(P cmp, Value order, Node* at) -> Value
   if (cmp != P::Greater && cmp != P::GreaterEq)
     return plain; // (unordered, 2, is neither < 0, <= 0 nor == 0, and is != 0)
   std::string ordered = newTemp(), r = newTemp();
-  fn += "  " + ordered + " = icmp ne i8 " + order.text + ", 2\n";
-  fn += "  " + r + " = and i1 " + plain.text + ", " + ordered + "\n";
+  append(fn, "  ", ordered, " = icmp ne i8 ", order.text, ", 2\n");
+  append(fn, "  ", r, " = and i1 ", plain.text, ", ", ordered, "\n");
   return {r, types.boolType()};
 }
 
@@ -3524,7 +3578,7 @@ auto codegen::Emitter::orderingObject(Value order, Node* at) -> Value
   if (!ot)
     return convert(order, types.intType(), at);
   std::string slot = newObjectSlot(ot, at);
-  fn += "  store i8 " + order.text + ", ptr " + gep(structFor(ot, at).name, slot, 0) + "\n";
+  append(fn, "  store i8 ", order.text, ", ptr ", gep(structFor(ot, at).name, slot, 0), "\n");
   return {slot, ot, true};
 }
 
@@ -3542,9 +3596,9 @@ auto codegen::Emitter::threeWayResultTurned(Value result, Node* at) -> Value
   // (unordered, 2, stays unordered: a NaN's is no less the other way round)
   std::string turned = newTemp(), unordered = newTemp(), negated = newTemp();
   std::string forward = orderOf(result, at).text;
-  fn += "  " + turned + " = sub i8 0, " + forward + "\n";
-  fn += "  " + unordered + " = icmp eq i8 " + forward + ", 2\n";
-  fn += "  " + negated + " = select i1 " + unordered + ", i8 2, i8 " + turned + "\n";
+  append(fn, "  ", turned, " = sub i8 0, ", forward, "\n");
+  append(fn, "  ", unordered, " = icmp eq i8 ", forward, ", 2\n");
+  append(fn, "  ", negated, " = select i1 ", unordered, ", i8 2, i8 ", turned, "\n");
   return orderingObject(Value{negated, types.intType(8)}, at);
 }
 
@@ -3561,6 +3615,8 @@ auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = findMemberFunction(t, "operator<=>", argTypes, t, at, &foundIn);
+  if (freeOperatorBeats(op, foundIn, P::Spaceship, argTypes[0], argTypes[0], at))
+    op = nullptr;
   if (ClassDecl* u = typedUnionOf(t, at); u && (!op || (op->flags & DF_Default)))
     return typedUnionOrder(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
   if (!op)
@@ -3574,12 +3630,17 @@ auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b
     Value equal = convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
     Value less = convert(comparedAt(P::Less, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
     std::string ordered = newTemp(), order = newTemp();
-    fn += "  " + ordered + " = select i1 " + less.text + ", i8 -1, i8 1\n";
-    fn += "  " + order + " = select i1 " + equal.text + ", i8 0, i8 " + ordered + "\n";
+    append(fn, "  ", ordered, " = select i1 ", less.text, ", i8 -1, i8 1\n");
+    append(fn, "  ", order, " = select i1 ", equal.text, ", i8 0, i8 ", ordered, "\n");
     return {order, types.intType(8)};
   }
-  if (op->flags & DF_Default)
-    return memberwiseOrder(a, b, t, at);
+  if (op->flags & DF_Default) // (one that t inherits: the base's parts alone, as objectsEqual's)
+  {
+    std::string l = a, r = b;
+    if (foundIn && canonicalClass(t, at) != foundIn && !(baseAddress(t, foundIn, a, l, at) && baseAddress(t, foundIn, b, r, at)))
+      unsupported(at, "a defaulted comparison of a class that has its base twice");
+    return memberwiseOrder(l, r, foundIn ? foundIn : t, at);
+  }
   TemplateArgs args = global.classArgsOf(foundIn);
   Signature s;
   {
@@ -3610,15 +3671,15 @@ auto codegen::Emitter::memberwiseOrder(const std::string& a, const std::string& 
 {
   const StructInfo& info = structFor(t, at);
   std::string slot = "%order" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i8\n";
-  fn += "  store i8 0, ptr " + slot + "\n";
+  append(allocas, "  ", slot, " = alloca i8\n");
+  append(fn, "  store i8 0, ptr ", slot, "\n");
   std::string done = newLabel("order.done");
   auto part = [&](Value order)
   {
-    fn += "  store i8 " + order.text + ", ptr " + slot + "\n";
+    append(fn, "  store i8 ", order.text, ", ptr ", slot, "\n");
     std::string ne = newTemp(), next = newLabel("order.next");
-    fn += "  " + ne + " = icmp ne i8 " + order.text + ", 0\n";
-    fn += "  br i1 " + ne + ", label %" + done + ", label %" + next + "\n";
+    append(fn, "  ", ne, " = icmp ne i8 ", order.text, ", 0\n");
+    append(fn, "  br i1 ", ne, ", label %", done, ", label %", next, "\n");
     blockTerminated = true;
     startBlock(next);
   };
@@ -3657,39 +3718,56 @@ auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b,
   if (!t->count || !t->inner)
     unsupported(at, "a defaulted comparison of an array member without its length");
   std::string slot = "%order" + std::to_string(temp++), index = "%index" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i8\n  " + index + " = alloca i64\n";
-  fn += "  store i8 0, ptr " + slot + "\n  store i64 0, ptr " + index + "\n";
+  append(allocas, "  ", slot, " = alloca i8\n  ", index, " = alloca i64\n");
+  append(fn, "  store i8 0, ptr ", slot, "\n  store i64 0, ptr ", index, "\n");
   std::string arrayType = llType(t, at);
   std::string cond = newLabel("arrayorder.cond"), body = newLabel("arrayorder.body"), next = newLabel("arrayorder.next"), done = newLabel("arrayorder.done");
   emitBranch(cond);
   startBlock(cond);
   std::string i = newTemp(), more = newTemp();
-  fn += "  " + i + " = load i64, ptr " + index + "\n";
-  fn += "  " + more + " = icmp ult i64 " + i + ", " + std::to_string(t->count) + "\n";
-  fn += "  br i1 " + more + ", label %" + body + ", label %" + done + "\n";
+  append(fn, "  ", i, " = load i64, ptr ", index, "\n");
+  append(fn, "  ", more, " = icmp ult i64 ", i, ", ", decimal(t->count), "\n");
+  append(fn, "  br i1 ", more, ", label %", body, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(body);
   std::string ea = newTemp(), eb = newTemp();
-  fn += "  " + ea + " = getelementptr inbounds " + arrayType + ", ptr " + a + ", i64 0, i64 " + i + "\n";
-  fn += "  " + eb + " = getelementptr inbounds " + arrayType + ", ptr " + b + ", i64 0, i64 " + i + "\n";
+  append(fn, "  ", ea, " = getelementptr inbounds ", arrayType, ", ptr ", a, ", i64 0, i64 ", i, "\n");
+  append(fn, "  ", eb, " = getelementptr inbounds ", arrayType, ", ptr ", b, ", i64 0, i64 ", i, "\n");
   Value order = orderOfParts(ea, eb, t->inner, at);
   std::string differs = newTemp();
-  fn += "  store i8 " + order.text + ", ptr " + slot + "\n";
-  fn += "  " + differs + " = icmp ne i8 " + order.text + ", 0\n";
-  fn += "  br i1 " + differs + ", label %" + done + ", label %" + next + "\n";
+  append(fn, "  store i8 ", order.text, ", ptr ", slot, "\n");
+  append(fn, "  ", differs, " = icmp ne i8 ", order.text, ", 0\n");
+  append(fn, "  br i1 ", differs, ", label %", done, ", label %", next, "\n");
   blockTerminated = true;
   startBlock(next);
   std::string i2 = newTemp();
-  fn += "  " + i2 + " = add i64 " + i + ", 1\n  store i64 " + i2 + ", ptr " + index + "\n";
+  append(fn, "  ", i2, " = add i64 ", i, ", 1\n  store i64 ", i2, ", ptr ", index, "\n");
   emitBranch(cond);
   startBlock(done);
   return load(slot, types.intType(8), at);
+}
+
+auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at) -> bool
+{
+  FunctionDecl* f = member && foundIn ? global.findFreeOperator(uint32_t(op), first, second, currentFunction) : nullptr;
+  if (!f)
+    return false;
+  std::vector<const Ty*> operands{first};
+  if (second)
+    operands.push_back(second);
+  const Ty* friendOf = friendClass(f, operands, at);
+  return global.freeOperatorBeatsMember(f, friendOf ? global.classArgsOf(friendOf) : TemplateArgs{}, member, global.classArgsOf(foundIn), first, second);
 }
 
 auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, const Ty* rt) -> std::optional<Value>
 {
   Expr* rhsExpr = b->rhs;
   Span<Expr*> one{&rhsExpr, 1};
+  auto freeBeats = [&](FunctionDecl* member, const Ty* foundIn, P which, Expr* first, Expr* second)
+  {
+    return member && first->ty && second && second->ty && first->ty->isKnown() && second->ty->isKnown() &&
+           freeOperatorBeats(member, foundIn, which, argumentType(first, first->ty, types), argumentType(second, second->ty, types), b);
+  };
   auto reversed = [&]() -> std::optional<Value>
   {
     // `3 == id` through Id::operator==(int): the operands the other way round.
@@ -3698,7 +3776,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     if (rt && isClass(rt))
     {
       const Ty* foundIn = nullptr;
-      if (findMemberFunction(types.unqualified(rt), "operator==", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+      if (FunctionDecl* member = findMemberFunction(types.unqualified(rt), "operator==", argTypesOf(left), types.unqualified(rt), b, &foundIn, true);
+          member && !freeBeats(member, foundIn, P::EqEq, b->rhs, b->lhs))
         return callRvalue(operatorCall(rvalue(b->rhs), "operator==", left, b, true), b);
     }
     // `a == b` through a free operator==(const B&, const A&), function templates among them: the
@@ -3716,7 +3795,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
         {
           global.deduceArgs(f, {ra, la}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size())
-            unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* args[2] = {b->rhs, b->lhs};
         return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
@@ -3738,7 +3817,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     {
       global.deduceArgs(f, {fa, sa}, fnArgs);
       if (fnArgs.pairs.size() < f->templateParams.size())
-        unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+        unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
     }
     Expr* args[2] = {first, second};
     return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
@@ -3747,7 +3826,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
   {
     std::string name = operatorName(which);
     const Ty* foundIn = nullptr;
-    if (isClass(lt) && findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true))
+    if (FunctionDecl* member = isClass(lt) ? findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true) : nullptr;
+        member && !freeBeats(member, foundIn, which, b->lhs, b->rhs))
       return callRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
     if (b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
       if (std::optional<Value> free = freeCall(which, b->lhs, b->rhs))
@@ -3777,7 +3857,9 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     Expr* lhsExpr = b->lhs;
     Span<Expr*> left{&lhsExpr, 1};
     const Ty* foundIn = nullptr;
-    if (rt && isClass(rt) && findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+    if (FunctionDecl* member = rt && isClass(rt) ? findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true)
+                                                 : nullptr;
+        member && !freeBeats(member, foundIn, P::Spaceship, b->rhs, b->lhs))
       return threeWayResultHolds(swapped, callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b), b);
     // `2 < o` through a free operator<=>(const O&, int).
     if (b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
@@ -3850,7 +3932,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
       if (!eq)
         return std::nullopt;
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + convert(*eq, types.boolType(), b, false, ConversionContext::Direct).text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", convert(*eq, types.boolType(), b, false, ConversionContext::Direct).text, ", true\n");
       return Value{r, types.boolType()};
     }
     case P::EqEq:
@@ -3872,14 +3954,16 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     case P::Spaceship:
     {
       // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, its order turned (threeWayResultTurned), of the
-      // type the resolver gives it (Walker::turnedOrderType).
-      if (!rt || !isClass(rt) || (lt && isClass(lt)))
+      // type the resolver gives it (Walker::turnedOrderType). With a class on the left too where the checker chose the
+      // reversed one (`a <=> b` through B's operator<=>(const A&); until 2026-12-15 "A has no operator<=>").
+      if (!rt || !isClass(rt) || (lt && isClass(lt) && !reversedChosen))
         return std::nullopt;
       Expr* lhsExpr = b->lhs;
       Span<Expr*> left{&lhsExpr, 1};
       const Ty* foundIn = nullptr;
       std::optional<Value> reversedCall;
-      if (findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+      if (FunctionDecl* member = findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true);
+          member && !freeBeats(member, foundIn, P::Spaceship, b->rhs, b->lhs))
         reversedCall = callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b);
       else if (b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
         reversedCall = freeCall(P::Spaceship, b->rhs, b->lhs); // `2 <=> m` through a free operator<=>(const M&, int)
@@ -3919,7 +4003,7 @@ auto codegen::Emitter::memberPointerAddress(BinaryExpr* b) -> std::string
     base = moved;
   }
   std::string r = newTemp();
-  fn += "  " + r + " = getelementptr inbounds i8, ptr " + base + ", " + memberOffsetType() + " " + offset.text + "\n"; // (an i32 index is sign-extended)
+  append(fn, "  ", r, " = getelementptr inbounds i8, ptr ", base, ", ", memberOffsetType(), " ", offset.text, "\n"); // (an i32 index is sign-extended)
   return r;
 }
 
@@ -3931,9 +4015,9 @@ auto codegen::Emitter::logical(bool isAnd, Expr* lhs, Expr* rhs, Node* at) -> Va
   std::string rL = newLabel(isAnd ? "and.rhs" : "or.rhs"), eL = newLabel(isAnd ? "and.end" : "or.end");
   std::string lEnd = currentBlock;
   if (isAnd)
-    fn += "  br i1 " + l.text + ", label %" + rL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", l.text, ", label %", rL, ", label %", eL, "\n");
   else
-    fn += "  br i1 " + l.text + ", label %" + eL + ", label %" + rL + "\n";
+    append(fn, "  br i1 ", l.text, ", label %", eL, ", label %", rL, "\n");
   startBlock(rL);
   size_t temps = statementTemps.size();
   Value r = convert(rvalue(rhs), types.boolType(), at, false, ConversionContext::Direct);
@@ -3944,6 +4028,6 @@ auto codegen::Emitter::logical(bool isAnd, Expr* lhs, Expr* rhs, Node* at) -> Va
   emitBranch(eL);
   startBlock(eL);
   std::string res = newTemp();
-  fn += "  " + res + " = phi i1 [ " + std::string(isAnd ? "false" : "true") + ", %" + lEnd + " ], [ " + r.text + ", %" + rEnd + " ]\n";
+  append(fn, "  ", res, " = phi i1 [ ", std::string(isAnd ? "false" : "true"), ", %", lEnd, " ], [ ", r.text, ", %", rEnd, " ]\n");
   return {res, types.boolType()};
 }

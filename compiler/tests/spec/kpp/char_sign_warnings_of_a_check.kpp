@@ -1,0 +1,35 @@
+// spec: --char-sign-warnings reads the comparison that a test's check or require is, as it reads an expression's (the runner's __kppEqual, __kppLess ... compare for them): a char against an integer other than a constant of 0 to 127, or by size, is a warning at the char, in a test function template's instance too; == and != of two chars, or of a char and a constant of 0 to 127, are none, and none is at the runner's own text
+// found by blenlib's tests (Blender, built with -funsigned-char, 2026-12-22): `EXPECT_EQ(dst[dst_maxncpy], 0xff)` of a char array, true there and false in kpp, was in no list
+// kpp: --tests --char-sign-warnings
+// warning: char_sign_warnings_of_a_check.kpp:26: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison with an integer
+// warning: char_sign_warnings_of_a_check.kpp:27: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison by size
+// warning: char_sign_warnings_of_a_check.kpp:28: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison with an integer
+// warning: char_sign_warnings_of_a_check.kpp:19: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison by size
+// no-warning: char_sign_warnings_of_a_check.kpp:15:
+// no-warning: char_sign_warnings_of_a_check.kpp:29:
+// no-warning: char_sign_warnings_of_a_check.kpp:30:
+// no-warning: char_sign_warnings_of_a_check.kpp:31:
+// no-warning: <tests>.kpp
+test template<typename T> void same(const T* a, const T* b)
+{
+  check(a[0] == b[0]);
+}
+test template<typename T> void below(T value, i32 limit)
+{
+  check(value < limit);
+}
+test chars
+{
+  char text[3] = "ab";
+  const i32 limit = 0xC0;
+
+  check(text[0] != 0xFF);
+  require(text[1] < limit);
+  check(text[2] != limit, "with a message");
+  check(text[0] == 'a');
+  check(text[0] != text[1]);
+  require(u8(text[1]) < limit);
+  same(text, "a");
+  below(text[0], limit);
+  below(i32(u8(text[0])), limit);
+}

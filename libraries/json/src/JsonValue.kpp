@@ -1,6 +1,12 @@
 struct JsonValue
 {
-     // an object's keys, items[i]'s at keys[i]
+  JsonType type = JsonType::null;
+  bool booleanValue = false;
+  i64 integerValue = 0; // JsonType::integer: a number written without fraction or exponent
+  double numberValue = 0;     // JsonType::number
+  std::String stringValue;
+  std::Vector<JsonValue> items; // an array's elements, or an object's values
+  std::Vector<std::String> keys; // an object's keys, items[i]'s at keys[i]
 
   JsonValue() {}
   implicit JsonValue(bool value) : type(JsonType::boolean), booleanValue(value) {}
@@ -193,14 +199,6 @@ struct JsonValue
     if (this.type != wanted)
       throw JsonTypeError(std::toString("JSON value is ", std::StringView(jsonTypeName(this.type)), ", not ", std::StringView(what)));
   }
-
-  JsonType type = JsonType::null;
-  bool booleanValue = false;
-  i64 integerValue = 0; // JsonType::integer: a number written without fraction or exponent
-  double numberValue = 0;     // JsonType::number
-  std::String stringValue;
-  std::Vector<JsonValue> items; // an array's elements, or an object's values
-  std::Vector<std::String> keys;
 };
 
 // The JSON type's name with its article, for messages: "a string", "null".

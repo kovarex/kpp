@@ -72,15 +72,19 @@ std::string madeOnce(const std::string& stem, const std::string& ext, const std:
   std::filesystem::path dir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(dir, ec);
   uint64_t hash = 1469598103934665603ull;
-  for (unsigned char c : text + command("", "")) // (the tools' path and flags too)
+  const std::string source = stem + ".in";
+  for (unsigned char c : text + command(source, "")) // (the tools' path and flags too, and the source's name, which an object holds)
     hash = (hash ^ c) * 1099511628211ull;
   char hex[32];
   snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
   std::filesystem::path file = dir / (stem + "-" + hex + ext);
   if (std::filesystem::exists(file, ec))
     return file.string();
-  std::string own = std::to_string(host::processId());
-  std::filesystem::path input = dir / (stem + "-" + own + ".in"), output = dir / (stem + "-" + own + ext);
+  // (made in a folder of this process's own, under the names every process gives them: an object holds its source's name,
+  // and while that had the process's id in it, one program built on two machines was two executables)
+  std::filesystem::path own = dir / (stem + "-" + std::to_string(host::processId()));
+  std::filesystem::create_directories(own, ec);
+  std::filesystem::path input = own / source, output = own / (stem + ext);
   if (FILE* f = fopen(input.string().c_str(), "wb"))
   {
     fputs(text.c_str(), f);
@@ -92,10 +96,14 @@ std::string madeOnce(const std::string& stem, const std::string& ext, const std:
   {
     fprintf(stderr, "error: could not make %s for %s (exit %d): %s\n", (stem + ext).c_str(), options.target.name.c_str(), rc,
             command(input.string(), output.string()).c_str());
+    std::filesystem::remove_all(own, ec);
     return "";
   }
   std::filesystem::rename(output, file, ec);
-  return ec ? output.string() : file.string();
+  if (ec)
+    return output.string();
+  std::filesystem::remove(own, ec);
+  return file.string();
 }
 
 std::string cppCompileFlags()

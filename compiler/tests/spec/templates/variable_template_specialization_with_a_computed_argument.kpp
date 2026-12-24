@@ -1,0 +1,42 @@
+// spec: a variable template's partial specialization whose argument its parameters compute (`sized<T, sizeof(T)>`, `twice<i32, N, N * 2>`) is taken where the arguments give that value, as a class template's is (it was never taken, silently), more specialized than one with a parameter there, and an explicit specialization is taken before it; clang's output
+constexpr i32 rank(i32) { return 1; }
+constexpr i32 rank(f64) { return 2; }
+constexpr i32 rank(const char*) { return 3; }
+template<typename T, i32 N>
+constexpr i32 pick = 0;
+template<typename T>
+constexpr i32 pick<T, i32(rank(T()))> = 1;
+template<typename T>
+constexpr i32 pick<T*, i32(rank(T()) + 10)> = 2;
+template<typename T, usize N>
+constexpr i32 sized = 0;
+template<typename T>
+constexpr i32 sized<T, sizeof(T)> = 1;
+template<>
+constexpr i32 sized<i64, 8> = 2;
+template<typename T, bool B>
+constexpr i32 flagged = 0;
+template<typename T>
+constexpr i32 flagged<T, (sizeof(T) > 4)> = 1;
+template<typename T, i32 N, i32 M>
+constexpr i32 twice = 0;
+template<i32 N>
+constexpr i32 twice<i32, N, N * 2> = N;
+template<typename T, i32... Ns>
+constexpr i32 many = 0;
+template<typename T, i32... Ns>
+constexpr i32 many<T, i32(rank(T())), Ns...> = 1 + sizeof...(Ns);
+template<typename T, usize N>
+constexpr i32 ordered = 0;
+template<typename T, usize N>
+constexpr i32 ordered<T*, N> = 1;
+template<typename T>
+constexpr i32 ordered<T*, sizeof(T)> = 2;
+i32 main()
+{
+  std::println(pick<i32, 1>, " ", pick<i32, 2>, " ", pick<f64, 1>, " ", pick<f64, 2>, " ", pick<const char*, 3>, " ", pick<const char*, 13>, " ", pick<i32*, 11>, " ", pick<f64*, 12>, " ", pick<f64*, 11>);
+  std::println(sized<i32, 4>, " ", sized<i32, 8>, " ", sized<f64, 8>, " ", sized<i64, 8>, " ", flagged<i32, true>, " ", flagged<i32, false>, " ", flagged<f64, true>, " ", flagged<f64, false>);
+  std::println(twice<i32, 3, 6>, " ", twice<i32, 3, 7>, " ", many<i32, 1>, " ", many<i32, 1, 5, 6>, " ", many<i32, 2, 5>, " ", many<f64, 2, 5>);
+  std::println(ordered<i32*, 4>, " ", ordered<i32*, 8>, " ", ordered<i32, 4>);
+  return 0;
+}

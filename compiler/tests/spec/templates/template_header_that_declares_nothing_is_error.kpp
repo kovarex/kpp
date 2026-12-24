@@ -1,0 +1,48 @@
+// spec: a template header makes a template of the class, function, variable, alias or concept declared after it, as in C++: one before a namespace, one with its specifiers before another header, and a second header on a declaration that is no member of a class template declared outside its class are errors; the member's two headers stay right
+// found converting Blender (2026-12-14): the converter's removal of fast_float's and glog's forward declarations left `template <typename T>` and `constexpr`, and `template <>`, before the next declaration and before a namespace, and the parse passed over them silently; two headers on a function of one name took the outer one's parameters first, so that `half<f64>(3)` gave the unused T f64 and halved an i32
+// error: template_header_that_declares_nothing_is_error.kpp:7: error: a namespace is no template: a template header goes before the class, function, variable, alias or concept it makes a template (at 'template')
+// error: template_header_that_declares_nothing_is_error.kpp:13: error: this template header and its specifiers declare nothing: a template header and the specifiers after it go before the class, function, variable, alias or concept they declare, not before another template header or a namespace (at 'template')
+// error: template_header_that_declares_nothing_is_error.kpp:18: error: a template header too many: two are a member of a class template declared outside its class (`template <typename T> template <typename U> void Box<T>::put(U value)`), one makes this declaration a template (at 'template')
+// error: template_header_that_declares_nothing_is_error.kpp:22: error: a template header too many: two are a member of a class template declared outside its class (`template <typename T> template <typename U> void Box<T>::put(U value)`), one makes this declaration a template (at 'template')
+template <>
+namespace numbers
+{
+  i32 one() { return 1; }
+}
+
+template <typename T>
+constexpr
+template <typename U>
+constexpr U twice(U x) { return x * 2; }
+
+template <typename T>
+template <typename U>
+U half(U x) { return x / 2; }
+
+template <typename T>
+template <typename U>
+struct Pair
+{
+  T first;
+  U second;
+};
+
+template <typename T>
+struct Box
+{
+  T value;
+
+  template <typename U>
+  void put(U other);
+};
+
+template <typename T>
+template <typename U>
+void Box<T>::put(U other) { this.value = T(other); }
+
+i32 main()
+{
+  Box<i32> box;
+  box.put(2.5);
+  return numbers::one() + twice(1) + i32(half<f64>(3)) + box.value;
+}

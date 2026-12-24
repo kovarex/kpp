@@ -1,0 +1,33 @@
+// spec: a parameter of a function type whose name stands in parentheses, `bool(check)(i32 value)`, is that parameter, as without them: the parentheses change nothing ([dcl.decl] 4), and it is a pointer to the function ([dcl.fct] 5), first or later, in a function, a member function and a template
+// found by Blender's IMB_cache_cleanup, `bool(cleanup_check_cb)(ImBuf *ibuf, void *userkey, void *userdata)`: "expected ')' after parameters (at '(')"
+i32 counted(bool(check)(i32 value), i32 limit)
+{
+  i32 found = 0;
+  for (i32 i = 0; i < limit; ++i)
+    found += check(i) ? 1 : 0;
+  return found;
+}
+template<typename T>
+T applied(T value, T(step)(T value), T(last)(T value) = nullptr)
+{
+  value = step(value);
+  return last ? last(value) : value;
+}
+struct Runner
+{
+  i32 total = 0;
+  void run(i32 times, i32(task)()) { this.total += times * task(); }
+};
+
+bool odd(i32 value) { return value % 2 == 1; }
+i32 doubled(i32 value) { return value * 2; }
+i32 less(i32 value) { return value - 1; }
+i32 seven() { return 7; }
+
+i32 main()
+{
+  Runner runner;
+  runner.run(3, seven);
+  std::println(counted(odd, 7), " ", applied<i32>(5, doubled), " ", applied<i32>(5, doubled, less), " ", runner.total);
+  return 0;
+}

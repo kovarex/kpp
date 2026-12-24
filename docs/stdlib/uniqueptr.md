@@ -7,9 +7,12 @@ UniquePtr is destroyed, reset, assigned another object or nullptr; the deleter i
 on null. The default deleter, `DefaultDelete<T>` (std::default_delete), deletes it with `delete`
 as T. A UniquePtr is moved, never copied; a moved-from UniquePtr is empty.
 
-- A UniquePtr is one pointer, with any deleter. The deleter is a class without state, callable
-  with a T* (`struct Closer { void operator()(T* object) const; }`): each call constructs one,
-  `D()(object)`.
+- The deleter is anything callable with a T*. One without state (a class with no members, `struct Closer { void
+  operator()(T* object) const; }`, a lambda that captures nothing) is not kept: the UniquePtr is one pointer, and each
+  call constructs a deleter, `D()(object)`.
+- One with state, a function's pointer (`UniquePtr<FILE, i32(*)(FILE*)> file(fopen(path, "r"), fclose)`), a lambda that
+  captures, a class with members or a reference to a deleter (`D&`), is given with the object, kept beside the pointer
+  and moved, swapped and assigned with it. A UniquePtr of a function's pointer or a reference is never made without one.
 - Deleting through T*: when the object is of a class derived from T (it came from a
   `UniquePtr<Derived>` or `new Derived`), T's destructor must be virtual, or the program is wrong.
 - Nothing is thread-safe beyond what a plain pointer is.
@@ -18,6 +21,7 @@ Members:
 - `UniquePtr()`, `UniquePtr(nullptr)`: empty.
 - `explicit UniquePtr(T* object)`: owns object (made so that D may free it; with the default
   deleter, made with new), or nothing for null.
+- `UniquePtr(object, deleter)`: owns object, which deleter gets in the end.
 - move constructor and move assignment; the copy constructor and copy assignment are deleted.
 - From `UniquePtr<U, E>&&` (constructor and assignment) when a U* converts to T* (U derives from
   T, or T is const U) and E converts to D: takes the other's object, which is left empty. Not
@@ -25,15 +29,15 @@ Members:
 - `operator=(nullptr)`, `reset()`: give the object to the deleter; `reset(T* object)`: then own
   object (the old one goes to the deleter after the new one is stored).
 - `release()`: gives the object up without the deleter, returns it; the UniquePtr is empty.
-- `get_deleter()`: a deleter, by value.
+- `get_deleter()`: the deleter kept, a reference; for one without state, a deleter, by value.
 - `get()`, `*`, `->`, `explicit operator bool`, `!`; `==`, `!=` compare the pointers (with
   another UniquePtr, with nullptr, and with a plain pointer of the same class or a base).
 - `swap(other)`.
 - `element_type`: T; `deleter_type`: D; `pointer`: T*.
 
-*Difference from C++*: a deleter with state is not supported: there is no constructor taking a deleter object
-(`UniquePtr(object, deleter)` does not compile), and `get_deleter()` returns a new deleter rather than a reference to
-a stored one. For a deleter without state the behavior is C++'s.
+*Differences from C++*: a deleter without state that is given with the object is not the one that is called, a new one is
+(nothing but its address could tell them apart), and `get_deleter()` returns such a one by value; the pointer is a T*,
+whatever `pointer` the deleter names.
 
 `makeUnique<T>(args...)`: `UniquePtr<T>(new T(args...))`, with the arguments forwarded.
 

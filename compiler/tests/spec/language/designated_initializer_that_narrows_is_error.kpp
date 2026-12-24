@@ -1,0 +1,36 @@
+// spec: a value given to a member by its name is narrowed no more than one given in order ([dcl.init.list] 7): an error in a variable, a temporary, an assignment, a result, a constructor's initializer, `new` and a list in a list, and of an anonymous union's member
+// found reading designators of anonymous members (2026-12-22): `Plain{.a = half}` made a 2 of 2.5, silently, where `Plain{half}` was the error
+// error: designated_initializer_that_narrows_is_error.kpp:17: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:21: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:26: error: a brace initialization narrows
+// error: designated_initializer_that_narrows_is_error.kpp:27: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:28: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:29: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:30: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:31: error: a brace initialization narrows double to int32
+// error: designated_initializer_that_narrows_is_error.kpp:32: error: a brace initialization narrows double to int32
+struct Plain { i32 a; u8 b; f32 c; };
+struct Mixed { i32 a; union { i32 b; f32 c; }; };
+struct Outer { Plain plain; i32 after; };
+struct Holder
+{
+  Holder(f64 v) : plain{.a = v} {}
+
+  Plain plain;
+};
+Plain give(f64 v) { return {.a = v}; }
+
+i32 main()
+{
+  f64 half = 2.5;
+  Plain constant{.b = 300};
+  Plain variable = {.c = 1, .a = half};
+  Mixed inUnion{.b = half};
+  Outer inOrder{.plain = {half}};
+  Outer named{{.a = half}, 1};
+  Plain* made = new Plain{.a = half};
+  variable = {.a = half};
+  std::println(constant.b, variable.a, inUnion.b, inOrder.after, named.after, made->a, Plain{.b = 3, .c = 1.5f}.b, Holder(half).plain.a, give(half).a);
+  delete made;
+  return 0;
+}

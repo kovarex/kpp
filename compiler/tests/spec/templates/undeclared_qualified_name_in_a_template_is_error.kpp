@@ -1,0 +1,51 @@
+// spec: a qualified name that nothing declares is an error in a template's own code, as in C++, of a call whose arguments depend on the template's parameters too (no argument finds a qualified name): in a requirement, a constraint, a signature, a partial specialization's arguments and a body nothing instantiates. An instance that asks by it would find the requirement not met or the overload no candidate, and say nothing. Not where the name's qualifier depends on a parameter, nor of an unqualified call, whose function an argument may find
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:26: error: 'space::missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:27: error: 'std::missingFunction' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:28: error: 'elsewhere' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:29: error: 'space::Missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:30: error: 'space::deeper' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:31: error: 'Elsewhere' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:32: error: 'space::Missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:33: error: 'space::missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:34: error: 'elsewhere' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:36: error: 'space::missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:37: error: 'space::missing' is not declared
+// error: undeclared_qualified_name_in_a_template_is_error.kpp:48: error: 'space::missing' is not declared
+struct Value
+{
+  i32 value = 0;
+  static i32 made() { return 1; }
+};
+namespace space
+{
+i32 known(const Value& value) { return value.value; }
+template<typename T> struct Known { static constexpr bool value = true; };
+}
+
+// (requirements)
+template<typename T> concept Calls = requires(const T& value) { space::missing(value); };
+template<typename T> concept CallsLibrary = requires(const T& value) { std::missingFunction(value); };
+template<typename T> concept CallsElsewhere = requires(const T& value) { elsewhere::known(value); };
+template<typename T> concept NamesType = requires { typename space::Missing<T>::Type; };
+template<typename T> concept NamesDeeper = requires(const T& value) { space::deeper::known(value); };
+template<typename T> concept NamesTemplate = requires(const T& value) { Elsewhere<T>::known(value); };
+template<typename T> concept Holds = space::Missing<T>::value;
+template<typename T> auto result(const T& value, i32) -> decltype(space::missing(value)) { return value.value; }
+template<typename T> auto resultElsewhere(const T& value, i32) -> decltype(elsewhere::known(value)) { return value.value; }
+template<typename T, typename = void> struct Pick { static constexpr i32 value = 1; };
+template<typename T> struct Pick<T, std::VoidT<decltype(space::missing(T()))>> { static constexpr i32 value = 2; };
+template<typename T> i32 neverUsed(const T& value) { return space::missing(value); }
+
+// (what an argument, the parameter or an instance decides)
+template<typename T> concept FoundByArgument = requires(const T& value) { missing(value); };
+template<typename T> concept OfParameter = requires { T::missing(); };
+template<typename T> concept OfMember = requires { typename T::Missing::Type; };
+template<typename T> concept OfInstance = requires { space::Known<T>::missing(); };
+template<typename T> concept Known = requires(const T& value) { space::known(value); T::made(); requires space::Known<T>::value; };
+
+i32 main()
+{
+  auto generic = [](const auto& value) { return requires { space::missing(value); }; };
+  std::println(generic(Value()), " ", FoundByArgument<Value>, " ", OfParameter<Value>, " ", OfMember<Value>, " ", OfInstance<Value>, " ", Known<Value>);
+  return 0;
+}

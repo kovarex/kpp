@@ -19,15 +19,22 @@
 
     // Value of a call result for use as an rvalue (reference results are loaded).
     Value callRvalue(Value v, Node* at);
-    // What the operator function called for `step` returned, as callRvalue was given it: a fold's next step takes the
-    // object a returned reference refers to, its const and its category kept (foldOverOperators).
+    // The same of what the operator function called for operator expression e returned (operatorWatch notes it).
+    Value operatorRvalue(Value v, Node* e);
+    // What the operator function called for `step` returned: a fold's next step takes the object a returned reference refers
+    // to, its const and its category kept (foldOverOperators), and lvalue that object (operatorPlace: a scalar a returned
+    // reference refers to is not read then).
     struct OperatorWatch
     {
       const Node* step = nullptr;
+      bool place = false;
       bool seen = false;
       Value returned{};
     };
     OperatorWatch* operatorWatch = nullptr;
+    // Operator expression e (unary or binary), evaluated for its place: where it calls an operator function, that call's
+    // result as a call's is (resultAddress), the object a reference it returns refers to. Else nothing, and value is e's.
+    std::optional<std::string> operatorPlace(Expr* e, Value& value);
     // A fold with an operand of a class, a closure or an enumeration, step by step.
     Value foldOverOperators(FoldExpr* f, Expr* pattern, Expr* init, bool right, Decl* typePack);
     // Whether a fold over `,`, `&&` or `||` may call an operator function: an operand of a class, a closure or an
@@ -132,31 +139,31 @@
     void forEachElement(const std::string& base, const Ty* t, const std::string& first, const std::string& count, bool backwards, Node* at, F&& body)
     {
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca i64\n";
-      fn += "  store i64 " + (backwards ? count : first) + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca i64\n");
+      append(fn, "  store i64 ", (backwards ? count : first), ", ptr ", slot, "\n");
       std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
       emitBranch(loopL);
       startBlock(loopL);
       std::string index = newTemp(), done = newTemp();
-      fn += "  " + index + " = load i64, ptr " + slot + "\n";
-      fn += "  " + done + " = icmp " + (backwards ? "eq i64 " + index + ", 0" : "uge i64 " + index + ", " + count) + "\n";
-      fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+      append(fn, "  ", index, " = load i64, ptr ", slot, "\n");
+      append(fn, "  ", done, " = icmp ", (backwards ? "eq i64 " + index + ", 0" : "uge i64 " + index + ", " + count), "\n");
+      append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
       startBlock(bodyL);
       std::string i = index;
       if (backwards)
       {
         i = newTemp();
-        fn += "  " + i + " = sub i64 " + index + ", 1\n";
-        fn += "  store i64 " + i + ", ptr " + slot + "\n";
+        append(fn, "  ", i, " = sub i64 ", index, ", 1\n");
+        append(fn, "  store i64 ", i, ", ptr ", slot, "\n");
       }
       std::string element = newTemp();
-      fn += "  " + element + " = getelementptr inbounds " + llType(t, at) + ", ptr " + base + ", i64 " + i + "\n";
+      append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", base, ", i64 ", i, "\n");
       body(element);
       if (!backwards)
       {
         std::string next = newTemp();
-        fn += "  " + next + " = add i64 " + index + ", 1\n";
-        fn += "  store i64 " + next + ", ptr " + slot + "\n";
+        append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+        append(fn, "  store i64 ", next, ", ptr ", slot, "\n");
       }
       emitBranch(loopL);
       startBlock(endL);
@@ -248,6 +255,10 @@
     // `!(a == b)`, `a < b` and the other orderings as `(a <=> b) < 0`, and `==` of a class whose
     // operator<=> is defaulted as `(a <=> b) == 0`. Null when the class has none of those either.
     std::optional<Value> rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, const Ty* rt);
+
+    // Whether a free operator takes the operands (second null for a unary one) better than the member found in foundIn: C++
+    // ranks them together, and an inherited member's object is a conversion to its base (GlobalScope::freeOperatorBeatsMember).
+    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at);
 
     // The address `object.*member` / `pointer->*member` denotes: the object plus the offset.
     std::string memberPointerAddress(BinaryExpr* b);

@@ -1,0 +1,22 @@
+// spec: a private alias may have the name of what it names (`private using Count = Count;`, `private using Box = Box<i32>;`): what is written after the `=` is looked up past the alias, as C++ declares an alias after its type, so it finds the wider audience's or the program's name, in a namespace and for a private(package) one too; the file's or package's code then uses the alias, other files the wider name
+// found reading the lookups (2026-12-21): `private using Box = Box<i32>;` was "Box is not a template" and `private using Count = Count;` named nothing
+// factorio: none
+private using Count = Count;
+private using Box = Box<i32>;
+
+namespace geo
+{
+  private using Side = Side;
+  private using Pair = Pair<Side>;
+
+  i32 measured() { return i32(sizeof(Side)) * 100 + i32(sizeof(Pair)); }
+}
+
+i32 main()
+{
+  Box box;
+  box.second = 5;
+  std::println(sizeof(Count), " ", sizeof(box), " ", box.second, " ", geo::measured());
+  std::println(boxes(), " ", geo::sides(), " ", belts());
+  return 0;
+}

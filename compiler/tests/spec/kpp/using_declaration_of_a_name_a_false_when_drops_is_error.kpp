@@ -1,0 +1,18 @@
+// spec: a using-declaration of a name whose `when` is false names nothing, an error that says when the name exists (design.md 19), of the global namespace too; one under the same `when` is dropped with it
+// error: using_declaration_of_a_name_a_false_when_drops_is_error.kpp:10: error: 'never' exists only when config::tracing holds: use it inside `if constexpr (config::tracing)` or a `when` on it
+// error: using_declaration_of_a_name_a_false_when_drops_is_error.kpp:16: error: 'never' exists only when config::tracing holds: use it inside `if constexpr (config::tracing)` or a `when` on it
+config bool tracing = false;
+
+when (config::tracing) i32 never = 3;
+
+namespace somewhere
+{
+  using ::never;
+  when (config::tracing) using ::never;
+}
+
+i32 main()
+{
+  using ::never;
+  return 0;
+}

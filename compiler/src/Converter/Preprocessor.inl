@@ -172,6 +172,40 @@
     return start;
   }
 
+  // Whether text has anything but directives, comments and blanks: code, which an #include of it puts where it stands.
+  bool textHasCode(std::string_view text)
+  {
+    bool directive = false, lineStart = true;
+    for (size_t i = text.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0; i < text.size(); ++i)
+      if (text[i] == '\n')
+      {
+        directive = directive && continuedAt(text, i);
+        lineStart = true;
+      }
+      else if (text.compare(i, 2, "/*") == 0)
+      {
+        i = text.find("*/", i + 2);
+        if (i == std::string_view::npos)
+          return false;
+        ++i;
+      }
+      else if (text.compare(i, 2, "//") == 0)
+      {
+        i = text.find('\n', i);
+        if (i == std::string_view::npos)
+          return false;
+        --i;
+      }
+      else if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\f' && text[i] != '\v')
+      {
+        directive = directive || (lineStart && text[i] == '#');
+        if (!directive)
+          return true;
+        lineStart = false;
+      }
+    return false;
+  }
+
   // Converted files by their index (SourceConfiguration's), a bit each: Preprocessed::once.
   struct FileSet
   {
@@ -208,6 +242,8 @@
     std::vector<std::pair<uint32_t, std::string>> unread; // the #if lines the evaluator did not read to their end (IfEval::unread)
     std::vector<std::pair<uint32_t, std::string>> systemErrors; // C: the #include lines of system headers the converter does not know so (SystemHeaders)
     std::map<uint32_t, std::string> computedIncludes;    // its taken `#include MACRO` lines, by offset: the header as C names it there (computedInclude)
+    std::set<uint32_t> codeIncludes;                     // its #include lines, by offset, of a converted file with code that C reads at each of them: no include guard, no `#pragma once`
+    bool code = false;                                   // whether it has code (textHasCode), or a file of its codeIncludes has
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::set<std::string> systemDefined;                 // C: those of `defined` whose value a system header gave (SystemHeaders)
@@ -318,6 +354,23 @@
       std::string name, text;
     };
     std::vector<BraceUse> braceUses;
+    // C++: the names of braceMacros in the code of a file's own run where no macro of the run has the name: a header's, whose
+    // includers define it before they include the header (SourceConfiguration's braceMacrosAsIncluded).
+    std::set<std::string> undefinedBraceMacros;
+    // C++: every use in the file's code of a macro that is no system header's nor a constant (operandText), where asked for
+    // (preprocessText's keepUses), from its name to its end, a function-like one's `)`: as it is written, its comments and
+    // line breaks a space each, and the macros there that its text reaches (macroUseText), or, `written`, as C++ has it.
+    struct MacroUse
+    {
+      uint32_t at, end;
+      std::string name, text;
+      std::map<std::string, std::string> table;
+      bool written = false;
+    };
+    std::vector<MacroUse> macroUses;
+    // C++: where asked for (keepUses), the names in the file's code that some file of the program defines as macros and that
+    // are none where they stand: a header's, whose includers may define them before they include it (macrosAsIncluded).
+    std::set<std::string> undefinedMacros;
   };
 
   // A macro that a C file has otherwise than the converter (Preprocessed::differing) that its conversion writes out at
@@ -514,7 +567,7 @@
         blank(i, end);
         i = end;
       }
-      else if (ch == '"' || ch == '\'')
+      else if (ch == '"' || (ch == '\'' && !isDigitSeparator(out, i))) // (`1'000`: no literal, which ran over a comment)
       {
         size_t j = i + 1;
         while (j < out.size() && out[j] != ch && out[j] != '\n')
@@ -565,11 +618,150 @@
       else if (isdigit((unsigned char)s[i]) || (s[i] == '.' && i + 1 < to && isdigit((unsigned char)s[i + 1])))
       {
         // (a number, with its suffix and its exponent's sign: `1e-5f`, `0x1p+3`)
-        for (++i; i < to && (isIdentChar(s[i]) || s[i] == '.' || ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))); ++i)
+        for (++i; i < to && (isIdentChar(s[i]) || s[i] == '.' || (s[i] == '\'' && isDigitSeparator(s, i)) ||
+                             ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))); ++i)
           ;
       }
       else
         ++i;
+  }
+
+  // Whether an object-like macro's text is an operand where its name stands, as the name alone reads: a constant, a
+  // function's or a variable's name, an expression; the parse reads the name so, and the conversion keeps it. Not a text
+  // of nothing, of a declaration's or a statement's words, a list's, one of unbalanced parentheses, nor where a macro of
+  // its words (table's) is such a one, or is a function-like one that a use's own `(` calls.
+  bool operandText(std::string_view s, const MacroTable& table, int depth = 0)
+  {
+    static const std::set<std::string, std::less<>> declares = {
+      "alignas", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "concept", "const", "constexpr", "consteval",
+      "constinit", "continue", "decltype", "default", "delete", "do", "double", "else", "enum", "explicit", "extern", "final",
+      "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "operator",
+      "override", "private", "protected", "public", "register", "requires", "return", "short", "signed", "static",
+      "static_assert", "struct", "switch", "template", "thread_local", "throw", "try", "typedef", "typename", "union",
+      "unsigned", "using", "virtual", "void", "volatile", "while", "__attribute__", "__declspec", "__extension__",
+      "__forceinline", "__inline", "__inline__", "__pragma", "__restrict", "__restrict__", "_Pragma"};
+    if (depth > 8)
+      return false;
+    int nesting = 0, choices = 0;
+    bool operand = false, literal = false; // (after an operand, a string literal)
+    for (size_t i = 0; i < s.size();)
+    {
+      const char c = s[i];
+      if (isspace((unsigned char)c) || c == '\\')
+        ++i;
+      else if (c == '"' || c == '\'')
+      {
+        if (operand && !literal)
+          return false;
+        for (++i; i < s.size() && s[i] != c; ++i)
+          i += s[i] == '\\';
+        ++i;
+        operand = true;
+        literal = c == '"';
+      }
+      else if (isIdentChar(c) || (c == '.' && i + 1 < s.size() && isdigit((unsigned char)s[i + 1])))
+      {
+        if (operand && !literal)
+          return false;
+        const size_t from = i;
+        const bool number = !isalpha((unsigned char)c) && c != '_';
+        while (i < s.size() && (isIdentChar(s[i]) || (number && (s[i] == '.' || (s[i] == '\'' && isDigitSeparator(s, i)) ||
+                                                                 ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))))))
+          ++i;
+        operand = true;
+        literal = false;
+        if (number || (i < s.size() && (s[i] == '"' || s[i] == '\''))) // (a literal's prefix)
+        {
+          operand = number;
+          continue;
+        }
+        const std::string word(s.substr(from, i - from));
+        if (declares.count(word))
+          return false;
+        if (auto m = table.find(word); m != table.end())
+        {
+          const bool called = isFunctionMacroEntry(m->second);
+          const size_t next = s.find_first_not_of(" \t\r\n\\", i);
+          if (called && (next == std::string_view::npos || s[next] != '('))
+          {
+            if (next == std::string_view::npos)
+              return false;
+          }
+          else if (!operandText(called ? std::string_view(m->second).substr(m->second.find(functionMacroMark, 1) + 1) : std::string_view(m->second),
+                                table, depth + 1))
+            return false;
+        }
+      }
+      else if (c == '(' || c == '[')
+      {
+        ++nesting;
+        ++i;
+        operand = false;
+      }
+      else if (c == ')' || c == ']')
+      {
+        if (--nesting < 0)
+          return false;
+        ++i;
+        operand = true;
+        literal = false;
+      }
+      else if (c == ';' || c == '{' || c == '}' || c == '#' || (c == ',' && nesting == 0))
+        return false;
+      else
+      {
+        const bool qualifies = s.compare(i, 2, "::") == 0;
+        choices += c == '?';
+        if (c == ':' && !qualifies && choices-- == 0)
+          return false;
+        i += qualifies ? 2 : 1;
+        operand = false;
+      }
+    }
+    return operand && nesting == 0;
+  }
+
+  // A use of a macro (its name, and a function-like one's arguments) as C++ has it where the macros are table's, every
+  // macro in it written out but those that system headers define, whose uses the conversion writes itself, and, where C++
+  // has the same either way, constants (operandText), which keep their names. Nothing where a name in it is made of its
+  // line's number, or has its place's count (__COUNTER__), or IfEval::writeOutMacros does not read it.
+  std::optional<std::string> macroUseText(const std::string& use, const MacroTable& table, const std::set<std::string>& system)
+  {
+    bool constants = false;
+    const std::function<bool(const std::string&, const std::string&)> systems = [&](const std::string& name, const std::string&)
+    {
+      return system.count(name) != 0;
+    };
+    const std::function<bool(const std::string&, const std::string&)> kept = [&](const std::string& name, const std::string& entry)
+    {
+      const bool constant = !isFunctionMacroEntry(entry) && operandText(entry, table);
+      constants = constants || constant;
+      return constant || system.count(name) != 0;
+    };
+    auto withoutSpaces = [](const std::string& s)
+    {
+      std::string out;
+      for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] != ' ' || (i > 0 && i + 1 < s.size() && isIdentChar(s[i - 1]) && isIdentChar(s[i + 1])))
+          out += s[i];
+      return out;
+    };
+    std::string written, named, again;
+    if (!IfEval::writeOutMacros(use, table, written, nullptr, true, &systems))
+      return std::nullopt;
+    if (IfEval::writeOutMacros(use, table, named, nullptr, true, &kept) && constants &&
+        IfEval::writeOutMacros(named, table, again, nullptr, true, &systems) && withoutSpaces(again) == withoutSpaces(written))
+      written = std::move(named);
+    bool counts = false;
+    identifiersIn(written, 0, written.size(), false, [&](const std::string& word, size_t)
+    {
+      counts = counts || word.find("__COUNTER__") != std::string::npos || (word != "__LINE__" && word.find("__LINE__") != std::string::npos);
+    });
+    if (counts)
+      return std::nullopt;
+    while (!written.empty() && written.back() == ' ')
+      written.pop_back();
+    return written;
   }
 
   // What a use of an object-like macro of names (SourceConfiguration's braceMacros) is where the macros are table's: its
@@ -896,7 +1088,7 @@
     auto scanBraces = [](const std::string& text, size_t from, size_t to, Braces& braces)
     {
       for (size_t i = from; i < to; ++i)
-        if (text[i] == '"' || text[i] == '\'')
+        if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
         {
           char quote = text[i++];
           while (i < to && text[i] != quote && text[i] != '\n')
@@ -1172,7 +1364,7 @@
       if (p < end && was[p] != '#' && was.compare(pos, end - pos, now, pos, end - pos) == 0 && !skipped(p))
       {
         for (size_t i = p; i < end;)
-          if (was[i] == '"' || was[i] == '\'')
+          if (was[i] == '"' || (was[i] == '\'' && !isDigitSeparator(was, i)))
           {
             char quote = was[i++];
             while (i < end && was[i] != quote)
@@ -1250,16 +1442,16 @@
                                                                       const FileSet&, const std::set<std::string>&)>;
   // `includedHere`: told of each #include of a converted header that C reads, not skipping it: the header as `included`
   // gives it, and C's preprocessing of it there where that reads otherwise (inContext's), null where C reads it as the
-  // converter did (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude, nor an #include C
-  // reads otherwise that inContext does not preprocess, an error).
-  using HeaderIncludedHere = std::function<void(const Preprocessed&, const Preprocessed*)>;
+  // converter did, and the macros there (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude,
+  // nor an #include C reads otherwise that inContext does not preprocess, an error).
+  using HeaderIncludedHere = std::function<void(const Preprocessed&, const Preprocessed*, const MacroTable&)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
                               const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
                               const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
                               const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr,
                               const std::set<std::string>* fileUndefined = nullptr, const std::set<std::string>* braceMacros = nullptr,
-                              const HeaderIncludedHere* includedHere = nullptr)
+                              const HeaderIncludedHere* includedHere = nullptr, bool keepUses = false)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -1584,6 +1776,83 @@
         if (l.forced)
           l.content = true;
     };
+    // (a use of a function-like macro, its name [at, open), its `(` on the line that ends at lineEnd: where its `)` is, npos
+    // where there is none, and in `use` its text, its comments and line breaks a space each)
+    auto useWithArguments = [&](size_t at, size_t open, size_t lineEnd, std::string& use) -> size_t
+    {
+      while (open < lineEnd && (text[open] == ' ' || text[open] == '\t'))
+        ++open;
+      if (open >= lineEnd || text[open] != '(')
+        return std::string::npos;
+      int depth = 0;
+      use = text.substr(at, open - at);
+      for (size_t close = open; close < text.size(); ++close)
+        if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
+        {
+          size_t from = close;
+          for (char quote = text[close++]; close < text.size() && text[close] != quote && text[close] != '\n'; ++close)
+            close += text[close] == '\\';
+          use.append(text, from, close + 1 - from);
+        }
+        else if (text.compare(close, 2, "//") == 0)
+        {
+          size_t commentEnd = text.find('\n', close);
+          if (commentEnd == std::string_view::npos)
+            return std::string::npos;
+          close = commentEnd - 1; // (its line break next)
+        }
+        else if (text.compare(close, 2, "/*") == 0)
+        {
+          size_t commentClose = text.find("*/", close + 2);
+          if (commentClose == std::string_view::npos)
+            return std::string::npos;
+          close = commentClose + 1;
+          use += ' ';
+        }
+        else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')
+        {
+          ++close;
+          use += ' ';
+        }
+        else if (text[close] == '\n')
+        {
+          if (size_t next = text.find_first_not_of(" \t", close + 1); next != std::string_view::npos && text[next] == '#')
+            return std::string::npos;
+          use += ' ';
+        }
+        else if (text[close] == '\r')
+          use += ' ';
+        else
+        {
+          use += text[close];
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            return close;
+        }
+      return std::string::npos;
+    };
+    // (whether an object-like macro's text ends with the name of a function-like one, or of another object-like one of whose
+    // text that is so: C reads the text again with what follows the use, whose `(` calls that macro, as in UI_icons.hh's
+    // `DEF_ICON_SCENE(OUTPUT)` after `#define DEF_ICON_SCENE DEF_ICON`)
+    auto endsWithFunctionMacro = [&](const std::string& entry)
+    {
+      const std::string* words = &entry;
+      for (int depth = 0; depth < 16; ++depth)
+      {
+        const size_t to = words->find_last_not_of(" \t\r\n\\") + 1;
+        size_t from = to;
+        while (from > 0 && isIdentChar((*words)[from - 1]))
+          --from;
+        const auto m = table.find(words->substr(from, to - from));
+        if (from == to || m == table.end())
+          return false;
+        if (isFunctionMacroEntry(m->second))
+          return true;
+        words = &m->second;
+      }
+      return false;
+    };
     // (whether the line [from, to) has more than comments and spaces, a block comment open where it starts or not)
     auto hasCode = [&](size_t from, size_t to, bool commentOpen)
     {
@@ -1652,6 +1921,49 @@
                   }
             }
           });
+        if (active && keepUses)
+          identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
+          {
+            const auto t = table.find(name);
+            if (t == table.end() && known && known->count(name))
+              out.undefinedMacros.insert(name);
+            if (t == table.end() || systemDefined.count(name) || (!isFunctionMacroEntry(t->second) && operandText(t->second, table)))
+              return;
+            Preprocessed::MacroUse use{uint32_t(at), uint32_t(at + name.size()), name, name, {}};
+            if (const bool called = isFunctionMacroEntry(t->second); called || endsWithFunctionMacro(t->second))
+            {
+              const size_t close = useWithArguments(at, at + name.size(), end, use.text);
+              if (close != std::string::npos)
+                use.end = uint32_t(close + 1);
+              else if (called)
+                return;
+              else
+                use.text = name;
+            }
+            // (the macros its text reaches: those of its words, of their texts', and so on; a name that `##` makes can be any,
+            // so that such a use is written out here, where they all are)
+            std::vector<std::string> next = {use.text};
+            while (!next.empty())
+            {
+              const std::string words = std::move(next.back());
+              next.pop_back();
+              use.written = use.written || words.find("##") != std::string::npos;
+              identifiersIn(words, 0, words.size(), false, [&](const std::string& word, size_t)
+              {
+                if (auto m = table.find(word); m != table.end() && !systemDefined.count(word) && use.table.emplace(word, m->second).second)
+                  next.push_back(isFunctionMacroEntry(m->second) ? m->second.substr(m->second.find(functionMacroMark, 1) + 1) : m->second);
+              });
+            }
+            if (use.written)
+            {
+              std::optional<std::string> written = macroUseText(use.text, table, systemDefined);
+              if (!written)
+                return;
+              use.text = std::move(*written);
+              use.table.clear();
+            }
+            out.macroUses.push_back(std::move(use));
+          });
         if (active && braceMacros)
           identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
           {
@@ -1659,67 +1971,50 @@
               return;
             auto t = table.find(name);
             if (t == table.end())
+            {
+              out.undefinedBraceMacros.insert(name);
               return;
+            }
             std::set<std::string> hidden = {name};
-            if (isFunctionMacroEntry(t->second))
+            // (an object-like one whose text is the name of a function-like one of them, that one's `(` after it on its
+            // line, is a use of that one: Blender's `#define UNUSED_FUNCTION_NO_SLIM UNUSED_FUNCTION` before
+            // `(p_chart_...)`, cppBraceMacroNames)
+            bool called = isFunctionMacroEntry(t->second);
+            if (!called && braceMacros->count(t->second))
+              if (auto f = table.find(t->second); f != table.end() && isFunctionMacroEntry(f->second))
+              {
+                size_t open = at + name.size();
+                while (open < end && (text[open] == ' ' || text[open] == '\t'))
+                  ++open;
+                called = open < end && text[open] == '(';
+              }
+            if (called)
             {
               // (a function-like one, its `(` on its line, written out with its arguments, as C has it: json.hpp's
               // `JSON_CATCH (std::out_of_range&)`; arguments that go on over lines, oneTBB's `__TBB_requires(
               // tbb::detail::hash_compare<HashCompare, Key> &&` and the line after it, but not past a directive, their
               // comments and line breaks a space each)
-              size_t open = at + name.size(), close = open;
-              while (open < end && (text[open] == ' ' || text[open] == '\t'))
-                ++open;
-              if (open >= end || text[open] != '(')
+              std::string use;
+              const size_t close = useWithArguments(at, at + name.size(), end, use);
+              if (close == std::string::npos)
                 return;
-              int depth = 0;
-              std::string use(text.substr(at, open - at));
-              for (close = open; close < text.size(); ++close)
-                if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
-                {
-                  size_t from = close;
-                  for (char quote = text[close++]; close < text.size() && text[close] != quote && text[close] != '\n'; ++close)
-                    close += text[close] == '\\';
-                  use.append(text, from, close + 1 - from);
-                }
-                else if (text.compare(close, 2, "//") == 0)
-                {
-                  size_t lineEnd = text.find('\n', close);
-                  if (lineEnd == std::string_view::npos)
-                    return;
-                  close = lineEnd - 1; // (its line break next)
-                }
-                else if (text.compare(close, 2, "/*") == 0)
-                {
-                  size_t commentEnd = text.find("*/", close + 2);
-                  if (commentEnd == std::string_view::npos)
-                    return;
-                  close = commentEnd + 1;
-                  use += ' ';
-                }
-                else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')
-                {
-                  ++close;
-                  use += ' ';
-                }
-                else if (text[close] == '\n')
-                {
-                  if (size_t next = text.find_first_not_of(" \t", close + 1); next != std::string_view::npos && text[next] == '#')
-                    return;
-                  use += ' ';
-                }
-                else if (text[close] == '\r')
-                  use += ' ';
-                else
-                {
-                  use += text[close];
-                  if (text[close] == '(')
-                    ++depth;
-                  else if (text[close] == ')' && --depth == 0)
-                    break;
-                }
               std::string written;
-              if (close >= text.size() || !IfEval::writeOutMacros(use, table, written, nullptr, true))
+              // (a function-like one whose text is an `if`'s head, Cycles' `#define IF_KERNEL_NODES_FEATURE(feature) if
+              // constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_##feature)) != 0U)`: written out alone, the macros of
+              // its text and of its arguments left as they are, which the conversion keeps, KERNEL_FEATURE_NODE_BSDF a
+              // constant)
+              bool head = false;
+              if (isFunctionMacroEntry(t->second))
+              {
+                const std::string& entry = t->second;
+                size_t first = entry.find_first_not_of(" \t\r\n\\", entry.find(functionMacroMark, 1) + 1), last = first;
+                while (last < entry.size() && isIdentChar(entry[last]))
+                  ++last;
+                std::string_view word =
+                  first == std::string::npos ? std::string_view() : std::string_view(entry).substr(first, last - first);
+                head = word == "if";
+              }
+              if (!IfEval::writeOutMacros(use, head ? MacroTable{{name, t->second}} : table, written, nullptr, true))
                 return;
               out.braceUses.push_back({uint32_t(at), uint32_t(close + 1), name, braceMacroText(written, table, *braceMacros, hidden)});
               return;
@@ -1974,6 +2269,11 @@
             ; // (C skips it here: nothing it defines changes)
           else if (header)
           {
+            if (header->code && header->guard.empty() && !header->pragmaOnce)
+            {
+              out.codeIncludes.insert(uint32_t(start));
+              out.code = true;
+            }
             std::string spelled = rest.substr(open, close - open + 1);
             // (a name it read where it was preprocessed that is otherwise here, but in headers it includes that C skips here)
             std::string otherwise;
@@ -2049,7 +2349,7 @@
                                                                    "`, the converter does not read to its end"});
             }
             if (includedHere && !header->atInclude && (here || otherwise.empty()))
-              (*includedHere)(*header, here.get());
+              (*includedHere)(*header, here.get(), table);
             const Preprocessed& applied = here ? *here : *header;
             // (a read of this file's includer's is this file's own read, from the header or from those it includes)
             Preprocessed::Origin self{header->guard, header->onceFile};
@@ -2201,6 +2501,7 @@
     }
     if (!active && dropStart != SIZE_MAX)
       out.dropped.push_back({uint32_t(dropStart), uint32_t(text.size())});
+    out.code = out.code || textHasCode(out.configured);
     if (auto r = out.guard.empty() ? out.reads.end() : out.reads.find(out.guard); r != out.reads.end() && !r->second.value)
       out.reads.erase(r); // (its guard's #ifndef: C reads it, and skips the file where it is defined)
     for (const auto& [name, body] : table)
@@ -2292,6 +2593,8 @@
     {"EXCEPTION_ACCESS_VIOLATION", "((DWORD)0xC0000005L)"}, {"EXCEPTION_STACK_OVERFLOW", "((DWORD)0xC00000FDL)"},
     {"EXCEPTION_ILLEGAL_INSTRUCTION", "((DWORD)0xC000001DL)"}, {"E_NOT_VALID_STATE", "((HRESULT)0x8007139FL)"},
     {"INIT_ONCE_STATIC_INIT", "{}"}, {"CURLOPT_XFERINFODATA", "CURLOPT_PROGRESSDATA"},
+    // <atomic>'s value of a clear std::atomic_flag, which every AtomicFlag is made with.
+    {"ATOMIC_FLAG_INIT", "{}"},
     // luaconf.h's number format, a string the import does not make a constant (StringUtil formats
     // numbers as Lua writes them).
     {"LUA_NUMBER_FMT", "\"%.14g\""},
@@ -2653,8 +2956,9 @@
   }
 
   // std:: names and their kpp library spelling: the standard library is the scoped library std (design.md 16), the
-  // compiler's traits with it. Names not here keep their name and are counted. What clib/ declares stays C's, and
-  // global: `::name`, as inside a namespace with its own `malloc`, `std::malloc` meant the C one.
+  // compiler's traits with it. A name not here keeps its `std::` (C's names, cStandardLibraryName, go bare) and is
+  // counted. What clib/ declares stays C's, and global: `::name`, as inside a namespace with its own `malloc`,
+  // `std::malloc` meant the C one.
   const std::map<std::string, std::string> stdNames = {
     {"string", "std::String"}, {"string_view", "std::StringView"}, {"wstring", "std::WString"}, {"wstring_view", "std::WStringView"},
     {"char_traits", "std::CharTraits"},
@@ -2665,16 +2969,20 @@
     {"shared_ptr", "std::SharedPtr"}, {"weak_ptr", "std::WeakPtr"}, {"function", "std::Function"}, {"identity", "std::Identity"}, {"tuple", "std::Tuple"}, {"variant", "std::Variant"},
     {"initializer_list", "std::InitializerList"}, {"numeric_limits", "std::Limits"}, {"endian", "std::Endian"}, {"runtime_error", "std::RuntimeError"},
     {"strong_ordering", "std::strong_ordering"}, {"weak_ordering", "std::weak_ordering"}, {"partial_ordering", "std::partial_ordering"},
+    {"is_eq", "std::isEq"}, {"is_neq", "std::isNeq"}, {"is_lt", "std::isLt"}, {"is_lteq", "std::isLteq"}, {"is_gt", "std::isGt"}, {"is_gteq", "std::isGteq"},
     {"logic_error", "std::LogicError"}, {"exception", "std::Exception"}, {"out_of_range", "std::OutOfRange"}, {"invalid_argument", "std::InvalidArgument"},
     {"move", "std::move"}, {"forward", "std::forward"}, {"swap", "std::swap"}, {"min", "std::min"}, {"max", "std::max"}, {"clamp", "std::clamp"},
     {"sort", "std::sort"}, {"stable_sort", "std::stableSort"}, {"find", "std::find"}, {"find_if", "std::findIf"}, {"remove_if", "std::removeIf"}, {"erase_if", "std::eraseIf"},
     {"remove", "std::remove"}, {"transform", "std::transform"}, {"count_if", "std::countIf"}, {"all_of", "std::allOf"}, {"any_of", "std::anyOf"},
     {"none_of", "std::noneOf"}, {"lower_bound", "std::lowerBound"}, {"upper_bound", "std::upperBound"}, {"reverse", "std::reverse"},
     {"fill", "std::fill"}, {"copy", "std::copy"}, {"accumulate", "std::accumulate"}, {"begin", "std::begin"}, {"end", "std::end"}, {"size", "std::size"},
+    {"ssize", "std::ssize"},
     {"isnan", "std::isnan"}, {"isinf", "std::isinf"}, {"abs", "std::abs"}, {"floor", "std::floor"}, {"ceil", "std::ceil"}, {"round", "std::round"},
     {"sqrt", "std::sqrt"}, {"pow", "std::pow"}, {"tolower", "::tolower"}, {"toupper", "::toupper"}, {"size_t", "size_t"}, {"align_val_t", "std::align_val_t"},
     {"nothrow_t", "std::nothrow_t"}, {"nothrow", "std::nothrow"},
     {"nullptr_t", "nullptr_t"}, {"to_string", "std::toString"}, {"make_unique", "std::makeUnique"}, {"make_shared", "std::makeShared"},
+    {"static_pointer_cast", "std::staticPointerCast"}, {"dynamic_pointer_cast", "std::dynamicPointerCast"},
+    {"const_pointer_cast", "std::constPointerCast"}, {"reinterpret_pointer_cast", "std::reinterpretPointerCast"},
     {"make_pair", "std::makePair"}, {"make_tuple", "std::makeTuple"}, {"get", "std::get"}, {"declval", "std::declval"}, {"memcpy", "std::memcpy"},
     {"memset", "std::memset"}, {"strlen", "std::strlen"}, {"is_same_v", "std::isSame"}, {"is_constructible_v", "std::isConstructible"}, {"is_array_v", "std::isArray"}, {"is_signed_v", "std::isSigned"},
     {"is_unsigned_v", "std::isUnsigned"}, {"is_pointer_v", "std::isPointer"}, {"is_enum_v", "std::isEnum"}, {"is_integral_v", "std::isIntegral"},
@@ -2683,13 +2991,15 @@
     {"is_trivially_destructible_v", "std::isTriviallyDestructible"}, {"is_trivially_copy_assignable_v", "std::isTriviallyCopyAssignable"},
     {"is_trivially_copy_constructible_v", "std::isTriviallyCopyConstructible"}, {"is_trivially_default_constructible_v", "std::isTriviallyDefaultConstructible"},
     {"remove_reference_t", "std::RemoveReference"}, {"remove_const_t", "std::RemoveConst"}, {"remove_cv_t", "std::RemoveCv"},
+    {"remove_cvref_t", "std::RemoveCvRef"}, {"remove_cvref", "std::RemoveCvRef"},
     {"remove_extent_t", "std::RemoveExtent"}, {"remove_all_extents_t", "std::RemoveAllExtents"}, {"remove_pointer_t", "std::RemovePointer"}, {"decay_t", "std::Decay"}, {"underlying_type_t", "std::UnderlyingType"},
     {"conditional_t", "std::Conditional"}, {"enable_if_t", "std::EnableIf"}, {"chrono", "std::Chrono"}, {"atomic", "std::Atomic"}, {"mutex", "std::Mutex"},
     {"lock_guard", "std::LockGuard"}, {"unique_lock", "std::UniqueLock"}, {"thread", "std::Thread"}, {"condition_variable", "std::ConditionVariable"},
+    {"condition_variable_any", "std::ConditionVariableAny"}, {"atomic_flag", "std::AtomicFlag"},
     {"exchange", "std::exchange"}, {"hash", "std::Hash"}, {"less", "std::Less"}, {"equal_to", "std::EqualTo"}, {"bind", "std::bind"}, {"ref", "std::ref"},
     {"cref", "std::cref"}, {"reference_wrapper", "std::ReferenceWrapper"}, {"is_const_v", "std::isConst"}, {"is_reference_v", "std::isReference"},
     {"numeric_limits", "std::Limits"}, {"strtoll", "::strtoll"}, {"strtoull", "::strtoull"}, {"strtod", "::strtod"}, {"strtof", "::strtof"},
-    {"ostream", "std::OutStream"}, {"istream", "std::InStream"}, {"stringstream", "std::StringStream"}, {"ostringstream", "std::StringStream"}, {"istringstream", "std::StringStream"},
+    {"ostream", "std::OutStream"}, {"istream", "std::InStream"}, {"stringstream", "std::StringStream"}, {"ostringstream", "std::OutStringStream"}, {"istringstream", "std::InStringStream"},
     {"nullopt", "std::nullopt"}, {"count", "std::count"}, {"distance", "std::distance"}, {"max_element", "std::maxElement"}, {"min_element", "std::minElement"},
     {"nextafter", "std::nextafter"}, {"rbegin", "std::rbegin"}, {"rend", "std::rend"}, {"unique", "std::unique"}, {"is_class_v", "std::isClass"},
     {"is_convertible_v", "std::isConvertible"}, {"is_null_pointer_v", "std::isNullPointer"}, {"back_inserter", "std::backInserter"},
@@ -2719,14 +3029,14 @@
     {"stoi", "std::stoi"}, {"stod", "std::stod"}, {"stoul", "std::stoul"}, {"stoull", "std::stoull"}, {"stof", "std::stof"}, {"stoll", "std::stoll"},
     {"from_chars", "std::fromChars"}, {"from_chars_result", "std::FromCharsResult"},
     {"to_chars", "std::toChars"}, {"to_chars_result", "std::ToCharsResult"},
-    {"allocator", "std::Allocator"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
+    {"allocator", "std::Allocator"}, {"allocator_traits", "std::AllocatorTraits"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
     {"regex", "std::Regex"}, {"regex_error", "std::RegexError"}, {"regex_constants", "std::regexConstants"}, {"regex_match", "std::regexMatch"},
     {"regex_search", "std::regexSearch"}, {"regex_replace", "std::regexReplace"}, {"match_results", "std::MatchResults"}, {"smatch", "std::SMatch"},
     {"cmatch", "std::CMatch"}, {"sub_match", "std::SubMatch"}, {"ssub_match", "std::SSubMatch"}, {"csub_match", "std::CSubMatch"},
     {"regex_iterator", "std::RegexIterator"}, {"sregex_iterator", "std::SRegexIterator"}, {"cregex_iterator", "std::CRegexIterator"},
     {"regex_token_iterator", "std::RegexTokenIterator"}, {"sregex_token_iterator", "std::SRegexTokenIterator"},
     {"cregex_token_iterator", "std::CRegexTokenIterator"},
-    {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"},
+    {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"}, {"iterator", "std::Iterator"},
     {"to_wstring", "std::toWString"}, {"getline", "std::getline"},
     // algorithms → global (camelCase)
     {"adjacent_find", "std::adjacentFind"}, {"copy_backward", "std::copyBackward"},
@@ -2768,8 +3078,16 @@
     {"atomic_store", "std::atomicStore"}, {"atomic_exchange", "std::atomicExchange"}, {"atomic_is_lock_free", "std::atomicIsLockFree"},
     {"atomic_fetch_add", "std::atomicFetchAdd"}, {"atomic_fetch_sub", "std::atomicFetchSub"}, {"atomic_fetch_and", "std::atomicFetchAnd"},
     {"atomic_fetch_or", "std::atomicFetchOr"}, {"atomic_fetch_xor", "std::atomicFetchXor"},
+    {"atomic_compare_exchange_strong", "std::atomicCompareExchange"}, {"atomic_compare_exchange_weak", "std::atomicCompareExchange"},
+    // (with an order or two last: overloads of the same names)
+    {"atomic_load_explicit", "std::atomicLoad"}, {"atomic_store_explicit", "std::atomicStore"},
+    {"atomic_exchange_explicit", "std::atomicExchange"}, {"atomic_fetch_add_explicit", "std::atomicFetchAdd"},
+    {"atomic_fetch_sub_explicit", "std::atomicFetchSub"}, {"atomic_fetch_and_explicit", "std::atomicFetchAnd"},
+    {"atomic_fetch_or_explicit", "std::atomicFetchOr"}, {"atomic_fetch_xor_explicit", "std::atomicFetchXor"},
+    {"atomic_compare_exchange_strong_explicit", "std::atomicCompareExchange"},
+    {"atomic_compare_exchange_weak_explicit", "std::atomicCompareExchange"},
     {"async", "std::async"}, {"future", "std::Future"}, {"shared_future", "std::SharedFuture"},
-    {"promise", "std::Promise"}, {"future_status", "std::FutureStatus"}, {"launch", "std::Launch"},
+    {"promise", "std::Promise"}, {"packaged_task", "std::PackagedTask"}, {"future_status", "std::FutureStatus"}, {"launch", "std::Launch"},
     {"this_thread", "std::thisThread"}, {"recursive_mutex", "std::RecursiveMutex"}, {"shared_mutex", "std::SharedMutex"},
     {"shared_lock", "std::SharedLock"}, {"cv_status", "std::CvStatus"}, {"defer_lock", "std::deferLock"}, {"try_to_lock", "std::tryToLock"},
     {"once_flag", "std::OnceFlag"}, {"call_once", "std::callOnce"},
@@ -2783,6 +3101,9 @@
     {"is_move_constructible_v", "std::isMoveConstructible"},
     {"is_nothrow_move_assignable_v", "std::isNothrowMoveAssignable"},
     {"is_nothrow_move_constructible_v", "std::isNothrowMoveConstructible"},
+    {"is_nothrow_copy_constructible_v", "std::isNothrowCopyConstructible"},
+    {"is_nothrow_default_constructible_v", "std::isNothrowDefaultConstructible"},
+    {"is_nothrow_copy_assignable_v", "std::isNothrowCopyAssignable"},
     {"is_trivially_move_assignable_v", "std::isTriviallyMoveAssignable"},
     {"is_trivially_move_constructible_v", "std::isTriviallyMoveConstructible"},
     {"is_invocable_v", "std::isInvocable"}, {"is_invocable_r_v", "std::isInvocableR"},
@@ -2791,8 +3112,46 @@
     {"is_member_object_pointer_v", "std::isMemberObjectPointer"},
     {"alignment_of_v", "std::alignmentOf"},
     {"add_const_t", "std::AddConst"}, {"add_lvalue_reference_t", "std::AddLvalueReference"},
-    {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"},
+    {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"}, {"type_identity_t", "std::TypeIdentity"},
     {"is_enum", "std::IsEnum"}, {"is_convertible", "std::IsConvertible"}, {"negation", "std::Negation"},
+    {"is_array", "std::IsArray"}, {"is_signed", "std::IsSigned"}, {"is_unsigned", "std::IsUnsigned"}, {"is_pointer",
+    "std::IsPointer"}, {"is_integral", "std::IsIntegral"}, {"is_floating_point", "std::IsFloatingPoint"}, {"is_base_of",
+    "std::IsBaseOf"}, {"is_trivially_copyable", "std::IsTriviallyCopyable"}, {"is_arithmetic", "std::IsArithmetic"},
+    {"is_fundamental", "std::IsFundamental"}, {"is_trivially_destructible", "std::IsTriviallyDestructible"},
+    {"is_trivially_copy_assignable", "std::IsTriviallyCopyAssignable"}, {"is_trivially_copy_constructible",
+    "std::IsTriviallyCopyConstructible"}, {"is_trivially_default_constructible", "std::IsTriviallyDefaultConstructible"},
+    {"is_reference", "std::IsReference"}, {"is_class", "std::IsClass"}, {"is_null_pointer", "std::IsNullPointer"}, {"is_void",
+    "std::IsVoid"}, {"is_function", "std::IsFunction"}, {"is_abstract", "std::IsAbstract"}, {"is_final", "std::IsFinal"},
+    {"is_polymorphic", "std::IsPolymorphic"}, {"is_move_assignable", "std::IsMoveAssignable"}, {"is_move_constructible",
+    "std::IsMoveConstructible"}, {"is_nothrow_move_assignable", "std::IsNothrowMoveAssignable"},
+    {"is_nothrow_move_constructible", "std::IsNothrowMoveConstructible"}, {"is_nothrow_copy_constructible",
+    "std::IsNothrowCopyConstructible"}, {"is_nothrow_default_constructible", "std::IsNothrowDefaultConstructible"},
+    {"is_nothrow_copy_assignable", "std::IsNothrowCopyAssignable"}, {"is_trivially_move_assignable",
+    "std::IsTriviallyMoveAssignable"}, {"is_trivially_move_constructible", "std::IsTriviallyMoveConstructible"},
+    {"is_invocable", "std::IsInvocable"}, {"is_invocable_r", "std::IsInvocableR"}, {"is_copy_constructible",
+    "std::IsCopyConstructible"}, {"is_copy_assignable", "std::IsCopyAssignable"}, {"is_member_pointer", "std::IsMemberPointer"},
+    {"is_member_function_pointer", "std::IsMemberFunctionPointer"}, {"is_member_object_pointer", "std::IsMemberObjectPointer"},
+    {"is_lvalue_reference", "std::IsLvalueReference"}, {"is_rvalue_reference", "std::IsRvalueReference"}, {"is_volatile",
+    "std::IsVolatile"}, {"is_object", "std::IsObject"}, {"is_scalar", "std::IsScalar"}, {"is_empty", "std::IsEmpty"},
+    {"is_default_constructible", "std::IsDefaultConstructible"}, {"is_aggregate", "std::IsAggregate"}, {"is_pod", "std::IsPod"},
+    {"is_standard_layout", "std::IsStandardLayout"}, {"is_trivial", "std::IsTrivial"},
+    {"is_union", "std::IsUnion"}, {"is_union_v", "std::isUnion"}, {"is_scoped_enum", "std::IsScopedEnum"},
+    {"is_scoped_enum_v", "std::isScopedEnum"}, {"is_compound", "std::IsCompound"}, {"is_compound_v", "std::isCompound"},
+    {"is_bounded_array", "std::IsBoundedArray"}, {"is_bounded_array_v", "std::isBoundedArray"},
+    {"is_unbounded_array", "std::IsUnboundedArray"}, {"is_unbounded_array_v", "std::isUnboundedArray"},
+    {"is_destructible", "std::IsDestructible"}, {"is_destructible_v", "std::isDestructible"},
+    {"is_nothrow_destructible", "std::IsNothrowDestructible"}, {"is_nothrow_destructible_v", "std::isNothrowDestructible"},
+    {"has_virtual_destructor", "std::HasVirtualDestructor"}, {"has_virtual_destructor_v", "std::hasVirtualDestructor"},
+    {"has_unique_object_representations", "std::HasUniqueObjectRepresentations"},
+    {"has_unique_object_representations_v", "std::hasUniqueObjectRepresentations"},
+    {"is_trivially_constructible", "std::IsTriviallyConstructible"},
+    {"is_trivially_constructible_v", "std::isTriviallyConstructible"},
+    {"is_nothrow_constructible", "std::IsNothrowConstructible"}, {"is_nothrow_constructible_v", "std::isNothrowConstructible"},
+    {"is_nothrow_assignable", "std::IsNothrowAssignable"}, {"is_nothrow_assignable_v", "std::isNothrowAssignable"},
+    {"is_nothrow_convertible", "std::IsNothrowConvertible"}, {"is_nothrow_convertible_v", "std::isNothrowConvertible"},
+    {"is_nothrow_invocable", "std::IsNothrowInvocable"}, {"is_nothrow_invocable_v", "std::isNothrowInvocable"},
+    {"is_nothrow_invocable_r", "std::IsNothrowInvocableR"}, {"is_nothrow_invocable_r_v", "std::isNothrowInvocableR"},
+    {"conjunction", "std::Conjunction"}, {"disjunction", "std::Disjunction"},
     {"make_unsigned_t", "std::MakeUnsigned"}, {"make_signed_t", "std::MakeSigned"}, {"conditional", "std::Conditional"},
     {"enable_if", "std::EnableIf"}, {"void_t", "std::VoidT"},
     {"bool_constant", "std::BoolConstant"}, {"integral_constant", "std::IntegralConstant"},
@@ -2801,11 +3160,14 @@
     // variant helpers
     {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"}, {"monostate", "std::Monostate"},
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
+    {"in_place_type", "std::inPlaceType"}, {"in_place_index_t", "std::InPlaceIndex"}, {"in_place_t", "std::InPlaceTag"},
+    {"in_place", "std::inPlace"}, {"negation_v", "std::negation"}, {"terminate", "std::terminate"},
+    {"atto", "std::Atto"}, {"femto", "std::Femto"}, {"pico", "std::Pico"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
     {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
     {"tuple_cat", "std::tupleCat"},
-    {"piecewise_construct", "std::piecewiseConstruct"},
+    {"piecewise_construct", "std::piecewiseConstruct"}, {"piecewise_construct_t", "std::PiecewiseConstruct_t"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},
     {"forward_iterator_tag", "std::ForwardIteratorTag"},
@@ -2818,7 +3180,11 @@
     {"is_heap", "std::isHeap"}, {"is_heap_until", "std::isHeapUntil"}, {"to_array", "std::toArray"}, {"erase", "std::erase"},
     {"not_equal_to", "std::NotEqualTo"}, {"integer_sequence", "std::IntegerSequence"}, {"make_integer_sequence", "std::MakeIntegerSequence"},
     // misc
-    {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
+    {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"}, {"less_equal", "std::LessEqual"},
+    {"plus", "std::Plus"}, {"minus", "std::Minus"}, {"multiplies", "std::Multiplies"}, {"divides", "std::Divides"},
+    {"modulus", "std::Modulus"}, {"negate", "std::Negate"}, {"logical_and", "std::LogicalAnd"}, {"logical_or", "std::LogicalOr"},
+    {"logical_not", "std::LogicalNot"}, {"bit_and", "std::BitAnd"}, {"bit_or", "std::BitOr"}, {"bit_xor", "std::BitXor"},
+    {"bit_not", "std::BitNot"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
     {"mem_fn", "std::memFn"}, {"move_iterator", "std::MoveIterator"},
     {"inserter", "std::inserter"}, {"back_inserter", "std::backInserter"},
@@ -2828,15 +3194,35 @@
     {"set_terminate", "std::setTerminate"},
     {"make_unique_for_overwrite", "std::makeUniqueForOverwrite"},
     {"basic_string_view", "std::StringView"},
-    {"istreambuf_iterator", "std::IstreambufIterator"},
+    {"istreambuf_iterator", "std::IstreambufIterator"}, {"istream_iterator", "std::IstreamIterator"}, {"ostream_iterator", "std::OstreamIterator"},
     {"streamsize", "std::StreamSize"},
     // I/O
     {"cerr", "std::cerr"}, {"endl", "std::endl"}, {"ifstream", "std::InFileStream"},
     {"ofstream", "std::OutFileStream"},
+    // the rest of <ios>, <istream>, <ostream>, <iostream>, <fstream> and <iomanip> (docs/stdlib/streams.md): the types
+    // kpp spells otherwise, and the names it spells as C++ does, listed so that a `using namespace std;` or a `using
+    // std::setw;` finds them as it finds the library's other names. ios's type members and constants (`ios::in`,
+    // `ios_base::fmtflags`) are Ios's of the same names. Locales, stream buffers, wide streams and put_time have
+    // no entry: kpp's library has none of them, and a use stays an error naming it.
+    {"ios", "std::Ios"}, {"ios_base", "std::Ios"}, {"iostream", "std::IoStream"},
+    {"fstream", "std::FileStream"}, {"streamoff", "std::StreamOff"}, {"streampos", "std::StreamPos"},
+    {"cout", "std::cout"}, {"cin", "std::cin"}, {"clog", "std::clog"},
+    {"setw", "std::setw"}, {"setprecision", "std::setprecision"}, {"setfill", "std::setfill"}, {"setbase", "std::setbase"},
+    {"quoted", "std::quoted"},
+    {"setiosflags", "std::setiosflags"}, {"resetiosflags", "std::resetiosflags"}, {"hex", "std::hex"}, {"dec", "std::dec"},
+    {"oct", "std::oct"}, {"fixed", "std::fixed"}, {"scientific", "std::scientific"}, {"hexfloat", "std::hexfloat"},
+    {"defaultfloat", "std::defaultfloat"}, {"boolalpha", "std::boolalpha"}, {"noboolalpha", "std::noboolalpha"},
+    {"showbase", "std::showbase"}, {"noshowbase", "std::noshowbase"}, {"showpos", "std::showpos"}, {"noshowpos", "std::noshowpos"},
+    {"showpoint", "std::showpoint"}, {"noshowpoint", "std::noshowpoint"}, {"uppercase", "std::uppercase"},
+    {"nouppercase", "std::nouppercase"}, {"skipws", "std::skipws"}, {"noskipws", "std::noskipws"}, {"unitbuf", "std::unitbuf"},
+    {"nounitbuf", "std::nounitbuf"}, {"left", "std::left"}, {"right", "std::right"}, {"internal", "std::internal"},
+    {"ws", "std::ws"}, {"ends", "std::ends"}, {"flush", "std::flush"},
     // random
     {"default_random_engine", "std::DefaultRandomEngine"},
-    {"random_device", "std::RandomDevice"},
-    {"uniform_int_distribution", "std::UniformIntDistribution"},
+    {"random_device", "std::RandomDevice"}, {"mt19937", "std::Mt19937"}, {"mt19937_64", "std::Mt19937_64"},
+    {"mersenne_twister_engine", "std::MersenneTwisterEngine"}, {"generate_canonical", "std::generateCanonical"},
+    {"uniform_int_distribution", "std::UniformIntDistribution"}, {"uniform_real_distribution", "std::UniformRealDistribution"},
+    {"normal_distribution", "std::NormalDistribution"}, {"bernoulli_distribution", "std::BernoulliDistribution"},
     // concepts
     {"convertible_to", "std::ConvertibleTo"}, {"equality_comparable", "std::EqualityComparable"},
     {"same_as", "std::SameAs"}, {"derived_from", "std::DerivedFrom"}, {"integral", "std::Integral"},
@@ -2852,6 +3238,13 @@
     {"system_error", "std::SystemError"}, {"system_category", "std::systemCategory"}, {"generic_category", "std::genericCategory"},
     {"error_category", "std::ErrorCategory"}, {"make_error_code", "std::make_error_code"},
     {"length_error", "std::LengthError"}, {"overflow_error", "std::OverflowError"},
+    {"domain_error", "std::DomainError"}, {"range_error", "std::RangeError"}, {"underflow_error", "std::UnderflowError"},
+    {"float_round_style", "std::FloatRoundStyle"}, {"round_indeterminate", "std::FloatRoundStyle::round_indeterminate"},
+    {"round_toward_zero", "std::FloatRoundStyle::round_toward_zero"}, {"round_to_nearest", "std::FloatRoundStyle::round_to_nearest"},
+    {"round_toward_infinity", "std::FloatRoundStyle::round_toward_infinity"},
+    {"round_toward_neg_infinity", "std::FloatRoundStyle::round_toward_neg_infinity"},
+    {"float_denorm_style", "std::FloatDenormStyle"}, {"denorm_indeterminate", "std::FloatDenormStyle::denorm_indeterminate"},
+    {"denorm_absent", "std::FloatDenormStyle::denorm_absent"}, {"denorm_present", "std::FloatDenormStyle::denorm_present"},
     {"codecvt_utf8", "std::CodecvtUtf8"}, {"wstring_convert", "std::WStringConvert"},
     {"milli", "std::Milli"}, {"throw_with_nested", "std::throw_with_nested"}, {"rotr", "std::rotr"}, {"lcm", "std::lcm"},
     {"gcd", "std::gcd"}, {"atomic_ref", "std::AtomicRef"},
@@ -2864,7 +3257,7 @@
     {"memory_order_acquire", "std::memory_order_acquire"}, {"memory_order_release", "std::memory_order_release"},
     {"memory_order_acq_rel", "std::memory_order_acq_rel"}, {"memory_order_seq_cst", "std::memory_order_seq_cst"},
     {"atomic_thread_fence", "std::atomicThreadFence"}, {"atomic_int", "std::Atomic<i32>"}, {"atomic_uint", "std::Atomic<u32>"},
-    {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"},
+    {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"}, {"common_type", "std::CommonTypeOf"},
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
     {"is_aggregate_v", "std::isAggregate"},
     // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)
@@ -2879,5 +3272,87 @@
     // `std::transform_reduce(std::begin(vec), ...)` lost their `std::`, "'partition' is not declared")
     {"partition", "std::partition"}, {"stable_partition", "std::stablePartition"}, {"partition_point", "std::partitionPoint"},
     {"is_partitioned", "std::isPartitioned"}, {"partition_copy", "std::partitionCopy"}, {"transform_reduce", "std::transformReduce"},
-    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}, {"not_fn", "std::notFn"}};
+    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}, {"not_fn", "std::notFn"},
+    // the rest of <algorithm>'s and <numeric>'s that the library has (abseil's and ceres's)
+    {"adjacent_difference", "std::adjacentDifference"}, {"partial_sum", "std::partialSum"}, {"inplace_merge", "std::inplaceMerge"},
+    {"includes", "std::includes"}, {"mismatch", "std::mismatch"}, {"is_permutation", "std::isPermutation"},
+    {"prev_permutation", "std::prevPermutation"}, {"minmax_element", "std::minmaxElement"}, {"search_n", "std::searchN"},
+    {"remove_copy", "std::removeCopy"}, {"remove_copy_if", "std::removeCopyIf"}, {"replace_copy", "std::replaceCopy"},
+    {"replace_copy_if", "std::replaceCopyIf"}, {"reverse_copy", "std::reverseCopy"}, {"rotate_copy", "std::rotateCopy"},
+    {"unique_copy", "std::uniqueCopy"}, {"swap_ranges", "std::swapRanges"}, {"shuffle", "std::shuffle"}, {"sample", "std::sample"},
+    // <type_traits>', <iterator>'s and <memory>'s (Blender's libraries, 2026-12-22: Eigen's, abseil's, oneTBB's and json.hpp's)
+    {"rank", "std::Rank"}, {"rank_v", "std::rank"}, {"extent", "std::Extent"}, {"extent_v", "std::extent"},
+    {"is_swappable", "std::IsSwappable"}, {"is_swappable_v", "std::isSwappable"},
+    {"is_swappable_with", "std::IsSwappableWith"}, {"is_swappable_with_v", "std::isSwappableWith"},
+    {"is_nothrow_swappable", "std::IsNothrowSwappable"}, {"is_nothrow_swappable_v", "std::isNothrowSwappable"},
+    {"is_nothrow_swappable_with", "std::IsNothrowSwappableWith"}, {"is_nothrow_swappable_with_v", "std::isNothrowSwappableWith"},
+    {"add_pointer_t", "std::AddPointer"}, {"add_rvalue_reference_t", "std::AddRvalueReference"},
+    {"contiguous_iterator_tag", "std::ContiguousIteratorTag"},
+    {"front_inserter", "std::frontInserter"}, {"front_insert_iterator", "std::FrontInsertIterator"},
+    {"move_if_noexcept", "std::moveIfNoexcept"}, {"assume_aligned", "std::assumeAligned"}};
+
+  // The C standard library's names (ISO C's headers, which C++ has as <cctype>, <cmath>, <cstdio>, ...): a std:: name
+  // stdNames has not, which kpp's library declares as C's, global (clib/, core/Memory.kpp) or a C import does, so
+  // `std::strcmp` is `strcmp`. Any other unmapped std name keeps its `std::` (an error naming it until the library or
+  // stdNames has it), never the bare name, which a declaration of the program's own of that name would take.
+  bool cStandardLibraryName(const std::string& name)
+  {
+    static const std::set<std::string> names = []
+    {
+      std::set<std::string> out = {
+        // <ctype.h>, <wctype.h>
+        "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper",
+        "isxdigit", "tolower", "toupper", "wctrans_t", "wctype_t", "iswalnum", "iswalpha", "iswblank", "iswcntrl", "iswdigit",
+        "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace", "iswupper", "iswxdigit", "iswctype", "wctype", "towlower",
+        "towupper", "towctrans", "wctrans",
+        // <fenv.h>, <inttypes.h>, <locale.h>, <setjmp.h>, <signal.h>, <stdarg.h>, <stddef.h>
+        "fenv_t", "fexcept_t", "feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept", "fegetround",
+        "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv", "imaxdiv_t", "imaxabs", "imaxdiv", "strtoimax",
+        "strtoumax", "wcstoimax", "wcstoumax", "lconv", "setlocale", "localeconv", "jmp_buf", "longjmp", "sig_atomic_t", "signal",
+        "raise", "va_list", "ptrdiff_t", "size_t", "max_align_t",
+        // <stdint.h>
+        "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int_least8_t", "int_least16_t",
+        "int_least32_t", "int_least64_t", "uint_least8_t", "uint_least16_t", "uint_least32_t", "uint_least64_t", "int_fast8_t",
+        "int_fast16_t", "int_fast32_t", "int_fast64_t", "uint_fast8_t", "uint_fast16_t", "uint_fast32_t", "uint_fast64_t",
+        "intmax_t", "uintmax_t", "intptr_t", "uintptr_t",
+        // <stdio.h>
+        "FILE", "fpos_t", "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf", "setvbuf",
+        "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf", "vfprintf", "vfscanf", "vprintf", "vscanf",
+        "vsnprintf", "vsprintf", "vsscanf", "fgetc", "fgets", "fputc", "fputs", "getc", "getchar", "gets", "putc", "putchar", "puts",
+        "ungetc", "fread", "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror", "perror",
+        // <stdlib.h>
+        "div_t", "ldiv_t", "lldiv_t", "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll", "strtoul",
+        "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc", "realloc", "abort", "atexit", "at_quick_exit",
+        "exit", "_Exit", "getenv", "quick_exit", "system", "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv",
+        "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+        // <string.h>
+        "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp", "strcoll", "strncmp", "strxfrm",
+        "memchr", "strchr", "strcspn", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+        // <time.h>, <uchar.h>
+        "clock_t", "time_t", "tm", "timespec", "clock", "difftime", "mktime", "time", "timespec_get", "asctime", "ctime", "gmtime",
+        "localtime", "strftime", "mbrtoc8", "c8rtomb", "mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb",
+        // <wchar.h>
+        "wint_t", "mbstate_t", "fwprintf", "fwscanf", "swprintf", "swscanf", "vfwprintf", "vfwscanf", "vswprintf", "vswscanf",
+        "vwprintf", "vwscanf", "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc", "fputws", "fwide", "getwc", "getwchar", "putwc",
+        "putwchar", "ungetwc", "wcstod", "wcstof", "wcstold", "wcstol", "wcstoll", "wcstoul", "wcstoull", "wcscpy", "wcsncpy",
+        "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm", "wmemcmp", "wcschr", "wcscspn",
+        "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok", "wmemchr", "wcslen", "wmemset", "wcsftime", "btowc", "wctob",
+        "mbsinit", "mbrlen", "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs",
+        // <math.h>'s types and classification macros, which C++'s <cmath> has as functions
+        "float_t", "double_t", "fpclassify", "isfinite", "isinf", "isnan", "isnormal", "signbit", "isgreater", "isgreaterequal",
+        "isless", "islessequal", "islessgreater", "isunordered"};
+      // <math.h>'s functions, each also with f and l after it (sqrtf, sqrtl)
+      static const char* const mathFunctions[] = {
+        "acos", "asin", "atan", "atan2", "cos", "sin", "tan", "acosh", "asinh", "atanh", "cosh", "sinh", "tanh", "exp", "exp2",
+        "expm1", "frexp", "ilogb", "ldexp", "log", "log10", "log1p", "log2", "logb", "modf", "scalbn", "scalbln", "cbrt", "fabs",
+        "hypot", "pow", "sqrt", "erf", "erfc", "lgamma", "tgamma", "ceil", "floor", "nearbyint", "rint", "lrint", "llrint",
+        "round", "lround", "llround", "trunc", "fmod", "remainder", "remquo", "copysign", "nan", "nextafter", "nexttoward",
+        "fdim", "fmax", "fmin", "fma"};
+      for (const char* f : mathFunctions)
+        for (const char* suffix : {"", "f", "l"})
+          out.insert(std::string(f) + suffix);
+      return out;
+    }();
+    return names.count(name) != 0;
+  }
 

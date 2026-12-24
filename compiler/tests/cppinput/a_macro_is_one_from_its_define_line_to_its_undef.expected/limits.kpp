@@ -1,0 +1,5 @@
+private const auto LIMIT = 5;
+private const Size limit{LIMIT};
+
+private template<typename LIMIT> LIMIT twice(LIMIT value) { return value * 2; }
+i32 limits() { return twice(limit.value) + doubled(side()); }

@@ -1,0 +1,36 @@
+// spec: an explicit instantiation of what an explicit specialization is written for has no effect ([temp.explicit] 14): the specialization's static data members are built once, where they are defined, and an instance whose member alone is specialized (`template <> i32 Registry<i64>::loaded = ...;`) has that one built where the specialization is written, its other members where the explicit instantiation is
+// factorio: none
+i32 note(const char* name, i32 number = 0)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  static i32 loaded;
+  static i32 second;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", i32(sizeof(T)));
+template <typename T> i32 Registry<T>::second = note("second", i32(sizeof(T)));
+
+template <> struct Registry<u8>
+{
+  struct Inner { static i32 inWhole; };
+
+  static i32 whole;
+};
+i32 Registry<u8>::whole = note("whole");
+i32 Registry<u8>::Inner::inWhole = note("inWhole");
+template <> i32 Registry<i64>::loaded = note("special");
+
+i32 first = note("first");
+template struct Registry<u8>;
+template struct Registry<i64>;
+i32 last = note("last");
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}

@@ -1,0 +1,93 @@
+// spec: PackagedTask<R(Args...)> (std::packaged_task) holds a callable, called once by any thread, whose result goes to the Future its getFuture() gives: a value, void, an exception get() throws again; it is moved, never copied, so its callable may hold what cannot be copied; one that goes uncalled leaves its Future ready with a broken promise; a second call, a second getFuture() and any use of an empty one throw a FutureError; reset() makes the same callable ready for another Future; the output is what libstdc++ prints for the same program
+// found by OpenImageIO's thread.h (thread_pool::push) and Blender's audaspace (ThreadPool.h), converted: std::packaged_task was not declared
+i32 half(i32 value)
+{
+  if (value % 2 != 0)
+    throw std::RuntimeError("odd");
+  return value / 2;
+}
+
+const char* state(std::Future<i32>& future)
+{
+  try
+  {
+    std::print(future.get(), " ");
+    return "value";
+  }
+  catch (const std::FutureError& error)
+  {
+    return error.code == std::FutureErrc::brokenPromise ? "broken promise" : "future error";
+  }
+  catch (const std::Exception& error)
+  {
+    return "exception";
+  }
+}
+
+i32 main()
+{
+  std::PackagedTask<i32(i32)> task(half);
+  std::Future<i32> result = task.getFuture();
+  std::println(task.valid(), " ", result.waitFor(std::Milliseconds(0)) == std::FutureStatus::ready);
+  std::Thread worker([task = std::move(task)]() mutable { task(42); });
+  std::println(state(result));
+  worker.join();
+  std::println(task.valid());
+
+  std::PackagedTask<i32(i32)> once(half);
+  std::Future<i32> first = once.getFuture();
+  try
+  {
+    std::Future<i32> second = once.getFuture();
+    std::println("two futures");
+  }
+  catch (const std::FutureError& error)
+  {
+    std::println("a second future: ", error.code == std::FutureErrc::futureAlreadyRetrieved);
+  }
+
+  std::PackagedTask<i32(i32)> throwing(half);
+  std::Future<i32> thrown = throwing.getFuture();
+  throwing(7);
+  std::println(state(thrown));
+  try
+  {
+    throwing(8);
+    std::println("called twice");
+  }
+  catch (const std::FutureError& error)
+  {
+    std::println("called twice: ", error.code == std::FutureErrc::promiseAlreadySatisfied);
+  }
+  throwing.reset();
+  std::Future<i32> again = throwing.getFuture();
+  throwing(8);
+  std::println(state(again));
+
+  std::Future<i32> orphan;
+  {
+    std::PackagedTask<i32(i32)> uncalled(half);
+    orphan = uncalled.getFuture();
+  }
+  std::println(state(orphan));
+
+  // (a callable that cannot be copied, with a reference and nothing to return)
+  i32 sum = 0;
+  std::UniquePtr<i32> four = std::makeUnique<i32>(4);
+  std::PackagedTask<void(i32&, i32)> add([four = std::move(four)](i32& to, i32 value) { to += value + *four; });
+  std::Future<void> added = add.getFuture();
+  add(sum, 5);
+  added.get();
+  std::println(sum);
+  std::PackagedTask<void()> none;
+  try
+  {
+    none();
+    std::println("called nothing");
+  }
+  catch (const std::FutureError& error)
+  {
+    std::println("empty: ", none.valid(), " ", error.code == std::FutureErrc::noState);
+  }
+  return 0;
+}

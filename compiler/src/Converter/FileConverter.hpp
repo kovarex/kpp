@@ -85,6 +85,9 @@
     std::set<std::string> classes;
     std::set<uint32_t> unresolved;
     std::set<std::string> typeNames, valueNames, freeValueNames, templateNames;
+    // Each enumeration's enumerators by the enumeration's name, every enumeration of the name's together: what a
+    // `using enum Kind;` of the name brings (FileConverter::closerEnumerators).
+    std::map<std::string, std::set<std::string>> enumerators;
   };
 
   struct FileConverter
@@ -99,6 +102,31 @@
     };
     // Whether another converted file includes this one (a source included by another: its macros are that file's too).
     bool includedElsewhere = false;
+    // The `>` (or `>>`) that ends the template arguments whose `<` is token k; UINT32_MAX where none does.
+    uint32_t templateArgumentsEnd(uint32_t k) const
+    {
+      int angle = 0, nested = 0;
+      for (; k < toks.size(); ++k)
+      {
+        const Token& t = toks[k];
+        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+          ++nested;
+        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+        {
+          if (--nested < 0)
+            return UINT32_MAX;
+        }
+        else if (nested == 0 && t.is(P::Less))
+          ++angle;
+        else if (nested == 0 && t.is(P::Greater) && --angle == 0)
+          return k;
+        else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
+          return angle < 0 ? UINT32_MAX : k;
+        else if (nested == 0 && t.is(P::Semi))
+          return UINT32_MAX;
+      }
+      return UINT32_MAX;
+    }
     // The `>` (or `>>`) that ends the template arguments of the qualified name starting at token k (`TVariantSize_V<T>`,
     // `A::B<C<D>>`), its last part's; UINT32_MAX where its last part has none.
     uint32_t templateIdEnd(uint32_t k) const
@@ -112,33 +140,10 @@
         ++k;
         if (k < toks.size() && toks[k].is(P::Less))
         {
-          int angle = 0, nested = 0;
-          for (; k < toks.size(); ++k)
-          {
-            const Token& t = toks[k];
-            if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
-              ++nested;
-            else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
-            {
-              if (--nested < 0)
-                return UINT32_MAX;
-            }
-            else if (nested == 0 && t.is(P::Less))
-              ++angle;
-            else if (nested == 0 && t.is(P::Greater) && --angle == 0)
-              break;
-            else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
-            {
-              if (angle < 0)
-                return UINT32_MAX;
-              break;
-            }
-            else if (nested == 0 && t.is(P::Semi))
-              return UINT32_MAX;
-          }
-          if (k >= toks.size())
+          last = templateArgumentsEnd(k);
+          if (last == UINT32_MAX)
             return UINT32_MAX;
-          last = k++;
+          k = last + 1;
         }
         if (k < toks.size() && toks[k].is(P::ColonColon))
         {
@@ -297,6 +302,41 @@
           return j;
       return UINT32_MAX;
     }
+    // The `}` that closes the `{` at token open, UINT32_MAX when none does.
+    uint32_t closingBraceOf(uint32_t open) const
+    {
+      for (uint32_t j = open, depth = 0; j < toks.size(); ++j)
+        if (toks[j].is(P::LBrace))
+          ++depth;
+        else if (toks[j].is(P::RBrace) && --depth == 0)
+          return j;
+      return UINT32_MAX;
+    }
+    // The innermost `{` open at offset, UINT32_MAX at the file's top level.
+    uint32_t innermostOpenBraceAt(uint32_t offset) const
+    {
+      uint32_t k = 0;
+      while (k < toks.size() && toks[k].offset < offset)
+        ++k;
+      for (int depth = 0; k-- > 0;)
+        if (toks[k].is(P::RBrace))
+          ++depth;
+        else if (toks[k].is(P::LBrace) && depth-- == 0)
+          return k;
+      return UINT32_MAX;
+    }
+    // The `switch` whose body the `{` at token open begins (`switch (value) {`), UINT32_MAX when it begins none.
+    uint32_t switchOfBody(uint32_t open) const
+    {
+      if (open == UINT32_MAX || open < 3 || !toks[open - 1].is(P::RParen))
+        return UINT32_MAX;
+      for (uint32_t j = open - 1, depth = 0; j-- > 0;)
+        if (toks[j].is(P::RParen))
+          ++depth;
+        else if (toks[j].is(P::LParen) && depth-- == 0)
+          return j > 0 && toks[j - 1].is(Kw::switch_) ? j - 1 : UINT32_MAX;
+      return UINT32_MAX;
+    }
     // The `enum` keyword of the enumeration whose body the `}` at token close ends (enumBodyCloseAt's).
     uint32_t enumHeadAt(uint32_t close) const
     {
@@ -336,139 +376,6 @@
       uint32_t typeBegin = 0, typeEnd = 0;             // T, as offsets
       bool noAlternative = false;                      // T is no variant's alternative (a template's parameter)
     };
-    // This file's namespaces and classes (and the class scope of out-of-line member definitions),
-    // by text range: where a name would find something before the global library name.
-    struct ScopeRange
-    {
-      uint32_t begin, end;
-      std::string key; // as ScopeNames has it
-      bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
-      bool namespaceBlock = false; // a namespace's block
-    };
-    void collectScopeRanges(Span<Decl*> decls, const std::string& prefix)
-    {
-      for (Decl* d : decls)
-      {
-        if (d->endToken <= d->token || d->endToken > toks.size())
-          continue;
-        uint32_t begin = toks[d->token].offset, end = endOffset(d->endToken - 1);
-        if (d->kind == NodeKind::NamespaceDecl)
-        {
-          auto* n = static_cast<NamespaceDecl*>(d);
-          std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
-          if (name.empty() && !prefix.empty())
-          {
-            collectScopeRanges(n->decls, prefix);
-            continue;
-          }
-          // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
-          // with the same bounds. Until 2026-12-12 only the innermost: COM_result.hh's variant alternative `Object *`
-          // of blender::Object was written `::Object *`, and a name of blender that a removed using-directive's
-          // namespace declares in another file was written as that one's, without a word: declaredCloser.)
-          if (!n->nested.empty())
-            for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
-              scopeRanges.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
-          scopeRanges.push_back({begin, end, prefix + name + "::", false, true});
-          collectScopeRanges(n->decls, prefix + name + "::");
-        }
-        else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
-        {
-          std::string key = prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::";
-          scopeRanges.push_back({begin, end, key, true});
-          collectScopeRanges(static_cast<ClassDecl*>(d)->members, key);
-        }
-        else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
-        {
-          // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class, from the function's
-          // own name on; its return type before it does not ([basic.lookup.unqual] 8: `EMeshResult
-          // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`).
-          auto* f = static_cast<FunctionDecl*>(d);
-          if (uint32_t own = declaratorOwnName(f); own != UINT32_MAX)
-            begin = toks[own].offset;
-          QualifiedName qualifier = f->name;
-          qualifier.parts.count -= 1;
-          std::string scope = prefix;
-          for (size_t i = 0; i < qualifier.parts.size(); ++i)
-          {
-            if (qualifier.parts[i].symbol == UINT32_MAX)
-              continue; // the leading `::`
-            scope += std::string(symbols.name(qualifier.parts[i].symbol)) + "::";
-            scopeRanges.push_back({begin, end, scope});
-          }
-        }
-      }
-    }
-    // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
-    uint32_t closingAngle(uint32_t open) const
-    {
-      int angle = 0, nested = 0;
-      for (uint32_t k = open; k < toks.size(); ++k)
-      {
-        const Token& t = toks[k];
-        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
-          ++nested;
-        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
-        {
-          if (--nested < 0)
-            return UINT32_MAX;
-        }
-        else if (nested == 0 && t.is(P::Less))
-          ++angle;
-        else if (nested == 0 && t.is(P::Greater) && --angle == 0)
-          return k;
-        else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
-          return angle < 0 ? UINT32_MAX : k; // (one that closes an enclosing list too is not this one's alone)
-        else if (nested == 0 && t.is(P::Semi))
-          return UINT32_MAX;
-      }
-      return UINT32_MAX;
-    }
-    // The token of the qualified function name f is declared with that follows its qualifier: its own name, the `~` of a
-    // destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
-    // `FMesh::FInfo` of `FMesh::FInfo FMesh::GetInfo()`); UINT32_MAX where it is not found.
-    uint32_t declaratorOwnName(FunctionDecl* f) const
-    {
-      const QualifiedName& name = f->name;
-      const NamePart& own = name.last();
-      uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
-      for (uint32_t k = f->token; k < end; ++k)
-      {
-        if (toks[k].is(P::LBrace))
-          break;
-        uint32_t at = k;
-        bool match = true;
-        for (size_t i = 0; match && i + 1 < name.parts.size(); ++i)
-        {
-          if (name.parts[i].symbol == UINT32_MAX) // the leading `::`
-          {
-            match = at < end && toks[at].is(P::ColonColon);
-            ++at;
-            continue;
-          }
-          match = at < end && toks[at].getKind() == TokenKind::Identifier && toks[at].id == name.parts[i].symbol;
-          if (!match)
-            break;
-          ++at;
-          if (at < end && toks[at].is(P::Less))
-          {
-            uint32_t close = closingAngle(at);
-            match = close != UINT32_MAX;
-            at = close + 1;
-          }
-          match = match && at < end && toks[at].is(P::ColonColon);
-          ++at;
-        }
-        if (!match || at >= end)
-          continue;
-        bool ownThere = own.special == 1                     ? toks[at].is(P::Tilde)
-                        : own.special == 2 || own.special == 3 ? toks[at].is(Kw::operator_)
-                                                               : toks[at].getKind() == TokenKind::Identifier && toks[at].id == own.symbol;
-        if (ownThere)
-          return at;
-      }
-      return UINT32_MAX;
-    }
     // The file's using-directives of the program's namespaces, by text range: from each to the end
     // of the block or namespace it is written in, the names of the namespace it names are found as
     // if declared in the global namespace, beside the library's. So a library name the converter
@@ -486,10 +393,10 @@
     struct DirectiveRange
     {
       uint32_t begin, end;  // the directive, to the end of its block (or of the file); or a later block of its namespace
-      uint32_t lineEnd;     // the end of the directive's line (a removed one goes with it)
       std::string key;      // the namespace's ScopeNames key
       bool removed = false; // a source file's directive outside any function
       std::string at;       // a removed one's: the namespace whose level its names are found at ("" the global one)
+      bool filePrivate = false; // a header's at file scope, written private (fileScopeDirectives)
     };
     // Whether the `{` at token i opens a namespace's block (`namespace a::b {`, `namespace {`) or an `extern "C"` one.
     bool namespaceBraceAt(uint32_t i) const
@@ -501,6 +408,56 @@
         return true;
       return i > 1 && toks[i - 1].getKind() == TokenKind::String && toks[i - 2].is(Kw::extern_);
     }
+    // Whether offset stands in the braces of a function, a class, an enumeration or an initializer, not in namespaces'
+    // and linkage blocks' alone.
+    bool insideCodeBraces(uint32_t offset) const
+    {
+      int depth = 0;
+      for (uint32_t i = 0; i < toks.size() && toks[i].offset < offset; ++i)
+        if (toks[i].is(P::LBrace))
+          depth += depth > 0 || !namespaceBraceAt(i);
+        else if (toks[i].is(P::RBrace) && depth > 0)
+          --depth;
+      return depth > 0;
+    }
+    // Whether the code after the block that the `{` at token i opens finds the names of the block's using-directives and
+    // declarations too: an unnamed or an inline namespace's, which a using-directive of the namespace around it names
+    // ([namespace.unnamed] 1, [namespace.def.general] 8, [namespace.udir] 4), and an `extern "C"` one, which is no scope.
+    // OpenImageIO's formatspec.cpp says `namespace { using namespace pugi; ... }` and names pugi's xml_node after it.
+    bool seenAfterItsBlock(uint32_t i) const
+    {
+      if (!namespaceBraceAt(i))
+        return false;
+      if (toks[i - 1].getKind() == TokenKind::Identifier)
+        return i > 2 && toks[i - 2].is(Kw::namespace_) && toks[i - 3].is(Kw::inline_);
+      return true;
+    }
+    // Where the names that a using-directive or a using-declaration at token i brings end: at the `}` of the innermost
+    // block around it (open: the `{` of each) that the code after it does not see into (seenAfterItsBlock), or UINT32_MAX.
+    uint32_t endOfBlockAround(uint32_t i, const std::vector<uint32_t>& open) const
+    {
+      size_t block = open.size();
+      for (int depth = 0; i < toks.size(); ++i)
+        if (toks[i].is(P::LBrace))
+          ++depth;
+        else if (toks[i].is(P::RBrace) && depth > 0)
+          --depth;
+        else if (toks[i].is(P::RBrace) && (block == 0 || !seenAfterItsBlock(open[--block])))
+          return toks[i].offset;
+      return UINT32_MAX;
+    }
+    // namespaceAround's namespace, or, for an inline one, the one around it that is none: its later blocks see the names of
+    // an inline one's directives too.
+    std::string directiveNamespaceAround(uint32_t offset) const
+    {
+      std::string around = namespaceAround(offset);
+      while (inlineNamespaces && inlineNamespaces->count(around))
+      {
+        size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
+        around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+      }
+      return around;
+    }
     // The ScopeNames key of the innermost namespace block around offset, "" for none.
     std::string namespaceAround(uint32_t offset) const
     {
@@ -510,14 +467,73 @@
           around = sr.key;
       return around;
     }
-    // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
-    static std::string namespaceAroundBoth(const std::string& a, const std::string& b)
+    // The ScopeNames key of the namespace that a using-directive's `name`, as written at offset, names (namespaceNominated),
+    // through the file's directives before it (directiveRanges, as far as they are collected), the headers' in the namespaces
+    // around and those at file scope that the file reads. Of two C++ takes the one that the translation unit declares: one
+    // of another file's, which kpp sees too, only where the unit has none. Until 2026-12-22 a directive's name was looked up
+    // in the scopes around alone: one that another directive finds stayed as it was written, naming nothing where the
+    // first one went (`using namespace UE::Geometry;` and `using namespace IntrinsicCorrespondenceUtils;` of
+    // IntrinsicTriangulationMesh.cpp), and `using namespace ::RewindDebugger;` in namespace UE::RewindDebugger was UE's.
+    std::string namespaceNamedAt(const std::string& name, uint32_t offset) const
     {
-      size_t same = 0;
-      for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
-        if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
-          same = ++i + 1;
-      return a.substr(0, same);
+      if (!namespaceFiles || !inlineNamespaces)
+        return std::string();
+      std::string scope;
+      for (const ScopeRange& sr : scopeRanges)
+        if (!sr.classBody && sr.begin <= offset && offset < sr.end && sr.key.size() > scope.size())
+          scope = sr.key;
+      std::vector<std::pair<std::string, std::string>> directives;
+      for (const DirectiveRange& r : directiveRanges)
+      {
+        const std::string from = directiveNamespaceAround(r.begin);
+        if (offset < r.end || (r.removed && !from.empty() && scope.compare(0, from.size(), from) == 0)) // (a later block of its namespace)
+          directives.push_back({from, r.key});
+      }
+      if (fileScopeDirectives)
+        for (const std::string& key : *fileScopeDirectives)
+          directives.push_back({std::string(), key});
+      std::vector<const NamespaceDirectives*> nominated;
+      if (namespaceDirectives)
+        nominated.push_back(namespaceDirectives);
+      for (const bool unit : {true, false})
+        if (std::string key = namespaceNominated(name, scope, directives, nominated, *inlineNamespaces, [&](const std::string& k)
+            {
+              auto files = namespaceFiles->find(k);
+              if (files == namespaceFiles->end())
+                return false;
+              // (one of an unnamed namespace is its file's own)
+              return (!unit && k.compare(0, 2, "::") != 0) || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t f) { return unitReads(f); });
+            }); !key.empty())
+          return key;
+      return std::string();
+    }
+    // A namespace's ScopeNames key as it is written before a name at offset, so that kpp finds that namespace: after `::` where a
+    // namespace, a class or a template around the code, any file's, declares a namespace or a type of its first name.
+    std::string writtenAt(const std::string& key, uint32_t offset) const
+    {
+      if (key.compare(0, 2, "::") == 0)
+        return key;
+      const std::string first = key.substr(0, key.find("::"));
+      if (auto l = localTypeNames.find(first); l != localTypeNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end)
+            return "::" + key;
+      const ScopeNames& names = scopeTypeNames ? *scopeTypeNames : *scopeNames;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end)
+          if (auto declared = names.find(r.key); declared != names.end() && declared->second.count(first))
+            return "::" + key;
+      return key;
+    }
+    // Whether the range sr, after offset covered, is code of the namespace `around` (its ScopeNames key) or of one inside it, which
+    // finds the names that the using-directives and declarations of the namespace's block before it bring: another block of it, or
+    // a function or a class of theirs defined outside their blocks, from its own name on ([basic.lookup.unqual] 6, 7). Until
+    // 2026-12-22 a block alone: MotionDelayBuffer.cpp's `namespace MotionDelayClient_Impl { using namespace
+    // MotionDelayService_Impl; ... } static void MotionDelayClient_Impl::CalulateDelayTransform(...) {...}` kept the names of
+    // MotionDelayService_Impl bare, "'FPoseSample' is not declared", or another file's of that name, silently.
+    static bool laterIn(const ScopeRange& sr, const std::string& around, uint32_t covered)
+    {
+      return sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0;
     }
     void collectDirectiveRanges()
     {
@@ -525,19 +541,25 @@
         return;
       std::vector<std::vector<size_t>> pending(1); // per open block: the directives written directly in it
       std::vector<bool> namespaceBlocks(1, true);  // per open block: a namespace's (the file's own too)
+      std::vector<bool> seenAfter(1, false);       // per open block: seenAfterItsBlock
       for (uint32_t i = 0; i < toks.size(); ++i)
       {
         if (toks[i].is(P::LBrace))
         {
           pending.emplace_back();
           namespaceBlocks.push_back(namespaceBraceAt(i));
+          seenAfter.push_back(seenAfterItsBlock(i));
         }
         else if (toks[i].is(P::RBrace) && pending.size() > 1)
         {
-          for (size_t d : pending.back())
-            directiveRanges[d].end = toks[i].offset;
+          if (seenAfter.back())
+            pending[pending.size() - 2].insert(pending[pending.size() - 2].end(), pending.back().begin(), pending.back().end());
+          else
+            for (size_t d : pending.back())
+              directiveRanges[d].end = toks[i].offset;
           pending.pop_back();
           namespaceBlocks.pop_back();
+          seenAfter.pop_back();
         }
         else if (toks[i].is(Kw::using_) && i + 2 < toks.size() && toks[i + 1].is(Kw::namespace_))
         {
@@ -545,40 +567,33 @@
           uint32_t j = i + 2;
           for (; j < toks.size() && !toks[j].is(P::Semi); ++j)
             name += spelling(j);
-          if (name.empty() || name == "std" || name.compare(0, 5, "std::") == 0 || j == toks.size())
+          const std::string_view bare = std::string_view(name).substr(name.compare(0, 2, "::") == 0 ? 2 : 0);
+          if (bare.empty() || bare == "std" || bare.compare(0, 5, "std::") == 0 || j == toks.size())
             continue;
-          if (name.compare(0, 2, "::") == 0)
-            name = name.substr(2);
-          // A name written in a namespace may be one of that namespace's own (or an enclosing
-          // one's): the innermost that the program declares names in.
-          std::vector<std::string> keys;
-          for (const ScopeRange& sr : scopeRanges)
-            if (!sr.classBody && sr.begin <= toks[i].offset && toks[i].offset < sr.end)
-              keys.push_back(sr.key + name + "::");
-          std::sort(keys.begin(), keys.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
-          keys.push_back(name + "::");
-          for (const std::string& key : keys)
-            if (scopeNames->count(key))
-            {
-              pending.back().push_back(directiveRanges.size());
-              bool removed = namespaceBlocks.back() && !isHeader();
-              directiveRanges.push_back({toks[i].offset, UINT32_MAX, lineEndAfter(endOffset(j)), key, removed,
-                                         removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string()});
-              break;
-            }
+          if (const std::string key = namespaceNamedAt(name, toks[i].offset); !key.empty())
+          {
+            pending.back().push_back(directiveRanges.size());
+            bool removed = namespaceBlocks.back() && !isHeader();
+            directiveRanges.push_back({toks[i].offset, UINT32_MAX, key, removed,
+                                       removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string(),
+                                       isHeader() && pending.size() == 1});
+          }
           i = j;
         }
       }
-      // A removed directive in a namespace's block, in the file's later blocks of that namespace or of one inside it
+      for (const DirectiveRange& r : directiveRanges)
+        if (r.removed)
+          removedDirectivesIn[namespaceAround(r.begin)].emplace_back(r.begin, r.key);
+      // A removed directive in a namespace's block, in the file's later code of that namespace or of one inside it
       // (Blender's files reopen theirs: `namespace blender { ... } namespace blender::ed { ... }`).
       for (size_t d = 0, written = directiveRanges.size(); d < written; ++d)
       {
         if (!directiveRanges[d].removed || directiveRanges[d].end == UINT32_MAX)
           continue;
-        std::string around = namespaceAround(directiveRanges[d].begin);
+        std::string around = directiveNamespaceAround(directiveRanges[d].begin);
         uint32_t covered = directiveRanges[d].end;
         for (const ScopeRange& sr : scopeRanges)
-          if (sr.namespaceBlock && sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0)
+          if (laterIn(sr, around, covered))
           {
             DirectiveRange later = directiveRanges[d];
             later.begin = sr.begin;
@@ -600,25 +615,31 @@
           open.push_back(i);
         else if (toks[i].is(P::RBrace) && !open.empty())
           open.pop_back();
+        // (and the program's own block of namespace std at file scope, whose bare names C++ finds in std: Imath's
+        // half.h specializes numeric_limits there, its round_style `round_to_nearest`)
+        if (open.empty() && toks[i].is(Kw::namespace_) && i + 2 < toks.size() && spelling(i + 1) == "std" && toks[i + 2].is(P::LBrace))
+        {
+          uint32_t close = closingBrace(i + 2);
+          if (close)
+          {
+            stdDirectiveRanges.push_back({toks[i + 2].offset, toks[close].offset});
+            ownStdBlocks.push_back(stdDirectiveRanges.back());
+          }
+          continue;
+        }
         if (!(toks[i].is(Kw::using_) && i + 3 < toks.size() && toks[i + 1].is(Kw::namespace_)))
           continue;
         uint32_t j = toks[i + 2].is(P::ColonColon) ? i + 3 : i + 2;
         if (j + 1 >= toks.size() || spelling(j) != "std" || !toks[j + 1].is(P::Semi))
           continue;
-        uint32_t end = j + 2;
-        for (int depth = 0; end < toks.size(); ++end)
-          if (toks[end].is(P::LBrace))
-            ++depth;
-          else if (toks[end].is(P::RBrace) && depth-- == 0)
-            break;
-        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        uint32_t endAt = endOfBlockAround(j + 2, open);
         stdDirectiveRanges.push_back({toks[i].offset, endAt});
         if (endAt == UINT32_MAX || open.empty() || !namespaceBraceAt(open.back()))
           continue;
-        std::string around = namespaceAround(toks[i].offset);
+        std::string around = directiveNamespaceAround(toks[i].offset);
         uint32_t covered = endAt;
         for (const ScopeRange& sr : scopeRanges)
-          if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+          if (laterIn(sr, around, covered) && !around.empty())
           {
             stdDirectiveRanges.push_back({sr.begin, sr.end});
             covered = sr.end;
@@ -642,8 +663,30 @@
             leakedRanges.push_back({sr.begin, sr.end, key, at});
       }
     }
+    // The blocks of this file that a header's using-directive in a namespace reaches in C++'s translation units of the
+    // file, as in kpp (readDirectives): the file's blocks of the namespace the directive is written in, or of one inside
+    // it, and its functions defined outside them, as collectLeakedRanges has them; and the blocks after one of the file's
+    // own, which kpp keeps for a header.
+    void collectReadRanges()
+    {
+      if (!scopeNames)
+        return;
+      if (readDirectives)
+        for (const auto& [space, key] : *readDirectives)
+        {
+          std::string at = namespaceAroundBoth(space, key);
+          for (const ScopeRange& sr : scopeRanges)
+            if (!sr.classBody && sr.key.compare(0, space.size(), space) == 0 &&
+                (readRanges.empty() || readRanges.back().begin != sr.begin || readRanges.back().key != key))
+              readRanges.push_back({sr.begin, sr.end, key, at});
+        }
+      for (const DirectiveRange& d : directiveRanges)
+        if (!d.removed)
+          readRanges.push_back({d.begin, d.end, d.key, namespaceAroundBoth(namespaceAround(d.begin), d.key)});
+    }
     // usingDeclaredNames' ranges: every `using NAME::NAME;` of the file, not `using namespace`, `using enum` or an alias
-    // (`using X = ...;`), each declarator of a list (`using a::f, b::g;`).
+    // (`using X = ...;`), each declarator of a list (`using a::f, b::g;`); those of a block or a class are
+    // blockUsingDeclaredNames' too.
     void collectUsingDeclarations()
     {
       std::vector<uint32_t> open; // the `{` of each block open
@@ -668,20 +711,15 @@
             break;
         if (alias || semi >= toks.size())
           continue;
-        uint32_t end = semi + 1;
-        for (int depth = 0; end < toks.size(); ++end)
-          if (toks[end].is(P::LBrace))
-            ++depth;
-          else if (toks[end].is(P::RBrace) && depth-- == 0)
-            break;
-        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        uint32_t endAt = endOfBlockAround(semi + 1, open);
         std::vector<std::pair<uint32_t, uint32_t>> ranges{{toks[i].offset, endAt}};
-        if (endAt != UINT32_MAX && !open.empty() && namespaceBraceAt(open.back()))
+        const bool ofNamespace = open.empty() || namespaceBraceAt(open.back());
+        if (endAt != UINT32_MAX && !open.empty() && ofNamespace)
         {
-          std::string around = namespaceAround(toks[i].offset);
+          std::string around = directiveNamespaceAround(toks[i].offset);
           uint32_t covered = endAt;
           for (const ScopeRange& sr : scopeRanges)
-            if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+            if (laterIn(sr, around, covered) && !around.empty())
             {
               ranges.push_back({sr.begin, sr.end});
               covered = sr.end;
@@ -691,7 +729,11 @@
           if (toks[k].getKind() == TokenKind::Identifier && k > i + 1 && toks[k - 1].is(P::ColonColon) &&
               (toks[k + 1].is(P::Semi) || toks[k + 1].is(P::Comma) || toks[k + 1].is(P::Ellipsis)))
             for (auto range : ranges)
+            {
               usingDeclaredNames[std::string(spelling(k))].push_back(range);
+              if (!ofNamespace)
+                blockUsingDeclaredNames[std::string(spelling(k))].push_back(range);
+            }
         i = semi;
       }
     }
@@ -718,12 +760,26 @@
           return true;
       return false;
     }
+    // Whether a using-declaration in the body of the member function around offset declares `name` there, before the
+    // class's member of the name ([basic.lookup.unqual] 1: the innermost scope first).
+    bool usingDeclaredInMemberBody(const std::string& name, uint32_t offset) const
+    {
+      auto u = usingDeclaredNames.find(name);
+      if (u == usingDeclaredNames.end())
+        return false;
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      return innermost && std::any_of(u->second.begin(), u->second.end(), [&](auto range)
+                                      { return innermost->begin <= range.first && range.first <= offset && offset < range.second; });
+    }
     // Whether kpp finds an unqualified `name` written at offset before the level `at` (a ScopeNames key) that a
     // directive's names are found at: a local or a parameter declared before it, or a member of a class or namespace
     // around it inside `at`, any file's, as kpp sees them all.
     bool declaredInside(const std::string& name, uint32_t offset, const std::string& at) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &friendNames})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -794,6 +850,43 @@
         return mapped->second;
       return "?";
     }
+    // An unqualified `name` written at offset that C++ finds through a header's using-directive in a namespace, in the
+    // header after it or in a file whose translation units read the header before (readRanges), at the level of the
+    // namespace around both it and the one it names ([namespace.udir] 2), where kpp, which sees every file's
+    // declarations, finds one of the name before it: another file's, in a namespace around the code inside that level,
+    // that C++'s translation unit does not declare (unitDeclares). Returns the namespace to write before the name, so
+    // that kpp finds what C++ finds ([namespace.qual] 2); "" where kpp finds it already; "?" where the conversion does not
+    // know what C++ finds: two directives' names at the level, a using-declaration of the name around the code (any
+    // file's, as kpp sees them). Blender's path_templates.cc declares an `enum class TokenType` in an unnamed namespace of
+    // namespace blender, and shader_tool's ast.hh says `namespace blender::gpu::shader::parser { using namespace lexit; }`:
+    // token.hh's `TokenType type() const`, which C++ finds as lexit's, was blender's in kpp (206 case labels of lexit's
+    // enumerators "a lexit::TokenType, and the switch is on blender::TokenType"), and a function or a value of the name
+    // that another file declares there was taken without a word.
+    std::string hiddenDirectiveFinding(const std::string& name, uint32_t offset, bool beforeColons) const
+    {
+      if (readRanges.empty())
+        return std::string();
+      // (the directives whose names C++ finds the name among, at the innermost level that has any: a level inside
+      // another is searched first)
+      const LeakedRange* found = nullptr;
+      bool two = false;
+      for (const LeakedRange& r : readRanges)
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name, beforeColons, true))
+        {
+          if (!found || r.at.size() > found->at.size())
+          {
+            two = false;
+            found = &r;
+          }
+          else if (r.at.size() == found->at.size() && r.key != found->key)
+            two = true;
+        }
+      if (!found || declaredCloser(name, offset, found->at, true) || !declaredCloser(name, offset, found->at, false))
+        return std::string();
+      if (two || usingDeclaredAt(name, offset, found->at))
+        return "?";
+      return found->key;
+    }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
     bool globalNamed(const std::string& name) const
     {
@@ -815,7 +908,8 @@
     // UE::Math;`). Written qualified by the first namespace, `UE::Geometry::TVector`, it is found as C++ finds it
     // ([namespace.qual] 2). A name before `::` (beforeColons) is a namespace's or a type's only ([basic.lookup.qual] 1:
     // Unreal's `LowLevelTasks::FScheduler::Get()` after `using namespace LowLevelTasks;` is the namespace's, not its
-    // log category LowLevelTasks::LowLevelTasks). With unit, what C++ finds: a declaration this file's translation unit
+    // log category LowLevelTasks::LowLevelTasks), the scope's types including those a macro declares (Eigen's MatrixXd
+    // of EIGEN_MAKE_TYPEDEFS, in Blender's slim `MatrixXd::Zero(...)`, which the parse's typeNames lack). With unit, what C++ finds: a declaration this file's translation unit
     // does not see is none (unitDeclares); written qualified, the name would be another file's, which kpp sees, where C++
     // found a global one.
     bool namespaceFinds(const std::string& key, const std::string& name, bool beforeColons = false, bool unit = false) const
@@ -828,16 +922,57 @@
         pending.pop_back();
         if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) &&
                                                (!beforeColons || scopeNames->count(scope + name + "::") ||
-                                                (programNames && programNames->typeNames.count(name))) &&
+                                                (programNames && programNames->typeNames.count(name)) ||
+                                                (scopeTypeNames && typeNamedIn(scope, name))) &&
                                                (!unit || unitDeclares(scope, name)))
+          return true;
+        if (!usingDeclarationSpaces(scope, name, beforeColons, unit).empty())
           return true;
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
             for (const std::string& next : nominated->second)
               if (seen.insert(next).second)
                 pending.push_back(next);
+        for (std::string& next : inlineNamespacesOf(scope))
+          if (seen.insert(next).second)
+            pending.push_back(std::move(next));
       }
       return false;
+    }
+    // The namespaces (ScopeNames keys, "(global)" the global one's) whose `name` a using-declaration in the namespace of the key
+    // `scope` declares there ([namespace.udecl] 1): `using LowLevelTasks::ETaskPriority;` in UE::Tasks, whose ETaskPriority
+    // `using namespace UE::Tasks;` finds. Until 2026-12-22 such a name stayed bare where the directive went. Not the library's
+    // (stdFoundBare). beforeColons and unit: namespaceFinds'; without unit, what kpp sees of every file's: a source file's
+    // is private to it.
+    std::set<std::string> usingDeclarationSpaces(const std::string& scope, const std::string& name, bool beforeColons, bool unit) const
+    {
+      std::set<std::string> out;
+      if (!usingDeclarationTargets)
+        return out;
+      auto declared = usingDeclarationTargets->find(scope);
+      if (declared == usingDeclarationTargets->end())
+        return out;
+      for (auto [at, end] = declared->second.equal_range(name); at != end; ++at)
+      {
+        const UsingDeclarationTarget& target = at->second;
+        if (unit ? !unitReads(target.file) : target.file != inputIndex && !(usingDeclarationNames && usingDeclarationNames->count(scope) && usingDeclarationNames->at(scope).count(name)))
+          continue;
+        const std::string space = usingDeclarationSpace(target, *scopeNames);
+        if (!space.empty() && (!beforeColons || typeNamedIn(space, name) || scopeNames->count((space == "(global)" ? std::string() : space) + name + "::")))
+          out.insert(space);
+      }
+      return out;
+    }
+    // The inline namespaces of the namespace of the ScopeNames key, and theirs: their names are its own too
+    // ([namespace.def.general] 8). OpenImageIO's ImageSpec is OpenImageIO::v3_1's, which `using namespace OIIO;` finds.
+    std::vector<std::string> inlineNamespacesOf(const std::string& scope) const
+    {
+      std::vector<std::string> out;
+      if (inlineNamespaces)
+        for (auto it = inlineNamespaces->upper_bound(scope); it != inlineNamespaces->end() && it->compare(0, scope.size(), scope) == 0; ++it)
+          if (inlineBetween(scope, *it))
+            out.push_back(*it);
+      return out;
     }
     // Whether this file's translation unit, the file and the headers it includes, directly or not, declares `name` in
     // the scope of the namespace of the ScopeNames key `space`; true where that is not known. A header's holds the
@@ -847,32 +982,97 @@
       if (!namespaceNameFiles || !includedInputs || inputIndex >= includedInputs->size())
         return true;
       auto files = namespaceNameFiles->find(space + name);
-      if (files == namespaceNameFiles->end())
+      return files == namespaceNameFiles->end() || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file) { return unitReads(file); });
+    }
+    // Whether this file's translation unit (unitDeclares) has the input of that index; true where that is not known.
+    bool unitReads(uint32_t file) const
+    {
+      if (!includedInputs || inputIndex >= includedInputs->size())
         return true;
       if (unitFiles.empty())
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+      return file < unitFiles.size() && unitFiles[file];
+    }
+    // The names of the namespaces this file opens that it alone declares there, where a scope around the namespace has one of
+    // the name too: by the name, each namespace (its ScopeNames key) with where the name's scope begins in the file, at its
+    // first declaration, an alias's and a typedef's after it ([basic.scope.pdecl]). (Of a source file, no other file of its
+    // translation unit declares the name there; of a header, none of the program.)
+    struct LaterName
+    {
+      std::string space;
+      uint32_t from;
+    };
+    const std::map<std::string, std::vector<LaterName>>& laterNames() const
+    {
+      if (namesDeclaredLater)
+        return *namesDeclaredLater;
+      namesDeclaredLater.emplace();
+      if (in.c || !in.parsed || !namespaceNameFiles || !scopeNames || !includedInputs || inputIndex >= includedInputs->size())
+        return *namesDeclaredLater;
+      const bool header = isHeader();
+      auto elsewhere = [&](const std::string& space, const std::string& name) // (or not known)
       {
-        unitFiles.assign(includedInputs->size(), 0);
-        std::vector<size_t> reached{inputIndex};
-        unitFiles[inputIndex] = 1;
-        if (readBeforeInEveryUnit && inputIndex < readBeforeInEveryUnit->size())
-          for (uint32_t file : (*readBeforeInEveryUnit)[inputIndex])
-            if (!unitFiles[file])
-            {
-              unitFiles[file] = 1;
-              reached.push_back(file);
-            }
-        for (size_t at = 0; at < reached.size(); ++at)
-          for (size_t header : (*includedInputs)[reached[at]])
-            if (!unitFiles[header])
-            {
-              unitFiles[header] = 1;
-              reached.push_back(header);
-            }
-      }
-      for (uint32_t file : files->second)
-        if (unitFiles[file])
-          return true;
-      return false;
+        auto files = namespaceNameFiles->find(space + name);
+        return files == namespaceNameFiles->end() ||
+               std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file) { return file != inputIndex && (header || unitReads(file)); });
+      };
+      auto around = [&](const std::string& space, const std::string& name)
+      {
+        for (std::string scope = space; !scope.empty();)
+        {
+          size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+          scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+          if (scope.empty() ? globalNamed(name) || (globalFunctionFiles && globalFunctionFiles->count(name)) : scopeNamed(scope, name))
+            return true;
+        }
+        return false;
+      };
+      std::set<std::string> seen; // (a namespace's key and a name)
+      auto collect = [&](auto& self, NamespaceDecl* n, const std::string& prefix) -> void
+      {
+        const std::string own = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        const std::string space = namespaceKey(prefix, own);
+        for (Decl* d : n->decls)
+        {
+          if (d->kind == NodeKind::NamespaceDecl)
+          {
+            self(self, static_cast<NamespaceDecl*>(d), space);
+            continue;
+          }
+          ScopeNames names;
+          collectScopeNames(Span<Decl*>{&d, 1}, space, symbols, names, nullptr, nullptr, n);
+          auto declared = names.find(space);
+          if (declared == names.end() || d->token >= toks.size())
+            continue;
+          const bool alias = d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
+          const uint32_t from = alias && d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : toks[d->token].offset;
+          for (const std::string& name : declared->second)
+            if (seen.insert(space + name).second && !elsewhere(space, name) && around(space, name))
+              (*namesDeclaredLater)[name].push_back({space, from});
+        }
+      };
+      for (Decl* d : in.parsed->decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+          collect(collect, static_cast<NamespaceDecl*>(d), "");
+      return *namesDeclaredLater;
+    }
+    mutable std::optional<std::map<std::string, std::vector<LaterName>>> namesDeclaredLater;
+    // Whether the program declares `name` in the scope of the ScopeNames key.
+    bool scopeNamed(const std::string& key, const std::string& name) const
+    {
+      auto it = scopeNames->find(key);
+      return it != scopeNames->end() && it->second.count(name);
+    }
+    // Whether the namespace of the ScopeNames key declares `name` only after offset, further down in this file, so that C++
+    // finds what a scope around the namespace has there ([basic.lookup.unqual] 1), and kpp, whose declarations have no
+    // order, the namespace's. Blender's node_shader_tex_checker.cc has its functions use DNA's `struct NodeTexChecker` and
+    // then declares a class NodeTexChecker of its own in their namespace.
+    bool declaredLaterHere(const std::string& space, const std::string& name, uint32_t offset) const
+    {
+      const auto& later = laterNames();
+      auto it = later.find(name);
+      return it != later.end() &&
+             std::any_of(it->second.begin(), it->second.end(), [&](const LaterName& l) { return l.space == space && offset < l.from; });
     }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
@@ -891,7 +1091,7 @@
     // not blender's).
     bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &friendNames})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -904,6 +1104,9 @@
           auto it = scopeNames->find(r.key);
           if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)))
             return true;
+          for (const std::string& key : inlineNamespacesOf(r.key))
+            if (auto own = scopeNames->find(key); own != scopeNames->end() && own->second.count(name) && (!unit || unitDeclares(key, name)))
+              return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
           // class it names is the directive's namespace's either way. A longer name is not it:
           // `FEdgeSplitInfo`, FDynamicMesh3's alias, in `EMeshResult FDynamicMesh3::SplitEdge(int eab,
@@ -986,6 +1189,49 @@
       }
       return innermost && !scopes->second.count(innermost->key);
     }
+    // The new name of the one of this file's renamed aliases (fileAliasRenames) that `name` is behind `qualifier`, a
+    // namespace's name as written at offset (namespaceNamedAt; "" for the global one's, `::name`), or null: Unreal's
+    // ConsoleSlateDebugger.cpp names its `using TString = TStringBuilder<64>;` of namespace ConsoleSlateDebugger as
+    // `ConsoleSlateDebugger::TString`. Until 2026-12-22 it kept its old name there: "not declared", or, silently, the alias
+    // of a header that the file does not read.
+    const std::string* fileAliasRenamedIn(const std::string& qualifier, const std::string& name, uint32_t offset) const
+    {
+      auto rename = fileAliasRenames.find(name);
+      if (rename == fileAliasRenames.end())
+        return nullptr;
+      auto scopes = fileAliasScopes.find(name);
+      if (scopes == fileAliasScopes.end()) // (a global name)
+        return qualifier.empty() ? &rename->second : nullptr;
+      // (a namespace that declares none of the name has that of those its using-directives name, [namespace.qual] 2, and an
+      // alias of one, `namespace shades = game::tone;`, that of the one it stands for)
+      std::vector<std::string> spaces{qualifier.empty() ? "(global)" : namespaceNamedAt(qualifier, offset)};
+      for (size_t at = 0; at < spaces.size(); ++at)
+      {
+        if (scopes->second.count(spaces[at]))
+          return &rename->second;
+        if (!namespaceDirectives || (namespaceNameFiles && namespaceNameFiles->count(spaces[at] + name)))
+          continue;
+        if (auto its = namespaceDirectives->find(spaces[at]); its != namespaceDirectives->end())
+          for (const std::string& next : its->second)
+            if (std::find(spaces.begin(), spaces.end(), next) == spaces.end())
+              spaces.push_back(next);
+      }
+      return nullptr;
+    }
+    // The namespace's name before the `::` at token colons, as written: "" where it is the global one's, none where what is
+    // before it is no plain name (`Holder<int>::`, `decltype(x)::`).
+    std::optional<std::string> namespaceWrittenBefore(uint32_t colons) const
+    {
+      std::string out;
+      for (uint32_t k = colons;; k -= 2)
+      {
+        if (k == 0 || toks[k - 1].getKind() != TokenKind::Identifier)
+          return k > 0 && (toks[k - 1].is(P::Greater) || toks[k - 1].is(P::RParen)) ? std::optional<std::string>() : out.empty() ? out : "::" + out;
+        out = std::string(spelling(k - 1)) + (out.empty() ? "" : "::") + out;
+        if (k < 2 || !toks[k - 2].is(P::ColonColon))
+          return out;
+      }
+    }
     // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name;
     // in C also where its name is (nameFunctionAsWritten).
     struct FunctionRange
@@ -1015,7 +1261,8 @@
             if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->name != UINT32_MAX && p->token < toks.size())
               (tp->isType ? localTypeNames : localNames)[std::string(symbols.name(tp->name))].push_back({toks[p->token].offset, endOffset(d->endToken - 1)});
     }
-    void collectLocals(Span<Decl*> decls, const std::string& prefix = "", bool classTemplate = false)
+    // around: the namespace's block or the class whose declarations they are (null at the file's top).
+    void collectLocals(Span<Decl*> decls, const std::string& prefix = "", bool classTemplate = false, const Decl* around = nullptr)
     {
       collectTemplateParams(decls);
       for (Decl* d : decls)
@@ -1023,21 +1270,24 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::", classTemplate);
+          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::", classTemplate, n);
         }
         else if (d->kind == NodeKind::ClassDecl)
         {
           auto* c = static_cast<ClassDecl*>(d);
           collectLocals(c->members, c->name.empty() ? prefix : prefix + nameText(c->name, symbols) + "::",
-                        classTemplate || !d->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()));
+                        classTemplate || !d->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()), c);
         }
         else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && d->endToken > 0 && d->endToken <= toks.size())
         {
           auto* f = static_cast<FunctionDecl*>(d);
           uint32_t end = endOffset(d->endToken - 1);
           uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
-          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
-          functionRanges.back().own = ownFunctionName(f->name);
+          // (`Buf Algo::abs(const Buf& a) {...}` outside namespace Algo: until 2026-12-22 `abs` of the namespace around
+          // it, and the `abs(result, a)` in it std::abs)
+          std::string name = definedOutOfItsBlock(f, around) ? global.qualifiedName(f) : prefix + nameText(f->name, symbols);
+          functionRanges.push_back({toks[d->token].offset, end, std::move(name), body});
+          functionRanges.back().own = ownFunctionName(f);
           functionRanges.back().classTemplate = classTemplate || namesTemplateArguments(f->name, f->name.parts.size() - 1);
           // (C: the name's token, the first of its name before a parenthesis, which a macro may write otherwise)
           if (in.c && f->name.parts.size() == 1)
@@ -1049,7 +1299,7 @@
               }
           for (Decl* p : f->params)
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
-              localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
+              localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), end});
           collectLocalsIn(f->body, end);
           // A lambda's parameters and locals, to the end of its body (`double Area;` in a lambda of Unreal's
           // MeshNormals.cpp, which read UE::Geometry's enumerator Area once a removed using-directive's names were
@@ -1066,7 +1316,7 @@
             lambdaBodies.push_back({toks[l->body->token].offset, lambdaEnd});
             for (Decl* p : l->params)
               if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
-                localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, lambdaEnd});
+                localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), lambdaEnd});
             // (an init-capture's variable, `[scale = 2.0f]`, in the body and its own name: a renamed alias of the name stays
             // the capture's, `[eval_log = nmd.runtime->eval_log]` beside `namespace eval_log = nodes::eval_log;`)
             for (const LambdaCapture& c : l->captures)
@@ -1080,6 +1330,23 @@
             collectLocalsIn(l->body, lambdaEnd);
           });
         }
+    }
+    // Where C++ has a variable, typedef or parameter of a function in scope from: its name on ([basic.scope.pdecl] 1), which
+    // a type of the same name comes before, `typedef Plain Plain;`, `Other Other;`, and is not it (until 2026-12-22 such a
+    // type was taken for the local, left bare where a removed using-directive finds it). The declaration's start where the
+    // name is not found in it (a macro writes it).
+    uint32_t declaredFrom(const Decl* d, const std::string& name) const
+    {
+      int depth = 0; // (a parameter's tokens end at the `)` of its list, which its endToken does not tell)
+      for (uint32_t k = d->token; k < toks.size() && (d->endToken == 0 || k < d->endToken) && depth >= 0; ++k)
+      {
+        if (toks[k].is(P::Assign) || toks[k].is(P::Semi) || toks[k].is(P::LBrace))
+          break;
+        if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && declaredNameAt(k))
+          return toks[k].offset;
+        depth += toks[k].is(P::LParen) ? 1 : toks[k].is(P::RParen) ? -1 : 0;
+      }
+      return toks[d->token].offset;
     }
     // A declaration among a statement's parts (`if (auto* x = ...)`, a range-for's variable).
     void collectLocal(Node* n, uint32_t end)
@@ -1097,7 +1364,10 @@
       {
         auto* v = static_cast<VariableDecl*>(n);
         if (v->name.parts.size() == 1 && v->name.parts[0].symbol != UINT32_MAX)
-          localNames[std::string(symbols.name(v->name.parts[0].symbol))].push_back({toks[v->token].offset, end});
+        {
+          std::string name(symbols.name(v->name.parts[0].symbol));
+          localNames[name].push_back({declaredFrom(v, name), end});
+        }
         // (a structured binding's names, `auto [min, max] = bounds;`: until 2026-12-13 none, and a function of the name
         // that a using-directive finds was written for each, `auto [lib::math::min, lib::math::max]`)
         for (Expr* binding : v->structuredBindings)
@@ -1270,6 +1540,85 @@
       counts.add("read `_` locals named");
       return true;
     }
+    // An enumerator in closerEnumerators: from the end of its definition (its point of declaration, [basic.scope.pdecl]
+    // 3: `Undef = Undef + 1` is the outer Undef's) to end.
+    void addCloserEnumerator(const EnumeratorDecl* e, uint32_t end)
+    {
+      if (e->name == UINT32_MAX || e->token >= toks.size())
+        return;
+      uint32_t k = e->token + 1;
+      for (int depth = 0; k < toks.size(); ++k)
+        if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+          ++depth;
+        else if ((toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace)) && depth-- == 0)
+          break;
+        else if (toks[k].is(P::Comma) && depth == 0)
+          break;
+      if (k < toks.size() && toks[k].offset < end)
+        closerEnumerators[std::string(symbols.name(e->name))].push_back({toks[k].offset, end});
+    }
+    // closerEnumerators' scoped enumerations (each enumerator in the enumeration's braces) and `using enum Kind;`
+    // declarations (Kind's enumerators, every enumeration's of its name: ProgramNames::enumerators, from the declaration to
+    // the end of the braces around it, or of the file); a function body's unscoped enumerations are collectLocalsIn's.
+    void collectCloserEnumerators(Node* n)
+    {
+      if (n->kind == NodeKind::EnumDecl)
+      {
+        auto* e = static_cast<EnumDecl*>(n);
+        if (!e->isClass || e->enumerators.empty())
+          return;
+        uint32_t open = e->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace))
+          ++open;
+        if (uint32_t close = open < toks.size() ? closingBrace(open) : 0; close != 0)
+          for (Decl* v : e->enumerators)
+            addCloserEnumerator(static_cast<EnumeratorDecl*>(v), toks[close].offset);
+        return;
+      }
+      auto* u = static_cast<UsingNameDecl*>(n);
+      if (n->kind != NodeKind::UsingNameDecl || !u->isEnum || u->name.empty() || u->name.last().symbol == UINT32_MAX || !programNames ||
+          u->token >= toks.size())
+        return;
+      auto named = programNames->enumerators.find(std::string(symbols.name(u->name.last().symbol)));
+      if (named == programNames->enumerators.end())
+        return;
+      uint32_t end = uint32_t(in.text.size());
+      if (uint32_t open = openingBraceOf(u->token); open != UINT32_MAX)
+        if (uint32_t close = closingBrace(open); close != 0)
+          end = toks[close].offset;
+      for (const std::string& enumerator : named->second)
+        closerEnumerators[enumerator].push_back({toks[u->token].offset, end});
+    }
+    // A local class's members, each in the whole class (localClassMembers), and its member functions' parameters and
+    // locals, as collectLocals has a namespace's class's: a name the class or a member function declares is found there
+    // before a library name a using-directive or using-declaration finds. Until 2026-12-20 none was, and the members of
+    // Blender's shader_tool `struct ArgCount { int start, size; int last() const { return start + size - 1; } };` in a
+    // function under `using namespace std;` were written `i32 start, std::size;` and `this->start + std::size - 1`
+    // (cppinput a_local_classs_members_are_found_before_a_std_name; 12 errors of kpp's check of Blender).
+    void collectLocalClass(ClassDecl* c)
+    {
+      if (!c->isDefinition || c->token >= toks.size() || c->endToken == 0 || c->endToken > toks.size())
+        return;
+      std::pair<uint32_t, uint32_t> whole{toks[c->token].offset, endOffset(c->endToken - 1)};
+      for (Decl* m : c->members)
+      {
+        const QualifiedName* name = m->kind == NodeKind::VariableDecl   ? &static_cast<VariableDecl*>(m)->name
+                                    : m->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(m)->name
+                                                                        : nullptr;
+        if (name && name->parts.size() == 1 && name->parts[0].symbol != UINT32_MAX && name->parts[0].special == 0)
+          localClassMembers[std::string(symbols.name(name->parts[0].symbol))].push_back(whole);
+        if (m->kind == NodeKind::ClassDecl)
+          collectLocalClass(static_cast<ClassDecl*>(m));
+        auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
+        if (!f || !f->body || m->endToken == 0 || m->endToken > toks.size())
+          continue;
+        uint32_t end = endOffset(m->endToken - 1);
+        for (Decl* p : f->params)
+          if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
+            localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), end});
+        collectLocalsIn(f->body, end);
+      }
+    }
     void collectLocalsIn(Stmt* s, uint32_t end)
     {
       if (!s)
@@ -1296,8 +1645,18 @@
                 uint32_t symbol = type && type->parts.size() == 1 ? type->parts[0].symbol
                                   : d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->name
                                                                         : UINT32_MAX;
+                // (an alias from its end on, after its type ([basic.scope.pdecl] 3): blenlib's `using AngleFraction =
+                // AngleFraction<T>;` in a test names the class template that the file's using-directive finds; until
+                // 2026-12-22 the type's name was taken for the alias, left bare, and kpp did not find it)
                 if (symbol != UINT32_MAX && d->token < toks.size())
-                  localTypeNames[std::string(symbols.name(symbol))].push_back({toks[d->token].offset, blockEnd});
+                  localTypeNames[std::string(symbols.name(symbol))].push_back(
+                    {d->kind == NodeKind::UsingAliasDecl && d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : toks[d->token].offset,
+                     blockEnd});
+                if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
+                  for (Decl* v : static_cast<EnumDecl*>(d)->enumerators)
+                    addCloserEnumerator(static_cast<EnumeratorDecl*>(v), blockEnd);
+                if (d->kind == NodeKind::ClassDecl)
+                  collectLocalClass(static_cast<ClassDecl*>(d));
               }
             collectLocalsIn(inner, end);
           }
@@ -1394,7 +1753,6 @@
         return std::nullopt;
       return failure;
     }
-    bool isScopeHeader() const { return in.c && cScopeHeaders && cScopeHeaders->count(in.path.filename().string()); }
     bool redeclaresScopedName(Decl* d) const
     {
       return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames, in.c);
@@ -1404,7 +1762,7 @@
     // rescans: ZSTD_VERSION_STRING stringizes ZSTD_LIB_VERSION's numbers, "1.4.0".)
     bool cNamedConstant(const std::string& name)
     {
-      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader());
+      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader);
     }
     struct SuiteBlock
     {
@@ -1637,69 +1995,165 @@
       counts.add("fixture test bodies");
       fixtureBodies.push_back(std::move(body));
     }
+    // `#pragma pack` in its forms (MSVC's and clang's): `pack(N)`, `pack()`, `pack(push[, LABEL][, N])`,
+    // `pack(pop[, LABEL][, N])`, `pack(show)`. N is 1, 2, 4, 8 or 16. A form not understood is an error, never a
+    // layout left natural.
     void notePack(const std::string& rest, uint32_t offset)
     {
-      size_t p = rest.find("pack");
-      if (p == std::string::npos || rest.find('(', p) == std::string::npos)
+      size_t p = rest.find_first_not_of(" \t");
+      if (p == std::string::npos || rest.compare(p, 4, "pack") != 0)
         return;
-      std::string args = rest.substr(rest.find('(', p) + 1);
-      args = args.substr(0, args.find(')'));
+      size_t open = rest.find_first_not_of(" \t", p + 4);
+      size_t close = open == std::string::npos ? open : rest.find(')', open);
+      if (open == std::string::npos || rest[open] != '(' || close == std::string::npos)
+      {
+        error(offset, "#pragma" + rest + ": a #pragma pack the conversion does not read (pack(N), pack(push, N), pack(pop), "
+                      "with labels; a class under it would be laid out otherwise than C++ lays it out)");
+        return;
+      }
+      std::string args = rest.substr(open + 1, close - open - 1);
       std::vector<std::string> parts;
       for (size_t start = 0; start <= args.size();)
       {
         size_t comma = args.find(',', start);
         std::string part = args.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
         size_t a = part.find_first_not_of(" \t"), b = part.find_last_not_of(" \t");
-        if (a != std::string::npos)
-          parts.push_back(part.substr(a, b - a + 1));
+        parts.push_back(a == std::string::npos ? std::string() : part.substr(a, b - a + 1));
         if (comma == std::string::npos)
           break;
         start = comma + 1;
       }
+      auto refuse = [&] { error(offset, "#pragma pack(" + args + "): a form of #pragma pack the conversion does not read (pack(N), "
+                                        "pack(push, N), pack(pop), with labels; N 1, 2, 4, 8 or 16)"); };
+      auto number = [](const std::string& part) { return part == "1" || part == "2" || part == "4" || part == "8" || part == "16"; };
+      auto label = [](const std::string& part)
+      {
+        return !part.empty() && (isalpha((unsigned char)part[0]) || part[0] == '_') &&
+               part.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
+      };
       int before = pack;
-      if (!parts.empty() && parts[0] == "push")
+      if (parts.size() == 1 && parts[0].empty())
+        pack = 0; // pack(): the default
+      else if (parts.size() == 1 && parts[0] == "show")
+        return;
+      else if (parts.size() == 1 && number(parts[0]))
+        pack = atoi(parts[0].c_str());
+      else if (parts[0] == "push" || parts[0] == "pop")
       {
-        packStack.push_back(pack);
-        if (parts.size() > 1)
-          pack = atoi(parts[1].c_str());
-      }
-      else if (!parts.empty() && parts[0] == "pop")
-      {
-        pack = packStack.empty() ? 0 : packStack.back();
-        if (!packStack.empty())
+        // (after push or pop: a label, a value, or a label and then a value)
+        std::string name, value;
+        if (parts.size() >= 2 && label(parts[1]))
+          name = parts[1];
+        size_t valueAt = name.empty() ? 1 : 2;
+        if (parts.size() > valueAt)
+          value = parts[valueAt];
+        if (parts.size() > valueAt + 1 || (parts.size() > valueAt && !number(value)))
+          return refuse();
+        if (parts[0] == "push")
+          packStack.push_back({name, pack});
+        else if (!name.empty())
+        {
+          // (pops to the label's push, that one included; a label not pushed pops nothing, as MSVC does)
+          auto it = std::find_if(packStack.rbegin(), packStack.rend(), [&](const auto& entry) { return entry.first == name; });
+          if (it != packStack.rend())
+          {
+            pack = it->second;
+            packStack.erase(std::prev(it.base()), packStack.end());
+          }
+        }
+        else if (!packStack.empty())
+        {
+          pack = packStack.back().second;
           packStack.pop_back();
+        }
+        else
+          return error(offset, "#pragma pack(" + args + ") with no push before it in the file: the pack it ends was pushed by "
+                               "another file, and C++ packs this file's classes before it, which the conversion does not");
+        if (!value.empty())
+          pack = atoi(value.c_str());
       }
       else
-        pack = parts.empty() ? 0 : atoi(parts[0].c_str());
-      if (pack != 0 && pack != 1 && pack != 8 && pack != 16)
-        todo(offset, "#pragma pack(" + args + "): only a pack of 1 ([[packed]]) is written out");
-      if (before != 1 && pack == 1)
-        packedSince = offset;
-      else if (before == 1 && pack != 1)
-        packedRanges.push_back({packedSince, offset});
+        return refuse();
+      if (pack != before)
+      {
+        packRanges.push_back({packSince, offset, before});
+        packSince = offset;
+      }
     }
-    bool packedAt(uint32_t offset) const
+    // The #pragma pack in force at an offset of the file, 0 for the default.
+    int packAt(uint32_t offset) const
     {
-      for (auto [from, to] : packedRanges)
+      for (auto [from, to, value] : packRanges)
         if (from <= offset && offset < to)
-          return true;
-      return pack == 1 && packedSince <= offset; // an unclosed push lasts to the end of the file
+          return value;
+      return packSince <= offset ? pack : 0;
+    }
+    // A class defined under #pragma pack (packAt): [[packed]] under pack(1), [[packed(N)]] under another; and C's class
+    // that GCC's packed attribute packs through a macro, as #pragma pack(1) packs it where the macro is nothing
+    // (cCollectMacroPacked). At namespace and class scope (convertDecls) and in a function (walkStmt's local classes).
+    void packClass(ClassDecl* c)
+    {
+      int packed = c->isDefinition ? packAt(toks[c->token].offset) : 0;
+      if (!c->isDefinition || (packed == 0 && !cMacroPacked.count(c)))
+        return;
+      // The class keyword, after any `template<...>`.
+      uint32_t k = c->token;
+      if (toks[k].is(Kw::template_) && k + 1 < toks.size() && toks[k + 1].is(P::Less))
+      {
+        for (int depth = 0; ++k < toks.size();)
+        {
+          if (toks[k].is(P::Less))
+            ++depth;
+          else if (toks[k].is(P::Greater) && --depth == 0)
+            break;
+          else if (toks[k].is(P::Shr) && (depth -= 2) <= 0)
+            break;
+        }
+        ++k;
+      }
+      if (k >= toks.size() || !(toks[k].is(Kw::class_) || toks[k].is(Kw::struct_) || toks[k].is(Kw::union_)))
+      {
+        if (packed != 0)
+          error(toks[c->token].offset, "a class under #pragma pack(" + std::to_string(packed) + ") whose class keyword the conversion "
+                                       "does not find, to write its pack");
+        return;
+      }
+      // A C++ class under pack(1) is [[packed(1)]] too: [[packed]] keeps an alignment written on a member off Windows,
+      // which pack(1) lowers to 1, and gives a member of a class with a required alignment 1 on Windows, where pack(1)
+      // keeps it. A class with bit fields stays [[packed]], whose bit fields have MSVC's units on every target (pack(N)'s
+      // are not laid out off Windows), and so does C's: one text with the platforms whose GCC attribute packs it.
+      bool bitFields = std::any_of(c->members.begin(), c->members.end(), [](Decl* m)
+                                   { return m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->bitfield; });
+      if (packed > 1 || (packed == 1 && !in.c && !bitFields))
+      {
+        insert(endOffset(k), " [[packed(" + std::to_string(packed) + ")]]");
+        counts.add("#pragma pack(N) classes [[packed(N)]]");
+        return;
+      }
+      insert(endOffset(k), " [[packed]]");
+      counts.add(packed == 1 ? "#pragma pack(push, 1) classes [[packed]]" : "C classes GCC's packed attribute packs through a macro [[packed]]");
     }
     void seedHeaderMacros()
     {
       // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
       // their names.
-      if (!in.c && includesCatch(text))
+      auto seedTestMacros = [&](const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros)
       {
-        catchTests = true;
-        for (const auto& [name, macro] : catchMacros())
+        for (const auto& [name, macro] : macros)
         {
           LocalMacro m;
           m.params = macro.first;
           m.body = macro.second;
           localMacros[name].push_back(m);
         }
+      };
+      if (!in.c && includesHeader(text, isCatchHeader))
+      {
+        catchTests = true;
+        seedTestMacros(catchMacros());
       }
+      else if (googleTests)
+        seedTestMacros(googleTestMacros());
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {
@@ -1915,12 +2369,12 @@
     // The text of __func__ or __FUNCTION__ (macro) at offset, in a function: C++'s __func__ is the function's own
     // name, unqualified (C++ 9.5.1 [dcl.fct.def.general] leaves it to the implementation; Clang, GCC and MSVC give
     // `run` in `void blender::run()`, `show` in a member Box::show, `Box` in its constructor, `operator==`, a template's
-    // without its arguments), and so is GCC's and Clang's __FUNCTION__, where MSVC's is qualified
+    // without its arguments; a conversion function's is `operator` and its type as the code writes it here, `operator const
+    // int*`, whose words and spaces they spell in ways of their own), and so is GCC's and Clang's __FUNCTION__, where MSVC's is qualified
     // (`FramebufferOpenGL::generateFramebufferObject`). In a lambda's body Clang and GCC give `operator()`. A text the
     // conversion does not know is an error, and the macro stays: MSVC's in a lambda's body (its own name for the lambda's
-    // call operator, `run::<lambda_1>::operator ()`) and in an operator function (its spelling, `operator ()`), MSVC's
-    // __FUNCTION__ in a class template's member (the instance's arguments), and a conversion function's own (its type
-    // as the compiler spells it). None outside a function.
+    // call operator, `run::<lambda_1>::operator ()`) and in an operator function (its spelling, `operator ()`), and MSVC's
+    // __FUNCTION__ in a class template's member (the instance's arguments). None outside a function.
     std::optional<std::string> functionNameText(const std::string& macro, uint32_t offset)
     {
       const FunctionRange* around = functionRangeAt(offset);
@@ -1956,11 +2410,12 @@
       return owner.size() > 2 ? owner.substr(0, owner.size() - 2) + "'s conversion function" : "a conversion function";
     }
     // The function's own name as __func__ gives it: the last part of its name, a destructor's with its `~`, an operator
-    // function's `operator` and its operator's characters (`operator==`, `operator()`), a template's without its
-    // arguments. None for a conversion function, an allocation function's or a literal operator's, whose texts the
-    // compilers spell differently.
-    std::optional<std::string> ownFunctionName(const QualifiedName& name) const
+    // function's `operator` and its operator's characters (`operator==`, `operator()`), a conversion function's `operator`
+    // and its type as written, a template's without its arguments. None for an allocation function's or a literal
+    // operator's, whose texts the compilers spell differently.
+    std::optional<std::string> ownFunctionName(const FunctionDecl* f) const
     {
+      const QualifiedName& name = f->name;
       if (name.parts.size() == 0)
         return std::nullopt;
       const NamePart& p = name.parts[name.parts.size() - 1];
@@ -1971,6 +2426,21 @@
         if (p.opToken == uint32_t(P::LParen) || p.opToken == uint32_t(P::LBracket))
           return std::string(p.opToken == uint32_t(P::LParen) ? "operator()" : "operator[]");
         return p.opToken ? std::optional<std::string>("operator" + std::string(punctuatorSpelling(P(p.opToken)))) : std::nullopt;
+      }
+      if (p.special == 3 && p.convType)
+      {
+        // (from the type's first token to the empty parentheses of the function's parameters)
+        uint32_t k = p.convType->token;
+        while (k > f->token && k < toks.size() && !toks[k - 1].is(Kw::operator_)) // (a type's own token is its name's: `const int`)
+          --k;
+        for (uint32_t end = k; end + 1 < toks.size() && end < f->body->token; ++end)
+          if (toks[end].is(P::LParen) && (toks[end + 1].is(P::RParen) || (toks[end + 1].is(Kw::void_) && end + 2 < toks.size() && toks[end + 2].is(P::RParen))))
+          {
+            std::string type(text.substr(toks[k].offset, endOffset(end - 1) - toks[k].offset));
+            std::replace_if(type.begin(), type.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
+            return "operator " + collapsedSpaces(type);
+          }
+        return std::nullopt;
       }
       if (p.special != 0 || p.symbol == UINT32_MAX)
         return std::nullopt;
@@ -2233,33 +2703,775 @@
       return depth == 0;
     }
 
+    // The name of the class whose body is the innermost brace around offset, or "" where that brace is no class's (a
+    // namespace's, a function's, an initializer's) or there is none (classHeadName).
+    std::string classNameAround(uint32_t offset)
+    {
+      if (openBraceBefore.size() != toks.size())
+      {
+        openBraceBefore.assign(toks.size(), UINT32_MAX);
+        std::vector<uint32_t> open;
+        for (uint32_t k = 0; k < toks.size(); ++k)
+        {
+          if (toks[k].is(P::RBrace) && !open.empty())
+            open.pop_back();
+          openBraceBefore[k] = open.empty() ? UINT32_MAX : open.back();
+          if (toks[k].is(P::LBrace))
+            open.push_back(k);
+        }
+      }
+      uint32_t k = uint32_t(std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin());
+      uint32_t brace = k < toks.size() ? openBraceBefore[k] : UINT32_MAX;
+      if (brace == UINT32_MAX)
+        return std::string();
+      std::vector<std::string> head; // (its head's tokens, back to a `;`, `{` or `}`)
+      for (uint32_t j = brace; j-- > 0 && !toks[j].is(P::Semi) && !toks[j].is(P::LBrace) && !toks[j].is(P::RBrace);)
+        head.insert(head.begin(), std::string(spelling(j)));
+      return classHeadName(head);
+    }
+    std::vector<uint32_t> openBraceBefore; // (each token's innermost brace open before it, UINT32_MAX for none: classNameAround)
+
+    // The class a `{` after the tokens of head opens: the name after its last `class`, `struct` or `union` (no
+    // enumeration's), the last before its bases and outside a specialization's arguments (`struct Expr : Node`,
+    // `template<> struct Pick<int>`, `struct BLI_EXPORT Mesh`, `struct alignas(16) [[nodiscard]] Cell final`); "" where
+    // the head is none (a parenthesis but an attribute's or alignas', or an `=`, after it: `struct S *make() {`, `struct
+    // S s = {`).
+    static std::string classHeadName(const std::vector<std::string>& head)
+    {
+      size_t keyword = head.size();
+      for (size_t j = head.size(); j-- > 0;)
+        if ((head[j] == "class" || head[j] == "struct" || head[j] == "union") && !(j > 0 && head[j - 1] == "enum"))
+        {
+          keyword = j;
+          break;
+        }
+      if (keyword == head.size())
+        return std::string();
+      std::string name;
+      int angles = 0;
+      for (size_t j = keyword + 1; j < head.size(); ++j)
+      {
+        const std::string& t = head[j];
+        if (t == "(" || t == "[")
+        {
+          bool attribute = t == "[" || (j > 0 && (head[j - 1] == "alignas" || head[j - 1] == "__attribute__" || head[j - 1] == "__declspec"));
+          if (!attribute || angles > 0)
+            return angles > 0 ? name : std::string();
+          int depth = 0;
+          for (; j < head.size(); ++j)
+          {
+            depth += head[j] == "(" || head[j] == "[" ? 1 : head[j] == ")" || head[j] == "]" ? -1 : 0;
+            if (depth == 0)
+              break;
+          }
+          continue;
+        }
+        if (t == "<")
+          ++angles;
+        else if (t == ">" || t == ">>")
+          angles -= t == ">>" ? 2 : 1;
+        else if (angles > 0)
+          continue;
+        else if (t == ":" || t == "=" || t == ";")
+          return t == ":" ? name : std::string();
+        else if (!t.empty() && (isalpha((unsigned char)t[0]) || t[0] == '_') && t != "final" && t != "__attribute__" &&
+                 t != "__declspec" && t != "alignas")
+          name = t;
+      }
+      return name;
+    }
+
+    // A macro's expansion as pieces: words and numbers, string and character literals, punctuators (`::`, `->`, `&&`
+    // ... as one), without spaces and comments (implicitInClassExpansion, deletedDefaultInClassExpansion).
+    struct ExpansionPiece
+    {
+      size_t begin, end;
+      bool word;
+    };
+    static std::vector<ExpansionPiece> expansionPieces(const std::string& s)
+    {
+      std::vector<ExpansionPiece> pieces;
+      for (size_t i = 0; i < s.size();)
+      {
+        char c = s[i];
+        if (isspace((unsigned char)c))
+          ++i;
+        else if (s.compare(i, 2, "//") == 0)
+          i = std::min(s.find('\n', i), s.size());
+        else if (s.compare(i, 2, "/*") == 0)
+        {
+          size_t e = s.find("*/", i + 2);
+          i = e == std::string::npos ? s.size() : e + 2;
+        }
+        else if (isalpha((unsigned char)c) || c == '_' || isdigit((unsigned char)c))
+        {
+          size_t e = i;
+          while (e < s.size() && (isIdentChar(s[e]) || (isdigit((unsigned char)c) && (s[e] == '.' || (s[e] == '\'' && isDigitSeparator(s, e)) ||
+                                                                                       ((s[e] == '+' || s[e] == '-') && e > i && (s[e - 1] == 'e' || s[e - 1] == 'E'))))))
+            ++e;
+          if (e < s.size() && (s[e] == '"' || s[e] == '\'') && !isdigit((unsigned char)c))
+          {
+            i = e; // (a literal's prefix: L"...", u8'x')
+            continue;
+          }
+          pieces.push_back({i, e, !isdigit((unsigned char)c)});
+          i = e;
+        }
+        else if (c == '"' || c == '\'')
+        {
+          size_t e = i + 1;
+          while (e < s.size() && s[e] != c && s[e] != '\n')
+            e += s[e] == '\\' ? 2 : 1;
+          pieces.push_back({i, std::min(e + 1, s.size()), false});
+          i = std::min(e + 1, s.size());
+        }
+        else
+        {
+          static const char* const multiple[] = {"...", "::", "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--"};
+          size_t length = 1;
+          for (const char* m : multiple)
+            if (s.compare(i, strlen(m), m) == 0)
+            {
+              length = strlen(m);
+              break;
+            }
+          pieces.push_back({i, i + length, false});
+          i += length;
+        }
+      }
+      return pieces;
+    }
+
+    // A macro's expansion written in a class's body (className, "" for none) with `implicit` before the converting
+    // constructors and the conversion operators it declares there, and in the classes it defines, as the parse's are
+    // (convertingConstructor): shader_tool's ast.hh writes each node's constructors with `#define NODE_COMMON(Type)
+    // ... Type() = default; Type(const Node &node) : Node(...) {}` in its struct (`struct Expr : Node { NODE_COMMON(Expr);
+    // };`), and Blender's DNA_DEFINE_CXX_METHODS(Mesh) a Mesh's from a dna::internal::ShallowDataConstRef<Mesh>, which C++
+    // takes by a copy-initialization (`Expr e = node;`, `Tex tex = dna::shallow_copy(...)`): until 2026-12-14 left
+    // explicit, as kpp's constructors are unless marked, and "copy-initialising Expr from Node by its constructor, which
+    // converts only when marked implicit" (257 of Blender's errors). A declaration starts the expansion where the use
+    // starts one (atDeclaration), or follows a `;`, a `{`, a `}` or an access specifier's `:` in it, after its specifiers
+    // (`constexpr`, `inline`, attributes, a template's head: `template<typename T> implicit Wrap(T value)`). A constructor
+    // converts where it takes an argument, the rest of its parameters defaults, and is no copy or move constructor (its
+    // first parameter of another type than its class's name, with const and references: `Mesh(const Mesh &other)` is
+    // not, `Mesh(const dna::internal::ShallowDataConstRef<Mesh> ref)` is), or a template or a pack takes it. One marked
+    // `explicit` loses the word, and `explicit(condition)` is implicit(...) of the condition turned round, as the parse's
+    // (writeExplicitByDefault; until 2026-12-14 kept, "constructors are explicit by default: remove `explicit`"). marked
+    // counts those marked `implicit`, unmarked those whose `explicit` went.
+    static std::string implicitInClassExpansion(const std::string& s, const std::string& className, bool atDeclaration, int& marked, int& unmarked)
+    {
+      std::vector<ExpansionPiece> pieces = expansionPieces(s);
+      auto is = [&](size_t k, const char* t) { return k < pieces.size() && s.compare(pieces[k].begin, pieces[k].end - pieces[k].begin, t) == 0 &&
+                                                      strlen(t) == pieces[k].end - pieces[k].begin; };
+      auto text = [&](size_t k) { return s.substr(pieces[k].begin, pieces[k].end - pieces[k].begin); };
+      // (k's matching close, from an open `(`, `[`, `{` or `<` at k; pieces.size() where none)
+      auto closing = [&](size_t k, bool angles)
+      {
+        int depth = 0;
+        for (size_t j = k; j < pieces.size(); ++j)
+        {
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (angles && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (angles && is(j, ">")))
+            --depth;
+          else if (angles && is(j, ">>"))
+            depth -= 2;
+          if (depth <= 0)
+            return j;
+        }
+        return pieces.size();
+      };
+      // (k's matching open, from a close `)`, `]` or `>` at k; pieces.size() where none)
+      auto opening = [&](size_t k)
+      {
+        int depth = 0;
+        for (size_t j = k + 1; j-- > 0;)
+        {
+          if (is(j, ")") || is(j, "]") || is(j, "}") || is(j, ">"))
+            ++depth;
+          else if (is(j, ">>"))
+            depth += 2;
+          else if (is(j, "(") || is(j, "[") || is(j, "{") || is(j, "<"))
+            --depth;
+          if (depth <= 0)
+            return depth == 0 ? j : pieces.size();
+        }
+        return pieces.size();
+      };
+      std::vector<std::string> classes = {className}; // (the class of each open brace, "" for one of no class)
+      struct Edit
+      {
+        size_t begin, end;
+        std::string text;
+      };
+      std::vector<Edit> edits; // (in s, in order: `implicit ` inserted, an `explicit` taken out)
+      for (size_t k = 0; k < pieces.size(); ++k)
+      {
+        if (is(k, "{"))
+        {
+          std::vector<std::string> head;
+          for (size_t j = k; j-- > 0 && !is(j, ";") && !is(j, "{") && !is(j, "}");)
+            head.insert(head.begin(), text(j));
+          classes.push_back(classHeadName(head));
+          continue;
+        }
+        if (is(k, "}"))
+        {
+          if (classes.size() > 1)
+            classes.pop_back();
+          continue;
+        }
+        const std::string& owner = classes.back();
+        bool constructor = !owner.empty() && pieces[k].word && text(k) == owner && is(k + 1, "(");
+        bool conversion = !owner.empty() && is(k, "operator") && k + 1 < pieces.size() && (pieces[k + 1].word || is(k + 1, "::")) &&
+                          !is(k + 1, "new") && !is(k + 1, "delete") && !is(k + 1, "co_await");
+        if (!constructor && !conversion)
+          continue;
+        // (its specifiers before it, back to where its declaration starts)
+        size_t first = k;
+        bool isImplicit = false, isTemplate = false, attributesDone = false;
+        size_t explicitAt = pieces.size(); // (its `explicit`)
+        size_t at = k; // (where `implicit ` goes: after a template's head and attributes, before the other specifiers)
+        while (first > 0)
+        {
+          size_t p = first - 1;
+          if (pieces[p].word && (text(p) == "inline" || text(p) == "constexpr" || text(p) == "consteval" || text(p) == "constinit" ||
+                                 text(p) == "explicit" || text(p) == "implicit" || (conversion && text(p) == "virtual")))
+          {
+            isImplicit = isImplicit || text(p) == "implicit";
+            explicitAt = text(p) == "explicit" ? p : explicitAt;
+            first = p;
+            if (!attributesDone)
+              at = p;
+          }
+          else if (is(p, "]") && p > 0 && is(p - 1, "]"))
+          {
+            size_t open = opening(p);
+            if (open == pieces.size())
+              break;
+            first = open;
+            attributesDone = true;
+          }
+          else if (is(p, ")") && opening(p) != pieces.size() && opening(p) > 0 &&
+                   (is(opening(p) - 1, "explicit") || is(opening(p) - 1, "__attribute__")))
+          {
+            first = opening(p) - 1;
+            if (is(first, "explicit"))
+              explicitAt = first;
+            if (is(first, "explicit") && !attributesDone)
+              at = first;
+            else if (!is(first, "explicit"))
+              attributesDone = true;
+          }
+          else if ((is(p, ">") || is(p, ">>")) && opening(p) != pieces.size() && opening(p) > 0 && is(opening(p) - 1, "template"))
+          {
+            isTemplate = true;
+            first = opening(p) - 1;
+            attributesDone = true;
+          }
+          else
+            break;
+        }
+        bool declarationStart = first == 0 ? atDeclaration
+                                           : is(first - 1, ";") || is(first - 1, "{") || is(first - 1, "}") ||
+                                               (is(first - 1, ":") && first >= 2 && (is(first - 2, "public") || is(first - 2, "protected") || is(first - 2, "private")));
+        if (!declarationStart || isImplicit)
+          continue;
+        size_t close = constructor ? closing(k + 1, false) : pieces.size();
+        // (not a member that a function returns the class from, `Node (*make)(int);`)
+        if (constructor && (close == pieces.size() || is(k + 2, "*") || is(k + 2, "&") || is(close + 1, "(") || is(close + 1, "[")))
+          continue;
+        // (an `explicit` goes, as kpp's constructors and conversion operators are explicit unless marked; `explicit(condition)`
+        // is implicit(...) of the condition turned round: the parse's, writeExplicitByDefault)
+        if (explicitAt != pieces.size())
+        {
+          if (is(explicitAt + 1, "("))
+          {
+            size_t end = closing(explicitAt + 1, false);
+            if (end == pieces.size())
+              continue;
+            std::string condition = s.substr(pieces[explicitAt + 1].end, pieces[end].begin - pieces[explicitAt + 1].end);
+            edits.push_back({pieces[explicitAt].begin, pieces[end].end, "implicit(" + explicitConditionTurned(condition) + ")"});
+          }
+          else
+          {
+            size_t end = pieces[explicitAt].end;
+            while (end < s.size() && isspace((unsigned char)s[end]))
+              ++end;
+            edits.push_back({pieces[explicitAt].begin, end, ""});
+          }
+          ++unmarked;
+          continue;
+        }
+        if (constructor)
+        {
+          // (its parameters: their pieces, split at the commas outside brackets, a type's angle brackets too)
+          std::vector<std::pair<size_t, size_t>> parameters;
+          size_t from = k + 2;
+          int depth = 0;
+          bool inDefault = false;
+          for (size_t j = k + 2; j < close; ++j)
+          {
+            if (is(j, "(") || is(j, "[") || is(j, "{") || (!inDefault && is(j, "<")))
+              ++depth;
+            else if (is(j, ")") || is(j, "]") || is(j, "}") || (!inDefault && is(j, ">")))
+              --depth;
+            else if (!inDefault && is(j, ">>"))
+              depth -= 2;
+            else if (depth == 0 && is(j, "="))
+              inDefault = true;
+            else if (depth == 0 && is(j, ","))
+            {
+              parameters.push_back({from, j});
+              from = j + 1;
+              inDefault = false;
+            }
+          }
+          if (from < close)
+            parameters.push_back({from, close});
+          if (parameters.empty() || (parameters.size() == 1 && parameters[0].second == parameters[0].first + 1 && is(parameters[0].first, "void")))
+            continue;
+          auto has = [&](std::pair<size_t, size_t> parameter, const char* t)
+          {
+            int depth = 0;
+            for (size_t j = parameter.first; j < parameter.second; ++j)
+            {
+              depth += is(j, "(") || is(j, "[") || is(j, "{") ? 1 : is(j, ")") || is(j, "]") || is(j, "}") ? -1 : 0;
+              if (depth == 0 && is(j, t))
+                return true;
+            }
+            return false;
+          };
+          bool converts = true;
+          for (size_t p = 1; p < parameters.size() && converts; ++p)
+            converts = has(parameters[p], "=") || has(parameters[p], "...");
+          if (!converts)
+            continue;
+          if (!isTemplate && !has(parameters[0], "..."))
+          {
+            // (the first parameter's type, without its name, default, const and references: the class's own name, or it
+            // with arguments, is a copy or move constructor's)
+            std::vector<std::string> type;
+            for (size_t j = parameters[0].first; j < parameters[0].second && !is(j, "="); ++j)
+              type.push_back(text(j));
+            if (type.size() >= 2 && pieces[parameters[0].first + type.size() - 1].word &&
+                (pieces[parameters[0].first + type.size() - 2].word || type[type.size() - 2] == "&" || type[type.size() - 2] == "&&" ||
+                 type[type.size() - 2] == "*" || type[type.size() - 2] == ">"))
+              type.pop_back();
+            std::vector<std::string> bare;
+            for (const std::string& t : type)
+              if (t != "const" && t != "volatile" && t != "&" && t != "&&" && t != "typename" && !(bare.empty() && t == "::"))
+                bare.push_back(t);
+            if (!bare.empty() && bare[0] == owner && (bare.size() == 1 || (bare[1] == "<" && (bare.back() == ">" || bare.back() == ">>"))))
+              continue;
+          }
+        }
+        edits.push_back({pieces[at].begin, pieces[at].begin, "implicit "});
+        ++marked;
+      }
+      if (edits.empty())
+        return s;
+      std::string out = s;
+      for (auto it = edits.rbegin(); it != edits.rend(); ++it)
+        out.replace(it->begin, it->end - it->begin, it->text);
+      return out;
+    }
+
+    // A macro's expansion with `T() = delete;` before the first constructor of each class it defines that declares
+    // constructors and no default one, as the parse's classes have it (deleteMissingDefaultConstructor): a constructor is
+    // one that follows a `;`, a `{`, a `}` or an access specifier's `:` in the class's own braces, after its specifiers
+    // and a template's head, and a default one takes no arguments (no parameters but `void`, or each a default or a pack:
+    // `=` or `...` outside brackets, and a template's parameters each a default or a pack). A `using X::Y;` in the class
+    // may inherit constructors, and a class with one gets nothing. A class around the use is the parse's (a use in it
+    // is no member it reads: nothing is written there). deleted counts the lines written.
+    static std::string deletedDefaultInClassExpansion(const std::string& s, int& deleted)
+    {
+      std::vector<ExpansionPiece> pieces = expansionPieces(s);
+      auto is = [&](size_t k, const char* t) { return k < pieces.size() && s.compare(pieces[k].begin, pieces[k].end - pieces[k].begin, t) == 0 &&
+                                                      strlen(t) == pieces[k].end - pieces[k].begin; };
+      auto text = [&](size_t k) { return s.substr(pieces[k].begin, pieces[k].end - pieces[k].begin); };
+      // (from an open bracket at k, its close at the same depth; pieces.size() where none. Angles only with angles.)
+      auto closing = [&](size_t k, bool angles)
+      {
+        int depth = 0;
+        for (size_t j = k; j < pieces.size(); ++j)
+        {
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (angles && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (angles && is(j, ">")))
+            --depth;
+          else if (angles && is(j, ">>"))
+            depth -= 2;
+          if (depth <= 0)
+            return j;
+        }
+        return pieces.size();
+      };
+      auto opening = [&](size_t k)
+      {
+        int depth = 0;
+        for (size_t j = k + 1; j-- > 0;)
+        {
+          if (is(j, ")") || is(j, "]") || is(j, "}") || is(j, ">"))
+            ++depth;
+          else if (is(j, ">>"))
+            depth += 2;
+          else if (is(j, "(") || is(j, "[") || is(j, "{") || is(j, "<"))
+            --depth;
+          if (depth <= 0)
+            return depth == 0 ? j : pieces.size();
+        }
+        return pieces.size();
+      };
+      // Whether each piece list in [from, to), split at the commas outside brackets, has a default or is a pack.
+      auto eachDefaulted = [&](size_t from, size_t to)
+      {
+        int depth = 0;
+        bool defaulted = false, any = false;
+        for (size_t j = from; j < to; ++j)
+        {
+          any = true;
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (!defaulted && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (!defaulted && is(j, ">")))
+            --depth;
+          else if (!defaulted && is(j, ">>"))
+            depth -= 2;
+          else if (depth == 0 && (is(j, "=") || is(j, "...")))
+            defaulted = true;
+          else if (depth == 0 && is(j, ","))
+          {
+            if (!defaulted)
+              return false;
+            defaulted = false;
+          }
+        }
+        return !any || defaulted || (to == from + 1 && is(from, "void"));
+      };
+      struct Frame
+      {
+        std::string name; // (the class the brace opens, "" for none)
+        size_t firstConstructor = SIZE_MAX;
+        bool hasDefault = false, inherits = false;
+      };
+      std::vector<Frame> frames;
+      std::vector<std::pair<size_t, std::string>> inserts; // (offset in s, text)
+      for (size_t k = 0; k < pieces.size(); ++k)
+      {
+        if (is(k, "{"))
+        {
+          std::vector<std::string> head;
+          for (size_t j = k; j-- > 0 && !is(j, ";") && !is(j, "{") && !is(j, "}");)
+            head.insert(head.begin(), text(j));
+          frames.push_back({classHeadName(head)});
+          continue;
+        }
+        if (is(k, "}"))
+        {
+          if (frames.empty())
+            continue;
+          Frame frame = frames.back();
+          frames.pop_back();
+          if (!frame.name.empty() && frame.firstConstructor != SIZE_MAX && !frame.hasDefault && !frame.inherits)
+          {
+            inserts.push_back({frame.firstConstructor, frame.name + "() = delete; "});
+            ++deleted;
+          }
+          continue;
+        }
+        if (frames.empty() || frames.back().name.empty())
+          continue;
+        Frame& frame = frames.back();
+        if (is(k, "using"))
+        {
+          size_t end = k;
+          bool qualified = false, alias = false;
+          while (end < pieces.size() && !is(end, ";") && !is(end, "{") && !is(end, "}"))
+          {
+            qualified = qualified || is(end, "::");
+            alias = alias || is(end, "=");
+            ++end;
+          }
+          if (qualified && !alias && !is(k + 1, "namespace"))
+            frame.inherits = true;
+          continue;
+        }
+        if (!pieces[k].word || text(k) != frame.name || !is(k + 1, "("))
+          continue;
+        // (its specifiers before it, back to where its declaration starts)
+        size_t first = k, templateOpen = SIZE_MAX, templateClose = SIZE_MAX;
+        while (first > 0)
+        {
+          size_t p = first - 1;
+          if (pieces[p].word && (text(p) == "inline" || text(p) == "constexpr" || text(p) == "consteval" || text(p) == "explicit" ||
+                                 text(p) == "implicit"))
+            first = p;
+          else if (is(p, "]") && p > 0 && is(p - 1, "]") && opening(p) != pieces.size())
+            first = opening(p);
+          else if (is(p, ")") && opening(p) != pieces.size() && opening(p) > 0 &&
+                   (is(opening(p) - 1, "explicit") || is(opening(p) - 1, "implicit") || is(opening(p) - 1, "__attribute__")))
+            first = opening(p) - 1;
+          else if ((is(p, ">") || is(p, ">>")) && opening(p) != pieces.size() && opening(p) > 0 && is(opening(p) - 1, "template"))
+          {
+            templateOpen = opening(p);
+            templateClose = p;
+            first = templateOpen - 1;
+          }
+          else
+            break;
+        }
+        auto startsDeclaration = [&](size_t at)
+        {
+          return at > 0 && (is(at - 1, ";") || is(at - 1, "{") || is(at - 1, "}") ||
+                            (is(at - 1, ":") && at >= 2 && (is(at - 2, "public") || is(at - 2, "protected") || is(at - 2, "private"))));
+        };
+        bool declarationStart = startsDeclaration(first);
+        // (a template's head and a requires clause before it, `template <typename U> requires (...) && C<U> T(U&&)`:
+        // back over whole brackets to where the declaration starts, which is the head's `template`)
+        if (!declarationStart && templateOpen == SIZE_MAX)
+        {
+          size_t back = first;
+          bool clause = false;
+          while (back > 0 && !startsDeclaration(back))
+          {
+            size_t p = back - 1;
+            if (is(p, ")") || is(p, "]") || is(p, "}") || is(p, ">") || is(p, ">>"))
+            {
+              size_t open = opening(p);
+              if (open == pieces.size())
+                break;
+              back = open;
+            }
+            else
+            {
+              clause = clause || is(p, "requires");
+              back = p;
+            }
+          }
+          if (clause && startsDeclaration(back) && is(back, "template") && is(back + 1, "<"))
+          {
+            templateOpen = back + 1;
+            templateClose = closing(templateOpen, true);
+            first = back;
+            declarationStart = templateClose != pieces.size();
+          }
+        }
+        size_t close = closing(k + 1, false);
+        // (not a member that a function returns the class from, `Node (*make)(int);`)
+        if (!declarationStart || close == pieces.size() || is(k + 2, "*") || is(k + 2, "&") || is(close + 1, "(") || is(close + 1, "["))
+          continue;
+        if (eachDefaulted(k + 2, close) && (templateOpen == SIZE_MAX || eachDefaulted(templateOpen + 1, templateClose)))
+          frame.hasDefault = true;
+        if (frame.firstConstructor == SIZE_MAX)
+          frame.firstConstructor = pieces[first].begin;
+      }
+      if (inserts.empty())
+        return s;
+      // (a nested class closes before the class around it, whose first constructor may come after it)
+      std::sort(inserts.begin(), inserts.end());
+      std::string out = s;
+      for (auto it = inserts.rbegin(); it != inserts.rend(); ++it)
+        out.insert(it->first, it->second);
+      return out;
+    }
+
 #include "FileConverterPreprocessorLines.inl"
 #include "FileConverterTokens.inl"
 #include "FileConverterFmt.inl"
 #include "FileConverterDeclarations.inl"
 #include "FileConverterBodies.inl"
 #include "FileConverterC.inl"
+    // C++: an integer division whose quotient C++ converts to a floating type implicitly (Blender's versioning_290.cc
+    // `float s_x = scene->r.xsch / image_size_x;`), which kpp refuses ("an integer division converted to float: it
+    // truncates first"), is written as the conversion C++ makes, `float(scene->r.xsch / image_size_x)`: each the walks
+    // noted (GlobalScope::convertedDivisionsOf, FlowChecks' floatContext), with the type converted to (`float`,
+    // `double`). The division is the whole value there (through parentheses), so the conversion closes where the value
+    // ends. The walks note too a division whose type they do not know, of an integer and a macro's name (`UI_UNIT_Y * 1 /
+    // 3`), and a macro's name alone, written out here where its text is a division by an integer (node_intern.hh's
+    // `#define NODE_DYS (U.widget_unit / 2)`), where the target is itself floating: C++'s conversion to the type it
+    // converts the value to anyway changes no result, whatever the value's type. C's are cIntegerDivisionToFloating's.
+    void writeConvertedDivisions()
+    {
+      std::vector<std::pair<Expr*, std::string>> divisions = global.convertedDivisionsOf(*in.parsed);
+      // (an argument of C's math functions where the walk does not know them, a conversion without the library's:
+      // Blender's image_gen.cc `floorf(y / checker_size)`, `f` ones float, the others double)
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        auto* call = static_cast<CallExpr*>(n);
+        if (n->kind != NodeKind::CallExpr || !call->callee || call->callee->kind != NodeKind::NameExpr ||
+            static_cast<NameExpr*>(call->callee)->resolved || static_cast<NameExpr*>(call->callee)->name.parts.size() != 1 ||
+            call->callee->token >= toks.size())
+          return;
+        std::string name(spelling(call->callee->token));
+        bool single = name.size() > 1 && name.back() == 'f' && cMathDoubleParameters(name.substr(0, name.size() - 1));
+        const std::vector<int>* parameters = single ? cMathDoubleParameters(name.substr(0, name.size() - 1)) : cMathDoubleParameters(name);
+        if (!parameters)
+          return;
+        for (int index : *parameters)
+          if (size_t(index) < call->args.size())
+            if (Expr* division = integerDivisionOf(call->args[index]))
+              divisions.push_back({division, single ? "float" : "double"});
+      });
+      for (auto& [value, type] : divisions)
+      {
+        if (value->token >= toks.size())
+          continue;
+        if (value->kind == NodeKind::NameExpr)
+        {
+          std::string name(spelling(value->token));
+          auto macro = objectMacros.find(name);
+          if (macro == objectMacros.end() || !macroHoldsAt(name, toks[value->token].offset) || !textDividesByInteger(macro->second))
+            continue;
+          insertBefore(toks[value->token].offset, type + "(");
+          insert(endOffset(value->token), ")");
+          counts.add("integer divisions converted to a floating type, as C++ converts them");
+          continue;
+        }
+        uint32_t first = cFirstToken(value);
+        if (value->kind != NodeKind::BinaryExpr || first >= toks.size() || !toks[value->token].is(P::Slash) || first > value->token)
+          continue;
+        insertBefore(toks[first].offset, type + "(");
+        insert(cExpressionEnd(first), ")");
+        counts.add("integer divisions converted to a floating type, as C++ converts them");
+      }
+    }
+    // An integer `/` (through parentheses) as the walk typed it: null for any other.
+    static Expr* integerDivisionOf(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || e->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(e)->isKeyword || P(static_cast<BinaryExpr*>(e)->op) != P::Slash ||
+          static_cast<BinaryExpr*>(e)->call != OperatorCall::Builtin || !e->ty)
+        return nullptr;
+      const Ty* t = e->ty->isReference() ? e->ty->inner : e->ty;
+      return t && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool) ? e : nullptr;
+    }
+    // Whether a macro's text is a division by an integer literal, as a whole (`(U.widget_unit / 2)`, `a * b / 2`): no
+    // operator of lower precedence than `/` outside parentheses, and no floating literal in it.
+    static bool textDividesByInteger(std::string_view text)
+    {
+      while (!text.empty() && isspace((unsigned char)text.front()))
+        text.remove_prefix(1);
+      while (!text.empty() && isspace((unsigned char)text.back()))
+        text.remove_suffix(1);
+      if (text.size() >= 2 && text.front() == '(' && text.back() == ')')
+      {
+        int depth = 0;
+        size_t close = 0;
+        for (; close < text.size(); ++close)
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            break;
+        if (close + 1 == text.size())
+          return textDividesByInteger(text.substr(1, text.size() - 2));
+      }
+      for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] == '.' && ((i > 0 && isdigit((unsigned char)text[i - 1])) || (i + 1 < text.size() && isdigit((unsigned char)text[i + 1]))))
+          return false; // (a floating literal)
+      if (text.find("float") != std::string_view::npos || text.find("double") != std::string_view::npos)
+        return false;
+      int depth = 0;
+      size_t slash = std::string_view::npos;
+      for (size_t i = 0; i < text.size(); ++i)
+      {
+        char c = text[i];
+        if (c == '(' || c == '[' || c == '{')
+          ++depth;
+        else if (c == ')' || c == ']' || c == '}')
+          --depth;
+        else if (depth > 0)
+          continue;
+        else if (c == '/')
+        {
+          if (i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*' || text[i + 1] == '='))
+            return false;
+          slash = i;
+        }
+        else if (std::string_view("+-?:,<>=|&^!~\"'").find(c) != std::string_view::npos)
+          return false;
+      }
+      if (slash == std::string_view::npos)
+        return false;
+      std::string_view divisor = text.substr(slash + 1);
+      while (!divisor.empty() && isspace((unsigned char)divisor.front()))
+        divisor.remove_prefix(1);
+      if (divisor.empty() || !isdigit((unsigned char)divisor.front()))
+        return false;
+      for (char c : divisor)
+        if (!isdigit((unsigned char)c) && std::string_view("uUlL").find(c) == std::string_view::npos && !isspace((unsigned char)c))
+          return false;
+      return true;
+    }
+
+    // A macro's use at the offset, written out as `written`, between the marks that the merge finds it by (--convert-marks).
+    // A mark right after a division's `/` would make `//`, a line comment to all that reads the marked text: the rest of the
+    // line would be lost to the merge and to withTopLevelStaticsDropped, silently.
+    std::string marked(uint32_t offset, const std::string& written) const
+    {
+      auto space = [](std::string_view before) { return before.ends_with('/') && !before.ends_with("*/") ? " " : ""; };
+      const std::string id = in.path.filename().string() + ":@" + std::to_string(offset);
+      return space(text.substr(0, offset)) + ("/*kpp:if " + id) + "*/" + written + space(written) + "/*kpp:endif " + id + "*/";
+    }
+
     std::string run()
     {
-      collectScopeRanges(in.parsed->decls, "");
+      collectScopeRanges(in.parsed->decls, "", toks, symbols, scopeRanges);
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
       collectStdDirectiveRanges();
       collectLeakedRanges();
-      if (!leakedRanges.empty())
+      collectReadRanges();
+      if (!in.c)
         collectUsingDeclarations();
+      std::unordered_set<const Stmt*> switchBodies;
       forEachNode(in.parsed->decls, [&](Node* n)
       {
+        if (n->kind == NodeKind::SwitchStmt)
+          switchBodies.insert(static_cast<SwitchStmt*>(n)->body);
+        else if (auto* b = static_cast<BlockStmt*>(n); n->kind == NodeKind::BlockStmt && !in.c && b->token < toks.size() && toks[b->token].is(P::LBrace) &&
+                 b->endToken > b->token && b->endToken < toks.size() && toks[b->endToken].is(P::RBrace) && !b->implicitElse && !switchBodies.count(b))
+          bodyBlocks.push_back({toks[b->token].offset, toks[b->endToken].offset, b});
+        if (auto* f = static_cast<FunctionDecl*>(n); n->kind == NodeKind::FunctionDecl && f->body && !in.c &&
+            f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
+          if (Decl* cls = (f->flags & DF_Friend) ? nullptr : global.owningClass(f))
+            memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), cls});
+        if (n->kind == NodeKind::ClassDecl && !in.c)
+          for (Decl* m : static_cast<ClassDecl*>(n)->members)
+            if (auto* f = static_cast<FunctionDecl*>(m); m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !f->name.empty())
+            {
+              // (the names in the body of a friend defined in the class are looked up as in a member's, [basic.lookup.unqual])
+              if (f->body && f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
+                memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), static_cast<ClassDecl*>(n)});
+              if (uint32_t own = f->name.parts.size() == 1 && f->name.last().special == 0 ? declaratorOwnName(toks, f, f->name) : UINT32_MAX; own != UINT32_MAX)
+                friendNames[std::string(spelling(own))].push_back({toks[own].offset, endOffset(own)});
+            }
+        collectStreamClassRange(n);
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
+        else if (n->kind == NodeKind::LabelStmt)
+          labelTokens.insert(n->token);
+        else if (n->kind == NodeKind::EnumeratorDecl)
+          enumeratorTokens.insert(n->token);
+        else if (n->kind == NodeKind::EnumDecl || n->kind == NodeKind::UsingNameDecl)
+          collectCloserEnumerators(n);
         else if (auto* call = static_cast<const CallExpr*>(n); n->kind == NodeKind::CallExpr && call->callee &&
                  call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
                  !static_cast<const NameExpr*>(call->callee)->name.global)
           bareCallAt.emplace(call->callee->token, call);
         else if (auto* b = static_cast<BinaryExpr*>(n); n->kind == NodeKind::BinaryExpr && !in.c && !b->isKeyword &&
                  P(b->op) == P::Pipe && b->lhs && b->rhs && b->rhs->kind == NodeKind::NameExpr)
+        {
           if (uint32_t name = reverseAdaptorAt(b->token); name != UINT32_MAX)
             reversePipes[name] = {leftmostTokenOf(b->lhs), b->token, name + 4};
+        }
+        else if (const Type* trailing = n->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(n)->trailingReturn
+                                        : n->kind == NodeKind::LambdaExpr ? static_cast<const LambdaExpr*>(n)->returnType
+                                                                          : nullptr)
+        {
+          if (uint32_t first = leftmostTypeToken(trailing); first > 0 && first < toks.size() && toks[first - 1].is(P::Arrow))
+            trailingReturnTypes.insert(first);
+        }
       });
       seedHeaderMacros();
       collectIteratorClassParameters();
@@ -2269,6 +3481,8 @@
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
+      if (!in.c)
+        writeConvertedDivisions();
       fmtOwnCallsByTokens();
       dropExplicitInstantiationsWithoutEffect();
       if (in.c)
@@ -2343,6 +3557,8 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // printf's `*` widths and precisions, now that the rewrites inside them are known
+      applyPrintfStars();
       // {fmt}'s calls whose fields read their arguments out of order, now that the rewrites inside them are known
       applyFmtReordered(byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
@@ -2375,10 +3591,30 @@
               }
               noteFmtMacroArguments(use.args, args);
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
-              if (in.c)
-                expansion = cStaticRenamesIn(cRenameTagsIn(expansion), use.begin);
+              // (this file's renamed names renamed in it, as in the file's code: in C++ its aliases, fileRenamesIn)
+              expansion = fileRenamesIn(in.c ? cRenameTagsIn(expansion) : expansion, use.begin);
+              expansion = unwrapSwitchOfEveryValue(std::move(expansion));
               if (level == 0 && !inFunctionBody(use.begin))
                 expansion = unwrapDeclaratorNamesIn(expansion);
+              // (C++: its converting constructors and conversion operators in a class's body, and in a class it defines,
+              // `implicit` as the parse's are, implicitInClassExpansion)
+              if (level == 0 && !in.c && !inFunctionBody(use.begin))
+              {
+                uint32_t before = uint32_t(std::lower_bound(toks.begin(), toks.end(), use.begin, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin());
+                bool atDeclaration = before == 0 || toks[before - 1].is(P::Semi) || toks[before - 1].is(P::LBrace) || toks[before - 1].is(P::RBrace) ||
+                                     (toks[before - 1].is(P::Colon) && before >= 2 &&
+                                      (toks[before - 2].is(Kw::public_) || toks[before - 2].is(Kw::protected_) || toks[before - 2].is(Kw::private_)));
+                int marked = 0, unmarked = 0;
+                expansion = implicitInClassExpansion(expansion, classNameAround(use.begin), atDeclaration, marked, unmarked);
+                if (marked)
+                  counts.add("implicit added to the converting constructors and conversion operators of a macro's expansion", marked);
+                if (unmarked)
+                  counts.add("explicit removed from the constructors and conversion operators of a macro's expansion", unmarked);
+                int deleted = 0;
+                expansion = deletedDefaultInClassExpansion(expansion, deleted);
+                if (deleted)
+                  counts.add("default constructors C++ does not have deleted in the classes a macro's expansion defines", deleted);
+              }
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
@@ -2413,10 +3649,19 @@
                 // breaks are read, which are a loop's there)
                 std::vector<uint32_t> jumpsAt;
                 expansion = rewriteNestedCaseLabels(expansion, use.begin, &jumpsAt);
+                // (labels, where the use is a label or a label's value: joined into one, joinedMacroLabels)
+                auto tokenAt = [&](uint32_t at)
+                { return size_t(std::lower_bound(toks.begin(), toks.end(), at, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin()); };
+                if (size_t after = tokenAt(end); after > 0 && labelsWrittenBy(expansion, tokenAt(use.begin), after - 1))
+                {
+                  expansion = joinedMacroLabels(expansion);
+                  counts.add("label macros written out at their uses as labels");
+                }
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';
-                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon, &jumpsAt);
+                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon, &jumpsAt,
+                                                          caseEndingStatements.count(use.begin) != 0);
                 if (endsCase)
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)
@@ -2449,10 +3694,7 @@
               // (marked: the macro may be defined otherwise in the other configuration, Lua's api_check
               // an assert in one and a check that aborts in the other; the use's offset is its id)
               if (convertMarks)
-              {
-                std::string id = in.path.filename().string() + ":@" + std::to_string(use.begin);
-                expansion = "/*kpp:if " + id + "*/" + expansion + "/*kpp:endif " + id + "*/";
-              }
+                expansion = marked(use.begin, expansion);
               // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
               if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
                 expansion = before->second + expansion;
@@ -2472,7 +3714,7 @@
           std::vector<std::string> args;
           for (auto [b, e] : use.args)
             args.push_back(applyEdits(edits, b, e, true));
-          // (the expansion's own text with this file's renamed statics renamed, cStaticRenamesIn, as the arguments' are:
+          // (the expansion's own text with this file's renamed statics renamed, fileRenamesIn, as the arguments' are:
           // OpenSSL's decode_der2key.c's `#define dh_free (free_key_fn *)DH_free` in a use of its MAKE_DECODER; not the
           // part of a word an argument's text is pasted to, `name##_desc`)
           auto renamedPiece = [&](size_t k) -> std::string
@@ -2485,7 +3727,7 @@
             if (k < args.size() && !args[k].empty() && isIdentChar(args[k].front()))
               while (to > from && isIdentChar(piece[to - 1]))
                 --to;
-            return piece.substr(0, from) + cStaticRenamesIn(piece.substr(from, to - from), use.begin) + piece.substr(to);
+            return piece.substr(0, from) + fileRenamesIn(piece.substr(from, to - from), use.begin) + piece.substr(to);
           };
           std::string written = applyEdits(edits, use.begin, use.begin, true);
           for (size_t k = 0; k < use.args.size(); ++k)
@@ -2512,7 +3754,8 @@
           bool semicolonAfter = next != std::string_view::npos && text[next] == ';';
           noteFmtMacroArguments(use.args, args);
           std::string expansion = dropTrailingBreaksInExpansion(rewriteVariantText(rewriteFmtText(rewritePrintfText(expandArguments(*use.replacement, args, spellings)))),
-                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon);
+                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon, nullptr,
+                                                                caseEndingStatements.count(use.begin) != 0);
           if (endsCase)
             withdrawFallthrough(use.begin);
           edits.push_back({use.begin, (takesSemicolon ? uint32_t(next + 1) : use.end) - use.begin, expansion});
@@ -2556,8 +3799,9 @@
           {
             std::string type = applyEdits(edits, v.args[a].first, v.args[a].second);
             // A block's union names its blocks' classes as written (they have no qualified name),
-            // the others qualified as any union's (an alternative named String hides the type).
-            if (!v.info->localTypes.count(normalizedSpelling(type)))
+            // the others qualified as any union's (an alternative named String hides the type); a local class's member's
+            // those of the local classes around it through them (qualifiedAlternativeType).
+            if (!v.info->localTypes.count(normalizedSpelling(type)) || !v.info->classesAround.empty())
               type = v.anonymous ? qualifiedAlternativeType(type, *v.info, v.begin, true) : qualifiedAlternativeType(type, *v.info, v.memberStart);
             list += std::string(list.empty() ? "" : ", ") + "{" + v.info->alternatives[a].name + ", " + type + "}";
           }
@@ -2613,6 +3857,8 @@
         {
           auto known = callVariant.find(use.calleeToken);
           const VariantInfo* info = known != callVariant.end() ? known->second : nullptr;
+          if (known != callVariant.end() && !info)
+            continue; // (the library's std::Variant, whose uses are the library's functions)
           if (use.noAlternative)
           {
             // T is no alternative's spelling: through the union's generic accessors, when the
@@ -2631,7 +3877,7 @@
           }
           if (!info && use.kind != "visit")
             for (const VariantInfo& v : variants->all)
-              if (alternativeFor(v, use.typeSpelling) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
+              if (alternativeFor(v, use.typeSpelling) && variantSeenHere(v) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
               {
                 if (info)
                 {
@@ -2671,6 +3917,14 @@
           edits.push_back({use.begin, use.end - use.begin, replacement});
           counts.add("std::" + use.kind + " on a union enum");
         }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+      // The default template arguments carried from a declaration in this file (carryTemplateDefault), now that the edits
+      // inside the declaration's text of them are known, a macro's use there written out included.
+      if (!sameFileTemplateDefaults.empty())
+      {
+        for (const SameFileTemplateDefault& d : sameFileTemplateDefaults)
+          edits.push_back({d.at, 0, " = " + applyEdits(edits, d.begin, d.end, true)});
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
       // Switches with a label nested in another statement (noteNestedCaseLabels), now that the edits inside them are
@@ -2751,6 +4005,19 @@
         while (e < text.size() && (isalnum((unsigned char)text[e]) || text[e] == '_'))
           ++e;
         std::string name = text.substr(s, e - s);
+        // (Not a name that is the library's spelling of another std name, which the token pass wrote: `std::conjunction`,
+        // what `std::conjunction_v` is, where the class std::conjunction is the library's Conjunction.)
+        static const std::set<std::string> librarySpellings = []
+        {
+          std::set<std::string> spellings;
+          for (const auto& [from, to] : stdNames)
+            if (to.compare(0, 5, "std::") == 0)
+              if (auto other = stdNames.find(to.substr(5)); other != stdNames.end() && other->second != to)
+                spellings.insert(to.substr(5));
+          return spellings;
+        }();
+        if (librarySpellings.count(name))
+          continue;
         auto it = stdNames.find(name);
         std::string to = it != stdNames.end() ? it->second : std::string();
         // `std::enable_if<...>::type`, `std::is_pointer<T>::value`: the trait's type or value, as the token pass has them
@@ -2787,6 +4054,32 @@
             to = variable->second;
             counts.add("trait class to its value");
           }
+        }
+        // `std::unique_ptr<T[]>`, `std::make_unique<T[]>(n)`: the array form is its own class, as the token pass has it
+        // (until 2026-12-22 the uses of OpenImageIO's OIIO_ALLOCATE_STACK_OR_HEAP declared a `std::UniquePtr<u8[]>`)
+        if ((name == "unique_ptr" || name == "make_unique" || name == "make_unique_for_overwrite") && e < text.size() && text[e] == '<')
+          if (size_t end = closingAngle(text, e + 1); end != std::string::npos)
+          {
+            size_t bracket = text.find_last_not_of(" \t", end - 1);
+            size_t open = bracket != std::string::npos && bracket > e + 1 && text[bracket] == ']' ? text.find_last_not_of(" \t", bracket - 1)
+                                                                                                : std::string::npos;
+            if (open != std::string::npos && open > e && text[open] == '[')
+            {
+              text.erase(open, end - open);
+              to = name == "unique_ptr" ? "std::UniqueArray" : name == "make_unique" ? "std::makeUniqueArray" : "std::makeUniqueArrayForOverwrite";
+              counts.add("unique_ptr<T[]> to UniqueArray");
+            }
+          }
+        // (C's name, which stdNames has not, is bare, as the token pass writes it: until 2026-12-22 `std::fprintf` in a
+        // macro's text kept its `std::`, "'std::fprintf' is not declared" at each of OpenImageIO's 166 OIIO_ASSERTs; a
+        // using-declaration of one, `using std::ldexp;` in a comment, stays)
+        if (to.empty() && cStandardLibraryName(name))
+        {
+          size_t before = p == 0 ? std::string::npos : text.find_last_not_of(" \t", p - 1);
+          bool declared = before != std::string::npos && before + 1 < p && before >= 4 && text.compare(before - 4, 5, "using") == 0 &&
+                          (before == 4 || !isIdentChar(text[before - 5]));
+          if (!declared)
+            to = name;
         }
         if (!to.empty())
         {
@@ -2969,7 +4262,8 @@
     {
       static const std::map<std::string_view, std::string_view> names = {
         {"uint8_t", "u8"},  {"uint16_t", "u16"}, {"uint32_t", "u32"}, {"uint64_t", "u64"}, {"int8_t", "i8"},     {"int16_t", "i16"},
-        {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"}};
+        {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"},
+        {"intmax_t", "i64"}, {"uintmax_t", "u64"}};
       static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double",
                                                        "__int64", "__int32", "__int16", "__int8"};
       auto identStart = [](char c) { return isalpha((unsigned char)c) || c == '_'; };
@@ -3203,6 +4497,7 @@
     const OverrideKeys* overrides = nullptr; // definitions a hand-written file replaces
     std::map<std::string, MemberOverride>* memberOverrides = nullptr; // members a hand-written file adds to classes
     const CarriedDefaults* carriedDefaults = nullptr;
+    const DefinitionDefaults* definitionDefaults = nullptr;
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
     const ScopeNames* scopeTypeNames = nullptr; // each scope's names of namespaces and types (collectScopeNames' types)
@@ -3210,6 +4505,7 @@
     // each file includes, and this file's index among them (convertToKpp): what its translation unit declares
     // (unitDeclares, which keeps the files it reaches in unitFiles once asked).
     const std::unordered_map<std::string, std::vector<uint32_t>>* namespaceNameFiles = nullptr;
+    const NamespaceFiles* namespaceFiles = nullptr; // (those that have a block of each namespace: namespaceNamedAt)
     const std::vector<std::vector<size_t>>* includedInputs = nullptr;
     // Each file's files that every translation unit reading it reads in full before it (convertToKpp): a header's
     // translation unit holds them too.
@@ -3221,6 +4517,104 @@
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
     // alone take for `T* f(...)` and `T&& f(...)`.
     std::unordered_set<uint32_t> nameExprTokens;
+    // The labels' names (`end:` of a `goto end;`): a label's name is no use of a name, the library's or any other.
+    std::unordered_set<uint32_t> labelTokens;
+    // Where the names that constructors' member initializers start with are in the text, a macro's among them: Cycles'
+    // `: REGISTER_KERNEL(integrator_init_from_camera)` with `#define REGISTER_KERNEL(name) name(KERNEL_FUNCTIONS(name))`,
+    // whose expansion starts with the name of the member it initializes (expandMacroOnce).
+    std::unordered_set<uint32_t> memberInitializerUses;
+    // The bodies of the file's member functions, in their class or out of line, and the class each is a member of
+    // (Resolver::owningClass): where an unqualified name finds the class's members before a namespace's, the global one's
+    // and those a using-directive brings ([basic.lookup.unqual] 8, classMemberNamedAt).
+    struct MemberBody
+    {
+      uint32_t begin, end;
+      Decl* cls;
+    };
+    std::vector<MemberBody> memberBodies;
+    // Whether the unqualified name at offset is a member of the class of the member function whose body holds it: one
+    // of its own or of a base, a static one or a type or an enumerator too, or one of an anonymous union's or struct's in
+    // it (whose members are the class's). C++ finds it before the library's that a `using namespace std;` brings.
+    // ThorVG's tvgRender.cpp defines `void RenderRegion::intersect(...)` at the global namespace, its class in namespace
+    // tvg found through its tvgCommon.h's `using namespace tvg;`: its members min and max were written std::min and
+    // std::max, and a member function of the class named as one of the library's, called bare there, was the library's,
+    // silently (cppinput/bare_names_a_class_declares_are_its_members_beside_using_namespace_std).
+    bool classMemberNamedAt(const std::string& name, uint32_t offset) const
+    {
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      return innermost && classDeclares(innermost->cls, name, 0);
+    }
+    bool classDeclares(Decl* cls, const std::string& name, int depth) const
+    {
+      Decl* def = cls ? global.definitionOf(cls) : nullptr;
+      if (!def || def->kind != NodeKind::ClassDecl || depth > 8)
+        return false;
+      auto* c = static_cast<ClassDecl*>(def);
+      auto named = [&](const QualifiedName& q)
+      {
+        return q.parts.size() == 1 && q.parts[0].special == 0 && q.parts[0].symbol != UINT32_MAX && symbols.name(q.parts[0].symbol) == name;
+      };
+      std::function<bool(Span<Decl*>)> members = [&](Span<Decl*> ms)
+      {
+        for (Decl* m : ms)
+          switch ((m->flags & DF_Friend) ? NodeKind::FriendDecl : m->kind) // (a friend is no member)
+          {
+            case NodeKind::VariableDecl:
+              if (named(static_cast<VariableDecl*>(m)->name))
+                return true;
+              break;
+            case NodeKind::FunctionDecl:
+              if (named(static_cast<FunctionDecl*>(m)->name))
+                return true;
+              break;
+            case NodeKind::UsingAliasDecl:
+              if (static_cast<UsingAliasDecl*>(m)->name != UINT32_MAX && symbols.name(static_cast<UsingAliasDecl*>(m)->name) == name)
+                return true;
+              break;
+            case NodeKind::UsingNameDecl:
+              if (const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
+                  !q.parts.empty() && q.last().symbol != UINT32_MAX && q.last().special == 0 && symbols.name(q.last().symbol) == name)
+                return true;
+              break;
+            case NodeKind::ClassDecl:
+            {
+              auto* inner = static_cast<ClassDecl*>(m);
+              if (inner->name.parts.empty() ? members(inner->members) : named(inner->name))
+                return true;
+              break;
+            }
+            case NodeKind::EnumDecl:
+            {
+              auto* e = static_cast<EnumDecl*>(m);
+              if (named(e->name))
+                return true;
+              if (!e->isClass)
+                for (Decl* v : e->enumerators)
+                  if (static_cast<EnumeratorDecl*>(v)->name != UINT32_MAX && symbols.name(static_cast<EnumeratorDecl*>(v)->name) == name)
+                    return true;
+              break;
+            }
+            default: break;
+          }
+        return false;
+      };
+      if (members(c->members))
+        return true;
+      for (const ClassDecl::Base& b : c->bases)
+        if (b.type && b.type->kind == NodeKind::NamedType)
+          if (const Ty* bt = global.typeOfAst(b.type, c); bt && bt->decl && classDeclares(bt->decl, name, depth + 1))
+            return true;
+      return false;
+    }
+    // The first token of each trailing return type, a function's (`auto name() const -> string`) or a lambda's (`[&](int
+    // i) -> string {`), where it follows the `->`: a type's name, which the token pass converts as a name in code, where a
+    // name after `->` is otherwise a member's (afterMemberArrow).
+    std::unordered_set<uint32_t> trailingReturnTypes;
+    // The names of the file's enumerators where each is declared (`enum class Shape { Number, Word };`).
+    std::set<uint32_t> enumeratorTokens;
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
@@ -3238,10 +4632,13 @@
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
+    const std::set<std::string>* callerLocations = nullptr; // the program's aliases of std::source_location (callerLocationAliases)
     std::set<std::string>* opaqueKept = nullptr; // classes declared and defined nowhere, kept as declarations (once in the program)
     const std::set<std::string>* macroClasses = nullptr; // the classes ENUM and BITFIELD define (collectMacroClasses)
     const std::string* bitfieldMacro = nullptr; // BITFIELD's definition among the inputs (collectBitfieldMacro)
     const std::set<std::string>* braceableClasses = nullptr; // collectBraceableClasses
+    const std::set<std::string>* otherTypeNames = nullptr;   // collectBraceableClasses's others
+    const std::set<std::string>* polymorphicClasses = nullptr; // collectPolymorphicClasses
     const InlineBodies* inlineBodies = nullptr; // collectInlineBodies
     const SuperAliases* superAliases = nullptr; // collectSuperAliases
     // The files the conversion leaves out: a class defined only in one of them is defined nowhere
@@ -3250,13 +4647,22 @@
     const Variants* variants = nullptr;
     std::vector<VariantDeclaration> variantDeclarations;
     std::vector<VariantUse> variantUses;
-    std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as
+    std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as (null: the library's)
     std::vector<ScopeRange> scopeRanges;
     std::vector<DirectiveRange> directiveRanges;
+    // This file's removed using-directives by the namespace each is written in (its ScopeNames key, "" the global one):
+    // where each is, and the ScopeNames key of the namespace it names (collectDirectiveRanges).
+    std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> removedDirectivesIn;
     // The using-directives of the program's headers in a namespace that no translation unit of this file reads before
     // it (convertToKpp), as the namespace each is written in and the one it names, by their ScopeNames keys, and the
     // file's blocks they reach in kpp (collectLeakedRanges).
     const std::vector<std::pair<std::string, std::string>>* leakedDirectives = nullptr;
+    // The namespaces (ScopeNames keys) that the using-directives at file scope of the headers this file's translation
+    // units read before it name, and those headers' using-declarations at file scope (`lib::scale`, as written)
+    // (convertToKpp): each header's is private to it in kpp, and this file writes it as its own, private, at its start
+    // (convertTokens), where C++'s translation unit has it in the header it includes.
+    const std::vector<std::string>* fileScopeDirectives = nullptr;
+    const std::vector<std::string>* fileScopeUsings = nullptr;
     struct LeakedRange
     {
       uint32_t begin, end;
@@ -3264,6 +4670,11 @@
       std::string at;  // the namespace whose level its names are found at (namespaceAroundBoth)
     };
     std::vector<LeakedRange> leakedRanges;
+    // The using-directives of the program's headers in a namespace that the translation units of this file read before
+    // it (convertToKpp), the file's own aside, as leakedDirectives has them, and the file's blocks they reach, the blocks
+    // after the file's own kept directives too (collectReadRanges): hiddenDirectiveFinding.
+    const std::vector<std::pair<std::string, std::string>>* readDirectives = nullptr;
+    std::vector<LeakedRange> readRanges;
     // The names this file's using-declarations declare (`using math::square;` in a function of Blender's
     // ocean_spectrum.cc), each from the declaration to the end of the block it is in (the file's end at file scope), and
     // one in a namespace's block also in the file's later blocks of that namespace or of one inside it; and the names the
@@ -3271,12 +4682,30 @@
     // name through the declaration, closer than a header's using-directive (leakedDirectiveFinding).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> usingDeclaredNames;
     const ScopeNames* usingDeclarationNames = nullptr;
+    // Those of usingDeclaredNames in a block or a class, which C++ finds before any namespace's; and what the program's
+    // using-declarations in namespaces name (convertToKpp): hiddenFunctionFinding.
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> blockUsingDeclaredNames;
+    const UsingDeclarationTargets* usingDeclarationTargets = nullptr;
     // The locals and parameters of the file's functions by name: where each declaration starts and
     // where its function ends (the block it is in ends there or sooner: a `::` too many is harmless).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localNames;
     // The local classes, enumerations and aliases of the file's functions by name: where each is declared and where
     // its block ends (collectLocalsIn).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
+    // The members of the file's local classes by name: where each class starts and ends (collectLocalClass).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localClassMembers;
+    // The names of the friend functions that the file's classes declare, `begin` in `friend auto begin(const Names& names)`:
+    // where each is declared. There it is the function's own name, no use of the library's or of another declaration.
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> friendNames;
+    // The enumerators C++ finds before a namespace's name of their spelling, by name: where each is found from and where
+    // that ends. A scoped enumeration's in its own braces (`enum class DirectiveType { Define = TokenType::Define, If =
+    // Define + 5 }`: the second Define the enumeration's, not lexit's, which the file's `using namespace lexit;` finds,
+    // in Blender's gpu_shader_preprocessor.cc), an unscoped enumeration's of a function body in its block, and those of
+    // a `using enum Kind;` in its block, namespace block or class body ([enum.udecl] 2), each from the end of its
+    // definition or the declaration (collectCloserEnumerators). A using-directive's names are qualified only where none
+    // of these is the name (declaredCloser, declaredInside): until 2026-12-15 each was qualified, the enumerator's own
+    // declaration too (`lexit::Define = lexit::TokenType::Define`, a parse error).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> closerEnumerators;
     // The types' names of C++'s declarations that kpp's grammar reads as calls (noteDeclarationReadAsCall), by their
     // token: the qualifier the token pass writes before each.
     std::map<uint32_t, std::string> declarationTypeQualifiers;
@@ -3311,8 +4740,22 @@
     // which decides by them which of its object-like macros are written out at their uses; none where unset): a #define
     // line whose text calls one whose text can be no constant is written out at its uses (callsMacroOfNoConstant).
     FunctionMacroLookup functionMacrosSeen;
+    // The text of an object-like macro where another file names it, as that file reads to there: its own #define and
+    // #undef lines before it and the headers it includes before it (convertToKpp's objectMacrosAt). True, with *text the
+    // text (nullopt: undefined there), where those say anything of the name; false where they say nothing of it, or unset.
+    // virtualByMacro reads another file's class by it: Bullet's btDbvt.h #undefs DBVT_VIRTUAL at its end, after ICollide's
+    // functions, so no file that includes it sees the macro.
+    std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> objectMacroOfFileAt;
+    // The text of an object-like macro of any text that a converted header this file includes gives it where its text
+    // names it, as C reads the file to there (convertToKpp's includedObjectTextAt): true, with *text the text (nullopt:
+    // none there), where the file's #include lines and its own #define and #undef lines before there say anything of the
+    // name; false where they say nothing of it, or unset. preExpandedSpelling expands such a macro in an argument passed
+    // on to be stringized or pasted, as C does.
+    std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> includedObjectTextAt;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
+    // The offsets of this file's #include lines that name an input of the conversion, beside it or not.
+    const std::set<uint32_t>* inputIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)
     const std::map<std::string, std::string>* cImportSpellings = nullptr;
     // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported
@@ -3367,33 +4810,100 @@
     const std::map<std::string, std::string>* cConfiguredImports = nullptr; // and what an include of one imports instead
     const CMacros* cMacros = nullptr; // C: the macros the parse saw through, also inside macro expansions
     const std::set<std::string>* cWrittenOutMacros = nullptr; // C: macro constants written out at their uses, not made constants ("*": all)
-    // C: the library's interface headers converted into its scope (overrides/interface.txt, design.md
-    // 16: zstd's zstd.h), whose number macros are constants of the scope and whose function-like
-    // macros of values are functions; and the constants they made, by name, which every file's uses
-    // write by name.
-    const std::set<std::string>* cScopeHeaders = nullptr;
+    // C: whether the file is one of the library's interface headers, converted into its scope
+    // (overrides/interface.txt, design.md 16: zstd's zstd.h), whose number macros are constants of the
+    // scope and whose function-like macros of values are functions; and the constants they made, by
+    // name, which every file's uses write by name.
+    bool isScopeHeader = false;
     std::map<std::string, std::string>* cScopeConstants = nullptr;
     std::vector<std::string> scopeFunctions; // an interface header's functions, in its order
+    // The macros an interface header defines at its file's scope, in its order: what InterfaceMacros.inl, the pass over the
+    // output's texts, expands the interface's macros by, and writes the names of those left open from.
+    struct InterfaceMacro
+    {
+      std::string name;
+      bool functionLike = false;
+      std::vector<std::string> params;
+      std::string body;       // on one line, without comments
+      uint32_t offset = 0;    // its #define line's
+      size_t line = 0;
+      bool named = false;     // the header's text has its name (a constant, a string, an alias), or C's headers do
+      bool open = false;      // the header's text has a mark for it (interfaceMacroMark), which the pass writes
+      std::string written;    // and what it writes there where it can give it no name
+      size_t todosBefore = 0; // how many TODO lines the header has before the one that says so
+    };
+    std::vector<InterfaceMacro> interfaceMacros;
+    std::vector<std::string> cKppLinkage;    // C: the functions of an interface that keep kpp's linkage, as no C code can call them
     // --convert-library: the scoped libraries this program uses, their names by library (design.md
     // 16): a use of one is written qualified (zstd::ZSTD_compress), and an include of its headers
     // (zstd/zstd.h) imports nothing.
     const std::map<std::string, std::string>* scopedLibraryNames = nullptr; // name -> its library
     const std::set<std::string>* scopedLibraries = nullptr;
-    const std::set<std::string>* scopedHeaders = nullptr; // their interface headers' names (zlib.h), included as "zlib.h" too
-    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what an include of one still imports
+    const std::map<std::string, std::string>* scopedHeaders = nullptr; // their interface headers, by scopedLibraryOfHeader
+    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what their includes import, by library
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
-    // std::ostream;`), by their kpp names, and the `}` that ends the block it is in (the file's end at file scope; the
-    // farthest, when there are several): the name's unqualified uses before it are the library's, but a declaration of it.
+    // std::ostream;`), by their kpp names, where the first is written (an offset) and the `}` that ends the block it is in
+    // (the file's end at file scope; the farthest, when there are several): the name's unqualified uses between are the
+    // library's, but a declaration of it.
     struct StdUsingName
     {
       std::string kppName;
+      bool global = false; // a name with no kpp name, its uses written as `std::NAME` is (NAME, or ::NAME where shadowed)
+      uint32_t begin = UINT32_MAX;
       uint32_t end = 0;
+      uint32_t last = 0; // where the last one read is written
+      uint32_t lastEnd = UINT32_MAX; // the offset of the `}` that ends the last one's block
     };
     std::map<std::string, StdUsingName> stdUsingNames;
+    // Whether a use of such a name at offset is a local, a parameter or a function's own type, which C++ finds before a
+    // using-declaration written before its declaration, or in a block that ended ([basic.lookup.unqual]): abseil's
+    // variant.h says `using std::variant;`, and its ConvertVariantTo returns `std::visit(..., std::forward<Variant>(variant))`
+    // of its parameter variant. Until 2026-12-22 each use of one was the library's, `std::Variant`. Not the declaration's
+    // own type, `string` in `void f(string string)`: the name is declared after it.
+    bool localBeforeStdUsing(const std::string& name, const StdUsingName& used, uint32_t offset) const
+    {
+      if (auto l = localTypeNames.find(name); l != localTypeNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end && (declared > used.last || offset >= used.lastEnd))
+            return true;
+      if (auto l = localNames.find(name); l != localNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end && (declared > used.last || offset >= used.lastEnd))
+          {
+            auto at = std::ranges::lower_bound(toks, declared, {}, [](const Token& t) { return t.offset; });
+            // (a lambda's init-capture, `[vector = 6]`: its name alone, and the lambda's body)
+            if (at == toks.end() || at->is(P::LBrace) || end == at->offset + at->length)
+              return true;
+            // (the block the declaration is in may end before its function, localNames' end)
+            if (uint32_t open = openingBraceOf(uint32_t(at - toks.begin())); open != UINT32_MAX)
+              if (uint32_t close = closingBrace(open); close != 0 && toks[close].offset < offset)
+                continue;
+            const bool bindings = at->is(Kw::auto_) || (at->is(Kw::const_) && (at + 1)->is(Kw::auto_));
+            for (; at != toks.end() && at->offset <= offset; ++at)
+              if (uint32_t k = uint32_t(at - toks.begin()); at->getKind() == TokenKind::Identifier && spelling(k) == name &&
+                                                            (declaredNameAt(k) || (bindings && (toks[k - 1].is(P::LBracket) || toks[k - 1].is(P::Comma)))))
+                return true;
+          }
+      return false;
+    }
+    // Whether a use of such a name at offset is a member of the class whose member function it is in, which C++ finds
+    // before a using-declaration outside the function ([basic.lookup.unqual] 8): OpenEXR's ImfDeepCompositing.cpp says
+    // `using std::sort;`, and its DeepCompositing::composite_pixel calls the class's own sort. Until 2026-12-20 that call
+    // was std::sort's, silently where the arguments fit both.
+    bool memberBeforeStdUsing(const std::string& name, const StdUsingName& used, uint32_t offset) const
+    {
+      auto holds = [](const MemberBody& b, uint32_t at) { return b.begin <= at && at < b.end; };
+      return std::ranges::none_of(memberBodies, [&](const MemberBody& b) { return holds(b, used.last) && holds(b, offset); }) &&
+             classMemberNamedAt(name, offset);
+    }
     // Where this file's own `using namespace std;` reaches, by offsets (collectStdDirectiveRanges), and what the headers
     // it includes bring in (convertToKpp: a header's `using namespace std;` or `using std::NAME;` outside functions and
     // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
     std::vector<std::pair<uint32_t, uint32_t>> stdDirectiveRanges;
+    // The tokens of this file's classes derived from a stream of the library, and of their member functions defined
+    // outside them, from the first to one past the last, where C++ finds `ios_base` bare (streamBaseNameAt).
+    std::vector<std::pair<uint32_t, uint32_t>> streamClassRanges;
+    std::vector<std::pair<uint32_t, uint32_t>> ownStdBlocks; // (of them, the program's own blocks of namespace std)
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
     // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's
     // blender::ed::animrig and blender::animrig), by the name, as ScopeNames keys, and those of them this file's
@@ -3411,9 +4921,15 @@
     // The names of the values that may vary (convertToKpp's varyingNames, namesVaryingValue): an object-like macro that
     // names one is written out at its uses.
     const std::set<std::string>* varyingNames = nullptr;
+    // C++: this file's object-like macros whose text names what only the code that uses them sees (convertToKpp's
+    // namesOfOtherPlaces): written out at their uses.
+    const std::set<std::string>* macrosOfOtherPlaces = nullptr;
     // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
     // macro constant in a namespace is written before the namespace where its name has one text.
     const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;
+    // The names of the object-like macros of the program's headers whose one text is a value of literals (convertToKpp,
+    // isValueOfLiterals): constants of the program, which a constant's value may name wherever it goes.
+    const std::set<std::string>* literalMacroConstants = nullptr;
     // The names the converted files declare functions by, members' too (convertToKpp): where the program declares
     // one, the macro of that name the conversion knows (knownFunctionMacros, argumentMacros) is not defined, as C++
     // could not declare it otherwise (Unreal's FWindowsPlatformAtomics::InterlockedIncrement, after winnt.h's macro
@@ -3453,6 +4969,55 @@
     // aside (knownMacros, knownFunctionMacros, argumentMacros).
     std::set<std::string> ownMacroNames;
     bool ownMacro(const std::string& name) const { return ownMacroNames.count(name) != 0; }
+    // C++: the macro constants of this file that its conversion wrote at the file's scope so far, at its top level or
+    // before the namespace or the function they were defined in, which a later constant's value may name where it goes
+    // there too (convertPreprocessor: ED_transform.hh's `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))`).
+    std::set<std::string> fileScopeMacroConstants;
+    // Whether the line of the file's text that starts at offset line is the directive (`define`, `undef`) of name
+    // (`#define NAME`, `#  define NAME(`, `#undef NAME`): a directive, not a comment that names one.
+    bool macroDirectiveLine(size_t line, std::string_view directive, const std::string& name) const
+    {
+      size_t k = line;
+      while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+        ++k;
+      if (k >= text.size() || text[k] != '#')
+        return false;
+      ++k;
+      while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+        ++k;
+      if (text.compare(k, directive.size(), directive) != 0)
+        return false;
+      size_t n = k + directive.size();
+      while (n < text.size() && (text[n] == ' ' || text[n] == '\t'))
+        ++n;
+      return n > k + directive.size() && text.compare(n, name.size(), name) == 0 &&
+             (n + name.size() >= text.size() || !isIdentChar(text[n + name.size()]));
+    }
+    // How many #define lines of the file's text define name.
+    size_t macroDefinitionLines(const std::string& name) const
+    {
+      size_t count = 0;
+      for (size_t line = 0; line < text.size();)
+      {
+        count += macroDirectiveLine(line, "define", name);
+        size_t end = text.find('\n', line);
+        line = end == std::string::npos ? text.size() : end + 1;
+      }
+      return count;
+    }
+    // The offset of the first #undef line of name that starts after offset, the text's size where none does.
+    size_t macroUndefinitionAfter(const std::string& name, size_t offset) const
+    {
+      size_t end = text.find('\n', offset);
+      for (size_t line = end == std::string::npos ? text.size() : end + 1; line < text.size();)
+      {
+        if (macroDirectiveLine(line, "undef", name))
+          return line;
+        end = text.find('\n', line);
+        line = end == std::string::npos ? text.size() : end + 1;
+      }
+      return text.size();
+    }
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;
@@ -3462,11 +5027,17 @@
     bool cFileFunctionsRead = false;
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (convertToKpp).
     const std::set<std::string>* namespaceFunctions = nullptr;
+    // The files that declare each function of the global namespace's, by name (convertToKpp).
+    const std::unordered_map<std::string, std::vector<uint32_t>>* globalFunctionFiles = nullptr;
+    // The conversion's inputs by their parsed files (convertToKpp): includedInputs' indices.
+    const std::unordered_map<const ParsedFile*, size_t>* inputOfParsed = nullptr;
     // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s
     // unqualified lookup would: one of the namespaces (or classes) the enclosing function's qualified name passes, the
-    // global namespace last; outside a function, the global one alone. A namespace's function counts only where this
-    // file's translation unit declares it (unitDeclares): another file's `lib::gpu::abs` is none that `abs(-3)` in
-    // lib::gpu calls in C++, where kpp, which sees it, would call it bare.
+    // global namespace last; outside a function, the global one alone. A function counts only where this file's
+    // translation unit declares it (unitDeclares, unitDeclaresGlobalFunction), the global namespace's too: another
+    // file's `lib::gpu::abs` is none that `abs(-3)` in lib::gpu calls in C++, nor Mantaflow's global `sort(T&, T&, T&,
+    // T&)` one that Freestyle's `sort(faces.begin(), faces.end(), compare)` under `using namespace std;` calls, where
+    // kpp, which sees them, would call them bare.
     bool programFunctionFoundAt(const std::string& name, uint32_t offset) const
     {
       if (!namespaceFunctions || namespaceFunctions->empty())
@@ -3481,7 +5052,22 @@
         if (end == 0)
           break;
       }
-      return namespaceFunctions->count(name) != 0;
+      return namespaceFunctions->count(name) != 0 && unitDeclaresGlobalFunction(name);
+    }
+    // Whether this file's translation unit declares a function of the global namespace of the name (unitDeclares' rule).
+    bool unitDeclaresGlobalFunction(const std::string& name) const
+    {
+      if (!globalFunctionFiles || !includedInputs || inputIndex >= includedInputs->size())
+        return true;
+      auto files = globalFunctionFiles->find(name);
+      if (files == globalFunctionFiles->end())
+        return true;
+      if (unitFiles.empty())
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+      for (uint32_t file : files->second)
+        if (unitFiles[file])
+          return true;
+      return false;
     }
     // Whether the bare call of name at token i may call a function of the program that C++ finds by an argument
     // ([basic.lookup.argdep]) and can call with it: one of the name that the namespace of an argument's class or
@@ -3489,15 +5075,22 @@
     // argument's place takes that class (by value or reference, or a pointer to it where the argument is one; or a base of
     // it), or is a template parameter. An argument's class is what the declarations say: of a variable, parameter, member
     // or function result it is, of an `auto` local's initializer, of an array's element or a class template's indexed
-    // instance's type arguments, or what a cast or an operator of it gives, and through a using-declaration the class it
-    // names. Such a call is the program's in C++ even beside the library's function of the name, which would take the
+    // instance's type arguments, or what a cast or an operator of it gives, what std::declval names and std::move and
+    // std::forward pass on, and through a using-declaration the class it names. Such a call is the program's in C++ even beside the library's function of the name, which would take the
     // argument only through a conversion; written std:: it took the library's, silently, where the class converts to its
     // parameter (a class with `operator double()` and `exp(Angle)` beside it, `using std::swap; swap(a, b);` of a class
     // whose namespace declares its swap; Blender's sky, whose `exp(-result)` of a sky::float4 calls `sky::exp(float4)`).
     // Bare, kpp finds it by the argument too. One that no such function can take stays the library's: std::swap of two
     // pointers to a class whose namespace declares a swap of another (oneTBB's concurrent_queue), or of two containers of
     // a class whose friend swaps the class (nlohmann::json's array_t).
-    bool argumentFoundFunction(const std::string& name, uint32_t i) const
+    // With brought, all the functions of the name that the arguments' classes and enumerations bring, whatever they take.
+    struct BroughtFunction
+    {
+      std::string space; // its namespace, as it is written before the name (`::`, `lib::`), "" for a friend that the class declares
+      const FunctionDecl* function;
+      bool takes; // whether it can take the argument
+    };
+    bool argumentFoundFunction(const std::string& name, uint32_t i, std::vector<BroughtFunction>* brought = nullptr) const
     {
       if (in.c || !namespaceFunctionDecls)
         return false;
@@ -3585,6 +5178,8 @@
         }
         else if (d->kind == NodeKind::ParamDecl)
           typeShapes(static_cast<ParamDecl*>(d)->type, element, 0, out);
+        else if (d->kind == NodeKind::EnumeratorDecl && !element && d->parent && d->parent->kind == NodeKind::EnumDecl)
+          out.push_back({canonical(d->parent), 0});
       };
       exprShapes = [&](const Expr* e, bool element, int depth, std::vector<Shape>& out)
       {
@@ -3605,6 +5200,16 @@
                                                              : nullptr;
             if (f && f->kind == NodeKind::FunctionDecl)
               typeShapes(static_cast<FunctionDecl*>(f)->returnType, element, 0, out);
+            else if (callee->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(callee)->name.empty())
+            {
+              // std's own: the value of the type that `std::declval<Item>()` names, and the argument itself
+              const NamePart& named = static_cast<const NameExpr*>(callee)->name.last();
+              const std::string_view function = named.symbol == UINT32_MAX ? std::string_view() : symbols.name(named.symbol);
+              if (function == "declval" && named.templateArgs.size() == 1 && named.templateArgs[0] && uint8_t(named.templateArgs[0]->kind) < uint8_t(NodeKind::NameExpr))
+                typeShapes(static_cast<Type*>(named.templateArgs[0]), element, 0, out);
+              else if ((function == "move" || function == "forward" || function == "as_const") && static_cast<const CallExpr*>(e)->args.size() == 1)
+                exprShapes(static_cast<const CallExpr*>(e)->args[0], element, depth + 1, out);
+            }
             return;
           }
           case NodeKind::UnaryExpr:
@@ -3732,36 +5337,751 @@
       {
         if (!a || depth > 8)
           return false;
+        bool can = false;
+        auto bring = [&](const std::string& space, const FunctionDecl* f)
+        {
+          const bool taken = takes(f, k, s);
+          if (brought)
+            brought->push_back({space, f, taken});
+          can = can || taken;
+        };
         std::vector<std::string> spaces;
         namespacesOf(a, spaces);
         for (const std::string& space : spaces)
           if (auto fs = namespaceFunctionDecls->find(space + name); fs != namespaceFunctionDecls->end())
             for (const FunctionDecl* f : fs->second)
-              if (takes(f, k, s))
-                return true;
-        if (a->kind != NodeKind::ClassDecl)
-          return false;
+              bring(space.empty() ? std::string("::") : space, f);
+        if (a->kind != NodeKind::ClassDecl || (can && !brought))
+          return can;
         auto* c = static_cast<ClassDecl*>(a);
         for (Decl* m : c->members)
           if (m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !static_cast<FunctionDecl*>(m)->name.empty() &&
-              static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX && symbols.name(static_cast<FunctionDecl*>(m)->name.last().symbol) == name &&
-              takes(static_cast<FunctionDecl*>(m), k, s))
-            return true;
+              static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX && symbols.name(static_cast<FunctionDecl*>(m)->name.last().symbol) == name)
+            bring(std::string(), static_cast<FunctionDecl*>(m));
         for (const ClassDecl::Base& b : c->bases)
-          if (b.type && b.type->kind == NodeKind::NamedType && brings(canonical(static_cast<NamedType*>(b.type)->resolved), k, s, depth + 1))
-            return true;
-        return false;
+          if (b.type && b.type->kind == NodeKind::NamedType && (!can || brought))
+            can = brings(canonical(static_cast<NamedType*>(b.type)->resolved), k, s, depth + 1) || can;
+        return can;
       };
-      for (size_t k = 0; k < args.size(); ++k)
+      bool found = false;
+      for (size_t k = 0; k < args.size() && (!found || brought); ++k)
       {
         std::vector<Shape> shapes;
         exprShapes(args[k], false, 0, shapes);
         for (const Shape& s : shapes)
-          if (s.pointers >= 0 && brings(s.type, k, s, 0))
-            return true;
+          if (s.pointers >= 0 && (!found || brought))
+            found = brings(s.type, k, s, 0) || found;
       }
+      return found;
+    }
+    // Whether the converter knows a type in full: a built-in one, a class or an enumeration of the program's, a std one,
+    // and pointers, references and arrays of them; no template parameter, placeholder or name the parse did not resolve.
+    // For a call of name: nor a class template's instance of an argument whose namespace declares a function of the name,
+    // which C++ finds by it ([basic.lookup.argdep] 3.2).
+    bool typeKnownFor(const std::string& name, Type* t, int depth = 0) const
+    {
+      for (; t && depth < 16; ++depth)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: t = static_cast<ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: t = static_cast<LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: t = static_cast<RRefType*>(t)->referenced; break;
+          case NodeKind::PointerType: t = static_cast<PointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<ArrayType*>(t)->element; break;
+          case NodeKind::BuiltinType: return true;
+          case NodeKind::NamedType:
+          {
+            auto* named = static_cast<NamedType*>(t);
+            for (const NamePart& part : named->name.parts)
+              for (Node* argument : part.templateArgs)
+              {
+                if (!argument)
+                  return false;
+                bool isType = argument->kind == NodeKind::NamedType || argument->kind == NodeKind::ConstType || argument->kind == NodeKind::PointerType ||
+                              argument->kind == NodeKind::BuiltinType || argument->kind == NodeKind::LRefType || argument->kind == NodeKind::RRefType;
+                if (!isType && argument->kind != NodeKind::LiteralExpr)
+                  return false;
+                if (isType && (!typeKnownFor(name, static_cast<Type*>(argument), depth + 1) || namespaceOfTypeDeclares(name, static_cast<Type*>(argument))))
+                  return false;
+              }
+            Decl* d = global.throughUsing(named->resolved);
+            if (!d)
+            {
+              // (std's, whose namespace has a function of a name stdNames has; and C's exact integers)
+              if (!exactIntegerName(named).empty())
+                return true;
+              return !named->name.parts.empty() && named->name.parts[0].symbol != UINT32_MAX && symbols.name(named->name.parts[0].symbol) == "std" &&
+                     !stdNames.count(name);
+            }
+            if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+              return true;
+            if (d->kind == NodeKind::UsingAliasDecl)
+              t = static_cast<UsingAliasDecl*>(d)->type;
+            else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              t = static_cast<VariableDecl*>(d)->type;
+            else
+              return false;
+            break;
+          }
+          default: return false;
+        }
       return false;
     }
+    // Whether the namespace of a type's class or enumeration declares a function of the name.
+    bool namespaceOfTypeDeclares(const std::string& name, Type* t) const
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::PointerType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType))
+        t = t->kind == NodeKind::ConstType   ? static_cast<ConstType*>(t)->inner
+          : t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee
+          : t->kind == NodeKind::LRefType    ? static_cast<LRefType*>(t)->referenced
+                                             : static_cast<RRefType*>(t)->referenced;
+      Decl* d = t && t->kind == NodeKind::NamedType ? global.throughUsing(static_cast<NamedType*>(t)->resolved) : nullptr;
+      if (!d || !namespaceFunctionDecls)
+        return false;
+      std::string qualified = global.qualifiedName(d);
+      for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
+        if (namespaceFunctionDecls->count(qualified.substr(0, cut + 2) + name))
+          return true;
+      return false;
+    }
+    // Whether the converter knows the type of a call of name's argument (typeKnownFor), and so which functions C++ finds
+    // by it (argumentFoundFunction).
+    bool argumentKnownFor(const std::string& name, Expr* e, int depth = 0)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || depth > 16)
+        return false;
+      switch (e->kind)
+      {
+        case NodeKind::LiteralExpr: return true;
+        case NodeKind::UnaryExpr:
+          if (auto* unary = static_cast<UnaryExpr*>(e); !unary->isKeyword)
+            return argumentKnownFor(name, unary->operand, depth + 1);
+          return false;
+        case NodeKind::BinaryExpr:
+          if (auto* binary = static_cast<BinaryExpr*>(e); !binary->isKeyword)
+            return argumentKnownFor(name, binary->lhs, depth + 1) && argumentKnownFor(name, binary->rhs, depth + 1);
+          return false;
+        case NodeKind::ConditionalExpr:
+          return argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->then, depth + 1) &&
+                 argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->else_, depth + 1);
+        case NodeKind::NameExpr:
+          if (Decl* d = global.throughUsing(static_cast<NameExpr*>(e)->resolved); d && d->kind == NodeKind::EnumeratorDecl)
+            return true;
+          [[fallthrough]];
+        default: return typeKnownFor(name, plainTypeOf(e));
+      }
+    }
+    // The scopes C++ looks a bare name written at offset up in, from the innermost namespace around it outwards, as
+    // ScopeNames keys: a member function's class's namespaces, where its definition stands elsewhere, else those of the
+    // namespace blocks and qualified definitions around it (classes among them, which declare no name in a namespace).
+    std::vector<std::string> namespacesAround(uint32_t offset) const
+    {
+      std::string key;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && r.key.size() > key.size())
+          key = r.key;
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      if (innermost)
+        key = global.qualifiedName(innermost->cls) + "::";
+      std::vector<std::string> out;
+      while (!key.empty())
+      {
+        out.push_back(key);
+        size_t cut = key.size() < 3 ? std::string::npos : key.rfind("::", key.size() - 3);
+        key = cut == std::string::npos ? std::string() : key.substr(0, cut + 2);
+      }
+      return out;
+    }
+    // The blocks of the file's functions that begin with a `{` (a switch's body aside, whose statements belong to its
+    // labels), an outer one before those in it: where each begins and ends.
+    struct BodyBlock
+    {
+      uint32_t begin, end;
+      const BlockStmt* block;
+    };
+    std::vector<BodyBlock> bodyBlocks;
+    // Whether kpp finds a function of a namespace from another file than its own: not one of an unnamed namespace, a static
+    // one or one that no other file declares, which are their file's own there too, and no specialization, which its
+    // template finds.
+    bool seenFromOtherFiles(const FunctionDecl* f) const
+    {
+      if ((f->flags & (DF_Static | DF_Specialization)) != 0 || f->name.last().hasTemplateArgs || (ownFunctions && ownFunctions->count(f)))
+        return false;
+      for (const Decl* p = f->parent; p; p = p->parent)
+        if (p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->name == UINT32_MAX && static_cast<const NamespaceDecl*>(p)->nested.empty())
+          return false;
+      return true;
+    }
+    // What C++ finds of an unqualified name (hiddenNameFinding).
+    struct HiddenName
+    {
+      std::set<std::string> found;  // the namespaces, each as it is written before the name: `::`, `lib::`; none: not known
+      bool library = false;         // the library's, by a using-declaration
+      std::set<std::string> hiding; // the namespaces of the declarations that only kpp finds, before it or beside it
+      bool beside = false;          // (all of them beside it, where both are found: none hides it)
+    };
+    // What C++ finds of an unqualified name written at offset, where kpp, which sees the whole program, finds before it a
+    // declaration of the name in a namespace nearer to it that no file of this one's translation unit has (unitDeclares),
+    // or that this file has only further down (declaredLaterHere): that one hides C++'s. Or finds one beside it through a
+    // header's using-directive that the translation unit does not read (leakedRanges). Nothing where kpp finds C++'s alone.
+    // C++ takes the innermost scope around the name that has it, of the translation unit's: a namespace's own declarations
+    // (its inline namespaces' too), what a using-declaration in it names, and what the using-directives whose names are
+    // found at its level do ([basic.lookup.unqual], [namespace.udir] 2).
+    std::optional<HiddenName> hiddenNameFinding(const std::string& name, uint32_t offset)
+    {
+      if (in.c || !namespaceNameFiles || !namespaceFunctionDecls || !scopeNames || !includedInputs || inputIndex >= includedInputs->size())
+        return std::nullopt;
+      if (unitFiles.empty())
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+      auto seenFromOutside = [&](const std::string& scope)
+      {
+        auto functions = namespaceFunctionDecls->find(scope + name);
+        return functions == namespaceFunctionDecls->end() || // (a type or a variable)
+               std::any_of(functions->second.begin(), functions->second.end(), [&](const FunctionDecl* f) { return seenFromOtherFiles(f); });
+      };
+      // (a using-declaration's namespace as written before the name, empty where it names the library's)
+      auto namedBy = [&](const UsingDeclarationTarget& target)
+      {
+        std::string space = usingDeclarationSpace(target, *scopeNames);
+        return space == "(global)" ? std::string("::") : space;
+      };
+      auto usingDeclarationsIn = [&](const std::string& scope, auto&& each)
+      {
+        if (!usingDeclarationTargets)
+          return;
+        if (auto declared = usingDeclarationTargets->find(scope.empty() ? std::string("(global)") : scope); declared != usingDeclarationTargets->end())
+          for (auto [at, end] = declared->second.equal_range(name); at != end; ++at)
+            each(at->second);
+      };
+      // The namespaces around the name and the global one, the innermost first, each with its inline namespaces, whose
+      // names are its own; and at each the namespaces of what only kpp finds there, by a directive (leaked) or otherwise.
+      struct Level
+      {
+        std::string scope;
+        std::vector<std::string> spaces;
+        std::set<std::string> others, leaked;
+      };
+      std::vector<Level> levels;
+      bool hidden = false;
+      auto addLeaked = [&](Level& level)
+      {
+        for (const LeakedRange& r : leakedRanges)
+          if (r.begin <= offset && offset < r.end && r.at == level.scope)
+            namespacesFound(r.key, name, level.leaked, false);
+        hidden = hidden || !level.others.empty() || !level.leaked.empty();
+      };
+      for (const std::string& scope : namespacesAround(offset))
+      {
+        Level level{scope, {scope}, {}, {}};
+        if (inlineNamespaces)
+          for (const std::string& key : *inlineNamespaces)
+            if (key.size() > scope.size() && key.compare(0, scope.size(), scope) == 0 && inlineBetween(scope, key))
+              level.spaces.push_back(key);
+        for (const std::string& space : level.spaces)
+          if (namespaceNameFiles->count(space + name) &&
+              (unitDeclares(space, name) ? declaredLaterHere(space, name, offset) : seenFromOutside(space)))
+            level.others.insert(space);
+        usingDeclarationsIn(scope, [&](const UsingDeclarationTarget& target)
+        {
+          if (std::string space = namedBy(target); !unitFiles[target.file] && !space.empty())
+            level.others.insert(space);
+        });
+        addLeaked(level);
+        levels.push_back(std::move(level));
+      }
+      Level outermost;
+      if (globalFunctionFiles && globalFunctionFiles->count(name) && !unitDeclaresGlobalFunction(name) && seenFromOutside(std::string()))
+        outermost.others.insert("::");
+      addLeaked(outermost);
+      levels.push_back(std::move(outermost));
+      if (!hidden)
+        return std::nullopt;
+      HiddenName out;
+      std::set<std::string>& found = out.found;     // (of the first level with any)
+      std::set<std::string> before, beside;         // (the namespaces of what kpp finds before it, and with it)
+      for (const Level& level : levels)
+      {
+        for (const std::string& space : level.spaces)
+          if (namespaceNameFiles->count(space + name) && unitDeclares(space, name) && !declaredLaterHere(space, name, offset))
+            found.insert(level.scope);
+        if (level.scope.empty() && globalFunctionFiles && globalFunctionFiles->count(name) && unitDeclaresGlobalFunction(name))
+          found.insert("::");
+        usingDeclarationsIn(level.scope, [&](const UsingDeclarationTarget& target)
+        {
+          if (!unitFiles[target.file] || (target.file == inputIndex && target.offset > offset))
+            return;
+          if (std::string space = namedBy(target); !space.empty())
+            found.insert(space);
+          else
+            out.library = true;
+        });
+        for (const LeakedRange& r : readRanges)
+          if (r.begin <= offset && offset < r.end && r.at == level.scope)
+            namespacesFound(r.key, name, found, true);
+        for (const DirectiveRange& r : directiveRanges)
+          if (r.removed && r.begin <= offset && offset < r.end && r.at == level.scope)
+            namespacesFound(r.key, name, found, true);
+        if (level.scope.empty() && fileScopeDirectives)
+          for (const std::string& key : *fileScopeDirectives)
+            namespacesFound(key, name, found, true);
+        if (!found.empty() || out.library)
+        {
+          // (the namespace's own beside another file's are one name of it, which nothing tells apart; what a using-directive
+          // finds at the namespace's level is not)
+          beside = level.leaked;
+          if (!found.count(level.scope.empty() ? std::string("::") : level.scope))
+            beside.insert(level.others.begin(), level.others.end());
+          break;
+        }
+        before.insert(level.leaked.begin(), level.leaked.end());
+        if (!level.scope.empty()) // (a global function that nothing around the call declares: a header relies on its includers)
+          before.insert(level.others.begin(), level.others.end());
+      }
+      for (const std::string& space : found) // (another file's using-declaration of what C++ finds)
+      {
+        before.erase(space);
+        beside.erase(space);
+      }
+      out.beside = before.empty();
+      before.insert(beside.begin(), beside.end());
+      if (before.empty())
+        return std::nullopt;
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &blockUsingDeclaredNames})
+        if (auto l = locals->find(name); l != locals->end())
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return std::nullopt;
+      // (a member of a class around it, and in a class's body outside its functions a friend's name too)
+      if (classMemberNamedAt(name, offset))
+        return std::nullopt;
+      bool inBody = std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; });
+      if (!inBody)
+        for (const ScopeRange& r : scopeRanges)
+          if (r.classBody && r.body <= offset && offset < r.end && !namespaceNameFiles->count(r.key + name))
+            if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
+              return std::nullopt;
+      out.hiding = std::move(before);
+      const bool program = (globalFunctionFiles && globalFunctionFiles->count(name)) || globalNamed(name);
+      if (found.empty() && !out.library && !program && cStandardLibraryName(name) && !stdNames.count(name))
+        found.insert("::"); // (C's)
+      // (a global class, alias or variable that this file's translation unit declares, before one that its namespace declares
+      // further down)
+      if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name) &&
+          std::any_of(out.hiding.begin(), out.hiding.end(), [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+        found.insert("::");
+      return out;
+    }
+    // The namespace to write before the bare name at token i, no call's, that a namespace around it declares only further
+    // down in the file (declaredLaterHere): the one that C++ finds the name in. "" where there is none, "?" where the
+    // conversion does not know it. A class that its class-key names there, and that C++ finds nowhere, is the namespace's
+    // ([basic.lookup.elab] 3): `typedef union Stream StreamT;` before that union (the LZ4 which Unreal's trace library holds in
+    // a namespace, beside LZ4's own global one in another file). (Until 2026-12-22 the global one, silently where it fits.)
+    std::string scopeBeforeLaterName(uint32_t i)
+    {
+      const std::string name(spelling(i));
+      const uint32_t offset = toks[i].offset;
+      const auto later = laterNames().find(name);
+      if (later == laterNames().end() || std::none_of(later->second.begin(), later->second.end(), [&](const LaterName& l) { return offset < l.from; }))
+        return std::string();
+      const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset);
+      if (!hidden || std::none_of(hidden->hiding.begin(), hidden->hiding.end(),
+                                  [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+        return std::string();
+      if (hidden->found.empty() && !hidden->library && elaboratedTypeUseAt(i))
+        return std::string();
+      return hidden->found.size() == 1 && !hidden->library ? *hidden->found.begin() : std::string("?");
+    }
+    // Whether this file's translation unit (unitDeclares) has the file a declaration stands in.
+    bool unitHas(const Decl* d) const
+    {
+      if (!inputOfParsed || !includedInputs || inputIndex >= includedInputs->size())
+        return true;
+      auto file = inputOfParsed->find(d->file);
+      if (file == inputOfParsed->end())
+        return true;
+      if (unitFiles.empty())
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+      return unitFiles[file->second];
+    }
+    // The declaration a type's name is, past its aliases, a const and a reference: the definition of a class or an
+    // enumeration. Null for another type (a pointer, an array, a built-in one) and for a name the parse did not resolve.
+    const Decl* namedTypeDecl(const Type* t) const
+    {
+      for (int depth = 0; t && depth < 16; ++depth)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: t = static_cast<const ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: t = static_cast<const LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: t = static_cast<const RRefType*>(t)->referenced; break;
+          case NodeKind::NamedType:
+          {
+            Decl* d = global.throughUsing(static_cast<const NamedType*>(t)->resolved);
+            if (d && d->kind == NodeKind::UsingAliasDecl)
+              t = static_cast<UsingAliasDecl*>(d)->type;
+            else if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              t = static_cast<VariableDecl*>(d)->type;
+            else
+            {
+              Decl* definition = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) ? global.definitionOf(d) : nullptr;
+              return definition ? definition : d;
+            }
+            break;
+          }
+          default: return nullptr;
+        }
+      return nullptr;
+    }
+    // The class or enumeration of a call's one argument, where the argument's own declaration says it: a variable's, a
+    // parameter's or a member's, or a cast's. Null for another argument (a call's, whose overload the conversion does not
+    // choose, an operator's), for a class template's instance and a class in one, and for a call with template arguments.
+    const Decl* argumentClass(const CallExpr* call) const
+    {
+      if (call->args.size() != 1 || (call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.last().hasTemplateArgs))
+        return nullptr;
+      const Expr* e = call->args[0];
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<const ParenExpr*>(e)->inner;
+      const Type* t = nullptr;
+      if (e && e->kind == NodeKind::CastExpr)
+        t = static_cast<const CastExpr*>(e)->type;
+      else if (e && e->kind == NodeKind::NamedCastExpr)
+        t = static_cast<const NamedCastExpr*>(e)->type;
+      else if (e && e->kind == NodeKind::FunctionalCastExpr)
+        t = static_cast<const FunctionalCastExpr*>(e)->type;
+      else if (e)
+      {
+        // (`a.b.c`: a member's of a declared variable's)
+        const Decl* d = e->kind == NodeKind::MemberExpr ? static_cast<const MemberExpr*>(e)->resolved : nullptr;
+        while (e && e->kind == NodeKind::MemberExpr)
+          e = static_cast<const MemberExpr*>(e)->base;
+        if (e && e->kind == NodeKind::NameExpr && !d)
+          d = global.throughUsing(static_cast<const NameExpr*>(e)->resolved);
+        else if (!e || (e->kind != NodeKind::NameExpr && e->kind != NodeKind::ThisExpr))
+          d = nullptr;
+        if (d && !unitHas(d)) // (another file's of the name, which C++ does not see)
+          d = nullptr;
+        t = d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) ? static_cast<const VariableDecl*>(d)->type
+          : d && d->kind == NodeKind::ParamDecl                                ? static_cast<const ParamDecl*>(d)->type
+                                                                               : nullptr;
+      }
+      const Decl* c = namedTypeDecl(t);
+      if (!c || (c->kind != NodeKind::ClassDecl && c->kind != NodeKind::EnumDecl) || !c->ownScope || !unitHas(c))
+        return nullptr;
+      for (const Decl* p = c; p; p = p->parent)
+        if (p->isTemplate || !p->templateParams.empty())
+          return nullptr;
+      return c;
+    }
+    // How functions take a call's one argument, a value of the class or enumeration c (argumentClass). C++ calls one that
+    // takes it as it is before any that converts it and before a template ([over.match.best.general] 2), so the
+    // conversion knows which where none may take it better.
+    struct ArgumentFit
+    {
+      bool asItIs = false; // a function, no template, does: a parameter of c, by value or a const reference
+      bool unknown = false; // one may take it better (a reference to what may change, `T &&`), or as well as the conversion knows
+    };
+    void addFit(ArgumentFit& fit, const std::string& name, const FunctionDecl* f, const Decl* c) const
+    {
+      auto needed = [](const Decl* p) { return p && p->kind == NodeKind::ParamDecl && !static_cast<const ParamDecl*>(p)->defaultValue && !static_cast<const ParamDecl*>(p)->isPack; };
+      if (f->params.empty() || std::any_of(f->params.begin() + 1, f->params.end(), needed) || f->params[0]->kind != NodeKind::ParamDecl)
+        return;
+      Type* parameter = static_cast<ParamDecl*>(f->params[0])->type;
+      // (whether it binds the argument itself, not a const one)
+      bool reference = false, constant = false, placeholder = false;
+      const Type* t = parameter;
+      for (bool more = true; t && more;)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: constant = true, t = static_cast<const ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: reference = true, constant = false, t = static_cast<const LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: reference = true, constant = false, t = static_cast<const RRefType*>(t)->referenced, more = false; break;
+          case NodeKind::AutoType: placeholder = true, more = false; break;
+          case NodeKind::BuiltinType: case NodeKind::PointerType: case NodeKind::ArrayType: case NodeKind::FunctionType: case NodeKind::MemberPointerType: return;
+          default: more = false; break;
+        }
+      const Decl* d = placeholder ? nullptr : namedTypeDecl(t);
+      const bool itself = reference && !constant;
+      if (placeholder || (d && d->kind == NodeKind::TemplateParamDecl))
+        fit.unknown = fit.unknown || itself;
+      else if (d == c)
+        (itself ? fit.unknown : f->isTemplate || !f->templateParams.empty() ? fit.unknown : fit.asItIs) = true;
+      else if (!d || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
+        fit.unknown = fit.unknown || !typeKnownFor(name, parameter);
+    }
+    // Whether an argument that a function template can take brings it in C++ too, by its class's namespace: one with a
+    // parameter of an instance of a class template that the same file declares in the same namespace.
+    bool foundByWhatItTakes(const FunctionDecl* f) const
+    {
+      if (!f->isTemplate && f->templateParams.empty())
+        return false;
+      return std::any_of(f->params.begin(), f->params.end(), [&](const Decl* p)
+      {
+        const Decl* d = p && p->kind == NodeKind::ParamDecl ? namedTypeDecl(static_cast<const ParamDecl*>(p)->type) : nullptr;
+        return d && d->kind == NodeKind::ClassDecl && (d->isTemplate || !d->templateParams.empty()) && d->file == f->file &&
+               namespaceNamesAround(d, symbols) == namespaceNamesAround(f, symbols);
+      });
+    }
+    // What C++ finds of a bare call's name (hiddenFunctionFinding).
+    struct HiddenFunction
+    {
+      // As kpp finds it; beside another file's that takes no argument it does not take in C++ (the call stays as it is
+      // written); otherwise, as the conversion does not know; or in another namespace than kpp: scope.
+      enum class Found { AsInCpp, BesideIt, Unknown, Elsewhere } found = Found::AsInCpp;
+      std::string scope;       // the namespace, as it is written before the name: `::`, `lib::`
+      bool byArgument = false; // an argument may find another function too
+      std::string hiding;      // the namespace of the declaration that only kpp finds
+    };
+    // What C++ finds of the bare call of name at token i, where kpp finds before it a declaration that no file of this
+    // one's translation unit has (hiddenNameFinding). Unreal's `LexToString(CasType)` in UE::IoStore calls the global
+    // LexToString(EOnDemandInstallCasType); IoStoreOnDemandInternals.cpp defines UE::IoStore's LexToString(const
+    // FOnDemandContentHandle&), a friend its header declares in the class alone, where only an argument of the class finds
+    // it ([namespace.memdef] 3). The call did not convert its argument there; with a type that does, `widthOf(3)` beside
+    // another file's lib::widthOf(double), it called that one, silently (cppinput/a_function_only_another_file_declares_
+    // hides_no_global_one).
+    // Where C++ finds one namespace's, the call written with the namespace calls what C++ does; where an argument may find
+    // another function, a friend its class alone declares or one of another namespace, or has a type the conversion does
+    // not know, a using-declaration in the call's block does (writeHiddenFunctionUsings).
+    // So too for a call of a function that C++ finds by an argument (argumentFoundFunction): kpp finds that one as well, but
+    // beside the other file's, which may take the call better. Where the one argument's declaration says its class, and a
+    // function takes that as it is (ArgumentFit), the call is that function's: written with its namespace, or as it stands
+    // where the argument finds it and none of the other file's takes the argument as well.
+    HiddenFunction hiddenFunctionFinding(const std::string& name, uint32_t i)
+    {
+      HiddenFunction out;
+      auto call = bareCallAt.find(i);
+      if (call == bareCallAt.end())
+        return out;
+      std::optional<HiddenName> hidden = hiddenNameFinding(name, toks[i].offset);
+      if (!hidden)
+        return out;
+      out.hiding = *hidden->hiding.begin();
+      out.found = HiddenFunction::Found::Unknown;
+      std::set<std::string>& found = hidden->found;
+      // (a namespace, as it is written before the name, or an inline one of it)
+      auto oneWithIt = [&](const std::string& written, const std::string& s)
+      {
+        const std::string space = written == "::" ? std::string() : written;
+        return s == written || (s.size() > space.size() && s != "::" && s.compare(0, space.size(), space) == 0 && inlineNamespaces && inlineBetween(space, s));
+      };
+      // The functions of the name in one, those of this file's translation unit or, without unit, what kpp finds of the others.
+      auto functionsIn = [&](const std::string& written, bool unit)
+      {
+        std::vector<const FunctionDecl*> out;
+        auto add = [&](const std::string& space)
+        {
+          if (auto fs = namespaceFunctionDecls->find(space + name); fs != namespaceFunctionDecls->end())
+            for (const FunctionDecl* f : fs->second)
+              if (const bool later = declaredLaterHere(space, name, toks[i].offset); unit ? unitHas(f) && !later : later || (!unitHas(f) && seenFromOtherFiles(f)))
+                out.push_back(f);
+        };
+        add(written == "::" ? std::string() : written);
+        if (inlineNamespaces)
+          for (const std::string& space : *inlineNamespaces)
+            if (space != written && oneWithIt(written, space))
+              add(space);
+        return out;
+      };
+      std::vector<const FunctionDecl*> others;
+      bool onlyFunctions = true;
+      for (const std::string& space : hidden->hiding)
+      {
+        const std::vector<const FunctionDecl*> fs = functionsIn(space, false);
+        onlyFunctions = onlyFunctions && !fs.empty();
+        others.insert(others.end(), fs.begin(), fs.end());
+      }
+      // (beside C++'s, templates alone whose arguments find them in C++ too: Blender's fetch_soa_component of a quaternion)
+      if (hidden->beside && onlyFunctions && std::all_of(others.begin(), others.end(), [&](const FunctionDecl* f) { return foundByWhatItTakes(f); }))
+      {
+        out.found = HiddenFunction::Found::BesideIt;
+        return out;
+      }
+      std::vector<BroughtFunction> brought;
+      argumentFoundFunction(name, i, &brought);
+      brought.erase(std::remove_if(brought.begin(), brought.end(), [&](const BroughtFunction& b) { return !unitHas(b.function); }), brought.end());
+      const bool library = hidden->library || stdFoundBare(i);
+      if (const Decl* c = library ? nullptr : argumentClass(call->second))
+      {
+        ArgumentFit all, byArgument, other;
+        std::string taker;
+        bool known = true; // (what C++ finds by the name alone are functions, beside which it looks for the argument's)
+        for (const std::string& space : found)
+        {
+          ArgumentFit fit;
+          const std::vector<const FunctionDecl*> fs = functionsIn(space, true);
+          known = known && !fs.empty();
+          for (const FunctionDecl* f : fs)
+            addFit(fit, name, f, c);
+          if (fit.asItIs)
+            taker = space;
+          all.unknown = all.unknown || fit.unknown;
+        }
+        for (const BroughtFunction& b : brought)
+          addFit(byArgument, name, b.function, c);
+        for (const FunctionDecl* f : others)
+          addFit(other, name, f, c);
+        if (known && !all.unknown && !byArgument.unknown)
+        {
+          if (!taker.empty())
+          {
+            out.found = HiddenFunction::Found::Elsewhere;
+            out.scope = taker;
+            return out;
+          }
+          if (byArgument.asItIs && onlyFunctions && !other.asItIs && !other.unknown)
+          {
+            out.found = HiddenFunction::Found::BesideIt;
+            return out;
+          }
+        }
+      }
+      // (by an argument alone, as far as the conversion knows: a namespace that an argument brings a function from that takes
+      // it; where another brings one too, a using-declaration of the one's leaves the other's to it)
+      if (found.empty() && !library)
+        if (auto b = std::find_if(brought.begin(), brought.end(), [](const BroughtFunction& b) { return b.takes && !b.space.empty(); }); b != brought.end())
+          found.insert(b->space);
+      if (found.size() != 1 || library) // (two namespaces' functions, or the library's beside them)
+        return out;
+      out.found = HiddenFunction::Found::Elsewhere;
+      out.scope = *found.begin();
+      // (a type's name, a call that makes a value of the type, is no function: C++ looks for none by an argument there)
+      const std::string space = out.scope == "::" ? std::string() : out.scope;
+      auto types = scopeTypeNames ? scopeTypeNames->find(space.empty() ? std::string("(global)") : space) : decltype(scopeTypeNames->end()){};
+      if (namespaceFunctionDecls->count(space + name) || !scopeTypeNames || types == scopeTypeNames->end() || !types->second.count(name))
+      {
+        out.byArgument = !std::all_of(brought.begin(), brought.end(), [&](const BroughtFunction& b) { return oneWithIt(out.scope, b.space); });
+        for (Expr* argument : call->second->args)
+          out.byArgument = out.byArgument || !argumentKnownFor(name, argument);
+      }
+      return out;
+    }
+    // The namespaces whose own declarations of `name` a using-directive naming the namespace of the ScopeNames key finds, as
+    // namespaceFinds looks for one (with unit, those of this file's translation unit).
+    void namespacesFound(const std::string& key, const std::string& name, std::set<std::string>& out, bool unit) const
+    {
+      std::vector<std::string> pending{key};
+      std::set<std::string> seen{key};
+      while (!pending.empty())
+      {
+        std::string scope = std::move(pending.back());
+        pending.pop_back();
+        if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(scope, name)))
+          out.insert(scope);
+        for (const std::string& space : usingDeclarationSpaces(scope, name, false, unit))
+          out.insert(space == "(global)" ? std::string("::") : space);
+        if (namespaceDirectives)
+          if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
+            for (const std::string& next : nominated->second)
+              if (seen.insert(next).second)
+                pending.push_back(next);
+      }
+    }
+    // The block a using-declaration of name for the code at offset stands in: the innermost around it that declares nothing
+    // of that name itself, which the two would be one name of twice. Null outside a function's body.
+    const BodyBlock* blockForUsing(const std::string& name, uint32_t offset) const
+    {
+      auto declares = [&](const BlockStmt* block)
+      {
+        auto named = [&](uint32_t symbol) { return symbol != UINT32_MAX && symbols.name(symbol) == name; };
+        auto namedAs = [&](const QualifiedName& q) { return !q.empty() && q.last().special == 0 && named(q.last().symbol); };
+        for (const Stmt* s : block->stmts)
+          if (s && s->kind == NodeKind::DeclStmt)
+            for (const Decl* d : static_cast<const DeclStmt*>(s)->decls)
+              switch (d->kind)
+              {
+                case NodeKind::VariableDecl:
+                  if (namedAs(static_cast<const VariableDecl*>(d)->name))
+                    return true;
+                  for (const Expr* binding : static_cast<const VariableDecl*>(d)->structuredBindings)
+                    if (binding && binding->kind == NodeKind::NameExpr && namedAs(static_cast<const NameExpr*>(binding)->name))
+                      return true;
+                  break;
+                case NodeKind::FunctionDecl:
+                  if (namedAs(static_cast<const FunctionDecl*>(d)->name))
+                    return true;
+                  break;
+                case NodeKind::ClassDecl:
+                  if (namedAs(static_cast<const ClassDecl*>(d)->name))
+                    return true;
+                  break;
+                case NodeKind::EnumDecl:
+                  if (namedAs(static_cast<const EnumDecl*>(d)->name))
+                    return true;
+                  break;
+                case NodeKind::UsingAliasDecl:
+                  if (named(static_cast<const UsingAliasDecl*>(d)->name))
+                    return true;
+                  break;
+                default: break;
+              }
+        return false;
+      };
+      const BodyBlock* innermost = nullptr;
+      for (const BodyBlock& b : bodyBlocks)
+        if (b.begin < offset && offset < b.end && (!innermost || b.begin > innermost->begin) && !declares(b.block))
+          innermost = &b;
+      return innermost;
+    }
+    // The using-declarations that bare calls need in their blocks to call what C++ does (hiddenFunctionFinding).
+    struct HiddenFunctionUsing
+    {
+      BodyBlock block;
+      std::string name, scope;
+    };
+    std::vector<HiddenFunctionUsing> hiddenFunctionUsings;
+    // Writes them, each at its block's start, on a line of its own where the block's first statement has one. A block
+    // inside another that has the same one needs none: nothing between them hides it from the call.
+    void writeHiddenFunctionUsings()
+    {
+      std::stable_sort(hiddenFunctionUsings.begin(), hiddenFunctionUsings.end(),
+                       [](const HiddenFunctionUsing& a, const HiddenFunctionUsing& b) { return a.block.begin < b.block.begin; });
+      std::vector<const HiddenFunctionUsing*> written;
+      for (const HiddenFunctionUsing& u : hiddenFunctionUsings)
+      {
+        if (std::any_of(written.begin(), written.end(), [&](const HiddenFunctionUsing* w)
+              { return w->name == u.name && w->scope == u.scope && w->block.begin <= u.block.begin && u.block.end <= w->block.end; }))
+          continue;
+        written.push_back(&u);
+        const std::string declaration = "using " + u.scope + u.name + ";";
+        const uint32_t brace = u.block.block->token, after = endOffset(brace), first = brace + 1;
+        size_t lineEnd = text.find('\n', after);
+        if (lineEnd < toks[first].offset)
+        {
+          size_t line = text.rfind('\n', toks[first].offset) + 1;
+          const std::string indent(text.substr(line, text.find_first_not_of(" \t", line) - line));
+          // (after a comment that ends the brace's line)
+          std::string_view rest = text.substr(after, lineEnd - after);
+          bool commentGoesOn = rest.rfind("/*") != std::string_view::npos && rest.find("*/", rest.rfind("/*")) == std::string_view::npos;
+          insert(commentGoesOn ? after : uint32_t(lineEnd), "\n" + indent + declaration);
+        }
+        else
+          insert(after, " " + declaration + (toks[first].offset == after ? " " : ""));
+        counts.add("using-declarations written in blocks, of functions hidden by a declaration that only another file has");
+      }
+    }
+    // The bare calls whose function in C++ the conversion does not know (HiddenFunction::Found::Unknown), by their offsets:
+    // counted where nothing else of the token pass writes them otherwise (a `sqrt(x)` written `std::sqrt(x)`).
+    std::vector<uint32_t> undecidedCalls;
+    void countUndecidedCalls()
+    {
+      if (undecidedCalls.empty())
+        return;
+      std::unordered_set<uint32_t> edited;
+      for (const Edit& e : edits)
+        edited.insert(e.offset);
+      for (uint32_t offset : undecidedCalls)
+        if (!edited.count(offset))
+          counts.add("bare calls beside a declaration of the name that only another file has in a namespace around them, left as written: "
+                     "what C++ finds there the conversion does not know");
+    }
+    // Whether every namespace of key below scope (ScopeNames keys) is an inline one.
+    bool inlineBetween(const std::string& scope, const std::string& key) const { return onlyInlineBetween(scope, key, *inlineNamespaces); }
+    // The program's inline namespaces, as ScopeNames keys (convertToKpp).
+    const std::set<std::string>* inlineNamespaces = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a
@@ -3847,12 +6167,27 @@
     // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
     // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
     std::set<std::string> privateOverloads;
+    // The prefix convertDecls gives the declarations of the unnamed namespace whose braces it took (cUnwrapAnonymousNamespace)
+    // in a named namespace's block, "a::::": those are private, as the global namespace's unnamed namespace's ("::") are.
+    std::string unwrappedPrefix;
+    // The classes and enumerations a source file defines at a namespace's scope that another source file defines too, of
+    // their name in their namespace, and no header declares (convertToKpp's ownTypes): each written private, its file's own.
+    const std::set<const Decl*>* ownTypes = nullptr;
+    // The constants (`const int DECIMALS = 7;`) a source file declares at a namespace's scope, which C++ keeps to its
+    // translation unit, whose name a file it does not include spells too (convertToKpp's ownConstants): private.
+    const std::set<const Decl*>* ownConstants = nullptr;
+    // The functions a source file defines at a namespace's scope that no other file declares, whose name one spells all the
+    // same (convertToKpp's, collectOwnFunctions): private.
+    const std::set<const Decl*>* ownFunctions = nullptr;
     // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
     // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
     // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.
     std::set<std::string> headerSharedNames;
     // The casts `(T)(x)` whose postfix chain parenthesizeCastOperand wrote in parentheses (once, at its outermost node).
     std::set<Expr*> castOperandsParenthesized;
+    // The comparisons that are the left operand of another one of their kind, which the outermost of the chain writes in
+    // parentheses (parenthesizeComparedComparisons).
+    std::set<const BinaryExpr*> comparisonsInChains;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;
@@ -3868,17 +6203,31 @@
       bool writtenOut = false; // its #define line is "written out at its uses" (macroToKppText), no constant
     };
     std::map<std::string, std::vector<OwnMacroDefinition>> ownMacroDefinitions;
+    // C++: the object-like macros that the lines of this file which the configuration keeps define with more than one
+    // text, one of them outside a function's body (convertPreprocessor), each #define of them written out at its uses
+    // (macroToKppText): a constant of each would be another declaration of the name (Cycles' bvh.h, `#define
+    // BVH_FUNCTION_NAME bvh_intersect` and 11 others), or one that the code after a function which redefines the macro
+    // does not see.
+    std::set<std::string> objectMacrosOfSeveralTexts;
+    // C++: a source file's object-like macros whose text is a name and that the file declares something by, itself or
+    // through another macro (convertPreprocessor), written out at their uses (macroToKppText).
+    std::set<std::string> declaringMacros;
+    // C++: the macro constants written where their #define lines stand outside functions, by where the scope around each
+    // begins (UINT32_MAX: the file's own) and its name: the same one again is not written (macroToKppText).
+    std::map<std::pair<uint32_t, std::string>, std::string> macroConstantsWritten;
+    // varyingNames and objectMacrosOfSeveralTexts, which varyingNames points to where the file has such macros: a macro
+    // whose text names one of them is no constant either, its value at each use the one that holds there.
+    std::set<std::string> varyingNamesAndSeveralTexts;
     // Set by macroToKppText where the #define line it converts is written out at its uses (OwnMacroDefinition::writtenOut).
     bool definitionWrittenOut = false;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).
     const Preprocessed* preprocessed = nullptr;
-    // `#pragma pack(push, 1)` to its `#pragma pack(pop)`: the classes defined there are [[packed]]
-    // (Tile, ImmutableStringTemplate, PropertyTree). A pack of 8, the largest alignment there is,
-    // changes nothing; another value gets a TODO.
-    std::vector<std::pair<uint32_t, uint32_t>> packedRanges;
-    std::vector<int> packStack;
-    int pack = 0; // 0: the default
-    uint32_t packedSince = 0;
+    // `#pragma pack`, from each #pragma pack to the next (notePack): a class defined under pack(1) is [[packed]]
+    // (Tile, ImmutableStringTemplate, PropertyTree), one under another pack [[packed(N)]] (packClass).
+    std::vector<std::tuple<uint32_t, uint32_t, int>> packRanges; // the parts of the file with a pack, and its value
+    std::vector<std::pair<std::string, int>> packStack;            // push's: its label and the pack it saved
+    int pack = 0;                                                  // since packSince; 0: the default
+    uint32_t packSince = 0;
     std::set<std::string> replacedFunctions;  // qualified names whose definitions were found and removed
     std::set<std::string> replacedVariables;  // the same, of variables
     std::vector<Edit> edits;
@@ -3887,11 +6236,22 @@
     // The `fallthrough;` walkSwitchBody inserted before a label (its offset) after the statement at an offset: a
     // macro's use there ends its case when its expansion ends with the case's break (see withdrawFallthrough).
     std::map<uint32_t, uint32_t> fallthroughAfterUse;
+    // The offsets of the statements that end a group of a switch's body, its statements (walkSwitchBody): a macro's
+    // use there whose expansion ends with a `break;` at its top level ends its case with it (Blender's
+    // node_shader_vector_transform.cc: `case WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion ends `} break;`).
+    std::set<uint32_t> caseEndingStatements;
     // The switches whose bodies have a label nested in another statement (noteNestedCaseLabels), their text's
     // [begin, end), innermost first; and per function (its range's begin, UINT32_MAX outside one) how many switches
     // rewriteNestedCaseLabels gave labels of the function, for their names.
     std::vector<std::pair<uint32_t, uint32_t>> nestedLabelSwitches;
     std::map<uint32_t, int> nestedLabelSwitchCount;
+    // The default template arguments carried from a declaration in this file to its definition (carryTemplateDefault):
+    // where each goes, and the declaration's text of it, [begin, end), whose conversion run() writes there.
+    struct SameFileTemplateDefault
+    {
+      uint32_t at = 0, begin = 0, end = 0;
+    };
+    std::vector<SameFileTemplateDefault> sameFileTemplateDefaults;
     std::vector<ClassDecl*> classStack; // the classes whose members convertDecls is in, outermost first
     // The identifiers of allocator arguments dropped from std container types (convertTokens), by
     // offset: a template parameter used only there goes from its header too (dropAllocatorParameters).
@@ -3907,6 +6267,7 @@
     std::vector<std::string> todos; // "line: text"
     std::vector<std::string> errors; // "line: text": what the conversion has no kpp for, each an error of the conversion
     bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
+    bool googleTests = false; // it includes GoogleTest's, itself or through headers of the conversion: the same
     std::string_view text;
     const std::vector<Token>& toks;
   };

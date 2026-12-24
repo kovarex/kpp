@@ -2,6 +2,9 @@
 // body in Codegen/Emitter.hpp. A translation unit of its own since 2026-11-05 (codegen.cpp split,
 // stage 2), moved without a change.
 #include "Emitter.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 
@@ -53,85 +56,27 @@ auto codegen::Emitter::valueParamType(Decl* param, Node* arg, Decl* context, con
   return types.intType();
 }
 
-auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* at) -> TemplateArgs
+auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* holder, Node* at) -> TemplateArgs
 {
-  TemplateArgs args, none;
-  Decl* context = constContext ? constContext : typingContext();
-  const NamePart& last = n->name.last();
-  std::vector<const Ty*> packElements;
-  size_t count = v->templateParams.size();
-  auto* lastParam = count ? static_cast<TemplateParamDecl*>(v->templateParams[count - 1]) : nullptr;
-  for (size_t i = 0; i < last.templateArgs.size(); ++i)
-  {
-    Node* arg = last.templateArgs[i];
-    Decl* param = i < count ? v->templateParams[i] : lastParam && lastParam->isPack ? lastParam : nullptr;
-    const Ty* t = nullptr;
-    if (arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `tally<Color::Red>`: a name the parser read as a type
-    else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
-      t = global.typeOfAstIn(static_cast<Type*>(arg), context, currentArgs ? *currentArgs : none);
-    else if (std::optional<int64_t> c = evalConst(static_cast<Expr*>(arg)))
-    {
-      if (const Ty* of = valueParamType(param, arg, context, currentArgs ? *currentArgs : none))
-        t = types.valueType(of, *c);
-    }
-    else if (param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `takes<Code{7}>`: an object, the value an instance takes
-    if (!t || !t->isKnown())
-      unsupported(at, "an argument of " + qualifiedName(v) + " that is not a type or a constant");
-    if (lastParam && lastParam->isPack && i + 1 >= count)
-      packElements.push_back(t);
-    else if (i < count)
-      args.pairs.push_back({v->templateParams[i], t});
-    else
-      unsupported(at, "more arguments than " + qualifiedName(v) + " has parameters");
-  }
-  if (lastParam && lastParam->isPack)
-    args.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-  // Fill in default arguments for parameters not covered by the written arguments.
-  for (size_t i = args.pairs.size(); i < count; ++i)
-  {
-    auto* param = static_cast<TemplateParamDecl*>(v->templateParams[i]);
-    if (param->defaultArg)
-    {
-      const Ty* t = nullptr;
-      if (param->isType && uint8_t(param->defaultArg->kind) <= uint8_t(NodeKind::PackType))
-        t = global.typeOfAstIn(static_cast<Type*>(param->defaultArg), v, args); // `class U = T`: the parameters before it
-      else
-      {
-        ParsedFile* saved = currentFile;
-        ConstContextScope inTemplate(*this, v);
-        ArgsScope withArgs(*this, &args);
-        currentFile = v->file ? v->file : currentFile;
-        std::optional<int64_t> c = evalConst(static_cast<Expr*>(param->defaultArg));
-        currentFile = saved;
-        if (const Ty* of = c ? valueParamType(param, param->defaultArg, v, args) : nullptr)
-          t = types.valueType(of, *c);
-      }
-      if (t && t->isKnown())
-      {
-        args.pairs.push_back({param, t});
-        continue;
-      }
-    }
-    unsupported(at, "the variable template " + qualifiedName(v) + " used without all its arguments");
-  }
-  return args;
+  // (Until 2026-12-22 read here apart from the evaluator's, which gives the value: `width<bool(flag)>` had an object beside
+  // `width<true>`'s, and a member's default that names the class's parameter one beside that of the argument written, so that
+  // the addresses of one variable differed, silently.)
+  TemplateArgs none, own;
+  bool layoutFailed = false;
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
+  const bool known = global.variableTemplateArgs(n, v, holder, currentFile, constContext ? constContext : typingContext(), currentArgs ? *currentArgs : none,
+                                                 foldHooks(at, layoutFailed), own);
+  if (!known && layoutFailed)
+    throw Unsupported{}; // (the failed layout reported itself)
+  if (!known)
+    unsupported(at, "the variable template " + writtenName(v) + " of arguments that are not types and constants it takes");
+  return own;
 }
 
 auto codegen::Emitter::foldArith() -> ConstArith
 {
   return ConstArith{types, ConstMode::Fold, nullptr, [this](const Ty* e) { return e->decl ? enumUnderlying(e) : nullptr; }};
-}
-
-auto codegen::Emitter::constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t) -> bool
-{
-  if (((v->flags | def->flags) & DF_Constexpr) != 0)
-    return true;
-  // `static const int size = A * B;` in its class: an integral (or enumeration) member's initializer there is a
-  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup.
-  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static);
-  return inClass && t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool || t->kind == TyKind::Enum);
 }
 
 auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
@@ -235,6 +180,12 @@ auto codegen::Emitter::memberOffset(const Ty* t, Decl* m, Node* at, int depth) -
   auto start = [&](uint32_t index) { return fieldStart(info, index, at); };
   if (auto it = info.fieldIndex.find(m); it != info.fieldIndex.end())
     return info.isUnion ? 0 : start(it->second);
+  // A member of an anonymous struct or union (`union { struct { f32 R, G, B, A; }; f32 RGBA[4]; };`, Unreal's FLinearColor
+  // in UHT's `offsetof(FLinearColor, G)`): its place in that member, which is laid out under this class's arguments.
+  Span<const Ty*> classArgs = info.anonymous.empty() ? Span<const Ty*>{} : canonicalClass(t, at)->args;
+  for (const auto& [anon, index] : info.anonymous)
+    if (std::optional<uint64_t> inner = memberOffset(types.classType(anon, classArgs), m, at, depth + 1))
+      return (info.isUnion ? 0 : start(index)) + *inner;
   for (const auto& [base, index] : info.bases)
     if (index < info.fieldTypes.size())
       if (std::optional<uint64_t> inner = memberOffset(info.fieldTypes[index], m, at, depth + 1))
@@ -250,8 +201,34 @@ auto codegen::Emitter::evalConst(Expr* e, int) -> std::optional<int64_t>
   return v->i;
 }
 
+auto codegen::Emitter::requiredInteger(Expr* e) -> std::optional<int64_t>
+{
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
+  GlobalScope::clearConstantReason();
+  return evalConst(e);
+}
+
+auto codegen::Emitter::notConstant(Node* at, const std::string& what) -> void
+{
+  if (std::string why = GlobalScope::constantReason(); !why.empty())
+    fail(at, what + ": " + why);
+  unsupported(at, what);
+}
+
+auto codegen::Emitter::lengthReason(Type* declared) -> std::string
+{
+  for (; declared && declared->kind == NodeKind::ArrayType; declared = static_cast<ArrayType*>(declared)->element)
+    if (Expr* length = static_cast<ArrayType*>(declared)->size; length && !requiredInteger(length))
+      if (std::string why = GlobalScope::constantReason(); !why.empty())
+        return ": " + why;
+  return {};
+}
+
 auto codegen::Emitter::evalCondition(Expr* e) -> std::optional<bool>
 {
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
   std::optional<ConstValue> v = foldConst(e);
   return v && (v->isScalar() || v->isPointer()) ? std::optional<bool>(v->truthy()) : std::nullopt;
 }
@@ -338,6 +315,14 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   if (e && e->file)
     currentFile = e->file;
   ConstContextScope context(*this, e); // `B = A + 1` names the enumeration's own A
+  // An enumeration no template holds is evaluated without the arguments of the code that asked for it first: the evaluator
+  // looks their parameters' names up before the enumeration's file does, so `Train = VehicleType::Begin` asked for in an
+  // instance of `template<typename VehicleType>` read VehicleType as that instance's class, which has no Begin (OpenTTD's
+  // CFollowTrackT), and failed on whichever emitter asked first there; the values are cached by the enumerator alone.
+  bool templated = false;
+  for (Decl* p = e; p && !templated; p = p->parent)
+    templated = !p->templateParams.empty();
+  ArgsScope args(*this, templated ? currentArgs : nullptr);
   if (e)
     for (Decl* d : e->enumerators)
     {
@@ -538,7 +523,7 @@ auto codegen::Emitter::wideStringConstant(const std::string& utf8, int bits) -> 
   units.push_back(0);
   std::string unit = bits == 16 ? "i16" : "i32", elements;
   for (size_t i = 0; i < units.size(); ++i)
-    elements += std::string(i ? ", " : "") + unit + " " + std::to_string(units[i]);
+    append(elements, std::string(i ? ", " : ""), unit, " ", decimal(units[i]));
   std::string contents = "[" + std::to_string(units.size()) + " x " + unit + "] [" + elements + "]";
   auto [name, isNew] = constantName("@.wstr.", contents);
   if (isNew)
@@ -626,7 +611,7 @@ auto codegen::Emitter::parameterNamesConstant(FunctionDecl* function) -> std::st
   for (Decl* d : function->params)
   {
     auto* p = static_cast<ParamDecl*>(d);
-    contents += "ptr " + cStringConstant(p->name == UINT32_MAX ? std::string() : sym(p->name)) + ", ";
+    append(contents, "ptr ", cStringConstant(p->name == UINT32_MAX ? std::string() : sym(p->name)), ", ");
   }
   contents += "ptr null]";
   auto [name, isNew] = constantName("@.params.", contents);
@@ -637,13 +622,15 @@ auto codegen::Emitter::parameterNamesConstant(FunctionDecl* function) -> std::st
 
 auto codegen::Emitter::useVtable(const StructInfo& info) -> void
 {
-  auto lock = sharedLock();
-  if (info.vtableText.empty())
+  if (info.vtableText.empty()) // (a published layout's, which does not change)
     return;
-  noteTableUser(info.vtableName);
-  if (!vtablesIn[currentModule].insert(info.vtableName).second)
-    return;
-  moduleDecls[currentModule] += info.vtableText;
+  {
+    auto tables = tablesLock();
+    noteTableUser(info.vtableName);
+    if (!vtablesIn[currentModule].insert(info.vtableName).second)
+      return;
+    moduleDecls[currentModule] += info.vtableText;
+  }
   useDescriptor(info, false);
 }
 
@@ -661,7 +648,7 @@ auto codegen::Emitter::noteTableUser(const std::string& table) -> void
 auto codegen::Emitter::descriptorName(const std::string& descriptor) -> std::string
 {
   std::string n = newTemp();
-  fn += "  " + n + " = load ptr, ptr " + descriptor + "\n";
+  append(fn, "  ", n, " = load ptr, ptr ", descriptor, "\n");
   return n;
 }
 
@@ -669,7 +656,7 @@ auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
 {
   std::string key = irString(type);
   std::string name = "@\"kpp.typeid." + key + "\"";
-  auto lock = sharedLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
+  auto tables = tablesLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
   noteTableUser(name);
   if (!vtablesIn[currentModule].insert(name).second)
     return name;
@@ -716,7 +703,7 @@ auto codegen::Emitter::dynamicCast(NamedCastExpr* c, Expr* e) -> std::optional<V
                "null:\n  ret ptr null\n}\n";
     }
     std::string r = newTemp();
-    fn += "  " + r + " = call ptr @kpp.mostderived(ptr " + p.text + ")" + bundle() + "\n";
+    append(fn, "  ", r, " = call ptr @kpp.mostderived(ptr ", p.text, ")", bundle(), "\n");
     return Value{r, target, false};
   }
   if (!isClass(tcls))
@@ -741,14 +728,14 @@ auto codegen::Emitter::dynamicCast(NamedCastExpr* c, Expr* e) -> std::optional<V
     decls += dynamicCastFunctions();
   }
   std::string r = newTemp();
-  fn += "  " + r + " = call ptr @kpp.dyncast(ptr " + o.text + ", ptr " + source + ", ptr " + descriptor + ")" + bundle() + "\n";
+  append(fn, "  ", r, " = call ptr @kpp.dyncast(ptr ", o.text, ", ptr ", source, ", ptr ", descriptor, ")", bundle(), "\n");
   if (pointer)
     return Value{r, e->ty, false};
   // `dynamic_cast<const T&>(x)`: the T object itself (its members are called on it); an x that
   // is no T throws BadCast.
   std::string bad = newTemp(), okL = newLabel("dyncast.ok"), badL = newLabel("dyncast.bad");
-  fn += "  " + bad + " = icmp eq ptr " + r + ", null\n";
-  fn += "  br i1 " + bad + ", label %" + badL + ", label %" + okL + "\n";
+  append(fn, "  ", bad, " = icmp eq ptr ", r, ", null\n");
+  append(fn, "  br i1 ", bad, ", label %", badL, ", label %", okL, "\n");
   startBlock(badL);
   throwFromLibrary("throwBadCast", e, "dynamic_cast to a reference of an object that is none");
   blockTerminated = true;
@@ -870,7 +857,7 @@ auto codegen::Emitter::lineOperand(uint32_t line) -> std::string
   std::string name = "@\"" + function + ".line." + std::to_string(lineSlots++) + "\"";
   addOwnedEntry(name + " = private constant i32 " + std::to_string(line) + ", section \"" + section + "\", align 4\n");
   std::string value = newTemp();
-  fn += "  " + value + " = load i32, ptr " + name + "\n";
+  append(fn, "  ", value, " = load i32, ptr ", name, "\n");
   return value;
 }
 
@@ -904,7 +891,7 @@ auto codegen::Emitter::checksOverflow(Node* at) const -> bool
 auto codegen::Emitter::undefinedCheck(const std::string& failed, const std::string& what, Node* at) -> void
 {
   std::string bad = newLabel("ub.fail"), ok = newLabel("ub.ok");
-  fn += "  br i1 " + failed + ", label %" + bad + ", label %" + ok + "\n";
+  append(fn, "  br i1 ", failed, ", label %", bad, ", label %", ok, "\n");
   startBlock(bad);
   auto [line, column] = lineColumnOf(at->token);
   callAssertFailed(line, column, cStringConstant(what));
@@ -925,15 +912,15 @@ auto codegen::Emitter::checkFloatToInteger(const std::string& value, const Ty* f
   if (sizeOf(from, at) == 4)
   {
     v = newTemp();
-    fn += "  " + v + " = fpext float " + value + " to double\n";
+    append(fn, "  ", v, " = fpext float ", value, " to double\n");
   }
   double high = std::ldexp(1.0, int(isUnsigned ? bits : bits - 1));
   double low = isUnsigned ? -1.0 : -std::ldexp(1.0, int(bits - 1)) - (bits <= 52 ? 1.0 : 0.0);
   std::string above = newTemp(), below = newTemp(), inRange = newTemp(), out = newTemp();
-  fn += "  " + above + " = fcmp " + (!isUnsigned && bits > 52 ? "oge" : "ogt") + " double " + v + ", " + floatConstant(low, 64) + "\n";
-  fn += "  " + below + " = fcmp olt double " + v + ", " + floatConstant(high, 64) + "\n";
-  fn += "  " + inRange + " = and i1 " + above + ", " + below + "\n";
-  fn += "  " + out + " = xor i1 " + inRange + ", true\n";
+  append(fn, "  ", above, " = fcmp ", (!isUnsigned && bits > 52 ? "oge" : "ogt"), " double ", v, ", ", floatConstant(low, 64), "\n");
+  append(fn, "  ", below, " = fcmp olt double ", v, ", ", floatConstant(high, 64), "\n");
+  append(fn, "  ", inRange, " = and i1 ", above, ", ", below, "\n");
+  append(fn, "  ", out, " = xor i1 ", inRange, ", true\n");
   undefinedCheck(out, std::string("a floating value out of the range of ") + (toBool ? std::string("bool") : (isUnsigned ? "uint" : "int") + std::to_string(bits)), at);
 }
 
@@ -975,12 +962,12 @@ auto codegen::Emitter::callerLocation(const Ty* pt, Node* at) -> std::string
   // lambda first (which varies with the threads' order).
   Decl* writtenIn = lambdaContext ? lambdaContext->parent : nullptr;
   FunctionDecl* named = writtenIn && writtenIn->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(writtenIn) : currentFunction;
-  std::string function = named ? qualifiedName(named) : std::string();
-  fn += "  store ptr " + cStringConstant(programPathOf(currentFile)) + ", ptr " + gep(info.name, addr, 0) + "\n";
+  std::string function = named ? writtenName(named) : std::string();
+  append(fn, "  store ptr ", cStringConstant(programPathOf(currentFile)), ", ptr ", gep(info.name, addr, 0), "\n");
   std::string lineValue = lineOperand(line); // (its load first)
-  fn += "  store i32 " + lineValue + ", ptr " + gep(info.name, addr, 1) + "\n";
-  fn += "  store i32 " + std::to_string(column) + ", ptr " + gep(info.name, addr, 2) + "\n";
-  fn += "  store ptr " + cStringConstant(function) + ", ptr " + gep(info.name, addr, 3) + "\n";
+  append(fn, "  store i32 ", lineValue, ", ptr ", gep(info.name, addr, 1), "\n");
+  append(fn, "  store i32 ", decimal(column), ", ptr ", gep(info.name, addr, 2), "\n");
+  append(fn, "  store ptr ", cStringConstant(function), ", ptr ", gep(info.name, addr, 3), "\n");
   return addr;
 }
 
@@ -998,10 +985,10 @@ auto codegen::Emitter::conditionHolds(FunctionDecl* f) -> bool
   ParsedFile* saved = currentFile;
   currentFile = f->file;
   ConstContextScope context(*this, f);
-  std::optional<int64_t> v = evalConst(f->condition);
+  std::optional<int64_t> v = requiredInteger(f->condition);
   currentFile = saved;
   if (!v)
-    unsupported(f, "a conditional(...) whose condition is not a compile-time constant");
+    notConstant(f, "a conditional(...) whose condition is not a compile-time constant");
   return *v != 0;
 }
 
@@ -1026,6 +1013,8 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   }
   std::string declare = declareFromHeader(text);
   Shared::Definition definition = Shared::definitionOf(text);
+  if (!sh.definitionTexts)
+    Shared::outlineText(definition, sh.fullDebugInfo);
   definition.name = name;
   definition.owner = ownItself || owner.empty() ? name : owner;
   definition.counted = counted;
@@ -1045,9 +1034,11 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   {
     // The layouts it and its lambdas used (a call operator emitted on demand: what its
     // emission used, its writer's so far included; emitted again with its writer).
+    // (copied at its size: the session keeps every definition, and the buffer, grown by every use, is reused)
     std::sort(layoutsNow.begin(), layoutsNow.end());
-    layoutsNow.erase(std::unique(layoutsNow.begin(), layoutsNow.end()), layoutsNow.end());
-    definition.layouts = std::move(layoutsNow);
+    definition.layouts.assign(layoutsNow.begin(), std::unique(layoutsNow.begin(), layoutsNow.end()));
+    for (const Ty* t : definition.layouts)
+      definition.layoutBits |= types.unqualified(t) == t ? Shared::listBit(t) : ~uint64_t(0);
     layoutsNow.clear();
   }
   if ((name == owner || onDemand) && !positionsNow.empty())
@@ -1055,8 +1046,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // The positions it and its lambdas hold (a global's constructor: its own; an operator emitted on demand: its own, emitted
     // again with its writer).
     std::sort(positionsNow.begin(), positionsNow.end());
-    positionsNow.erase(std::unique(positionsNow.begin(), positionsNow.end()), positionsNow.end());
-    definition.positions = std::move(positionsNow);
+    definition.positions.assign(positionsNow.begin(), std::unique(positionsNow.begin(), positionsNow.end()));
     positionsNow.clear();
   }
   if ((!ownItself || globalInit) && (name == owner || onDemand) && !inlinedNow.empty())
@@ -1064,15 +1054,20 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // The function's own definition, its emission done: what it and its lambdas inlined. (What
     // an operator emitted on demand inlined emits its writer again, and the operator with it.)
     std::sort(inlinedNow.begin(), inlinedNow.end());
-    inlinedNow.erase(std::unique(inlinedNow.begin(), inlinedNow.end()), inlinedNow.end());
-    definition.inlined = std::move(inlinedNow);
+    definition.inlined.assign(inlinedNow.begin(), std::unique(inlinedNow.begin(), inlinedNow.end()));
+    definition.inlinedBits = Shared::listBits(definition.inlined);
     inlinedNow.clear();
     if (!ownOperator && !globalInit)
       definition.emitted = std::make_unique<Instantiation>(
         onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
   }
-  else if (!ownItself && name == owner && !onDemand && (!emittingNow.args.empty() || emittingNow.classTy || !definition.layouts.empty()))
-    definition.emitted = std::make_unique<Instantiation>(emittingNow); // an instance, or a user of layouts: emitted again when they change
+  else if (!ownItself && name == owner && !onDemand &&
+           (!emittingNow.args.empty() || emittingNow.classTy || !definition.layouts.empty() || declaredInFunction(emittingNow.f)))
+    // An instance, or a user of layouts: emitted again when they change. And a member function of a class that a function
+    // declares, which goes with that function's body (rebuildModules, goneDecl). Until 2026-12-22 a static one that used no
+    // class had no record, and stayed: an edit of its body changed nothing, silently (spec
+    // kpp/server_static_member_function_of_a_local_class_follows_its_edit).
+    definition.emitted = std::make_unique<Instantiation>(emittingNow);
   else if (onDemand && !ownOperator && !definition.layouts.empty())
     definition.emitted = std::make_unique<Instantiation>(Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0});
   if (!ownItself && !ownOperator && !definition.emitted && !definition.positions.empty())
@@ -1097,6 +1092,20 @@ auto codegen::Emitter::forgetLayoutAnswers() -> void
   bitwiseAssignment.clear();
   lvalueBitfield = {nullptr, nullptr}; // (a place in a layout that may go)
   droppedLayouts.clear();              // (nothing points into them once the answers above go)
+}
+
+auto codegen::Emitter::forgetDeclarationAnswers() -> void
+{
+  // Until 2026-12-14 they outlived the build that took them, in an emitter the session keeps: `Nest n{{.x = 3}};` went on
+  // building its Nest from a B after an edit made A the aggregate naming x and B no aggregate, silently
+  // (kpp/server_constructor_a_brace_list_picks_follows_an_edit_of_its_classes); a pointer to a member function of a class
+  // whose empty first base had a data member added was refused, its second base still taken to be at the start
+  // (kpp/server_pointer_to_a_member_function_follows_a_member_added_to_an_empty_base); an object whose member was made a
+  // pointer to a data member was zeroed without its -1
+  // (kpp/server_zeroed_object_holding_a_pointer_to_a_data_member_follows_its_member_s_type).
+  constructors.clear();
+  dataMemberPointerHolders.clear();
+  baseAtOffsetCache.clear();
 }
 
 auto codegen::Emitter::noteLayout(const Ty* classTy) -> void
@@ -1165,7 +1174,7 @@ auto codegen::Emitter::declareFromHeader(const std::string& text) -> std::string
     size_t pct = one.rfind(" %");
     if (pct != std::string::npos)
       one = one.substr(0, pct);
-    params += (params.empty() ? "" : ", ") + one;
+    append(params, (params.empty() ? "" : ", "), one);
     p = comma + 2;
   }
   std::string head = text.substr(7, nameEnd - 7);
@@ -1197,24 +1206,41 @@ auto codegen::Emitter::finishStubRuntime() -> void
     decls += "declare void @abort()\n";
   // (Windows: the report in a windowed program's error dialog too, without its line's end)
   std::string dialog = sh.target.windows() ? failureDialogText(line, "ptr %what") + failureDialog() : "";
-  shared += sharedComdat("@kpp_missing") +
-            std::string(kppMissingHeader) + "\nentry:\n" + failureDialogBuffer() +
-            "  %f = call i32 @fflush(ptr null)\n" + // (every stream first: the program's own output comes before the message)
-            err + "  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %what)\n"
-            "  %f2 = call i32 @fflush(ptr %err)\n" + dialog + "  call void @abort()\n  unreachable\n}\n";
+  append(shared, sharedComdat("@kpp_missing"),
+            std::string(kppMissingHeader), "\nentry:\n", failureDialogBuffer(),
+            "  %f = call i32 @fflush(ptr null)\n", // (every stream first: the program's own output comes before the message)
+            err, "  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", format, ", ptr %what)\n"
+            "  %f2 = call i32 @fflush(ptr %err)\n", dialog, "  call void @abort()\n  unreachable\n}\n");
+}
+
+auto codegen::Emitter::declaredFunction(std::string_view line) -> std::string_view
+{
+  size_t at = line.find('@');
+  if (at == std::string_view::npos || at + 1 >= line.size())
+    return {};
+  size_t end = line[at + 1] == '"' ? line.find('"', at + 2) : line.find('(', at);
+  return end == std::string_view::npos ? std::string_view() : line.substr(at, end + (line[at + 1] == '"') - at);
+}
+
+auto codegen::Emitter::declaredName(std::string_view line) -> std::string_view
+{
+  if (line.starts_with("declare "))
+    return declaredFunction(line);
+  size_t equals = line.starts_with('@') ? line.find(" = ") : std::string_view::npos;
+  if (equals == std::string_view::npos)
+    return {};
+  std::string_view linkage = line.substr(equals + 3);
+  return linkage.starts_with("external ") || linkage.starts_with("extern_weak ") ? line.substr(0, equals) : std::string_view();
 }
 
 auto codegen::Emitter::declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out) -> bool
 {
   if (line.rfind("declare ", 0) != 0)
     return false;
-  size_t at = line.find('@');
-  if (at == std::string_view::npos)
+  std::string name(declaredFunction(line));
+  if (name.empty())
     return false;
-  size_t nameEnd = line[at + 1] == '"' ? line.find('"', at + 2) + 1 : line.find('(', at);
-  if (nameEnd == std::string_view::npos)
-    return false;
-  std::string name(line.substr(at, nameEnd - at));
+  size_t at = line.find('@'), nameEnd = at + name.size();
   const unsigned* in = sh.moduleDefining(name);
   if (in && *in == k && !(programNames && programNames->count(name)))
     return true;
@@ -1233,40 +1259,43 @@ auto codegen::Emitter::declsFor(unsigned k, bool types, const NameViewKeySet* pr
   std::string out;
   const std::string& decls = this->decls.text;
   out.reserve(decls.size()); // (it grew from nothing to nearly all of it in every module, each step a copy)
-  size_t pos = 0;
-  while (pos < decls.size())
+  auto forEachLine = [&](auto&& f)
   {
-    size_t end = decls.find('\n', pos);
-    if (end == std::string::npos)
-      end = decls.size();
-    std::string_view line(decls.data() + pos, end - pos);
-    if (!(!types && isTypeLine(line)) && !declarationLeftOut(k, line, programNames, out))
+    for (size_t pos = 0; pos < decls.size();)
     {
-      out.append(line);
-      out += '\n';
+      size_t end = decls.find('\n', pos);
+      if (end == std::string::npos)
+        end = decls.size();
+      f(std::string_view(decls.data() + pos, end - pos));
+      pos = end + 1;
     }
-    pos = end + 1;
-  }
+  };
+  auto write = [&](std::string_view line)
+  {
+    out.append(line);
+    out += '\n';
+  };
+  // The types first, as in moduleText: LLVM reads a constant of a struct only after the struct's type line, and the sorted
+  // declarations have a literal's (`$.data.X = comdat any`) before the types. Until 2026-12-21 a program written as one
+  // module (--emit-llvm, --modules 1) with a constant list of structs was refused, "initializer with struct type has wrong
+  // # elements" (OpenTTD's NWidgetPart lists).
+  if (types)
+    forEachLine([&](std::string_view line)
+    {
+      if (isTypeLine(line))
+        write(line);
+    });
+  forEachLine([&](std::string_view line)
+  {
+    if (!isTypeLine(line) && !declarationLeftOut(k, line, programNames, out))
+      write(line);
+  });
   return out;
 }
 
 auto codegen::Emitter::declaredIn(std::string_view text, NameKeySet& out) -> void
 {
-  for (size_t pos = 0; pos < text.size();)
-  {
-    size_t end = text.find('\n', pos);
-    if (end == std::string_view::npos)
-      end = text.size();
-    std::string_view line = text.substr(pos, end - pos);
-    if (line.rfind("declare ", 0) == 0)
-      if (size_t at = line.find('@'); at != std::string_view::npos)
-      {
-        size_t nameEnd = line[at + 1] == '"' ? line.find('"', at + 2) + 1 : line.find('(', at);
-        if (nameEnd != std::string_view::npos && nameEnd > at)
-          out.insert(std::string(line.substr(at, nameEnd - at)));
-      }
-    pos = end + 1;
-  }
+  forEachDeclared(text, [&](std::string_view name) { out.insert(std::string(name)); });
 }
 
 auto codegen::Emitter::typeLengthIn(std::string_view text) -> size_t
@@ -1339,62 +1368,138 @@ auto codegen::Emitter::localLine(std::string_view line) -> bool
 }
 
 // A unit of the shared texts a release build's module carries only where its texts reach it (Shared::reachShared): a
-// global's definition (not an external declaration), a comdat, a function's definition. Never one of LLVM's own globals,
-// nor one placed in a section by name or appended to: what the linker keeps whether a name reaches it or not.
+// global's definition or declaration, a comdat, a function's definition or declaration. Never one of LLVM's own globals,
+// nor one placed in a section by name or appended to: what the linker keeps whether a name reaches it or not. (Until
+// 2026-12-22 every module had all the declarations of functions and variables defined elsewhere: the program's first call
+// of a C function changed all of the modules' texts, and each was compiled again.)
 static bool reachableUnit(std::string_view unit)
 {
   if (unit.find(" section \"") != std::string_view::npos || unit.find(" appending ") != std::string_view::npos)
     return false;
-  if (unit.starts_with("define "))
+  if (unit.starts_with("define ") || unit.starts_with("declare "))
     return true;
   if (unit.starts_with("$"))
     return unit.find(" = comdat ") != std::string_view::npos;
-  size_t eq = unit.find(" = ");
-  if (!unit.starts_with("@") || eq == std::string_view::npos || unit.starts_with("@llvm.") || unit.starts_with("@\"llvm."))
-    return false;
-  // (an external declaration names a global defined elsewhere: carried as declarations are)
-  std::string_view rest = unit.substr(eq + 3);
-  std::string_view head = rest.substr(0, std::min(rest.find("global "), rest.find("constant ")));
-  return head.find("external") == std::string_view::npos && head.find("extern_weak") == std::string_view::npos;
+  return unit.starts_with("@") && unit.find(" = ") != std::string_view::npos && !unit.starts_with("@llvm.") && !unit.starts_with("@\"llvm.");
 }
 
 auto codegen::Emitter::prepareModuleTexts() -> void
 {
-  declaredIn(decls.text, sharedDeclared);
-  // The program functions the shared declarations name (a function's address in a shared global's
-  // constant data), which every module but the defining one declares (moduleText): a kpp function's
-  // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
-  // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
-  // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
-  const std::string& shared = decls.text;
-  irNamesIn(shared, [&](size_t at, size_t length)
+  // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
+  // (DICompileUnit's LineTablesOnly) put no metadata on a global's line. (A release build's ThinLTO
+  // imports constants into the modules that read them: not changed here.)
+  sh.homeGlobals = moduleCount > 1 && sh.importableModules == 0;
+  // (Again after a server's layout edit rewrote type lines in decls: the views below are into it.)
+  sh.homedGlobals.clear();
+  sh.homedComdats.clear();
+  sh.namedByShared.clear();
+  sh.homeNames.clear();
+  sh.declUnits.clear();
+  sh.declUnitsCopied = 0;
+  sh.declUnitNames.clear();
+  sh.homeNameGlobals.clear();
+  sh.homeNameDeclared.clear();
+  sh.namedBySharedGlobals.clear();
+  sh.namedBySharedDeclared.clear();
+  sh.sharedReferences.clear();
+  // Three parts that share nothing, at once: the shared declarations' scans (the functions they declare and name, the type
+  // lines) and the homed globals' on a thread each, beside the debug classes' definitions here, which take the emitters'
+  // threads. Each part reads `decls`' text, finished before, and writes its own tables. (One after another, the scans were
+  // about 25 ms of the game's debug build on one thread, every other core idle.) An exception of a scan's is thrown here
+  // once both are joined, after this thread's own.
+  std::exception_ptr scanFailed[2];
+  auto scanning = [&](std::exception_ptr& failed, auto scan)
   {
-    if (length < 2 || shared[at + 1] == '.')
-      return; // (`@.str`, `@.data.`: the constants, never a function)
-    std::string name = shared.substr(at, length);
-    if (definedIn.count(name) && !sharedDeclared.count(name))
-      sh.sharedReferences.insert(name);
-  });
-  std::string_view text = decls.text;
-  for (size_t pos = 0; pos < text.size();)
-  {
-    size_t end = text.find('\n', pos);
-    if (end == std::string_view::npos)
-      end = text.size();
-    std::string_view line = text.substr(pos, end - pos);
-    if (isTypeLine(line))
+    return std::thread([&failed, scan]() mutable
     {
-      sh.typeIndex.emplace(line.substr(0, line.find(" = type ")), uint32_t(sh.typeLines.size()));
-      sh.typeLines.push_back({line, {}});
-    }
-    pos = end + 1;
-  }
-  for (Shared::TypeLine& t : sh.typeLines)
-    typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
-    {
-      if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
-        t.uses.push_back(it->second);
+      try
+      {
+        scan();
+      }
+      catch (...)
+      {
+        failed = std::current_exception();
+      }
     });
+  };
+  struct Joined
+  {
+    ~Joined()
+    {
+      for (std::thread& t : threads)
+        if (t.joinable())
+          t.join();
+    }
+
+    std::vector<std::thread> threads;
+  } scans;
+  scans.threads.reserve(2);
+  scans.threads.push_back(scanning(scanFailed[0], [this]
+  {
+    declaredIn(decls.text, sharedDeclared);
+    // The program functions the shared declarations name (a function's address in a shared global's
+    // constant data), which every module but the defining one declares (moduleText): a kpp function's
+    // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
+    // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
+    // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
+    // Where globals are homed, a module declares those of the globals it defines alone (HeadNames::homeReferences).
+    const std::string& shared = decls.text;
+    if (!sh.homeGlobals)
+      irNamesIn(shared, [&](size_t at, size_t length)
+      {
+        if (length < 2 || shared[at + 1] == '.')
+          return; // (`@.str`, `@.data.`: the constants, never a function)
+        std::string name = shared.substr(at, length);
+        if (definedIn.count(name) && !sharedDeclared.count(name))
+          sh.sharedReferences.insert(name);
+      });
+    std::string_view text = decls.text;
+    for (size_t pos = 0; pos < text.size();)
+    {
+      size_t end = text.find('\n', pos);
+      if (end == std::string_view::npos)
+        end = text.size();
+      std::string_view line = text.substr(pos, end - pos);
+      if (isTypeLine(line))
+      {
+        sh.typeIndex.emplace(line.substr(0, line.find(" = type ")), uint32_t(sh.typeLines.size()));
+        sh.typeLines.push_back({line, {}});
+      }
+      pos = end + 1;
+    }
+    for (Shared::TypeLine& t : sh.typeLines)
+      typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
+      {
+        if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
+          t.uses.push_back(it->second);
+      });
+  }));
+  if (sh.homeGlobals)
+    scans.threads.push_back(scanning(scanFailed[1], [this]
+    {
+      sh.homeNames.assign(moduleCount, {});
+      std::string_view text = decls.text;
+      for (size_t pos = 0; pos < text.size();)
+      {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos)
+          end = text.size();
+        std::string_view line = text.substr(pos, end - pos);
+        pos = end + 1;
+        std::string_view name;
+        if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
+        {
+          unsigned home = homeOf(name, moduleCount);
+          sh.homedGlobals.emplace(name, Shared::HomedGlobal{home, std::move(declaration)});
+          sh.homedComdats.emplace(name.substr(1), home); // (its `$` line names it without the `@`)
+          std::string_view initializer = line.substr(name.size());
+          irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
+        }
+        else if (!line.empty() && line[0] != '$' && line[0] != '%' && declaredName(line).empty()) // (a declaration names itself alone)
+          irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
+      }
+      homeDeclUnits();
+    }));
   // A release build's shared units by the names that define them and the names they use (Shared::reachShared), and the
   // names the lines every module keeps use.
   sh.reachShared = moduleCount > 1 && sh.importableModules != 0;
@@ -1427,21 +1532,21 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   // assembly), calls kpp_missing, which no module's own text names)
   if (sh.reachShared && sh.stubMissing)
     sh.reachRoots.push_back("kpp_missing");
-  // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
-  // (DICompileUnit's LineTablesOnly) put no metadata on a global's line. (A release build's ThinLTO
-  // imports constants into the modules that read them: not changed here.)
-  sh.homeGlobals = moduleCount > 1 && sh.importableModules == 0;
-  // (Again after a server's layout edit rewrote type lines in decls: the views below are into it.)
-  sh.homedGlobals.clear();
-  sh.homedComdats.clear();
-  sh.namedByShared.clear();
-  sh.homeNames.clear();
   if (sh.fullDebugInfo)
     homeDebugClasses();
   findDebugValueClasses(); // (every build: the driver checks their debugValue)
-  if (!sh.homeGlobals)
-    return;
-  sh.homeNames.assign(moduleCount, {});
+  for (std::thread& t : scans.threads)
+    t.join();
+  for (const std::exception_ptr& failed : scanFailed)
+    if (failed)
+      std::rethrow_exception(failed);
+}
+
+auto codegen::Emitter::homeDeclUnits() -> void
+{
+  using Kind = Shared::DeclUnit::Kind;
+  std::string_view text = decls.text;
+  std::vector<Shared::DeclUnit>& units = sh.declUnits;
   for (size_t pos = 0; pos < text.size();)
   {
     size_t end = text.find('\n', pos);
@@ -1449,81 +1554,127 @@ auto codegen::Emitter::prepareModuleTexts() -> void
       end = text.size();
     std::string_view line = text.substr(pos, end - pos);
     pos = end + 1;
-    std::string_view name;
-    if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
-    {
-      unsigned home = homeOf(name, moduleCount);
-      sh.homedGlobals.emplace(name, Shared::HomedGlobal{home, std::move(declaration)});
-      sh.homedComdats.emplace(name.substr(1), home); // (its `$` line names it without the `@`)
-      std::string_view initializer = line.substr(name.size());
-      irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
-    }
-    else if (!line.empty() && line[0] != '$' && line[0] != '%')
-      irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
-  }
-}
-
-auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const NameKeySet& seen)
-  -> std::string
-{
-  NameViewKeySet needed;
-  auto need = [&](std::string_view name)
-  {
-    if (auto it = sh.homedGlobals.find(name); it != sh.homedGlobals.end() && it->second.home != k)
-      needed.insert(it->first);
-  };
-  for (const std::string& name : seen)
-    need(name);
-  for (std::string_view name : sh.homeNames[k])
-    need(name);
-  for (std::string_view name : sh.namedByShared)
-    need(name);
-  const std::string& decls = this->decls.text;
-  std::string out;
-  out.reserve(decls.size());
-  for (size_t pos = 0; pos < decls.size();)
-  {
-    size_t end = decls.find('\n', pos);
-    if (end == std::string::npos)
-      end = decls.size();
-    std::string_view line(decls.data() + pos, end - pos);
-    pos = end + 1;
-    // declsFor's lines (no type definitions: moduleText writes those the module uses), read here at once
-    // (a copy of nearly all the shared declarations for each module, grown a step at a time, was the
-    // assembly's largest wait on the heap); a stub declsFor makes goes in as it is.
-    if (isTypeLine(line) || declarationLeftOut(k, line, programNames, out))
-      continue;
-    if (!line.empty() && line[0] == '$')
+    Shared::DeclUnit unit{line, Kind::Copy, 0};
+    if (isTypeLine(line))
+      unit.kind = Kind::Type;
+    else if (std::string_view name = declaredName(line); !name.empty())
+      unit = {line, Kind::Declare, sh.declUnitNames.emplace(name, uint32_t(sh.declUnitNames.size())).first->second};
+    else if (!line.empty() && line[0] == '$')
     {
       // `$name = comdat any`: the homed global's comdat only where it is defined
       size_t eq = line.find(" = comdat ");
       if (eq != std::string_view::npos)
-        if (auto it = sh.homedComdats.find(line.substr(1, eq - 1)); it != sh.homedComdats.end() && it->second != k)
-          continue;
+        if (auto it = sh.homedComdats.find(line.substr(1, eq - 1)); it != sh.homedComdats.end())
+          unit = {line, Kind::Comdat, it->second};
     }
     else if (!line.empty() && line[0] == '@')
     {
       size_t eq = line.find(" = ");
       if (eq != std::string_view::npos)
         if (auto it = sh.homedGlobals.find(line.substr(0, eq)); it != sh.homedGlobals.end())
-        {
-          if (it->second.home == k)
-          {
-            // The one definition: weak_odr, not linkonce_odr, which an optimizer drops where its
-            // own module does not read it (a debug build with --optimize: the other modules'
-            // declarations were then left undefined), as the destructor helpers' homes are.
-            static constexpr std::string_view linkonce = " = linkonce_odr ";
-            out.append(line.substr(0, eq));
-            out += " = weak_odr ";
-            out.append(line.substr(eq + linkonce.size()));
-          }
-          else if (needed.count(it->first))
-            out += it->second.declaration;
-          else
-            continue;
-          out += '\n';
+          unit = {line, Kind::Global, uint32_t(it - sh.homedGlobals.begin())};
+    }
+    if (unit.kind == Kind::Copy)
+    {
+      sh.declUnitsCopied += line.size() + 1;
+      // (one unit with the Copy line before it: the lines between them, theirs, and its line's end, with the text)
+      if (!units.empty() && units.back().kind == Kind::Copy &&
+          units.back().text.data() + units.back().text.size() + 1 == line.data())
+      {
+        units.back().text = std::string_view(units.back().text.data(), units.back().text.size() + 1 + line.size());
+        continue;
+      }
+    }
+    units.push_back(unit);
+  }
+  auto placesOf = [&](const std::vector<std::string_view>& names, std::vector<uint32_t>& globals, std::vector<uint32_t>& others)
+  {
+    for (std::string_view name : names)
+      if (auto it = sh.homedGlobals.find(name); it != sh.homedGlobals.end())
+        globals.push_back(uint32_t(it - sh.homedGlobals.begin()));
+      else if (auto declared = sh.declUnitNames.find(name); declared != sh.declUnitNames.end())
+        others.push_back(declared->second);
+  };
+  sh.homeNameGlobals.assign(sh.homeNames.size(), {});
+  sh.homeNameDeclared.assign(sh.homeNames.size(), {});
+  for (size_t k = 0; k < sh.homeNames.size(); ++k)
+    placesOf(sh.homeNames[k], sh.homeNameGlobals[k], sh.homeNameDeclared[k]);
+  placesOf(sh.namedByShared, sh.namedBySharedGlobals, sh.namedBySharedDeclared);
+}
+
+auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared)
+  -> std::string
+{
+  using Kind = Shared::DeclUnit::Kind;
+  std::vector<char> needed(sh.homedGlobals.size(), 0);
+  auto need = [&](uint32_t g)
+  {
+    if (sh.homedGlobals.begin()[g].second.home != k)
+      needed[g] = 1;
+  };
+  for (uint32_t g = 0; g < named.size(); ++g)
+    if (named[g])
+      need(g);
+  for (uint32_t g : sh.homeNameGlobals[k])
+    need(g);
+  for (uint32_t g : sh.namedBySharedGlobals)
+    need(g);
+  for (const std::vector<uint32_t>* places : {&sh.homeNameDeclared[k], &sh.namedBySharedDeclared})
+    for (uint32_t d : *places)
+      declared[d] = 1;
+  // (room for the lines every module has and those this one chooses, without growing: the declarations and comdats counted
+  // in whole, the globals as this module writes them)
+  size_t room = sh.declUnitsCopied;
+  for (const Shared::DeclUnit& unit : sh.declUnits)
+    if (unit.kind == Kind::Declare ? declared[unit.which] != 0 : unit.kind == Kind::Comdat)
+      room += unit.text.size() + 1;
+    else if (unit.kind == Kind::Global)
+    {
+      const Shared::HomedGlobal& g = sh.homedGlobals.begin()[unit.which].second;
+      room += g.home == k ? unit.text.size() + 1 : needed[unit.which] ? g.declaration.size() + 1 : 0;
+    }
+  std::string out;
+  out.reserve(room);
+  // declsFor's lines (no type definitions: moduleText writes those the module uses); a stub declsFor makes goes in as it is.
+  for (const Shared::DeclUnit& unit : sh.declUnits)
+  {
+    std::string_view line = unit.text;
+    switch (unit.kind)
+    {
+      case Kind::Type:
+        continue;
+      case Kind::Declare:
+        // (--stub-missing: every module has the stubs, the program piece that calls one was handed over with its declaration)
+        if ((!declared[unit.which] && !sh.stubMissing) || declarationLeftOut(k, line, programNames, out) || !declared[unit.which])
           continue;
+        break;
+      case Kind::Comdat:
+        if (unit.which != k)
+          continue;
+        break;
+      case Kind::Global:
+      {
+        const Shared::HomedGlobal& g = sh.homedGlobals.begin()[unit.which].second;
+        if (g.home == k)
+        {
+          // The one definition: weak_odr, not linkonce_odr, which an optimizer drops where its
+          // own module does not read it (a debug build with --optimize: the other modules'
+          // declarations were then left undefined), as the destructor helpers' homes are.
+          static constexpr std::string_view linkonce = " = linkonce_odr ";
+          size_t eq = line.find(" = ");
+          out.append(line.substr(0, eq));
+          out += " = weak_odr ";
+          out.append(line.substr(eq + linkonce.size()));
         }
+        else if (needed[unit.which])
+          out += g.declaration;
+        else
+          continue;
+        out += '\n';
+        continue;
+      }
+      case Kind::Copy:
+        break;
     }
     out.append(line);
     out += '\n';
@@ -1634,6 +1785,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   {
     unsigned module;
     std::vector<uint32_t> definitions;           // indices in the module's definitions
+    size_t size = 0;                             // the lines of their code
     std::vector<std::string_view> lines, locals; // what they name from the module's declarations: copied, moved
   };
   std::vector<std::vector<Unit>> unitsIn(moduleCount); // per module, then all of them in module order
@@ -1720,9 +1872,14 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       }
       return lines;
     };
+    std::vector<size_t> sizes(defs.size(), 0);
     for (size_t i = 0; i < defs.size(); ++i)
-      if (!gone[i] && (definedName[k][i].empty() || codeLines(defs[i].text) > shortLines))
-        stays[find(uint32_t(i))] = 1;
+      if (!gone[i])
+      {
+        sizes[i] = codeLines(defs[i].text);
+        if (definedName[k][i].empty() || sizes[i] > shortLines)
+          stays[find(uint32_t(i))] = 1;
+      }
     // What each definition names from the module's declarations, and what those name in turn:
     // copied with it, or (a local name of its group) moved with it. A local name of another
     // group reached through a copied line keeps the definition's group where it is.
@@ -1763,9 +1920,10 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
         continue;
       auto [it, added] = unitOfGroup.emplace(group, uint32_t(unitsIn[k].size()));
       if (added)
-        unitsIn[k].push_back({k, {}, {}, {}});
+        unitsIn[k].push_back({k, {}, 0, {}, {}});
       Unit& u = unitsIn[k][it->second];
       u.definitions.push_back(uint32_t(i));
+      u.size += sizes[i];
       u.lines.insert(u.lines.end(), lines[i].begin(), lines[i].end());
       u.locals.insert(u.locals.end(), locals[i].begin(), locals[i].end());
       unitNamesIn[k].push_back({definedName[k][i], it->second});
@@ -1791,7 +1949,10 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     }
   // The modules each unit's definitions are called from: those of the definitions that stay
   // (or the module's declarations' thunks) naming one directly, and those a unit naming one is
-  // called from. A bit per module.
+  // called from. A bit per module. (A vtable or another constant names functions and calls none: ThinLTO imports it without
+  // them. Counted as calls, a popular constructor's vtable had every module call all its class's functions, and what those call:
+  // one importable module then held a quarter of the code that several modules call.)
+  auto thunk = [](std::string_view line) { return line.starts_with("define "); };
   size_t words = (moduleCount + 63) / 64;
   std::vector<uint64_t> callers(units.size() * words, 0);
   std::vector<std::vector<uint32_t>> callees(units.size());
@@ -1814,15 +1975,14 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
             unitCalls[k].push_back({self->second, it->second});
         }
     }
-    // (a thunk calls; a vtable or another constant names: ThinLTO imports a read-only constant and
-    // then the functions it names)
     for (auto& [name, lines] : linesFor[k])
       for (std::string_view line : lines)
-        irNamesIn(line, [&](size_t at, size_t length)
-        {
-          if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->first != name)
-            calledFrom[k].push_back(it->second);
-        });
+        if (thunk(line))
+          irNamesIn(line, [&](size_t at, size_t length)
+          {
+            if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->first != name)
+              calledFrom[k].push_back(it->second);
+          });
   });
   for (unsigned k = 0; k < moduleCount; ++k)
   {
@@ -1831,14 +1991,15 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     for (auto [from, to] : unitCalls[k])
       callees[from].push_back(to);
   }
-  // What a unit's lines name (a vtable it takes with it) is called from wherever the unit is.
+  // What a thunk that a unit takes with it calls is called from wherever the unit is.
   for (uint32_t u = 0; u < units.size(); ++u)
     for (std::string_view line : units[u].lines)
-      irNamesIn(line, [&](size_t at, size_t length)
-      {
-        if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->second != u)
-          callees[u].push_back(it->second);
-      });
+      if (thunk(line))
+        irNamesIn(line, [&](size_t at, size_t length)
+        {
+          if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->second != u)
+            callees[u].push_back(it->second);
+        });
   for (std::vector<uint32_t>& c : callees)
   {
     std::sort(c.begin(), c.end());
@@ -1886,6 +2047,72 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       queued[u] = 1;
     }
   propagate();
+  // The importable module of each unit that several modules call. The units are in the order of the modules that call them,
+  // each its list of them, so that those the same modules call, and what they call in turn, are together, and the order is
+  // cut into the importable modules by size. It is cut between groups (the units whose lists begin alike, of as many modules
+  // as make a group small): an edit that changes a function's size moves the cuts by its few lines, and none passes a group.
+  // Those that the same modules call, more than a small group (what every module calls), are in the order of a hash of what
+  // their names have in common (Shared::homeKey), whose first digits go on with their lists.
+  std::vector<unsigned> importableOf(units.size(), 0);
+  {
+    constexpr size_t listed = 8, digits = 3;
+    std::vector<std::array<unsigned, listed + digits>> list(units.size()); // the first modules that call each, from 1 (0: no more)
+    std::vector<uint32_t> order;
+    size_t total = 0;
+    for (uint32_t u = 0; u < units.size(); ++u)
+    {
+      list[u].fill(0);
+      size_t n = 0;
+      for (size_t w = 0; w < words; ++w)
+        for (uint64_t bits = callers[u * words + w]; bits != 0 && n < listed; bits &= bits - 1)
+          list[u][n++] = unsigned(w * 64 + std::countr_zero(bits)) + 1;
+      if (n < 2)
+        continue;
+      order.push_back(u);
+      total += units[u].size;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return list[a] < list[b]; });
+    const size_t small = total / (size_t(importable) * 8);
+    size_t before = 0; // the lines of the groups already placed
+    auto place = [&](auto& self, size_t from, size_t end, size_t depth) -> void
+    {
+      size_t size = 0;
+      for (size_t i = from; i < end; ++i)
+        size += units[order[i]].size;
+      if (size <= small || depth == listed + digits)
+      {
+        unsigned to = unsigned(std::min<size_t>(importable - 1, (before + size / 2) * importable / std::max<size_t>(total, 1)));
+        for (size_t i = from; i < end; ++i)
+          importableOf[order[i]] = to;
+        before += size;
+        return;
+      }
+      if (depth == listed)
+      {
+        std::vector<std::pair<uint32_t, uint32_t>> byHash; // the hash's first digits, and the unit
+        for (size_t i = from; i < end; ++i)
+        {
+          const std::string_view name = definedName[units[order[i]].module][units[order[i]].definitions.front()];
+          byHash.push_back({uint32_t(uint64_t(std::hash<std::string_view>()(Shared::homeKey(name))) >> (64 - 4 * digits)), order[i]});
+        }
+        std::sort(byHash.begin(), byHash.end());
+        for (size_t i = from; i < end; ++i)
+        {
+          auto [hash, u] = byHash[i - from];
+          order[i] = u;
+          for (size_t d = 0; d < digits; ++d)
+            list[u][listed + d] = hash >> (4 * (digits - 1 - d)) & 15;
+        }
+      }
+      for (size_t i = from, next; i < end; i = next)
+      {
+        for (next = i; next < end && list[order[next]][depth] == list[order[i]][depth];)
+          ++next;
+        self(self, i, next, depth + 1);
+      }
+    };
+    place(place, 0, order.size(), 0);
+  }
   // Where each unit goes, then what it takes with it.
   std::vector<NameViewKeySet> own(moduleCount); // what each module's declarations define or declare
   forModules([&](unsigned k)
@@ -1904,12 +2131,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       if (bits[w])
         only = unsigned(w * 64 + std::countr_zero(bits[w]));
     }
-    // (several: by its name, not by who calls it, as the importable modules are imported by
-    // nearly every module either way, there being thousands of different sets of callers; and
-    // a function does not move between them when a caller is added)
-    unsigned to = count == 0 ? u.module
-                  : count == 1 ? only
-                               : unsigned(std::hash<std::string_view>()(definedName[u.module][u.definitions.front()]) % importable);
+    unsigned to = count == 0 ? u.module : count == 1 ? only : importableOf[size_t(&u - units.data())];
     if (to == u.module)
       continue;
     bool clash = false; // (a local name the module it would go to has a line of its own for)
@@ -1954,14 +2176,62 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   }
 }
 
-auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors) -> std::string
+auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors, Shared::PieceTrace* trace) -> ModulePieces
 {
+  if (trace)
+  {
+    *trace = {};
+    trace->complete = true;
+  }
+  // The names the module's texts use as numbers (Shared::HeadNames, made for this assembly: what each is, asked once a build),
+  // the module's marks of them in an array of its own.
+  using HeadNames = Shared::HeadNames;
+  const HeadNames& numbers = sh.headNames;
+  if (!numbers.madeFor(sh))
+    throw std::logic_error("codegen: module " + std::to_string(k) +
+                           " assembled without its build's name numbers (prepareAssembly)");
+  constexpr uint32_t none = HeadNames::none;
+  enum : uint8_t
+  {
+    Seen = 1,     // (considered)
+    Reached = 2,  // (by an instance piece's own declarations' closure)
+    HasUnit = 4,  // (one of those declarations is its)
+    Already = 8,  // (a declaration of it is in the module's own)
+    Aliased = 16, // (an instance left out whose alias this module defines)
+    Program = 32  // (an instance piece's: its program piece defines it)
+  };
+  std::vector<uint8_t> marks(numbers.count(), 0);
+  // The definitions emitted in it, each asked once whether its program piece takes it (an instance piece's), whether folding
+  // left it out (Shared::folded: its definition is left out, and declared where a text names it) and whether it is placed in
+  // another module.
+  const std::vector<Shared::Definition>& emitted = sh.definitions[k];
+  enum : uint8_t
+  {
+    ProgramOwned = 1,
+    LeftOut = 2,
+    PlacedAway = 4
+  };
+  std::vector<uint8_t> state(emitted.size(), 0);
+  for (size_t i = 0; i < emitted.size(); ++i)
+  {
+    const Shared::Definition& d = emitted[i];
+    if (instancePiece && sh.programOwned(d.owner))
+      state[i] |= ProgramOwned;
+    if (!sh.folded.empty() && sh.folded.count(d.name))
+      state[i] |= LeftOut;
+    if (!sh.placedAway.empty() && sh.placedAway.count(&d))
+      state[i] |= PlacedAway;
+  }
   NameViewKeySet programNames, programPrivate; // (an instance piece's: what its program piece defines)
   if (instancePiece)
   {
-    for (const Shared::Definition& d : sh.definitions[k])
-      if (sh.programOwned(d.owner))
-        programNames.insert(d.name);
+    for (size_t i = 0; i < emitted.size(); ++i)
+      if (state[i] & ProgramOwned)
+      {
+        programNames.insert(emitted[i].name);
+        if (uint32_t n = numbers.numberOf(sh, emitted[i].name); n != none)
+          marks[n] |= Program;
+      }
     for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
       if (sh.programOwned(o.owner))
         forEachLine(o.text, [&](std::string_view line)
@@ -1970,8 +2240,6 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
             programPrivate.insert(line.substr(0, line.find(" = ")));
         });
   }
-  // An instance whose code another's is (Shared::folded): its definition is left out, and declared where a text names it.
-  auto leftOut = [&](const Shared::Definition& d) { return !sh.folded.empty() && sh.folded.count(d.name) != 0; };
   std::string ctors = ctorsText(k); // module 0 runs the startup functions of every module
   std::string decls; // (the shared declarations as k carries them: declsFor's, or homedDeclsFor's below)
   // The module's own declarations, without the lines placed in another module.
@@ -1990,6 +2258,18 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     kept.append(at, end);
     ownDecls = kept;
   }
+  // Its definitions: those emitted in it and not placed in another, then those placed in it; the numbers of the names each
+  // uses (Definition::names, found when it was made) taken once here for all that reads them.
+  std::vector<const Shared::Definition*> definitions;
+  for (size_t i = 0; i < emitted.size(); ++i)
+    if (!state[i])
+      definitions.push_back(&emitted[i]);
+  const size_t emittedHere = definitions.size();
+  definitions.insert(definitions.end(), sh.placedHere[k].begin(), sh.placedHere[k].end());
+  std::vector<uint32_t> nameNumbers; // (each definition's names' in turn)
+  for (const Shared::Definition* d : definitions)
+    for (auto [at, length] : d->names)
+      nameNumbers.push_back(numbers.numberOf(sh, std::string_view(d->text).substr(at, length)));
   // An instance piece: only the module's own declarations its texts reach (its definitions, the
   // shared definitions and declarations it carries, the startup list), closed over what those name;
   // the program piece has copies of those its own definitions name. Each unit (a line, a thunk's
@@ -2003,31 +2283,66 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
       if (std::string_view name = definedBy(unit); !name.empty())
         units[name].push_back(unit);
     });
-    std::vector<std::string_view> work; // names, without the sigil
-    auto uses = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { work.push_back(text.substr(at + 1, length - 1)); }); };
-    for (const Shared::Definition& d : sh.definitions[k])
-      if (!sh.placedAway.count(&d) && !sh.programOwned(d.owner) && !leftOut(d))
-        for (auto [at, length] : d.names)
-          work.push_back(std::string_view(d.text).substr(at + 1, length - 1));
-    uses(shared.text);
+    // (the units of a name that has a number, by its number)
+    FlatMap<uint32_t, const std::vector<std::string_view>*> unitsOf;
+    std::string sigiled;
+    for (const auto& [name, list] : units)
+    {
+      sigiled = "@";
+      sigiled += name;
+      if (uint32_t n = numbers.numberOf(sh, sigiled); n != none)
+      {
+        marks[n] |= HasUnit;
+        unitsOf.emplace(n, &list);
+      }
+    }
+    std::vector<std::pair<std::string_view, uint32_t>> work; // (names with the sigil, each with its number, or unknown)
+    constexpr uint32_t unknown = none - 1;
+    auto uses = [&](std::string_view text)
+    {
+      irNamesIn(text, [&](size_t at, size_t length) { work.push_back({text.substr(at, length), unknown}); });
+    };
+    for (size_t i = 0, j = 0; i < emittedHere; ++i)
+      for (auto [at, length] : definitions[i]->names)
+        work.push_back({std::string_view(definitions[i]->text).substr(at, length), nameNumbers[j++]});
+    for (const HeadNames::Use& use : numbers.sharedUses)
+      work.push_back({use.name, use.number});
     uses(ctors);
     if (!sh.homeNames.empty())
       for (std::string_view name : sh.homeNames[k])
-        work.push_back(name.substr(1));
-    for (std::string_view name : sh.namedByShared)
-      work.push_back(name.substr(1));
-    NameViewKeySet seen;
+        work.push_back({name, unknown});
+    for (const auto& [name, n] : numbers.namedByShared)
+      work.push_back({name, n});
+    NameViewKeySet seen; // (the names without a number, without the sigil)
     std::unordered_set<const char*> keep; // the units reached, by where they start
     while (!work.empty())
     {
-      std::string_view name = work.back();
+      auto [name, n] = work.back();
       work.pop_back();
-      if (!seen.insert(name).second)
-        continue;
-      if (auto it = units.find(name); it != units.end())
-        for (std::string_view unit : it->second)
-          if (keep.insert(unit.data()).second)
-            uses(unit);
+      if (n == unknown)
+        n = numbers.numberOf(sh, name);
+      const std::vector<std::string_view>* list = nullptr;
+      if (n != none)
+      {
+        if (marks[n] & Reached)
+          continue;
+        marks[n] |= Reached;
+        if (!(marks[n] & HasUnit))
+          continue;
+        list = unitsOf.find(n)->second;
+      }
+      else
+      {
+        if (!seen.insert(name.substr(1)).second)
+          continue;
+        auto it = units.find(name.substr(1));
+        if (it == units.end())
+          continue;
+        list = &it->second;
+      }
+      for (std::string_view unit : *list)
+        if (keep.insert(unit.data()).second)
+          uses(unit);
     }
     reached.reserve(ownDecls.size());
     forEachLine(ownDecls, [&](std::string_view unit)
@@ -2040,65 +2355,89 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     });
     ownDecls = reached;
   }
-  NameKeySet already; // declarations the module carries (shared, or its own)
-  declaredIn(ownDecls, already);
-  declaredIn(sh.placedDecls[k], already);
-  std::string declares;
-  NameKeySet seen;
-  auto declare = [&](const std::string& name)
+  // The declarations the module carries (shared, or its own).
+  auto already = [&](std::string_view name)
   {
-    auto line = declareLines.find(name);
-    if (line != declareLines.end())
-      declares += line->second + "\n";
+    if (uint32_t n = numbers.numberOf(sh, name); n != none)
+      marks[n] |= Already;
   };
-  NameViewKeySet aliasedHere; // (the instances left out that are aliases of one this text defines: Shared::foldedInto)
+  forEachDeclared(ownDecls, already);
+  forEachDeclared(sh.placedDecls[k], already);
+  std::string declares;
+  auto declare = [&](uint32_t n)
+  {
+    const std::string* line = numbers.declareLineOf(sh, n);
+    if (trace)
+      trace->declarations.push_back({std::string(numbers.nameOf(sh, n)), line ? takenTextHash(*line) : 0});
+    if (line)
+    {
+      declares += *line;
+      declares += '\n';
+    }
+  };
+  std::vector<char> named(sh.homeGlobals ? sh.homedGlobals.size() : 0, 0); // (the homed globals the texts name: homedDeclsFor)
+  std::vector<char> declared(sh.homeGlobals ? sh.declUnitNames.size() : 0, 0); // (and of the names the shared declarations declare)
+  NameViewKeySet reported; // (the names without a number that errors reported)
   // The names the module's texts use, in the order they appear (its declarations, its
   // definitions as sorted, the shared definitions, the startup list): each function's names were
-  // found when it was emitted; the other texts are scanned here.
-  auto consider = [&](std::string_view nameView)
+  // found when it was emitted; the other texts are scanned here. A name's number, or unknown.
+  auto consider = [&](std::string_view name, uint32_t n, uint32_t homed)
   {
-    std::string name(nameView);
-    if (!seen.insert(name).second)
-      return;
-    const unsigned* in = sh.moduleDefining(name);
-    if (in && (*in != k || programNames.count(name) || sh.folded.count(name)) && !sharedDeclared.count(name) && !already.count(name) &&
-        !aliasedHere.count(name))
-      declare(name); // not when a declaration is in the module's text already
-    if (errors && programPrivate.count(name))
-      *errors += "codegen: module " + std::to_string(k) + "'s instance piece names " + name + ", private to its program piece (step 4's pieces)\n";
+    HeadNames::Facts facts;
+    if (n != none)
+    {
+      if (marks[n] & Seen)
+        return;
+      marks[n] |= Seen;
+      facts = numbers.of(sh, n);
+      if ((facts.module != k || (marks[n] & Program) || (facts.flags & HeadNames::Folded)) && !(facts.flags & HeadNames::SharedDeclared) &&
+          !(marks[n] & (Already | Aliased)))
+        declare(n); // not when a declaration is in the module's text already
+      homed = facts.homed;
+    }
+    else if (homed == HeadNames::unknown)
+      homed = numbers.homedOf(sh, name);
+    if (homed != none && homed < named.size())
+      named[homed] = 1;
+    else if (!declared.empty() && (n == none || (facts.flags & HeadNames::SharedDeclared)))
+      if (auto it = sh.declUnitNames.find(name); it != sh.declUnitNames.end())
+        declared[it->second] = 1;
+    if (errors && !programPrivate.empty() && programPrivate.count(name) && (n != none || reported.insert(name).second))
+      *errors += "codegen: module " + std::to_string(k) + "'s instance piece names " + std::string(name) + ", private to its program piece (step 4's pieces)\n";
   };
   // The texts besides the definitions, with a check that none takes the address of an instance left out: folding leaves out
   // none whose address a text takes (foldInstances reads them all), since C++ gives each function an address of its own.
+  auto foldedAddress = [&](std::string_view name)
+  {
+    *errors += "codegen: module " + std::to_string(k) + " takes the address of " + std::string(name) + ", which folding left out\n";
+  };
   auto scan = [&](std::string_view text)
   {
     irNamesIn(text, [&](size_t at, size_t length)
     {
       std::string_view name = text.substr(at, length);
-      consider(name);
-      if (errors && !sh.folded.empty() && (at + length >= text.size() || text[at + length] != '(') && sh.folded.count(name))
-        *errors += "codegen: module " + std::to_string(k) + " takes the address of " + std::string(name) + ", which folding left out\n";
+      uint32_t n = numbers.numberOf(sh, name);
+      consider(name, n, HeadNames::unknown);
+      if (errors && !sh.folded.empty() && (at + length >= text.size() || text[at + length] != '(') &&
+          (n != none && !numbers.facts.empty() ? (numbers.facts[n].flags & HeadNames::Folded) != 0 : sh.folded.count(name) != 0))
+        foldedAddress(name);
     });
   };
-  // Its definitions: those emitted in it and not placed in another, then those placed in it.
-  std::vector<const Shared::Definition*> definitions;
-  for (const Shared::Definition& d : sh.definitions[k])
-    if (!sh.placedAway.count(&d) && !(instancePiece && sh.programOwned(d.owner)) && !leftOut(d))
-      definitions.push_back(&d);
-  definitions.insert(definitions.end(), sh.placedHere[k].begin(), sh.placedHere[k].end());
   std::string aliases; // (each instance left out whose code one of these definitions is, an alias of it)
   if (!sh.foldedInto.empty())
     for (const Shared::Definition* d : definitions)
       if (auto it = sh.foldedInto.find(d->name); it != sh.foldedInto.end())
         for (const std::string& name : it->second)
         {
-          aliasedHere.insert(name);
-          aliases += name + " = alias i8, ptr " + d->name + "\n";
+          if (uint32_t n = numbers.numberOf(sh, name); n != none)
+            marks[n] |= Aliased;
+          append(aliases, name, " = alias i8, ptr ", d->name, "\n");
         }
   scan(ownDecls);
   scan(sh.placedDecls[k]);
-  for (const Shared::Definition* d : definitions)
-    for (auto [at, length] : d->names)
-      consider(std::string_view(d->text).substr(at, length));
+  for (size_t i = 0, j = 0; i < definitions.size(); ++i)
+    for (auto [at, length] : definitions[i]->names)
+      consider(std::string_view(definitions[i]->text).substr(at, length), nameNumbers[j++], HeadNames::unknown);
   // A release build: the shared units the module's texts reach, the others left out (Shared::reachShared).
   bool reaching = sh.reachShared && !instancePiece;
   std::vector<char> reachedUnits;
@@ -2117,13 +2456,33 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     reachedShared = withReachedUnits(shared.text, reachedUnits);
   }
   std::string_view sharedText = reaching ? std::string_view(reachedShared) : std::string_view(shared.text);
-  scan(sharedText);
+  if (reaching)
+    scan(sharedText);
+  else
+    for (const HeadNames::Use& use : numbers.sharedUses) // (shared.text's names, as scan finds them: the same in every module)
+    {
+      consider(use.name, use.number, use.homed);
+      if (errors && use.foldedAddress)
+        foldedAddress(use.name);
+    }
   scan(ctors);
-  // The functions the shared declarations name: every module but the defining one declares them.
-  for (const std::string& name : sh.sharedReferences)
-    if (const unsigned* in = sh.moduleDefining(name); in && (*in != k || programNames.count(name)) && !already.count(name) && seen.insert(name).second)
-      declare(name);
-  decls = sh.homeGlobals ? homedDeclsFor(k, instancePiece ? &programNames : nullptr, seen)
+  // The functions the shared declarations the module carries name: it declares those it does not define.
+  auto declareReferences = [&](const std::vector<uint32_t>& functions)
+  {
+    for (uint32_t n : functions)
+      if (!(marks[n] & (Already | Seen)))
+        if (const HeadNames::Facts facts = numbers.of(sh, n); facts.module != k || (marks[n] & Program))
+        {
+          marks[n] |= Seen;
+          if (facts.homed != none && facts.homed < named.size())
+            named[facts.homed] = 1;
+          declare(n);
+        }
+  };
+  declareReferences(numbers.sharedReferences);
+  if (k < numbers.homeReferences.size())
+    declareReferences(numbers.homeReferences[k]);
+  decls = sh.homeGlobals ? homedDeclsFor(k, instancePiece ? &programNames : nullptr, named, std::move(declared))
           : reaching      ? reachedDeclsFor(k, nullptr, reachedUnits)
                           : declsFor(k, false, instancePiece ? &programNames : nullptr);
   // The type definitions the module names, and those they name in turn (every module had all of
@@ -2165,6 +2524,8 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     {
       types.append(sh.typeLines[t].line);
       types += '\n';
+      if (trace)
+        trace->types.push_back({uint32_t(t), takenTypeLineHash(sh, t)});
     }
   size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + ctors.size() + 1 +
                 sharedText.size() + declares.size() + 1 + aliases.size();
@@ -2182,36 +2543,15 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   out += sharedText;
   out += declares;
   out += '\n';
-  uint32_t nextDebugId = debugFirstId;
-  size_t definitionsAt = out.size();
-  std::vector<uint32_t> marks; // (the definitions' `!T` and `!G`: appendDebugTypes)
+  std::vector<KeptText> texts;
+  texts.reserve(definitions.size());
   for (const Shared::Definition* d : definitions)
-  {
-    size_t at = out.size();
-    if (sh.debugInfo)
-    {
-      // (an instance kept, whose code its aliases share: named as none of them, foldedDebugText)
-      std::string kept;
-      std::string_view text = d->text;
-      if (!sh.foldedInto.empty() && sh.foldedInto.count(d->name))
-        text = kept = foldedDebugText(d->text, d->name, !sh.target.windows());
-      appendDefinitionMetadataFirst(out, text);
-      nextDebugId += renumberDebugIds(out.data() + at, text.size(), nextDebugId, sh.fullDebugInfo ? &marks : nullptr, at);
-    }
+    if (sh.debugInfo && !sh.foldedInto.empty() && sh.foldedInto.count(d->name))
+      texts.push_back(KeptText(foldedDebugText(d->text, d->name, !sh.target.windows()))); // (an instance kept, whose code its aliases share: named as none of them)
     else
-      out += d->text;
-  }
-  out += aliases;
-  size_t metadataAt = out.size();
-  DebugLists lists;
-  if (sh.fullDebugInfo)
-    lists = appendDebugTypes(sh, out, definitionsAt, nextDebugId, (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, &marks);
-  if (sh.debugInfo)
-  {
-    out += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);
-    moveMetadataBeforeDefinitions(out, definitionsAt, metadataAt);
-  }
-  return out;
+      texts.push_back(d->text);
+  return modulePiecesOf(sh, std::move(out), std::move(texts), std::move(aliases),
+                        sh.fullDebugInfo && (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, trace);
 }
 
 auto codegen::Emitter::stderrStream() -> std::string
@@ -2225,42 +2565,50 @@ auto codegen::Emitter::stderrStream() -> std::string
   // (quoted, as a C variable the program declares is named: one declaration for both)
   std::string stream = sh.target.os == Target::Os::FreeBSD || sh.target.mac() ? "@\"__stderrp\"" : "@\"stderr\""; // (FreeBSD's and macOS's)
   if (declaredNames.claim(stream))
-    decls += stream + " = external global ptr\n";
+    append(decls, stream, " = external global ptr\n");
   return "  %err = load ptr, ptr " + stream + "\n";
 }
 
-auto codegen::Emitter::staticExits(const std::string& addr, const Ty* t, Node* at) -> std::vector<std::pair<std::string, std::string>>
+auto codegen::Emitter::staticExits(const char* function, const std::string& addr, const Ty* t, Node* at) -> bool
 {
-  std::vector<std::pair<std::string, const Ty*>> objects;
+  // The variable registered last, so that it is destroyed first, then its temporaries, built before it.
+  std::vector<Object> objects = std::move(staticTemporaries);
+  staticTemporaries.clear();
   if (needsDestruction(t, at))
     objects.push_back({addr, t});
-  for (size_t i = staticTemporaries.size(); i-- > 0;)
-    objects.push_back(staticTemporaries[i]); // (built before the variable: destroyed after it)
-  staticTemporaries.clear();
-  // Registered in reverse, so that the variable, registered last, is destroyed first.
-  std::vector<std::pair<std::string, std::string>> exits;
-  for (size_t i = objects.size(); i-- > 0;)
-    if (std::string dtor = destructorThunk(objects[i].second, at); dtor != "null")
-      exits.push_back({dtor, objects[i].first});
-  return exits;
+  bool registered = false;
+  for (const Object& o : objects)
+    if (std::string dtor = destructorThunk(o.ty, at); dtor != "null")
+    {
+      registered = true;
+      std::string endL;
+      if (!o.builtFlag.empty())
+      {
+        std::string ran = newTemp(), builtL = newLabel("temp.built");
+        endL = newLabel("temp.end");
+        append(fn, "  ", ran, " = load i1, ptr ", o.builtFlag, "\n");
+        append(fn, "  br i1 ", ran, ", label %", builtL, ", label %", endL, "\n");
+        blockTerminated = true;
+        startBlock(builtL);
+      }
+      append(fn, "  call void ", function, "(ptr ", dtor, ", ptr ", o.addr, ")", bundle(), "\n");
+      if (!endL.empty())
+      {
+        emitBranch(endL);
+        startBlock(endL);
+      }
+    }
+  return registered;
 }
 
 auto codegen::Emitter::registerThreadExits(const std::string& addr, const Ty* t, Node* at) -> void
 {
-  for (const auto& [dtor, object] : staticExits(addr, t, at))
-  {
-    usesThreadExit = true;
-    fn += "  call void @kpp_thread_atexit(ptr " + dtor + ", ptr " + object + ")" + bundle() + "\n";
-  }
+  usesThreadExit = staticExits("@kpp_thread_atexit", addr, t, at) || usesThreadExit;
 }
 
 auto codegen::Emitter::registerProgramExits(const std::string& addr, const Ty* t, Node* at) -> void
 {
-  for (const auto& [dtor, object] : staticExits(addr, t, at))
-  {
-    usesProgramExit = true;
-    fn += "  call void @kpp_atexit(ptr " + dtor + ", ptr " + object + ")" + bundle() + "\n";
-  }
+  usesProgramExit = staticExits("@kpp_atexit", addr, t, at) || usesProgramExit;
 }
 
 auto codegen::Emitter::finishProgramExitRuntime() -> void
@@ -2274,36 +2622,36 @@ auto codegen::Emitter::finishProgramExitRuntime() -> void
       decls += "declare i32 @__cxa_atexit(ptr, ptr, ptr)\n";
     if (declaredNames.claim("@__dso_handle"))
       decls += "@__dso_handle = external hidden global i8\n";
-    shared += sharedComdat("@kpp_atexit") + std::string(kppAtExitHeader) + "\nentry:\n  %r = call i32 @__cxa_atexit(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_atexit"), std::string(kppAtExitHeader), "\nentry:\n  %r = call i32 @__cxa_atexit(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
   ensureMalloc();
   if (declaredNames.claim("@atexit"))
     decls += "declare i32 @atexit(ptr)\n";
-  shared += sharedComdat("@kpp.exit.list") + "@kpp.exit.list = linkonce_odr global ptr null, comdat\n";
-  shared += sharedComdat("@kpp_exit_one") +
-            "define linkonce_odr void @kpp_exit_one() comdat personality ptr " + personality() + " {\nentry:\n  br label %pop\n"
+  append(shared, sharedComdat("@kpp.exit.list"), "@kpp.exit.list = linkonce_odr global ptr null, comdat\n");
+  append(shared, sharedComdat("@kpp_exit_one"),
+            "define linkonce_odr void @kpp_exit_one() comdat personality ptr ", personality(), " {\nentry:\n  br label %pop\n"
             "pop:\n  %node = load atomic ptr, ptr @kpp.exit.list acquire, align 8\n  %none = icmp eq ptr %node, null\n  br i1 %none, label %end, label %take\n"
             "take:\n  %rest = load ptr, ptr %node\n  %pair = cmpxchg ptr @kpp.exit.list, ptr %node, ptr %rest acq_rel acquire, align 8\n"
             "  %won = extractvalue { ptr, i1 } %pair, 1\n  br i1 %won, label %run, label %pop\n"
             "run:\n  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
-            "  call void @free(ptr %node)\n  invoke void %dtor(ptr %object)\n    to label %end unwind label %dispatch\n"
+            "  call void @free(ptr %node)\n  invoke void %dtor(ptr %object) to label %end unwind label %dispatch\n"
             "end:\n  ret void\n"
             // (a destructor that throws ends the program, as out of a noexcept function; the C library has no frame that would)
-            // (through kpp's C++ back end, the Itanium model's pad of a noexcept function: the empty filter)
-            + (sh.target.seh() ? std::string("dispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\n"
+            // (through kpp's C++ back end, the Itanium model's pad of a noexcept function: the empty filter),
+            (sh.target.seh() ? std::string("dispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\n"
                                              "handler:\n  %pad = catchpad within %cs [ptr @kpp.eh.filter.noexcept]\n  unreachable\n}\n")
-                               : std::string("dispatch:\n  %lp = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n}\n"));
+                               : std::string("dispatch:\n  %lp = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n}\n")));
   usesNoexceptFilter = usesNoexceptFilter || sh.target.seh();
-  shared += sharedComdat("@kpp_atexit") + std::string(kppAtExitHeader) +
+  append(shared, sharedComdat("@kpp_atexit"), std::string(kppAtExitHeader),
             "\nentry:\n  %node = call ptr @malloc(i64 24)\n  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n  br label %push\n"
             "push:\n  %head = load atomic ptr, ptr @kpp.exit.list acquire, align 8\n  store ptr %head, ptr %node\n"
             "  %pair = cmpxchg ptr @kpp.exit.list, ptr %head, ptr %node acq_rel acquire, align 8\n"
             "  %won = extractvalue { ptr, i1 } %pair, 1\n  br i1 %won, label %done, label %push\n"
-            "done:\n  %r = call i32 @atexit(ptr @kpp_exit_one)\n  ret void\n}\n";
+            "done:\n  %r = call i32 @atexit(ptr @kpp_exit_one)\n  ret void\n}\n");
   emittingShared = false;
 }
 
@@ -2317,7 +2665,7 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // macOS's: libSystem's _tlv_atexit, which runs a thread's destructors as its thread_locals go.
     if (declaredNames.claim("@_tlv_atexit"))
       decls += "declare void @_tlv_atexit(ptr, ptr)\n";
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) + "\nentry:\n  call void @_tlv_atexit(ptr %dtor, ptr %object)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader), "\nentry:\n  call void @_tlv_atexit(ptr %dtor, ptr %object)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2327,11 +2675,11 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // program's __dso_handle.
     std::string impl = sh.target.os == Target::Os::FreeBSD ? "@__cxa_thread_atexit" : "@__cxa_thread_atexit_impl";
     if (declaredNames.claim(impl))
-      decls += "declare i32 " + impl + "(ptr, ptr, ptr)\n";
+      append(decls, "declare i32 ", impl, "(ptr, ptr, ptr)\n");
     if (declaredNames.claim("@__dso_handle"))
       decls += "@__dso_handle = external hidden global i8\n"; // (crtbegin's: glibc finds the program's link map by it; null crashed a static program)
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) + "\nentry:\n  %r = call i32 " + impl +
-              "(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader), "\nentry:\n  %r = call i32 ", impl,
+              "(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2347,22 +2695,22 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // on the main thread only after the statics were gone.
     if (declaredNames.claim("@__tlregdtor"))
       decls += "declare i32 @__tlregdtor(ptr)\n";
-    shared += sharedComdat("@kpp.thread.exits") + "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n";
-    shared += sharedComdat("@kpp_thread_exit") +
+    append(shared, sharedComdat("@kpp.thread.exits"), "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n");
+    append(shared, sharedComdat("@kpp_thread_exit"),
               "define linkonce_odr void @kpp_thread_exit() comdat {\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  br label %next\n"
               "next:\n  %node = load ptr, ptr %exits\n  %done = icmp eq ptr %node, null\n  br i1 %done, label %end, label %run\n"
               "run:\n  %rest = load ptr, ptr %node\n  store ptr %rest, ptr %exits\n"
               "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
               "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
               "  call void @free(ptr %node)\n  call void %dtor(ptr %object)\n  br label %next\n"
-              "end:\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) +
+              "end:\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader),
               "\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  %head = load ptr, ptr %exits\n  %first = icmp eq ptr %head, null\n  br i1 %first, label %register, label %push\n"
               "register:\n  %r = call i32 @__tlregdtor(ptr @kpp_thread_exit)\n  br label %push\n"
               "push:\n  %node = call ptr @malloc(i64 24)\n  store ptr %head, ptr %node\n"
               "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
               "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n"
-              "  store ptr %node, ptr %exits\n  ret void\n}\n";
+              "  store ptr %node, ptr %exits\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2372,17 +2720,17 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     decls += "declare dllimport i32 @FlsFree(i32)\n";
   if (declaredNames.claim("@FlsSetValue"))
     decls += "declare dllimport i32 @FlsSetValue(i32, ptr)\n";
-  shared += sharedComdat("@kpp.thread.slot") + "@kpp.thread.slot = linkonce_odr global i32 -1, comdat\n";
-  shared += sharedComdat("@kpp.thread.exits") + "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n";
-  shared += sharedComdat("@kpp_thread_exit") +
+  append(shared, sharedComdat("@kpp.thread.slot"), "@kpp.thread.slot = linkonce_odr global i32 -1, comdat\n");
+  append(shared, sharedComdat("@kpp.thread.exits"), "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n");
+  append(shared, sharedComdat("@kpp_thread_exit"),
             "define linkonce_odr void @kpp_thread_exit(ptr %unused) comdat {\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  br label %next\n"
             "next:\n  %node = load ptr, ptr %exits\n  %done = icmp eq ptr %node, null\n  br i1 %done, label %end, label %run\n"
             "run:\n  %rest = load ptr, ptr %node\n  store ptr %rest, ptr %exits\n"
             "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
             "  call void @free(ptr %node)\n  call void %dtor(ptr %object)\n  br label %next\n"
-            "end:\n  ret void\n}\n";
-  shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) +
+            "end:\n  ret void\n}\n");
+  append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader),
             "\nentry:\n  %slot = load atomic i32, ptr @kpp.thread.slot acquire, align 4\n  %none = icmp eq i32 %slot, -1\n"
             "  br i1 %none, label %alloc, label %push\n"
             "alloc:\n  %new = call i32 @FlsAlloc(ptr @kpp_thread_exit)\n"
@@ -2395,7 +2743,7 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
             "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n"
             "  store ptr %node, ptr @kpp.thread.exits\n"
-            "  %set = call i32 @FlsSetValue(i32 %index, ptr inttoptr (i64 1 to ptr))\n  ret void\n}\n";
+            "  %set = call i32 @FlsSetValue(i32 %index, ptr inttoptr (i64 1 to ptr))\n  ret void\n}\n");
   emittingShared = false;
 }
 
@@ -2414,10 +2762,10 @@ auto codegen::Emitter::finishAssertRuntime() -> void
   std::string dialog = sh.target.windows() ? failureDialogText(cStringConstant("%s:%u:%u: assertion failed: %s"),
                                                                "ptr %file, i32 %line, i32 %column, ptr %expression") + failureDialog()
                                            : "";
-  shared += "$kpp_assert_failed = comdat any\n" + std::string(kppAssertFailedHeader) + "\nentry:\n" + failureDialogBuffer() +
-          err +
-          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %file, i32 %line, i32 %column, ptr %expression)\n" + dialog +
-          "  call void @abort()\n  unreachable\n}\n";
+  append(shared, "$kpp_assert_failed = comdat any\n", std::string(kppAssertFailedHeader), "\nentry:\n", failureDialogBuffer(),
+          err,
+          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", format, ", ptr %file, i32 %line, i32 %column, ptr %expression)\n", dialog,
+          "  call void @abort()\n  unreachable\n}\n");
   emittingShared = false;
 }
 
@@ -2436,9 +2784,9 @@ auto codegen::Emitter::failureDialogText(const std::string& format, const std::s
   std::string text = "  %written = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %dialog, i64 " + size + ", ptr " + format +
                      (arguments.empty() ? "" : ", " + arguments) + ")\n";
   if (measured) // (snprintf's count is what the whole text would take; negative on an encoding error)
-    text += "  %writtenNone = icmp slt i32 %written, 0\n  %writtenSome = select i1 %writtenNone, i32 0, i32 %written\n"
-            "  %writtenLong = icmp sgt i32 %writtenSome, " + last + "\n  %writtenKept = select i1 %writtenLong, i32 " + last + ", i32 %writtenSome\n"
-            "  %used = zext i32 %writtenKept to i64\n";
+    append(text, "  %writtenNone = icmp slt i32 %written, 0\n  %writtenSome = select i1 %writtenNone, i32 0, i32 %written\n"
+            "  %writtenLong = icmp sgt i32 %writtenSome, ", last, "\n  %writtenKept = select i1 %writtenLong, i32 ", last, ", i32 %writtenSome\n"
+            "  %used = zext i32 %writtenKept to i64\n");
   return text;
 }
 
@@ -2459,11 +2807,11 @@ auto codegen::Emitter::failureDialog() -> std::string
     {
       size_t at = declaration.find('@');
       if (declaredNames.claim(declaration.substr(at, declaration.find('(') - at)))
-        decls += declaration + "\n";
+        append(decls, declaration, "\n");
     }
     std::string size = std::to_string(failureDialogSize);
-    shared += sharedComdat("@kpp_failure_dialog") + std::string(kppFailureDialogHeader) + "\nentry:\n"
-              "  %wide = alloca [" + size + " x i16]\n  %path = alloca [1024 x i16]\n"
+    append(shared, sharedComdat("@kpp_failure_dialog"), std::string(kppFailureDialogHeader), "\nentry:\n"
+              "  %wide = alloca [", size, " x i16]\n  %path = alloca [1024 x i16]\n"
               // A windowed program: its own PE header's subsystem (e_lfanew at 0x3C, the optional header's
               // Subsystem 0x5C after the signature) is 2, IMAGE_SUBSYSTEM_WINDOWS_GUI.
               "  %image = call ptr @GetModuleHandleW(ptr null)\n  %headerAt = getelementptr inbounds i8, ptr %image, i64 60\n"
@@ -2479,7 +2827,7 @@ auto codegen::Emitter::failureDialog() -> std::string
               "  %kept = or i1 %disk, %pipe\n  br i1 %kept, label %done, label %show\n"
               // The text as UTF-16 (CP_UTF8, 65001; its NUL too), and the caption the program's file name, after
               // the last backslash of its path.
-              "show:\n  %converted = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %text, i32 -1, ptr %wide, i32 " + size + ")\n"
+              "show:\n  %converted = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %text, i32 -1, ptr %wide, i32 ", size, ")\n"
               "  %unconverted = icmp eq i32 %converted, 0\n  br i1 %unconverted, label %done, label %named\n"
               "named:\n  store i16 0, ptr %path\n  %length = call i32 @GetModuleFileNameW(ptr null, ptr %path, i32 1024)\n  br label %scan\n"
               "scan:\n  %i = phi i32 [ 0, %named ], [ %next, %step ]\n  %start = phi i32 [ 0, %named ], [ %nextStart, %step ]\n"
@@ -2488,14 +2836,14 @@ auto codegen::Emitter::failureDialog() -> std::string
               "  %slash = icmp eq i16 %char, 92\n  %nextStart = select i1 %slash, i32 %next, i32 %start\n  br label %scan\n"
               "scanned:\n  %caption = getelementptr inbounds i16, ptr %path, i32 %start\n"
               // user32 from the system's folder (LOAD_LIBRARY_SEARCH_SYSTEM32, 0x800), loaded only now.
-              "  %user32 = call ptr @LoadLibraryExA(ptr " + user32 + ", ptr null, i32 2048)\n  %noUser32 = icmp eq ptr %user32, null\n"
+              "  %user32 = call ptr @LoadLibraryExA(ptr ", user32, ", ptr null, i32 2048)\n  %noUser32 = icmp eq ptr %user32, null\n"
               "  br i1 %noUser32, label %done, label %find\n"
-              "find:\n  %messageBox = call ptr @GetProcAddress(ptr %user32, ptr " + messageBox + ")\n"
+              "find:\n  %messageBox = call ptr @GetProcAddress(ptr %user32, ptr ", messageBox, ")\n"
               "  %noMessageBox = icmp eq ptr %messageBox, null\n  br i1 %noMessageBox, label %done, label %ask\n"
               // MB_OK | MB_ICONERROR (0x10) | MB_TASKMODAL (0x2000: the thread's windows take no input while it is
               // shown) | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000, over a full-screen game).
               "ask:\n  %pressed = call i32 %messageBox(ptr null, ptr %wide, ptr %caption, i32 335888)\n  br label %done\n"
-              "done:\n  ret void\n}\n";
+              "done:\n  ret void\n}\n");
   }
   return "  call void @kpp_failure_dialog(ptr %dialog)\n";
 }

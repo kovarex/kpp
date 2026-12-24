@@ -1,0 +1,21 @@
+// spec: off Windows, an imported C struct that stores a `long double` (by value, in an array, through a typedef) has no layout in kpp, so a use that needs its size or its members' places is an error, and so is a header's `sizeof(long double)` and that of a header's typedef or an alias of it: C's long double is x87's 80 bits in 16 bytes on x86-64 SysV and kpp's stays double (docs/design.md, "Targets and hosts", the type table); a struct that points to one is laid out as any
+// found by clang's max_align_t (2026-12-22): such a struct had kpp's double in it, silently: `sizeof(SpecSample)` was 16 where C's is 32
+// target: linux (Windows' long double is double: the same structs are right there)
+// error: c_struct_of_long_double_off_windows_is_error.kpp:11: error: the layout of SpecSample: the member value
+// error: c_struct_of_long_double_off_windows_is_error.kpp:12: error: the layout of SpecRow: the member cells
+// error: c_struct_of_long_double_off_windows_is_error.kpp:13: error: a use of the global SPEC_REAL_SIZE, whose definition failed (codegen does not support this sizeof
+// error: c_struct_of_long_double_off_windows_is_error.kpp:15: error: codegen does not support this sizeof
+extern "C" import "c_struct_of_long_double_off_windows_is_error.h";
+
+u64 view() { return sizeof(SpecView); }
+u64 sample() { return sizeof(SpecSample); }
+i32 count(const SpecRow* row) { return row->count; }
+u64 real() { return SPEC_REAL_SIZE; }
+using Real = spec_real;
+u64 alias() { return sizeof(Real); }
+
+int main()
+{
+  std::println(view(), " ", sample(), " ", count(nullptr), " ", real(), " ", alias());
+  return 0;
+}

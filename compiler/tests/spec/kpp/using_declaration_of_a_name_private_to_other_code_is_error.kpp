@@ -1,0 +1,47 @@
+// spec: a using-declaration of a name that is private to other code names nothing, an error where it is written that says whose the name is (design.md 15): another file's (`using ::price;`), one of a list of functions and classes that does not name the declaration's code, in this file or another, in a named namespace too, and a `using enum` of such an enumeration; the functions of the name that its code may name are what it names, here total(f64)
+// found making the helpers of the suite's programs private to lists of functions and classes (2026-12-22): nothing was said of `using ::price;`, `private using ::Till;` and `using enum Coin;`, and a call of the name went to whatever else of it was visible, here market's price
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:21: error: 'price' is private to
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:22: error: 'limit' is private to main
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:24: error: 'shop::rebate' is private to
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:25: error: 'shop::opened' is private to open
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:26: error: 'Coin' is private to
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:30: error: 'Till' is private to
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:34: error: 'Coin' is private to
+// error: using_declaration_of_a_name_private_to_other_code_is_error.kpp:38: error: 'price' is private to
+private(main) i32 limit(i32 x) { return x < 4 ? x : 4; }
+private(main) i32 total(i32 x) { return x; }
+i32 total(f64 x) { return i32(x) * 100; }
+
+namespace market
+{
+  i32 price(i32 x) { return x * 10; }
+
+  namespace stall
+  {
+    using ::price;
+    using ::limit;
+    using ::total;
+    using shop::rebate;
+    using shop::opened;
+    using enum ::Coin;
+  }
+}
+
+private using ::Till;
+
+struct Purse
+{
+  using enum Coin;
+
+  i32 pays(i32 x) const
+  {
+    using ::price;
+    return x;
+  }
+};
+
+i32 main()
+{
+  std::println(limit(9), " ", total(1), " ", market::stall::total(2), " ", shop::open(3), " ", market::price(1), " ", Purse().pays(1));
+  return 0;
+}

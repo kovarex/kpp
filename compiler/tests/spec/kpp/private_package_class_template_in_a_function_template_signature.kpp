@@ -1,0 +1,6 @@
+// spec: a function template of a package's file whose signature names a `private(package)` or `private(library)` class template (`const Call<F>&`, returning `Reply<F>`) is called, its arguments deduced or given: its instance's types are looked up in its file, whatever code asks for them (design.md 15; until 2026-12-21 codegen asked with no file's lookups and found no template, "binding an unrelated class to a reference (Call<int8> to const ?<int8>&)") (`22`)
+int main()
+{
+  std::println(run());
+  return 0;
+}

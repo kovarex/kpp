@@ -1,0 +1,9 @@
+namespace geometry
+{
+  template <> struct Traits<i32> { static i32 sides() { return 5; } };    // error
+  template <typename T> struct Traits<T*> { static i32 sides() { return 6; } }; // error
+  Holder(i32) -> Holder<i64>;                                             // error
+}
+
+template <> struct Plain<i32> { static i32 sides() { return 5; } }; // error
+Plain(i32) -> Plain<i64>;                                           // error

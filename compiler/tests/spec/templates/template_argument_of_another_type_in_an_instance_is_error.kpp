@@ -1,0 +1,12 @@
+// spec: a constant template argument whose type depends on a template's parameters is judged in each instance: `Read<&T::wide>` is an error of the instance whose T has a wide of another type than Read's parameter points to ([temp.arg.nontype] 2)
+// error: template_argument_of_another_type_in_an_instance_is_error.kpp:6: error: a template argument of type int64 Wide::* does not convert to int32 Wide::*, the type of Read's M
+struct Narrow { i32 wide = 1; };
+struct Wide { i64 wide = 2; };
+template<typename T, i32 T::*M> struct Read { static i32 run(const T& t) { return t.*M; } };
+template<typename T> i32 later(const T& t) { return Read<T, &T::wide>::run(t); }
+
+i32 main()
+{
+  std::println(later(Narrow()), " ", later(Wide()));
+  return 0;
+}

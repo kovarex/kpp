@@ -1,0 +1,59 @@
+// spec: a parameter `const D<F, M>*` given a pointer to a class deriving from an instance of D, a class template whose primary is only declared and which its partial specializations define (`template <typename R, typename... P, typename M> class D<R(P...), M>`), deduces F and M from that base ([temp.deduct.call] 4.3), as it does for a template whose primary is defined: the template is called, not an overload taking anything (`...`), and a concept asking for that call holds
+// found in Unreal Engine's Core (2026-12-20): Concepts/DynamicDelegate.h's `Resolve(const volatile TDynamicDelegate<FuncType, ThreadSafetyMode>*)` beside `Resolve(...) = delete`, for each DECLARE_DYNAMIC_DELEGATE class: deduction skipped the bases of a template with no primary definition, so `which(...)` was called, silently (`1 2` for clang's `1 1`), UE::CDynamicDelegate false, and without the other overload the call reached codegen unresolved
+template <typename F, typename M = i32>
+class D;
+
+template <typename R, typename... P, typename M>
+class D<R(P...), M>
+{
+public:
+  i32 arity() const { return i32(sizeof...(P)); }
+};
+
+template <typename T>
+class D<T*, u8>
+{
+public:
+  T* pointer = nullptr;
+};
+
+class OnLoaded : public D<void(i32, f32)>
+{
+};
+
+class Indirect : public OnLoaded
+{
+};
+
+class Handle : public D<f64*, u8>
+{
+};
+
+template <typename F, typename M>
+i32 which(const volatile D<F, M>*) { return 1; }
+i32 which(...) { return 2; }
+
+template <typename F>
+i32 parameters(const D<F>& d) { return d.arity(); }
+
+template <typename F, typename M>
+void resolve(const volatile D<F, M>*);
+void resolve(...) = delete;
+
+template <typename T>
+concept Dynamic = requires(T* p) { resolve(p); };
+
+template <typename T>
+i32 isDynamic(const T* p) { return which(p) == 1 ? 1 : 0; }
+
+i32 main()
+{
+  OnLoaded loaded;
+  Indirect indirect;
+  Handle handle;
+  D<void(i32, f32)> plain;
+  i32 n = 0;
+  std::println(which(&plain), " ", which(&loaded), " ", which(&indirect), " ", which(&handle), " ", which(&n));
+  std::println(parameters(loaded), " ", parameters(indirect), " ", isDynamic(&indirect), " ", isDynamic(&n), " ", Dynamic<Indirect>, " ", Dynamic<Handle>, " ", Dynamic<i32>);
+  return 0;
+}

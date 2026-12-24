@@ -1,0 +1,5 @@
+first loop: big 987654321012, byValue 77, guard 99, i 2, pair 4242, parameter 5, peek (a closure), small 1234567, text kept text, viaCopy 1236669, viaReference 987654321013
+second loop: big 987654321012, byValue 77, guard 99, i 11, inner 1100, pair 4242, parameter 5, peek (a closure), small 1235567, text kept text, viaCopy 1236669, viaReference 987654321013
+lambda: viaCopy 1236669, viaReference 987654321013
+funclet: big 987654321012, byValue 77, guard 99, pair 4242, parameter 5, peek (a closure), small 1236667, text kept text, viaCopy 1236669, viaReference 987654321013
+thrown 1236866

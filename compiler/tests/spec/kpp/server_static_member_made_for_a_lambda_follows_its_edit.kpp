@@ -1,0 +1,106 @@
+// spec: a constant static member of a class template's instance made for a lambda (`Asked<F>::isSigned`, `Asked<F>::size`) has its value of now after an edit of the lambda's function in a compile server, as a build from scratch gives it. Until 2026-12-22 it kept the value it had, silently, unless the lambda's captures changed their types too, which generated the program in full
+// steps: incremental
+//--- step: the program
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+struct Asked
+{
+  static constexpr bool isSigned = IsSigned<decltype(std::declval<F>()())>::value;
+  static constexpr usize size = sizeof(F);
+  static const bool* signedAt() { return &This::isSigned; }
+  static const usize* sizeAt() { return &This::size; }
+};
+
+template<typename F>
+void show(F) { std::println(*Asked<F>::signedAt(), " ", *Asked<F>::sizeAt()); }
+
+i32 main()
+{
+  i32 a = 1;
+  show([a]() { return a; });
+  return 0;
+}
+// expect: true 4
+//--- step: the lambda captures and returns an unsigned one
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+struct Asked
+{
+  static constexpr bool isSigned = IsSigned<decltype(std::declval<F>()())>::value;
+  static constexpr usize size = sizeof(F);
+  static const bool* signedAt() { return &This::isSigned; }
+  static const usize* sizeAt() { return &This::size; }
+};
+
+template<typename F>
+void show(F) { std::println(*Asked<F>::signedAt(), " ", *Asked<F>::sizeAt()); }
+
+i32 main()
+{
+  u32 a = 1;
+  show([a]() { return a; });
+  return 0;
+}
+// expect: false 4
+//--- step: it captures another variable too
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+struct Asked
+{
+  static constexpr bool isSigned = IsSigned<decltype(std::declval<F>()())>::value;
+  static constexpr usize size = sizeof(F);
+  static const bool* signedAt() { return &This::isSigned; }
+  static const usize* sizeAt() { return &This::size; }
+};
+
+template<typename F>
+void show(F) { std::println(*Asked<F>::signedAt(), " ", *Asked<F>::sizeAt()); }
+
+i32 main()
+{
+  u32 a = 1, b = 2;
+  show([a, b]() { return a + b; });
+  return 0;
+}
+// expect: false 8
+//--- step: undone
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+struct Asked
+{
+  static constexpr bool isSigned = IsSigned<decltype(std::declval<F>()())>::value;
+  static constexpr usize size = sizeof(F);
+  static const bool* signedAt() { return &This::isSigned; }
+  static const usize* sizeAt() { return &This::size; }
+};
+
+template<typename F>
+void show(F) { std::println(*Asked<F>::signedAt(), " ", *Asked<F>::sizeAt()); }
+
+i32 main()
+{
+  i32 a = 1;
+  show([a]() { return a; });
+  return 0;
+}
+// expect: true 4

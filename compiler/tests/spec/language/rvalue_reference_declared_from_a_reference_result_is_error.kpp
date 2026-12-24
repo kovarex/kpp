@@ -1,0 +1,74 @@
+// spec: `Text&& text = shared();` of a function that returns a `Text&` is an error, and so is `Text&& text = holder;` of a class whose conversion function returns one: an rvalue reference binds a temporary or what move() gives ([dcl.init.ref] 5.4.4); one of another type refers to a temporary made from the result
+// factorio: none; until 2026-12-22 accepted, and what moved from the reference emptied the object itself, silently
+// error: rvalue_reference_declared_from_a_reference_result_is_error.kpp:40: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofCall())
+// error: rvalue_reference_declared_from_a_reference_result_is_error.kpp:46: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofOperator(Box&))
+// error: rvalue_reference_declared_from_a_reference_result_is_error.kpp:52: error: the Text&& variable given the lvalue that a conversion function of Holder gives (Text&): an rvalue reference binds only a temporary or what move() gives (in ofConversion(Holder&))
+// error: rvalue_reference_declared_from_a_reference_result_is_error.kpp:58: error: the int32&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofScalar())
+struct Text
+{
+  i32 length = 0;
+};
+
+struct Holder
+{
+  implicit operator Text&() { return this.text; }
+
+  Text text;
+};
+
+struct Box
+{
+  Text& operator[](i32) { return this.text; }
+
+  Text text;
+};
+
+Text& shared()
+{
+  static Text text{5};
+  return text;
+}
+
+i32& counted()
+{
+  static i32 count = 7;
+  return count;
+}
+
+i32 ofCall()
+{
+  Text&& text = shared(); // error
+  return text.length;
+}
+
+i32 ofOperator(Box& box)
+{
+  Text&& text = box[0]; // error
+  return text.length;
+}
+
+i32 ofConversion(Holder& holder)
+{
+  Text&& text = holder; // error
+  return text.length;
+}
+
+i32 ofScalar()
+{
+  i32&& count = counted(); // error
+  return count;
+}
+
+i64 ofOtherScalar()
+{
+  i64&& count = counted();
+  ++count;
+  return count;
+}
+
+i32 main()
+{
+  Holder holder;
+  Box box;
+  return ofCall() + ofOperator(box) + ofConversion(holder) + ofScalar() + i32(ofOtherScalar());
+}

@@ -12,7 +12,8 @@ continuous integration.
 default, `--modules N`), compiles each module whose IR changed (the `.N.hash` and `.N.o` files next to the executable
 are the object cache) and links. A module compiled again loses its hash file first and gets the new one once its new
 object is whole, so that a build cut short (Ctrl+C, a crash, a compile server that died) leaves no object under
-another text's hash (CI's linux_host "an interrupted build"). The object a module's new text replaces is kept, under
+another text's hash (CI's linux_host "an interrupted build"; a module TPDE compiles from its pieces is hashed by their
+identity, [compile-speed.md](compile-speed.md), "The back end"). The object a module's new text replaces is kept, under
 its text's hash, in `EXE.versions` beside the executable, so that an edit taken back, or made again, takes its
 modules' objects from there instead of compiling them (each module keeps its last four, all of them together no more
 than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects"). A debug build for
@@ -44,7 +45,7 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--subsystem S` | a Windows program's subsystem: `console` (the default) or `windows`, the GUI one, which opens no console window when the program starts (link.exe's `/SUBSYSTEM:WINDOWS` with main's entry named, `/ENTRY:mainCRTStartup` or wmain's; windows-gnu `--subsystem windows`). What it prints still reaches a redirection. A runtime failure of such a program (a failed assert, an unhandled exception) shows its report in an error dialog when its standard error is no file or pipe (design.md 36). Another target's build refuses it |
 | `--file-prefix-map FROM=TO` | the source paths the program's text holds (an assertion's message, a `CallerLocation`'s file) start with TO in place of the directory FROM, `/` between names; diagnostics and debug info keep theirs. kpp's release and final builds pass the standard library's as `stdlib`, each kpp library's as its name, and the project's as nothing (`src/main.kpp`), so that a release binary holds no path of the machine that built it |
 | `--no-inline` | kpp emits no trivial function into its callers (a diagnostic tool; inlining is on by default) |
-| `--keep-going`, `--stub-missing` | bring-up tools: link what was emitted despite errors, stub what is missing |
+| `--keep-going`, `--stub-missing` | bring-up tools: link what was emitted despite errors, stub what is missing; `--check --keep-going` lists the code generator's errors beside the front end's, which `--check` alone reports first |
 | `--server` | build through a persistent compile server ([compile-speed.md](compile-speed.md)) |
 | `--server-idle MINUTES` | the build's compile server exits after MINUTES without a build, not after an hour ("The compile server" below) |
 | `--emit-asm F` | with `--exe`: the assembly of the executable's code, written to F ("The assembly of a build" below) |
@@ -93,7 +94,9 @@ next build, and one without the option goes back to the hour. With 0 the server 
 (within its check's 2 s). The option is no part of the server's key: a build with it and one without share a server.
 In a project, build.kpp.user's `serverIdleMinutes` says the time for every build of the project's cells, and the
 command line's `--server-idle` goes before it ("build.kpp.user" below). The server's log says why it went (`idle for
-5 minutes: exiting`). `--no-server` builds with no server at all, in a project's directory and with `--run` and
+5 minutes: exiting`). Once a server has waited 30 s after a request, it gives the free memory its allocator keeps
+back to the system ("The allocator" below), and its log says how much (`waited 30s: 1390 MB of free memory given
+back`): the next build maps what it needs again. `--no-server` builds with no server at all, in a project's directory and with `--run` and
 `--test`: the build runs in a kpp process that ends with it, and nothing is left in memory; the next build then
 reads the whole program again. tests\project.ps1 (serveridle) builds with `--server-idle 0` and waits for the
 server's log line, and builds with `--no-server` and finds no server.
@@ -145,6 +148,15 @@ compiler/src/allocator.c compiles it into kpp:
 strdup) must return the block rpmalloc's heap of that thread hands out next. Its last line is
 `allocator: rpmalloc 1.4.5`, or `allocator: not rpmalloc 1.4.5: ...` naming the ones that went elsewhere, with exit
 code 1. run_tests' project test and CI's Linux jobs run it.
+
+rpmalloc keeps the memory a thread freed: an ending thread's free spans go to a cache of the process, whose limits
+a compiler never meets, and a block freed after the thread that allocated it ended waits in that thread's heap. A
+build's threads end with it, so a compile server would hold gigabytes that nothing uses. `allocator::trim`
+(allocator.c's `kppAllocatorTrim`) gives them back to the system: the cache's spans but 256 MB, and what the heaps of
+ended threads hold. A living thread's own cache stays. A compile server calls it once it has waited 30 s after a
+request ("How long a compile server stays" above). `kpp --version` with `KPP_ALLOCATOR_TRIM_TEST=1` checks it
+beside threads that allocate, free each other's blocks and end (tests\servers.ps1): its line is
+`allocator trim: checked`.
 
 **Sanitizers.** `--sanitize address` builds with AddressSanitizer: every load and store of kpp's code is checked, and
 a use after free, a heap or stack overflow or a use after return stops the program with ASan's report and exit code
@@ -328,6 +340,14 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server. The interpreter
   (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
   `String describe(const Project&)` (which runs configure() for every cell), and kpp reads the text it returns.
+  The description is made in parts at once, as many as kpp's threads and at most 8: each part is an evaluation on a
+  thread of its own that runs build(project) and then `kppDescribe(project, part, parts)`, the part of describe()'s
+  text with its share of the cells, in their order (the lines before the cells in the first part, those after them
+  in the last, which have fewer cells for it), and the parts joined in order are describe()'s text, whatever the
+  number of parts. A cell needs nothing of another (configure() has a copy of its own, and build.kpp writes no
+  global). The answer is describe()'s on one thread at any thread count: the parts together, build() counted once,
+  stay within the budget, and when a part fails or they do not, the description is made again on one thread, whose
+  error is the one said.
   Nothing is linked or run. An I/O call in build() is an error naming it: `build.kpp:4: a call to puts, a C function,
   which has no body to run at compile time`. The result is kept, keyed by build.kpp, projectlib, the settings and kpp
   itself.
@@ -612,12 +632,16 @@ void build(Project& project)
   description is kept in the using project's `build\kpp\uses\NAME`, never in the library's directory, which may be
   read-only, as an installed kpp's libraries are; a file kpp cannot write is an error that names it), checks the
   version and minimumKpp, gives kpp its roots as the library's, with its scope ("Library scopes" below), and does the
-  same for the libraries it uses, depth first. A library rooted at its own directory (`root(".")`, a converted C
-  library's) keeps its build.kpp out of its sources (kpp passes `--exclude`); the cell's kpp options apply to its
-  roots too, so a cell's `--ext .kpp` leaves out the C headers beside a converted library's kpp. One name in two
-  directories is an error: a program has one copy of each library. Only the library part of its build.kpp is read: its
-  executables and their commands are never built or run, and C libraries (`cLibrary`) in a used library are an error
-  (not built yet).
+  same for the libraries it uses, depth first. The descriptions are made before that, at once, each in a kpp of its
+  own, a level at a time (the libraries the project uses, then those they use), where kpp finds a library first (all
+  but the registry's); one that fails or says anything is made again in its turn, which says it. The first level starts
+  with the description of the project's own build.kpp, for the libraries its text names in quotes: a name that is no
+  use() costs a description nobody reads. A library rooted at
+  its own directory (`root(".")`, a converted C library's) keeps its build.kpp out of its sources (kpp passes
+  `--exclude`); the cell's kpp options apply to its roots too, so a cell's `--ext .kpp` leaves out the C headers
+  beside a converted library's kpp. One name in two directories is an error: a program has one copy of each library.
+  Only the library part of its build.kpp is read: its executables and their commands are never built or run, and C
+  libraries (`cLibrary`) in a used library are an error (not built yet).
 - **System libraries:** `lib.systemLibrary("ssl")`
   is linked by every program that uses the library, its own tests included, as
   `Executable::systemLibrary` is for one executable (kpp's `--lib -lssl`). With a platform,
@@ -635,8 +659,9 @@ void build(Project& project)
   Visual Studio finds it with the program (debugging.md, "Values in Visual Studio"). A missing file
   fails the link. Tested by `tests/natvis.ps1` (natvis\project). A change of the file alone links
   again: kpp keeps the stamps (size and time) of the link's inputs besides kpp's objects, the
-  .natvis files and the libraries named by path (`linkFile`), in `<exe>.link.inputs`, and links when
-  one differs, also where the compile server replays an unchanged build (project.ps1's linkinputs part).
+  .natvis files and the libraries, those named by path (`linkFile`) and its C libraries', in
+  `<exe>.link.inputs`, and links when one differs, also where the compile server replays an unchanged
+  build (project.ps1's linkinputs part).
 - **Files to open from Visual Studio:** `project.solutionFile("data/changelog.txt")`, a file relative to the project,
   is listed in the generated solution's folder *Solution Items* (a solution folder: it builds nothing, and Go To File
   finds it). A file that is not there makes `--generate-visual-studio-files` an error. VS Code's files need nothing:
@@ -884,18 +909,19 @@ void build(Project& project)
 ```
 
 - **Building one.** kpp compiles each source with the clang it already uses (clang-cl driver mode for Windows), in
-  parallel, with the library's includes and defines. It caches each object by the hash of its source, its flags and
-  the headers clang reports (-MD). It archives the objects into `build\<configuration>\<name>.lib` with llvm-lib,
-  again whenever an object was compiled or the objects are not the ones the archive was made of (`objects.rsp`
-  beside it), so that a source removed or excluded leaves no object in the archive. `prebuiltLibrary(PATH)` takes a
-  `.lib` as it is instead. A library's error is reported at its file and line in the same Error List.
+  parallel, with the library's includes and defines, and starts each clang itself, with no shell between. It caches
+  each object by the hash of its source, its flags and the headers clang reports (-MD). It archives the objects into
+  `build\<configuration>\<name>.lib` with llvm-lib, again whenever an object was compiled or the objects are not the
+  ones the archive was made of (`objects.rsp` beside it), so that a source removed or excluded leaves no object in the
+  archive. `prebuiltLibrary(PATH)` takes a `.lib` as it is instead. A library's error is reported at its file and line
+  in the same Error List.
 - **Its configuration.** C libraries are compiled /MT (one CRT is linked) and with NDEBUG; an optimized
   configuration's at /O2, an unoptimized one's (debug) at /Od (libraryFlags in Project/CLibraryBuild.cpp), each in a
   directory of its flags' own. A configuration's `cFlag(FLAG)` adds a flag to every C library of its cells (`-flto`,
   `-fsanitize=address`).
 - **A library's entries are a short list:** sources, excludes, includes, defines, prebuilt libraries, resources, the
-  C++ standard, a precompiled header and `objcArc`. It has no free-form flag, so its build stays readable and the
-  registry (library-registry.md, "C dependencies") can take the same list.
+  C++ standard, a precompiled or a prefix header and `objcArc`. It has no free-form flag, so its build stays readable
+  and the registry (library-registry.md, "C dependencies") can take the same list.
 - **Other platforms.** A program built for another platform (its `--target`, build.kpp's or the command line's) has
   its C libraries built for that platform: clang for the target's triple with the target's sysroot (the program's
   `--sysroot`, else the one beside kpp), `-c -O2 -DNDEBUG -w -fno-stack-protector`, ELF objects and an archive
@@ -947,6 +973,16 @@ void build(Project& project)
   waits for it, and a header rebuilt (one of the files it read changed) recompiles every source that uses it. The
   objects are the same as without it, but for the COFF header's time stamp. Tests: tests/project.ps1's pch section;
   tests/targets/clibrary's numbers library uses one on every platform (targets.ps1, windowsgnu.ps1, CI's Linux host).
+- **A prefix header.** `openssl.prefixHeader("openssl_prefix.h")`, for a library whose files include the same headers,
+  each in an order of its own, and no common one first: a header of the project's own, in one of the library's include
+  directories, that includes the headers most files read. It is compiled once per language and put before every
+  source (`-include-pch`; clang-cl's `/FI` and `/Yu`), whose own `#include`s of those headers then have nothing left to
+  read. Unlike a precompiled header it is a change of what is compiled: a source sees every name of the prefix header, and
+  its headers in the prefix header's order. A source whose first directive is not an `#include` compiles without it (a
+  macro defined for the headers that follow comes too late for one already read), and so does what
+  `openssl.withoutPrefixHeader("libraries/openssl/crypto/bio")` names, a file or a directory. A library has a precompiled
+  header or a prefix header, not both. It is built, waited for and rebuilt as a precompiled header is. Tests:
+  tests/project.ps1's pch section, tests/targets/clibrary's prefixed library.
 
 ### Adding a library
 
@@ -1294,9 +1330,18 @@ A program's build is its C libraries and kpp's work at once, then the link:
   library). Each library is archived once its files are. On Windows the compiles run below kpp's threads until kpp is
   done, then at the normal priority (a job object's priority class, raised for the ones still running);
   KPP_CLIB_PRIORITY=normal keeps them at the normal priority throughout.
+- On Linux, a build that compiles more C and C++ files than it starts at once loads clang one time and copies the loaded
+  process for each file (`host::LoadedProgram`), as loading clang takes as long as compiling a small file. A small library,
+  which clang compiles into the import cache, is preloaded into it (`LD_PRELOAD`) and stops it before its `main`; each copy
+  runs `main` with one file's arguments, and the objects are the same. The first files, and all of them with a clang that
+  cannot be loaded so (one linked statically, a script), are compiled by a process of their own; `KPP_LOADED_CLANG=0`
+  does that for every file, and with `KPP_LOADED_CLANG=1` the first files wait until clang is loaded. `KPP_STEP_TIMES=1`
+  prints how many files the copies compiled.
 - kpp leaves the link to the project build (`--defer-link`): it writes the link command to `EXE.link.command`, and
   `EXE.link.pending` when its objects are new. The project build links once both are done, also when only a C
-  library changed (a compile server replays an unchanged program's build, which does not link).
+  library changed since the program's last link (in a build of another program too, or in one that failed). A compile
+  server's build after an edit that changes no object, a comment or a type that nothing uses yet, does not link: the
+  executable is as the last link left it (tests/project_links.py).
 - kpp's line gives the toolchain the build took, the whole build's time and its split, `kpp: built ...\game.exe
   (debug, msvc toolchain, total 21.2 s: C libraries 18.8 s alongside kpp 18.3 s, link 2.4 s)`, and a command that
   builds several programs ends with `kpp: built 2 programs, total N s`.
@@ -1357,9 +1402,10 @@ m.compare("whole game", "...");     // an executable's whole build's
   - per `edit`: the file's text replaced, `kpp TARGET CONFIGURATION` (through the compile server, the
     program built before the round, untimed), the file put back, built again (the row ", undone");
   - the clean build: `kpp --stop-server`, `build\CONFIGURATION` deleted, the C and C++ libraries
-    (`build\clib`) and the import cache kept, then the build, which starts the server again;
-  - per executable, its whole build: the server stopped, `build\CONFIGURATION` and `build\clib`
-    deleted, `kpp EXECUTABLE CONFIGURATION`.
+    (`build\clib`, `build\clib-linux` for Linux, ...: the platform's) and the import cache kept, then the build,
+    which starts the server again;
+  - per executable, its whole build: the server stopped, `build\CONFIGURATION` and its platform's C and C++
+    libraries deleted, `kpp EXECUTABLE CONFIGURATION`.
   Each time is the build command's wall time from start to exit, the link and the after-build step
   included, and every build must write its executable anew (else the measurement stops).
 - **`--compare DIR`**: after each row, its `compare` command (by the edit's row, `clean`, or `whole EXECUTABLE`), run
@@ -1462,7 +1508,8 @@ A release is unpacked or installed anywhere, and `kpp` run in a project's root b
 project files for an editor ("Project files for an IDE" above).
 - **The Windows release** is `kpp-<version>-setup.exe`, the installer, and `kpp-<version>.zip`, the same files to
   unpack anywhere: `kpp.exe`, `LICENSE.txt`, `stdlib\`, `projectlib\`, `libraries\`, `docs\`, `sysroots\freebsd-x86_64`, the
-  bundled toolchain (below), the TextMate grammar, kpp-vscode.vsix, kpp-visualstudio.vsix, kpp-file.ico and a README.
+  bundled toolchain (below), the TextMate grammar, kpp-vscode.vsix, kpp-visualstudio.vsix, kpp-file.ico and a README,
+  and `LICENSE-fadec.txt`, the licence of TPDE's x86-64 encoder, when kpp.exe has TPDE in it (CI's has).
   kpp finds `stdlib\`, `projectlib\`, `bin\` and `sysroots\` next to itself. An installation needs nothing else: no
   Visual Studio, Build Tools or Windows SDK (design.md 17). `--toolchain msvc` takes an installed Visual Studio's
   clang on request ("The toolchain" below).
@@ -1541,7 +1588,11 @@ project files for an editor ("Project files for an IDE" above).
   again). The renamed file goes then, or at the next install or the uninstall when a build still ran it. Windows'
   Restart Manager is off (CloseApplications=no), since it would stop the language servers before the copy.
   tools\release\install-test.ps1, in CI's package job, installs the setup twice with an editor's stand-in restarting
-  `kpp --lsp` and a compile server running.
+  `kpp --lsp` and a compile server running, and checks that files planted between the installs in `stdlib\` and
+  `bin\` are gone.
+- **Over an older kpp:** the installer deletes each folder the release has (`stdlib\`, `projectlib\`, `libraries\`,
+  `docs\`, `bin\`, `include\`, `lib\`, ...) and `sysroots\freebsd-x86_64` before it copies the files, so a file the
+  new release no longer has does not stay behind. The files at the top of the folder and other folders stay.
 - **`kpp --version`** prints the version and commit kpp was built from ("Versions" below), the compiler's path, the
   toolchain a build takes without `--toolchain` and whether Visual Studio's is here, the back end, the sysroots, the
   standard library, the official libraries beside kpp and the allocator ("The allocator" above). `kpp --help` lists
@@ -1595,7 +1646,8 @@ project files for an editor ("Project files for an IDE" above).
   whose manifest carries kpp's version (the source keeps its own). Every step's failure stops the script, and its last
   line gives each step's time. `-NoSmokeTest` leaves the smoke test out when iterating by hand; in CI it is an error.
 - **`tools/release/kpp.iss`** is the installer. It installs into Program Files\kpp and adds that directory to the
-  system PATH (the uninstaller removes it). It checks for nothing else installed. When VS Code is found (`code.cmd`
+  system PATH (the uninstaller removes it). It checks for nothing else installed. It holds ld.lld.exe once and copies
+  it to ld64.lld.exe as it installs. When VS Code is found (`code.cmd`
   on the PATH, else `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin`, else Program Files'), it offers to install
   kpp-vscode.vsix into it; when vswhere finds Visual Studio 2022 17.14 or later, it offers kpp-visualstudio.vsix,
   installed by that Visual Studio's VSIXInstaller (`/quiet`, as the user who started the installer). Each editor's
@@ -1711,12 +1763,20 @@ kpp's version is MAJOR.MINOR.PATCH (design.md 18).
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs kpp's tests on every push to master, on every pull request, nightly at 03:17 UTC
-(outside 06:00 to 09:00 Pacific) and when started by hand (Actions > ci > Run workflow). Every run runs every job. The
+(outside 06:00 to 09:00 Pacific) and when started by hand (Actions > ci > Run workflow). Every run runs every job,
+but a push to master of a commit that a pull request's run already tested (below, **tested**). The
 Windows jobs run on windows-2022 runners, or on the runner the repository variable `KPP_CI_RUNNER` names. What only
 a developer's machine runs is `programs\factorio\convert.cmd` and the rest of programs/factorio, which need the
 game's source.
+- **tested:** first, on a Linux runner: on a push to master, the green ci run of a pull request into master of the
+  same commit, found through the forge's API. Master moves to a pull request's commits only by a fast-forward, so
+  that run tested this tree. If there is one, the run only builds, packages and publishes (build, package,
+  linux_build, linux_host, linux_arm64, macos_host, publish), every other job is skipped, and the release's notes and
+  the run's summary link the run that tested it. Any other run, a push without such a run, and a failed look-up run
+  every job.
 - **build:** kpp, once, with `compiler\build.cmd` through ccache (below) and with LLVM's libraries for the back end
-  inside kpp, handed to the other Windows jobs as the artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
+  inside kpp, so with TPDE in it too (compile-speed.md, "The back end"), handed to the other Windows jobs as the
+  artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
 - **run_tests:** two jobs, `compiler\tests\run_tests.cmd --full --part 1` and `--part 2`: part 2 is determinism,
   concurrency, generate, project and format ours, part 1 everything else. Each ends with its own line, as
   `run_tests: ALL PASSED (part 2/2: checks 4/4)`; without `--part` it runs both, as by hand. run_tests runs its checks
@@ -1729,7 +1789,9 @@ game's source.
   under WSL (skipped with a notice when WSL does not answer). What it leaves out runs here on every push.
 - **spec:** `compiler\tests\spec.cmd --no-doc --shard I/N` in debug and `--via-cpp` (2 shards each), `--release`,
   `--debug-info` and windows-gnu (`--target windows-gnu --release`, what an installation's `kpp --release` builds; 4
-  shards each): 16 jobs. A shard is every Nth snippet of the sorted list (run_spec.py), so each gets a share of every
+  shards each), and tpde (the debug build with `KPP_BACKEND=tpde` and `--debug-info`, TPDE's functions and their CodeView beside
+  LLVM's in each module's object, [compile-speed.md](compile-speed.md), "The back end"; 2 shards; the snippets
+  compiler/tests/spec/tpde-windows-known-failures.txt lists are known): 18 jobs. A shard is every Nth snippet of the sorted list (run_spec.py), so each gets a share of every
   area; each ends with its own `spec: ALL PASSED (...; shard I/N)` line and exit code, and the run is green only when
   all of them are. The `--debug-info` shards read each module the back end inside kpp compiles with kpp's reader of
   its IR and with LLVM's parser, and fail where the two differ (`KPP_IR_READER=check`,
@@ -1775,7 +1837,9 @@ game's source.
   Linux, and a hello world for glibc 2.31, linked against Debian 11's sysroot, run and checked to need no newer glibc)
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_backends:** after linux_build, with its kpp, the spec with `--debug-info` (the DWARF kpp writes for TPDE's
-  functions) and `KPP_KIR=check` (TPDE's object of each module from kir compared with its object from LLVM's module),
+  functions, which `llvm-dwarfdump --verify` reads in each snippet's objects and program) and `KPP_KIR=check` (TPDE's
+  object of each module from kir compared with its object from LLVM's module, and with its object from kir's module of
+  the module's pieces),
   and with `KPP_BACKEND=clang` (clang on each module's text, as a kpp built without LLVM compiles), each in 2 shards:
   four jobs at once.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
@@ -1797,7 +1861,8 @@ game's source.
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
   differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host,
-  macos_spec): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
+  macos_spec; on a push that **tested** found, only package, linux_host, linux_arm64 and macos_host, the others
+  being skipped): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
   no tag, no upload, and Latest stays where it was. It does not wait for the FreeBSD jobs or macos_build, so a red one
   of those alone does not stop a release.
   It checks the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
@@ -1905,7 +1970,8 @@ More about the runs:
     everything. `compiler\build.cmd` takes a launcher from `KPP_CCACHE` when it configures build\. version.cpp is
     compiled again on every commit (its header names the commit).
   - **LLVM** (compiler\llvm.ps1's unpacked libraries and headers of the pinned clang+llvm release, for the back end
-    inside kpp), keyed on the release's SHA-256, which the build job reads from llvm.ps1.
+    inside kpp, and its clang.exe, which compiles TPDE's encoder templates), keyed on the release's SHA-256, which the
+    build job reads from llvm.ps1, and `-clang`, what it unpacks.
   - **LLVM for the macOS release** (build/llvm-macos, macos_host's: the part of LLVM's macOS arm64 release that the
     release bundles), keyed on tools/sysroot/llvm-macos-toolchain.sh, which pins the archive and each file and checks
     them in the cache too.
@@ -1931,6 +1997,7 @@ More about the runs:
   request's group then, and master's push run tests the commits it lands. The nightly and hand-started runs have
   groups of their own, so a push does not cancel them. GitHub runs a limited number of the account's jobs at a time
   (20 on its Free plan, 40 on Pro, 5 macOS on either), and one run has more than 40: the rest wait in GitHub's queue.
+  A landed pull request's push takes 7 jobs (**tested** above), not a second full run.
 
 ### GitHub Actions and Forgejo Actions
 
@@ -1986,6 +2053,9 @@ and GNU stat), installs one:
   previous program and static files back by itself;
 - `--rollback` does the same by hand (the replaced program stays as `PROGRAM.failed`); `--status` names the installed
   version and the migrations applied. The database is never rolled back.
+- `--if-new` installs the latest release only when it is neither installed nor tried before, and otherwise does
+  nothing and prints nothing: a scheduled task on the server (NearlyFreeSpeech.NET's "Scheduled Tasks", which mail
+  what a run prints) deploys each new release by itself, and a release that failed (rolled back) is not tried again.
 
 The app's settings are the script's first lines (gorating.com's: its repository, asset, web root, program,
 configuration, the database client's defaults file, the smoke paths), changed by a file that sets them: the one

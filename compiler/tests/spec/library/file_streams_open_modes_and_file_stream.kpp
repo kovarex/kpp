@@ -1,0 +1,81 @@
+// spec: file streams open as std's filebuf does by OpenMode (out truncates, app appends, in|out keeps the file and needs it there, in|out|trunc makes it anew, ate goes to the end, a set with no C mode opens nothing and fails); a FileStream (std::fstream) reads and writes one file through one place, writing after reading and reading after writing, seekg and seekp moving that place, and `>>` and `<<` sharing its formatting; `out << in.rdbuf()` copies the rest of a file, the file stream's state left as it was; an InFileStream reads numbers and lines with `>>` and getline, a line's '\r' before the newline dropped. Every line is what clang with libstdc++ prints, but for the '\r' (kpp's files have no text mode)
+// found by the Blender libraries' threads (2026-12-20): Blender's fileops.cc's fstream::open, OpenEXR's fstream, open modes and streamoff (about 60 errors of kpp's check of Blender's conversion)
+template<typename S>
+void show(const char* what, S& s)
+{
+  std::cout << what << " " << s.good() << s.eof() << s.fail() << s.bad() << "\n";
+}
+
+std::String contents(const char* path)
+{
+  std::InFileStream in(path);
+  std::StringStream text;
+  text << in.rdbuf();
+  show("after rdbuf", in);
+  return text.str();
+}
+
+int main()
+{
+  const char* path = "file_streams_open_modes_and_file_stream.txt";
+  {
+    std::OutFileStream out(path);
+    out << "one " << 1 << "\n";
+  }
+  {
+    std::OutFileStream out(path, std::Ios::app);
+    out << "two " << 2 << "\n";
+  }
+  std::cout << "[" << contents(path) << "]\n";
+  {
+    std::OutFileStream out(path, std::Ios::out | std::Ios::in);
+    out << "ONE";
+    show("in|out", out);
+  }
+  std::cout << "[" << contents(path) << "]\n";
+  {
+    std::OutFileStream out(path, std::Ios::in | std::Ios::out | std::Ios::ate);
+    std::cout << out.tellp() << " ";
+    out << "three\n";
+  }
+  std::cout << "[" << contents(path) << "]\n";
+  {
+    std::FileStream file(path, std::Ios::in | std::Ios::out);
+    std::String word;
+    i32 number = 0;
+    file >> word >> number;
+    std::cout << word << " " << number << " " << file.tellg() << " ";
+    file.seekp(0, std::Ios::end);
+    file << "four " << std::hex << 255 << "\n";
+    file.seekg(0);
+    std::String line;
+    while (std::getline(file, line))
+      std::cout << "<" << line << ">";
+    show(" fstream", file);
+    file.clear();
+    file.seekg(-3, std::Ios::end);
+    file >> number;
+    std::cout << number << "\n";
+  }
+  {
+    std::FileStream fresh(path, std::Ios::in | std::Ios::out | std::Ios::trunc);
+    fresh << "x\r\ny\n";
+    fresh.seekg(0);
+    std::String line;
+    std::getline(fresh, line);
+    std::cout << line.size() << " ";
+    std::getline(fresh, line);
+    std::cout << line << "\n";
+  }
+  std::FileStream missing("kpp_no_such_file.txt");
+  show("in|out of a missing file", missing);
+  std::OutFileStream bad(path, std::Ios::in | std::Ios::app | std::Ios::trunc);
+  show("a mode with no C mode", bad);
+  std::InFileStream none("kpp_no_such_file.txt");
+  show("missing", none);
+  std::StringStream copied;
+  copied << none.rdbuf();
+  show("rdbuf of a closed file", copied);
+  remove(path);
+  return 0;
+}

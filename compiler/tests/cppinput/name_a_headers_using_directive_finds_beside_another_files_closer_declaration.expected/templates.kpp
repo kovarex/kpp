@@ -1,0 +1,7 @@
+// Blender's path_templates.cc: its own TokenType, in an unnamed namespace of app, which no file reading ast.h declares
+namespace app {
+private enum class TokenType { Variable, Brace };
+  // namespace
+
+i32 templates() { return i32(TokenType::Brace); }
+}  // namespace app

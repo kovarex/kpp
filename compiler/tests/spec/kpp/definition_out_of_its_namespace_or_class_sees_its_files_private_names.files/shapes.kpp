@@ -1,0 +1,59 @@
+// The definitions, each outside its namespace or class.
+private struct Box
+{
+  i64 a = 2;
+  i64 b = 3;
+};
+
+private struct Base
+{
+  i64 value = 6;
+  i64 other = 7;
+};
+
+private using Size = u32;
+private const i32 COUNT = 40;
+private i32 helper(i32 x) { return x + 2000; }
+using BoxOfShapes = Box;
+
+template<>
+struct geometry::Traits<Box>
+{
+  static const i32 value = i32(sizeof(Box)) + COUNT;
+};
+
+template<typename T>
+struct geometry::Traits<Pair<T, Box>>
+{
+  static const i32 value = i32(sizeof(Box)) + COUNT + 1;
+};
+
+template<>
+struct geometry::Machine::Part<Box>
+{
+  static const i32 value = i32(sizeof(Box)) + COUNT + 2;
+};
+
+template<>
+i32 geometry::id<Box>(Box) { return helper(COUNT); }
+
+i32 geometry::area(i32 k) { return helper(k) + COUNT; }
+i32 geometry::limit = helper(COUNT) + 1;
+
+struct geometry::Inner : Base
+{
+  using Own = super;
+
+  Size size = Size(COUNT);
+};
+
+struct geometry::Machine::Inner : Base
+{
+  using Own = super;
+
+  Size size = Size(COUNT);
+};
+
+enum class geometry::Machine::Mode : u8 { First = COUNT, Second };
+
+i32 geometry::Machine::run() { return helper(COUNT) + 2; }

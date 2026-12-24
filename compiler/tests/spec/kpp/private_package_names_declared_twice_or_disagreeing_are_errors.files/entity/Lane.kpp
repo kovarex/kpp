@@ -1,0 +1,1 @@
+private(package) i32 speed() { return 2; }

@@ -1,0 +1,60 @@
+// spec: a conditional whose branches have no common type is an error, as C++'s "incompatible operand types" ([expr.cond] 2, 7): pointers to two unrelated classes (no composite pointer type, [expr.type] 4), an integer or a bool beside a pointer, nullptr beside an integer other than 0, a pointer to a function beside a void*, an enum class's value or an explicit type's beside another type, and a void branch beside a value; casting a branch to the type meant is the fix, and a class beside its base, a pointer beside void* or nullptr, and two numbers meet as before
+// unreal: CoreUObject's ObjectPtrTest: TObjectPtr's comparisons are enabled by `decltype(false ? std::declval<T*>() : std::declval<U*>())`; until 2026-12-21 such a conditional had the then branch's type, so std::CommonType<A*, B*> was A* and the comparisons held for unrelated classes (in a body code generation refused it, as a pointer that does not convert without a cast; a constant `false ? 1 : Color::Green` was 1)
+// error: conditional_without_a_common_type_is_error.kpp:45: error: the branches of ?: (Circle* and Square*) have no common pointer type: neither points to a class the other's derives from, nor to void ([expr.type] 4); cast one to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:46: error: the branches of ?: (int32 and int32*) have no common type: C++ converts neither to the other ([expr.cond] 7); cast one to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:47: error: the branches of ?: (int32* and bool) have no common type: C++ converts neither to the other ([expr.cond] 7); cast one to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:48: error: the branches of ?: (nullptr_t and int32) have no common type: C++ converts neither to the other ([expr.cond] 7); cast one to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:49: error: the branches of ?: (void* and void()*) have no common pointer type: a pointer to a function and a pointer to an object or void meet in none in C++ ([expr.type] 4); cast one to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:50: error: the branches of ?: (int32 and Color) have no common type: an enum class's value or an explicit type's converts to another type only by a cast ([expr.cond] 7); cast the branch to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:51: error: the branches of ?: (Color and Shade) have no common type: an enum class's value or an explicit type's converts to another type only by a cast ([expr.cond] 7); cast the branch to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:52: error: the branches of ?: (Index and int32) have no common type: an enum class's value or an explicit type's converts to another type only by a cast ([expr.cond] 7); cast the branch to the type meant
+// error: conditional_without_a_common_type_is_error.kpp:53: error: the branches of ?: (void and int32) have no common type: a void branch meets only another void branch or a throw ([expr.cond] 2)
+// no-warning: conditional_without_a_common_type_is_error.kpp:54
+// no-warning: conditional_without_a_common_type_is_error.kpp:55
+// no-warning: conditional_without_a_common_type_is_error.kpp:56
+// no-warning: conditional_without_a_common_type_is_error.kpp:57
+enum class Color : u8 { Red, Green };
+enum class Shade : u8 { Light, Dark };
+using Index = explicit u16;
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+class Circle : public Shape
+{
+};
+
+class Square
+{
+public:
+  i32 side = 2;
+};
+
+void say() { std::println("said"); }
+
+i32 main(i32 argc, char**)
+{
+  Circle circle;
+  Square square;
+  i32 count = 3;
+  void* raw = &count;
+  bool big = argc > 5;
+  auto either = big ? &circle : &square;
+  auto mixed = big ? count : &count;
+  auto flagged = big ? &count : false;
+  auto none = big ? nullptr : 5;
+  auto call = big ? raw : &say;
+  auto color = big ? 1 : Color::Green;
+  auto colors = big ? Color::Red : Shade::Dark;
+  auto index = big ? Index(2) : 7;
+  auto said = big ? say() : 1;
+  Shape* shape = big ? static_cast<Shape*>(&circle) : nullptr;
+  const Shape* base = big ? shape : &circle;
+  void* address = big ? raw : &count;
+  Index chosen = big ? Index(2) : Index(7);
+  std::println(either, mixed, flagged, none, call, color, colors, u16(index), said, shape, base, address, u16(chosen));
+  return 0;
+}

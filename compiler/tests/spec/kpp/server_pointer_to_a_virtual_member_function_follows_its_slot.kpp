@@ -1,0 +1,129 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a pointer to a virtual member function, which calls through a slot of the object's table, follows the slot where an edit moves it: an override of a function of a second base added to a class before its own virtual functions takes a slot of the class's table before theirs, and `&Both::more`, taken in a function, a static member function and a constant's initializer, calls `more`, not `own` before it (until 2026-12-15 the pointers kept the old slot, silently: `7` where a build from scratch printed `8`). The function's thunk, made once for the program, is made again where the class is laid out again: a build from scratch's work where the thunk is in every module, as in a release build
+// found by the edit fuzzer (seed 201, its virtual functions added: classes/member_function_pointer_of_base_at_offset_read_at_run_time)
+//--- step: the program
+i32 main()
+{
+  Both both;
+  OwnFn f = pick();
+  const Second& s = both;
+  std::println((both.*f)(), " ", (both.*MORE)(), " ", s.twice(), " ", (both.*Both::last())());
+  return 0;
+}
+// expect: 8 8 2 8
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 first() const { return 1; }
+  i32 a = 1;
+};
+
+class Second
+{
+public:
+  virtual i32 twice() const { return 2; }
+  i32 b = 2;
+};
+
+using OwnFn = i32 (Both::*)() const;
+
+const OwnFn MORE = &Both::more;
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  virtual i32 own() const { return 7; }
+  virtual i32 more() const { return 8; }
+
+  static OwnFn last() { return &Both::more; }
+};
+
+OwnFn pick()
+{
+  return &Both::more;
+}
+//--- step: an override of Second's twice added to Both before its own virtual functions
+i32 main()
+{
+  Both both;
+  OwnFn f = pick();
+  const Second& s = both;
+  std::println((both.*f)(), " ", (both.*MORE)(), " ", s.twice(), " ", (both.*Both::last())());
+  return 0;
+}
+// expect: 8 8 20 8
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 first() const { return 1; }
+  i32 a = 1;
+};
+
+class Second
+{
+public:
+  virtual i32 twice() const { return 2; }
+  i32 b = 2;
+};
+
+using OwnFn = i32 (Both::*)() const;
+
+const OwnFn MORE = &Both::more;
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  virtual i32 twice() const override { return 20; }
+  virtual i32 own() const { return 7; }
+  virtual i32 more() const { return 8; }
+
+  static OwnFn last() { return &Both::more; }
+};
+
+OwnFn pick()
+{
+  return &Both::more;
+}
+//--- step: taken out again
+i32 main()
+{
+  Both both;
+  OwnFn f = pick();
+  const Second& s = both;
+  std::println((both.*f)(), " ", (both.*MORE)(), " ", s.twice(), " ", (both.*Both::last())());
+  return 0;
+}
+// expect: 8 8 2 8
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 first() const { return 1; }
+  i32 a = 1;
+};
+
+class Second
+{
+public:
+  virtual i32 twice() const { return 2; }
+  i32 b = 2;
+};
+
+using OwnFn = i32 (Both::*)() const;
+
+const OwnFn MORE = &Both::more;
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  virtual i32 own() const { return 7; }
+  virtual i32 more() const { return 8; }
+
+  static OwnFn last() { return &Both::more; }
+};
+
+OwnFn pick()
+{
+  return &Both::more;
+}

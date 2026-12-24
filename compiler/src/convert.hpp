@@ -7,6 +7,7 @@
 #include "lexer.hpp"
 #include "resolver.hpp"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -31,6 +32,9 @@ struct ConvertInput
 // macro whose body is one keyword) is that keyword, which the converter writes in its place.
 void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
                       const std::map<std::string, std::string>* keywordMacros = nullptr);
+// C++'s names that are kpp's keywords, `when` (design.md 19): identifiers in a C++ file's tokens, which the converter
+// renames (`when_`).
+void cppKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols);
 // C has no literal suffixes: a string's or a character's literal right before a name, `"member='"NAME"'"`, is the
 // literal and then the name, a macro whose string the literal concatenates (SDL3's SDL_system_theme.c builds its D-Bus
 // match rule so). kpp's lexer reads C++'s ud-suffix there, one token, so the conversion wrote the name as it stood, which
@@ -53,6 +57,19 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
 
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
+// Where a text defines a macro: the text, by its index, and the ranges of it from each #define line of the name to the #undef
+// line after it, to SIZE_MAX without one (cppSpecifierMacroNames' definers).
+struct MacroDefinitions
+{
+  size_t text;
+  std::vector<std::pair<size_t, size_t>> ranges;
+
+  bool holdsAt(size_t offset) const
+  {
+    return std::any_of(ranges.begin(), ranges.end(), [&](const auto& range) { return range.first <= offset && offset < range.second; });
+  }
+};
+
 // The preprocessor configuration of a conversion: which #if branches of each C++ file stay, as
 // the game's FastDebug build selects them (convert.cpp, "the preprocessor configuration"), with the
 // object-like macros a file defines and those the configured headers it includes leave defined.
@@ -65,13 +82,31 @@ public:
   // library (with overridesDir's defines.txt), and the parse sees through C's macros that are
   // nothing, one keyword or their argument (cKeywordMacros).
   // braceMacros (C++): the macros whose uses it writes out where they open or close braces at namespace scope, as C has
-  // them there (cppBraceMacroNames, editedText).
+  // them there (cppBraceMacroNames, editedText), and with them those of its system headers' function-like macros of a
+  // declared name (glibc's ElfW); codeBraceMacros, those of them it writes out in code alone (cppBraceMacroNames'
+  // inCodeOnly).
   SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                       const std::vector<std::filesystem::path>& roots, bool cSources = false,
-                      const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr);
+                      const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr,
+                      const std::set<std::string>* codeBraceMacros = nullptr);
   ~SourceConfiguration();
-  // File i's text with such uses written out, which the configuration preprocessed instead of texts[i]; null where it
-  // wrote none out.
+  // C++: writes out the uses of the program's macros in the statements that the front end's parse cannot read with them, as
+  // C++ has them there, where it reads the statement so: `EIGEN_NOT_A_MACRO (x)` of a macro of nothing,
+  // `static_cast<float *> POINTER_OFFSET(p, stride)`, a file's list of `ProcDef(voronoi);`. The conversion then converts the
+  // code they make, as C++ compiles it. errorsIn gives the offsets of the parse's errors in a configured text; parallel
+  // calls a body for each index below a count, on the driver's threads. Returns the files with such uses (editedText).
+  std::vector<size_t> writeOutMacrosNotRead(const std::function<std::vector<uint32_t>(size_t file, const std::string&)>& errorsIn,
+                                            const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel);
+  // C++: by file, the names of macros' that its configured text has where they are no macros, with the places where the file
+  // defines them as such, none for a macro of other files alone. A file's own definitions hold from their #define lines to
+  // the #undef; another file's (macros' second, of the files by their indexes) in the headers that its #include lines read
+  // there, and one that it leaves defined in each file that C++ reads after it. `debug` is a function of OpenImageIO's
+  // strutil.h, and a macro of nothing in OpenEXR's IexMathFpu.cpp; blenlib's templates have a parameter T, which Blender's
+  // mball_tessellate.cc defines as 3 after its #include lines.
+  std::vector<ParsedFile::MacroPlaces> macroPlaces(const std::map<std::string, std::vector<MacroDefinitions>, std::less<>>& macros,
+                                                   const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const;
+  // File i's text with the uses of either kind written out, which the configuration preprocessed instead of texts[i]; null
+  // where it wrote none out.
   const std::string* editedText(size_t i) const;
   // With cSources: the object-like macros whose body is one keyword (zutil.h's `#define local
   // static`), by name: their uses lex as that keyword (cKeywordsAsNames).
@@ -114,6 +149,9 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
 // C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
 // Returns how many it spelled so.
 int spellCStaticAsserts(std::string& text);
+// Clang's nullability qualifiers (_Nonnull, _Nullable, ...) in a C++ input's text erased (Converter/SourceEdits.inl),
+// before anything reads it. Returns how many it erased.
+int eraseNullabilityQualifiers(std::string& text);
 // The macros a C library's recipe names (overridesDir's written-out-macros.txt: OpenSSL's STACK_OF), written out at each
 // use in its inputs' texts before anything reads them, as C expands them (Converter/SourceEdits.inl). Returns the errors,
 // empty if none; written counts the uses it wrote out.
@@ -137,7 +175,10 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
 // C++: the object-like macros whose text, in one of the texts' definitions at least, opens or closes braces it does not
 // close or open (Blender's MaterialX node macros), or names such a macro: those SourceConfiguration writes out at their
 // uses as C has them there (Converter/SourceEdits.inl).
-std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts);
+// inCodeOnly: those of them whose uses it writes out in code alone, macros of statements, of initializer items that carry
+// their own comma and of an `if`'s head (Bullet's DBVT_CHECKTYPE, Blender's V3D_S3D_CAMERA_LEFT, Cycles'
+// IF_KERNEL_NODES_FEATURE), and those that name them.
+std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts, std::set<std::string>* inCodeOnly = nullptr);
 // And the uses of the object-like macros that are a statement's heads (Blender's `#define LOOP_POINTS for (p = 0, ...)`,
 // used as `LOOP_POINTS { ... }`), written out in the texts before anything reads them. Returns how many it wrote out.
 int writeOutStatementHeadMacros(const std::vector<std::string*>& texts);
@@ -151,11 +192,21 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
 // reads the code they make (Converter/SourceEdits.inl). Returns the errors, empty if none.
 std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                  const std::vector<std::string*>& texts);
+// The build's predefined macros, its -D flags among them, as #define lines (Converter/SourceEdits.inl): a text for
+// cppSpecifierMacroNames beside the configured ones, which leave out a header's definition of a macro the build predefines.
+std::string convertPredefinedMacroText();
 // C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
 // inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl);
-// with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header.
+// the texts are those the parse reads, as the configuration leaves them, whose dropped branches define nothing;
+// with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header;
+// with nothingFunctions, the function-like macros whose every definition is nothing, for the parse to pass over with their
+// arguments where it passes over a macro of specifier words; with values, the object-like macros whose every definition
+// begins as no type does, which begin no parameter; with definers, where the texts define each.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
-                                                          std::set<std::string, std::less<>>* specializations = nullptr);
+                                                          std::set<std::string, std::less<>>* specializations = nullptr,
+                                                          std::set<std::string, std::less<>>* nothingFunctions = nullptr,
+                                                          std::set<std::string, std::less<>>* values = nullptr,
+                                                          std::map<std::string, std::vector<MacroDefinitions>, std::less<>>* definers = nullptr);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for
@@ -164,6 +215,11 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
 std::vector<std::vector<std::string>> cFileScopeMacroDeclarations(const std::vector<const std::string*>& texts,
                                                                   const std::vector<std::map<std::string, std::string>>& wordsOf,
                                                                   const std::set<std::string>& emptyMacros);
+// C++: the declarations a text's function-like macros make where the text uses them at a namespace's scope (Eigen's
+// `EIGEN_MAKE_TYPEDEFS_ALL_SIZES(double, d)` in namespace Eigen, declaring Matrix2d, Matrix3d...), which the parse reads
+// as no declaration: each use's namespace, as its ScopeNames key (empty: the global namespace), and its expansion, for
+// convertToKpp to parse (Converter/SourceEdits.inl).
+std::vector<std::pair<std::string, std::string>> cppNamespaceMacroDeclarations(const std::string& text);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.
@@ -182,6 +238,9 @@ bool setConvertPlatform(const std::string& platform);
 // build's -D flags), with none of the game's defines, unless --convert-game-defines (setConvertGameDefines) asks for
 // them: the game's own conversions, whose file is clang's alone. False for an unreadable file.
 bool setConvertPredefines(const std::filesystem::path& file);
+// Whether the predefines (setConvertPredefines) define __CHAR_UNSIGNED__: a build with -funsigned-char, whose plain char
+// is unsigned where kpp's is signed, so that the conversion warns where that changes a result (--char-sign-warnings).
+bool convertCharUnsigned();
 void setConvertGameDefines();
 // kpp --convert-fmt-version MAJOR: the major version of the program's {fmt}, 11 or later, which a converted text field's
 // precision follows: {fmt} 11 cuts a text to that many code points, 12 to that many display columns. Without it such a

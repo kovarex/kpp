@@ -1,0 +1,134 @@
+// spec: `>>` reads as std::istream's extractors do (libstdc++'s num_get in the C locale): whitespace skipped first with skipws (the end there fails and sets the end, the variable left as it was); an integer in the stream's base, or the base its prefix gives under setbase(0), "0x" read with hex too; no digit gives 0 and fails; a value past the type's range its limit and fails, a short and an int checked after reading as a long; an unsigned type takes a '-' as strtoul; a floating value through strtod or strtof, "1e" giving 0 and failing, one past the range the largest and failing; a bool as 0 and 1 (another number true and failing) or with boolalpha true and false; a char after whitespace; a String up to whitespace or the width; ws; the end reached after a number sets it without failing. Every line is what clang with libstdc++ prints
+// found by the Blender libraries' threads (2026-12-20): OpenColorIO's and yaml-cpp's file formats read through an istream (249 of their 260 errors), "std::InStream is not declared" 137 times in kpp's check of Blender's conversion
+void show(const char* what, std::StringStream& s)
+{
+  std::cout << what << " " << s.good() << s.eof() << s.fail() << s.bad() << "\n";
+}
+
+template<typename T>
+void readOne(const char* text, std::FormatFlags base)
+{
+  std::StringStream s(text);
+  s.setf(base, std::Ios::basefield);
+  T value = 77;
+  s >> value;
+  std::cout << "[" << text << "] " << +value << " " << s.good() << s.eof() << s.fail() << s.bad() << "\n";
+}
+
+int main()
+{
+  std::StringStream s("  12 -7 +3 0x1F 017 99999999999 abc");
+  i32 a = 0;
+  i32 b = 0;
+  i32 c = 0;
+  s >> a >> b >> c;
+  std::cout << a << " " << b << " " << c << "\n";
+  s >> std::hex >> a;
+  std::cout << a << " ";
+  s >> std::oct >> a;
+  std::cout << a << " ";
+  s >> std::dec >> a;
+  std::cout << a << " ";
+  show("overflow", s);
+  s.clear();
+  a = 5;
+  s >> a;
+  std::cout << a << " ";
+  show("no digit", s);
+  readOne<i32>("0x1f", std::FormatFlags());
+  readOne<i32>("017", std::FormatFlags());
+  readOne<i32>("0x", std::FormatFlags());
+  readOne<i32>("0", std::FormatFlags());
+  readOne<i32>("08", std::FormatFlags());
+  readOne<i32>("0x1f", std::Ios::hex);
+  readOne<i32>("1f", std::Ios::hex);
+  readOne<i32>("0x1f", std::Ios::oct);
+  readOne<i32>("2147483647", std::Ios::dec);
+  readOne<i32>("2147483648", std::Ios::dec);
+  readOne<i32>("-2147483649", std::Ios::dec);
+  readOne<i16>("40000", std::Ios::dec);
+  readOne<i16>("-40000", std::Ios::dec);
+  readOne<u16>("-1", std::Ios::dec);
+  readOne<u16>("70000", std::Ios::dec);
+  readOne<u32>("-1", std::Ios::dec);
+  readOne<u32>("4294967296", std::Ios::dec);
+  readOne<u64>("18446744073709551616", std::Ios::dec);
+  readOne<i64>("-9223372036854775808", std::Ios::dec);
+  readOne<i64>("9223372036854775808", std::Ios::dec);
+  readOne<long>("-12", std::Ios::dec);
+  readOne<unsigned long>("12", std::Ios::dec);
+  readOne<i32>("-", std::Ios::dec);
+  readOne<i32>("+5x", std::Ios::dec);
+  readOne<i32>("3.5", std::Ios::dec);
+  readOne<i32>("   ", std::Ios::dec);
+  readOne<i32>("", std::Ios::dec);
+  readOne<f64>("2.5", std::Ios::dec);
+  readOne<f64>("-.5e3x", std::Ios::dec);
+  readOne<f64>("1e", std::Ios::dec);
+  readOne<f64>("1e+", std::Ios::dec);
+  readOne<f64>("1e400", std::Ios::dec);
+  readOne<f64>("-1e400", std::Ios::dec);
+  readOne<f64>("1e-400", std::Ios::dec);
+  readOne<f64>(".", std::Ios::dec);
+  readOne<f64>("00012.50", std::Ios::dec);
+  readOne<f64>("inf", std::Ios::dec);
+  readOne<f64>("0x10", std::Ios::dec);
+  readOne<f32>("3.4e39", std::Ios::dec);
+  readOne<f32>("0.1", std::Ios::dec);
+  readOne<f64>("1.5e2.5", std::Ios::dec);
+  std::StringStream bools("1 0 2 true false tru");
+  bool flag = false;
+  bools >> flag;
+  std::cout << flag;
+  bools >> flag;
+  std::cout << flag;
+  bools >> flag;
+  std::cout << flag << " ";
+  show("bool 2", bools);
+  bools.clear();
+  bools >> std::boolalpha >> flag;
+  std::cout << flag;
+  bools >> flag;
+  std::cout << flag;
+  bools >> flag;
+  std::cout << flag << " ";
+  show("tru", bools);
+  std::StringStream words("  alpha  beta\tgamma\n  x");
+  std::String word;
+  char ch = '?';
+  words >> word;
+  std::cout << "[" << word << "]";
+  words >> std::setw(2) >> word;
+  std::cout << "[" << word << "]";
+  words >> word;
+  std::cout << "[" << word << "]" << words.width();
+  words >> word >> ch;
+  std::cout << "[" << word << "][" << ch << "]";
+  words >> ch;
+  std::cout << "[" << ch << "] [" << word << "] ";
+  show("chars", words);
+  std::StringStream spaced("a b");
+  spaced >> std::noskipws >> ch;
+  std::cout << ch;
+  spaced >> ch;
+  std::cout << "[" << ch << "]";
+  spaced >> std::skipws >> ch;
+  std::cout << ch << "\n";
+  std::StringStream rest("  7   ");
+  rest >> a >> std::ws;
+  std::cout << a << " ";
+  show("ws", rest);
+  std::StringStream last("42");
+  last >> a;
+  std::cout << a << " ";
+  show("at the end", last);
+  last >> a;
+  std::cout << a << " ";
+  show("past the end", last);
+  u8 byte = 0;
+  i8 small = 0;
+  std::StringStream bytes(" 65 x");
+  bytes >> byte >> small;
+  std::cout << (i32)byte << " " << (i32)small << "\n";
+  return 0;
+}

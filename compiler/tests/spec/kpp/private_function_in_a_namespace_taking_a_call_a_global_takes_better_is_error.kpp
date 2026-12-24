@@ -1,0 +1,22 @@
+// spec: a call that a file's `private` function in a namespace takes and the namespace's global function of its name takes better is an error, as one of the file's top-level private functions is (design.md 15): bare in a block of the namespace, qualified (`units::scale(4)`) and found through an argument's namespace; C++ calls the global one only where the file includes its declaration, which kpp cannot tell
+// factorio: none
+// error: private_function_in_a_namespace_taking_a_call_a_global_takes_better_is_error.kpp:15: error: the call of scale with (int32) takes this file's private int32(int64)
+// error: private_function_in_a_namespace_taking_a_call_a_global_takes_better_is_error.kpp:21: error: the call of scale with (int32) takes this file's private int32(int64)
+// error: private_function_in_a_namespace_taking_a_call_a_global_takes_better_is_error.kpp:21: error: the call of convert with (Meters&, int32) takes this file's private int32(const Meters&, int64)
+namespace units
+{
+  struct Meters
+  {
+    i32 value = 0;
+  };
+
+  private i32 scale(i64 x) { return i32(x) * 2; }
+  private i32 convert(const Meters& m, i64 by) { return m.value * i32(by); }
+  i32 here() { return scale(3); }
+}
+
+i32 main()
+{
+  units::Meters m;
+  return units::scale(4) + units::here() + convert(m, 2);
+}

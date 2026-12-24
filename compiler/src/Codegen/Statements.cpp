@@ -22,7 +22,7 @@ auto codegen::Emitter::refuseOutsideItsFunction(Decl* d, Node* at, bool notConst
   // global from its initializer: `int value = 3; value += 1;` read 3 there, and a local class's
   // member hidden by it (the resolver searched the function's locals first) read the local.
   std::string name = d->kind == NodeKind::ParamDecl ? sym(static_cast<ParamDecl*>(d)->name) : sym(static_cast<VariableDecl*>(d)->name.last().symbol);
-  std::string function = d->parent && d->parent->kind == NodeKind::FunctionDecl ? qualifiedName(d->parent) : std::string("its function");
+  std::string function = d->parent && d->parent->kind == NodeKind::FunctionDecl ? writtenName(d->parent) : std::string("its function");
   fail(at, name + ", a " + (d->kind == NodeKind::ParamDecl ? "parameter" : "local") + " of " + function +
                ", is used outside its function (a member function of a local class, or a lambda that does not capture it), which reads only a constant of it" +
                (notConstant ? ": its value is no constant" : ""));
@@ -124,7 +124,7 @@ auto codegen::Emitter::staticLocalElsewhere(VariableDecl* v, Node* at) -> std::s
   if (FunctionDecl* plain = plainWriter(v))
   {
     if (!nestedNamesOf(plain->body).named.count(v))
-      fail(at, "the static local " + sym(v->name.last().symbol) + " of " + qualifiedName(plain) +
+      fail(at, "the static local " + sym(v->name.last().symbol) + " of " + writtenName(plain) +
                    " is named outside the function's emission, not from a lambda or a local class of it");
     // In the function's terms (staticLocal there): no template arguments, the function the context.
     ArgsScope noArgs(*this, nullptr);
@@ -272,28 +272,28 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   }
   std::string done = newLabel("static.done"), init = newLabel("static.init");
   std::string state = newTemp(), built = newTemp();
-  fn += "  " + state + " = load atomic i8, ptr " + guard + " acquire, align 1\n";
-  fn += "  " + built + " = icmp eq i8 " + state + ", " + (perThread ? "1" : "2") + "\n";
+  append(fn, "  ", state, " = load atomic i8, ptr ", guard, " acquire, align 1\n");
+  append(fn, "  ", built, " = icmp eq i8 ", state, ", ", (perThread ? "1" : "2"), "\n");
   if (perThread)
-    fn += "  br i1 " + built + ", label %" + done + ", label %" + init + "\n";
+    append(fn, "  br i1 ", built, ", label %", done, ", label %", init, "\n");
   else
   {
     std::string claim = newLabel("static.claim"), wait = newLabel("static.wait"), spin = newLabel("static.spin");
-    fn += "  br i1 " + built + ", label %" + done + ", label %" + claim + "\n";
+    append(fn, "  br i1 ", built, ", label %", done, ", label %", claim, "\n");
     startBlock(claim);
     std::string pair = newTemp(), won = newTemp();
-    fn += "  " + pair + " = cmpxchg ptr " + guard + ", i8 0, i8 1 acq_rel acquire, align 1\n";
-    fn += "  " + won + " = extractvalue { i8, i1 } " + pair + ", 1\n";
-    fn += "  br i1 " + won + ", label %" + init + ", label %" + wait + "\n";
+    append(fn, "  ", pair, " = cmpxchg ptr ", guard, ", i8 0, i8 1 acq_rel acquire, align 1\n");
+    append(fn, "  ", won, " = extractvalue { i8, i1 } ", pair, ", 1\n");
+    append(fn, "  br i1 ", won, ", label %", init, ", label %", wait, "\n");
     startBlock(wait);
     std::string seen = newTemp(), finished = newTemp();
-    fn += "  " + seen + " = load atomic i8, ptr " + guard + " acquire, align 1\n";
-    fn += "  " + finished + " = icmp eq i8 " + seen + ", 2\n";
-    fn += "  br i1 " + finished + ", label %" + done + ", label %" + spin + "\n";
+    append(fn, "  ", seen, " = load atomic i8, ptr ", guard, " acquire, align 1\n");
+    append(fn, "  ", finished, " = icmp eq i8 ", seen, ", 2\n");
+    append(fn, "  br i1 ", finished, ", label %", done, ", label %", spin, "\n");
     startBlock(spin);
     // (another thread builds it, or gave it back: claim again; x86's pause, AArch64's yield)
-    fn += std::string("  call void asm sideeffect \"") + (sh.target.arm64() ? "yield" : "pause") + "\", \"~{memory}\"()" + bundle() + "\n";
-    fn += "  br label %" + claim + "\n";
+    append(fn, std::string("  call void asm sideeffect \""), (sh.target.arm64() ? "yield" : "pause"), "\", \"~{memory}\"()", bundle(), "\n");
+    append(fn, "  br label %", claim, "\n");
   }
   startBlock(init);
   if (!perThread)
@@ -303,29 +303,29 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
     giveBack.guardReset = guard;
     statementTemps.push_back(giveBack);
   }
-  std::vector<std::pair<std::string, const Ty*>> outerTemporaries = std::move(staticTemporaries); // (of a static inlined into another's initializer)
+  std::vector<Object> outerTemporaries = std::move(staticTemporaries); // (of a static inlined into another's initializer)
   staticTemporaries.clear();
   if (constantValue)
     ; // (its value is there)
   else if (isRef)
-    fn += "  store ptr " + staticReferenceTarget(v, name, t, v->init, v, perThread) + ", ptr " + object + "\n";
-  else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
+    append(fn, "  store ptr ", staticReferenceTarget(v, name, t, v->init, v, perThread), ", ptr ", object, "\n");
+  else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
     initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0);
   else if (v->init)
     initializeFrom(object, t, v->init, v, scalarContext(t, v->bracedInit)); // (`static bool b = x;` copies, `static bool b{x};` does not)
   else if (isClass(t))
-    defaultConstruct(object, t, v);
+    defaultConstructVariable(object, t, v, name, perThread);
   else if (global.enumWithConstructors(t))
     constructEnum(object, t, {}, v); // `static Dir d;`: a kpp enum's default constructor (kovarex, 2026-11-11)
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
-    constructArray(object, t, v);
+    defaultConstructVariable(object, t, v, name, perThread);
   destroyTemps(); // (the claim's cleanup with them: the initializer returned)
   if (perThread && !isRef)
     registerThreadExits(object, t, v); // destroyed when the thread ends ([basic.stc.thread] 2)
   else if (!perThread)
     registerProgramExits(name, isRef ? types.voidType() : t, v); // destroyed at the program's end, as a global ([basic.start.term] 3)
   staticTemporaries = std::move(outerTemporaries);
-  fn += "  store atomic i8 " + std::string(perThread ? "1" : "2") + ", ptr " + guard + " release, align 1\n";
+  append(fn, "  store atomic i8 ", std::string(perThread ? "1" : "2"), ", ptr ", guard, " release, align 1\n");
   emitBranch(done);
   startBlock(done);
 }
@@ -335,12 +335,12 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   std::vector<const Expr*> elements;
   while (init && init->kind == NodeKind::ParenExpr)
     init = static_cast<ParenExpr*>(init)->inner;
-  // An InitializerList's own braces (`thread_local InitializerList<i32> list = {...}`, `= InitializerList<i32>{...}`): the
-  // array they make lives as long as the list, of static storage for a static's (initializerListTemporary).
-  if (cls && isInitializerListType(types.unqualified(cls)))
+  if (init && init->kind == NodeKind::ConditionalExpr)
   {
-    if (Expr* braces = listOfInitializerList(init))
-      elements.push_back(braces);
+    // `Holder h = c ? Holder{T(1)} : Holder{T(2)};`: the branch that runs initializes h itself (initializeFrom).
+    elements = extendedElementsOf(static_cast<ConditionalExpr*>(init)->then, cls, at);
+    std::vector<const Expr*> others = extendedElementsOf(static_cast<ConditionalExpr*>(init)->else_, cls, at);
+    elements.insert(elements.end(), others.begin(), others.end());
     return elements;
   }
   if (init && init->kind == NodeKind::FunctionalCastExpr)
@@ -376,11 +376,6 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
     if (!e)
       return;
     elements.push_back(e);
-    // (and the braces of one naming its InitializerList, `{InitializerList<i32>{1, 2}, 7}`, which make the member's array)
-    if (Expr* braces = e->kind == NodeKind::FunctionalCastExpr && e->ty && isInitializerListType(withCurrentArgs(types.unqualified(types.stripRef(e->ty))))
-                         ? listOfInitializerList(e)
-                         : nullptr)
-      elements.push_back(braces);
     if (e->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(e)->text)
       for (Expr* a : static_cast<BraceInitExpr*>(e)->args)
         self(self, a);
@@ -390,26 +385,35 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   return elements;
 }
 
-auto codegen::Emitter::listOfInitializerList(Expr* init) -> Expr*
+auto codegen::Emitter::boundObjectWithLists(Expr* init, Node* at) -> const Expr*
 {
-  while (init && init->kind == NodeKind::ParenExpr)
+  const Expr* object = temporaryOfSubobject(init);
+  while (!object && init && init->kind == NodeKind::ParenExpr)
     init = static_cast<ParenExpr*>(init)->inner;
-  if (init && init->kind == NodeKind::FunctionalCastExpr)
-  {
-    auto* c = static_cast<FunctionalCastExpr*>(init);
-    init = c->braced && c->args.size() == 1 ? c->args[0] : nullptr;
-  }
-  return init && init->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(init)->text ? init : nullptr;
+  if (!object)
+    object = init;
+  if (!object || object->kind == NodeKind::BraceInitExpr || !object->ty || !object->ty->isKnown() || object->ty->isReference() ||
+      isLvalueExpression(object))
+    return nullptr;
+  const Ty* t = withCurrentArgs(types.unqualified(object->ty));
+  return !types.isDependent(t) && holdsList(t, at) ? object : nullptr;
 }
 
-codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count)
+codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
+                                                 const std::string& object)
   : e(e)
   , outerElements(e.extendingElements)
   , outerExtended(std::move(e.extendedTemporaries))
   , outerStatic(std::move(e.extendingStatic))
   , outerThreadLocal(e.extendingThreadLocal)
   , outerCount(e.extendingCount)
+  , outerParts(std::move(e.extendingParts))
+  , outerObject(e.extendingObject)
 {
+  e.extendingParts.clear();
+  if (!object.empty())
+    e.extendingParts.insert(object);
+  e.extendingObject = nullptr;
   e.extendedTemporaries.clear();
   e.extendingElements = &elements;
   e.extendingStatic = staticName;
@@ -424,6 +428,8 @@ codegen::Emitter::ExtendingScope::~ExtendingScope()
   e.extendingStatic = std::move(outerStatic);
   e.extendingThreadLocal = outerThreadLocal;
   e.extendingCount = outerCount;
+  e.extendingParts = std::move(outerParts);
+  e.extendingObject = outerObject;
 }
 
 auto codegen::Emitter::ExtendingScope::keepInScope() -> void
@@ -442,20 +448,49 @@ auto codegen::Emitter::ExtendingScope::keepInScope() -> void
 auto codegen::Emitter::initializeExtending(const std::string& slot, const Ty* t, VariableDecl* v, Expr* init, const std::string& staticName, bool threadLocal,
                                            ConversionContext arrayContext) -> void
 {
-  std::vector<const Expr*> elements = extendedElementsOf(init, t, v);
+  std::vector<const Expr*> elements;
+  if (!isLambda(t))
+    elements = extendedElementsOf(init, t, v);
   // A class's `T x = v;` and `= Holder{...}` copy-initialize (`T x(v)` and `T x{v}` are a cast and a
   // list, each its own path); an array as its caller says.
-  ConversionContext context = !isClass(t) ? arrayContext
+  ConversionContext context = isLambda(t) ? ConversionContext::Unknown
+                              : !isClass(t) ? arrayContext
                               : elements.empty() || init->kind != NodeKind::BraceInitExpr ? ConversionContext::Copy
                                                                                          : ConversionContext::Unknown;
-  if (elements.empty())
+  const bool lists = holdsList(t, v);
+  if (elements.empty() && !lists)
   {
     initializeFrom(slot, t, init, v, context);
     return;
   }
-  ExtendingScope extending(*this, elements, staticName, threadLocal, 0);
+  ExtendingScope extending(*this, elements, staticName, threadLocal, 0, lists ? slot : std::string());
   initializeFrom(slot, t, init, v, context);
   extending.keepInScope(); // (a local's: destroyed when its scope ends, after v, pushed after them)
+}
+
+auto codegen::Emitter::defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal) -> void
+{
+  const std::vector<const Expr*> none;
+  std::optional<ExtendingScope> extending;
+  if (holdsList(t, at))
+    extending.emplace(*this, none, staticName, threadLocal, 0, slot);
+  if (t->kind == TyKind::Array)
+    constructArray(slot, t, at);
+  else
+    defaultConstruct(slot, t, at);
+  if (extending)
+    extending->keepInScope();
+}
+
+auto codegen::Emitter::keepStaticTemporary(const std::string& addr, const Ty* type, Node* at) -> void
+{
+  if (!needsDestruction(type, at))
+    return;
+  Object made{addr, type};
+  made.staticStorage = true;
+  staticTemporaries.push_back(made);
+  made.unwindOnly = true;
+  statementTemps.push_back(made);
 }
 
 auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
@@ -465,8 +500,6 @@ auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
                 alignSuffix(type, 0, at) + "\n");
   if (extendingThreadLocal)
     name = threadLocalAddress(name); // (this thread's)
-  if (needsDestruction(type, at))
-    staticTemporaries.push_back({name, type}); // (destroyed at the program's or the thread's exit, after the variable)
   return name;
 }
 
@@ -507,15 +540,59 @@ auto codegen::Emitter::referenceInitializer(VariableDecl* v, Expr* init, const T
   return init;
 }
 
-auto codegen::Emitter::temporaryOfSubobject(Expr* init) const -> Expr*
+auto codegen::Emitter::referenceCastOperand(Expr* e) -> Expr*
+{
+  if (!e || !e->ty || !e->ty->isReference())
+    return nullptr;
+  if (e->kind == NodeKind::CastExpr)
+    return static_cast<CastExpr*>(e)->operand;
+  auto* c = e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e) : nullptr;
+  return c && (c->castKind == Kw::static_cast_ || c->castKind == Kw::const_cast_) ? c->operand : nullptr;
+}
+
+auto codegen::Emitter::castNamesOperand(Expr* cast, Expr* operand) -> bool
+{
+  const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
+  const Ty* to = withCurrentArgs(types.unqualified(types.stripRef(cast->ty)));
+  return from && isClass(from) && isClass(to) && isOrDerivesFrom(from, to, cast);
+}
+
+auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
 {
   // `.member` (not `->`), a built-in subscript of an array (`make().items[1]`: an array of a
-  // temporary is a part of it; a pointer's or an operator[]'s element is not) and a static_cast or
-  // const_cast to a reference (`static_cast<T&&>(make().t)`) designate a part of their operand.
+  // temporary is a part of it; a pointer's or an operator[]'s element is not) and a cast to a reference
+  // (`static_cast<T&&>(make().t)`, `(const T&)make().t`; to a base, its base part) designate a part of their operand.
   // Until 2026-11-07 only `.` was followed: `const T& x = make().items[1];` destroyed the
   // temporary at the end of the statement and left x dangling.
-  Expr* e = init;
   bool part = false;
+  Expr* e = designatedObject(init, part);
+  return part && e && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
+}
+
+auto codegen::Emitter::temporariesOfSubobject(Expr* init) -> std::vector<const Expr*>
+{
+  std::vector<const Expr*> objects;
+  temporariesOfSubobject(init, objects);
+  return objects;
+}
+
+auto codegen::Emitter::temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects) -> void
+{
+  bool part = false;
+  Expr* e = designatedObject(init, part);
+  if (auto* c = e && e->kind == NodeKind::ConditionalExpr && e->ty && e->ty->isReference() ? static_cast<ConditionalExpr*>(e) : nullptr; c && c->then)
+  {
+    for (Expr* operand : {c->then, c->else_})
+      if (!conditionalConverts(operand, c->ty, c)) // (what a conversion function gives is no part of the object it converts)
+        temporariesOfSubobject(operand, objects);
+  }
+  else if (Expr* object = temporaryOfSubobject(init))
+    objects.push_back(object);
+}
+
+auto codegen::Emitter::designatedObject(Expr* init, bool& part) -> Expr*
+{
+  Expr* e = init;
   for (;;)
   {
     if (!e)
@@ -527,25 +604,36 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) const -> Expr*
     else if (Expr* b = e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base : nullptr;
              b && b->ty && types.unqualified(types.stripRef(b->ty))->kind == TyKind::Array)
       part = true, e = b;
-    else if (e->kind == NodeKind::NamedCastExpr && e->ty && e->ty->isReference() &&
-             (static_cast<NamedCastExpr*>(e)->castKind == Kw::static_cast_ || static_cast<NamedCastExpr*>(e)->castKind == Kw::const_cast_))
-      e = static_cast<NamedCastExpr*>(e)->operand;
+    else if (Expr* operand = referenceCastOperand(e))
+      part = part || castNamesOperand(e, operand), e = operand;
     else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
              b && !b->isKeyword && P(b->op) == P::DotStar && b->rhs && b->rhs->ty && types.stripRef(b->rhs->ty)->kind == TyKind::MemberPointer &&
              e->ty && types.stripRef(e->ty)->kind != TyKind::Function)
       part = true, e = b->lhs; // `Wrap{T(1)}.*(&Wrap::t)`, a data member's pointer ([class.temporary] 6; until 2026-11-08 it dangled)
+    else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
+             b && !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function)
+      e = b->rhs; // `(count(), make().name)`
     else
-      break;
+      return e;
   }
-  return part && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
 }
 
 auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread) -> std::string
 {
   init = referenceInitializer(v, init, t);
+  // `static const T& r = static_cast<const T&>(make());`: r is bound to what was made, or to its base part
+  for (Expr* e = init; e;)
+  {
+    while (e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    Expr* operand = referenceCastOperand(e);
+    if (!operand && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e))
+      init = e;
+    e = operand && castNamesOperand(e, operand) ? operand : nullptr;
+  }
   {
     // A member of a temporary (`const int& n = make().id;`) would keep the whole temporary.
-    if (temporaryOfSubobject(init))
+    if (!temporariesOfSubobject(init).empty())
       unsupported(at, "a reference of static storage bound to a member of a temporary");
   }
   uint32_t temporaries = 0;
@@ -555,6 +643,8 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
     extendingThreadLocal = perThread;
     extendingCount = temporaries++;
     std::string made = staticTemporary(type, at);
+    if (needsDestruction(type, at))
+      staticTemporaries.push_back({made, type}); // (destroyed at the program's or the thread's exit)
     extendingStatic.clear();
     return made;
   };
@@ -592,11 +682,12 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
   // it, `static const Holder& r = Holder{T(1)};`, as a static so initialised keeps them; until
   // 2026-11-08 they died at the end of the initializer)
   std::vector<const Expr*> elements = extendedElementsOf(init, made, at);
-  if (elements.empty())
+  const bool lists = holdsList(made, at);
+  if (elements.empty() && !lists)
     initializeFrom(object, made, init, at);
   else
   {
-    ExtendingScope extending(*this, elements, name, perThread, temporaries);
+    ExtendingScope extending(*this, elements, name, perThread, temporaries, lists ? object : std::string());
     initializeFrom(object, made, init, at);
   }
   return derived ? convert(Value{object, made}, target, at).text : object;
@@ -623,10 +714,10 @@ auto codegen::Emitter::debugAggregateBindings(VariableDecl* v) -> void
     if (through && offset)
     {
       std::string object = newTemp(), member = newTemp(), slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  " + object + " = load ptr, ptr " + hidden.addr + "\n";
-      fn += "  " + member + " = getelementptr inbounds i8, ptr " + object + ", i64 " + std::to_string(offset) + "\n";
-      fn += "  store ptr " + member + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  ", object, " = load ptr, ptr ", hidden.addr, "\n");
+      append(fn, "  ", member, " = getelementptr inbounds i8, ptr ", object, ", i64 ", decimal(offset), "\n");
+      append(fn, "  store ptr ", member, ", ptr ", slot, "\n");
       debugVariable(name, b, slot, t, 0, false, false, true);
       return;
     }
@@ -687,8 +778,9 @@ auto codegen::Emitter::declareTupleBindings(VariableDecl* v) -> void
     }
 }
 
-auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
+auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
 {
+  Expr* const initializer = given ? given : v->init;
   const Ty* t = localType(v);
   if ((!t || !t->isKnown() || types.isDependent(t)) && v->init && v->init->kind == NodeKind::NameExpr)
     if (auto local = locals.find(static_cast<NameExpr*>(v->init)->resolved); local != locals.end() && local->second.ty && local->second.ty->kind == TyKind::Vector)
@@ -704,8 +796,8 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       if (std::optional<Value> value = sseBuiltin(static_cast<NameExpr*>(call->callee), call); value && value->ty && value->ty->kind == TyKind::Vector)
       {
         std::string slot = "%v" + std::to_string(temp++);
-        allocas += "  " + slot + " = alloca " + llType(value->ty, v) + "\n";
-        fn += "  store " + llType(value->ty, v) + " " + value->text + ", ptr " + slot + "\n";
+        append(allocas, "  ", slot, " = alloca ", llType(value->ty, v), "\n");
+        append(fn, "  store ", llType(value->ty, v), " ", value->text, ", ptr ", slot, "\n");
         locals[v] = {slot, value->ty, false};
         return;
       }
@@ -719,7 +811,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
   for (const Ty* a = types.unqualified(t); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
     if (a->count == 0)
       fail(v, "the local " + (v->name.empty() ? std::string("[bindings]") : sym(v->name.last().symbol)) +
-                  " is an array whose length is no constant the compiler could evaluate");
+                  " is an array whose length is no constant the compiler could evaluate" + lengthReason(v->type));
   // (`thread_local SignalsVector signals;` is static too: the function returns a reference to it.)
   if ((v->flags & (DF_Static | DF_ThreadLocal)) && !(v->flags & DF_Typedef))
   {
@@ -740,12 +832,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
     debugVariable(sym(v->name.last().symbol), v, slot, t);
   if (isRef)
   {
-    if (!v->init)
+    if (!initializer)
       unsupported(v, "a reference without an initializer");
     // `const Sprite& s(expr);`, `T& r{expr};`: a reference initialised directly binds to the one
     // value, as `= expr` does (a copy into a temporary needs a copy constructor, Sprite's is
     // deleted).
-    Expr* init = referenceInitializer(v, v->init, t);
+    Expr* init = referenceInitializer(v, initializer, t);
     // An rvalue reference binds no lvalue of its type (C++'s [dcl.init.ref] 5.4.4, as for a parameter:
     // argumentText). Until 2026-11-05 `S&& r = a;` bound a itself, and a move from r moved a.
     // (`auto&& value = this->state;` is an lvalue reference since D's cee07bff, as in C++.)
@@ -754,23 +846,9 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
                   " variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
     // A member of a temporary (`const M& m = wrap(5).inner;`): the whole temporary lives as long as
     // the reference ([class.temporary] 6), never only to the end of the statement, which left the
-    // reference dangling (until 2026-11-05). The temporary the member chain starts from is the last
-    // one the initializer made: a call's result is a temporary of the statement once the call is
-    // done, and a member access makes none.
-    const Ty* temporaryBase = nullptr;
+    // reference dangling (until 2026-11-05).
     size_t tempsBefore = statementTemps.size();
-    if (Expr* e = temporaryOfSubobject(init))
-      temporaryBase = types.unqualified(e->ty);
-    auto extendTemporaryBase = [&]
-    {
-      if (!temporaryBase || statementTemps.size() <= tempsBefore)
-        return;
-      Object made = statementTemps.back();
-      if (made.unwindOnly || made.freeMemory || made.exception || !isClass(made.ty) || canonicalClass(made.ty, v) != canonicalClass(temporaryBase, v))
-        return;
-      statementTemps.pop_back();
-      scopes.back().push_back(made);
-    };
+    BoundTemporaries bound(*this, temporariesOfSubobject(init));
     std::string addr;
     const Ty* initClass = init->ty ? types.unqualified(types.stripRef(init->ty)) : nullptr;
     if (isClass(types.stripRef(t)) || (isLambda(types.stripRef(t)) && isClass(initClass))) // (a class derived from a closure type binds its base subobject)
@@ -786,13 +864,13 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         // destroyed after it, as below)
         std::vector<const Expr*> elements = extendedElementsOf(init, target, v);
         {
-          ExtendingScope extending(*this, elements, std::string(), false, 0);
+          ExtendingScope extending(*this, elements, std::string(), false, 0, holdsList(target, v) ? tmp : std::string());
           initializeFrom(tmp, target, init, v);
           extending.keepInScope();
         }
         if (needsDestruction(target, v))
           scopes.back().push_back({tmp, target});
-        fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+        append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
         referenceByValue(locals[v], tmp);
         return;
       }
@@ -818,7 +896,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
           constructInto(tmp, target, Span<Expr*>{&one, 1}, v, false, true); // (`const P& r = 5;` copy-initializes the temporary)
           if (needsDestruction(target, v))
             scopes.back().push_back({tmp, target});
-          fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+          append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
           referenceByValue(locals[v], tmp);
           return;
         }
@@ -833,8 +911,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
           (sameClass(initTy, target, v) || basePath(initTy, target, basePathOfInit, v)))
         elements = extendedElementsOf(init, initTy, v);
       std::optional<ExtendingScope> extending;
-      if (!elements.empty())
+      const Expr* listsOf = boundObjectWithLists(init, v);
+      if (!elements.empty() || listsOf)
+      {
         extending.emplace(*this, elements, std::string(), false, 0);
+        extendingObject = listsOf;
+      }
       Value o = rvalue(init);
       if (extending)
       {
@@ -850,6 +932,16 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       {
         std::vector<std::pair<std::string, uint32_t>> path;
         toBase = basePath(o.ty, target, path, v);
+        // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no
+        // more than one named, [dcl.init.ref] 5.4)
+        const Ty* owner = nullptr;
+        TemplateArgs opArgs;
+        if (t->kind == TyKind::RRef && !toBase)
+          if (FunctionDecl* op = conversionOperator(conversionObject(o), target, v, &owner, false, &opArgs))
+            if (const Ty* returned = conversionReturns(op, owner, &opArgs); returned && returned->kind == TyKind::LRef)
+              fail(v, "the " + types.toString(t, &symbols) + " variable given the lvalue that a conversion function of " +
+                          types.toString(o.ty, &symbols) + " gives (" + types.toString(returned, &symbols) +
+                          "): an rvalue reference binds only a temporary or what move() gives");
         o = convert(o, target, v);
       }
       addr = o.text;
@@ -858,12 +950,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       // address is no temporary, and until 2026-11-09 it died with the statement, the reference referring
       // to a destroyed object (its virtual calls the base's). (Through a conversion operator the reference
       // binds what it gives, never the object it was called on.)
-      if (const Value& bound = toBase ? whole : o; bound.isTemporary)
+      if (const Value& object = toBase ? whole : o; object.isTemporary)
       {
         for (size_t i = statementTemps.size(); i-- > 0;)
-          if (statementTemps[i].addr == bound.text)
+          if (statementTemps[i].addr == object.text)
             statementTemps.erase(statementTemps.begin() + i);
-        scopes.back().push_back({bound.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
+        scopes.back().push_back({object.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
       }
     }
     else if (types.stripRef(t)->kind == TyKind::Array && isArrayBraces(init))
@@ -876,7 +968,13 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         element = element->inner;
       if (t->kind != TyKind::RRef && !array->isConst && !element->isConst)
         fail(v, "the " + types.toString(t, &symbols) + " variable given a temporary array: a non-const lvalue reference binds only an array, never a temporary made for it");
-      addr = arrayTemporary(init, array, v);
+      {
+        const std::vector<const Expr*> none; // (its elements' lists live as long)
+        ExtendingScope extending(*this, none, std::string(), false, 0);
+        extendingObject = holdsList(array, v) ? init : nullptr;
+        addr = arrayTemporary(init, array, v);
+        extending.keepInScope();
+      }
       for (size_t i = statementTemps.size(); i-- > tempsBefore;)
         if (statementTemps[i].addr == addr)
         {
@@ -885,10 +983,10 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         }
     }
     else
-      addr = scalarReferenceTarget(t, init, v, {}, v->init && v->init->kind == NodeKind::BraceInitExpr && init != v->init,
-                                   v->bracedInit || (v->init && v->init->kind == NodeKind::FunctionalCastExpr && init != v->init));
-    extendTemporaryBase();
-    fn += "  store ptr " + addr + ", ptr " + slot + "\n";
+      addr = scalarReferenceTarget(t, init, v, {}, initializer->kind == NodeKind::BraceInitExpr && init != initializer,
+                                   v->bracedInit || (initializer->kind == NodeKind::FunctionalCastExpr && init != initializer));
+    bound.keepInScope();
+    append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
     // comes after its declaration, on every path (a goto past it is an error). The slot stays for the debugger.
     referenceByValue(locals[v], addr);
@@ -901,15 +999,15 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
   if ((v->flags & DF_Constexpr) && v->init && !isClass(t) && t->kind != TyKind::Array && !t->isReference())
     constant = staticConstant(v, t);
   if (constant)
-    fn += "  store " + llType(t, v) + " " + *constant + ", ptr " + slot + "\n";
-  else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
-    initializeExtending(slot, t, v, v->init, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
-  else if (v->init)
-    initializeFrom(slot, t, v->init, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
+    append(fn, "  store ", llType(t, v), " ", *constant, ", ptr ", slot, "\n");
+  else if (initializer && (isAggregate(t) || (t->kind == TyKind::Array && initializer->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
+    initializeExtending(slot, t, v, initializer, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
+  else if (initializer)
+    initializeFrom(slot, t, initializer, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
   else if (isClass(t))
-    defaultConstruct(slot, t, v);
+    defaultConstructVariable(slot, t, v, "", false);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
-    constructArray(slot, t, v); // `StringView text[2];`
+    defaultConstructVariable(slot, t, v, "", false); // `StringView text[2];`
   else
     storeZero(t, slot, v);
   if (needsDestruction(t, v))
@@ -920,7 +1018,7 @@ auto codegen::Emitter::debugLine(Node* at) -> void
 {
   if (debugFile && debugFile == currentFile && inlining.empty())
     if (size_t line = lineOf(at, currentFile))
-      fn += "  ;@" + std::to_string(line) + (debugBlock ? ":" + std::to_string(debugBlock) : std::string()) + "\n";
+      append(fn, "  ;@", decimal(line), (debugBlock ? ":" + std::to_string(debugBlock) : std::string()), "\n");
 }
 
 auto codegen::Emitter::debugLineAt(uint32_t token) -> void
@@ -1012,7 +1110,7 @@ auto codegen::Emitter::ifChain(IfStmt* first) -> void
     Value cond = condition(i->cond, i);
     destroyTemps();
     std::string tL = newLabel("if.then"), eL = newLabel("if.else"), jL = newLabel("if.end");
-    fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + (i->else_ ? eL : jL) + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", (i->else_ ? eL : jL), "\n");
     startBlock(tL);
     subStatement(i->then);
     emitBranch(jL);
@@ -1118,7 +1216,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         while (common < place->second.ids.size() && common < scopeIds.size() && place->second.ids[common] == scopeIds[common])
           ++common;
         leaveScopes(common, common > 0 && common - 1 < place->second.counts.size() ? place->second.counts[common - 1] : size_t(-1));
-        fn += "  br label %" + labelBlocks[symbol] + "\n";
+        append(fn, "  br label %", labelBlocks[symbol], "\n");
       }
       else
       {
@@ -1326,22 +1424,22 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       {
         // Leaving a catch handler: the value crosses a funclet boundary through memory.
         std::string slot = "%v" + std::to_string(temp++);
-        allocas += "  " + slot + " = alloca " + retLl + "\n";
-        fn += "  store " + retLl + " " + retText + ", ptr " + slot + "\n";
+        append(allocas, "  ", slot, " = alloca ", retLl, "\n");
+        append(fn, "  store ", retLl, " ", retText, ", ptr ", slot, "\n");
         leaveScopes(0);
         retText = newTemp();
-        fn += "  " + retText + " = load " + retLl + ", ptr " + slot + "\n";
+        append(fn, "  ", retText, " = load ", retLl, ", ptr ", slot, "\n");
       }
       else
         leaveScopes(0);
       statementTemps.clear();
       keptOnReturn.clear();
       if (retLl.empty() && !returnLabel.empty())
-        fn += "  br label %" + returnLabel + "\n"; // a destructor's: its members and bases are destroyed there
+        append(fn, "  br label %", returnLabel, "\n"); // a destructor's: its members and bases are destroyed there
       else if (retLl.empty())
         emitReturnVoid(); // (a C-callable function's struct result in registers: from its slot)
       else
-        fn += "  ret " + retLl + " " + retText + "\n";
+        append(fn, "  ret ", retLl, " ", retText, "\n");
       blockTerminated = true;
       break;
     }
@@ -1399,7 +1497,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       showCheckedArguments(cond.text, s); // (while the statement's temporaries live)
       destroyTemps();
       std::string okL = newLabel("assert.ok"), failL = newLabel("assert.fail");
-      fn += "  br i1 " + cond.text + ", label %" + okL + ", label %" + failL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", okL, ", label %", failL, "\n");
       startBlock(failL);
       auto [line, column] = lineColumnOf(a->token);
       if (a->testKind)
@@ -1445,7 +1543,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       Value cond = condition(w->cond, s);
       destroyTemps();
       std::string fL = declares && !scopes.back().empty() ? newLabel("while.false") : eL;
-      fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + fL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", fL, "\n");
       startBlock(bL);
       loops.push_back({eL, cL, outside});
       subStatement(w->body);
@@ -1469,7 +1567,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       Value cond = convert(rvalue(d->cond), types.boolType(), s, false, ConversionContext::Direct);
       coverCondition(d->cond, cond.text);
       destroyTemps();
-      fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + eL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", eL, "\n");
       startBlock(eL);
       break;
     }
@@ -1496,10 +1594,10 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         destroyTemps();
         if (declares && !scopes.back().empty())
           fL = newLabel("for.false");
-        fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + fL + "\n";
+        append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", fL, "\n");
       }
       else
-        fn += "  br label %" + bL + "\n";
+        append(fn, "  br label %", bL, "\n");
       startBlock(bL);
       loops.push_back({eL, sL, outside, scopes.size()});
       subStatement(f->body);
@@ -1564,6 +1662,145 @@ auto codegen::Emitter::findMember(const Ty* classTy, const std::string& name, No
   return findMemberFunction(classTy, name, {}, classTy, at, foundIn);
 }
 
+auto codegen::Emitter::iteratorOperator(P op, const Ty* iterator, Node* at) -> IteratorOperator
+{
+  const Ty* operand = types.lref(iterator);
+  IteratorOperator found;
+  found.function = findMemberFunction(iterator, operatorName(op), {}, operand, at, &found.in, true);
+  if (found.function && !freeOperatorBeats(found.function, found.in, op, operand, nullptr, at))
+  {
+    found.isMember = true;
+    found.args = global.classArgsOf(found.in);
+    if (!found.function->templateParams.empty())
+      global.deduceArgs(found.function, {}, found.args);
+    return found;
+  }
+  found.function = global.findFreeOperator(uint32_t(op), operand, nullptr, currentFunction);
+  if (!found.function)
+    fail(at, "a range-for over iterators of " + types.toString(iterator, &symbols) + ", which no " + operatorName(op) + " takes, neither a member nor a free one");
+  found.in = friendClass(found.function, {operand}, at);
+  if (found.in)
+    found.args = global.classArgsOf(found.in);
+  if (!found.function->templateParams.empty())
+  {
+    const size_t ofClass = found.args.pairs.size();
+    global.deduceArgs(found.function, {operand}, found.args);
+    if (found.args.pairs.size() < ofClass + found.function->templateParams.size())
+      unsupported(at, "a call to " + writtenName(found.function) + " whose template arguments could not be deduced");
+  }
+  return found;
+}
+
+auto codegen::Emitter::callIteratorOperator(P op, const std::string& iterator, const Ty* iteratorTy, Node* at) -> Value
+{
+  const IteratorOperator called = iteratorOperator(op, iteratorTy, at);
+  if (called.isMember)
+    return memberCall(Value{iterator, iteratorTy, false, Value::Category::Lvalue}, called.function, called.in, {}, at, "");
+  PlaceName place(*this, iterator, iteratorTy, at->token);
+  Expr* arg = &place.name;
+  return callFunction(called.function, called.args, called.in, "", "", Span<Expr*>{&arg, 1}, at);
+}
+
+auto codegen::Emitter::elementTypeOf(const Ty* iterator, Node* at) -> const Ty*
+{
+  if (iterator->kind == TyKind::Pointer)
+    return types.lref(iterator->inner);
+  const IteratorOperator star = iteratorOperator(P::Star, iterator, at);
+  ArgsScope scope(*this, &star.args);
+  const Ty* t = declType(star.function);
+  if (!t || t->kind != TyKind::Function || !t->inner || !t->inner->isKnown() || types.isDependent(t->inner))
+    unsupported(at, "a range-for over " + types.toString(iterator, &symbols) + ", whose operator* gives a value of unknown type");
+  return t->inner;
+}
+
+auto codegen::Emitter::elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  if (elementTy->kind != TyKind::LRef || vt->kind == TyKind::RRef)
+    return false;
+  const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
+  if (element != variable && !(isClass(element) && isClass(variable) && sameClass(element, variable, at)))
+    return elementIsOwnerRead(elementTy, vt);
+  return vt->isReference() || !(isLambda(variable) || templateTakesObjectOf(vt, elementTy, at, true));
+}
+
+auto codegen::Emitter::variableRefersToElement(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
+  const bool lvalue = elementTy->kind == TyKind::LRef;
+  if (!isAggregate(element))
+    return lvalue && !isAggregate(variable) && llType(element, at) == llType(variable, at); // (`long&` over ints of its bits: one representation)
+  if (!isClass(element))
+    return lvalue && element == variable;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  if (isClass(variable) && (sameClass(element, variable, at) || basePath(element, variable, path, at)))
+    return lvalue;
+  const Ty* owner = nullptr;
+  TemplateArgs args;
+  return conversionOf(elementTy, types.stripRef(vt), GlobalScope::ConversionKind::ToLvalue, false, at, &owner, &args) != nullptr;
+}
+
+auto codegen::Emitter::declareLoopVariable(VariableDecl* v, const std::string& iterator, const Ty* iteratorTy, Node* at) -> void
+{
+  const Ty* vt = declType(v);
+  if (!vt || !vt->isKnown() || types.isDependent(vt))
+    unsupported(v, "a loop variable of unknown type");
+  const Ty* elementTy = elementTypeOf(iteratorTy, at);
+  if (elementIsOfVariable(elementTy, vt, v))
+  {
+    // An element of the variable's own type, which a reference refers to and a value copies.
+    std::string element;
+    if (iteratorTy->kind == TyKind::Pointer)
+    {
+      element = newTemp();
+      append(fn, "  ", element, " = load ptr, ptr ", iterator, "\n");
+    }
+    else
+      element = callIteratorOperator(P::Star, iterator, iteratorTy, at).text;
+    std::string slot = "%v" + std::to_string(temp++);
+    if (vt->isReference())
+    {
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", element, ", ptr ", slot, "\n");
+      locals[v] = {slot, vt, true, scopes.size()};
+      referenceByValue(locals[v], element); // (each iteration's: the body follows it)
+    }
+    else
+    {
+      if (v == namedReturn)
+        slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
+      else
+        append(allocas, "  ", slot, " = alloca ", llType(vt, v), alignSuffix(vt, variableAlignment(v, typingContext(), v), v), "\n");
+      if (isClass(vt))
+        copyConstruct(slot, element, vt, v);
+      else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
+        transferArray(slot, element, array, v, false, false); // (`for (auto [u, w] : pairs)` over arrays, [dcl.struct.bind] 1)
+      else
+        store(load(element, elementTy, v), slot, vt, v);
+      locals[v] = {slot, vt, false, scopes.size()};
+      if (needsDestruction(vt, v))
+        scopes.back().push_back({slot, vt});
+    }
+    if (!v->name.empty())
+      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
+  }
+  else
+  {
+    if (vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst && !variableRefersToElement(elementTy, vt, v))
+      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(types.stripRef(elementTy), &symbols) +
+                  ": a non-const lvalue reference binds only an element of its type");
+    PlaceName place(*this, iterator, iteratorTy, v->token);
+    UnaryExpr dereference{};
+    dereference.kind = NodeKind::UnaryExpr;
+    dereference.token = v->token;
+    dereference.op = uint32_t(P::Star);
+    dereference.operand = &place.name;
+    dereference.ty = iteratorTy->kind == TyKind::Pointer ? types.stripRef(elementTy) : elementTy;
+    declareLocal(v, &dereference);
+  }
+  destroyTemps(); // (the initializer's, before the body: a temporary that the variable refers to is the scope's)
+  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+}
+
 auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> void
 {
   auto own = [&](const Value& v)
@@ -1577,16 +1814,23 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   own(begin);
   own(end);
   destroyTemps();
+  // `auto __begin = range.begin(), __end = range.end();` ([stmt.ranged] 1): lvalues, not const whatever the two functions give.
+  begin.ty = types.unqualified(begin.ty);
+  begin.category = Value::Category::Lvalue;
+  if (isClass(end.ty))
+    end.ty = types.unqualified(end.ty);
   // `it != end`, or `!(it == end)`; end may be of another type than the iterator (a sentinel:
   // CircleIterator's `nullptr_t end()` and `bool operator!=(nullptr_t)`).
   const Ty* in = nullptr;
-  std::vector<const Ty*> argTypes{isClass(end.ty) ? types.lref(types.qualified(end.ty, true, false)) : end.ty};
+  std::vector<const Ty*> argTypes{isClass(end.ty) ? types.lref(end.ty) : end.ty};
   bool negate = false;
-  FunctionDecl* compare = findMemberFunction(begin.ty, "operator!=", argTypes, begin.ty, f, &in);
+  FunctionDecl* compare = findMemberFunction(begin.ty, "operator!=", argTypes, types.lref(begin.ty), f, &in);
   if (!compare)
   {
-    compare = findMemberFunction(begin.ty, "operator==", argTypes, begin.ty, f, &in);
+    compare = findMemberFunction(begin.ty, "operator==", argTypes, types.lref(begin.ty), f, &in);
     negate = true;
+    if (freeOperatorBeats(compare, in, P::EqEq, types.lref(types.stripRef(begin.ty)), isClass(end.ty) ? types.lref(types.stripRef(end.ty)) : end.ty, f))
+      compare = nullptr;
   }
   std::string cL, bL, sL, eL;
   if (!compare)
@@ -1616,7 +1860,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       cond = convert(comparedAt(P::NotEq, begin.text, begin.ty, endObject, endTy, false, f), types.boolType(), f, false, ConversionContext::Direct);
     }
     destroyTemps(); // (the comparison's temporaries, a by-value parameter's copy: at the end of its full-expression)
-    fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", eL, "\n");
   }
   else
   {
@@ -1654,10 +1898,10 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     if (negate)
     {
       std::string flipped = newTemp();
-      fn += "  " + flipped + " = xor i1 " + cond + ", true\n";
+      append(fn, "  ", flipped, " = xor i1 ", cond, ", true\n");
       cond = flipped;
     }
-    fn += "  br i1 " + cond + ", label %" + bL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond, ", label %", bL, ", label %", eL, "\n");
   }
   startBlock(bL);
   // The iteration's scope, the loop variable's: break and continue leave it too, destroying the
@@ -1665,85 +1909,14 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   // language/range_for_break_and_continue_destroy_the_loop_variable).
   size_t outside = scopes.size();
   pushScope();
-  // The loop variable from `*it`: a reference binds to the element, a value copies it.
-  auto* v = static_cast<VariableDecl*>(f->var);
-  const Ty* vt = declType(v);
-  if (!vt || !vt->isKnown() || types.isDependent(vt))
-    unsupported(v, "a loop variable of unknown type");
-  Value element = operatorCall(begin, "operator*", {}, f, true);
-  std::string slot = "%v" + std::to_string(temp++);
-  if (vt->isReference())
-  {
-    std::string addr = element.text;
-    if (!element.ty->isReference() && !isClass(element.ty))
-    {
-      addr = newObjectSlot(element.ty, v);
-      fn += "  store " + llType(element.ty, v) + " " + element.text + ", ptr " + addr + "\n";
-    }
-    bool constructs = elementConstructsInto(element.ty, vt, v); // (an element of another class a constructor takes)
-    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
-      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(element.ty, &symbols) +
-                  ": a non-const lvalue reference binds only an element of its type");
-    if (constructs || elementMadeInto(element.ty, vt))
-    {
-      // `for (const String& name : names)` over a Vector<const char*>: a String made from the
-      // element, the reference's (it lives for the iteration).
-      const Ty* cls = types.unqualified(types.stripRef(vt));
-      std::string made = newObjectSlot(cls, v);
-      makeFromElement(made, cls, addr, element.ty, v);
-      if (needsDestruction(cls, v))
-        scopes.back().push_back({made, cls});
-      addr = made;
-    }
-    else
-      addr = elementAs(addr, element.ty, vt, v);
-    allocas += "  " + slot + " = alloca ptr\n";
-    fn += "  store ptr " + addr + ", ptr " + slot + "\n";
-    locals[v] = {slot, vt, true};
-    referenceByValue(locals[v], addr); // (each iteration's: the body follows it)
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-  }
-  else
-  {
-    if (v == namedReturn)
-      slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
-    else
-      allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v) || templateTakesObjectOf(vt, element.ty, v, true))
-    {
-      // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
-      // over Vectors: by Span's constructor; `for (W w : ws)` by a constructor template that takes the element, an lvalue,
-      // better than the copy constructor, templateTakesObject).
-      std::string addr = resultAddress(element, v);
-      makeFromElement(slot, vt, addr, element.ty, v);
-    }
-    else if (isClass(vt) && elementOfOtherClass(element.ty, vt, v))
-      copyConstruct(slot, elementAs(element.text, element.ty, vt, v), vt, v); // an element of another class, converted
-    else if (isClass(vt))
-    {
-      if (element.ty->isReference() || !element.isTemporary)
-        copyConstruct(slot, element.text, vt, v);
-      else
-        moveTemporary(slot, element, vt, v);
-    }
-    else
-      store(callRvalue(element, v), slot, vt, v);
-    locals[v] = {slot, vt, false};
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-    if (needsDestruction(vt, v))
-      scopes.back().push_back({slot, vt});
-  }
-  destroyTemps();
-  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+  declareLoopVariable(static_cast<VariableDecl*>(f->var), begin.text, types.stripRef(begin.ty), f);
   loops.push_back({eL, sL, outside});
   subStatement(f->body);
   loops.pop_back();
   popScope();
   emitBranch(sL);
   startBlock(sL);
-  operatorCall(begin, "operator++", {}, f, true);
+  callIteratorOperator(P::PlusPlus, begin.text, types.stripRef(begin.ty), f);
   destroyTemps();
   emitBranch(cL);
   startBlock(eL);

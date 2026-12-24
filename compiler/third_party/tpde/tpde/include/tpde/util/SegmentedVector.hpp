@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <memory>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <utility>
 
 namespace tpde::util {
 

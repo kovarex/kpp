@@ -1,0 +1,5 @@
+namespace lib {
+inline namespace lts_1 {
+class Entry { public: i32 value() const { return 7; } };
+}
+}  // namespace lib

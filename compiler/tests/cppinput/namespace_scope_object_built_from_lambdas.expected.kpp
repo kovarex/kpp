@@ -4,6 +4,7 @@
 // writes it with braces as any such object; a static member's definition too, and a lambda after a name as before
 struct Funcs
 {
+  Funcs() = delete;
   Funcs(i32 (*f)(i32), i32 (*g)(i32)) : f(f), g(g) {}
   i32 (*f)(i32);
   i32 (*g)(i32);

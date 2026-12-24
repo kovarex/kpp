@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # Every SSE intrinsic the game uses (and its neighbours), on edge values, one source for kpp and clang.
-# Usage: gensse.py SEED HEADER [skip-file] > file.   Lines of output name the intrinsic and the input.
+# Usage: gensse.py SEED HEADER > file.   Lines of output name the intrinsic and the input.
 import random, struct, sys
 
 seed, header = int(sys.argv[1]), sys.argv[2]
-skip = set(open(sys.argv[3]).read().split()) if len(sys.argv) > 3 else set()
 r = random.Random(seed)
 
 def f2u(x): return struct.unpack('<I', struct.pack('<f', x))[0]
@@ -67,7 +66,6 @@ w('void show(const char* n, int i, long long v) { printf("%s %d %lld\\n", n, i, 
 ld = {'i': 'vi', 'f': 'vf', 'd': 'vd'}
 fns = []
 def test(name, body):
-    if name in skip: return
     fns.append('t_' + name)
     w('void t_%s()\n{\n%s\n}' % (name, body))
 for kind, names in BIN.items():

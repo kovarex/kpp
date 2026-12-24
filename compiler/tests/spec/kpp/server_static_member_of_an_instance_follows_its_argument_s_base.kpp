@@ -1,0 +1,71 @@
+// spec: a constant static member of a class template's instance, whose value a base of its argument gives (`Traits<Part>::number`, of `T::kind`), has its value of now once the argument has another base in a compile server's build. Until 2026-12-22 it kept the value it had, silently
+// steps: incremental
+//--- step: the program
+struct Small { static constexpr i32 kind = 1; };
+struct Large { static constexpr i32 kind = 2; };
+
+struct Part : Small
+{
+  i32 weight = 3;
+};
+
+template<typename T>
+struct Traits
+{
+  static constexpr i32 number = T::kind;
+  static const i32* at() { return &This::number; }
+};
+
+i32 main()
+{
+  Part part;
+  std::println(part.weight + *Traits<Part>::at());
+  return 0;
+}
+// expect: 4
+//--- step: Part has another base
+struct Small { static constexpr i32 kind = 1; };
+struct Large { static constexpr i32 kind = 2; };
+
+struct Part : Large
+{
+  i32 weight = 3;
+};
+
+template<typename T>
+struct Traits
+{
+  static constexpr i32 number = T::kind;
+  static const i32* at() { return &This::number; }
+};
+
+i32 main()
+{
+  Part part;
+  std::println(part.weight + *Traits<Part>::at());
+  return 0;
+}
+// expect: 5
+//--- step: undone
+struct Small { static constexpr i32 kind = 1; };
+struct Large { static constexpr i32 kind = 2; };
+
+struct Part : Small
+{
+  i32 weight = 3;
+};
+
+template<typename T>
+struct Traits
+{
+  static constexpr i32 number = T::kind;
+  static const i32* at() { return &This::number; }
+};
+
+i32 main()
+{
+  Part part;
+  std::println(part.weight + *Traits<Part>::at());
+  return 0;
+}
+// expect: 4

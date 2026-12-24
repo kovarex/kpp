@@ -1,0 +1,118 @@
+// spec: a conditional whose operands' types depend on a template's arguments is an lvalue or a value of its own as each instance's operands are: a member function of a class template copies a const member and moves only what `std::move` gives, `auto&` reaches the object picked, a lambda's `return first ? a : b;` copies it, and `decltype(first ? a : b)` is a reference ([expr.cond] 4 to 7), at run time and in a constant
+// factorio: none; until 2026-12-22 an instance moved out of the const member and a base's part of a derived object was copied where C++ names it, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+
+  constexpr Text(Text&& other) : length(other.length + 200) { other.length = 0; }
+
+  i32 length = 0;
+};
+
+struct Name : Text
+{
+  constexpr Name(i32 length) : Text(length) {}
+
+  i32 more = 9;
+};
+
+template<typename T>
+struct Holder
+{
+  constexpr Holder(i32 length) : item(length), other(length + 1), kept(length + 2) {}
+
+  constexpr T take(bool first) { return first ? std::move(this.item) : this.other; }
+  constexpr T copyKept(bool first) { return first ? this.item : this.kept; }
+  constexpr const T& at(bool first) const { return first ? this.item : this.other; }
+  constexpr T& ref(bool first) { return first ? this.item : this.other; }
+
+  T item;
+  T other;
+  const T kept;
+};
+
+struct Numbers
+{
+  constexpr void add(i32 value) { this.values[this.count++] = value; }
+
+  i32 values[80] = {};
+  i32 count = 0;
+};
+
+constexpr i32 kind(Text& text) { return 1000 + text.length; }
+constexpr i32 kind(const Text& text) { return 2000 + text.length; }
+constexpr i32 kind(Text&& text) { return 3000 + text.length; }
+constexpr i32 kind(const Text&& text) { return 4000 + text.length; }
+
+template<typename A, typename B>
+constexpr void kinds(Numbers& out, bool first, A& a, B& b)
+{
+  out.add(kind(first ? a : b));
+  out.add(kind(first ? std::move(a) : b));
+  out.add(kind(first ? std::move(a) : std::move(b)));
+  auto copy = first ? a : b;
+  out.add(copy.length);
+  auto& r = first ? a : b;
+  a.length = 11;
+  b.length = 12;
+  out.add(r.length);
+}
+
+template<typename T, typename F>
+constexpr i32 apply(bool first, T& t, F f)
+{
+  return f(first ? t : T(60));
+}
+
+constexpr Numbers run(bool first)
+{
+  Numbers out;
+  Text a(1);
+  Text b(2);
+  Name name(4);
+  kinds(out, first, a, b);
+  kinds(out, first, name, a);
+  kinds(out, first, a, name);
+  {
+    Holder<Text> h(20);
+    Text t = h.take(first);
+    out.add(t.length);
+    out.add(h.item.length);
+    out.add(h.other.length);
+    Text u = h.copyKept(first);
+    out.add(u.length);
+    out.add(h.item.length);
+    out.add(h.kept.length);
+    out.add(h.at(first).length);
+    h.ref(first).length = 30;
+    out.add(h.item.length);
+    out.add(h.other.length);
+  }
+  out.add(apply(first, a, [](const Text& t) { return t.length; }));
+  out.add(apply(first, a, [](auto&& t) { return kind(std::forward<decltype(t)>(t)); }));
+  {
+    auto same = [&](bool f) { return f ? a : b; };
+    Text t = same(first);
+    out.add(t.length);
+    decltype(first ? a : b) r = b;
+    r.length = 50;
+    out.add(b.length);
+    decltype(first ? a : Text(1)) own(51);
+    own.length = 52;
+    out.add(a.length + b.length);
+  }
+  return out;
+}
+
+constexpr Numbers FIRST = run(true);
+constexpr Numbers SECOND = run(false);
+
+i32 main()
+{
+  const Numbers first = run(true);
+  const Numbers second = run(false);
+  for (i32 i = 0; i < first.count; ++i)
+    std::println(first.values[i], " ", FIRST.values[i], ", ", second.values[i], " ", SECOND.values[i]);
+  return 0;
+}

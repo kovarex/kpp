@@ -1,0 +1,44 @@
+// cppinput: a member of a class template specialized for one instance, `template <> int Composed<float>::kind() const {...}`: its bare names find the members of the instance's bases, which no template's do, before a global of the name: a base through the arguments, a specialized base, a base that is an argument, and the bases of a class nested in the instance
+i32 counter = 1000;
+i32 number = 2000;
+i32 pick(i32 v) { return v + 5000; }
+struct Item { i64 a = 1; i64 b = 2; };
+enum Global { TrackFloat = 77 };
+struct TrackBase
+{
+  enum TrackType { TrackNone, TrackFloat };
+  static i32 counter;
+  static i32 pick(i32 v) { return v + 1; }
+  i32 twice() const { return this->number * 2; }
+  i32 number = 5;
+};
+i32 TrackBase::counter = 9;
+i32 twice() { return 3000; }
+template <typename T> struct Track : TrackBase { using Item = T; T value = T(); };
+template <> struct Track<char> { using Item = i16; static constexpr i32 counter = 40; };
+template <typename T> struct Composed : Track<T>
+{
+  i32 kind() const;
+  i32 size() const { return i32(sizeof(Item)); } // (a template's: the global Item)
+  static i32 made;
+  struct Inner : Track<T> { i32 kind() const; };
+};
+template <typename T> struct Over : T { i32 get() const; };
+struct Own { i32 own = 6; i32 counter = 7; };
+template <> i32 Composed<f32>::kind() const
+{
+  Item i = 2;
+  auto add = [&](i32 v) { return v + counter + this->number; };
+  return i32(i) + i32(sizeof(Item)) * 10 + TrackFloat * 100 + counter * 1000 + pick(1) * 10000 + this->twice() * 100000 + add(1) * 10000000;
+}
+template <> i32 Composed<char>::kind() const { return i32(sizeof(Item)) + counter; }
+template <> i32 Composed<f32>::made = counter + i32(sizeof(Item)) * 100;
+template <> i32 Composed<f32>::Inner::kind() const { return i32(sizeof(Item)) + this->number * 10 + counter * 100; }
+template <> i32 Over<Own>::get() const { return this->own * 10 + this->counter; }
+i32 main()
+{
+  bool right = Composed<f32>().kind() == 151029142;
+  right = right && Composed<char>().kind() == 42 && Composed<f32>().size() == 16 && Composed<f32>::made == 409;
+  right = right && Composed<f32>::Inner().kind() == 954 && Over<Own>().get() == 67;
+  return right ? 0 : 1;
+}

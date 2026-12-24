@@ -1,0 +1,57 @@
+// spec: an enumerator a class template brings in by a using-declaration whose qualifier is a base only the instance's arguments pick (`typedef dense_xpr_base<Derived>::type Base; using Base::Rows;`), named alone in a member function's body, is the enumerator of that base under the instance's arguments; clang's output
+// found by Eigen's PlainObjectBase in Blender (`using Base::RowsAtCompileTime;` read by its member functions: "codegen does not support taking the address of RowsAtCompileTime yet")
+template <typename T>
+struct traits;
+
+struct MatrixXpr {};
+
+template <typename Derived, typename XprKind = typename traits<Derived>::XprKind>
+struct dense_xpr_base
+{
+};
+
+template <typename Derived>
+struct DenseBase
+{
+  enum { Rows = traits<Derived>::Rows };
+};
+
+template <typename Derived>
+struct MatrixBase : DenseBase<Derived>
+{
+  typedef DenseBase<Derived> Base;
+  using Base::Rows;
+};
+
+template <typename Derived>
+struct dense_xpr_base<Derived, MatrixXpr>
+{
+  typedef MatrixBase<Derived> type;
+};
+
+template <typename Derived>
+struct PlainObjectBase : dense_xpr_base<Derived>::type
+{
+  typedef typename dense_xpr_base<Derived>::type Base;
+  using Base::Rows;
+  i32 rows() const { return Rows; }
+};
+
+template <i32 R>
+struct Matrix : PlainObjectBase<Matrix<R>>
+{
+};
+
+template <i32 R>
+struct traits<Matrix<R>>
+{
+  typedef MatrixXpr XprKind;
+  enum { Rows = R };
+};
+
+i32 main()
+{
+  Matrix<3> v;
+  std::println(v.rows());
+  return 0;
+}

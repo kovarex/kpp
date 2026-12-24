@@ -48,14 +48,14 @@ void advance(It& it, i64 n)
 template<typename It>
 It next(It it, i64 n = 1)
 {
-  advance(it, n);
+  std::advance(it, n);
   return it;
 }
 
 template<typename It>
 It prev(It it, i64 n = 1)
 {
-  advance(it, -n);
+  std::advance(it, -n);
   return it;
 }
 
@@ -278,14 +278,14 @@ T transformReduce(It1 first1, It1 last1, It2 first2, T init)
 }
 
 template<typename It1, typename It2, typename T, typename Reduce, typename Transform>
-requires (!isInvocable<Transform, decltype(*declval<It1>())>)
+requires (!isInvocable<Transform&, decltype(*declval<It1>())>)
 T transformReduce(It1 first1, It1 last1, It2 first2, T init, Reduce reduce, Transform transform)
 {
   return innerProduct(first1, last1, first2, move(init), reduce, transform);
 }
 
 template<typename It, typename T, typename Reduce, typename Transform>
-requires isInvocable<Transform, decltype(*declval<It>())>
+requires isInvocable<Transform&, decltype(*declval<It>())>
 T transformReduce(It first, It last, T init, Reduce reduce, Transform transform)
 {
   for (; first != last; ++first)
@@ -602,12 +602,12 @@ void reverse(It first, It last)
 template<typename It, typename V, typename F>
 It lowerBound(It first, It last, const V& value, F less)
 {
-  i64 count = distance(first, last);
+  i64 count = std::distance(first, last);
   while (count > 0)
   {
     i64 half = count / 2;
     It middle = first;
-    advance(middle, half);
+    std::advance(middle, half);
     if (less(*middle, value))
     {
       first = ++middle;
@@ -629,12 +629,12 @@ It lowerBound(It first, It last, const V& value)
 template<typename It, typename V, typename F>
 It upperBound(It first, It last, const V& value, F less)
 {
-  i64 count = distance(first, last);
+  i64 count = std::distance(first, last);
   while (count > 0)
   {
     i64 half = count / 2;
     It middle = first;
-    advance(middle, half);
+    std::advance(middle, half);
     if (!less(value, *middle))
     {
       first = ++middle;
@@ -898,6 +898,9 @@ void mergeRelocating(T* a, T* middle, T* end, T* out, F& less)
 template<typename It>
 class ReverseIterator
 {
+protected: // as std::reverse_iterator's current
+  It current; // one past the element *this refers to
+
 public:
   using iterator_type = It;
   using value_type = typename IteratorTraits<It>::value_type;
@@ -992,10 +995,8 @@ public:
   template<typename U>
   bool operator>=(const ReverseIterator<U>& other) const { return !(other.current < this.current); }
 
-protected: // as std::reverse_iterator's current
+protected:
   template<typename U> friend class ReverseIterator;
-
-  It current; // one past the element *this refers to
 };
 
 // n + it, as it + n.
@@ -1071,6 +1072,223 @@ struct NotEqualTo<void>
   using is_transparent = void;
   template<typename A, typename B>
   bool operator()(const A& a, const B& b) const { return a != b; }
+};
+
+// std::less_equal and std::greater_equal: `a <= b` and `a >= b` as written, so that an unordered pair of floating
+// values (a NaN) is neither, where `!(b < a)` and `!(a < b)` would say it is.
+template<typename T = void>
+struct LessEqual
+{
+  bool operator()(const T& a, const T& b) const { return a <= b; }
+};
+
+template<>
+struct LessEqual<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  bool operator()(const A& a, const B& b) const { return a <= b; }
+};
+
+template<typename T = void>
+struct GreaterEqual
+{
+  bool operator()(const T& a, const T& b) const { return a >= b; }
+};
+
+template<>
+struct GreaterEqual<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  bool operator()(const A& a, const B& b) const { return a >= b; }
+};
+
+// --- Arithmetic, logical and bitwise function objects ---
+
+// std::plus ... std::bit_not: `Plus<T>` applies its operator to two T and gives a T (the result converted back, as
+// C++'s `T operator()` returns it: `Plus<i8>()(100, 100)` is -56), the logical ones a bool; `Plus<>` takes operands of
+// any two types and gives what the operator gives for them, as it is (C++'s `decltype(t + u)`), and is transparent.
+template<typename T = void>
+struct Plus
+{
+  T operator()(const T& a, const T& b) const { return T(a + b); }
+};
+
+template<>
+struct Plus<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) + forward<B>(b); }
+};
+
+template<typename T = void>
+struct Minus
+{
+  T operator()(const T& a, const T& b) const { return T(a - b); }
+};
+
+template<>
+struct Minus<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) - forward<B>(b); }
+};
+
+template<typename T = void>
+struct Multiplies
+{
+  T operator()(const T& a, const T& b) const { return T(a * b); }
+};
+
+template<>
+struct Multiplies<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) * forward<B>(b); }
+};
+
+template<typename T = void>
+struct Divides
+{
+  T operator()(const T& a, const T& b) const { return T(a / b); }
+};
+
+template<>
+struct Divides<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) / forward<B>(b); }
+};
+
+template<typename T = void>
+struct Modulus
+{
+  T operator()(const T& a, const T& b) const { return T(a % b); }
+};
+
+template<>
+struct Modulus<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) % forward<B>(b); }
+};
+
+template<typename T = void>
+struct Negate
+{
+  T operator()(const T& a) const { return T(-a); }
+};
+
+template<>
+struct Negate<void>
+{
+  using is_transparent = void;
+  template<typename A>
+  decltype(auto) operator()(A&& a) const { return -forward<A>(a); }
+};
+
+template<typename T = void>
+struct LogicalAnd
+{
+  bool operator()(const T& a, const T& b) const { return a && b; }
+};
+
+template<>
+struct LogicalAnd<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) && forward<B>(b); }
+};
+
+template<typename T = void>
+struct LogicalOr
+{
+  bool operator()(const T& a, const T& b) const { return a || b; }
+};
+
+template<>
+struct LogicalOr<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) || forward<B>(b); }
+};
+
+template<typename T = void>
+struct LogicalNot
+{
+  bool operator()(const T& a) const { return !a; }
+};
+
+template<>
+struct LogicalNot<void>
+{
+  using is_transparent = void;
+  template<typename A>
+  decltype(auto) operator()(A&& a) const { return !forward<A>(a); }
+};
+
+template<typename T = void>
+struct BitAnd
+{
+  T operator()(const T& a, const T& b) const { return T(a & b); }
+};
+
+template<>
+struct BitAnd<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) & forward<B>(b); }
+};
+
+template<typename T = void>
+struct BitOr
+{
+  T operator()(const T& a, const T& b) const { return T(a | b); }
+};
+
+template<>
+struct BitOr<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) | forward<B>(b); }
+};
+
+template<typename T = void>
+struct BitXor
+{
+  T operator()(const T& a, const T& b) const { return T(a ^ b); }
+};
+
+template<>
+struct BitXor<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) ^ forward<B>(b); }
+};
+
+template<typename T = void>
+struct BitNot
+{
+  T operator()(const T& a) const { return T(~a); }
+};
+
+template<>
+struct BitNot<void>
+{
+  using is_transparent = void;
+  template<typename A>
+  decltype(auto) operator()(A&& a) const { return ~forward<A>(a); }
 };
 
 // True when the comparator (or hasher) C declares `is_transparent`: the containers then look keys

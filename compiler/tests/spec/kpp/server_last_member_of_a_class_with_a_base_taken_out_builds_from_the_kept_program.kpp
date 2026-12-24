@@ -1,0 +1,93 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program (docs/compile-speed.md, "What an edit builds again"): the last data member of a class with a base, and the last member function of another, taken out and added again, the classes' `super` still their base
+// found by the edit fuzzer's gaps (2026-12-14, seed 129, classes/inherited_constructors_with_own and templates/member_type_through_template_base): a class's implicit `super` ended at the class's closing brace, so that a member taken out from the class's end left it no place in the file's new version, and the build was "not incremental: a kept node's token has no place in the new version" (a build from scratch)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Derived d;
+  Other o;
+  std::println(d.a, " ", d.b, " ", d.c, " ", d.twice(), " ", o.b, " ", o.sum());
+  return 0;
+}
+// expect: 1 2 3 5 5 6
+//--- file: base.kpp
+struct Base
+{
+  i32 first() const { return this.a; }
+
+  i32 a = 1;
+};
+//--- file: derived.kpp
+struct Derived : Base
+{
+  i32 twice() const { return super::first() + this.b * 2; }
+
+  i32 b = 2;
+  i32 c = 3;
+};
+//--- file: other.kpp
+struct Other : Base
+{
+  i32 b = 5;
+
+  i32 sum() const { return super::first() + this.b; }
+};
+//--- step: their last members taken out
+i32 main()
+{
+  Derived d;
+  Other o;
+  std::println(d.a, " ", d.b, " ", d.twice(), " ", o.b);
+  return 0;
+}
+// expect: 1 2 5 5
+//--- file: base.kpp
+struct Base
+{
+  i32 first() const { return this.a; }
+
+  i32 a = 1;
+};
+//--- file: derived.kpp
+struct Derived : Base
+{
+  i32 twice() const { return super::first() + this.b * 2; }
+
+  i32 b = 2;
+};
+//--- file: other.kpp
+struct Other : Base
+{
+  i32 b = 5;
+};
+//--- step: added again
+i32 main()
+{
+  Derived d;
+  Other o;
+  std::println(d.a, " ", d.b, " ", d.c, " ", d.twice(), " ", o.b, " ", o.sum());
+  return 0;
+}
+// expect: 1 2 3 5 5 6
+//--- file: base.kpp
+struct Base
+{
+  i32 first() const { return this.a; }
+
+  i32 a = 1;
+};
+//--- file: derived.kpp
+struct Derived : Base
+{
+  i32 twice() const { return super::first() + this.b * 2; }
+
+  i32 b = 2;
+  i32 c = 3;
+};
+//--- file: other.kpp
+struct Other : Base
+{
+  i32 b = 5;
+
+  i32 sum() const { return super::first() + this.b; }
+};

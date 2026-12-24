@@ -1,0 +1,36 @@
+// spec: a static member function called through a local variable (`const Extent count = count.divideUp(size, 8);`) is called on no object: the variable is not read there, so its own initializer may call one so, a class's or an instance's, as C++ compiles it (Unreal's DispatchCount.DivideAndRoundUp(...)); a function that is not static reads it, and so does a member
+struct Extent
+{
+  i32 x = 0;
+  i32 y = 0;
+  static constexpr i32 STEP = 2;
+  static Extent divideUp(const Extent& of, i32 by) { return Extent((of.x + by - 1) / by, (of.y + by - 1) / by); }
+  static Extent made(i32 side) { return Extent(side, side); }
+  Extent doubled() const { return Extent(this.x * 2, this.y * 2); }
+  Extent(i32 x, i32 y) : x(x), y(y) {}
+  Extent() = default;
+};
+template<typename T> struct Row
+{
+  T value = T(1);
+  static Row filled(T value) { Row out; out.value = value; return out; }
+};
+template<typename T> T filledWith(T value)
+{
+  Row<T> row = row.filled(value);
+  return row.value;
+}
+enum class Turn : u8
+{
+  { Left, Right }
+  static Turn opposite(Turn of) { return of == Left ? Right : Left; }
+};
+i32 main()
+{
+  Extent size(17, 30);
+  const Extent count = count.divideUp(size, 8);
+  Extent grown = Extent::made(3).doubled(), side{side.made(4)};
+  Turn turn = turn.opposite(Turn::Left);
+  std::println(count.x, " ", count.y, " ", grown.x, " ", side.y, " ", filledWith(5), " ", turn == Turn::Right);
+  return 0;
+}

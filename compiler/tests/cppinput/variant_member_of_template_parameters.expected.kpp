@@ -24,6 +24,7 @@ struct Down {
 template <Steppable Ta, Steppable Tb>
 class Either {
 public:
+	Either() = delete;
 	implicit Either(const Steppable auto &s) : s(s) {}
 	bool operator==(const Either &other) const { return this->s == other.s; }
 	i32 operator*() const { return [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Either::SVariant::TaAlternative: return visitor(value[::Either::SVariant::TaAlternative]); case ::Either::SVariant::TbAlternative: return visitor(value[::Either::SVariant::TbAlternative]); } }(deref{}, this->s); }

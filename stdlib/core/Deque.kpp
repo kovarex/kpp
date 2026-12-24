@@ -13,6 +13,12 @@ struct DequeIterator;
 template<typename T>
 class Deque
 {
+protected: // a derived class may see the blocks (tests/run/deque.kpp)
+  T** map = nullptr;   // mapLength block pointers; null where no block is allocated
+  ContainerSize mapLength = 0;
+  ContainerSize start = 0;       // the position of element 0 in the map's space
+  ContainerSize length = 0;
+
 public:
   using iterator = DequeIterator<T>;
   using const_iterator = DequeIterator<const T>;
@@ -121,29 +127,23 @@ public:
 
   void assign(InitializerList<T> items) { this = items; }
 
-  // Elements per block: about 512 bytes' worth, a power of two, at least 16.
-  static i32 blockSize()
-  {
-    i32 size = 16;
-    while ((usize)size * 2 * sizeof(T) <= 512)
-      size *= 2;
-    return size;
-  }
-
-  static i32 blockShift()
-  {
-    i32 shift = 0;
-    while ((1 << shift) < Deque::blockSize())
-      ++shift;
-    return shift;
-  }
+  // Elements per block: about 512 bytes' worth, a power of two, at least 16: 1 << blockShift(). (No loops: every access
+  // asks both, in a debug build and at compile time too.)
+  static i32 blockShift() { return sizeof(T) > 16 ? 4 : sizeof(T) > 8 ? 5 : sizeof(T) > 4 ? 6 : sizeof(T) > 2 ? 7 : sizeof(T) > 1 ? 8 : 9; }
+  static i32 blockSize() { return 1 << Deque::blockShift(); }
 
   // The slot at a position in the map's space.
-  static T* slotIn(T** map, ContainerSize position) { return map[position >> Deque::blockShift()] + (position & (Deque::blockSize() - 1)); }
+  static T* slotIn(T** map, ContainerSize position)
+  {
+    i32 shift = Deque::blockShift();
+    return map[position >> shift] + (position & ((1 << shift) - 1));
+  }
+
   T* slotAt(ContainerSize position) const { return Deque::slotIn(this.map, position); }
 
   ContainerSize size() const { return this.length; }
   bool empty() const { return this.length == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
 
   // A const Deque's elements are const through every access, as std::deque's.
   T& operator[](ContainerSize index)
@@ -318,7 +318,7 @@ public:
     if constexpr (isPointer<InputIt> && isSame<RemoveConst<RemovePointer<InputIt>>, T>)
       this.insertBuilt(index, Copies(first, 1), checkedSize(last - first, "deque too long"));
     else if constexpr (isBaseOf<ForwardIteratorTag, typename IteratorTraits<InputIt>::iterator_category>)
-      this.insertBuilt(index, first, checkedSize(distance(first, last), "deque too long"));
+      this.insertBuilt(index, first, checkedSize(std::distance(first, last), "deque too long"));
     else
     {
       for (ContainerSize at = index; first != last; ++first)
@@ -473,6 +473,9 @@ private:
   // forms of insert share one instance of insertBuilt.
   class Copies
   {
+    const T* value;
+    i64 step;
+
   public:
     Copies(const T* value, i64 step) : value(value), step(step) {}
     const T& operator*() const { return *this.value; }
@@ -482,10 +485,6 @@ private:
       this.value += this.step;
       return this;
     }
-
-  private:
-    const T* value;
-    i64 step;
   };
 
   // Elements built one at a time into unconstructed slots, from position first up: unless they are
@@ -493,6 +492,10 @@ private:
   // contiguous).
   class BuiltSlots
   {
+    const Deque<T>* deque;
+    ContainerSize first;
+    ContainerSize built = 0;
+
   public:
     BuiltSlots(const Deque<T>* deque, ContainerSize first) : deque(deque), first(first) {}
     BuiltSlots(const BuiltSlots&) = delete;
@@ -510,11 +513,6 @@ private:
 
     ContainerSize count() const { return this.built; }
     void keep() { this.built = 0; }
-
-  private:
-    const Deque<T>* deque;
-    ContainerSize first;
-    ContainerSize built = 0;
   };
 
   // Inserts count elements before index, built from first, a forward iterator over count values that
@@ -712,12 +710,6 @@ private:
     this.mapLength = 0;
     this.start = 0;
   }
-
-protected: // a derived class may see the blocks (tests/run/deque.kpp)
-  T** map = nullptr;   // mapLength block pointers; null where no block is allocated
-  ContainerSize mapLength = 0;
-  ContainerSize start = 0;       // the position of element 0 in the map's space
-  ContainerSize length = 0;
 };
 
 // Equal with the same elements in the same order, ordered lexicographically (common.md). Function
@@ -737,6 +729,9 @@ strong_ordering operator<=>(const Deque<T>& a, const Deque<T>& b) { return lexic
 template<typename T>
 class DequeIterator
 {
+  RemoveConst<T>** blocks = nullptr;
+  ContainerSize position = 0;
+
 public:
   using value_type = RemoveConst<T>;
   using difference_type = i64;
@@ -817,15 +812,15 @@ public:
 private:
   template<typename F> friend class DequeIterator;
   template<typename U> friend class Deque;
-
-  RemoveConst<T>** blocks = nullptr;
-  ContainerSize position = 0;
 };
 
 // First in, first out: push at the back, pop at the front.
 template<typename T, typename Container = Deque<T>>
 class Queue
 {
+protected: // as C++'s container adaptors' c: a derived class may reach it
+  Container values;
+
 public:
   using container_type = Container;
   using value_type = T;
@@ -845,15 +840,15 @@ public:
   T& emplace(Args&&... args) { return this.values.emplace_back(forward<Args>(args)...); }
   void pop() { this.values.pop_front(); }
   void clear() { this.values.clear(); }
-
-protected: // as C++'s container adaptors' c: a derived class may reach it
-  Container values;
 };
 
 // Last in, first out: push and pop at the top.
 template<typename T, typename Container = Deque<T>>
 class Stack
 {
+protected: // as C++'s container adaptors' c: a derived class may reach it
+  Container values;
+
 public:
   using container_type = Container;
   using value_type = T;
@@ -871,7 +866,4 @@ public:
   T& emplace(Args&&... args) { return this.values.emplace_back(forward<Args>(args)...); }
   void pop() { this.values.pop_back(); }
   void clear() { this.values.clear(); }
-
-protected: // as C++'s container adaptors' c: a derived class may reach it
-  Container values;
 };

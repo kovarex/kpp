@@ -1,0 +1,59 @@
+// cppinput: standard library names that kpp has under its own: std::AtomicFlag with ATOMIC_FLAG_INIT,
+// std::ConditionVariableAny, std::isEq and the five beside it, std::Iterator as an iterator class's base,
+// std::IstreamIterator and std::OstreamIterator. They lost std:: and were names nothing declares (oneTBB,
+// audaspace and abseil in Blender).
+
+private std::AtomicFlag busy = {};
+
+class Counter : public std::Iterator<std::ForwardIteratorTag, i32>
+{
+public:
+  Counter() = delete;
+  Counter(i32 at) : at(at) {}
+  reference operator*() { return this->at; }
+
+private:
+  value_type at;
+};
+
+class Gate
+{
+public:
+  void wait()
+  {
+    std::UniqueLock<std::Mutex> lock(this->mutex);
+    this->opened.wait(lock, [this] { return this->open; });
+  }
+
+  void set()
+  {
+    {
+      std::LockGuard<std::Mutex> lock(this->mutex);
+      this->open = true;
+    }
+    this->opened.notify_all();
+  }
+
+private:
+  std::Mutex mutex;
+  std::ConditionVariableAny opened;
+  bool open = false;
+};
+
+i32 main()
+{
+  if (busy.test_and_set())
+    return 1;
+  busy.clear();
+  Gate gate;
+  gate.set();
+  gate.wait();
+  std::InStringStream in("3 4 5");
+  std::Vector<i32> numbers{std::IstreamIterator<i32>(in), std::IstreamIterator<i32>()};
+  std::OutStringStream out;
+  std::copy(numbers.begin(), numbers.end(), std::OstreamIterator<i32>(out, ","));
+  auto order = numbers[0] <=> numbers[1];
+  if (std::isEq(order) || !std::isNeq(order) || !std::isLt(order) || !std::isLteq(order) || std::isGt(order) || std::isGteq(order))
+    return 2;
+  return out.str() == "3,4,5," && *Counter(7) == 7 ? 0 : 3;
+}

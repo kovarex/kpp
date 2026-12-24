@@ -1,0 +1,68 @@
+// spec: a class derived from a lambda's closure type (a template's base `F`, as Unreal's TDeleterHolder holds a deleter) converts to it as to any base, wherever it lies among the bases: static_cast and a C-style cast to a pointer and to a reference, from inside the class through a private base and from outside through a public one, the implicit derived-to-base conversion, a static_cast back to the derived class, a call of the base's operator(), a copy of the base passed by value, a call that takes the base by reference or pointer (chosen over void*), std::isBaseOf and std::isConvertible; a closure without captures takes no room as a base; clang prints the same
+// found by thread L3 converting Lyra's dedicated server (2026-12-20): `static_cast<DeleterType*>(this)` in TDeleterHolder was refused for a lambda deleter (2 of BlankProgram's errors); a C-style cast to a closure base that is not the first, a static_cast back from it and an argument passed by value to a closure parameter read the object's first base instead
+struct First
+{
+  int a = 7;
+};
+
+template<class D>
+class Holder : First, private D
+{
+public:
+  Holder(D d) : D(d) {}
+
+  int viaPointer(int x) { return (*static_cast<D*>(&this))(x); }
+  int viaReference(int x) { return static_cast<D&>(this)(x); }
+  int viaCStyle(int x) { return ((D&)this)(x); }
+
+  int viaImplicit(int x)
+  {
+    D& d = this;
+    return d(x);
+  }
+};
+
+template<class D>
+struct Open : First, D
+{
+  int tag = 4;
+};
+
+template<class F>
+struct Calls
+{
+  static int byReference(F& f) { return f(1); }
+  static int byConstReference(const F& f) { return f(2); }
+  static int byPointer(F* f) { return (*f)(3); }
+  static int byValue(F f) { return f(4); }
+  static const char* pick(F*) { return "closure"; }
+  static const char* pick(void*) { return "void"; }
+  static const char* nearer(F*) { return "closure"; }
+  static const char* nearer(Open<F>*) { return "open"; }
+};
+
+int main()
+{
+  int k = 10;
+  auto add = [k](int x) { return x + k; };
+  auto triple = [](int x) { return x * 3; };
+  using L = decltype(add);
+  Holder<L> h(add);
+  Holder<decltype(triple)> e(triple);
+  std::println(h.viaPointer(1), " ", h.viaReference(2), " ", h.viaCStyle(3), " ", h.viaImplicit(4), " | ", e.viaPointer(1), " ",
+               e.viaReference(2), " ", e.viaCStyle(3), " ", e.viaImplicit(4), " | ", sizeof(h), " ", sizeof(e));
+  Open<L> o{First{}, add};
+  L* p = &o;
+  L& r = o;
+  std::println((*p)(1), " ", r(2), " ", static_cast<L&>(o)(3), " ", (*static_cast<L*>(&o))(4), " ", ((L&)o)(5), " ", (*(L*)&o)(6));
+  Open<L>* back = static_cast<Open<L>*>(p);
+  Open<L>& backRef = static_cast<Open<L>&>(r);
+  Open<L>* backC = (Open<L>*)p;
+  L* none = nullptr;
+  std::println(back->tag, " ", backRef.tag, " ", backC->a, " ", back == &o, " ", static_cast<Open<L>*>(none) == nullptr);
+  std::println(Calls<L>::byReference(o), " ", Calls<L>::byConstReference(o), " ", Calls<L>::byPointer(&o), " ", Calls<L>::byValue(o), " ",
+               Calls<L>::pick(&o), " ", Calls<L>::nearer(&o));
+  std::println(std::isBaseOf<L, Open<L>>, " ", std::isBaseOf<Open<L>, L>, " ", std::isConvertible<Open<L>*, L*>, " ",
+               std::isConvertible<L*, Open<L>*>, " ", std::isConvertible<Open<L>&, L>);
+  return 0;
+}

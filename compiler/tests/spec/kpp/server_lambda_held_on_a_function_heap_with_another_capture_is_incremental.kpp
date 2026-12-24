@@ -1,0 +1,98 @@
+// spec: a lambda that a std::Function holds on its heap (more than 48 bytes), made to capture more, or so little that the Function holds it itself, is built from the kept program by a compile server. Until 2026-12-22 each of these edits generated the program in full
+// steps: incremental
+//--- step: the program
+struct Context
+{
+  i32 rows[16];
+  i32 limit;
+  Context(i32 limit) : limit(limit) { for (i32& r : this.rows) r = limit; }
+  Context(const Context& other) : limit(other.limit) { for (i32 i = 0; i < 16; ++i) this.rows[i] = other.rows[i]; }
+  ~Context() { this.limit = 0; }
+  bool can(i32 value) const { return value < this.limit; }
+};
+
+std::Function<bool(i32)> asks(const Context& context)
+{
+  return [context](i32 value) { return context.can(value); };
+}
+
+i32 main()
+{
+  Context context(5);
+  std::Function<bool(i32)> asked = asks(context);
+  std::println(asked(4), " ", asked(6));
+  return 0;
+}
+// expect: true false
+//--- step: the lambda captures one more
+struct Context
+{
+  i32 rows[16];
+  i32 limit;
+  Context(i32 limit) : limit(limit) { for (i32& r : this.rows) r = limit; }
+  Context(const Context& other) : limit(other.limit) { for (i32 i = 0; i < 16; ++i) this.rows[i] = other.rows[i]; }
+  ~Context() { this.limit = 0; }
+  bool can(i32 value) const { return value < this.limit; }
+};
+
+std::Function<bool(i32)> asks(const Context& context)
+{
+  return [context, other = Context(4)](i32 value) { return context.can(value) && !other.can(value); };
+}
+
+i32 main()
+{
+  Context context(5);
+  std::Function<bool(i32)> asked = asks(context);
+  std::println(asked(4), " ", asked(6));
+  return 0;
+}
+// expect: true false
+//--- step: it captures a number alone
+struct Context
+{
+  i32 rows[16];
+  i32 limit;
+  Context(i32 limit) : limit(limit) { for (i32& r : this.rows) r = limit; }
+  Context(const Context& other) : limit(other.limit) { for (i32 i = 0; i < 16; ++i) this.rows[i] = other.rows[i]; }
+  ~Context() { this.limit = 0; }
+  bool can(i32 value) const { return value < this.limit; }
+};
+
+std::Function<bool(i32)> asks(const Context& context)
+{
+  return [limit = context.limit](i32 value) { return value > limit; };
+}
+
+i32 main()
+{
+  Context context(5);
+  std::Function<bool(i32)> asked = asks(context);
+  std::println(asked(4), " ", asked(6));
+  return 0;
+}
+// expect: false true
+//--- step: undone
+struct Context
+{
+  i32 rows[16];
+  i32 limit;
+  Context(i32 limit) : limit(limit) { for (i32& r : this.rows) r = limit; }
+  Context(const Context& other) : limit(other.limit) { for (i32 i = 0; i < 16; ++i) this.rows[i] = other.rows[i]; }
+  ~Context() { this.limit = 0; }
+  bool can(i32 value) const { return value < this.limit; }
+};
+
+std::Function<bool(i32)> asks(const Context& context)
+{
+  return [context](i32 value) { return context.can(value); };
+}
+
+i32 main()
+{
+  Context context(5);
+  std::Function<bool(i32)> asked = asks(context);
+  std::println(asked(4), " ", asked(6));
+  return 0;
+}
+// expect: true false

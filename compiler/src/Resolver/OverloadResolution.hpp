@@ -7,11 +7,16 @@
   // by its arguments: a base they choose (`Const<Color> : Conditional<c, Value<T>, T>`) is not
   // linked to the class template's scope.
   bool isBaseClass(const Ty* base, const Ty* derived);
+  // A class, or a lambda's closure type, a class too (a base of one: `template<class F> struct Holder : F`).
+  static bool classOrClosure(const Ty* t) { return t->kind == TyKind::Class || t->kind == TyKind::Lambda; }
 
   // Whether a base of class t (directly or deeper) declares a virtual function whose override key
   // (overrideKey) is key: what a member function marked `override` must override (C++
   // [class.virtual]). Null when a base is not known.
   std::optional<bool> overridesVirtual(const Ty* t, const std::string& key, int depth = 0);
+  // Every virtual function of a base of class t (directly or deeper) whose override key is key, into out, each base's member
+  // list read as it is (no unit's read: a compile server's edit asks, outside any walk); false when a base is not known.
+  bool collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth = 0);
 
   // The function said `final` in a base of class t (directly or deeper) that a member with this override key
   // (overrideKey) would override, with in base the base declaring it; null for none. Such an override is
@@ -20,6 +25,14 @@
   // The error for member f overriding closed, base's final function (finalOverridden), reported in file; instance
   // names a class template's instance f is a member of.
   std::string finalOverrideMessage(FunctionDecl* f, FunctionDecl* closed, const Ty* base, const ParsedFile* file, const std::string& instance = {});
+  // The virtual functions of t's bases that a member with this override key (overrideKey) overrides, each with the base
+  // declaring it: on each path up the bases the nearest one of that key (C++ [class.virtual] 2). A base not known is left out.
+  void overriddenFunctions(const Ty* t, const std::string& key, std::vector<std::pair<FunctionDecl*, const Ty*>>& out, int depth = 0);
+  // The error for member f of class self (key: its overrideKey) returning other than what a function it overrides returns:
+  // the same type, or a pointer or reference of the same kind to that one's class or a class derived from it, cv-qualified as
+  // that one or less ([class.virtual] 8); empty when it does. Reported in file; instance names a class template's instance f
+  // is a member of.
+  std::string overrideResultError(FunctionDecl* f, const Ty* self, const std::string& key, const ParsedFile* file, const std::string& instance = {});
   // No class derives from one said `final`, nor from one whose destructor is (its own, written or not, would override
   // that): an error at each such base of class t, def its definition; instance names a class template's instance.
   void checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance = {});
@@ -52,6 +65,9 @@
   // top-level const aside, as a function type drops it), the type of the pointer its conversion gives
   // ([expr.prim.lambda.closure] 8), noexcept and the calling convention aside. True where a type is not known yet.
   bool sameFunctionSignature(const Ty* closure, const Ty* fn);
+  // The pointer to its function that a closure converts to, noexcept as its call operator is under s: only of a lambda that
+  // is not generic and has no lambda-capture ([expr.prim.lambda.closure] 8); null otherwise.
+  const Ty* closureFunctionPointer(const Ty* closure, const Subst* s);
 
   // Rank of list-initializing an object of type p from a brace list's elements (C++'s
   // [over.ics.list]): a scalar from its one element (from none: value-initialized); a class from
@@ -99,6 +115,10 @@
   // ambiguous, when given: two operators were equally good (null returned).
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,
                                  bool contextualBool = true, bool* ambiguous = nullptr);
+  // The conversion function whose result, a reference itself, a reference `type` refers to where it is given an object of
+  // another class ([dcl.init.ref] 5.1.2, 5.3.2; given: the object's type, an lvalue's a reference); null where the function
+  // gives a value or there is none.
+  FunctionDecl* referenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
 
   // How brace list `list` (TypeTable::braceList) converts to p, a parameter's type without its reference ([over.ics.list]):
   // a conversion rank, NotViable, or 2 where that is not known.
@@ -133,9 +153,22 @@
   // ([over.ics.rank] 3.2.5, 3.2.6, 4.4). The less qualified target of one type (`pick(spider)` with a Spider* takes
   // pick(Entity*) over pick(const Entity*), an object of a derived class binds `Base&` over `const Base&`), the nearer
   // base of two classes (pick(Unit*) over pick(Entity*) for Unit deriving from Entity), a class's pointer over void*.
-  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and deduction guides
-  // (deduceFromGuides) both rank by it.
+  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and class template argument
+  // deduction (betterCandidate) both rank by it.
   int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
+  // The same of a brace list and two parameters neither of which is a class or a reference to one: by the conversion of the
+  // worst of its elements ([over.ics.list] 6), then, of two arrays of one element type, the shorter ([over.ics.rank] 3.1).
+  int listTargetsOrder(const Ty* list, const Ty* paramA, const Ty* paramB);
+  // Of two user-defined conversions of argument arg (conversionRank's 4 or 5, rankA to paramA and rankB to paramB): -1
+  // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their
+  // second standard conversions; by two functions, or by one to a value beside a reference, they are alike), 2 where these
+  // rules do not tell them (two of one type bound by two references, `T&&` and `const T&`: the ranks do). Calls
+  // (chooseAmong) and operators (compareOperandConversions) both rank by it.
+  int compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB);
+  // How two operator candidates' conversions of an operand compare, as binaryOperatorRanks ranks them (rankA to paramA,
+  // rankB to paramB; a member's object has no parameter): -1 the first is the better, 1 the second, 0 neither; two
+  // user-defined ones as compareUserDefined has them.
+  int compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB);
 
   // Whether an object of type t is const: t's own const, an array's its elements' ([basic.type.qualifier]
   // 3: `const int (&)[3]` is a reference to const, a brace list or a temporary binds it).
@@ -207,13 +240,25 @@
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
   // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
   NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
+  // Whether what function template f's result and parameter types write and that names one of its template parameters forms
+  // (writtenForms) under the deduced arguments s: where it does not, f is no candidate.
+  Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
+  // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
+  std::string undecidedConstant(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
+  // Whether a non-explicit constructor of class p that one argument is enough for takes arg by a standard conversion, its own
+  // or one a `using Base::Base;` inherits (not the base's copy or move constructor): a user-defined conversion.
+  bool convertsByConstructor(const Ty* arg, const Ty* p, int depth);
 
 
   // Whether data member m of a class template, a `when` member on its parameters (design.md 19), exists in the
   // instance whose arguments subst binds: its condition folded there, in the class's scope, as the layout folds it
   // (codegen's whenMemberHolds). Nothing when the condition is no constant here.
   std::optional<bool> whenMemberHolds(Decl* m, const Subst& subst, int depth = 0);
+  // The data member that a designator names in class c, of arguments s (`{.x = 1}`): one of c's own, or of an anonymous
+  // struct or union of c's, at any depth, whose members' names are c's ([class.union.anon] 1). One whose `when` condition
+  // does not hold is none (design.md 19).
+  DesignatedMember designatedMember(ClassDecl* c, const Subst& s, uint32_t symbol, int depth = 0);
 
   // Of the data members a class template declares with m's name, m a `when` one decided per instance (design.md 19:
   // `when (isTriviallyCopyable<T>) T copy; when (!isTriviallyCopyable<T>) short copy;`), the one that exists in the
@@ -255,10 +300,16 @@
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
     size_t index = 0;             // its place among the candidates
+    Node* undecided = nullptr;    // a constant in its type that the compiler cannot evaluate (Formed::Undecided), which
+    std::string undecidedWhy;     // leaves open whether it is a candidate: an error where it would be chosen (undecidedConstant)
   };
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
   static void pushEnclosingTemplateParams(Decl* d, LocalStack& own);
+  // The locals of a class's base clause, whose names are looked up from around the class (its scope's parent): the parameters
+  // of its template and of those around it, and its file (LocalStack::writtenIn), which that scope, the namespace's, does not
+  // tell.
+  static LocalStack baseClauseLocals(const Scope* cls);
 
   // A function's parameters, which its trailing requires clause names (`int g(auto x) requires
   // Small<decltype(x)>`, [dcl.decl] 4): in scope in a constraint, typed by the deduced arguments.
@@ -271,8 +322,11 @@
   // (`N1 * D2 <= N2 * D1`). nullopt when it cannot be told (an argument still dependent, an
   // expression the constant evaluation does not know). f is the function (or the concept) whose
   // template parameters s binds. local: the parameters of the requires-expression a nested requirement is
-  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows.
-  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {});
+  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows. failed, when
+  // given, is set where a part does not form for the arguments (`isSame<decltype(T::value), int>` of a T without value),
+  // which is false, not satisfied ([temp.constr.atomic] 3): so is a `!` over such a part, which is one atomic constraint
+  // with it, not the negation of its value.
+  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
 
   // The primary of the variable template a lookup found (its declaration without written
   // arguments), or null when the name is no variable template.
@@ -284,9 +338,10 @@
   // template's own body), or when two specialisations match equally well. Null too when the primary
   // is picked and its constraints do not hold for known arguments ([temp.names] 8): unsatisfied, when
   // given, then says so. primaryArgs, when given, gets v's own parameters bound (the defaults
-  // filled), which name the instance whichever declaration gives its value.
+  // filled), which name the instance whichever declaration gives its value. enclosing: the arguments of the class instance
+  // that a member variable template is of, which its parameters' types, defaults and constraints may name.
   VariableDecl* variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr);
+                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr, const Subst* enclosing = nullptr);
   // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
   // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
   // Null while one is unknown or dependent.
@@ -298,12 +353,15 @@
   // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
   std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
   // The value of an instance, source the declaration that gives it (variableTemplateSource's, variableInstanceSource's)
-  // and sourceSubst its arguments, a class instance's around it beside: computed once for them.
-  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst);
+  // and sourceSubst its arguments, a class instance's around it beside: computed once for them. nullopt for one that is
+  // neither constexpr nor const, but for its object's definition (initial): the value it starts with.
+  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst, bool initial = false);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
-  // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's).
-  const Ty* variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied = nullptr);
+  // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's). enclosing: the arguments of the
+  // class instance that a qualifier names (`Bits<u64>::same<7>`), in place of those ctx gives the same class.
+  const Ty* variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied = nullptr,
+                                 const Subst* enclosing = nullptr);
 
   // The concept d declares (`template<class T> concept C = ...;`, a variable template with no
   // type), or null.
@@ -313,6 +371,11 @@
   // definition evaluated for them; nullopt when that cannot be told (an argument still
   // dependent, a pack).
   std::optional<bool> conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth);
+  // The value of a concept as of a variable template's instance, its parameters bound in s (variableInstanceValue): whether
+  // it holds for them, false too where an atomic constraint does not form ([temp.constr.atomic] 3). Until 2026-12-22 its
+  // expression was evaluated as an initializer's, so that `lib::HasValue<i16>` of `concept HasValue = T::value;` was no
+  // constant, where `HasValue<i16>` in lib is false.
+  std::optional<ConstValue> conceptInstanceValue(VariableDecl* concept_, const Subst& s);
 
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
   // the rest); nullopt when that cannot be told.
@@ -350,21 +413,31 @@
   // typed under ctx's substitution, with the function's parameters in scope: a copy of it is
   // walked, so that the template's own nodes keep their generic types. Null when it cannot be.
   // Under ctx's elementPacks, typed for that element of them, as the code generator retypes a pack
-  // expansion's pattern (constExpand's). lookupFile: whose private names it sees where ctx names no
-  // function (the file of the function the evaluator runs); objectType: the object `this` is there, if any.
+  // expansion's pattern (constExpand's). objectType: the object `this` is there, if any.
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
-  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const ParsedFile* lookupFile = nullptr, const Ty* objectType = nullptr,
-                                      bool substituting = false);
+  // through: set to the classes the typed copy's names name members through, for their access (namesOnlyAccessible).
+  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
+                                      NamingClasses* through = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
-  // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings
-  // (CachedEvaluation): kept, it is the same for every asker.
+  // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from
+  // 0, as they do the other nestings (CachedEvaluation): kept, they are the same for every asker.
   struct SignatureNesting
   {
     int depth = 0;
     int baseLevel = 0;
   };
   static SignatureNesting& signatureNesting();
+  // Around a kept answer's computation: its own count.
+  struct SignaturesOfItsOwn
+  {
+    SignaturesOfItsOwn() : outer(signatureNesting()) { signatureNesting() = {}; }
+    ~SignaturesOfItsOwn() { signatureNesting() = outer; }
+    SignaturesOfItsOwn(const SignaturesOfItsOwn&) = delete;
+    SignaturesOfItsOwn& operator=(const SignaturesOfItsOwn&) = delete;
+
+    SignatureNesting outer;
+  };
 
   // The first name in a requires clause that names nothing (`requires (noSuchTrait<T>)`), or "".
   std::string undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth = 0);
@@ -388,6 +461,9 @@
   // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none.
   std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
 
+  // Whether each argument has the form of its parameter (patternFits) where that names one of own, the parameters
+  // deduction binds: what fails a deduction before the deduced arguments are put into f's type.
+  bool argumentFormsFit(Span<Decl*> own, FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced, size_t given);
   // Whether each argument deduces what the call deduced ([temp.deduct.type] 2: a template
   // parameter deduced from two arguments gets the same type from each, else deduction fails):
   // deduceCall keeps a parameter's first deduction, so `f(1, 2.5)` of `template<class T> T f(T, T)`
@@ -476,15 +552,18 @@
   // no argument (`emplace(it, key)` over `emplace(it, key, values...)`).
   bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* classSubst);
 
-  // Whether t names one of f's template parameters that deduction binds (not one the first
+  // Whether t names one of params, a template's parameters, that deduction binds (not one the first
   // `given` pairs of s, the class's and the explicit arguments, already bound; not under `T::x`).
-  bool namesDeducedParam(const Ty* t, FunctionDecl* f, const Subst& s, size_t given, int depth = 0);
+  bool namesDeducedParam(const Ty* t, Span<Decl*> params, const Subst& s, size_t given, int depth = 0);
 
   // A parameter whose type is an instantiation pattern of a class template that deduction reads
-  // (`const GameOptional<B>&`, `Vector<T>*`) accepts as argument that template's instantiation
-  // (the deduced one) or a class derived from it, nothing converted to it. written: the declared
+  // (`const GameOptional<B>&`, `Vector<T>*`) accepts as argument the instantiation deduced, no other of the
+  // template, or a class derived from it, nothing converted to it ([temp.deduct.call] 4). written: the declared
   // parameter type, substituted: with the deduced arguments, arg: the argument's type.
   bool deducedClassFits(const Ty* written, const Ty* substituted, const Ty* arg, FunctionDecl* f, const Subst& s, size_t given);
+  // Whether t, the type of parameter p, is an array (or a reference to one) of a length that p writes as an expression,
+  // `T (&)[Traits<T>::size]`, and that t does not know: one that the template's arguments compute.
+  bool computesLength(const Decl* p, const Ty* t);
 
   // Picks the best candidate by C++'s rule (better in one argument, not worse in any); on a tie
   // the non-template, then the first one. Null when no candidate is viable. bindExplicit, when
@@ -517,6 +596,21 @@
   // a header and the library both declare. anyScope: wherever each is declared (a file's private function
   // and the global one it declares again, hideGlobalsRedeclared).
   bool sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope = false);
+
+  // Whether the definition def is declaration's, whose type is def's (typeAs, matchedType) in class cls, or in a namespace
+  // (null): not where another declaration has that type too and it is that one def writes. kpp's types leave out a constant
+  // that depends on a template parameter (`typename OnlyIf<N == 1, i32>::Type`), and a constraint is no part of them, so
+  // declarations that differ in those are told apart by what they write, a template's parameters by their position (C++'s
+  // equivalent declarations, [temp.over.link] 5 to 7). Until 2026-12-22 the first of the type was taken, silently: `i32 pick()
+  // requires Small<T>;` and `i32 pick() requires (!Small<T>);`, defined outside their class, both ran the first definition.
+  bool definesDeclaration(FunctionDecl* def, FunctionDecl* declaration, Decl* cls);
+  // What f writes where its type (type, of a member of class cls or a free function) does not say it: its own template
+  // parameters' constraints and types, its requires clause, and the result and parameters that depend on a constant kpp does
+  // not know. qualified: with the namespaces and classes its names are qualified by.
+  std::string writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified);
+  // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
+  // them) and its requires clause.
+  std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
 
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using
@@ -565,6 +659,17 @@
     explicit AllowArgumentsByType(bool allow) : saved(argumentsByTypeAllowed) { argumentsByTypeAllowed = allow; }
     ~AllowArgumentsByType() { argumentsByTypeAllowed = saved; }
   };
+  // Whether chooseAmong takes, where no other candidate takes the arguments, one whose type names a member through a base
+  // that is not accessible (`C::Id first(const C&)` of a C whose base with Id is private): C++ has no function to call there,
+  // and plain code may name such a member as long as kpp does not check that (design.md, "Access control"). Not in a
+  // requirement or a signature, which it does not satisfy.
+  static thread_local bool membersThroughBases;
+  struct MembersThroughBases
+  {
+    bool saved;
+    explicit MembersThroughBases(bool allow) : saved(membersThroughBases) { membersThroughBases = allow; }
+    ~MembersThroughBases() { membersThroughBases = saved; }
+  };
   // chooseAmong's last choice by type (chosen, its type and argumentOf), or, choosing none, why: the walk's to rewrite
   // the call (Walker::arrangeByType) or to say why not.
   struct ArgumentsByType
@@ -599,22 +704,29 @@
   // is not classSubst (null: classSubst). Two candidates of one declaration with other arguments are two functions, as
   // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
   // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
-  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen.
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr);
+  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen. afterDeduction, when given, is asked
+  // of a function template once the arguments have deduced its parameters: false leaves it out.
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction = nullptr);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
   // free one takes the operands strictly better (classes/operator_member_and_free_ranked_together).
-  // The ranks of member operator f (of the class subst instantiates): the object's binding to its
-  // implicit object parameter as no conversion, then rhs to its parameter (arity 2), exact and
-  // qualification as one rank; empty for a template or a type not known (not ranked then).
-  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity);
-  // The ranks of binary operator f on lhs and rhs, as memberOperatorRanks has them (a member's object
-  // as no conversion), a template's parameters bound in subst; empty where f takes them not or its
-  // type is not known.
-  std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs);
+  // The rank of the object lhs bound to member operator f's implicit object parameter, as memberOperatorRanks has them: 0
+  // where lhs's class declares f, or brings it in by a using-declaration, 2 (a conversion) where a base of it does; param
+  // gets the base, null for none.
+  int operatorObjectRank(FunctionDecl* f, const Ty* lhs, const Ty** param);
+  // The ranks of member operator f (of the class subst instantiates): the object's binding to its implicit object
+  // parameter (operatorObjectRank), then rhs to its parameter (arity 2), exact and
+  // qualification as one rank; empty for a template or a type not known (not ranked then). params, when given, gets the
+  // parameter each operand converts to (null for an object of its own class), as compareOperandConversions takes them.
+  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity,
+                                       std::vector<const Ty*>* params = nullptr);
+  // The ranks of operator f on lhs and rhs (null: a unary one's), as memberOperatorRanks has them, a template's parameters
+  // bound in subst; empty where f takes them not or its type is not known. params as memberOperatorRanks'.
+  std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
+                                       std::vector<const Ty*>* params = nullptr);
   // Whether member operator f takes the operands with no conversion (no free one can be better).
-  bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity);
+  bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity);
   // Whether class def's implicit copy or move assignment beats f, the operator= def declares that lookup chose for the right
   // operand rhs (self: the left operand's class; subst: the arguments f is read under): taking rhs as it is, an exact match,
   // against a non-template operator= that needs a conversion ([class.copy.assign] 1, 2, 4; [over.match.best]). The
@@ -622,14 +734,13 @@
   bool implicitAssignmentBeats(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs);
   // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs
   // strictly better than member operator member: no worse for either operand, better for one, or as
-  // well where the member is a template's specialization and the free one is not. Not a unary operator
-  // (a member is kept there).
+  // well where the member is a template's specialization and the free one is not. rhs null, arity 1: a unary operator.
   bool freeOperatorBeatsMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                                const Ty* rhs, size_t arity);
   // How free operator free and member operator member compare on lhs and rhs ([over.match.best]):
   // 1 the free one is better, -1 the member, 0 neither (the same ranks, or each better for one
   // operand: ambiguous, as C++ has it; of the same ranks, the non-template is better when the other is a
-  // template's specialization), 2 not ranked (two templates, a unary operator, a type not known).
+  // template's specialization), 2 not ranked (two templates that take them alike, a type not known).
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                             const Ty* rhs, size_t arity);
 
@@ -666,6 +777,7 @@
     bool rewritten = false;   // a rewritten candidate as [over.match.best] 2.8 ranks it
     bool threeWay = false;    // a relation's operator<=>: `(a <=> b) < 0`
     std::vector<int> ranks;   // (each operand's conversion, in the order the operands are written)
+    std::vector<const Ty*> params; // (the parameter each takes, so ordered: none for an object or the built-in operator)
   };
   // Adds to candidates the operator functions found of which (the comparison's own operator, or the operator== or
   // operator<=> a rewritten candidate calls) that take lhs and rhs, the other way round where reversed: a free one where it

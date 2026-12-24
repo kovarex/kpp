@@ -11,8 +11,13 @@ namespace tpde_kir {
 
 KirCompiler::~KirCompiler() = default;
 
-std::unique_ptr<KirCompiler> KirCompiler::create() {
-  return x64::create_compiler();
+std::unique_ptr<KirCompiler> KirCompiler::create(Target target) {
+  switch (target) {
+  case Target::x86_64_linux: return x64::create_compiler();
+  case Target::x86_64_windows_msvc: return x64::create_compiler_coff(false); // kpp
+  case Target::x86_64_windows_gnu: return x64::create_compiler_coff(true);
+  }
+  return nullptr;
 }
 
 } // namespace tpde_kir

@@ -1,0 +1,60 @@
+// spec: the pattern of a pack expansion in a type is checked and resolved for each element ([temp.variadic] 7): a constant of each type of the pack picks the specialization of the template that takes it, and a class template with a static assertion on one type is named for one type at a time
+// found by Blender's evaluate_chunked_varray_impl: `std::tuple<typename TempSoaStorage<ParamTags::use_soa, typename ParamTags::base_type, MaxChunkSize>::type...>` ("the argument for UseSoa, which picks among TempSoaStorage's specializations, is a constant the compiler could not evaluate")
+extern "C" import "stdio.h";
+
+template<bool Large, typename T> struct Tag {
+  static constexpr bool large = Large;
+  using type = T;
+};
+template<typename T, i32 N> struct Buffer { T data[N]; };
+struct None {};
+template<bool Use, typename T, i32 N> struct Temp { using type = None; };
+template<typename T, i32 N> struct Temp<true, T, N> { using type = Buffer<T, N>; };
+template<typename... T> struct List {};
+
+template<i32 N, typename... Tags> i32 buffers(List<Tags...>)
+{
+  std::Tuple<typename Temp<Tags::large, typename Tags::type, N>::type...> all;
+  return sizeof(std::get<0>(all)) + 100 * sizeof(std::get<1>(all)) + 10000 * sizeof(std::get<2>(all));
+}
+template<i32 N, typename... Tags> using Buffers = List<typename Temp<Tags::large, typename Tags::type, N>::type...>;
+static_assert(std::isSame<Buffers<2, Tag<true, i8>, Tag<false, i32>, Tag<true, f64>>, List<Buffer<i8, 2>, None, Buffer<f64, 2>>>);
+
+template<typename... T> struct One {
+  static_assert(sizeof...(T) == 1, "one type at a time");
+  i32 value = 1;
+};
+template<i32... N> struct Sum { static constexpr i32 value = (N + ... + 0); };
+template<typename... Ts> i32 one(Ts...)
+{
+  std::Tuple<One<Ts>...> each;
+  return sizeof(each) + 100 * Sum<(i32(sizeof(Ts)) * 2)...>::value;
+}
+
+// An expansion in the pattern of another: its own pack whole for each element.
+template<typename... Outer> struct Lists {
+  template<typename... Inner> static i32 count(List<Inner...>)
+  {
+    std::Tuple<Buffer<Outer, i32(sizeof...(Inner))>...> filled;
+    return sizeof(filled) + 1000 * i32(sizeof(List<List<Outer, Inner...>...>));
+  }
+};
+
+// The type of an expression for each element.
+template<typename... Ps> i32 pointed(Ps *...ps)
+{
+  std::Tuple<decltype(*ps)...> all(*ps...);
+  static_assert(std::isSame<decltype(all), std::Tuple<Ps &...>>);
+  return i32(std::get<0>(all)) * 10 + i32(std::get<1>(all));
+}
+
+i32 main()
+{
+  i32 a = 4;
+  f64 b = 2;
+  printf("%d\n", pointed(&a, &b));
+  printf("%d\n", buffers<4>(List<Tag<true, i32>, Tag<true, f64>, Tag<false, i8>>()));
+  printf("%d %d %d\n", one(1, 2.0, i8(3)), one(1), one());
+  printf("%d\n", Lists<i8, i32>::count(List<i64, f32, i16>()));
+  return 0;
+}

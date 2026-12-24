@@ -318,6 +318,12 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
   std::string out;
   for (size_t i = 0; i < text.size();)
   {
+    if (size_t end = commentEnd(text, i); end != std::string::npos)
+    {
+      out.append(text, i, end - i); // (an argument's comment as written: no calls, no literals)
+      i = end;
+      continue;
+    }
     if (text[i] == '"' || text[i] == '\'')
     {
       size_t end = i + 1;
@@ -350,6 +356,11 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
     for (size_t k = open; k < text.size() && close == std::string::npos; ++k)
     {
       char c = text[k];
+      if (size_t end = commentEnd(text, k); end != std::string::npos)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
       if (c == '"' || c == '\'')
       {
         for (++k; k < text.size() && text[k] != c; ++k)
@@ -478,25 +489,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         t[k] = ' ';
     p.blanked.push_back({uint32_t(from), uint32_t(to - from), std::move(replacement)});
   };
-  // The `)` that closes the `(` at open, or npos.
-  auto closing = [&](size_t open)
-  {
-    int depth = 0;
-    for (size_t k = open; k < t.size(); ++k)
-    {
-      if (t[k] == '"' || (t[k] == '\'' && !isDigitSeparator(t, k)))
-      {
-        char quote = t[k];
-        for (++k; k < t.size() && t[k] != quote; ++k)
-          k += t[k] == '\\';
-      }
-      else if (t[k] == '(')
-        ++depth;
-      else if (t[k] == ')' && --depth == 0)
-        return k;
-    }
-    return std::string::npos;
-  };
+  // The `)` that closes the `(` at open, or npos (past comments: a quote in one, `__except(/* it's */ 1)`, opens no
+  // literal, which ran on to a `)` far after, all of it blanked).
+  auto closing = [&](size_t open) { return closingParenthesis(t, open); };
   // C: a use of a macro whose expansion declares (CMacros::declaration), written as the preprocessor writes it, for the
   // parse and the conversion: libpng's `PNG_FUNCTION(void, PNGAPI png_error, (args), PNG_NORETURN)` is `void PNGAPI
   // png_error (args)`, `PNG_INTERNAL_FUNCTION(png_voidp, png_malloc_base, (args), PNG_ALLOCATED)` `extern png_voidp
@@ -519,16 +514,15 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
     for (size_t k = open + 1; k <= close; ++k)
     {
       char ch = t[k];
-      if (ch == '"' || ch == '\'')
+      if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
+      if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
       {
         for (++k; k < close && t[k] != ch; ++k)
           k += t[k] == '\\';
-        continue;
-      }
-      if (ch == '/' && k + 1 < close && t[k + 1] == '*')
-      {
-        size_t e = t.find("*/", k + 2);
-        k = e == std::string::npos ? close : e + 1;
         continue;
       }
       if (ch == '(')
@@ -851,7 +845,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open + 1; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
@@ -896,7 +895,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open + 1; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
@@ -993,7 +997,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
@@ -1063,7 +1072,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
 namespace
 {
   // (SourceEdits.inl)
-  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses);
+  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses,
+                                       const std::set<std::string>& inCodeOnly);
+  std::set<std::string> declaratorNameMacros(const std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>>& definitions,
+                                             const std::set<std::string>& other);
+  std::string macrosNotReadWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::MacroUse>& uses,
+                                      const std::function<std::vector<uint32_t>(const std::string&)>& errorsIn);
 }
 
 struct SourceConfiguration::Impl
@@ -1163,7 +1177,12 @@ struct SourceConfiguration::Impl
       if (recordIncluders)
         includers[j].insert(i);
       if (!running.empty())
-        reaches[runs[running.back()].root].insert(j);
+      {
+        const Run& run = runs[running.back()];
+        std::vector<uint32_t>& lines = reaches[run.root][j];
+        if (run.file == run.root)
+          lines.push_back(at);
+      }
       IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
       return of(j, &site);
     };
@@ -1238,7 +1257,7 @@ struct SourceConfiguration::Impl
     Running run(*this, i, false);
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
                                                                 headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined,
-                                                                braceMacros.empty() ? nullptr : &braceMacros, sited()));
+                                                                braceMacros.empty() ? nullptr : &braceMacros, sited(), i < keptUses.size() && keptUses[i]));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
@@ -1388,12 +1407,82 @@ struct SourceConfiguration::Impl
     return once;
   }
 
+  // C++: a header whose code uses such macros that no file it includes defines (Preprocessed::undefinedBraceMacros), as its
+  // includers define them before they include it: preprocessed again with those of which every #include of C++'s translation
+  // units has the same definition (Site::macros; an #include in a header's own run, which has no includer's macros, says
+  // nothing of one it has not). Until 2026-12-22 their names stayed: Eigen's Memory.h, which Eigen/Core includes after
+  // Macros.h, uses `EIGEN_TRY {` and `EIGEN_CATCH(...) {`, and the parse, lost at them, took its namespace for closed.
+  void braceMacrosAsIncluded()
+  {
+    if (std::any_of(results.begin(), results.end(), [](const auto& r) { return r && !r->undefinedBraceMacros.empty(); }))
+      macrosAsIncluded(nullptr);
+  }
+
+  // Such headers (Site::macros), those of `headers` alone where given (by file), preprocessed again with the macros that
+  // their includers agree on; returns them.
+  std::vector<size_t> macrosAsIncluded(const std::vector<char>* headers)
+  {
+    const std::vector<char> unit = translationUnitRuns(), units = translationUnits();
+    std::map<size_t, std::map<std::string, std::optional<std::string>>> agreed; // (nullopt: more than one)
+    for (const Site& site : sites)
+      if (unit[site.run] && (!headers || (*headers)[site.header]))
+        for (const auto& [name, there] : site.macros)
+          if (there || units[runs[site.run].root])
+            if (auto [at, first] = agreed[site.header].emplace(name, there); !first && at->second != there)
+              at->second.reset();
+    std::vector<size_t> given;
+    for (auto& [j, names] : agreed)
+    {
+      std::erase_if(names, [](const auto& name) { return !name.second; });
+      if (names.empty())
+        continue;
+      MacroTable& base = fileBases.try_emplace(j, programBase()).first->second;
+      for (const auto& [name, there] : names)
+        base[name] = *there;
+      runAgain(j);
+      given.push_back(j);
+    }
+    return given;
+  }
+
+  // The #include lines of file i's own run looked at again (sites), for the macros that its headers ask for now
+  // (Preprocessed::undefinedMacros): its result stays as it is.
+  void includesAgain(size_t i)
+  {
+    std::unique_ptr<Preprocessed> kept = std::move(results[i]);
+    resultFiles.erase(kept.get());
+    state[i] = 0;
+    of(i);
+    resultFiles.erase(results[i].get());
+    results[i] = std::move(kept);
+    resultFiles[results[i].get()] = i;
+  }
+
+  // File i preprocessed again, its text or the macros it begins with being others now. The errors of its lines that were
+  // found beside its run (laterErrors) stay.
+  void runAgain(size_t i)
+  {
+    resultFiles.erase(results[i].get());
+    results[i].reset();
+    state[i] = 0;
+    of(i);
+    if (auto later = laterErrors.find(i); later != laterErrors.end())
+      results[i]->includerErrors.insert(results[i]->includerErrors.end(), later->second.begin(), later->second.end());
+  }
+  std::map<size_t, std::vector<Preprocessed::IncluderError>> laterErrors;
+  void addLaterError(size_t i, Preprocessed::IncluderError error)
+  {
+    results[i]->includerErrors.push_back(error);
+    laterErrors[i].push_back(std::move(error));
+  }
+
   // C++: the uses of the macros that open or close braces (braceMacros), which C++ reads as code where they stand and the
   // conversion's parse cannot read as a name, written out in each file as C has them there (Preprocessed::braceUses), a
   // header's as its own run has them, as the rest of it (an includer where C++ reads one otherwise has an error at its
-  // #include: headerDifference), where C++ reads them as declarations at namespace scope (cppBraceMacrosWrittenOut), and
-  // the file preprocessed again so (editedTexts): the conversion converts the code they make. Until 2026-12-08 their
-  // names stood where they were used, and the parse lost the declarations after them: Blender's node_parser.h's `#define
+  // #include: headerDifference), with those that its includers define (braceMacrosAsIncluded), where C++ reads them as
+  // declarations at namespace scope (cppBraceMacrosWrittenOut), and the file preprocessed again so (editedTexts): the
+  // conversion converts the code they make. Until 2026-12-08 their names stood where they were used, and the parse lost
+  // the declarations after them: Blender's node_parser.h's `#define
   // NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser ... {...}; materialx::NodeItem MaterialXNodeParser::compute() {
   // using NodeItem = materialx::NodeItem;`, whose uses in 67 shader nodes were 363 parse errors, and the 5 function and
   // geometry nodes built without WITH_MATERIALX, where node_shader_util.hh defines it as `bke::NodeMaterialXFunction
@@ -1402,25 +1491,59 @@ struct SourceConfiguration::Impl
   // (braceMacroText), 73 parse errors. A file of an include cycle keeps its uses.
   void writeOutBraceMacros()
   {
+    braceMacrosAsIncluded();
+    const std::set<size_t> cycled = cycledFiles();
+    for (size_t i = 0; i < results.size(); ++i)
+    {
+      if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
+        continue;
+      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses, codeBraceMacros);
+      if (!written.empty())
+        preprocessEdited(i, std::move(written));
+    }
+  }
+
+  // The files of the include cycles, whose runs (cycles) are of their texts as they are.
+  std::set<size_t> cycledFiles() const
+  {
     std::set<size_t> cycled;
     for (const CycleRun& cycle : cycles)
     {
       cycled.insert(cycle.file);
       cycled.insert(cycle.includer);
     }
-    for (size_t i = 0; i < results.size(); ++i)
-    {
-      if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
-        continue;
-      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses);
-      if (written.empty())
-        continue;
-      editedTexts[i] = std::move(written);
-      texts[i] = editedTexts[i];
-      results[i].reset();
-      state[i] = 0;
-      of(i);
-    }
+    return cycled;
+  }
+
+  // File i preprocessed again, with the text `written` (editedTexts), whose lines are the text's: an error of one of them
+  // that stays (laterErrors) is at its beginning.
+  void preprocessEdited(size_t i, std::string written)
+  {
+    if (auto later = laterErrors.find(i); later != laterErrors.end())
+      for (Preprocessed::IncluderError& error : later->second)
+      {
+        auto lines = std::count(texts[i].begin(), texts[i].begin() + std::min<size_t>(error.at, texts[i].size()), '\n');
+        size_t at = 0;
+        for (; lines > 0 && at < written.size(); ++at)
+          lines -= written[at] == '\n';
+        error.at = uint32_t(at);
+      }
+    std::string& edited = editedTexts[i];
+    edited = std::move(written);
+    texts[i] = edited;
+    runAgain(i);
+  }
+
+  // C++: by file, whether its preprocessing (of) keeps the uses of the program's macros (Preprocessed::macroUses); empty
+  // where none does.
+  std::vector<char> keptUses;
+
+  // Its text prepared for the parse (blankForParse).
+  void blank(size_t i)
+  {
+    SystemMacros macros = systemMacros(*results[i]);
+    SystemTypes types = systemTypesOf(i);
+    blankForParse(*results[i], cBuild ? &cMacros : nullptr, macros.empty() ? nullptr : &macros, types.empty() ? nullptr : &types);
   }
 
   // An include cycle's run (atInclude) of a file, kept until `of` has preprocessed the file: compared with it there,
@@ -1472,14 +1595,15 @@ struct SourceConfiguration::Impl
   // preprocesses, for atInclude's and headerInContext's, which preprocess a header where an #include includes it, the
   // run whose #include line that is (SIZE_MAX for `of`'s), and the file whose `of` run that is in the end (root);
   // running, those being made, the innermost last; ofRun, a file's run by `of`; reaches, by file, the files that the
-  // #include lines of its runs include (includedBy): its `of` run's, and those made in it.
+  // #include lines of its runs include (includedBy): its `of` run's, whose offsets in the file are with each, and those made
+  // in it.
   struct Run
   {
     size_t file, parent, root;
   };
   std::vector<Run> runs;
   std::vector<size_t> running, ofRun;
-  std::vector<std::set<size_t>> reaches;
+  std::vector<std::map<size_t, std::vector<uint32_t>>> reaches;
   struct Running
   {
     Impl& impl;
@@ -1511,15 +1635,35 @@ struct SourceConfiguration::Impl
     bool asConverted;
     std::vector<std::pair<std::string, std::optional<std::string>>> otherwise;
     std::vector<std::pair<uint32_t, uint32_t>> dropped;
+    // (the header's Preprocessed::undefinedBraceMacros and undefinedMacros, and the braceMacros that the former's texts name,
+    // the program's macros that the latter's do, with their definitions there)
+    std::map<std::string, std::optional<std::string>> macros;
   };
   std::vector<Site> sites;
   std::unordered_map<const Preprocessed*, size_t> resultFiles; // (results' files)
-  HeaderIncludedHere includedHere = [this](const Preprocessed& header, const Preprocessed* here)
+  HeaderIncludedHere includedHere = [this](const Preprocessed& header, const Preprocessed* here, const MacroTable& table)
   {
     auto file = resultFiles.find(&header);
     if (running.empty() || file == resultFiles.end())
       return;
-    Site site{running.back(), file->second, here == nullptr, {}, {}};
+    Site site{running.back(), file->second, here == nullptr, {}, {}, {}};
+    for (const auto& [asked, named] : {std::pair(&header.undefinedMacros, &defines), std::pair(&header.undefinedBraceMacros, &braceMacros)})
+    {
+      std::vector<std::string> names(asked->begin(), asked->end());
+      while (!names.empty())
+      {
+        std::string name = std::move(names.back());
+        names.pop_back();
+        auto t = table.find(name);
+        if (!site.macros.emplace(name, t == table.end() ? std::nullopt : std::optional<std::string>(t->second)).second || t == table.end())
+          continue;
+        identifiersIn(t->second, 0, t->second.size(), false, [&, named = named](const std::string& inner, size_t)
+        {
+          if (named->count(inner) && table.count(inner))
+            names.push_back(inner);
+        });
+      }
+    }
     if (here)
     {
       auto fileBase = fileBases.find(site.header);
@@ -1544,10 +1688,25 @@ struct SourceConfiguration::Impl
   std::set<size_t> givenIncludersMacros;
   int filesPreprocessedAgain = 0, includerPasses = 0;
 
-  // C++: the runs of C++'s translation units (sites): the `of` run of a file of a source's extension, or of one that
-  // no #include includes; the `of` run of a header that an #include in such a run reads as the converter did; and the
-  // runs made where an #include in such a run includes a header (headerInContext's, atInclude's). (Not a header's
-  // `of` run that its #include lines all read otherwise: C++ includes it so nowhere.)
+  // C++: by file, whether it is a translation unit's: a file of a source's extension, or one that no #include includes.
+  std::vector<char> translationUnits() const
+  {
+    std::vector<char> included(paths.size(), 0), unit(paths.size(), 0);
+    for (const auto& files : reaches)
+      for (const auto& [j, lines] : files)
+        included[j] = 1;
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      std::string ext = paths[i].extension().string();
+      unit[i] = !included[i] || ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".C" || ext == ".m" || ext == ".mm";
+    }
+    return unit;
+  }
+
+  // C++: the runs of C++'s translation units (sites): the `of` run of a file of one (translationUnits); the `of` run of a
+  // header that an #include in such a run reads as the converter did; and the runs made where an #include in such a run
+  // includes a header (headerInContext's, atInclude's). (Not a header's `of` run that its #include lines all read
+  // otherwise: C++ includes it so nowhere.)
   std::vector<char> translationUnitRuns() const
   {
     std::vector<std::vector<size_t>> reached(runs.size());
@@ -1557,22 +1716,15 @@ struct SourceConfiguration::Impl
     for (const Site& site : sites)
       if (site.asConverted && ofRun[site.header] != SIZE_MAX)
         reached[site.run].push_back(ofRun[site.header]);
-    std::vector<char> included(paths.size(), 0);
-    for (const std::set<size_t>& files : reaches)
-      for (size_t j : files)
-        included[j] = 1;
+    const std::vector<char> units = translationUnits();
     std::vector<char> unit(runs.size(), 0);
     std::vector<size_t> work;
     for (size_t i = 0; i < paths.size(); ++i)
-    {
-      std::string ext = paths[i].extension().string();
-      bool source = ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".C" || ext == ".m" || ext == ".mm";
-      if (ofRun[i] != SIZE_MAX && (source || !included[i]))
+      if (ofRun[i] != SIZE_MAX && units[i])
       {
         unit[ofRun[i]] = 1;
         work.push_back(ofRun[i]);
       }
-    }
     while (!work.empty())
     {
       size_t r = work.back();
@@ -1728,11 +1880,11 @@ struct SourceConfiguration::Impl
         why = " (its #if lines read " + name + ", which is " + shownMacro(value) + " where " + paths[runs[d.first->run].file].filename().string() +
               " includes it, and " + shownMacro(read == p.reads.end() ? std::nullopt : read->second.value) + " where the converter preprocessed it)";
       }
-      p.includerErrors.push_back({uint32_t(at), paths[j].filename().string(),
-                                  "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
-                                  "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
-                                  "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "
-                                  "files the program's"});
+      addLaterError(j, {uint32_t(at), paths[j].generic_string(),
+                        "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
+                        "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
+                        "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "
+                        "files the program's"});
     }
   }
 
@@ -1743,7 +1895,7 @@ struct SourceConfiguration::Impl
   {
     std::vector<std::vector<size_t>> readers(paths.size());
     for (size_t k = 0; k < reaches.size(); ++k)
-      for (size_t j : reaches[k])
+      for (const auto& [j, lines] : reaches[k])
         readers[j].push_back(k);
     std::vector<char> again(paths.size(), 0);
     std::vector<size_t> work = given;
@@ -1909,6 +2061,8 @@ struct SourceConfiguration::Impl
   // C++: the macros that open or close braces (cppBraceMacroNames), whose uses `of` keeps (Preprocessed::braceUses), and
   // the texts it preprocessed with them written out instead of texts' (writeOutBraceMacros), by input.
   std::set<std::string> braceMacros;
+  // (those of them that it writes out in code alone: cppBraceMacroNames' inCodeOnly)
+  std::set<std::string> codeBraceMacros;
   std::map<size_t, std::string> editedTexts;
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };

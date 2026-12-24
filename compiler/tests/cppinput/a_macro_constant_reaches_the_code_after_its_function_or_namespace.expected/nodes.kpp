@@ -1,0 +1,25 @@
+// A source file's macro constants defined among a function's statements, in a namespace (Blender's
+// node_shader_bsdf_principled.cc: `#define SOCK_BASE_COLOR_ID 0` and the other sockets' indexes among node_declare's
+// statements, in namespace blender::nodes::node_shader_bsdf_principled_cc, which its node_shader_gpu names): the rest of
+// the file's, one that only its function names that function's.
+private const auto SOCK_BASE_COLOR_ID = 0;
+private const auto SOCK_METALLIC_ID = 1;
+namespace blender::nodes::bsdf_cc {
+private i32 declare(i32 *sockets)
+{
+  sockets[0] = 3;
+  sockets[1] = 5;
+  i32 unused_sockets = 2;
+const auto SOCK_COUNT_HERE = 7;
+  return unused_sockets + SOCK_COUNT_HERE;
+}
+
+private i32 gpu(const i32 *in) { return in[SOCK_BASE_COLOR_ID] + in[SOCK_METALLIC_ID]; }
+}  // namespace blender::nodes::bsdf_cc
+
+i32 node_total()
+{
+  i32 sockets[2] = {};
+  i32 declared = blender::nodes::bsdf_cc::declare(sockets);
+  return declared + blender::nodes::bsdf_cc::gpu(sockets) + SOCK_METALLIC_ID;
+}

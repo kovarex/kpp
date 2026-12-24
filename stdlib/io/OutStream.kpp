@@ -1,0 +1,353 @@
+// The output streams' base (std::ostream: what code that writes to any stream takes; UnitTest++'s XmlTestReporter
+// writes its report to the stream it is given, the tests' an OutFileStream). A stream gives the bytes to its sink,
+// writeBytes, which a derived class defines (and, where it has them, flushBytes and seekWrite); `<<` writes text and
+// numbers as std::ostream's inserters do, by the stream's flags, width, precision and fill (docs/stdlib/streams.md).
+//
+// Each `<<` is a formatted output function of std's: a stream that is not good writes nothing (a bad one fails too),
+// the tied stream is flushed first, the width applies to this output alone and goes back to 0, and a stream with
+// unitbuf is flushed after it. A sink that cannot take the bytes sets badbit.
+class OutStream : public Ios
+{
+public:
+  virtual void writeBytes(const char* data, ContainerSize count) = 0;
+  // Whether what was written reached its place (std::streambuf::pubsync).
+  virtual bool flushBytes() { return true; }
+
+  // The place of the next write after a move (std::streambuf::pubseekoff), -1 where there is none.
+  virtual StreamPos seekWrite(StreamOff, SeekDir) { return -1; }
+
+  // One char, as it is (std::ostream::put).
+  OutStream& put(char c)
+  {
+    if (this.startOutput())
+      this.writeBytes(&c, 1);
+    return this;
+  }
+
+  // count bytes from data, as they are (std::ostream::write; TestBitmapUtil dumps a pointer's bytes).
+  OutStream& write(const char* data, ContainerSize count)
+  {
+    if (this.startOutput() && count > 0)
+      this.writeBytes(data, count);
+    return this;
+  }
+
+  OutStream& flush()
+  {
+    if (this.startOutput() && !this.flushBytes())
+      this.setstate(Ios::badbit);
+    return this;
+  }
+
+  // Where the next write goes, -1 for a stream that failed (std::ostream::tellp).
+  StreamPos tellp() { return this.fail() ? -1 : this.seekWrite(0, SeekDir::Cur); }
+
+  // A stream that failed stays where it is; a place the sink cannot go to fails (std::ostream::seekp).
+  OutStream& seekp(StreamPos pos) { return this.seekp(pos, SeekDir::Beg); }
+
+  OutStream& seekp(StreamOff offset, SeekDir dir)
+  {
+    if (!this.fail() && this.seekWrite(offset, dir) == -1)
+      this.setstate(Ios::failbit);
+    return this;
+  }
+
+  // std::ostream::sentry, which every output function starts with: whether to write.
+  bool startOutput()
+  {
+    OutStream* tied = this.tie();
+    if (tied && this.good())
+      tied->flush();
+    if (this.good())
+      return true;
+    if (this.bad())
+      this.setstate(Ios::failbit);
+    return false;
+  }
+
+  // What the sentry does when a formatted output ends: unitbuf flushes.
+  void endOutput()
+  {
+    if ((this.flags() & Ios::unitbuf) && this.good() && !this.flushBytes())
+      this.setstate(Ios::badbit);
+  }
+
+  // Text as `<<` writes a string or a char: within the width, after the fill unless the stream is left-adjusted.
+  OutStream& insertText(const char* data, ContainerSize size)
+  {
+    if (!this.startOutput())
+      return this;
+    this.padded(data, size, false);
+    this.endOutput();
+    return this;
+  }
+
+  // An integer as std::num_put writes it: its sign in decimal ('+' with showpos, for a signed type), else the bits of
+  // its own type in octal or hexadecimal, after "0" or "0x" with showbase (none for 0), in capitals with uppercase.
+  template<typename T>
+  OutStream& insertInteger(T value)
+  {
+    if (!this.startOutput())
+      return this;
+    FormatFlags flags = this.flags();
+    FormatFlags base = flags & Ios::basefield;
+    char text[72];
+    i32 at = 72;
+    if (base == Ios::oct || base == Ios::hex)
+    {
+      u64 bits = unsignedBits(value);
+      u64 radix = base == Ios::oct ? 8 : 16;
+      const char* digits = (flags & Ios::uppercase) ? "0123456789ABCDEF" : "0123456789abcdef";
+      u64 rest = bits;
+      do
+      {
+        text[--at] = digits[rest % radix];
+        rest /= radix;
+      } while (rest != 0);
+      if ((flags & Ios::showbase) && bits != 0)
+      {
+        if (base == Ios::hex)
+          text[--at] = (flags & Ios::uppercase) ? 'X' : 'x';
+        text[--at] = '0';
+      }
+    }
+    else
+    {
+      bool negative = false;
+      u64 magnitude = 0;
+      if constexpr (isSigned<T>)
+      {
+        negative = value < 0;
+        magnitude = negative ? (u64)0 - (u64)(i64)value : (u64)value;
+      }
+      else
+        magnitude = (u64)value;
+      do
+      {
+        text[--at] = char('0' + magnitude % 10);
+        magnitude /= 10;
+      } while (magnitude != 0);
+      if (negative)
+        text[--at] = '-';
+      else if (isSigned<T> && (flags & Ios::showpos))
+        text[--at] = '+';
+    }
+    this.padded(text + at, ContainerSize(72 - at), true);
+    this.endOutput();
+    return this;
+  }
+
+  // A floating value as std::num_put writes it, through C's conversion its flags pick: fixed %f, scientific %e,
+  // both (hexfloat) %a without the precision (hexFloating), neither %g; showpos '+', showpoint '#', uppercase the capital
+  // conversion (but %f's). An infinity and a NaN are "inf" and "nan" (capitals with E, G and A), signed as C's, on
+  // every target.
+  OutStream& insertFloating(double value)
+  {
+    if (!this.startOutput())
+      return this;
+    FormatFlags flags = this.flags();
+    FormatFlags field = flags & Ios::floatfield;
+    bool upper = (flags & Ios::uppercase) && field != Ios::fixed;
+    char conversion = field == Ios::fixed ? 'f' : field == Ios::scientific ? 'e' : 'g';
+    if (upper)
+      conversion = char(conversion - 'a' + 'A');
+    char text[64];
+    if (value != value || (value != 0 && value * 0.5 == value))
+    {
+      i32 n = 0;
+      if (signbit(value))
+        text[n++] = '-';
+      else if (flags & Ios::showpos)
+        text[n++] = '+';
+      const char* name = value != value ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+      for (i32 i = 0; i < 3; ++i)
+        text[n++] = name[i];
+      this.padded(text, ContainerSize(n), true);
+      this.endOutput();
+      return this;
+    }
+    if (field == Ios::floatfield)
+    {
+      i32 n = This::hexFloating(value, flags, text);
+      this.padded(text, ContainerSize(n), true);
+      this.endOutput();
+      return this;
+    }
+    char format[8];
+    i32 f = 0;
+    format[f++] = '%';
+    if (flags & Ios::showpos)
+      format[f++] = '+';
+    if (flags & Ios::showpoint)
+      format[f++] = '#';
+    format[f++] = '.';
+    format[f++] = '*';
+    format[f++] = conversion;
+    format[f] = '\0';
+    i32 precision = this.precision() < 0 ? 6 : this.precision() > 100000 ? 100000 : (i32)this.precision();
+    i32 n = snprintf(text, 64, format, precision, value);
+    if (n < 64)
+      this.padded(text, ContainerSize(n), true);
+    else
+    {
+      // (1e308 has 309 digits before the point)
+      String large;
+      large.resize(ContainerSize(n) + 1);
+      snprintf(large.data(), usize(n) + 1, format, precision, value);
+      this.padded(large.data(), ContainerSize(n), true);
+    }
+    this.endOutput();
+    return this;
+  }
+
+private:
+  // A finite value as glibc's %a writes it, on every target (the UCRT's keeps the trailing zeros): "0x1.8p+1", the
+  // mantissa's trailing zeros dropped, a subnormal as "0x0.0004p-1022", zero as "0x0p+0"; showpos '+', showpoint the
+  // point, uppercase "0X1.8P+1". Returns the length written to text.
+  static i32 hexFloating(double value, FormatFlags flags, char* text)
+  {
+    bool upper = bool(flags & Ios::uppercase);
+    const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    u64 bits = bitCast<u64>(value);
+    u64 mantissa = bits & ((u64(1) << 52) - 1);
+    i32 biased = i32((bits >> 52) & 0x7ff);
+    i32 n = 0;
+    if (bits >> 63)
+      text[n++] = '-';
+    else if (flags & Ios::showpos)
+      text[n++] = '+';
+    text[n++] = '0';
+    text[n++] = upper ? 'X' : 'x';
+    text[n++] = biased == 0 ? '0' : '1';
+    i32 exponent = biased == 0 ? (mantissa == 0 ? 0 : -1022) : biased - 1023;
+    i32 shown = 13;
+    while (shown > 0 && ((mantissa >> (4 * (13 - shown))) & 0xf) == 0)
+      --shown;
+    if (shown > 0 || (flags & Ios::showpoint))
+      text[n++] = '.';
+    for (i32 i = 0; i < shown; ++i)
+      text[n++] = digits[(mantissa >> (4 * (12 - i))) & 0xf];
+    text[n++] = upper ? 'P' : 'p';
+    text[n++] = exponent < 0 ? '-' : '+';
+    u32 magnitude = u32(exponent < 0 ? -exponent : exponent);
+    char reversed[8];
+    i32 count = 0;
+    do
+    {
+      reversed[count++] = char('0' + magnitude % 10);
+      magnitude /= 10;
+    } while (magnitude != 0);
+    while (count > 0)
+      text[n++] = reversed[--count];
+    return n;
+  }
+
+  // Writes text within the width and sets the width back to 0. A number (internal) takes the fill after its sign or
+  // its "0x" when the stream is internal-adjusted, as std::num_put's padding.
+  void padded(const char* text, ContainerSize size, bool internal)
+  {
+    StreamSize width = this.width(0);
+    if (width <= 0 || (ContainerSize)width <= size)
+    {
+      this.writeBytes(text, size);
+      return;
+    }
+    ContainerSize fillCount = (ContainerSize)width - size;
+    FormatFlags adjust = this.flags() & Ios::adjustfield;
+    if (adjust == Ios::left)
+    {
+      this.writeBytes(text, size);
+      this.writeFill(fillCount);
+      return;
+    }
+    ContainerSize before = 0;
+    if (internal && adjust == Ios::internal && size > 0)
+    {
+      if (text[0] == '-' || text[0] == '+')
+        before = 1;
+      else if (size > 1 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+        before = 2;
+    }
+    if (before > 0)
+      this.writeBytes(text, before);
+    this.writeFill(fillCount);
+    this.writeBytes(text + before, size - before);
+  }
+
+  void writeFill(ContainerSize count)
+  {
+    char fills[64];
+    char fill = this.fill();
+    for (i32 i = 0; i < 64; ++i)
+      fills[i] = fill;
+    while (count > 0)
+    {
+      ContainerSize piece = count < 64 ? count : 64;
+      this.writeBytes(fills, piece);
+      count -= piece;
+    }
+  }
+};
+
+// A C string; a null one sets badbit, as libstdc++'s.
+OutStream& operator<<(OutStream& s, const char* text)
+{
+  if (!text)
+  {
+    s.setstate(Ios::badbit);
+    return s;
+  }
+  return s.insertText(text, (ContainerSize)strlen(text));
+}
+
+// The String whole, NUL bytes too, as std::string's inserter writes size() characters.
+OutStream& operator<<(OutStream& s, const String& text) { return s.insertText(text.data(), text.size()); }
+OutStream& operator<<(OutStream& s, StringView text) { return s.insertText(text.data(), text.size()); }
+OutStream& operator<<(OutStream& s, char c) { return s.insertText(&c, 1); }
+
+// A u8 or an i8 as the character it holds, as std::ostream's inserters for unsigned char and signed char
+// ([ostream.inserters.character]).
+OutStream& operator<<(OutStream& s, u8 c)
+{
+  char byte = (char)c;
+  return s.insertText(&byte, 1);
+}
+
+OutStream& operator<<(OutStream& s, i8 c)
+{
+  char byte = (char)c;
+  return s.insertText(&byte, 1);
+}
+
+OutStream& operator<<(OutStream& s, i16 value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, u16 value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, i32 value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, u32 value) { return s.insertInteger(value); }
+// C's long, a type of its own beside i32 and i64.
+OutStream& operator<<(OutStream& s, long value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, unsigned long value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, i64 value) { return s.insertInteger(value); }
+OutStream& operator<<(OutStream& s, u64 value) { return s.insertInteger(value); }
+
+// true and false with boolalpha, else 1 and 0 as a long's.
+OutStream& operator<<(OutStream& s, bool value)
+{
+  if (s.flags() & Ios::boolalpha)
+    return value ? s.insertText("true", 4) : s.insertText("false", 5);
+  return s.insertInteger((long)value);
+}
+
+OutStream& operator<<(OutStream& s, double value) { return s.insertFloating(value); }
+OutStream& operator<<(OutStream& s, float value) { return s.insertFloating((double)value); }
+
+// A pointer's address in hexadecimal after "0x", a null one "0", whatever the stream's base and case (libstdc++'s).
+OutStream& operator<<(OutStream& s, const void* pointer)
+{
+  FormatFlags flags = s.flags();
+  s.flags((flags & ~(Ios::basefield | Ios::uppercase)) | Ios::hex | Ios::showbase);
+  s.insertInteger((u64)(uintptr_t)pointer);
+  s.flags(flags);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, nullptr_t) { return s.insertText("nullptr", 7); }

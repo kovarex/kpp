@@ -303,7 +303,8 @@ private:
   {
     if (!slipChecksOn() || !flow.reachable || !value)
       return;
-    if (!floating(target))
+    bool taker = !floating(target);
+    if (taker)
       target = this->floatingTaker(target);
     if (!floating(target))
       return;
@@ -311,12 +312,63 @@ private:
     std::optional<int64_t> dividend = d ? this->valueOf(d->lhs) : std::nullopt, divisor = d ? this->valueOf(d->rhs) : std::nullopt;
     if (d && dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
       d = nullptr; // (`3600 / 2`: nothing truncated)
+    if (this->w.impl.convertedDivisionNotes)
+      this->noteConvertedDivision(d ? d : taker ? nullptr : this->unknownDivision(value), target);
     if (d)
     {
-      std::string type = this->w.types.toString(this->w.types.unqualified(this->w.types.stripRef(target)), &this->w.symbols);
+      const Ty* to = this->w.types.unqualified(this->w.types.stripRef(target));
+      std::string type = this->w.types.toString(to, &this->w.symbols);
       this->report(d, "an integer division converted to " + type + ": it truncates first; divide in floating point (`" + type + "(a) / b`), or say the " +
                         "truncation is meant (`" + type + "(a / b)`)");
     }
+  }
+
+  // A conversion's C++ (GlobalScope::noteConvertedDivisions): a value converted to the floating type target that the
+  // converter writes as C++'s conversion, `float(a / b)` (FileConverter's writeConvertedDivisions): an integer division,
+  // or a value of a type the walk does not know where it may be one (unknownDivision). With the type as C++ spells it;
+  // none where two walks name two types.
+  void noteConvertedDivision(Expr* value, const Ty* target)
+  {
+    if (!value)
+      return;
+    std::string spelled = this->w.types.unqualified(this->w.types.stripRef(target))->bits == 32 ? "float" : "double";
+    std::lock_guard lock(this->w.impl.checkerErrorsMutex);
+    auto [at, added] = this->w.impl.convertedDivisions.insert({{this->w.file, value}, spelled});
+    if (!added && at->second != spelled)
+      at->second.clear();
+  }
+
+  // A value of the C++ a conversion reads whose type the walk does not know, where it may be an integer division (a
+  // macro's name stands for its text, which the walk does not read: Blender's `UI_UNIT_Y * 1 / 3`, UI_UNIT_Y
+  // `((void)0, U.widget_unit)`): a `/` of an operand of an integer type and none of a floating or class type, or a name
+  // that resolves to nothing (a macro: the converter reads its text). Only for a floating target itself: writing the
+  // conversion C++ makes there, to the type C++ converts it to, changes no result whatever the value's type is. For a
+  // class that takes a floating value (floatingTaker) the value may be the class itself, which no floating type holds:
+  // Blender's `return std::accumulate(values.begin(), values.end(), float3(0)) / values.size();`, a float3 divided by
+  // a size_t, of a function returning float3, the walk of a conversion without the library not knowing accumulate.
+  Expr* unknownDivision(Expr* value)
+  {
+    value = strip(value);
+    if (!value || (value->ty && value->ty->isKnown()))
+      return nullptr;
+    if (value->kind == NodeKind::NameExpr)
+      return static_cast<NameExpr*>(value)->resolved ? nullptr : value;
+    if (value->kind != NodeKind::BinaryExpr)
+      return nullptr;
+    auto* b = static_cast<BinaryExpr*>(value);
+    if (b->isKeyword || P(b->op) != P::Slash || b->call == OperatorCall::Function || b->call == OperatorCall::Rewritten)
+      return nullptr;
+    bool integral = false;
+    for (Expr* operand : {b->lhs, b->rhs})
+    {
+      const Ty* t = operand && operand->ty && operand->ty->isKnown() ? this->w.types.unqualified(this->w.types.stripRef(operand->ty)) : nullptr;
+      if (!t)
+        continue;
+      if (t->kind != TyKind::Int && t->kind != TyKind::Char && t->kind != TyKind::Bool && t->kind != TyKind::Enum)
+        return nullptr; // (a floating operand, a class's: no integer division, or one the walk would know)
+      integral = true;
+    }
+    return integral ? b : nullptr;
   }
 
   // The floating type a class takes one value as, where an integer would be converted to it: a class with a constructor
@@ -374,10 +426,8 @@ private:
     if (!designators.empty())
     {
       for (size_t i = 0; i < args.size() && i < designators.size(); ++i)
-        for (Decl* m : membersRead(def))
-          if (designators[i] != UINT32_MAX && m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) &&
-              !static_cast<VariableDecl*>(m)->name.empty() && static_cast<VariableDecl*>(m)->name.last().symbol == designators[i])
-            out[i] = this->w.impl.declaredTypeOf(m, subst, 0);
+        if (VariableDecl* m = designators[i] != UINT32_MAX ? this->w.impl.designatedMember(def, s, designators[i]).member : nullptr)
+          out[i] = this->w.impl.declaredTypeOf(m, subst, 0);
       return out;
     }
     bool constructors = false;
@@ -706,6 +756,18 @@ private:
     if (i != UINT32_MAX)
       taken = c.function && (c.function->flags & DF_Const) && !(c.function->flags & DF_Static) ? Taken::Read : Taken::Written;
     return i;
+  }
+
+  // Whether the variable that a call names its function through is no object of it: a static member function is called on
+  // none, so the variable is neither read nor assigned (Unreal's `const FIntVector DispatchCount =
+  // DispatchCount.DivideAndRoundUp(Size, 8);`, until 2026-12-22 "the local DispatchCount is read in its own initializer",
+  // and an enumeration's local that only such a call had named counted as assigned). A reference is followed.
+  static bool namesNoObject(const MemberExpr* m, const Callee& c)
+  {
+    Expr* base = strip(m->base);
+    Decl* named = base && base->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(base)->resolved : nullptr;
+    return c.function && (c.function->flags & DF_Static) && m->op == P::Dot && named && named->kind == NodeKind::VariableDecl && base->ty &&
+           !base->ty->isReference();
   }
 
   // How a call takes its argument i.
@@ -1265,6 +1327,7 @@ private:
     if (en->isKpp || en->enumerators.empty())
       return;
     std::unordered_set<int64_t> values;
+    std::vector<std::pair<int64_t, int64_t>> ranges; // `case A ... B:`'s first and last
     for (Stmt* c : block->stmts)
       if (c->kind == NodeKind::DefaultStmt)
         return;
@@ -1272,7 +1335,13 @@ private:
       {
         auto* k = static_cast<CaseStmt*>(c);
         if (k->rangeEnd)
-          return; // (what a range spans is not counted: not judged)
+        {
+          std::optional<int64_t> first = this->valueOf(k->value), last = this->valueOf(k->rangeEnd);
+          if (!first || !last)
+            return;
+          ranges.push_back({*first, *last});
+          continue;
+        }
         for (size_t m = 0; m <= k->moreValues.size(); ++m)
         {
           std::optional<int64_t> v = this->valueOf(m == 0 ? k->value : k->moreValues[m - 1]);
@@ -1289,7 +1358,9 @@ private:
       std::optional<int64_t> v = this->w.impl.constOfDecl(d, this->w.ctx(), 0);
       if (!v)
         return; // (an enumerator whose value is not known: not judged)
-      if (!values.count(*v))
+      const Ty* underlying = ranges.empty() ? nullptr : this->w.impl.declaredUnderlying(ct);
+      bool ranged = std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return inValueRange(underlying, r.first, r.second, *v); });
+      if (!values.count(*v) && !ranged)
         missing.push_back(this->w.impl.debugName(static_cast<EnumeratorDecl*>(d)->name));
     }
     if (missing.empty())
@@ -1538,7 +1609,9 @@ private:
         if (callee && callee->kind == NodeKind::MemberExpr)
         {
           auto* m = static_cast<MemberExpr*>(callee);
-          if (on == UINT32_MAX || object == Taken::Read)
+          if (this->namesNoObject(m, called))
+            on = UINT32_MAX;
+          else if (on == UINT32_MAX || object == Taken::Read)
             this->expr(m->base, flow);
           this->expr(m->dynamicMember, flow);
           conditional = m->op == P::SafeArrow;

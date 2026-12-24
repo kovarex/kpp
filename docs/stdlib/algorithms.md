@@ -13,14 +13,16 @@ it needs:
   sorts and heaps.
 
 An iterator type says its category in `iterator_category` (`InputIteratorTag`,
-`ForwardIteratorTag`, `BidirectionalIteratorTag`, `RandomAccessIteratorTag`, `OutputIteratorTag`;
-each tag derives from the one before), read through `IteratorTraits<It>` together with
-`value_type`, `difference_type`, `pointer` and `reference`. Pointers are random access iterators
+`ForwardIteratorTag`, `BidirectionalIteratorTag`, `RandomAccessIteratorTag`, `ContiguousIteratorTag`,
+each derived from the one before, and `OutputIteratorTag`), read through `IteratorTraits<It>` together with
+`value_type`, `difference_type`, `pointer` and `reference`; a class may take the five from `Iterator<Category, T>`
+(std::iterator, deprecated in C++), its base. Pointers are random access iterators
 of their element type. The library's iterators: Vector, String, StringView, Array and Span use
 pointers; Deque's are random access; Map, Set, MultiMap, MultiSet, List, FastMap and FastSet's
-are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)` and
-`inserter(c, it)` give output iterators (BackInsertIterator and InsertIterator, with std's
-`container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x` appends).
+are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)`, `frontInserter(c)`
+and `inserter(c, it)` give output iterators (BackInsertIterator, FrontInsertIterator and InsertIterator,
+with std's `container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x`
+appends, puts x at the front or inserts it).
 `DefaultSentinel` (std::default_sentinel_t), and `defaultSentinel` its value, is the end of a range
 whose iterator knows itself where the range ends: the range's `end()` returns one, and the
 iterator's `bool operator==(const DefaultSentinel&) const` says whether it is at the end, which a
@@ -263,7 +265,7 @@ the exception passes on; the storage is then as before the call.
 ## Random order
 
 `g` is a uniform random bit generator (`g()`, `g.min()`, `g.max()`, of any width), such as the
-library's DefaultRandomEngine and RandomDevice; numbers are drawn from it with
+library's engines ([Random numbers](random.md)); numbers are drawn from it with
 `UniformIntDistribution<i64>`, so a given seed gives the same order on every target (not the order
 std's implementations give, which differ from each other).
 
@@ -297,13 +299,17 @@ the sorted ranges' four look for, and replace's old value, are of the projection
 replace and replaceIf write, what copyIf copies and what minmax gives are elements. find, findIf,
 findIfNot, count, countIf, allOf, anyOf, noneOf and forEach take it after their value, predicate or
 function; minElement, maxElement, minmax, the sorted ranges' four, sort and stableSort after their
-comparator, which a call that gives a projection writes too (`Less<>()`), as in C++; replace,
-replaceIf, copyIf and transform last; and equal one for each range after `same` (with one, the
-second range's elements are compared as they are) (library/ranges_algorithms_take_a_projection).
+comparator, which a call that gives a projection writes too (`Less<>()`; C++'s `{}` there is an
+error that names it, library/the_braces_of_a_ranges_algorithms_comparison_name_their_type_is_error);
+replace, replaceIf, copyIf and transform last; and equal and lexicographicalCompare one for each
+range after `same` or `less` (with one, the second range's elements are compared as they are)
+(library/ranges_algorithms_take_a_projection, library/ranges_lexicographical_compare_orders_two_ranges).
 
 - Scans: `ranges::find(range, value)`, `findIf`, `findIfNot`, `count`, `countIf`, `allOf`, `anyOf`,
   `noneOf`, `minElement(range [, less])`, `maxElement(range [, less])`, `equal(range1, range2 [,
-  same])` (the same elements in the same order, as many of them). `forEach(range, f)` gives
+  same])` (the same elements in the same order, as many of them), `lexicographicalCompare(range1,
+  range2 [, less])` (whether the first range comes before the second in dictionary order: the first
+  pair that differs decides, and a proper prefix comes before the longer range). `forEach(range, f)` gives
   `InFunResult{in, fun}`: the end and f. `minmax(range [, less])` gives `MinMaxResult{min, max}`:
   copies of the first least and the last greatest element of a range that is not empty, read by a
   structured binding or by name (`std::minmax(a, b)` is still the two values').

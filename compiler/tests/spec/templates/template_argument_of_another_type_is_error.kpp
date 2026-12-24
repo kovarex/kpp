@@ -1,0 +1,51 @@
+// spec: a constant template argument whose type does not convert to its parameter's as a converted constant expression's ([expr.const], [temp.arg.nontype] 2) is an error where it is written, of a class template and of a function template with no other candidate: a function of another type, a member function for a function pointer and a static one for a member pointer, a member of another type, a member of a base for a pointer to a derived class's, an object of a derived class for a base's pointer, an integer for an enumeration or a pointer, a scoped enumerator for an integer
+// error: template_argument_of_another_type_is_error.kpp:39: error: a template argument of type int32()* does not convert to Data()*, the type of Run's F
+// error: template_argument_of_another_type_is_error.kpp:40: error: a template argument of type int32() const Base::* does not convert to int32()*, the type of Call's F
+// error: template_argument_of_another_type_is_error.kpp:41: error: a template argument of type int32()* does not convert to int32() const Base::*, the type of Ask's M
+// error: template_argument_of_another_type_is_error.kpp:42: error: a template argument of type int32() const Base::* does not convert to int32() const Derived::*, the type of AskDerived's M
+// error: template_argument_of_another_type_is_error.kpp:43: error: a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M
+// error: template_argument_of_another_type_is_error.kpp:44: error: a template argument of type Derived* does not convert to Base*, the type of At's P
+// error: template_argument_of_another_type_is_error.kpp:45: error: a template argument of type int32 does not convert to Base*, the type of At's P
+// error: template_argument_of_another_type_is_error.kpp:46: error: a template argument of type int32 does not convert to Color, the type of Paint's C
+// error: template_argument_of_another_type_is_error.kpp:47: error: a template argument of type Color does not convert to int32, the type of Number's N
+// error: template_argument_of_another_type_is_error.kpp:48: error: a template argument of type int64 Base::* does not convert to int32 Base::*, the type of read's M
+// error: template_argument_of_another_type_is_error.kpp:49: error: a template argument of type int32 does not convert to Color, the type of paint's C
+enum class Color { Red, Green };
+struct Data { i32 id = 1; };
+struct Base
+{
+  i32 field = 1;
+  i64 wide = 2;
+  i32 get() const { return 5; }
+  static i32 make() { return 6; }
+};
+struct Derived : Base { };
+Derived derived;
+i32 other() { return 7; }
+template<typename T, T F> struct Run { static i32 run() { return F().id; } };
+template<i32 (*F)()> struct Call { static i32 run() { return F(); } };
+template<i32 (Base::*M)() const> struct Ask { static i32 run(const Base& b) { return (b.*M)(); } };
+template<i32 (Derived::*M)() const> struct AskDerived { static i32 run(const Derived& b) { return (b.*M)(); } };
+template<i32 Base::*M> struct Read { static i32 run(const Base& b) { return b.*M; } };
+template<Base* P> struct At { static i32 run() { return P->field; } };
+template<Color C> struct Paint { static i32 run() { return i32(C); } };
+template<i32 N> struct Number { static i32 run() { return N; } };
+template<i32 Base::*M> i32 read(const Base& b) { return b.*M; }
+template<Color C> i32 paint() { return i32(C); }
+
+i32 main()
+{
+  Base b;
+  i32 sum = Run<Data (*)(), &other>::run();
+  sum += Call<&Base::get>::run();
+  sum += Ask<&Base::make>::run(b);
+  sum += AskDerived<&Derived::get>::run(derived);
+  sum += Read<&Base::wide>::run(b);
+  sum += At<&derived>::run();
+  sum += At<0>::run();
+  sum += Paint<1>::run();
+  sum += Number<Color::Green>::run();
+  sum += read<&Base::wide>(b);
+  sum += paint<1>();
+  return sum;
+}

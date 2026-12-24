@@ -2,18 +2,29 @@
 # the lines of each of its functions in the PDB (llvm-pdbutil from Visual Studio's LLVM, in address
 # order) with debuginfo\lines.expected, one function per row, the rows sorted; the compiler its
 # objects name, kpp and its version; and debuginfo\values.kpp's variables and types (below)
-# with debuginfo\values.expected. run_tests.cmd runs it.
-param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
+# with debuginfo\values.expected. run_tests.cmd runs it, and again with -Backend tpde: the same build with
+# KPP_BACKEND=tpde, whose functions' CodeView kpp writes itself (src/Kir/KirCodeView.cpp; docs/compile-speed.md, "The
+# back end"), and which must give the same PDB. A build of one module is clang's (no back end in kpp), so that run builds
+# values.kpp and names.kpp as 2 modules and 64.
+param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe", [string]$Backend = '')
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\debuginfo'
+$moduleCounts = @('1', '64')
+if ($Backend)
+{
+  $env:KPP_BACKEND = $Backend
+  $work += "-$Backend"
+  $moduleCounts = @('2', '64')
+}
+if ($Backend -eq 'tpde' -and -not ((& $KppExe --version) -match '^back end: .*TPDE')) { "skipped: this kpp has no TPDE"; exit 3 }
 New-Item -ItemType Directory -Force $work | Out-Null
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 $pdbutil = Join-Path $vs 'VC\Tools\Llvm\x64\bin\llvm-pdbutil.exe'
 $exe = Join-Path $work 'lines.exe'
 & $KppExe --quiet --debug-info --exe $exe (Join-Path $PSScriptRoot 'debuginfo\lines.kpp')
-if ($LASTEXITCODE -ne 0) { "FAIL debug info: compile"; exit 1 }
+if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): compile"; exit 1 }
 $out = & $exe
-if ("$out" -ne '26') { "FAIL debug info: the program printed $out"; exit 1 }
+if ("$out" -ne '26') { "FAIL debug info$(if ($Backend) { " ($Backend)" }): the program printed $out"; exit 1 }
 $rows = @()
 $inFile = $false
 foreach ($line in (& $pdbutil dump -l (Join-Path $work 'lines.pdb')))
@@ -23,11 +34,13 @@ foreach ($line in (& $pdbutil dump -l (Join-Path $work 'lines.pdb')))
   elseif ($inFile -and $line -match '^\s+\d+ [0-9A-F]{8}') { $rows[-1] += @([regex]::Matches($line, '(\d+) [0-9A-F]{8}') | ForEach-Object { $_.Groups[1].Value }) }
 }
 $actual = @($rows | ForEach-Object { $_ -join ' ' } | Sort-Object)
-$expected = @(Get-Content (Join-Path $PSScriptRoot 'debuginfo\lines.expected'))
+# (TPDE's lines: its blocks of a loop in another order, and no line for a `do`, whose branch to the next block TPDE
+# writes no code for: debuginfo\lines.tpde.expected.)
+$expected = @(Get-Content (Join-Path $PSScriptRoot "debuginfo\lines$(if ($Backend -eq 'tpde') { '.tpde' }).expected"))
 $d = Compare-Object $expected $actual -SyncWindow 0
 if ($d)
 {
-  "FAIL debug info: the line tables differ from tests\debuginfo\lines.expected"
+  "FAIL debug info$(if ($Backend) { " ($Backend)" }): the line tables differ from tests\debuginfo\lines$(if ($Backend -eq 'tpde') { '.tpde' }).expected"
   $actual | ForEach-Object { "  $_" }
   exit 1
 }
@@ -42,7 +55,7 @@ foreach ($line in (& $pdbutil dump -symbols (Join-Path $work 'lines.pdb')))
   elseif ($inProgram -and $line -match 'Ver = ([^,]*), language') { $compilers += $Matches[1] }
 }
 $others = @($compilers | Where-Object { $_ -ne "kpp $version" })
-if ($compilers.Count -eq 0 -or $others.Count -gt 0) { "FAIL debug info: the objects name their compiler '$(@($compilers | Sort-Object -Unique) -join "', '")', not 'kpp $version'"; exit 1 }
+if ($compilers.Count -eq 0 -or $others.Count -gt 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): the objects name their compiler '$(@($compilers | Sort-Object -Unique) -join "', '")', not 'kpp $version'"; exit 1 }
 
 # Variables and types (docs/debugging.md, "Variables and types"): debuginfo\values.kpp built with
 # --debug-info as one module and as 64 (its classes then defined in their home modules alone, every
@@ -203,20 +216,23 @@ function UniqueNames([string]$name)
   return @($script:records.Keys | Where-Object { $script:records[$_][0] -match $pattern } |
            ForEach-Object { if (($script:records[$_] -join ' ') -match 'unique name: `([^`]*)`') { $Matches[1] } else { '(none)' } } | Sort-Object -Unique)
 }
-$expectedValues = @(Get-Content (Join-Path $PSScriptRoot 'debuginfo\values.expected'))
-foreach ($modules in '1', '64')
+# (TPDE's: a lambda's captures by value, read through a slot holding their address, are of a reference to their
+# declared type: debuginfo\values.tpde.expected.)
+$valuesExpected = "values$(if ($Backend -eq 'tpde') { '.tpde' }).expected"
+$expectedValues = @(Get-Content (Join-Path $PSScriptRoot "debuginfo\$valuesExpected"))
+foreach ($modules in $moduleCounts)
 {
   $exe = Join-Path $work "values$modules.exe"
   # (No PDB of an earlier run: link.exe would add to it, and its records would answer for this build's.)
   Remove-Item "$work\values$modules.*" -ErrorAction SilentlyContinue
   & $KppExe --quiet --debug-info --modules $modules --exe $exe (Join-Path $PSScriptRoot 'debuginfo\values.kpp')
-  if ($LASTEXITCODE -ne 0) { "FAIL debug info: values.kpp at $modules module(s): compile"; exit 1 }
+  if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): values.kpp at $modules module(s): compile"; exit 1 }
   $printed = & $exe
-  if ("$printed" -ne '27') { "FAIL debug info: values.kpp at $modules module(s) printed $printed"; exit 1 }
+  if ("$printed" -ne '27') { "FAIL debug info$(if ($Backend) { " ($Backend)" }): values.kpp at $modules module(s) printed $printed"; exit 1 }
   $summary = @(Summary ([IO.Path]::ChangeExtension($exe, '.pdb')))
   if (Compare-Object $expectedValues $summary -SyncWindow 0)
   {
-    "FAIL debug info: values.kpp's variables and types at $modules module(s) differ from tests\debuginfo\values.expected"
+    "FAIL debug info$(if ($Backend) { " ($Backend)" }): values.kpp's variables and types at $modules module(s) differ from tests\debuginfo\$valuesExpected"
     $summary | ForEach-Object { "  $_" }
     exit 1
   }
@@ -227,7 +243,7 @@ foreach ($modules in '1', '64')
   $shape = @(Methods 'game::Shape')
   if ($vector -notcontains 'push_back' -or $vector -contains 'pop_back' -or $vector -contains 'shrink_to_fit' -or $shape -notcontains 'area')
   {
-    "FAIL debug info: values.kpp at $modules module(s): the member functions listed are Vector<int32>'s [$($vector -join ' ')] and Shape's [$($shape -join ' ')]"
+    "FAIL debug info$(if ($Backend) { " ($Backend)" }): values.kpp at $modules module(s): the member functions listed are Vector<int32>'s [$($vector -join ' ')] and Shape's [$($shape -join ' ')]"
     exit 1
   }
   # A type's identifier (CodeView's unique name, by which a module's forward reference finds the definition) is
@@ -238,7 +254,7 @@ foreach ($modules in '1', '64')
     $unique = @(UniqueNames $name)
     if ($unique.Count -ne 1 -or $unique[0] -notmatch '^[0-9a-f]{16}$')
     {
-      "FAIL debug info: values.kpp at $modules module(s): the unique name(s) of ${name}'s records are [$($unique -join ' ')], not one of 16 hex digits"
+      "FAIL debug info$(if ($Backend) { " ($Backend)" }): values.kpp at $modules module(s): the unique name(s) of ${name}'s records are [$($unique -join ' ')], not one of 16 hex digits"
       exit 1
     }
   }
@@ -252,35 +268,35 @@ $cexe = Join-Path $work 'constants.exe'
 $fresh = Join-Path $work 'constants-fresh.ll'
 $served = Join-Path $work 'constants-server.ll'
 & $KppExe --quiet --debug-info --emit-llvm $fresh --exe $cexe $constants
-if ($LASTEXITCODE -ne 0) { "FAIL debug info: constants.kpp: compile"; exit 1 }
+if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): constants.kpp: compile"; exit 1 }
 $printed = & $cexe
-if ("$printed" -ne 'true 4467 16') { "FAIL debug info: constants.kpp printed $printed"; exit 1 }
+if ("$printed" -ne 'true 4467 16') { "FAIL debug info$(if ($Backend) { " ($Backend)" }): constants.kpp printed $printed"; exit 1 }
 & $KppExe --server --quiet --debug-info --emit-llvm $served --exe $cexe $constants
 $code = $LASTEXITCODE
 & $KppExe --stop-server --quiet --debug-info --emit-llvm $served --exe $cexe $constants | Out-Null
-if ($code -ne 0) { "FAIL debug info: constants.kpp through a compile server: compile"; exit 1 }
-if ((Get-FileHash $fresh).Hash -ne (Get-FileHash $served).Hash) { "FAIL debug info: constants.kpp's IR through a compile server is not its IR in a build of its own process"; exit 1 }
+if ($code -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): constants.kpp through a compile server: compile"; exit 1 }
+if ((Get-FileHash $fresh).Hash -ne (Get-FileHash $served).Hash) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): constants.kpp's IR through a compile server is not its IR in a build of its own process"; exit 1 }
 # A --tests build (debuginfo\tests.kpp): its tests, fixtures and generators are named as written in the PDB, which a
 # stack trace and the debugger show (`Machines::CircuitWireMigration()`, not
 # `__kpp_suite_Machines::__kpp_test_CircuitWireMigration__<hash>_0()`), and the runner's functions are in
 # kpp-generated\tests\tests.kpp, a file that exists, not `<tests>.kpp` (kovarex, 2026-11-22).
 $texe = Join-Path $work 'tests.exe'
 & $KppExe --quiet --tests --debug-info --exe $texe (Join-Path $PSScriptRoot 'debuginfo\tests.kpp')
-if ($LASTEXITCODE -ne 0) { "FAIL debug info: tests.kpp: compile"; exit 1 }
+if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp: compile"; exit 1 }
 & $texe --jobs 0 | Out-Null
-if ($LASTEXITCODE -ne 0) { "FAIL debug info: tests.kpp's tests failed"; exit 1 }
+if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp's tests failed"; exit 1 }
 $tpdb = Join-Path $work 'tests.pdb'
 $procs = @(& $pdbutil dump -symbols $tpdb | ForEach-Object { if ($_ -match 'S_[GL]PROC32 \[size = \d+\] `(.*)`') { $Matches[1] } })
 foreach ($want in @('Machines::CircuitWireMigration()', 'Machines::WithFixture()', 'Machines::WithFixture::body', 'Machines::EachSave::generate', 'Outside()'))
 {
-  if ($procs -notcontains $want) { "FAIL debug info: tests.kpp's PDB has no function $want"; $procs | Where-Object { $_ -match 'Machines|Outside|__kpp_' } | ForEach-Object { "  $_" }; exit 1 }
+  if ($procs -notcontains $want) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp's PDB has no function $want"; $procs | Where-Object { $_ -match 'Machines|Outside|__kpp_' } | ForEach-Object { "  $_" }; exit 1 }
 }
 $generated = @($procs | Where-Object { $_ -match '__kpp_(test|fixture|generator|generate|suite)_' })
-if ($generated.Count -gt 0) { "FAIL debug info: tests.kpp's PDB names $($generated[0])"; exit 1 }
+if ($generated.Count -gt 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp's PDB names $($generated[0])"; exit 1 }
 $files = @(& $pdbutil dump -files $tpdb)
-if (@($files | Where-Object { $_ -match '<tests' }).Count -gt 0) { "FAIL debug info: tests.kpp's PDB names <tests>.kpp"; exit 1 }
+if (@($files | Where-Object { $_ -match '<tests' }).Count -gt 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp's PDB names <tests>.kpp"; exit 1 }
 $runner = [IO.Path]::GetFullPath((Join-Path $work 'kpp-generated\tests\tests.kpp'))
-if (-not (Test-Path $runner) -or @($files | Where-Object { $_.Contains($runner) }).Count -eq 0) { "FAIL debug info: tests.kpp's PDB does not name $runner"; exit 1 }
+if (-not (Test-Path $runner) -or @($files | Where-Object { $_.Contains($runner) }).Count -eq 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): tests.kpp's PDB does not name $runner"; exit 1 }
 # The names a profiler and a stack read (debuginfo\names.kpp; docs/debugging.md, "Function names"). A debug build's PDB, as
 # one module and as 64: a function of no class with its parameters (an overload pair, a template's two instances), a member
 # function as its class's (the name a watch calls it by, an overload pair one name twice), and the destructor generated for
@@ -288,38 +304,38 @@ if (-not (Test-Path $runner) -or @($files | Where-Object { $_.Contains($runner) 
 # optimizer inlines a program this small): every one of them with its qualified name and its parameters, and the generated
 # destructor at its class's line.
 $names = Join-Path $PSScriptRoot 'debuginfo\names.kpp'
-foreach ($modules in '1', '64')
+foreach ($modules in $moduleCounts)
 {
   $nexe = Join-Path $work "names$modules.exe"
   Remove-Item "$work\names$modules.*" -ErrorAction SilentlyContinue
   & $KppExe --quiet --debug-info --no-inline --modules $modules --exe $nexe $names
-  if ($LASTEXITCODE -ne 0) { "FAIL debug info: names.kpp at $modules module(s): compile"; exit 1 }
+  if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp at $modules module(s): compile"; exit 1 }
   $printed = & $nexe
-  if ("$printed" -ne '37') { "FAIL debug info: names.kpp at $modules module(s) printed $printed"; exit 1 }
+  if ("$printed" -ne '37') { "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp at $modules module(s) printed $printed"; exit 1 }
   $procs = @(& $pdbutil dump -symbols ([IO.Path]::ChangeExtension($nexe, '.pdb')) | ForEach-Object { if ($_ -match 'S_[GL]PROC32 \[size = \d+\] `(.*)`') { $Matches[1] } })
   $mine = @($procs | Where-Object { $_ -match '^game::' } | Sort-Object -CaseSensitive)
   $want = @('game::Crate::add', 'game::Crate::add', 'game::Crate::weight', 'game::Label::~Label()', 'game::Shape::area', 'game::Shape::~Shape()',
             'game::Stack<int32>::push', 'game::scale(double)', 'game::scale(int32)', 'game::twice<double>(double)', 'game::twice<int32>(int32)') | Sort-Object -CaseSensitive
   if (Compare-Object $want $mine -SyncWindow 0 -CaseSensitive)
   {
-    "FAIL debug info: names.kpp at $modules module(s): the PDB's functions of game are"
+    "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp at $modules module(s): the PDB's functions of game are"
     $mine | ForEach-Object { "  $_" }
     exit 1
   }
   $helpers = @($procs | Where-Object { $_ -match 'kpp\.dtor\.' })
-  if ($helpers.Count -gt 0) { "FAIL debug info: names.kpp at $modules module(s): the PDB names $($helpers[0])"; exit 1 }
+  if ($helpers.Count -gt 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp at $modules module(s): the PDB names $($helpers[0])"; exit 1 }
 }
 $nll = Join-Path $work 'names-release.ll'
 & $KppExe --quiet --release --debug-info --no-inline --modules 1 --emit-llvm $nll --exe (Join-Path $work 'names-release.exe') $names
-if ($LASTEXITCODE -ne 0) { "FAIL debug info: names.kpp, optimized: compile"; exit 1 }
+if ($LASTEXITCODE -ne 0) { "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp, optimized: compile"; exit 1 }
 $subprograms = @(Get-Content $nll | ForEach-Object { if ($_ -match 'distinct !DISubprogram\(name: "(game::[^"]*)".*, line: (\d+), type: ') { "$($Matches[1]) $($Matches[2])" } } | Sort-Object -CaseSensitive)
 $want = @('game::Crate::add(int32) 18', 'game::Crate::add(int32, int32) 19', 'game::Crate::weight() const 17', 'game::Label::~Label() 8', 'game::Shape::area() const 28',
           'game::Shape::~Shape() 25', 'game::Stack<int32>::push(int32) 37', 'game::scale(double) 44', 'game::scale(int32) 43', 'game::twice<double>(double) 46',
           'game::twice<int32>(int32) 46') | Sort-Object -CaseSensitive
 if (Compare-Object $want $subprograms -SyncWindow 0 -CaseSensitive)
 {
-  "FAIL debug info: names.kpp, optimized: the functions of game in its debug information are"
+  "FAIL debug info$(if ($Backend) { " ($Backend)" }): names.kpp, optimized: the functions of game in its debug information are"
   $subprograms | ForEach-Object { "  $_" }
   exit 1
 }
-"ok   debug info"
+"ok   debug info$(if ($Backend) { " ($Backend)" })"

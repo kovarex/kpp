@@ -6,12 +6,14 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -26,6 +28,27 @@ struct InlineBodies
   // The definitions whose declaration elsewhere says [[noreturn]] and they do not (collectNoreturn):
   // the declaration goes (a namespace's, which the definition stands for), so the definition says it.
   std::unordered_set<const Decl*> noreturn;
+  // And those whose declaration elsewhere has GCC's constructor or destructor attribute and they do not: the attribute,
+  // for the definition (collectStartup).
+  std::unordered_map<const Decl*, std::string> startup;
+};
+
+// The default arguments that a function's definition gives and its declaration in another file does not (collectDefinitionDefaults).
+struct DefinitionDefaults
+{
+  // Those of the member functions, by the class's declaration, where they are written: the parameter's index and the
+  // default's text; and the definitions' parameters that they are taken from.
+  std::map<const Decl*, std::vector<std::pair<size_t, std::string>>> declarations;
+  std::set<const Decl*> taken;
+  // Those that let out arguments of a call which C++ gives to another function: the definition, the parameter's index
+  // and the other declaration of its name.
+  struct Clash
+  {
+    const FunctionDecl* definition = nullptr;
+    size_t parameter = 0;
+    const Decl* other = nullptr;
+  };
+  std::vector<Clash> clashes;
 };
 
 // A class's own `using super = X;` (kpp's super is built in, the first base, and nothing declares it:
@@ -68,6 +91,20 @@ namespace
 
     std::map<std::string, int> values;
   };
+
+  // The scoped library whose interface header `path` names, an input's path or an #include's as it is written: `headers`
+  // has each as the library's users include it (scopedNamesOf), which is the whole path or its end.
+  const std::string* scopedLibraryOfHeader(const std::map<std::string, std::string>& headers, const std::string& path)
+  {
+    for (size_t at = 0;; ++at)
+    {
+      if (auto header = headers.find(path.substr(at)); header != headers.end())
+        return &header->second;
+      at = path.find('/', at);
+      if (at == std::string::npos)
+        return nullptr;
+    }
+  }
 
   // A C integer constant that the conversion reads (cEnumeratorValues, cArrayDesignators): an integer literal (with u or
   // l after it), signed or parenthesized, or an enumerator whose value is known, by its name (C's enumerators are the
@@ -121,8 +158,10 @@ namespace
 #include "Converter/Overrides.inl"
 #include "Converter/MacroKinds.inl"
 #include "Converter/ParamNamePlace.inl"
+#include "Converter/TemplateHead.inl"
 #include "Converter/NativeTests.inl"
 #include "Converter/CatchTests.inl"
+#include "Converter/GoogleTests.inl"
 #include "Converter/AlignContinuations.inl"
 #include "Converter/FileConverter.hpp"
 
@@ -247,6 +286,16 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
         t.kind = uint32_t(TokenKind::Keyword);
         t.id = lookupKeyword(macro->second);
       }
+}
+
+void cppKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols)
+{
+  for (Token& t : tokens)
+    if (t.is(Kw::when_))
+    {
+      t.kind = uint32_t(TokenKind::Identifier);
+      t.id = symbols.intern(text.substr(t.offset, t.length));
+    }
 }
 
 void cLiteralSuffixesAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols)
@@ -387,8 +436,11 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
 #include "Converter/SourceConfiguration.inl"
 #include "Converter/NamespaceBlocks.inl"
 #include "Converter/HeaderMacros.inl"
+#include "Converter/MacroArguments.inl"
 #include "Converter/ProgramPasses.inl"
 #include "Converter/StyleEmptyLines.inl"
+#include "Converter/MacroExpansion.inl"
+#include "Converter/InterfaceMacros.inl"
 #include "Converter/ConvertToKpp.inl"
 #include "Converter/ConfigurationMerge.inl"
 #include "Converter/SourceEdits.inl"

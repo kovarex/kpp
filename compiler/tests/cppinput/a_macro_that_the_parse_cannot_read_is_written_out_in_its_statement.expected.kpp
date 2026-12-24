@@ -1,0 +1,118 @@
+// cppinput: a macro of the program's that the conversion's parse cannot read where it stands is written out in its
+// statement as C++ has it: one of nothing between a function's name and its arguments (Eigen's EIGEN_NOT_A_MACRO), the
+// parentheses of a cast's operand (Blender's POINTER_OFFSET) or of a condition, arguments that are nothing, a list of
+// functions, an initializer's braces, the parts of a for's head, an enumeration's type, loops that one macro opens and
+// another closes (mantaflow's LOOP_NEIGHBORS_BEGIN), the head of a block (abseil's ABSL_INTERNAL_TRY), a list's elements,
+// one by a macro that is another's name (Blender's DEF_ICON_SCENE). The constants in it keep their names. Each was a parse error, and its statement converted word by word.
+
+private const auto COUNT = 3;
+// macro written out at its uses: NOT_A_MACRO
+// TODO(kpp) macro: #define KIND_REPR : unsigned char
+// macro written out at its uses: END_ENTRY
+// macro written out at its uses: LOOP_PAIRS_END
+
+// macro written out at its uses: ALWAYS
+// macro written out at its uses: NEVER
+
+typedef enum Kind : u8 { Kind_One, Kind_Two } Kind;
+
+struct Point
+{
+  f32 x, y;
+};
+struct Entry
+{
+  const char *name;
+  i32 values[2];
+};
+
+private i32 half(i32 value) { return value / 2; }
+private i32 nextOfa_macro_that_the_parse_cannot_read_is_written_out_in_its_statement(i32 value) { return value + 1; }
+private i32 half_twice(i32 value) { return half (value) * 2; }
+private i32 half_more(i32 value) { return half_twice(value) + COUNT; };
+private i32 next_twice(i32 value) { return nextOfa_macro_that_the_parse_cannot_read_is_written_out_in_its_statement (value) * 2; }
+private i32 next_more(i32 value) { return next_twice(value) + COUNT; };
+
+private bool is_nan(f32 x) { return x != x; }
+private bool checked(f32 x) { return is_nan (x); }
+private i32 sum3(i32 a, i32 b, i32 c) { return a + b + c; }
+private i32 sum3(const i32 *a, const i32 *b, const i32 *c) { return *a * *b * *c; }
+
+private const Entry entries[] = {
+    { "one", {1, 2}, },
+    { "two", {3, COUNT}, },
+};
+
+private const Entry shades[] = {
+{"red", {COUNT, 1}},
+{"blue", {COUNT, 1}},
+{"green", {COUNT, 1}},
+    {nullptr, {0, 0}},
+};
+
+private i32 * first_unused(i32 *from) { return from; }
+
+private i32 length(const char *text)
+{
+  i32 n = 0;
+  while (text[n])
+    ++n;
+  return n;
+}
+private i32 length(const char *text, i32 extra) { return length(text) + extra; }
+
+private i32 pairs(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < (n); ++i) { for (i32 j = 0; j < i; ++j) {
+  if (j != 1)
+    sum += i;
+  } }
+  if (sum > 100)
+    sum = 100;
+  for (i32 i = 0; i < (2); ++i) { for (i32 j = 0; j < i; ++j) { sum += j + 1; } }
+  return sum;
+}
+private i32 guarded(i32 value)
+{
+  if (true) { value += pairs(1); }
+  else if (false) { value = pairs(value); }
+  return value;
+}
+struct Range
+{
+  i32 first, count;
+};
+private void spend(i32 *value, Range range) { *value -= range.first + range.count; }
+private i32 spent(i32 value)
+{
+  if (value > 0) {
+    if (true) { spend(&value, Range{value, 1}); }
+    else if (false) { spend(&value, Range{value, 2}); }
+  }
+  return value;
+}
+
+i32 main()
+{
+  f32 points[2 * COUNT] = {1, 2, 3, 4, 5, 6};
+  const f32 *y = static_cast<const f32 *> ((void *)((char *)(points) + (COUNT * sizeof(f32))));
+  Point *last = reinterpret_cast<Point *> ((void *)((char *)(points) + (2 * sizeof(Point)))); // (the third)
+  i32 values[COUNT] = {2, 3, 4};
+  const i32 *addresses[COUNT] = {& values [0] , & values [1] , & values [2]};
+  i32 product = sum3(& values [0] , & values [1] , & values [2]), total = sum3(values [0], values [1], values [2]);
+  i32 counted = 0;
+  for (i32 i = 0; i < COUNT ; ++ i) {
+    if ((values[i] > COUNT) != 0)
+      counted += 10;
+    else
+      counted += *addresses[i];
+  }
+  std::print(half_more(8), " ", next_more(1), " ", length ("\"a\\n\" b"), " ", i32(sizeof(Kind)), "\n");
+  return *y == 4 && last->x == 5 && product == 24 && total == 9 && counted == 15 && entries[1].values[1] == COUNT && !checked(1) &&
+                 *first_unused(values) == 2 && half_more(8) == 11 && next_more(1) == 7 && length ("\"a\\n\" b") == 7 &&
+                 sizeof(Kind) == 1 && length ("") == 0 && length ("12" ,12) == 14 && pairs(4) == 10 && guarded(5) == 6 &&
+                 spent(1) == -1 && sizeof(shades) == 4 * sizeof(Entry) && shades[2].values[0] == COUNT && length(shades[1].name) == 4 ?
+             0 :
+             1;
+}

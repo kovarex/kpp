@@ -39,17 +39,28 @@
     void collectStartupGlobals(Span<Decl*> decls, std::vector<VariableDecl*>& out);
 
     void considerStartupGlobal(VariableDecl* v, std::vector<VariableDecl*>& out);
+    // Whether d is the explicit specialization of a variable template (`template <> i32 counter<i64> = 5;`).
+    static bool specializesVariableTemplate(const Decl* d);
+    // An error where the initializer of v, one, is no constant: a variable template built at startup is not supported yet,
+    // which where the code names one variableTemplateObject says. Until 2026-12-22 one that nothing named was never built,
+    // silently.
+    void requireConstantSpecialization(VariableDecl* v);
 
-    // The static data members of class instance cls that an explicit instantiation builds at
-    // startup (`template struct Registry<int>;`, as C++ instantiates every member): those with an
-    // initializer that is no literal, or of a class type that needs constructing.
+    // The static data members of class instance cls, and of the classes nested in it, that an explicit instantiation builds
+    // at startup (`template struct Registry<int>;`, as C++ instantiates every member): those with an initializer that is no
+    // literal, or of a class type that needs constructing.
     void collectInstanceStartupGlobals(const Ty* cls, std::vector<std::pair<VariableDecl*, const Ty*>>& out);
+    // One of them, v (`template i32 Registry<i32>::loaded;` asks for it alone); not one the program specializes for the
+    // instance, which is a global of its own, built where it is written: that is what specialized asks for.
+    void considerInstanceStartupGlobal(VariableDecl* v, const Ty* cls, std::vector<std::pair<VariableDecl*, const Ty*>>& out, bool specialized = false);
 
     // A global collectStartupGlobals found (or a static data member of the class instance classTy
     // collectInstanceStartupGlobals did): defined, and its startup function registered, as if a
     // function had read it. Its errors are its own (globalFor reports them).
-    std::optional<Shared::Startup> startupAt; // where the startup function of the global being defined runs, when not where it is defined
-    void emitStartupGlobal(VariableDecl* v, const Ty* classTy = nullptr, std::optional<Shared::Startup> at = std::nullopt);
+    // Where the startup function of the global being defined runs, when not where it is defined (globalForOnce: an explicit
+    // instantiation's static member's, Shared::instanceStartupPlaces; one built first of all).
+    std::optional<Shared::Startup> startupAt;
+    void emitStartupGlobal(VariableDecl* v, const Ty* classTy = nullptr);
 
     void collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out);
 

@@ -1,0 +1,38 @@
+/* Clang's nullability qualifiers say nothing of a pointer's type or of its code, only what clang's warnings and
+   sanitizers check: they go, and a macro of one is a macro of nothing, which goes at its uses (Vulkan Memory
+   Allocator's `#define VMA_NULLABLE _Nullable` under clang, `VmaAllocator VMA_NULLABLE allocator`), and so does a
+   macro of such a macro (VMA_NOT_NULL_NON_DISPATCHABLE's `#define VMA_NOT_NULL_NON_DISPATCHABLE VMA_NOT_NULL`). The
+   conversion's parse passes over such a macro where a qualifier stands: after a type (`AllocatorHandle NOT_NULL
+   handle`, `void* NULLABLE user`) or its `*` (`Allocator* NULLABLE* NOT_NULL_HANDLE out`). A literal's text keeps
+   the word, a raw string's too. */
+// macro written out at its uses: NULLABLE
+// macro written out at its uses: NOT_NULL
+// macro written out at its uses: NOT_NULL_HANDLE
+
+struct Allocator
+{
+  i32 size;
+  void*  user;
+};
+
+typedef Allocator* AllocatorHandle;
+
+i32 allocate(const Allocator*  info, Allocator* *  out)
+{
+  *out = nullptr;
+  return info->size;
+}
+
+i32 sizeOf(AllocatorHandle  handle) { return handle->size; }
+
+i32 main()
+{
+  Allocator a{4, nullptr};
+  Allocator* result = &a;
+  i32*                   p = nullptr;
+  const char* raw = R"(a "_Nullable" b)";
+  const char* plain = "_Nonnull";
+  i32 thousand = 1'000; i32*          q = &thousand;
+  i32 words = (raw[3] == '_' ? 0 : 1) + (plain[0] == '_' ? 0 : 1) + (*q == 1000 ? 0 : 1);
+  return allocate(&a, &result) - sizeOf(&a) + (result == nullptr ? 0 : 1) + (p ? 1 : 0) + (a.user ? 1 : 0) + words;
+}

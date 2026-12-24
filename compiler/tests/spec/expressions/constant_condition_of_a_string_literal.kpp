@@ -1,0 +1,31 @@
+// spec: an array in a condition of a constant expression is true, the address of its first element, as C++'s is: `assert(valid(n) && "not a capacity")` in a constexpr function leaves it one (until 2026-12-22 "the compiler cannot evaluate" it)
+// found by: Blender's conversion, abseil's raw_hash_set.h, whose assertions all carry a message (`static constexpr size_t kNewCapacity = NextCapacity(SooCapacity());`)
+constexpr bool valid(usize n) { return ((n + 1) & n) == 0 && n > 0; }
+
+constexpr usize next(usize n)
+{
+  assert((valid(n) || n == 0) && "not a capacity");
+  assert("a message first" && n < 100);
+  return n * 2 + 1;
+}
+
+constexpr i32 count(usize n)
+{
+  const char name[4] = "abc";
+  i32 found = name ? 1 : 0;
+  if (!"never")
+    found += 10;
+  return "text" || n > 5 ? found + 1 : found;
+}
+
+template<usize N>
+struct Table { static constexpr usize size = N; };
+
+i32 main()
+{
+  constexpr usize three = next(1);
+  static_assert(three == 3);
+  static_assert(count(0) == 2);
+  std::println(Table<next(three)>::size, " ", count(three));
+  return 0;
+}

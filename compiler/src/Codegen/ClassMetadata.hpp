@@ -36,13 +36,20 @@
     std::vector<const Ty*> argTypesOf(Span<Expr*> args);
 
     bool isInitializerListType(const Ty* t);
+    // Whether an object of type t holds an InitializerList: it is one, or an element of an array, a base or member of a class,
+    // an alternative of a typed union or a closure's captured value is.
+    bool holdsList(const Ty* t, Node* at);
+    std::unordered_map<const Ty*, bool> listCache; // its answers of classes
+    std::unordered_set<const Ty*> listPending;     // the classes whose answers are being computed
+    bool listGuessed = false;                      // one of them was reached again inside its own answer (a boxed alternative)
 
     // `{a, b, c}` for an InitializerList<E> parameter: the elements in a temporary array, the list
     // object (a pointer and a count) pointing at them; both live to the end of the statement.
-    // variable: the address of a variable the list initializes (`InitializerList<int> v = {1, 2}`,
-    // `auto names = {"a", "b"}`), whose array lives as long as it does, as C++ extends it: in the
-    // function's frame for a local, in static storage for a global or a static local.
-    std::string initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& variable = "");
+    // object: the address of the InitializerList that the braces initialize. A variable's (`InitializerList<int> v = {1, 2}`,
+    // `auto names = {"a", "b"}`) or a part of one (extendingParts) keeps the array as long as the variable lives, as C++
+    // extends it: in the function's frame for a local, in static storage for a global or a static local. A temporary's
+    // (`f(InitializerList<T>{a, b})`, `f(Lists{{a}, {b}})`) is the statement's as well.
+    std::string initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& object = "");
 
     // A call's arguments packed for its Text parameter (design.md 14, BraceInitExpr::text): the
     // pieces in a temporary array, each the address of its argument (a temporary of the statement
@@ -392,8 +399,6 @@
     // null: the member bindingAddress finds, without emitting anything. A reference given one binds
     // a temporary, as one given the field does (bindsBitField).
     const BitfieldInfo* bindingBitfield(Expr* e);
-    // Whether e is a bit-field lvalue: namesBitField's, or a structured binding of a bit-field.
-    bool bindsBitField(Expr* e) { return namesBitField(e) || bindingBitfield(e); }
     // The data member of owner's class that binding number index names: C++'s numbering
     // ([dcl.struct.bind] 5), the named non-static data members in declaration order (an unnamed bit
     // field is no member), as this layout has them; null when there are fewer. Bit fields sharing a
@@ -402,34 +407,10 @@
 
     // `return result;` naming a local object or a by-value parameter of the returned class: it is
     // moved into the result, not copied (C++'s implicit move on return).
-    // Whether a loop variable of type vt, given an element of elementTy, is of another class than
-    // the element (`for (const Label& l : wrappers)`), which the element converts to.
-    bool elementOfOtherClass(const Ty* elementTy, const Ty* vt, Node* at);
-
     // Whether a loop variable of type vt is a reference to an owner of a const T (`const T^&`) over elements that are
     // owners of a T (`T^`, const or not), both with the default deleter: one layout, so the variable refers to the
     // element itself, as a `const T*` reads a `T*`'s object.
     bool elementIsOwnerRead(const Ty* elementTy, const Ty* vt);
-
-    // What a loop variable of type vt refers to or copies, from the element at addr: the element,
-    // or the element converted to vt's class (to its base, or through its conversion operator:
-    // a Vector of reference_wrapper read as references), never the element read as that class.
-    std::string elementAs(const std::string& addr, const Ty* elementTy, const Ty* vt, Node* at);
-
-    // Whether a loop variable of type vt (or referring to one) is of a class and the element is no
-    // object (`for (String name : {"stone-wall", "transport-belt"})`): the variable is made from it.
-    bool elementMadeInto(const Ty* elementTy, const Ty* vt);
-
-    // Whether a loop variable of type vt (or referring to one) is of a class that an element of another class converts to
-    // neither as its base's object nor by a conversion operator (elementAs's): by a constructor of vt's class, which makes
-    // the variable from it (makeFromElement), as `TArrayView<T> view = array;` makes it.
-    bool elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at);
-
-    // Builds the loop variable's object of class cls at slot from the element at elementAddr as
-    // `String name = element;` would (a converting constructor), never from the element's bytes:
-    // TestDragBuilding's `for (std::string blockingEntity : {"stone-wall", ...})` read each
-    // `const char*` as a String, and every name came out empty.
-    void makeFromElement(const std::string& slot, const Ty* cls, const std::string& elementAddr, const Ty* elementTy, Node* at);
 
     // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,
     // _mm_shuffle_ps: the walker leaves its name to codegen, which builds it by name) made into an
@@ -534,6 +515,15 @@
     // takes is an error, as in C++ (they were dropped).
     void initializeArrayElements(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
 
+    // The aggregate or array of type t at addr (already zeroed) from values with pack expansions among them (`{7,
+    // rest...}`, `{make(Is)...}` for a `std::Array<u32, sizeof...(Is)>`): the values the expansions give, in order, each
+    // for the next part, a part's braces elided around those that do not initialize it whole ([dcl.init.aggr] 16: a
+    // std::Array's values are its member array's); the parts left over value-initialized, as from `{}`. More values than
+    // parts is an error. The values come one at a time, each typed for its own element alone (forEachPackElement), so that
+    // the parts being filled are kept instead of the values each takes being counted first, as elidedValues does. (Until
+    // 2026-12-22 a part's braces around a pack's elements, and an expansion beside other values, were not generated.)
+    void initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
+
     // A bit field initialised: from value (an aggregate's element, a constructor initializer's
     // argument; `: flag()` is explicit with none, a zero), else from its default member
     // initializer (`bool known : 1 = true;`). It shares its storage unit with its neighbours: the
@@ -560,6 +550,12 @@
       if (isXvalueMember(e))
         return !e->ty->isConst; // (`make().b`: its type the member's, not an rvalue reference)
       return isXvalue(e) && e->ty->inner && !e->ty->inner->isConst;
+    }
+    // Whether a move takes the object e, or a base's part of it: an xvalue's (movable), and a prvalue's of a class, whose
+    // base's part initializes a base (`Base b = makeDerived();`).
+    static bool movableObject(Expr* e)
+    {
+      return movable(e) || (e && e->ty && !e->ty->isReference() && isClass(e->ty) && !e->ty->isConst && !isLvalueExpression(e) && !isXvalueMember(e));
     }
 
     // Move-constructs the object at src into dst: through the move constructor where the class has
@@ -642,15 +638,14 @@
 
     // Initialises the object/scalar at addr of type t from an initializer expression,
     // constructing in place where the expression is a temporary.
-    // Whether both branches of conditional c are of class t itself, one at least a prvalue
-    // (`c ? T(1) : make(2)`, `c ? make() : lvalue`): the result is a prvalue, each branch building
-    // the object initialised from c in place. Not two lvalues (one is copied) or another class
-    // (converted).
-    bool conditionalOfPrvalues(ConditionalExpr* c, const Ty* t, Node* at);
+    // Whether the conditional c is a value of class t (`c ? T(1) : make(2)`, `c ? make() : lvalue`, `c ? std::move(a) : b`,
+    // `c ? "none" : name` of a String): the branch taken initializes in place the object that c initializes ([expr.cond] 7).
+    // Not two lvalues or two objects that end, one of which c is, nor a value of another class, which is converted.
+    bool conditionalValueOf(ConditionalExpr* c, const Ty* t, Node* at);
     // e as a built-in comma, in parentheses or not (`(x, T(4))`), as binary() evaluates it: its left
     // operand, then its right one, which is the result. Null for anything else, among them a comma
-    // that calls the comma operator of a class the checker chose.
-    BinaryExpr* builtinComma(Expr* e) const;
+    // that calls a class's or an enumeration's comma operator.
+    BinaryExpr* builtinComma(Expr* e);
 
     // context Copy: `T x = init;`, an argument, a return, a reference's temporary: a converting
     // constructor that makes t of init's value is no explicit one (direct-initialization's are), nor is

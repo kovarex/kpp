@@ -1,5 +1,6 @@
 #include "source.hpp"
 #include "target.hpp"
+#include "Parallel.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -12,11 +13,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include "host.hpp"
 #include <chrono>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <dirent.h>
+#include <fcntl.h>
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 int64_t fileClockNow() { return int64_t(std::filesystem::file_time_type::clock::now().time_since_epoch().count()); }
@@ -49,9 +58,145 @@ bool underBuildDirectory(const std::filesystem::path& root, const std::filesyste
   return false;
 }
 
+#ifndef _WIN32
+namespace
+{
+  // As last_write_time and file_size give them.
+  FileStamp stampOf(const struct stat& file)
+  {
+#ifdef __APPLE__
+    const timespec& written = file.st_mtimespec;
+#else
+    const timespec& written = file.st_mtim;
+#endif
+    std::chrono::sys_time<std::chrono::nanoseconds> time(std::chrono::seconds(written.tv_sec) + std::chrono::nanoseconds(written.tv_nsec));
+    auto stamp = std::chrono::time_point_cast<std::filesystem::file_time_type::duration>(std::chrono::file_clock::from_sys(time));
+    return {int64_t(stamp.time_since_epoch().count()), uint64_t(file.st_size)};
+  }
+
+  // A directory listed: its files and its subdirectories, by name.
+  struct Listed
+  {
+    struct Entry
+    {
+      std::string name;
+      std::filesystem::path file;
+      FileStamp stamp;
+      std::unique_ptr<Listed> directory;
+    };
+
+    std::string path; // with a separator after it
+    std::vector<Entry> entries;
+    std::exception_ptr failed;
+  };
+
+  void listDirectory(Listed& listed, const std::vector<std::string>& extensions, bool stamps)
+  {
+    DIR* opened = opendir(listed.path.c_str());
+    if (!opened)
+    {
+      if (errno == EACCES) // (left out, as the iterator's skip_permission_denied does)
+        return;
+      throw std::filesystem::filesystem_error("cannot list the directory", listed.path, std::error_code(errno, std::generic_category()));
+    }
+    struct Close
+    {
+      void operator()(DIR* directory) const { closedir(directory); }
+    };
+    std::unique_ptr<DIR, Close> directory(opened);
+    const int descriptor = dirfd(opened);
+    while (const dirent* e = readdir(opened))
+    {
+      const std::string_view entry = e->d_name;
+      if (entry == "." || entry == "..")
+        continue;
+      struct stat file;
+      unsigned char type = e->d_type;
+      if (type == DT_UNKNOWN && fstatat(descriptor, e->d_name, &file, AT_SYMLINK_NOFOLLOW) == 0) // (a file system that does not say)
+        type = S_ISDIR(file.st_mode) ? DT_DIR : S_ISREG(file.st_mode) ? DT_REG : S_ISLNK(file.st_mode) ? DT_LNK : DT_UNKNOWN;
+      if (type == DT_DIR) // (a link to a directory is not followed)
+      {
+        if (entry != "build" || fstatat(descriptor, "build.kpp", &file, 0) != 0 || !S_ISREG(file.st_mode)) // (isBuildDirectory)
+        {
+          listed.entries.push_back({std::string(entry), {}, {}, std::make_unique<Listed>()});
+          listed.entries.back().directory->path = listed.path + e->d_name + '/';
+        }
+        continue;
+      }
+      const size_t dot = entry.rfind('.'); // (path::extension: a name's first character starts none)
+      const std::string_view extension = dot == std::string_view::npos || dot == 0 ? std::string_view() : entry.substr(dot);
+      if ((type != DT_REG && type != DT_LNK) || std::find(extensions.begin(), extensions.end(), extension) == extensions.end())
+        continue;
+      if ((stamps || type == DT_LNK) && (fstatat(descriptor, e->d_name, &file, 0) != 0 || !S_ISREG(file.st_mode)))
+        continue;
+      listed.entries.push_back({std::string(entry), listed.path + e->d_name, stamps ? stampOf(file) : FileStamp{}, nullptr});
+    }
+    std::sort(listed.entries.begin(), listed.entries.end(), [](const Listed::Entry& a, const Listed::Entry& b) { return a.name < b.name; });
+  }
+
+  // collectFiles' of a directory: what a recursive_directory_iterator finds, in the order of the paths (a directory's entries by
+  // name, a subdirectory's files at its place), the directories of a level listed on the machine's threads. A file is asked
+  // about once, by its name in its open directory. The iterator asked about each entry two times, by its whole path, and the
+  // paths were then sorted part by part: 30 ms of each edit of the game, which has 4,600 files.
+  void listDirectories(const std::filesystem::path& root, const std::vector<std::string>& extensions,
+                       std::vector<std::filesystem::path>& files, std::vector<FileStamp>* stamps)
+  {
+    Listed top;
+    top.path = root.native();
+    if (!top.path.empty() && !top.path.ends_with('/')) // (an empty path is no directory)
+      top.path += '/';
+    for (std::vector<Listed*> level{&top}; !level.empty();)
+    {
+      parallelFor(level.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+      {
+        try
+        {
+          listDirectory(*level[i], extensions, stamps != nullptr);
+        }
+        catch (...)
+        {
+          level[i]->failed = std::current_exception();
+        }
+      });
+      std::vector<Listed*> below;
+      for (const Listed* listed : level)
+      {
+        if (listed->failed)
+          std::rethrow_exception(listed->failed);
+        for (const Listed::Entry& e : listed->entries)
+          if (e.directory)
+            below.push_back(e.directory.get());
+      }
+      level = std::move(below);
+    }
+    auto take = [&](const auto& self, Listed& listed) -> void
+    {
+      for (Listed::Entry& e : listed.entries)
+        if (e.directory)
+          self(self, *e.directory);
+        else
+        {
+          files.push_back(std::move(e.file));
+          if (stamps)
+            stamps->push_back(e.stamp);
+        }
+    };
+    take(take, top);
+  }
+}
+#endif
+
 std::vector<std::filesystem::path> collectFiles(const std::filesystem::path& root,
                                                 const std::vector<std::string>& extensions, std::vector<FileStamp>* stamps)
 {
+#ifndef _WIN32
+  if (std::error_code none; !std::filesystem::is_regular_file(root, none))
+  {
+    std::vector<std::filesystem::path> files;
+    listDirectories(root, extensions, files, stamps);
+    return files;
+  }
+#endif
   std::vector<std::pair<std::filesystem::path, FileStamp>> found;
   std::error_code ec;
   if (std::filesystem::is_regular_file(root))
@@ -473,15 +618,21 @@ namespace
 {
   bool markedLocations = false;
 
-  // The mark at text[at] ('\1'): its path, line and column (0: none) and its end (past '\3'); false
-  // when it is not a whole mark.
-  bool readMark(std::string_view text, size_t at, std::string_view& path, std::string_view& line, std::string_view& column, size_t& end)
+  // The mark at text[at] ('\1'): its path, line and column (0: none), whether sourceLine made it (`line N`) and its end
+  // (past '\3'); false when it is not a whole mark.
+  bool readMark(std::string_view text, size_t at, std::string_view& path, std::string_view& line, std::string_view& column,
+                bool& lineAlone, size_t& end)
   {
     size_t close = text.find('\3', at + 1);
     if (close == std::string_view::npos)
       return false;
     std::string_view body = text.substr(at + 1, close - at - 1);
+    lineAlone = !body.empty() && body.back() == '\4';
+    if (lineAlone)
+      body.remove_suffix(1);
     size_t columnAt = body.find('\2');
+    if (lineAlone && columnAt != std::string_view::npos)
+      return false;
     std::string_view place = body.substr(0, columnAt);
     column = columnAt == std::string_view::npos ? std::string_view() : body.substr(columnAt + 1);
     size_t colon = place.rfind(':');
@@ -505,11 +656,15 @@ namespace
     for (size_t at = text.find('\1'); at != std::string_view::npos; at = text.find('\1', at + 1))
     {
       std::string_view path, line, column;
+      bool lineAlone = false;
       size_t end = 0;
-      if (!readMark(text, at, path, line, column, end))
+      if (!readMark(text, at, path, line, column, lineAlone, end))
         continue;
       out.append(text.substr(from, at - from));
-      write(out, path, line, column);
+      if (lineAlone)
+        out.append("line ").append(line);
+      else
+        write(out, path, line, column);
       from = end;
       at = end - 1;
     }
@@ -560,6 +715,13 @@ std::string sourceLocation(const std::string& path, size_t line, size_t column)
     return msvcDiagnostics ? path + "(" + std::to_string(line) + "," + std::to_string(column) + ")"
                            : path + ":" + std::to_string(line) + ":" + std::to_string(column);
   return msvcDiagnostics ? path + "(" + std::to_string(line) + ")" : path + ":" + std::to_string(line);
+}
+
+std::string sourceLine(const std::string& path, size_t line)
+{
+  if (markedLocations)
+    return '\1' + path + ':' + std::to_string(line) + '\4' + '\3';
+  return "line " + std::to_string(line);
 }
 
 namespace
@@ -1339,6 +1501,8 @@ namespace
   std::atomic<bool> thisReferenceWarningsEnabled{false};
   std::atomic<bool> plainEnumWarningsEnabled{false};
   std::set<std::string> plainEnumNotes; // (sorted, each once, whichever walks reached it)
+  std::atomic<bool> charSignWarningsEnabled{false};
+  std::set<std::string> charSignNotes; // (sorted, each once, whichever walks reached it)
   std::set<std::string> thisReferenceNotes; // (sorted, each use once, whichever walks reached it)
 }
 
@@ -1448,6 +1612,30 @@ std::vector<std::string> takePlainEnumWarnings()
   std::lock_guard lock(zeroNullMutex);
   std::vector<std::string> out(plainEnumNotes.begin(), plainEnumNotes.end());
   plainEnumNotes.clear();
+  sortDiagnostics(out);
+  return out;
+}
+
+void setCharSignWarnings(bool on)
+{
+  std::lock_guard lock(zeroNullMutex);
+  charSignNotes.clear();
+  charSignWarningsEnabled = on;
+}
+
+bool charSignWarningsOn() { return charSignWarningsEnabled; }
+
+void noteCharSignWarning(const std::string& warning)
+{
+  std::lock_guard lock(zeroNullMutex);
+  charSignNotes.insert(warning);
+}
+
+std::vector<std::string> takeCharSignWarnings()
+{
+  std::lock_guard lock(zeroNullMutex);
+  std::vector<std::string> out(charSignNotes.begin(), charSignNotes.end());
+  charSignNotes.clear();
   sortDiagnostics(out);
   return out;
 }

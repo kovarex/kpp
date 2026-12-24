@@ -1,0 +1,42 @@
+// spec: a constant template parameter whose type an earlier argument decides (`typename EnableIf<sizeof(T) <= 4, u32>::Type X = 1u`) takes its default, or the number written for it, in a constant evaluation as in a run: the call is a constant, in a constexpr variable, a static assertion, a consteval function and an array's bound (Unreal's GetBitsNeeded)
+template<bool Condition, typename T = void> struct EnableIf {};
+template<typename T> struct EnableIf<true, T> { using Type = T; };
+template<typename T> struct IsSignedNumber { static constexpr bool Value = T(-1) < T(0); };
+struct Bits
+{
+  static constexpr u32 leadingZeros(u32 value) { return std::countlZero(value); }
+  static constexpr u64 leadingZeros64(u64 value) { return std::countlZero(value); }
+};
+template<typename T, typename EnableIf<IsSignedNumber<T>::Value && sizeof(T) <= 4u, i32>::Type X = -1> constexpr u32 bitsNeeded(const T value)
+{
+  const u32 massaged = u32(T(value ^ (value >> (sizeof(T) * 8 - 1u))));
+  return 33u - Bits::leadingZeros(massaged);
+}
+template<typename T, typename EnableIf<!IsSignedNumber<T>::Value && sizeof(T) <= 4u, u32>::Type X = 1u> constexpr u32 bitsNeeded(const T value)
+{
+  return 32u - Bits::leadingZeros(u32(value));
+}
+template<typename T, typename EnableIf<!IsSignedNumber<T>::Value && sizeof(T) == 8u, u64>::Type X = 1ull> constexpr u32 bitsNeeded(const T value)
+{
+  return 64u - u32(Bits::leadingZeros64(value));
+}
+template<typename T, typename EnableIf<sizeof(T) == 1u, i8>::Type Added = 3> constexpr i32 plus(T value) { return i32(value) + Added; }
+template<typename T, typename EnableIf<sizeof(T) >= 4u, i64>::Type Added = 40> constexpr i32 plus(T value) { return i32(value) + i32(Added) + i32(sizeof(Added)); }
+class Registry
+{
+public:
+  static consteval u32 maxBits() { return bitsNeeded(This::MaxFactories - 1); }
+private:
+  static constexpr u32 MaxFactories = 8;
+};
+constexpr u32 small = bitsNeeded(7u), negative = bitsNeeded(-9), wide = bitsNeeded(1ull << 40);
+static_assert(small == 3 && negative == 5 && wide == 41);
+static_assert(plus(u8(4)) == 7 && plus(4) == 52 && plus<u8, 9>(u8(4)) == 13 && plus<i32, 5>(4) == 17);
+u32 written(u32 value, u32 bits) { return value * 100 + bits; }
+i32 main()
+{
+  i32 marks[bitsNeeded(12u)] = {1, 2, 3, 4};
+  u32 runtime = 7;
+  std::println(written(5, Registry::maxBits()), " ", small, " ", negative, " ", wide, " ", std::size(marks), " ", marks[3], " ", bitsNeeded(runtime), " ", plus<u8, 9>(u8(runtime)));
+  return 0;
+}

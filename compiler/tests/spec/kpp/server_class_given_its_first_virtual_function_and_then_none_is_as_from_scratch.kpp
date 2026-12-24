@@ -1,0 +1,114 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class given its first virtual function is polymorphic, a table pointer in its objects (a vector's elements too) and its destructor virtual (a derived object deleted through it runs its own), and its traits change (`std::isPolymorphic`, `std::isTriviallyCopyable`, an `if constexpr` on them in a template); its last taken out, it is none of that again
+//--- step: the program
+i32 main()
+{
+  std::Vector<Plain> plains;
+  plains.resize(2);
+  Leaf* leaf = new Leaf();
+  Plain* p = leaf;
+  std::println(plains[1].kind(), " ", std::isPolymorphic<Plain>, " ", std::isTriviallyCopyable<Plain>, " ", sizeof(Plain));
+  std::println(p->kind(), " ", traits<Plain>());
+  delete leaf;
+  return 0;
+}
+// expect: 1 false true 4
+// expect: 1 plain
+// expect: leaf gone
+//--- file: plain.kpp
+class Plain
+{
+public:
+  i32 kind() const { return 1; }
+  i32 a = 5;
+};
+//--- file: leaf.kpp
+class Leaf : public Plain
+{
+public:
+  ~Leaf() { std::println("leaf gone"); }
+  i32 b = 7;
+};
+//--- file: traits.kpp
+template<typename T>
+std::String traits()
+{
+  if constexpr (std::isPolymorphic<T>)
+    return "polymorphic";
+  return "plain";
+}
+//--- step: Plain's first virtual function, which Leaf overrides
+i32 main()
+{
+  std::Vector<Plain> plains;
+  plains.resize(2);
+  Leaf* leaf = new Leaf();
+  Plain* p = leaf;
+  std::println(plains[1].kind(), " ", std::isPolymorphic<Plain>, " ", std::isTriviallyCopyable<Plain>, " ", sizeof(Plain));
+  std::println(p->kind(), " ", traits<Plain>(), " ", plains[0].extra(), " ", p->extra());
+  delete p;
+  return 0;
+}
+// expect: 1 true false 16
+// expect: 1 polymorphic 3 7
+// expect: leaf gone
+//--- file: plain.kpp
+class Plain
+{
+public:
+  i32 kind() const { return 1; }
+  virtual i32 extra() const { return 3; }
+  i32 a = 5;
+};
+//--- file: leaf.kpp
+class Leaf : public Plain
+{
+public:
+  ~Leaf() { std::println("leaf gone"); }
+  virtual i32 extra() const override { return 7; }
+  i32 b = 7;
+};
+//--- file: traits.kpp
+template<typename T>
+std::String traits()
+{
+  if constexpr (std::isPolymorphic<T>)
+    return "polymorphic";
+  return "plain";
+}
+//--- step: taken out again
+i32 main()
+{
+  std::Vector<Plain> plains;
+  plains.resize(2);
+  Leaf* leaf = new Leaf();
+  Plain* p = leaf;
+  std::println(plains[1].kind(), " ", std::isPolymorphic<Plain>, " ", std::isTriviallyCopyable<Plain>, " ", sizeof(Plain));
+  std::println(p->kind(), " ", traits<Plain>());
+  delete leaf;
+  return 0;
+}
+// expect: 1 false true 4
+// expect: 1 plain
+// expect: leaf gone
+//--- file: plain.kpp
+class Plain
+{
+public:
+  i32 kind() const { return 1; }
+  i32 a = 5;
+};
+//--- file: leaf.kpp
+class Leaf : public Plain
+{
+public:
+  ~Leaf() { std::println("leaf gone"); }
+  i32 b = 7;
+};
+//--- file: traits.kpp
+template<typename T>
+std::String traits()
+{
+  if constexpr (std::isPolymorphic<T>)
+    return "polymorphic";
+  return "plain";
+}

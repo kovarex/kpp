@@ -1,0 +1,25 @@
+// cppinput: the uses of a std name the converter has no kpp name for, after its using-declaration (which goes, with its
+// TODO), are written as `std::NAME` is: `::NAME` where a closer declaration of the name would be found instead, so that
+// Eigen's `using std::ldexp; return ldexp(x, e);` in its namespace numext, beside numext's own template ldexp, calls C's
+// ldexp, as C++'s does, not itself; bare elsewhere, as fma is in Eigen's has_fma, found where nothing closer declares it.
+
+namespace numext {
+template <typename Scalar>
+Scalar ldexp(const Scalar& x, i32 e) { return ::ldexp(x, e); }
+}
+
+namespace detail {
+template <typename T, typename EnableIf = void>
+struct has_fma : public std::FalseType {};
+
+template <typename T>
+struct has_fma<
+	T, std::EnableIf<std::isSame<T, decltype(fma(std::declval<T>(), std::declval<T>(), std::declval<T>()))>>>
+	: public std::TrueType {};
+}
+
+i32 main()
+{
+	static_assert(detail::has_fma<f32>::value && detail::has_fma<f64>::value && !detail::has_fma<i32>::value);
+	return numext::ldexp(1.5, 3) == 12.0 ? 0 : 1;
+}

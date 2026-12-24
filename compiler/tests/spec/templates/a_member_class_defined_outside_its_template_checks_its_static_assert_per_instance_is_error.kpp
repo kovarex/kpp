@@ -1,0 +1,43 @@
+// spec: a static_assert of a member class of a class template defined outside it (`template <typename Derived> class Outer<Derived>::Inner { static_assert(...); }`) is checked in each instance, as one defined inside the template is: Matrix<2>'s fails (clang: "static assertion failed due to requirement 'Traits<Matrix<2>>::Rows == 3'"), Matrix<3>'s does not, and the template's own walk says nothing
+// error: a_member_class_defined_outside_its_template_checks_its_static_assert_per_instance_is_error.kpp:18: error: static assertion failed: "three rows" (in Inner<Matrix<2>>)
+// found 2026-12-20 with Blender's Eigen: the class's own walk also said "static assertion whose condition the compiler cannot evaluate yet"
+template <typename T>
+struct Traits;
+
+template <typename Derived>
+class Outer
+{
+public:
+  class Inner;
+};
+
+template <typename Derived>
+class Outer<Derived>::Inner
+{
+public:
+  static_assert(Traits<Derived>::Rows == 3, "three rows");
+  i32 x = 0;
+};
+
+template <i32 R>
+class Matrix;
+
+template <i32 R>
+struct Traits<Matrix<R>>
+{
+  enum { Rows = R };
+};
+
+template <i32 R>
+class Matrix : public Outer<Matrix<R>>
+{
+public:
+  i32 x = 0;
+};
+
+i32 main()
+{
+  Matrix<3>::Inner three;
+  Matrix<2>::Inner two;
+  return three.x + two.x;
+}

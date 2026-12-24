@@ -29,31 +29,95 @@ auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
       outOfLineParamClass[d->templateParams[i++]] = c;
 }
 
-auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) -> void
+auto GlobalScope::Impl::specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const -> bool
+{
+  // (an explicit specialization of the class is no instance: no header is written for it)
+  int instances = 0;
+  for (const Decl* c = cls; c && c->kind == NodeKind::ClassDecl; c = c->parent)
+    instances += !c->templateParams.empty();
+  if (!(f->flags & DF_Specialization) || !f->templateParams.empty() || 1 + f->outerSpecializations <= instances || cls->kind != NodeKind::ClassDecl)
+    return false;
+  const uint32_t special = DF_Constructor | DF_Conversion;
+  const Span<Decl*>& members = static_cast<const ClassDecl*>(cls)->members;
+  return std::any_of(members.begin(), members.end(), [&](const Decl* m)
+  {
+    return m && m->kind == NodeKind::FunctionDecl && !m->templateParams.empty() && (m->flags & special) == (f->flags & special) &&
+           ((f->flags & special) || functionSymbol(static_cast<const FunctionDecl*>(m)->name) == functionSymbol(f->name));
+  });
+}
+
+auto GlobalScope::Impl::partialSpecializationMembers(Decl* d, const QualifiedName& name, Scope* cls) -> Scope*
+{
+  if (!(d->flags & DF_Specialization) || !d->templateParams.empty())
+    return nullptr;
+  bool partial = false;
+  for (Scope* s = cls; s && s->kind == ScopeKind::Class && s->owner && s->parent && !partial; s = s->parent)
+    if (s->owner->kind == NodeKind::ClassDecl && !s->owner->templateParams.empty())
+      if (const std::vector<Entry>* entries = s->parent->find(static_cast<ClassDecl*>(s->owner)->name.last().symbol))
+        partial = std::any_of(entries->begin(), entries->end(), [](const Entry& e)
+        {
+          return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) && !e.decl->templateParams.empty();
+        });
+  if (!partial)
+    return nullptr;
+  TokenScope tokenScope(d->file ? d->file->tokens : nullptr, d->file ? d->file->text : std::string_view());
+  const Ty* instance = specializedClassOf(d, name);
+  Scope* members = instance && instance->decl ? instance->decl->ownScope : nullptr;
+  return members && members != cls ? members : nullptr;
+}
+
+auto GlobalScope::Impl::reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context) -> void
+{
+  // (the first part of the qualifier that names nothing, as `n::Missing` of `void n::Missing::Inner::f() {...}`)
+  QualifiedName qualifier = name;
+  std::string written = name.global ? "::" : "";
+  const LocalStack params(d);
+  Lookup l;
+  Scope* in = name.global ? &root : nullptr;
+  for (uint32_t parts = 1; parts < name.parts.size(); ++parts)
+  {
+    const uint32_t symbol = name.parts[parts - 1].symbol;
+    written += (parts > 1 ? "::" : "") + std::string(symbol == UINT32_MAX ? "?" : symbols.name(symbol));
+    qualifier.parts.count = parts;
+    l = lookupQualified(qualifier, context, &params, 0);
+    if (l.found == Found::No)
+    {
+      std::string hidden = symbol == UINT32_MAX ? std::string() : hiddenBy(symbol, d->file, context, in);
+      return reportCheckerError(d->file, d->token,
+                                "'" + written + "' is " + (hidden.empty() ? "not declared" : "private to " + hidden) + " (a member's definition names its class)");
+    }
+    in = l.scope;
+  }
+  const bool onlyDeclared = l.decl && l.decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(l.decl)->isDefinition;
+  reportCheckerError(d->file, d->token,
+                     "'" + written + "' is " + (onlyDeclared ? "only declared" : "no class, enum or namespace") + " (a member's definition names its class)");
+}
+
+auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless) -> void
 {
   for (auto& [f, context] : deferredFunctions)
   {
-    FileOfLookups ofFile(f->file);
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
-    LocalStack params;
+    LocalStack params(f);
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = lookupQualified(qualifier, context, &params, 0);
-    if (l.scope && l.scope->kind == ScopeKind::Class)
+    bool tied = false;
+    if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
-      if (Scope* special = fullSpecializationScope(qualifier, context, &params, f->file, f->token))
-      {
-        l.scope = special; // `int Flag<true>::value() {...}`: a member of the specialisation
-        specializationMembers[f] = special;
-      }
-      else if (Scope* partial = partialSpecializationScope(qualifier, l, context, f->templateParams, f->file))
-      {
-        l.scope = partial; // `template<typename T> int Holder<T, true>::load(int)`: of the partial specialisation
-        specializationMembers[f] = partial;
-      }
-      else if ((f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !isMemberSpecialization(f) &&
-               l.scope->owner && !effectiveParams(l.scope->owner).empty())
+      // `int Flag<true>::value() {...}`, `template<typename T> int Holder<T, true>::load(int)`: a member of the
+      // specialisation, or of a class nested in it
+      if (Scope* special = specializationScope(qualifier, l, context, &params, f, f->file, f->token, &tied))
+        l.scope = specializationMembers[f] = special;
+      // (until 2026-12-22 one for an instance that a partial specialization gives was the template's own member, which no such
+      // instance has: `template<> int Box<int*>::size() {...}` never ran, silently)
+      else if (Scope* partial = l.scope ? partialSpecializationMembers(f, f->name, l.scope) : nullptr)
+        l.scope = specializationMembers[f] = partial;
+      if (l.scope && l.scope->owner)
+        f->ofMemberTemplate = specializesMemberTemplate(f, l.scope->owner);
+      if (l.scope && (f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !f->ofMemberTemplate && !isMemberSpecialization(f) &&
+          l.scope->owner && !effectiveParams(l.scope->owner).empty())
       {
         // `template<> Vector<int> UpdateBuffer::generate()` with `using UpdateBuffer =
         // Buffer<Update>;`: that instance's member, as `Buffer<Update>::generate` writes it (not
@@ -62,6 +126,8 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
         if (const Ty* written = specializedClassOf(f); written && !written->args.empty())
           f->attributes |= ATTR_MemberSpecialization;
       }
+      if (tied)
+        reportTiedSpecializations(f, f->name);
     }
     bool member = l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum);
     if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))
@@ -88,10 +154,11 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
       simple.parts.data = f->name.parts.data + (f->name.parts.size() - 1);
       simple.parts.count = 1;
       f->name = simple;
-      if (l.scope->owner)
-        f->parent = l.scope->owner;
+      declaredIn(f, l.scope);
       indexDecl(f, l.scope);
     }
+    else if (!l.scope)
+      ownerless.emplace_back(f, context);
   }
   deferredFunctions.clear();
   localTypesOfOutOfLine.clear();
@@ -112,22 +179,32 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   {
     if (d->kind == NodeKind::FunctionDecl)
       return; // (in a function: its block's, which the walk declares)
-    if (!from && d->ownScope && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::NamespaceDecl))
+    if (!from && d->ownScope && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
       from = d->ownScope;
     if (d->kind == NodeKind::NamespaceDecl)
+    {
       around = static_cast<NamespaceDecl*>(d);
+      if (!from) // (the file's view of it, as lexicalScopeOf has it)
+        from = around->view ? around->view : d->ownScope;
+    }
   }
-  Scope* target = around ? around->ownScope : top;
   if (!from)
     from = file.privateScope ? file.privateScope : top;
+  // (a class that the imported C headers name so is theirs, the global namespace's: a lookup from here finds it in C++)
+  const bool imported = importedTags.count(symbol) != 0;
+  if (imported)
+    around = nullptr;
+  Scope* target = around ? around->ownScope : imported ? &root : top;
   if (!target)
     return;
   // A class, an enumeration, a namespace or a template parameter of the name is what it names. An alias is none (convertType:
   // `using ThrowOnError = NamedBool<class ThrowOnError>;` in a class names the namespace's class), unless it is the
   // namespace's own, where C++ has the class and the alias clash.
-  Lookup l = lookupTypeName(e.type, from, nullptr, 0, nullptr);
+  const Decl* in = declarationAt(file, e.where, e.type->token);
+  const LocalStack code = in ? LocalStack(in) : LocalStack(&file);
+  Lookup l = lookupTypeName(e.type, from, &code, 0, nullptr);
   bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
-  if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target)))
+  if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target || aliasOfItsTag(l.decl, e.type))))
     return;
   if (const std::vector<Entry>* entries = target->find(symbol); entries && !entries->empty())
     return; // (a function or a variable of the name in that namespace: left to the walk, as before)
@@ -154,7 +231,7 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   c->endToken = e.type->token + 1;
   c->file = &file;
   c->keyword = e.keyword;
-  c->parent = around ? static_cast<Decl*>(around) : file.libraryNamespace;
+  c->parent = around ? static_cast<Decl*>(around) : imported ? nullptr : file.libraryNamespace;
   c->name.parts = Span<NamePart>{e.type->name.parts.data, 1};
   indexDecl(c, target);
   adoptTag(target, symbol, c);
@@ -222,7 +299,10 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
         // definition owned a too, whose lexical scope was then a::b: a::get's `value()` called a::b::value, silently, a
         // specialization found no template, and in a program of several files whichever file's definition came first
         // decided, from one run to the next (Blender's makesdna: `namespace blender::dna::array {` beside
-        // `template<> int dna::sdna_struct_id_get<T>()` written in namespace blender).
+        // `template<> int dna::sdna_struct_id_get<T>()` written in namespace blender). The one made for b in `namespace
+        // a::b::c {` is in a, by whose name its members are told from another b's: until 2026-12-22 it was in what the
+        // whole definition is in, so `struct a::b::Point` had the name of a class b::Point, and an instance of a template
+        // made for the one was called for the other.
         for (size_t k = 0; k < ns->nested.parts.size(); ++k)
         {
           bool made = false;
@@ -237,10 +317,11 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
             own->token = ns->token;
             own->endToken = ns->endToken;
             own->file = ns->file;
-            own->parent = ns->parent;
+            own->parent = k == 0 ? ns->parent : scope->parent->owner;
             own->name = ns->nested.parts[k].symbol;
             own->nested.parts = Span<NamePart>{&ns->nested.parts[k], 1};
             own->ownScope = scope;
+            own->view = namespaceViewMade(*ns->file, scope);
             return own;
           });
           if (made)
@@ -257,7 +338,21 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
           in.push_back(target);
       }
       ns->ownScope = target;
-      indexDecls(ns->decls, target);
+      if (ns->file)
+        ns->view = namespaceViewMade(*ns->file, target);
+      // A file's private names in a named namespace (design.md 15) are a scope of the file's own whose parent is the
+      // namespace's: the file's view of the namespace, as its top-level private names are its view of the global scope.
+      // A package's or a library's names there (design.md 15) are the scope of that audience's names in the namespace, made
+      // as a file's.
+      for (Decl* m : ns->decls)
+        if (const Audience* a = target != scope ? audienceMade(m, target) : nullptr)
+        {
+          Scope* own = audienceScopeMade(a, target);
+          linkInlineAudience(a, own);
+          indexDecl(m, own);
+        }
+        else
+          indexDecl(m, m->filePrivate && target != scope && ns->file ? namespacePrivateScopeMade(*ns->file, target) : target);
       break;
     }
     case NodeKind::ClassDecl:
@@ -367,6 +462,11 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
         // An out-of-line definition, `Flow::~Flow() = default;` included: attached to its class by finishIndex.
         std::lock_guard lock(deferredMutex);
         deferredFunctions.push_back({f, scope});
+      }
+      else if (f->name.parts.size() > 1 && !f->objectArgs.empty() && f->templateParams.empty() && !(f->flags & (DF_Friend | DF_Specialization)))
+      {
+        std::lock_guard lock(deferredMutex);
+        memberObjectCandidates.push_back({f, scope}); // `const Style Widget::style(base, Mode::Plain);`: decided by finishIndex
       }
       indexFunctionLocalTypes(f, scope);
       break;
@@ -492,7 +592,11 @@ auto GlobalScope::Impl::indexFunctionLocalTypes(FunctionDecl* f, Scope* scope) -
 auto GlobalScope::Impl::localUsingTarget(UsingNameDecl* u, Scope* scope, const LocalStack* locals) -> Decl*
 {
   Lookup l = lookupQualified(u->name, scope, locals, 0);
-  return l.decl && l.decl->kind != NodeKind::FunctionDecl ? l.decl : nullptr;
+  // (functions that the namespace's own using-declaration names are functions too, and others may stand beside it,
+  // `namespace relay { using one::pick; int pick(char); }`: until 2026-12-22 `using relay::pick;` in a block brought in
+  // one's alone, and `pick('c')` called one's pick(int) without a word)
+  const Decl* named = throughUsing(l.decl, 0);
+  return named && named->kind != NodeKind::FunctionDecl ? l.decl : nullptr;
 }
 
 auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
@@ -500,7 +604,7 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (!d || d->kind != NodeKind::UsingNameDecl)
     return nullptr;
   auto* u = static_cast<UsingNameDecl*>(d);
-  if (u->isEnum || u->name.parts.size() < 2)
+  if (u->isEnum || (u->name.parts.size() < 2 && !u->name.global)) // (`using ::Busy;`: an unscoped enumeration's of the global namespace)
     return nullptr;
   // The lookup of the target may find this using-declaration again: `using BaseType::TFutureBase;` (Unreal
   // Engine's Future.h, a base's constructors by the base's name) declares TFutureBase in the class whose
@@ -511,7 +615,8 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
     return ++lookupCuts, nullptr;
   targetsLookedUp.push_back(u);
-  Lookup l = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
+  const LocalStack ofDeclaration(u);
+  Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
   targetsLookedUp.pop_back();
   return l.decl && l.decl->kind == NodeKind::EnumeratorDecl ? l.decl : nullptr;
 }
@@ -546,7 +651,7 @@ auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, Local
   Decl* e = l.scope && l.scope->owner && l.scope->owner->kind == NodeKind::EnumDecl ? l.scope->owner : l.decl;
   if (!e || e->kind != NodeKind::EnumDecl)
     return;
-  for (Decl* en : static_cast<EnumDecl*>(e)->enumerators)
+  for (Decl* en : enumeratorsRead(static_cast<EnumDecl*>(e))) // (what its names find is no lookup that records them)
     if (en->kind == NodeKind::EnumeratorDecl)
       locals.push(static_cast<EnumeratorDecl*>(en)->name, en);
 }
@@ -559,7 +664,31 @@ auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
   return 0;
 }
 
-auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element) -> void
+auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
+{
+  if (d->kind == NodeKind::UsingAliasDecl)
+    out.push(static_cast<UsingAliasDecl*>(d)->name, d);
+  else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+    out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
+  else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->name.parts.size() == 1)
+    out.push(static_cast<ClassDecl*>(d)->name.parts[0].symbol, d); // `struct Point { float x, y; };` then `sizeof(Point)`
+  else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->name.parts.size() == 1)
+    out.push(static_cast<EnumDecl*>(d)->name.parts[0].symbol, d);
+  else if (d->kind == NodeKind::UsingNameDecl && static_cast<UsingNameDecl*>(d)->isEnum)
+    pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
+  else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
+  {
+    if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
+      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
+  }
+  else if (d->kind == NodeKind::UsingDirectiveDecl)
+  {
+    if (Scope* named = namespaceNamed(static_cast<UsingDirectiveDecl*>(d)->name, lexicalScopeOf(d), &out, 0); named && named->owner)
+      out.push(LocalStack::usingDirective, named->owner); // `using namespace Verse;`, as the walk has it
+  }
+}
+
+auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element, bool variables) -> void
 {
   if (!s || s->token > at || depth > 64)
     return;
@@ -569,23 +698,10 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       for (Decl* d : static_cast<DeclStmt*>(st)->decls)
         if (d->endToken && d->endToken <= at)
         {
-          if (d->kind == NodeKind::UsingAliasDecl)
-            out.push(static_cast<UsingAliasDecl*>(d)->name, d);
-          else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+          if (variables && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
             out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
-          else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->name.parts.size() == 1)
-            out.push(static_cast<ClassDecl*>(d)->name.parts[0].symbol, d); // `struct Point { float x, y; };` then `sizeof(Point)`
-          else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->name.parts.size() == 1)
-            out.push(static_cast<EnumDecl*>(d)->name.parts[0].symbol, d);
-          else if (d->kind == NodeKind::UsingNameDecl && static_cast<UsingNameDecl*>(d)->isEnum)
-            pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
-          else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
-          {
-            if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
-              out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
-          }
-          else if (d->kind == NodeKind::UsingDirectiveDecl)
-            out.push(LocalStack::usingDirective, d); // `using namespace Verse;`, as the walk has it
+          else
+            pushVisibleLocalAlias(d, out);
         }
   };
   // Of statements in source order, the one `at` is in: the last that starts at or before it.
@@ -597,7 +713,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
         found = c;
     return found;
   };
-  auto inner = [&](Stmt* st) { collectVisibleLocalAliases(st, at, out, depth + 1, element); };
+  auto inner = [&](Stmt* st) { collectVisibleLocalAliases(st, at, out, depth + 1, element, variables); };
   // The body of a lambda in the statement's own expressions (an initializer, an argument, a condition) that `at` is in:
   // what it declares before `at` is seen there too, after what is declared around the lambda, as a function's body
   // declares it (its classes indexed with the body: indexLocalTypes). Until 2026-12-01 none was, so `Box box;` in a
@@ -714,7 +830,32 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* w = static_cast<SwitchStmt*>(s);
       declared(w->init);
-      if (w->body && w->body->token <= at)
+      if (w->body && w->body->token <= at && w->body->kind == NodeKind::BlockStmt && noImplicitFallthroughOn() && !w->cRules)
+      {
+        // kpp's switch, whose groups are scopes of their own (design.md "No implicit fallthrough" 4), as the walk has them
+        // (walkSwitchBody): what the body declares before its first label, then the group `at` is in. Until 2026-12-14 every
+        // declaration before `at`, an earlier group's too: `return Level;` in `case 2:` after `case 1: using enum Unused;
+        // fallthrough;` was Unused::Level's 50 to code generation where the walk had the global Level's 7, silently.
+        Span<Stmt*> stmts = static_cast<BlockStmt*>(w->body)->stmts;
+        size_t reached = 0; // the statements that start at or before `at`
+        while (reached < stmts.size() && stmts[reached] && stmts[reached]->token <= at)
+          ++reached;
+        auto label = [&](size_t i) { return stmts[i]->kind == NodeKind::CaseStmt || stmts[i]->kind == NodeKind::DefaultStmt; };
+        size_t group = reached; // the label of the group `at` is in (reached: `at` is in the head)
+        for (size_t i = reached; i-- > 0 && group == reached;)
+          if (label(i))
+            group = i;
+        bool head = true;
+        for (size_t i = 0; i < reached; ++i)
+        {
+          head = head && !label(i);
+          if (head || i >= group)
+            declared(stmts[i]);
+        }
+        if (reached)
+          inner(stmts[reached - 1]);
+      }
+      else if (w->body && w->body->token <= at)
         inner(w->body);
       else
       {
@@ -740,6 +881,43 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     default:
       break;
   }
+}
+
+auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> void
+{
+  if (!d)
+    return;
+  std::vector<Decl*> chain; // the declarations around d, the innermost first
+  for (Decl* p = d->parent; p && p->kind != NodeKind::NamespaceDecl; p = p->parent)
+    chain.push_back(p);
+  uint32_t element = elementMarkAround(d);
+  // (a class the walk of a body enters: its members find the class's own before the locals below its frame; a lambda's
+  // closure is none, its body sees the function's locals first, Walker::walkDecl)
+  auto frame = [&](const Decl* c)
+  {
+    if (c->kind == NodeKind::ClassDecl && c->ownScope && !static_cast<const ClassDecl*>(c)->isClosure)
+      out.classFrames.push_back({out.mark(), c->ownScope});
+  };
+  bool inBody = false;
+  for (size_t i = chain.size(); i-- > 0;)
+  {
+    // (a lambda's body declares for the function it is written in, LambdaExpr::ownFunction)
+    if (chain[i]->kind != NodeKind::FunctionDecl)
+      continue;
+    auto* f = static_cast<FunctionDecl*>(chain[i]);
+    const Decl* nested = i > 0 ? chain[i - 1] : d; // the declaration in f's body that holds d
+    if (!f->body || f->body->token > nested->token || (f->endToken && nested->token >= f->endToken))
+      continue; // (not in the body: a lambda's in a constructor's initializers, a default argument's)
+    inBody = true;
+    for (Decl* p : f->params)
+      if (p && p->kind == NodeKind::ParamDecl)
+        out.push(static_cast<ParamDecl*>(p)->name, p);
+    collectVisibleLocalAliases(f->body, nested->token, out, 0, element, true);
+    for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
+      frame(chain[j]);
+  }
+  if (inBody)
+    frame(d); // (d a class of the body itself, whose members a walk of it reaches)
 }
 
 auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward) -> void
@@ -844,6 +1022,7 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
 
 auto GlobalScope::Impl::indexLocalType(Decl* d, Scope* scope) -> Scope*
 {
+  const NotedEntries none(nullptr); // (no scope lists it, so that sortEntries never comes to its names)
   Scope* own = nullptr;
   if (d->kind == NodeKind::ClassDecl)
   {

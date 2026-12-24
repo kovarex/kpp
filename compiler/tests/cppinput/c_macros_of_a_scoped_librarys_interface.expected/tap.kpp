@@ -1,0 +1,152 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: tap_new, tap_free, tap_ctrl, tap_callback_ctrl, tap_get_size,
+//   tap_get_name, tap_set_options, tap_malloc, tap_release, tap_error_new, tap_error_at, tap_error_set,
+//   tap_error_line, tap_error_function, tap_errors
+
+// macro written out at its uses: TAP_H
+
+/* Words of declarations, no values */
+// macro written out at its uses: TAP_API
+// macro written out at its uses: TAP_DEPRECATED_IN_2
+// macro written out at its uses: TAP_NOTHING
+
+/* Options, each a bit that a macro makes */
+template<typename T1> constexpr auto TAP_OP_BIT(T1 n) { return ((uint64_t)1 << (uint64_t)n); }
+const auto TAP_OP_SLOW = ((uint64_t)1 << (uint64_t)1);
+const auto TAP_OP_WIDE = ((uint64_t)1 << (uint64_t)36);
+const auto TAP_OP_ALL = (TAP_OP_SLOW | TAP_OP_WIDE);
+
+const auto TAP_CTRL_FLUSH = 11;
+const auto TAP_CTRL_NAME = 12;
+const auto TAP_CTRL_CALLBACK = 13;
+const auto TAP_CTRL_LIMIT = 14;
+const char TAP_VERSION_STR[] = "3.5";
+const char TAP_VERSION_TEXT[] = "tap " "3.5";
+const char TAP_VERSION[] = "tap " "3.5";
+const auto TAP_DEFAULT_LIMIT = 40L;
+
+struct tap_st {
+  char name[16];
+  long limit;
+  int flushes;
+  uint64_t options;
+  tap_plain_cb callback;
+  const TAP_NAME *shown;
+};
+extern int tap_count;
+
+/* Calls of the control function */
+template<typename T1> auto TAP_flush(T1 tap) { return (int)tap_ctrl(tap, TAP_CTRL_FLUSH, 0, nullptr); }
+template<typename T1, typename T2> auto TAP_set_name(T1 tap, T2 name) { return tap_ctrl(tap, TAP_CTRL_NAME, 0, (void *)name); }
+template<typename T1, typename T2> auto TAP_set_callback(T1 tap, T2 cb) { return tap_callback_ctrl(tap, TAP_CTRL_CALLBACK, (void (*)(void))cb); }
+template<typename T1, typename T2> auto TAP_get0_name(T1 tap, T2 name) { return (*(name) = (1 ? tap_get_name(tap) : (const char *)nullptr)); }
+template<typename T1, typename T2> auto TAP_set_limit(T1 tap, T2 limit) { return tap_ctrl((tap), TAP_CTRL_LIMIT, (limit), nullptr); }
+template<typename T1, typename T2, typename T3> auto TAP_apply(T1 cb, T2 a, T3 b) { return ((cb)((a), (b))); }
+const auto TAP_size = tap_get_size;
+template<typename T1> auto TAP_flush_all(T1 tap) { return (int)tap_ctrl(tap, TAP_CTRL_FLUSH, 0, nullptr); }
+template<typename T1> auto TAP_length(T1 tap) { return tap_get_size(tap); }
+template<typename T1, typename T2> auto TAP_is_named(T1 tap, T2 name) { return (strcmp(tap_get_name(tap), name) == 0); }
+
+/* The place of the use */
+template<typename T1> auto TAP_malloc(T1 size, const char* callerFile = caller.file_name(), int callerLine = caller.line()) { return tap_malloc(size, callerFile, callerLine); }
+template<typename T1> auto TAP_release(T1 memory, const char* callerFile = caller.file_name(), int callerLine = caller.line()) { return tap_release(memory, callerFile, callerLine); }
+template<typename T1, typename T2> auto TAP_raise(T1 library, T2 reason, const char* callerFile = caller.file_name(), int callerLine = caller.line(), const char* callerFunction = caller.function_name()) { return (tap_error_new(), tap_error_at(callerFile, callerLine, callerFunction), tap_error_set)((library), (reason), nullptr); }
+// macro written out at its uses: TAP_raise_data
+
+/* Statements */
+constexpr void TAP_load_strings() { while (0) continue; }
+template<typename T1> void TAP_reset(T1 tap) { do { tap_ctrl(tap, TAP_CTRL_LIMIT, TAP_DEFAULT_LIMIT, nullptr); tap_ctrl(tap, TAP_CTRL_FLUSH, 0, nullptr); } while (0); }
+template<typename T1> auto TAP_clear(T1 tap) { return tap_ctrl(tap, TAP_CTRL_NAME, 0, (void *)""); }
+template<typename T1> constexpr auto TAP_trace([[maybe_unused]] T1 tap) { return ((void)0); }
+template<typename T1> void TAP_twice(T1 tap) { (int)tap_ctrl(tap, TAP_CTRL_FLUSH, 0, nullptr), (int)tap_ctrl(tap, TAP_CTRL_FLUSH, 0, nullptr); }
+
+/* Objects, which the use may write or take the address of */
+template<typename T1> constexpr auto& TAP_kind(T1 name) { return ((name)->kind); }
+template<typename T1> constexpr auto& TAP_text(T1 name) { return ((name)->label); }
+template<typename T1> constexpr auto& TAP_shown(T1 tap) { return (*(tap)->shown); }
+auto& TAP_total() { return (tap_count); }
+template<typename T1> constexpr auto& TAP_same(T1&& x) { return (x); }
+
+/* What needs the argument itself */
+template<typename T1> constexpr auto TAP_step(T1&& count) { return (++(count)); }
+template<typename T1> constexpr auto& TAP_label(T1&& named) { return ((named).label); }
+template<typename T1> constexpr auto TAP_label_size(T1&& named) { return sizeof((named).label); }
+template<typename T1, typename T2> auto TAP_copy_name(T1&& to, T2&& from) { return memcpy(&(to), &(from), sizeof(to)); }
+template<typename T1, typename T2> constexpr auto TAP_remember(T1 place, T2 new_) { return ((place)->kind = (new_)); }
+
+/* A macro beside its function: the function stands */
+
+/* What kpp has no name for: the report says why */
+// macro written out at its uses: TAP_NAME_INIT
+// macro written out at its uses: TAP_NUMBERS
+// macro written out at its uses: TAP_current
+
+struct list_st { const void *items[8]; int count; };
+
+extern "C" int tap_count = {};
+private int errors, errorLine;
+private const char *errorFunction = "";
+
+extern "C" LIST *list_new(void) { return (LIST *)calloc(1, sizeof(LIST)); }
+extern "C" int list_push(LIST *list, const void *item) { list->items[list->count++] = item; return list->count; }
+extern "C" int list_num(const LIST *list) { return list->count; }
+extern "C" void *list_value(const LIST *list, int at) { return (void *)list->items[at]; }
+extern "C" void list_free(LIST *list) { free(list); }
+
+extern "C" TAP *tap_new(void) { ++(tap_count); return (TAP *)calloc(1, sizeof(TAP)); }
+extern "C" void tap_free(TAP *tap) { free(tap); }
+
+extern "C" long tap_ctrl(TAP *tap, int command, long number, void *data)
+{
+  switch (command) {
+  case TAP_CTRL_FLUSH:
+    return ++tap->flushes;
+  case TAP_CTRL_NAME:
+    strcpy(tap->name, (const char *)data);
+    return 1;
+  case TAP_CTRL_LIMIT:
+    tap->limit = number;
+    return number;
+  }
+  return 0;
+}
+
+extern "C" long tap_callback_ctrl(TAP *tap, int command, tap_plain_cb callback)
+{
+  tap->callback = callback;
+  return command == TAP_CTRL_CALLBACK ? ((tap_cb)callback)(tap->name) : 0;
+}
+
+extern "C" int tap_get_size(const TAP *tap) { return (int)strlen(tap->name); }
+extern "C" const char *tap_get_name(const TAP *tap) { return tap->name; }
+extern "C" uint64_t tap_set_options(TAP *tap, uint64_t options) { return tap->options |= options; }
+
+extern "C" void *tap_malloc(size_t size, const char *file, int line)
+{
+  errorLine = line;
+  return file[0] ? malloc(size) : nullptr;
+}
+
+extern "C" void tap_release(void *memory, const char *file, int line)
+{
+  errorLine = line;
+  if (file[0])
+    free(memory);
+}
+
+extern "C" void tap_error_new(void) { ++errors; }
+
+extern "C" void tap_error_at(const char *file, int line, const char *function)
+{
+  errorLine = file[0] ? line : 0;
+  errorFunction = function;
+}
+
+extern "C" void tap_error_set(int library, int reason, const char *format, ...)
+{
+  errors += library * 100 + reason * 10 + (format != nullptr);
+}
+
+extern "C" int tap_error_line(void) { return errorLine; }
+extern "C" const char *tap_error_function(void) { return errorFunction; }
+extern "C" int tap_errors(void) { return errors; }

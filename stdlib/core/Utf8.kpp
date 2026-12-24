@@ -179,6 +179,10 @@ void appendUtf8(String& out, u32 codePoint)
 // valid. Invalidated when the text's bytes change.
 class Utf8CodePointIterator
 {
+  StringView text;
+  ContainerSize at = 0;
+  Utf8Decoded decoded; // the code point at `at` (none at the end)
+
 public:
   using value_type = u32;
   using difference_type = i64;
@@ -211,11 +215,6 @@ public:
   }
 
   bool operator==(const Utf8CodePointIterator& other) const { return this.at == other.at; }
-
-private:
-  StringView text;
-  ContainerSize at = 0;
-  Utf8Decoded decoded; // the code point at `at` (none at the end)
 };
 
 // A range-for over a text's code points: `for (u32 c : utf8CodePoints(text))`.

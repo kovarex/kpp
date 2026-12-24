@@ -1,0 +1,53 @@
+// spec: a lambda's closure type makes a closure as any class does ([expr.type.conv]): `D()` and `D{}` one without captures, `D(f)`, `D{f}`, `(D)f` and `static_cast<D>(f)` a copy of f, `D(std::move(f))` its move, whose captures are its own (until 2026-12-22 the first two were no object at all, code LLVM refused, and the copies were f itself, silently: a call of one counted in f)
+// found by: Blender's conversion, std::unique_ptr with a lambda for its deleter
+struct Item { i32 id; };
+
+template<typename D>
+void call(Item* item) { D()(item); }
+
+template<typename D>
+i32 twice(i32 x)
+{
+  D d;
+  D e = D();
+  D f = D{};
+  return d(e(f(x)));
+}
+
+template<typename F, typename... Args>
+i32 made(Args&&... args) { return F(std::forward<Args>(args)...)(); }
+
+i32 main()
+{
+  auto print = [](Item* item) { std::println("item ", item->id); };
+  Item item{3};
+  call<decltype(print)>(&item);
+  decltype(print)()(&item);
+  auto add = [](i32 x) { return x + 1; };
+  auto generic = [](auto x) { return x + 1; };
+  std::println(twice<decltype(add)>(5), " ", twice<decltype(generic)>(7), " ", decltype(generic){}(5));
+
+  auto counter = [n = 0]() mutable { return ++n; };
+  using C = decltype(counter);
+  std::println(C(counter)(), " ", C{counter}(), " ", ((C)counter)(), " ", static_cast<C>(counter)(), " ", made<C>(counter), " ", counter());
+  C other = C(counter);
+  C third(counter);
+  C fourth = C{counter};
+  std::println(other(), " ", third(), " ", fourth(), " ", counter());
+
+  auto shared = std::makeShared<i32>(4);
+  auto holds = [shared]() { return *shared; };
+  using H = decltype(holds);
+  i64 before = shared.use_count();
+  i32 value = H(holds)();
+  std::println(before, " ", value, " ", shared.use_count());
+  {
+    H copy = H(holds);
+    std::println(copy(), " ", shared.use_count());
+    H moved = H(std::move(copy));
+    std::println(moved(), " ", shared.use_count());
+  }
+  std::println(shared.use_count());
+  std::println(std::isEmpty<decltype(add)>, " ", std::isEmpty<H>); // (a closure that captures nothing holds nothing)
+  return 0;
+}

@@ -1,6 +1,6 @@
 # Tuple, get, tie, apply, tupleCat, IndexSequence
 
-`Tuple<T1, ..., Tn>` holds n values of the types T1 ... Tn together, n at least 1. It is what a
+`Tuple<T1, ..., Tn>` holds n values of the types T1 ... Tn together. It is what a
 fixed group of values of different types is returned or stored as: a function's several results
 (`return makeTuple(min, max, median);`), a compound Map key. The values live inside the Tuple, in
 an order the program does not see (no heap allocation); element i is reached with `get<i>(t)`.
@@ -10,7 +10,8 @@ an order the program does not see (no heap allocation); element i is reached wit
 - A copy or move of a Tuple copies or moves each element. A Tuple of copyable elements is
   copyable; a Tuple with a move-only element (UniquePtr) is only movable.
 - Nothing is thread-safe beyond what the elements are.
-- Difference from C++: there is no Tuple of no elements (std::tuple<>).
+- `Tuple<>` (std::tuple<>) has no elements: one is equal to any other, and apply calls its function
+  with no arguments for one. makeTuple, tie, forwardAsTuple and tupleCat of nothing give it.
 
 Members:
 - `Tuple()`: every element value-initialized (zero for an arithmetic type or a pointer).
@@ -62,8 +63,8 @@ Functions:
   (Tuples, Pairs, Arrays), in order. Its element types are those of each ti's type without reference
   and const, in order: `tupleCat(makeTuple(1), Pair<i32, f64>(2, 3.5))` is a `Tuple<i32, i32, f64>`,
   and of two ties a Tuple of references. Each element is constructed once, from `get<j>(ti)` for ti
-  as it was passed: copied from an lvalue, moved from an rvalue. At least one argument, of at least
-  one element in all (there is no Tuple of no elements).
+  as it was passed: copied from an lvalue, moved from an rvalue. Of no arguments, or of arguments
+  with no elements, it is a `Tuple<>`.
 
 Tuple-like types: `TupleSize<E>::value` is the number of elements of a tuple-like type E
 (`tupleSize<E>` for short) and `TupleElement<i, E>::Type` its element i's type (`TupleElementType<i,
@@ -77,10 +78,11 @@ specializing TupleSize for it and giving it a get.
 
 ## Pair
 
-`Pair<A, B>` is std::pair: the public members `first` and `second`. `Pair()` value-initializes both;
-`Pair(a, b)` copies or moves each in, and converts from any two values its members can be constructed
-from, implicitly when both convert implicitly; `Pair(other)` and `=` from a Pair of other types, member
-by member, moving from an rvalue. A reference member assigns what it refers to; assigning one
+`Pair<A, B>` is std::pair: the public members `first` and `second`, and the types `first_type` and
+`second_type`, A and B. `Pair()` value-initializes both; `Pair(a, b)` copies or moves each in, and
+converts from any two values its members can be constructed from, implicitly when both convert
+implicitly; `Pair(other)` and `=` from a Pair of other types, member by member, moving from an
+rvalue. A reference member assigns what it refers to; assigning one
 `Pair<int&, int&>` from another of the same type does not compile (*difference from C++*, as long as
 the assignment would make every Pair's non-trivial). `swap(other)`, `swap(a, b)`; `==`, `<=>` and what
 they give, first deciding, then second. `makePair(a, b)` stores decayed values, and a ReferenceWrapper's

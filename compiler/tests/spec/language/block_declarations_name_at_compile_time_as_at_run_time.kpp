@@ -1,0 +1,93 @@
+// spec: a block's declarations name at compile time what they name when the program runs: a local enumeration, class or alias hides an outer one of its name, `using enum Kind;` names its enumerators bare and `using sp::Level;` the constant it names, in a nested block too, beside a global of the name; each value is the same in a constant as at run time (clang's and gcc's output; until 2026-12-14 the evaluation saw only a block's `using namespace` and took the global of the name, silently: the constants' line was `2 10 30 1014 7 7 7`)
+// factorio: none; found by the snippet of Blender's switch head (kpp/switch_head_declarations_are_in_scope_in_every_case)
+enum class K { A = 1, B = 2 };
+
+struct Box
+{
+  enum Sizes { Size = 10 };
+};
+
+using Alias = Box;
+
+enum class Kind { Motion, Scroll, Button };
+
+const i32 Scroll = 7;
+
+namespace sp
+{
+  const i32 Level = 3;
+}
+
+const i32 Level = 7;
+
+i32 describe(i32 n) { return n * 10; }
+i32 describe(Kind k) { return i32(k) + 1000; }
+
+i32 localEnum()
+{
+  enum class K { A = 5, B = 6 };
+  return i32(K::B);
+}
+
+i32 localClass()
+{
+  struct Box
+  {
+    enum Sizes { Size = 20 };
+  };
+  return Box::Size;
+}
+
+i32 localAlias()
+{
+  struct Big
+  {
+    enum Sizes { Size = 30 };
+  };
+  using Alias = Big;
+  return Alias::Size;
+}
+
+i32 usingEnum()
+{
+  using enum Kind;
+  return i32(Scroll) + describe(Scroll);
+}
+
+i32 nested(bool b)
+{
+  if (b)
+  {
+    using enum Kind;
+    return i32(Scroll);
+  }
+  return Scroll;
+}
+
+i32 declared()
+{
+  using sp::Level;
+  return Level;
+}
+
+i32 usingLocalEnum()
+{
+  enum class Local { Level = 40, Depth = 41 };
+  using enum Local;
+  return i32(Level);
+}
+
+constexpr i32 E = localEnum();
+constexpr i32 C = localClass();
+constexpr i32 A = localAlias();
+constexpr i32 U = usingEnum();
+constexpr i32 N = nested(true);
+constexpr i32 D = declared();
+constexpr i32 L = usingLocalEnum();
+
+i32 main()
+{
+  std::println(E, " ", C, " ", A, " ", U, " ", N, " ", D, " ", L);
+  std::println(localEnum(), " ", localClass(), " ", localAlias(), " ", usingEnum(), " ", nested(true), " ", declared(), " ", usingLocalEnum());
+  return 0;
+}

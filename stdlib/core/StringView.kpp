@@ -2,9 +2,14 @@
 // bytes and is not zero-terminated; copy it into a String to keep it.
 class StringView
 {
+  const char* chars = nullptr;
+  ContainerSize byteCount = 0;
+
 public:
   using iterator = const char*;
   using const_iterator = const char*;
+  using reverse_iterator = ReverseIterator<const char*>;
+  using const_reverse_iterator = ReverseIterator<const char*>;
   using value_type = char;
   using size_type = ContainerSize;
   using difference_type = i64;
@@ -18,7 +23,7 @@ public:
   static const ContainerSize npos = ContainerSize(-1);
 
   StringView() noexcept {}
-  implicit StringView(const char* text) : chars(text), byteCount(text ? checkedSize(strlen(text), "string too long") : 0) {}
+  implicit StringView(const char* text) : chars(text), byteCount(text ? strlen(text) : 0) {}
   StringView(const char* text, ContainerSize count) : chars(text), byteCount(count) {}
   // The bytes of [first, last) (std::string_view's constructor of an iterator and a sentinel), a char array's
   // std::begin and std::end or a Span's, a String's or a Vector's begin() and end(); LengthError when last is
@@ -304,9 +309,6 @@ private:
 
   // Where a backward search from `from` starts: one past the last index it looks at.
   ContainerSize lastFrom(ContainerSize from) const { return from < this.byteCount ? from + 1 : this.byteCount; }
-
-  const char* chars = nullptr;
-  ContainerSize byteCount = 0;
 };
 
 String toString(StringView text) { return text.toString(); }

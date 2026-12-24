@@ -1,0 +1,11 @@
+using FCounterOfmain = Traces::FCounter;
+template<class T> using THeld = Holder<T>;
+FCounterOfmain first = FCounterOfmain("first", 3);
+const FCounterOfmain second = FCounterOfmain("second", 4);
+THeld<FCounterOfmain> held = THeld<FCounterOfmain>(&first, 5);
+FCounterOfmain* fourth = new FCounterOfmain("fourth", 6);
+i32 main()
+{
+  FCounterOfmain local("local", 7);
+  return first.value + second.value + held.extra + held.held->value + fourth->value + local.value + other() == 28 + 9 ? 0 : 1;
+}

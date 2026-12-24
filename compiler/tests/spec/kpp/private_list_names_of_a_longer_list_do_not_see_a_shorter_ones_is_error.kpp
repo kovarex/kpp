@@ -1,0 +1,32 @@
+// spec: what is private to a list of functions and classes may name nothing private to another list that one of its own functions and classes may not (design.md 15): what is private to Belt and Crane does not see what is private to Belt, in a function, a struct's member, a variable's initializer and a class's label, nor do two functions that are private only to each other see what is private to a third
+// factorio: none
+// error: private_list_names_of_a_longer_list_do_not_see_a_shorter_ones_is_error.kpp:18: error: 'State' is private to Belt
+// error: private_list_names_of_a_longer_list_do_not_see_a_shorter_ones_is_error.kpp:19: error: 'State' is private to Belt
+// error: private_list_names_of_a_longer_list_do_not_see_a_shorter_ones_is_error.kpp:20: error: 'LIMIT' is private to Belt
+// error: private_list_names_of_a_longer_list_do_not_see_a_shorter_ones_is_error.kpp:27: error: Gate::opened is private to its class and to Belt, named in the function openedOf
+// error: private_list_names_of_a_longer_list_do_not_see_a_shorter_ones_is_error.kpp:29: error: 'LIMIT' is private to Belt
+class Belt
+{
+public:
+  i32 run() const { return LIMIT; }
+};
+class Crane
+{
+};
+private(Belt) struct State { i32 x = 0; };
+private(Belt) const i32 LIMIT = 3;
+private(Belt, Crane) void reset(State& state) { state.x = 0; } // error
+private(Belt, Crane) struct Pair { State first; };             // error
+private(Belt, Crane) i32 twice = LIMIT * 2;                    // error
+
+class Gate
+{
+private(Belt):
+  i32 opened = 5;
+};
+private(Belt, Crane) i32 openedOf(const Gate& gate) { return gate.opened; } // error
+
+private(back) i32 forth(i32 n) { return n == 0 ? LIMIT : back(n - 1); } // error
+private(forth) i32 back(i32 n) { return n == 0 ? 0 : forth(n - 1); }
+
+i32 main() { return Belt().run(); }

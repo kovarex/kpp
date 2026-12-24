@@ -1,0 +1,12 @@
+// spec: an imported header's macro of the literal 0 cast to void* (vulkan_core.h's `#define VK_NULL_HANDLE ((void*)0)`) is C's null pointer constant, kpp's nullptr, which converts to every pointer type; a macro of it is one too, and one of another number cast to void* is a void* of that value (`0 true true true 1`)
+// found by Blender's Vulkan code (2026-12-22): "no overload of Vector::append takes (void* const)" for `append(VK_NULL_HANDLE)`, and "a pointer (void*) does not convert to VkImage_T* without a cast"
+extern "C" import "c_macro_of_a_null_void_pointer_is_a_null_pointer.h";
+
+int main()
+{
+  spec_queue queue = SPEC_NULL_HANDLE;
+  spec_slot slot{SPEC_NULL_LONG, SPEC_NULL_HANDLE_AGAIN};
+  void* one = SPEC_ONE_HANDLE;
+  std::println(spec_given(SPEC_NULL_HANDLE, SPEC_NULL_HANDLE_AGAIN), " ", queue == nullptr, " ", slot.queue == SPEC_NULL_HANDLE, " ", slot.image == nullptr, " ", (u64)one);
+  return 0;
+}

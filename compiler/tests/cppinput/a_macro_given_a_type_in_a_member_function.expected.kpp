@@ -1,0 +1,16 @@
+// cppinput: a macro's argument that is a type, in a member function: the parser reads the use as a call, and `unsigned int`
+// in it as a name with no part at all, which is no member of the class, and no `this->` is written before it
+
+struct Buffer
+{
+  i32 fields() const { return i32(sizeof(u32)); }
+  i32 pointers() const { return i32((sizeof(const char*) + sizeof(u64)) + sizeof(this->count)); }
+
+  i32 count = 3;
+};
+
+i32 main()
+{
+  Buffer buffer;
+  return buffer.fields() == 4 && buffer.pointers() == 20 && buffer.count == 3 ? 0 : 1;
+}

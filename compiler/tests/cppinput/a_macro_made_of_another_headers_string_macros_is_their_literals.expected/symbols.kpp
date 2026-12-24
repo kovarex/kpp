@@ -1,0 +1,5 @@
+// (Blender's BLI_string_utf8_symbols.hh and BLI_utildefines.hh, oneTBB's version.h)
+const auto STR_TRIANGLE = "\xe2\x96\xb8";
+const auto STR_QUOTE = "\"";
+// macro written out at its uses: DEBUG_SUFFIX
+const auto STACK_ARRAY = 32;

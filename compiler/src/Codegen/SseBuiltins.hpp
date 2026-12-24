@@ -33,6 +33,13 @@
     // `_MM_SHUFFLE2(x, y)`, which the import does not have (function-like) and evalConst cannot call.
     std::optional<int64_t> sseImmediate(Expr* e);
 
+    // SSE's control register from an integer (its register or constant), through memory as _mm_getcsr reads it.
+    Value sseSetControl(const std::string& bits);
+
+    // xmmintrin.h's `_MM_TRANSPOSE4_PS(row0, row1, row2, row3)`, a macro of statements: the four rows' columns written
+    // into them.
+    Value sseTranspose(CallExpr* c);
+
     // An SSE intrinsic's value (sseX86's), and an error for a target with no SSE (arm64): no
     // stand-in of another instruction set's, which a program of the target's says itself (the game's
     // HAS_SSE2 off).
@@ -107,6 +114,10 @@
     // __builtin_sub_overflow and __builtin_mul_overflow of two integers into the one the third argument points to, as
     // clang emits them. Nothing for other names.
     std::optional<Value> overflowBuiltin(NameExpr* n, CallExpr* c);
+
+    // clang's type-generic builtins (gcc_atomics.hpp's gccGeneric), which no declaration names either: __builtin_clzg,
+    // __builtin_ctzg and __builtin_popcountg of an unsigned integer, and __builtin_assume. Nothing for other names.
+    std::optional<Value> genericBuiltin(NameExpr* n, CallExpr* c);
 
     // cpuid.h's macros __cpuid(leaf, a, b, c, d) and __cpuid_count(leaf, subleaf, a, b, c, d) (gcc_atomics.hpp's
     // gccCpuid), which no declaration names: the cpuid instruction, its eax, ebx, ecx and edx stored into the four

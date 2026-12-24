@@ -59,6 +59,21 @@ struct Analyzer {
 
   util::SmallVector<Loop, 16> loops = {};
 
+  /// kpp: Windows' funclets (the adaptor's cur_funclet_count and
+  /// block_funclet, where it has them): the layout puts the parent's blocks
+  /// first, in TPDE's order, then each funclet's blocks together, the funclets
+  /// in the order TPDE's layout first reaches them. funclet_region_begin is
+  /// the index of the first funclet block (the block count where there is
+  /// none), funclets_in_layout their count, and block_funclet_map each block
+  /// index's funclet, numbered 1.. in layout order (0: the parent's code;
+  /// filled where there are funclets). A funclet's blocks are in the root
+  /// loop: it has no loop of its own (the adaptor refuses one), and a cycle
+  /// that runs through it (a catch reached through a cleanup chain) leaves the
+  /// funclet blocks out of its loop, whose parent blocks stay together.
+  BlockIndex funclet_region_begin = static_cast<BlockIndex>(0);
+  u32 funclets_in_layout = 0;
+  util::SmallVector<u32, SMALL_BLOCK_NUM> block_funclet_map = {};
+
   // TODO(ts): move all struct definitions to the top?
   struct LivenessInfo {
     // [first, last]
@@ -119,6 +134,11 @@ struct Analyzer {
 
   const Loop &loop_from_idx(const u32 idx) const { return loops[idx]; }
 
+  /// kpp: the funclet of a block index (0: the parent's code).
+  u32 block_funclet(const BlockIndex idx) const {
+    return funclets_in_layout ? block_funclet_map[static_cast<u32>(idx)] : 0;
+  }
+
   bool block_has_multiple_incoming(const BlockIndex idx) const {
     return block_has_multiple_incoming(block_ref(idx));
   }
@@ -145,6 +165,9 @@ protected:
   LivenessInfo &liveness_maybe(const IRValueRef val);
 
   void build_block_layout();
+
+  /// kpp: the funclets' blocks moved after the parent's (funclet_region_begin).
+  void layout_funclets();
 
   void build_loop_tree_and_block_layout(
       const util::SmallVector<IRBlockRef, SMALL_BLOCK_NUM> &block_rpo,
@@ -265,6 +288,111 @@ void Analyzer<Adaptor>::build_block_layout() {
   loop_heads.mark_set(0);
 
   build_loop_tree_and_block_layout(block_rpo, loop_parent, loop_heads);
+
+  // kpp
+  funclet_region_begin = static_cast<BlockIndex>(block_layout.size());
+  funclets_in_layout = 0;
+  if constexpr (requires { adaptor->cur_funclet_count(); }) {
+    if (adaptor->cur_funclet_count() != 0) [[unlikely]] {
+      layout_funclets();
+    }
+  }
+}
+
+template <IRAdaptor Adaptor>
+void Analyzer<Adaptor>::layout_funclets() {
+  const u32 block_count = block_layout.size();
+  // Each funclet's place among the funclets in TPDE's layout (0: none yet),
+  // and the number of blocks before each place's (a counting sort, stable:
+  // the parent's blocks and each funclet's keep their order).
+  util::SmallVector<u32, 16> place;
+  place.resize(adaptor->cur_funclet_count() + 1, 0);
+  util::SmallVector<u32, 16> start;
+  start.resize(2, 0);
+  for (u32 i = 0; i < block_count; ++i) {
+    const u32 funclet = adaptor->block_funclet(block_layout[i]);
+    if (funclet != 0 && place[funclet] == 0) {
+      place[funclet] = ++funclets_in_layout;
+      start.push_back(0);
+    }
+    ++start[place[funclet] + 1];
+  }
+  for (u32 p = 1; p < start.size(); ++p) {
+    start[p] += start[p - 1];
+  }
+  funclet_region_begin = static_cast<BlockIndex>(start[1]);
+
+  util::SmallVector<IRBlockRef, SMALL_BLOCK_NUM> layout;
+  layout.resize_uninitialized(block_count);
+  util::SmallVector<u32, SMALL_BLOCK_NUM> loop_map;
+  loop_map.resize_uninitialized(block_count);
+  block_funclet_map.resize_uninitialized(block_count);
+  for (u32 i = 0; i < block_count; ++i) {
+    const IRBlockRef block = block_layout[i];
+    const u32 funclet = place[adaptor->block_funclet(block)];
+    const u32 idx = start[funclet]++;
+    layout[idx] = block;
+    loop_map[idx] = funclet == 0 ? block_loop_map[i] : 0;
+    block_funclet_map[idx] = funclet;
+    adaptor->block_set_info(block, idx);
+  }
+  for (u32 i = 0; i < block_count; ++i) {
+    block_layout[i] = layout[i];
+    block_loop_map[i] = loop_map[i];
+  }
+
+  // Each loop's range again: its blocks' and its inner loops' (the parents
+  // come before their inner loops in loops), [~0, 0) for one with none left.
+  util::SmallVector<std::pair<u32, u32>, 16> ranges;
+  ranges.resize(loops.size(), std::pair<u32, u32>{~0u, 0});
+  for (u32 i = 0; i < block_count; ++i) {
+    auto &[first, end] = ranges[block_loop_map[i]];
+    first = std::min(first, i);
+    end = std::max(end, i + 1);
+  }
+  for (u32 l = loops.size() - 1; l > 0; --l) {
+    auto &[first, end] = ranges[loops[l].parent];
+    first = std::min(first, ranges[l].first);
+    end = std::max(end, ranges[l].second);
+  }
+  for (u32 l = 0; l < loops.size(); ++l) {
+    Loop &loop = loops[l];
+    if (ranges[l].first >= ranges[l].second) {
+      // (a loop of funclet blocks alone, the parent's begun before it)
+      loop.begin = loop.end = loops[loop.parent].begin;
+      loop.num_blocks = 0;
+      continue;
+    }
+    loop.begin = static_cast<BlockIndex>(ranges[l].first);
+    loop.end = static_cast<BlockIndex>(ranges[l].second);
+    loop.num_blocks = ranges[l].second - ranges[l].first;
+  }
+
+  if constexpr (WithAsserts) {
+    // The parent's blocks of a loop stay together: each block in a loop's
+    // range is in it or in one of its inner loops.
+    for (u32 i = 0; i < block_count; ++i) {
+      for (u32 l = block_loop_map[i];; l = loops[l].parent) {
+        assert(static_cast<u32>(loops[l].begin) <= i &&
+               i < static_cast<u32>(loops[l].end));
+        if (l == 0) {
+          break;
+        }
+      }
+    }
+    for (u32 l = 1; l < loops.size(); ++l) {
+      u32 members = 0;
+      for (u32 i = 0; i < block_count; ++i) {
+        for (u32 m = block_loop_map[i]; m != 0; m = loops[m].parent) {
+          if (m == l) {
+            ++members;
+            break;
+          }
+        }
+      }
+      assert(members == loops[l].num_blocks);
+    }
+  }
 }
 
 template <IRAdaptor Adaptor>

@@ -1,3 +1,4 @@
+private using namespace first_mutex_namespace;
 namespace detail
 {
 i32 one() { return 1; }

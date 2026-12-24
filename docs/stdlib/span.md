@@ -21,13 +21,18 @@ Members:
 - From a String's characters (a Span of char or const char) or a const String's or a StringView's (a Span of const
   char), as std::span's constructor of a contiguous range takes a std::string's and a std::string_view's: implicit for
   a span of any length, explicit for a fixed extent, whose count the text's must be.
+- From an object of a program's own class of contiguous elements, one whose `data()` is a pointer, whose `begin()` is
+  a pointer to the same elements, and which has `end()` and `size()`, by the same rule of its elements: implicit for a
+  span of any length, explicit for a fixed extent, whose count the size must be. From a temporary object only a Span
+  of const elements, which views it as long as the temporary lives.
 - From another Span (of U as const U, by the same rule, or of another extent): implicit when the
   count is sure to fit (to any length, or between the same fixed extent), explicit from a span of
   any length to a fixed extent.
 - Deduction, as std::span's guides: `Span(vector)` is a `Span<T>` (`Span<const T>` of a const
   Vector), `Span(list)` of an InitializerList a `Span<const T>`, `Span(array)` of an Array or a
   plain array a `Span<T, N>`, `Span(p, count)` and `Span(first, last)` a `Span<T>`, `Span(text)` of a String a
-  `Span<char>`, of a const String or a StringView a `Span<const char>`.
+  `Span<char>`, of a const String or a StringView a `Span<const char>`, `Span(object)` of a program's own class of
+  contiguous elements a Span of what its `data()` points to.
 - `size()`, `size_bytes()`, `empty()`; `operator[](i)`, `data()`, `begin()`, `end()` (pointers),
   `rbegin()`, `rend()` (from the last element to the first), `front()`, `back()`. Accessing an
   element out of range is a program error, not checked.
@@ -35,9 +40,10 @@ Members:
   over a part; a count of `dynamicExtent` is the rest from offset, as `subspan(offset)`.
 - `element_type`, `value_type`: T; `size_type`: ContainerSize; `iterator`, `pointer`: T*.
 
-*Differences from C++*: the count is a ContainerSize (common.md); a Span of a fixed extent stores its count like any
-other (two words where C++ makes it one); the subspan, first and last that take their counts as
-template arguments are not provided.
+*Differences from C++*: the elements of a program's own class are contiguous when its iterator is a pointer,
+never by an iterator class's `iterator_concept`; the count is a ContainerSize (common.md); a Span of a fixed
+extent stores its count like any other (two words where C++ makes it one); the subspan, first and last that
+take their counts as template arguments are not provided.
 
 # Array<T, N>
 

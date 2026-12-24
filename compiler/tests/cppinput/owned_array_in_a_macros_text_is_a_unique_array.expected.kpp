@@ -1,0 +1,30 @@
+// `std::UniqueArray<T>`, `std::makeUniqueArray<T>` and `std::makeUniqueArrayForOverwrite<T>` in a macro's text are the
+// library's UniqueArray and what makes one, as in a file's own text. (OpenImageIO's OIIO_ALLOCATE_STACK_OR_HEAP: until
+// 2026-12-22 each use declared a std::UniquePtr<u8[]>, whose reset takes no array.)
+
+i32 main()
+{
+  i32 sum = 0;
+  {
+    std::UniqueArray<i32> few_heap;
+    if (3 > 4)
+      few_heap.reset(new i32[3]);
+    else
+      few_heap = std::makeUniqueArray<i32 >(3);
+    i32* few = few_heap.get();
+    std::UniqueArray<u8> many_heap;
+    if (5 > 4)
+      many_heap.reset(new u8[5]);
+    else
+      many_heap = std::makeUniqueArray<u8 >(5);
+    u8* many = many_heap.get();
+    auto unset = std::makeUniqueArrayForOverwrite<i16>(2);
+    std::UniquePtr<i32> one = std::makeUnique<i32>(7);
+    for (i32 i = 0; i < 5; ++i)
+      many[i] = (u8)i;
+    unset[0] = 4;
+    unset[1] = 5;
+    sum = few[0] + few[2] + many[4] + unset[0] + unset[1] + *one;
+  }
+  return sum == 20 ? 0 : 1;
+}

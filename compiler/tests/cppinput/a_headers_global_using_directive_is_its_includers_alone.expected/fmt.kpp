@@ -1,0 +1,8 @@
+// glog's role: a using-declaration at file scope, for every file that includes the header
+namespace fmtlib {
+inline i32 width(i32 value) { return value + 100; }
+}  // namespace fmtlib
+
+private using fmtlib::width;
+
+inline i32 widest() { return width(5); }

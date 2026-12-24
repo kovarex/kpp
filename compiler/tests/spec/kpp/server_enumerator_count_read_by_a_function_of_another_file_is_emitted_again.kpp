@@ -1,0 +1,99 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program (docs/compile-speed.md, "What an edit builds again"): an enumerator added to an enumeration and taken out again changes E::count, which a function of another file reads by its name alone (no read of the enumerators the walk evaluates: codegen folds it to the number): the function, a function template's instance, a global's initializer, a lambda and a member function are emitted again with the new count
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(direct(), " ", countOf<Color>(), " ", GLOBAL, " ", throughLambda(), " ", Holder().get());
+  return 0;
+}
+// expect: 2 20 200 2000 20000
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+i32 direct() { return i32(Color::count); }
+
+template<typename E>
+i32 countOf() { return i32(E::count) * 10; }
+
+i32 GLOBAL = i32(Color::count) * 100;
+
+i32 throughLambda()
+{
+  auto f = [] { return i32(Color::count) * 1000; };
+  return f();
+}
+
+class Holder
+{
+public:
+  i32 get() const { return i32(Color::count) * 10000; }
+};
+//--- step: an enumerator added
+i32 main()
+{
+  std::println(direct(), " ", countOf<Color>(), " ", GLOBAL, " ", throughLambda(), " ", Holder().get());
+  return 0;
+}
+// expect: 3 30 300 3000 30000
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+i32 direct() { return i32(Color::count); }
+
+template<typename E>
+i32 countOf() { return i32(E::count) * 10; }
+
+i32 GLOBAL = i32(Color::count) * 100;
+
+i32 throughLambda()
+{
+  auto f = [] { return i32(Color::count) * 1000; };
+  return f();
+}
+
+class Holder
+{
+public:
+  i32 get() const { return i32(Color::count) * 10000; }
+};
+//--- step: taken out again
+i32 main()
+{
+  std::println(direct(), " ", countOf<Color>(), " ", GLOBAL, " ", throughLambda(), " ", Holder().get());
+  return 0;
+}
+// expect: 2 20 200 2000 20000
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+i32 direct() { return i32(Color::count); }
+
+template<typename E>
+i32 countOf() { return i32(E::count) * 10; }
+
+i32 GLOBAL = i32(Color::count) * 100;
+
+i32 throughLambda()
+{
+  auto f = [] { return i32(Color::count) * 1000; };
+  return f();
+}
+
+class Holder
+{
+public:
+  i32 get() const { return i32(Color::count) * 10000; }
+};

@@ -1,0 +1,29 @@
+// spec: a constant that reads through a reference to a temporary whose full expression has ended (`const Text& text = same(Text(5));`, whose function returns its parameter) is an error that says so ([class.temporary] 6, [expr.const] 5.9)
+// factorio: none; until 2026-12-22 the compiler crashed
+// error: constant_reading_a_temporary_that_ended_is_error.kpp:27: error: the constexpr variable READ is no constant: a read of a temporary, whose lifetime ended
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr ~Text() { this.length = -1; }
+
+  i32 length = 0;
+};
+
+constexpr const Text& same(const Text& text) { return text; }
+
+constexpr i32 read()
+{
+  const Text& text = same(Text(5));
+  return text.length;
+}
+
+constexpr i32 kept()
+{
+  const Text& text = Text(5);
+  return text.length;
+}
+
+constexpr i32 KEPT = kept();
+constexpr i32 READ = read(); // error
+
+i32 main() { return READ + KEPT; }

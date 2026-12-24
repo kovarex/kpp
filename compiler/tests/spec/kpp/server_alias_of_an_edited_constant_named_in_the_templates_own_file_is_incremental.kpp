@@ -1,0 +1,135 @@
+// spec: a compile server's builds after an edit of a constant that an alias names as a template argument (`using Label = Limited<LABEL_SIZE>;`) are incremental and what a build from scratch gives, also where the file of the template code that names the alias is the one that uses it (a member function's return type, a local of a function template): `abcdefg abcdefg` after the first edit
+// found by the visibility lists' thread (2026-12-22): "the evaluator read a changed constant outside any recorded unit", a build from scratch: the first question for a signature under the instance's arguments typed the alias on its way and kept what that read, the constant, as the signature's own, and the code generator's question for the same signature read it again, in no unit; from another file than the template's the code generator had computed the signature anew
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  uses();
+  return 0;
+}
+// expect: abcde abcde
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 5;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  Label make(std::StringView text) const { return Label(text); }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Label title(text);
+  return title.value;
+}
+
+void uses()
+{
+  Namer<i32> namer;
+  std::println(namer.make("abcdefghij").value, " ", title<i8>("abcdefghij"));
+}
+//--- step: the constant edited
+i32 main()
+{
+  uses();
+  return 0;
+}
+// expect: abcdefg abcdefg
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 7;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  Label make(std::StringView text) const { return Label(text); }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Label title(text);
+  return title.value;
+}
+
+void uses()
+{
+  Namer<i32> namer;
+  std::println(namer.make("abcdefghij").value, " ", title<i8>("abcdefghij"));
+}
+//--- step: the constant as it was
+i32 main()
+{
+  uses();
+  return 0;
+}
+// expect: abcde abcde
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 5;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  Label make(std::StringView text) const { return Label(text); }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Label title(text);
+  return title.value;
+}
+
+void uses()
+{
+  Namer<i32> namer;
+  std::println(namer.make("abcdefghij").value, " ", title<i8>("abcdefghij"));
+}

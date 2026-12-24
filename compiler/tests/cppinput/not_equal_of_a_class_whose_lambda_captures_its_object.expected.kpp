@@ -1,0 +1,70 @@
+// A class whose member functions have lambdas that capture the object, `[this]`: its operator!=, and its nested classes',
+// go as any class's do (`a != b` is `!(a == b)` in kpp). The passes that read the converted text took `this` for the
+// object, as kpp's own files have it, where `[this]` is an error: the parse left the class there, and until 2026-12-22 its
+// operators stayed, an error in kpp, with no line for review (abseil's raw_hash_set.h, both iterators of its hash tables).
+
+template<class Element>
+class Table
+{
+public:
+  class Iterator
+  {
+  public:
+    Iterator() = delete;
+    Iterator(const Element* at) : at_(at) {}
+    Iterator& operator++()
+    {
+      ++this->at_;
+      return *this;
+    }
+    const Element& operator*() const { return *this->at_; }
+    friend bool operator==(const Iterator& a, const Iterator& b) { return a.at_ == b.at_; }
+
+  private:
+    const Element* at_;
+  };
+
+  Iterator begin() const { return Iterator(this->elements_); }
+  Iterator end() const { return Iterator(this->elements_ + 3); }
+
+  template<class F>
+  static void forEachSlot(i32 count, F f)
+  {
+    for (i32 i = 0; i < count; ++i)
+      f(i);
+  }
+
+  void fill(Element first)
+  {
+    forEachSlot(3, [&, this](i32 i) {
+      if (i < 3)
+        this->elements_[i] = first + i;
+    });
+  }
+
+  Element sum() const
+  {
+    Element all = 0;
+    auto add = [this, &all](i32 i) { all += this->elements_[i]; };
+    forEachSlot(3, add);
+    return all;
+  }
+
+  bool operator==(const Table& other) const { return this->sum() == other.sum(); }
+
+private:
+  Element elements_[3] = {};
+};
+
+i32 main()
+{
+  Table<i32> a, b;
+  a.fill(1);
+  i32 seen = 0;
+  for (Table<i32>::Iterator i = a.begin(); i != a.end(); ++i)
+    seen = seen * 10 + *i;
+  bool unlike = a != b;
+  b.fill(1);
+  std::print(seen, " ", i32(unlike), " ", i32(a != b), " ", i32(a.sum()), "\n");
+  return seen == 123 && unlike && a == b ? 0 : 1;
+}

@@ -1,0 +1,36 @@
+// cppinput: a global initialized by a brace list in parentheses is a variable, as in C++, where no parameter starts
+// with a `{`: Blender's grease_pencil_add.cc `static std::Array<float3, 175> stroke_positions({float3(-1.281f, 0.0f,
+// -0.315f), ...});` and `static constexpr std::Array<float, 175> stroke_radii({0.038f, ...});`. Until 2026-12-14 the
+// conversion's parse took the parentheses for a function's parameters and lost at the brace, "expected parameter type",
+// so the declarations stayed as C++ wrote them, which kpp reads as functions. The list is written `= {...}`, the
+// object's own, as C++ takes it (a vector's one element too): `= std::Array<f32, 3>({...})`, the type again, as for
+// other arguments, is kpp's error (its braces name no type).
+
+struct float3
+{
+  f32 x, y, z;
+  float3() = delete;
+  float3(f32 x, f32 y, f32 z) : x(x), y(y), z(z) {}
+};
+
+private std::Array<float3, 3> stroke_positions = {float3(1.0f, 2.0f, 3.0f), float3(4.0f, 5.0f, 6.0f),
+                                                  float3(7.0f, 8.0f, 9.0f)};
+private constexpr std::Array<f32, 3> stroke_radii = {0.5f, 1.0f, 1.5f};
+private const std::Vector<i32> sizes = {5};
+
+namespace monkey
+{
+constexpr std::Array<i32, 4> offsets = {0, 2, 5, 9};
+}
+
+i32 main()
+{
+  f32 sum = 0.0f;
+  for (const float3 &p : stroke_positions)
+    sum += p.x + p.y + p.z;
+  i32 total = 0;
+  for (i32 offset : monkey::offsets)
+    total += offset;
+  std::print(std::significant(sum, 6), " ", std::significant(stroke_radii[2], 6), " ", total, " ", i32(sizes.size()), " ", sizes[0], "\n");
+  return sum == 45.0f && total == 16 && sizes.size() == 1 && sizes[0] == 5 ? 0 : 1;
+}

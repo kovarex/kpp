@@ -1,0 +1,91 @@
+// spec: a range-for over a class without both a begin() and an end() member calls the free begin(range) and end(range) that argument-dependent lookup finds, as C++ does ([stmt.ranged] 1): friends defined in the class, those of a class template's instance with its arguments, functions of a base class's namespace; a member of one of the names alone is not asked, and a function of the loop's own namespace takes no range that its class's takes; clang prints the same
+// factorio: none; until 2026-12-22 a friend of a class template and the `auto` of such a loop's variable were refused
+i32 ones[4] = {1, 2, 3, 4};
+
+struct Friendly
+{
+  i32 count = 2;
+
+  friend const i32* begin(const Friendly&) { return ones; }
+  friend const i32* end(const Friendly& range) { return ones + range.count; }
+};
+
+template <typename T> struct Row
+{
+  T cells[2] = {T(5), T(7)};
+
+  friend T* begin(Row& row) { return row.cells; }
+  friend T* end(Row& row) { return row.cells + 2; }
+};
+
+namespace base
+{
+  struct Range { i32 from = 1; };
+  const i32* begin(const Range& range) { return ones + range.from; }
+  const i32* end(const Range&) { return ones + 4; }
+}
+
+namespace derived
+{
+  struct Tail : base::Range {};
+}
+
+struct Named { i32 begin = 3; };
+const i32* begin(const Named& range) { return ones + range.begin; }
+const i32* end(const Named&) { return ones + 4; }
+
+struct Half
+{
+  f64 other = 0;
+
+  f64* begin() { return &this.other; }
+};
+const i32* begin(const Half&) { return ones; }
+const i32* end(const Half&) { return ones + 1; }
+
+template <typename T> i32 sumOf(T range)
+{
+  i32 sum = 0;
+  for (auto value : range)
+    sum += i32(value);
+  return sum;
+}
+
+namespace shop
+{
+  i32 own[1] = {100};
+  const i32* begin(base::Range&) { return own; }
+  const i32* end(base::Range&) { return own + 1; }
+
+  i32 here()
+  {
+    base::Range range;
+    i32 sum = 0;
+    for (i32 value : range)
+      sum += value;
+    return sum;
+  }
+}
+
+i32 main()
+{
+  i32 sum = 0;
+  for (const auto& value : Friendly())
+    sum += value;
+  Row<i32> ints;
+  Row<f64> doubles;
+  for (auto& cell : ints)
+    cell *= 2;
+  std::print(sum);
+  for (auto cell : doubles)
+    std::print(" ", cell / 2);
+  std::print(" ", ints.cells[0], " ", ints.cells[1]);
+  for (i32 value : derived::Tail())
+    std::print(" ", value);
+  for (auto value : Named())
+    std::print(" ", value);
+  for (auto value : Half())
+    std::print(" h", value);
+  std::println(" ", sumOf(Friendly()), " ", sumOf(ints), " ", sumOf(derived::Tail()), " ", shop::here());
+  return 0;
+}

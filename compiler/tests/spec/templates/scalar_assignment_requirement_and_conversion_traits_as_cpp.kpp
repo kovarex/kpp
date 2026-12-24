@@ -1,0 +1,42 @@
+// spec: a requirement's assignment of a scalar, and the conversion traits, hold only where C++ converts the value implicitly ([expr.ass] 3, [over.match.copy] 1, [conv.ptr] 2, [conv.bool] 1, [meta.rel]): an i32 is assigned from no class without an implicit conversion function to it (an empty struct; a bool from a class whose operator bool is explicit) and from one with one; a pointer or an enumeration from no class that converts to an i32; an enumeration from no std::nullptr_t or pointer to a member, and a std::nullptr_t, a pointer to a function or a pointer to a member from no enumeration; a pointer to a function converts to no void*, so std::isConvertible and std::isConstructible of a void* from it are false and `g(&target)` calls g(bool) beside g(void*); a bool is constructible from std::nullptr_t (`bool b(nullptr);`), though it is not convertible from it; clang's output (until 2026-12-14 each requirement and isAssignable of the first held, isConvertible and isConstructible of a void* from a pointer to a function held, isConstructible<bool, std::nullptr_t> did not, and `g(&target)` took g(void*), code generation's error; found by a matrix of the traits over 32 types against clang's, run through the converter)
+struct Empty
+{
+};
+
+struct Counted
+{
+  implicit operator i32() const { return 1; }
+};
+
+struct Flag
+{
+  operator bool() const { return true; }
+};
+
+enum class Mode : i32 { On, Off };
+
+struct Holder
+{
+  i32 x = 0;
+};
+
+using Fn = void (*)();
+using Null = decltype(nullptr);
+using Member = i32 Holder::*;
+
+template<typename T, typename U> concept Assigns = requires (T& t, U u) { t = u; };
+
+void target() {}
+i32 g(void*) { return 1; }
+i32 g(bool) { return 2; }
+
+i32 main()
+{
+  std::println(Assigns<i32, Empty>, " ", Assigns<bool, Flag>, " ", Assigns<i32, Counted>, " ", Assigns<i32*, Counted>, " ", Assigns<Mode, Counted>);
+  std::println(Assigns<Mode, Null>, " ", Assigns<Mode, Member>, " ", Assigns<Null, Mode>, " ", Assigns<Fn, Mode>, " ", Assigns<Member, Mode>, " ",
+               Assigns<Mode, Mode>);
+  std::println(std::isAssignable<i32&, Empty>, " ", std::isAssignable<f64&, Counted>, " ", std::isAssignable<void*&, Counted>);
+  std::println(std::isConvertible<Fn, void*>, " ", std::isConstructible<void*, Fn>, " ", std::isConvertible<i32*, void*>, " ", g(&target));
+  std::println(std::isConstructible<bool, Null>, " ", std::isConvertible<Null, bool>);
+  return 0;
+}

@@ -1,0 +1,22 @@
+// cppinput: a macro whose text is several other macros that are attributes, or nothing, before a declaration (abseil's
+// `#define ABSL_CORD_INTERNAL_NO_SANITIZE ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS ABSL_ATTRIBUTE_NO_SANITIZE_MEMORY`, ceres'
+// `#define CERES_DEPRECATED_EXPORT CERES_EXPORT CERES_DEPRECATED`) is written out at its uses, as one that is one
+// attribute is. It was the constant `const auto NO_SANITIZE = NO_SANITIZE_ADDRESS NO_SANITIZE_MEMORY;`.
+
+// macro written out at its uses: HIDDEN
+// macro written out at its uses: QUIET
+// macro written out at its uses: OLD_EXPORTED
+// macro written out at its uses: NOTHING
+
+private const auto ONE = 1;
+private const auto TWO = (ONE + ONE); // (a constant, as before)
+
+private __attribute__((visibility("hidden"))) __attribute__((no_sanitize_address)) __attribute__((no_sanitize_memory)) i32 substring() { return lib::SUBSTRING; }
+
+struct [[deprecated]] Old
+{
+  i32 value = 4;
+};
+
+ i32 two() { return TWO; }
+i32 main() { return lib::flat() == 3 && substring() == 1 && sizeof(Old) == 4 && two() == 2 ? 0 : 1; }

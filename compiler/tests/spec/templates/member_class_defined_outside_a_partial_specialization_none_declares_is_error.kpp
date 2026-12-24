@@ -1,0 +1,33 @@
+// spec: a member class defined outside a class template whose arguments are no partial specialization's (`template <typename A> class Evaluator<Block<A>, Dense>::Iterator` beside only Evaluator<Block<A>, Sparse>) is an error, as in C++ (clang: "too few template parameters in template redeclaration")
+// error: member_class_defined_outside_a_partial_specialization_none_declares_is_error.kpp:24: error: the definition of Iterator names no partial specialization of Evaluator whose parameters and arguments are its own
+// found 2026-12-20: until then it went to the name's first entry with a scope, Evaluator<Block<A>, Sparse>, silently
+template <typename T, typename Kind>
+struct Evaluator;
+
+template <typename T>
+struct Block
+{
+  using Scalar = T;
+};
+
+struct Dense {};
+struct Sparse {};
+
+template <typename A>
+struct Evaluator<Block<A>, Sparse>
+{
+  class Iterator;
+  using Scalar = A;
+};
+
+template <typename A>
+class Evaluator<Block<A>, Dense>::Iterator
+{
+public:
+  Scalar value() const { return Scalar(3); }
+};
+
+i32 main()
+{
+  return 0;
+}

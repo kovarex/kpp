@@ -72,7 +72,7 @@ auto codegen::Emitter::queueInstantiation(FunctionDecl* f, const TemplateArgs& a
   // In the module its name hashes to: spread evenly, and the same module whoever asks first (the
   // first requester's module piled most of the library's instantiations into one module that
   // clang then took 7 s at -O0 and 224 s at -O2 on, alone).
-  unsigned module = moduleCount <= 1 ? 0 : sh.emissionModule(std::hash<std::string>()(name));
+  unsigned module = moduleCount <= 1 ? 0 : sh.homeModule(name);
   worklist.push_back({f, args, classTy, module, currentFunctionName, name, currentDepth + 1, currentContext, nullptr, std::move(spelled)});
 }
 
@@ -103,15 +103,15 @@ auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, 
   };
   for (Decl* p : f->templateParams)
     if (!static_cast<TemplateParamDecl*>(p)->isPack && !usable(boundTo(p)))
-      return "the function template " + qualifiedName(f) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name) +
+      return "the function template " + writtenName(f) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name) +
              (boundTo(p) ? " (" + types.toString(boundTo(p), &symbols) + ")" : std::string());
   if (classTy && !usable(classTy))
-    return qualifiedName(f) + " of " + types.toString(classTy, &symbols) + ", a class not instantiated";
+    return writtenName(f) + " of " + types.toString(classTy, &symbols) + ", a class not instantiated";
   if (!classTy)
     if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl && !(owner->flags & DF_Specialization))
       for (Decl* p : owner->templateParams)
         if (!usable(boundTo(p)))
-          return qualifiedName(f) + " of the class template " + qualifiedName(owner) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name);
+          return writtenName(f) + " of the class template " + writtenName(owner) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name);
   return {};
 }
 
@@ -158,6 +158,12 @@ static bool namesCLongDouble(const Type* t, int depth = 0)
   }
 }
 
+auto codegen::Emitter::cLongDoubleHere() -> std::string
+{
+  return std::string("C's long double is ") + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name +
+         ", kpp's is double (design.md, \"Targets and hosts\")";
+}
+
 auto codegen::Emitter::definedInKpp(FunctionDecl* f, const TemplateArgs& args) -> bool
 {
   Decl* d = global.definitionOf(f, args);
@@ -197,7 +203,7 @@ auto codegen::Emitter::callersFrame() -> std::string
   if (declaredNames.claim("@llvm.frameaddress.p0"))
     decls += "declare ptr @llvm.frameaddress.p0(i32 immarg)\n";
   std::string r = newTemp();
-  fn += "  " + r + " = call ptr @llvm.frameaddress.p0(i32 0)\n";
+  append(fn, "  ", r, " = call ptr @llvm.frameaddress.p0(i32 0)\n");
   return r;
 }
 
@@ -219,7 +225,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
   // double(double), silently: FreeBSD's floorl(2.5) printed garbage; until 2026-11-09 a kpp
   // declaration's too: fabsl(-2.5) gave -2.5 on Linux, the library's strtold 0 for "0.125").
   // (Apple's arm64 has long double as double, as Windows does: nothing to refuse there)
-  if (!sh.target.windows() && !(sh.target.mac() && sh.target.arm64()) && isCFunction(f))
+  if (!sh.target.longDoubleIsDouble() && isCFunction(f))
   {
     bool longDouble = namesCLongDouble(f->returnType);
     for (Decl* p : f->params)
@@ -230,7 +236,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     if (longDouble && !cDefinition)
       cDefinition = !definedInKpp(f, args);
     if (longDouble && cDefinition)
-      fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): C's long double is " + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name + ", kpp's is double (design.md, \"Targets and hosts\")");
+      fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): " + cLongDoubleHere());
   }
   // On Windows a setjmp takes its caller's frame, which longjmp unwinds to, as a hidden second argument: MSVC's setjmp.h
   // `#define setjmp _setjmp` and `int _setjmp(jmp_buf)`, whose call clang makes _setjmp(buf, frame address)
@@ -249,12 +255,13 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
       fail(at ? at : f, "the address of " + sym(f->name.last().symbol) + " on Windows: a call through it would not pass its caller's frame, which a "
                         "setjmp takes there as a hidden argument (design.md 5, \"setjmp\")");
   }
-  std::string key = functionName(f, args, classTy);
+  std::string_view key = functionName(f, args, classTy);
   if (auto mine = usedFunctions.find(key); mine != usedFunctions.end())
   {
+    std::string name(mine->second.name(key));
     if (mine->second.instantiation)
-      noteRequest(mine->second.name);
-    return mine->second.name;
+      noteRequest(name);
+    return name;
   }
   // Never a symbol for a template's function that is no instantiation: an error at the use,
   // which the headline counts, not an undefined name at the link.
@@ -262,7 +269,10 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     unsupported(at ? at : f, "emitting " + why);
   lastUseInstantiates = false;
   std::string name = useFunctionOnce(f, args, classTy);
-  usedFunctions.emplace(std::move(key), UsedFunction{name, lastUseInstantiates});
+  if (name == key)
+    usedFunctions.emplace(key, UsedFunction{{}, lastUseInstantiates, false});
+  else
+    usedFunctions.emplace(key, UsedFunction{name, lastUseInstantiates, true});
   return name;
 }
 
@@ -272,9 +282,10 @@ auto codegen::Emitter::definitionArguments(FunctionDecl* f, FunctionDecl* def, c
   if (def == f)
     return defArgs;
   Decl* owner = global.owningClass(f);
-  Span<Decl*> classParams; // a nested class's are the enclosing template's (`Outer<K, V>::Inner::load`)
-  for (Decl* o = owner; o && (o->kind == NodeKind::ClassDecl || o->kind == NodeKind::EnumDecl) && classParams.empty(); o = o->parent)
-    classParams = o->templateParams;
+  // (a nested class's are the enclosing template's, `Outer<K, V>::Inner::load`; a nested class template's those and its own,
+  // `template<typename T> template<typename U> U Box<T>::Inner<U>::get() const`, until 2026-12-22 its own alone: "codegen does
+  // not support the type U (a template parameter)")
+  Span<Decl*> classParams = instanceParamsOf(owner);
   size_t classCount = def->templateParams.size() > f->templateParams.size() ? def->templateParams.size() - f->templateParams.size() : 0;
   if (classCount == classParams.size() && classCount + f->templateParams.size() <= def->templateParams.size())
   {
@@ -411,7 +422,7 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   const char* twice = isCFunction(f) && cReturnsTwice(f) ? " returns_twice" : "";
   if (takesCallersFrame(f))
     params += ", ptr";
-  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")" + twice + "\n";
+  append(decls, "declare", std::string(s.resultExtension), " ", returnType, " ", name, "(", params, ")", twice, "\n");
   return name;
 }
 
@@ -443,9 +454,23 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
   Decl* def = global.definitionOf(e->decl);
   auto* en = static_cast<EnumDecl*>(def ? def : e->decl);
   std::string k = llType(enumUnderlying(e), c);
+  std::string name = enumNameFunction(en, e, c);
+  std::string r = newTemp();
+  emitCall(r + " = ", "ptr " + name + "(" + k + " " + v.text + ")", false);
+  return {r, charPointer};
+}
+
+auto codegen::Emitter::enumNameFunctionName(EnumDecl* en, const Ty* e) -> std::string
+{
   // (An enumeration of a class template's: each instance has its values, and a function of its own. One in a specialisation:
   // the specialisation's arguments, `Box<T*>::Kind` beside Box's own, withSpecialisationArgs.)
-  std::string name = "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+  return "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+}
+
+auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> std::string
+{
+  std::string k = llType(enumUnderlying(e), at);
+  std::string name = enumNameFunctionName(en, e);
   if (declaredNames.claim(name))
   {
     emittingShared = true;
@@ -460,17 +485,15 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
         if (!seen.insert(value).second)
           continue;
         std::string l = "e" + std::to_string(i++);
-        cases += "    " + k + " " + value + ", label %" + l + "\n";
-        blocks += l + ":\n  ret ptr " + cStringConstant(sym(x->name)) + "\n";
+        append(cases, "    ", k, " ", value, ", label %", l, "\n");
+        append(blocks, l, ":\n  ret ptr ", cStringConstant(sym(x->name)), "\n");
       }
-    shared += "$" + name.substr(1) + " = comdat any\n"
-              "define linkonce_odr ptr " + name + "(" + k + " %v) comdat {\nentry:\n  switch " + k + " %v, label %other [\n" + cases +
-              "  ]\n" + blocks + "other:\n  ret ptr null\n}\n";
+    append(shared, "$", name.substr(1), " = comdat any\n"
+              "define linkonce_odr ptr ", name, "(", k, " %v) comdat {\nentry:\n  switch ", k, " %v, label %other [\n", cases,
+              "  ]\n", blocks, "other:\n  ret ptr null\n}\n");
     emittingShared = false;
   }
-  std::string r = newTemp();
-  emitCall(r + " = ", "ptr " + name + "(" + k + " " + v.text + ")", false);
-  return {r, charPointer};
+  return name;
 }
 
 auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy) -> void
@@ -490,7 +513,7 @@ auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, con
       {
         std::string value = std::to_string(enumeratorValue(static_cast<EnumeratorDecl*>(d), et));
         if (seen.insert(value).second)
-          cases += "    " + k + " " + value + ", label %valid\n";
+          append(cases, "    ", k, " ", value, ", label %valid\n");
       }
     shared += "$" + name.substr(1) + " = comdat any\n"
               "define linkonce_odr" + std::string(narrowExtension(types.boolType())) + " i1 " + name + "(ptr %this) comdat {\nentry:\n  %v = load " + k +
@@ -506,8 +529,8 @@ auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, con
       if (!seen.insert(value).second)
         continue;
       std::string l = "e" + std::to_string(i++);
-      cases += "    " + k + " " + value + ", label %" + l + "\n";
-      blocks += l + ":\n  ret ptr " + cStringConstant(sym(en->name)) + "\n";
+      append(cases, "    ", k, " ", value, ", label %", l, "\n");
+      append(blocks, l, ":\n  ret ptr ", cStringConstant(sym(en->name)), "\n");
     }
   shared += "$" + name.substr(1) + " = comdat any\n"
             "define linkonce_odr ptr " + name + "(ptr %this) comdat {\nentry:\n  %v = load " + k + ", ptr %this\n  switch " + k +
@@ -528,7 +551,7 @@ auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>
     return nullptr;
   const Ty* cls = global.hiddenFriendClass(f, argTypes);
   if (!cls)
-    unsupported(at, "a call of " + qualifiedName(f) + ", a friend function of a class template, whose instance the arguments do not name");
+    unsupported(at, "a call of " + writtenName(f) + ", a friend function of a class template, whose instance the arguments do not name");
   return canonicalClass(cls, at);
 }
 
@@ -553,7 +576,7 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
   if (!f->templateParams.empty())
   {
     if (!call || call->templateArgCount != f->templateParams.size())
-      unsupported(at, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+      unsupported(at, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
     bool hasUnknown = false;
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
@@ -683,25 +706,25 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
     if (fence)
     {
       if (!o[0].empty())
-        fn += std::string("  fence ") + (op == "signal_fence" ? "syncscope(\"singlethread\") " : "") + o[0] + "\n";
+        append(fn, std::string("  fence "), (op == "signal_fence" ? "syncscope(\"singlethread\") " : ""), o[0], "\n");
       return "";
     }
     std::string r = newTemp();
     if (op == "load")
-      fn += "  " + r + " = load atomic " + ty + ", ptr " + p + " " + o[0] + align + "\n";
+      append(fn, "  ", r, " = load atomic ", ty, ", ptr ", p, " ", o[0], align, "\n");
     else if (op == "store")
     {
-      fn += "  store atomic " + ty + " " + operands[0] + ", ptr " + p + " " + o[0] + align + "\n";
+      append(fn, "  store atomic ", ty, " ", operands[0], ", ptr ", p, " ", o[0], align, "\n");
       return "";
     }
     else if (op == "cas")
     {
       std::string pair = newTemp();
-      fn += "  " + pair + " = cmpxchg ptr " + p + ", " + ty + " " + operands[1] + ", " + ty + " " + operands[0] + " " + o[0] + " " + o[1] + align + "\n";
-      fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+      append(fn, "  ", pair, " = cmpxchg ptr ", p, ", ", ty, " ", operands[1], ", ", ty, " ", operands[0], " ", o[0], " ", o[1], align, "\n");
+      append(fn, "  ", r, " = extractvalue { ", ty, ", i1 } ", pair, ", 0\n");
     }
     else
-      fn += "  " + r + " = atomicrmw " + rmw.at(op) + " ptr " + p + ", " + ty + " " + operands[0] + " " + o[0] + align + "\n";
+      append(fn, "  ", r, " = atomicrmw ", rmw.at(op), " ptr ", p, ", ", ty, " ", operands[0], " ", o[0], align, "\n");
     return r;
   };
 
@@ -716,7 +739,7 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
       std::string v = emit(chosen);
       results.push_back({v, currentBlock});
       if (anyRuntime)
-        fn += "  br label %" + endL + "\n";
+        append(fn, "  br label %", endL, "\n");
       return;
     }
     const Names& names = *tables[k];
@@ -739,10 +762,10 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
         blocks.push_back({llvm, newLabel("atomic.order")});
         found = blocks.end() - 1;
       }
-      cases += " i32 " + std::to_string(v) + ", label %" + found->second;
+      append(cases, " i32 ", decimal(v), ", label %", found->second);
     }
     auto seqCst = std::find_if(blocks.begin(), blocks.end(), [](const auto& b) { return b.first == "seq_cst"; });
-    fn += "  switch i32 " + runtime[k] + ", label %" + seqCst->second + " [" + cases + " ]\n";
+    append(fn, "  switch i32 ", runtime[k], ", label %", seqCst->second, " [", cases, " ]\n");
     for (const auto& [llvm, label] : blocks)
     {
       startBlock(label);
@@ -763,8 +786,8 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
   startBlock(endL);
   std::string r = newTemp(), incoming;
   for (const auto& [v, block] : results)
-    incoming += std::string(incoming.empty() ? "" : ", ") + "[ " + v + ", %" + block + " ]";
-  fn += "  " + r + " = phi " + ty + " " + incoming + "\n";
+    append(incoming, std::string(incoming.empty() ? "" : ", "), "[ ", v, ", %", block, " ]");
+  append(fn, "  ", r, " = phi ", ty, " ", incoming, "\n");
   return Value{r, valueTy};
 }
 
@@ -1034,7 +1057,7 @@ auto codegen::Emitter::inlineSlot(const std::string& key, const std::string& typ
   if (slot.empty())
   {
     slot = "%inl" + std::to_string(temp++);
-    allocas += "  " + slot + " = alloca " + type + "\n";
+    append(allocas, "  ", slot, " = alloca ", type, "\n");
   }
   return slot;
 }
@@ -1086,7 +1109,7 @@ auto codegen::Emitter::inlinedBody(FunctionDecl* f, const TemplateArgs& args, co
   if ((ret->isReference() || types.unqualified(ret)->kind == TyKind::Pointer) && std::find(bound.begin(), bound.end(), result.text) != bound.end())
   {
     std::string fresh = newTemp();
-    fn += "  " + fresh + " = getelementptr i8, ptr " + result.text + ", i64 0\n";
+    append(fn, "  ", fresh, " = getelementptr i8, ptr ", result.text, ", i64 0\n");
     result.text = fresh;
   }
   return result;
@@ -1144,7 +1167,7 @@ auto codegen::Emitter::holdTestCall(const FunctionDecl* f) -> std::string
   if (f->testCode != 2)
     return {};
   std::string held = newTemp();
-  allocas += "  " + held + " = alloca { ptr, i32, i32 }\n";
+  append(allocas, "  ", held, " = alloca { ptr, i32, i32 }\n");
   emitCall("", "void @kpp_test_hold(ptr " + held + ")", false);
   return held;
 }
@@ -1222,7 +1245,7 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
   if (checkedArguments.empty())
     return;
   std::string showL = newLabel("check.values"), goL = newLabel("check.go");
-  fn += "  br i1 " + cond + ", label %" + goL + ", label %" + showL + "\n";
+  append(fn, "  br i1 ", cond, ", label %", goL, ", label %", showL, "\n");
   startBlock(showL);
   for (const CheckedArgument& kept : checkedArguments)
   {
@@ -1236,8 +1259,8 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
     if (!kept.scalar.empty())
     {
       value = newTemp();
-      allocas += "  " + value + " = alloca " + kept.scalar + "\n";
-      fn += "  store " + kept.scalar + " " + kept.value + ", ptr " + value + "\n";
+      append(allocas, "  ", value, " = alloca ", kept.scalar, "\n");
+      append(fn, "  store ", kept.scalar, " ", kept.value, ", ptr ", value, "\n");
     }
     emitCall("", "void " + useFunction(show, args, nullptr, at) + "(" + (kept.type ? "ptr " + value : std::string()) + ")", true);
   }
@@ -1255,7 +1278,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (global.closureOfCallOperator(f))
     unsupported(at, "a call of a lambda's call operator by its name, through a class derived from its closure");
   if ((f->flags & DF_Delete) && global.definitionOf(f, args) == f) // a deleted template's explicit specialisation is no deleted function
-    unsupported(at, "a call to the deleted function " + qualifiedName(f));
+    unsupported(at, "a call to the deleted function " + writtenName(f));
   if (global.isExternC(f))
     if (std::optional<Value> v = atomicBuiltin(f, callArgs, at))
       return *v;
@@ -1277,7 +1300,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (!(f->flags & DF_Variadic) && leading.size() + callArgs.size() > f->params.size() &&
       std::none_of(f->params.begin(), f->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; }) &&
       std::none_of(callArgs.begin(), callArgs.end(), [&](Expr* e) { return isPackExpansion(e); }))
-    unsupported(at, "a call to " + qualifiedName(f) + " with " + std::to_string(leading.size() + callArgs.size()) + " arguments, which takes " +
+    unsupported(at, "a call to " + writtenName(f) + " with " + std::to_string(leading.size() + callArgs.size()) + " arguments, which takes " +
                       std::to_string(f->params.size()) + " (and the overload resolution let it through)",
                 std::none_of(callArgs.begin(), callArgs.end(), [&](Expr* e) { return e && holdsCheckerError(e); }));
   // A call whose arguments the checker matched by type (design.md 32) holds a DefaultArgumentExpr for each default
@@ -1312,7 +1335,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   {
     if (thisArg.empty())
       unsupported(at, "a method call without an object");
-    argText += "ptr " + thisArg;
+    append(argText, "ptr ", thisArg);
     ++slot;
   }
   std::string resultAddr = sret;
@@ -1331,7 +1354,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
       resultTemp = true;
     }
     if (cResult.inMemory)
-      argText += std::string(argText.empty() ? "" : ", ") + cSlotArgument(cFunction ? ret : nullptr, at) + resultAddr;
+      append(argText, std::string(argText.empty() ? "" : ", "), cSlotArgument(cFunction ? ret : nullptr, at), resultAddr);
     ++slot;
   }
   // The arguments with their types (a variadic one's its own), each as argumentText gives it; a C
@@ -1347,13 +1370,13 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   {
     auto* pd = static_cast<ParamDecl*>(f->params[i]);
     if (!pd->defaultValue)
-      unsupported(at, "a call to " + qualifiedName(f) + " without an argument for its parameter " +
+      unsupported(at, "a call to " + writtenName(f) + " without an argument for its parameter " +
                         (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(i + 1)) + " (and the overload resolution let it through)");
     if (!instance)
       instance = args.empty() ? f : global.instanceBody(f, args, classTy);
     Expr* value = i < instance->params.size() ? static_cast<ParamDecl*>(instance->params[i])->defaultValue : nullptr;
     if (!value)
-      unsupported(at, "the default argument of " + qualifiedName(f) + " missing from its instantiation");
+      unsupported(at, "the default argument of " + writtenName(f) + " missing from its instantiation");
     if (instance != f)
       global.defaultArgumentUsed(static_cast<ParamDecl*>(instance->params[i])); // (its errors, which the instance's walk found, count)
     if (value->kind == NodeKind::CallerExpr)
@@ -1437,10 +1460,12 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (cFunction)
     lowerCArguments(argList, s.hasSret && cResult.inMemory, at);
   for (auto& [t, text] : argList)
-    argText += std::string(argText.empty() ? "" : ", ") + text;
+    append(argText, std::string(argText.empty() ? "" : ", "), text);
   if (cFunction && indirect.empty() && takesCallersFrame(f))
-    argText += ", ptr " + callersFrame(); // (a setjmp on Windows: useFunction's comment)
+    append(argText, ", ptr ", callersFrame()); // (a setjmp on Windows: useFunction's comment)
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
+  if (!s.variadic && position > s.paramTys.size())
+    tooManyArguments(at, provided, s.paramTys.size() - slot);
   // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
   // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
   // `template<typename... A> d(A... a, i32 x = 7)` none, `d<i32, i32>(1, 2)` two before x's default). Until 2026-11-30 a
@@ -1460,7 +1485,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     {
       const Ty* pt = position < s.paramTys.size() ? s.paramTys[position] : nullptr;
       std::string text = defaultArgument(i, pt);
-      argText += std::string(argText.empty() ? "" : ", ") + text;
+      append(argText, std::string(argText.empty() ? "" : ", "), text);
       passed.push_back(text);
       ++position;
     }
@@ -1486,7 +1511,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
         if (cResult.parts.size() > 1)
         {
           part = newTemp();
-          fn += "  " + part + " = extractvalue " + returnType + " " + r + ", " + std::to_string(i) + "\n";
+          append(fn, "  ", part, " = extractvalue ", returnType, " ", r, ", ", decimal(i), "\n");
         }
         // (each part's type covers exactly the struct's bytes it holds: i32 for the last four; AAPCS64's
         // wider ones are stored narrowed)
@@ -1637,7 +1662,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       if (op == P::EqEq)
         return eq;
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + eq.text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", eq.text, ", true\n");
       return {r, types.boolType(), false};
     }
     if (op == P::Spaceship)
@@ -1647,7 +1672,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       return orderingObject(memberwiseOrder(thisArg, src, t, at), at);
     }
   }
-  unsupported(at, "the defaulted function " + qualifiedName(f));
+  unsupported(at, "the defaulted function " + writtenName(f));
 }
 
 auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
@@ -1662,7 +1687,7 @@ auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& 
       return;
     }
     std::string r = newTemp();
-    fn += "  " + r + " = and i1 " + result + ", " + v + "\n";
+    append(fn, "  ", r, " = and i1 ", result, ", ", v, "\n");
     result = r;
   };
   for (auto& [baseDef, index] : info.bases)
@@ -1717,28 +1742,28 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
   if (!t->count || !t->inner)
     unsupported(at, "a defaulted comparison of an array member without its length");
   std::string slot = "%equal" + std::to_string(temp++), index = "%index" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i1\n  " + index + " = alloca i64\n";
-  fn += "  store i1 true, ptr " + slot + "\n  store i64 0, ptr " + index + "\n";
+  append(allocas, "  ", slot, " = alloca i1\n  ", index, " = alloca i64\n");
+  append(fn, "  store i1 true, ptr ", slot, "\n  store i64 0, ptr ", index, "\n");
   std::string arrayType = llType(t, at);
   std::string cond = newLabel("arrayequal.cond"), body = newLabel("arrayequal.body"), next = newLabel("arrayequal.next"), done = newLabel("arrayequal.done");
   emitBranch(cond);
   startBlock(cond);
   std::string i = newTemp(), more = newTemp();
-  fn += "  " + i + " = load i64, ptr " + index + "\n";
-  fn += "  " + more + " = icmp ult i64 " + i + ", " + std::to_string(t->count) + "\n";
-  fn += "  br i1 " + more + ", label %" + body + ", label %" + done + "\n";
+  append(fn, "  ", i, " = load i64, ptr ", index, "\n");
+  append(fn, "  ", more, " = icmp ult i64 ", i, ", ", decimal(t->count), "\n");
+  append(fn, "  br i1 ", more, ", label %", body, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(body);
   std::string ea = newTemp(), eb = newTemp();
-  fn += "  " + ea + " = getelementptr inbounds " + arrayType + ", ptr " + a + ", i64 0, i64 " + i + "\n";
-  fn += "  " + eb + " = getelementptr inbounds " + arrayType + ", ptr " + b + ", i64 0, i64 " + i + "\n";
+  append(fn, "  ", ea, " = getelementptr inbounds ", arrayType, ", ptr ", a, ", i64 0, i64 ", i, "\n");
+  append(fn, "  ", eb, " = getelementptr inbounds ", arrayType, ", ptr ", b, ", i64 0, i64 ", i, "\n");
   Value same = partsEqual(ea, eb, t->inner, at);
-  fn += "  store i1 " + same.text + ", ptr " + slot + "\n";
-  fn += "  br i1 " + same.text + ", label %" + next + ", label %" + done + "\n";
+  append(fn, "  store i1 ", same.text, ", ptr ", slot, "\n");
+  append(fn, "  br i1 ", same.text, ", label %", next, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(next);
   std::string i2 = newTemp();
-  fn += "  " + i2 + " = add i64 " + i + ", 1\n  store i64 " + i2 + ", ptr " + index + "\n";
+  append(fn, "  ", i2, " = add i64 ", i, ", 1\n  store i64 ", i2, ", ptr ", index, "\n");
   emitBranch(cond);
   startBlock(done);
   return load(slot, types.boolType(), at);
@@ -1798,6 +1823,8 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = findMemberFunction(t, "operator==", argTypes, t, at, &foundIn);
+  if (freeOperatorBeats(op, foundIn, P::EqEq, argTypes[0], argTypes[0], at))
+    op = nullptr;
   if (op && !(op->flags & DF_Default))
   {
     TemplateArgs args = global.classArgsOf(foundIn);
@@ -1824,8 +1851,17 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
     return typedUnionEqual(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
   const Ty* orderIn = nullptr;
   FunctionDecl* order = op ? nullptr : findMemberFunction(t, "operator<=>", argTypes, t, at, &orderIn, true);
+  // Its defaulted == (its own, or the one its defaulted <=> implies): one that t inherits compares the base's parts alone, as
+  // a call of it does (defaultedCall). Until 2026-12-22 the whole objects: a defaulted == of a class holding two of a class
+  // derived from the one that declares it told them unequal by the derived class's own members, silently.
   if (op || (order && (order->flags & DF_Default)))
-    return memberwiseEqual(a, b, t, at); // its defaulted == (its own, or the one its defaulted <=> implies)
+  {
+    const Ty* of = op ? foundIn : orderIn;
+    std::string l = a, r = b;
+    if (of && canonicalClass(t, at) != of && !(baseAddress(t, of, a, l, at) && baseAddress(t, of, b, r, at)))
+      unsupported(at, "a defaulted comparison of a class that has its base twice");
+    return memberwiseEqual(l, r, of ? of : t, at);
+  }
   // A union enum's alternative written as an anonymous struct (`{Close, struct { Browsing browsing; }}`), which can
   // declare no == of its own, compares member-wise as a defaulted == would (design.md 8.5).
   if (ClassDecl* def = classDef(t->decl, at); def && !def->name.empty() && !alternativeStructShown(def, symbols.name(def->name.last().symbol)).empty())
@@ -1862,8 +1898,8 @@ auto codegen::Emitter::vectorFromList(Span<Expr*> values, const Ty* t, Node* at)
     Value lane = values[i]->kind == NodeKind::BraceInitExpr ? braceScalar(static_cast<BraceInitExpr*>(values[i]), t->inner, at)
                                                             : convert(rvalue(values[i]), t->inner, at);
     std::string next = newTemp();
-    fn += "  " + next + " = insertelement " + llType(t, at) + " " + vector + ", " + llType(t->inner, at) + " " + lane.text + ", i32 " +
-          std::to_string(i) + "\n";
+    append(fn, "  ", next, " = insertelement ", llType(t, at), " ", vector, ", ", llType(t->inner, at), " ", lane.text, ", i32 ",
+          decimal(i), "\n");
     vector = next;
   }
   return {vector, t};
@@ -2076,8 +2112,8 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       // the reference can bind to.
       Value fp = convert(rvalue(arg), referenced, at);
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  store ptr " + fp.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", fp.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
     }
     // `const double&` given an int (`Constant(const double&)` built from 2): the reference
@@ -2091,8 +2127,8 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       const Ty* to = types.unqualified(referenced);
       Value v = convert(rvalue(arg), to, at);
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca " + llType(to, at) + "\n";
-      fn += "  store " + llType(to, at) + " " + v.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ", llType(to, at), "\n");
+      append(fn, "  store ", llType(to, at), " ", v.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
     }
     // A class whose conversion operator gives an lvalue of T (ValueComparePointer's `operator T*&()`
@@ -2194,7 +2230,19 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
       return parameter(copy);
     }
+    if (argTy && isClass(pt) && classKey(argTy) != classKey(pt) && movableObject(arg) && !typedUnionOf(pt, at))
+    {
+      // An object that ends, of a derived class (`take(makePage())`: its base part is moved) or of one with a conversion
+      // function, whose result alone says whether it is moved: `take(move(holder))` copies what an
+      // `operator const Text&()` refers to, as `Text t = move(holder);` does.
+      std::string copy = newObjectSlot(pt, at);
+      Expr* one = arg;
+      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
+      return parameter(copy);
+    }
     Value v = rvalue(arg);
+    if (arg->ty && arg->ty->isReference())
+      v.isTemporary = false; // (`take(static_cast<const T&>(make()))`: an lvalue, which the parameter is a copy of)
     if (!isAggregate(v.ty))
     {
       // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,
@@ -2213,6 +2261,13 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     }
     if (isClass(v.ty) && isClass(pt) && classKey(v.ty) != classKey(pt))
       v = convert(v, types.unqualified(pt), at); // a base, or a conversion operator
+    if (isClass(v.ty) && isLambda(pt))
+    {
+      // A class derived from the closure type: its base's copy, never the derived object's first bytes, and never the
+      // derived temporary itself as the parameter (it is destroyed as a whole).
+      v = convert(v, types.unqualified(pt), at);
+      v.isTemporary = false;
+    }
     if (isLambda(pt))
       requireSameClosure(v.ty, pt, false, at); // (`take(l2)` with `take(decltype(l1))`: an error, never l2's bytes as l1's)
     if (isLambda(pt) && v.isTemporary)
@@ -2280,7 +2335,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     if (sh.target.windows() && (size == 1 || size == 2 || size == 4 || size == 8))
     {
       std::string bits = newTemp(), ty = "i" + std::to_string(size * 8);
-      fn += "  " + bits + " = load " + ty + ", ptr " + copy + "\n";
+      append(fn, "  ", bits, " = load ", ty, ", ptr ", copy, "\n");
       return ty + " " + bits;
     }
     return "ptr " + copy;
@@ -2308,9 +2363,9 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
   return llType(a.ty, at) + " " + a.text;
 }
 
-auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
+auto codegen::Emitter::designated(Expr* e) -> Expr*
 {
-  for (;;) // as GlobalScope's designatedBitField: `(x.f)`, `++x.f`, `x.f = v`, `(a, x.f)` (built-in operators)
+  for (;;) // `(x.f)`, `++x.f`, `x.f = v`, `(a, x.f)`
     if (e && e->kind == NodeKind::ParenExpr)
       e = static_cast<ParenExpr*>(e)->inner;
     else if (auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
@@ -2320,7 +2375,12 @@ auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
              b && !b->isKeyword && b->call != OperatorCall::Function && (isAssignment(P(b->op)) || P(b->op) == P::Comma))
       e = P(b->op) == P::Comma ? b->rhs : b->lhs;
     else
-      break;
+      return e;
+}
+
+auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
+{
+  e = designated(e);
   Decl* d = !e ? nullptr : e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->resolved
                          : e->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(e)->resolved
                                                             : nullptr;
@@ -2329,42 +2389,30 @@ auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
 
 auto codegen::Emitter::bindingDesignator(Expr* e) -> Expr*
 {
-  for (;;) // as bitFieldDesignator walks
-    if (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    else if (auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
-             u && !u->isKeyword && !u->postfix && u->call != OperatorCall::Function && (P(u->op) == P::PlusPlus || P(u->op) == P::MinusMinus))
-      e = u->operand;
-    else if (auto* b = e && e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
-             b && !b->isKeyword && b->call != OperatorCall::Function && (isAssignment(P(b->op)) || P(b->op) == P::Comma))
-      e = P(b->op) == P::Comma ? b->rhs : b->lhs;
-    else
-      break;
+  e = designated(e);
   return e && e->kind == NodeKind::NameExpr ? e : nullptr;
 }
 
-auto codegen::Emitter::namesBitField(Expr* e) -> bool
+auto codegen::Emitter::bindsBitField(Expr* e) -> bool
 {
-  for (;;) // `(x.f)`; `++x.f` and `x.f = v`, lvalues naming the field too
-    if (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    else if (e && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && !static_cast<UnaryExpr*>(e)->postfix &&
-             (P(static_cast<UnaryExpr*>(e)->op) == P::PlusPlus || P(static_cast<UnaryExpr*>(e)->op) == P::MinusMinus))
-      e = static_cast<UnaryExpr*>(e)->operand;
-    else if (e && e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword && isAssignment(P(static_cast<BinaryExpr*>(e)->op)))
-      e = static_cast<BinaryExpr*>(e)->lhs;
-    else
-      break;
-  Decl* d = !e ? nullptr : e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->resolved
-                         : e->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(e)->resolved
-                                                            : nullptr;
-  return d && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield;
+  e = designated(e);
+  if (e && e->kind == NodeKind::HeldExpr)
+    return bindsBitField(static_cast<HeldExpr*>(e)->holder->inner); // (`x.f ?: other`)
+  if (e && e->kind == NodeKind::ConditionalExpr)
+  {
+    // Until 2026-12-22 no bit-field: `const u32& r = first ? x.f : y.f;` read the unit that holds the field and its neighbours.
+    auto* c = static_cast<ConditionalExpr*>(e);
+    if (Expr* beside = branchBesideThrow(c))
+      return bindsBitField(beside);
+    return c->ty && (c->ty->isReference() || isLvalueExpression(c)) && (bindsBitField(c->then ? c->then : c->cond) || bindsBitField(c->else_));
+  }
+  return bitFieldDesignator(e) || bindingBitfield(bindingDesignator(e));
 }
 
-auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner) -> const Ty*
+auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs) -> const Ty*
 {
-  TemplateArgs classArgs = global.classArgsOf(owner);
-  ArgsScope scope(*this, &classArgs);
+  TemplateArgs args = !opArgs || opArgs->pairs.empty() || op->templateParams.empty() ? global.classArgsOf(owner) : *opArgs;
+  ArgsScope scope(*this, &args);
   const Ty* fnTy = declType(op);
   return fnTy ? fnTy->inner : nullptr;
 }
@@ -2413,13 +2461,20 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
   {
     Value converted = convert(rvalue(value), want, at, explicitToo);
     std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
-    fn += "  store " + llType(want, at) + " " + converted.text + ", ptr " + slot + "\n";
+    append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
     return slot;
   };
   // `const uint8_t& bound = data.progress;`: a temporary holding the bit-field's value, as C++
   // binds it (the field has no address; its storage unit's holds its neighbours too).
   if (bindsBitField(value) && want->isKnown() && !types.isDependent(want) && scalar(want))
+  {
+    // (a non-const lvalue reference binds no bit-field, [dcl.init.ref] 5: until 2026-12-21 `u16& r = e.bits; r = 7;` changed
+    // a temporary, silently)
+    if (refTy->kind == TyKind::LRef && !referenced->isConst)
+      fail(at, "the reference of type " + types.toString(refTy, &symbols) + " given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, "
+                   "[dcl.init.ref] 5), and it would change a temporary of its value");
     return temporary();
+  }
   // `int& r = object;`, `const int& r = object;`: the lvalue its conversion operator gives, else a
   // temporary of what it gives by value. (Until 2026-11-06 the object's own address, read as an
   // int: its first member's value, or the bytes of a double.)
@@ -2438,7 +2493,7 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
       {
         Value converted = convert(callConversion(op, object, owner, rvalue(value).text, at, &opArgs), want, at);
         std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
-        fn += "  store " + llType(want, at) + " " + converted.text + ", ptr " + slot + "\n";
+        append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
         return slot;
       }
     }

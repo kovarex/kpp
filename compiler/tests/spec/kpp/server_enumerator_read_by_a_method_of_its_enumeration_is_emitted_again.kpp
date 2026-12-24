@@ -1,0 +1,104 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program (docs/compile-speed.md, "What an edit builds again"): an enumerator inserted before the others of an enumeration with methods (and taken out again) changes the values of those after it, which its methods compare with (`this == North`) and switch on: the methods are emitted again with the new values
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  for (Direction direction : Direction::values)
+    std::println(direction, " ", direction.isVertical(), " ", direction.turns());
+  return 0;
+}
+// expect: North true 0
+// expect: East false 1
+// expect: South true 2
+// expect: West false 3
+//--- file: direction.kpp
+enum class Direction : u8
+{
+  { North, East, South, West }
+
+  bool isVertical() const { return this == North || this == South; }
+
+  i32 turns() const
+  {
+    switch (this)
+    {
+      case North:
+        return 0;
+      case East:
+        return 1;
+      case South:
+        return 2;
+      case West:
+        return 3;
+    }
+  }
+};
+//--- step: an enumerator inserted first
+i32 main()
+{
+  for (Direction direction : Direction::values)
+    std::println(direction, " ", direction.isVertical(), " ", direction.turns());
+  return 0;
+}
+// expect: Up false 9
+// expect: North true 0
+// expect: East false 1
+// expect: South true 2
+// expect: West false 3
+//--- file: direction.kpp
+enum class Direction : u8
+{
+  { Up, North, East, South, West }
+
+  bool isVertical() const { return this == North || this == South; }
+
+  i32 turns() const
+  {
+    switch (this)
+    {
+      case North:
+        return 0;
+      case East:
+        return 1;
+      case South:
+        return 2;
+      case West:
+        return 3;
+      case Up:
+        return 9;
+    }
+  }
+};
+//--- step: taken out again
+i32 main()
+{
+  for (Direction direction : Direction::values)
+    std::println(direction, " ", direction.isVertical(), " ", direction.turns());
+  return 0;
+}
+// expect: North true 0
+// expect: East false 1
+// expect: South true 2
+// expect: West false 3
+//--- file: direction.kpp
+enum class Direction : u8
+{
+  { North, East, South, West }
+
+  bool isVertical() const { return this == North || this == South; }
+
+  i32 turns() const
+  {
+    switch (this)
+    {
+      case North:
+        return 0;
+      case East:
+        return 1;
+      case South:
+        return 2;
+      case West:
+        return 3;
+    }
+  }
+};

@@ -11,12 +11,11 @@ inline i32 scale() { return 10; }
 }  // namespace other
 
 namespace lib {
-namespace {
-struct Circle {
+private struct Circle {
   i32 radius = 1;
 };
-i32 scale() { return 2; }
-}  // namespace
+private i32 scale() { return 2; }
+  // namespace
 
 namespace inner {
 i32 area()

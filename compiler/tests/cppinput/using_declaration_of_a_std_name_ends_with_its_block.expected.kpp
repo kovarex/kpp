@@ -7,6 +7,7 @@
 
 class Queue {
 public:
+	Queue() = delete;
 	Queue(i32 head, i32 tail) : head_(head), tail_(tail) {}
 
 	void swap(Queue& b) noexcept {
@@ -25,6 +26,7 @@ private:
 
 class Ring {
 public:
+	Ring() = delete;
 	Ring(u32 size) : size_(size) {}
 
 	void swap(Ring& b) noexcept {

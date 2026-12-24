@@ -1,0 +1,13 @@
+namespace lib
+{
+  namespace shapes
+  {
+    struct Point { i32 x = 0; i32 y = 0; };
+    inline i32 areaOf(const Point& point) { return point.x * point.y; }
+    namespace corners { struct Corner { i32 angle = 90; }; }
+  }
+  namespace units { inline i32 scale() { return 10; } }
+  struct Board { shapes::Point at; };
+}
+namespace shapes { struct Other { i32 none = 0; }; }
+namespace passing { using namespace lib; }

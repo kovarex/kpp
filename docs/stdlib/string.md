@@ -27,11 +27,12 @@ as C++'s are.
 ## Members
 
 Construction: `String()` (empty), from a zero-terminated `const char*`, from `(const char*, count)`,
-from a `[first, last)` pair of `const char*`, `(count, c)` (count copies of c), from a StringView,
+from a `[first, last)` pair of `const char*` or of any other input iterators, each element converted to char
+(`String(bytes.begin(), bytes.end())` of a Vector<u8>), `(count, c)` (count copies of c), from a StringView,
 `(other, pos, count)` and `(other, pos)` (up to count bytes of other from pos, all the rest without count;
 OutOfRange when pos > other.size()). `"text"s` is a String of the literal's bytes, its zeros too (C++'s
 `operator""s`, found with no `using namespace std::literals`, which kpp has none of).
-Copy and move as in common.md.
+Copy and move as in common.md. Assigning a char (`s = c`) makes it the whole text, one byte, as `assign(1, c)`.
 
 Access:
 - `size()`, `length()`, `empty()`, `capacity()` (bytes that fit without allocating).
@@ -45,14 +46,15 @@ Changing (each keeps the zero terminator; appending is amortized O(added bytes) 
 growth; a text argument may point into this String). append, insert at an index, erase at an
 index, replace and assign return the String (`return s.append(x);`, `s.append(a).append(b)`); the
 forms that take a position return a position:
-- `append(text)`, `append(text, count)`, `append(first, last)` (the bytes of a pointer range),
+- `append(text)`, `append(text, count)`, `append(first, last)` (the bytes of a pointer range, or what other input
+  iterators give; `insert` and `assign` the same),
   `append(count, c)`, `append(other, index, count)` (count bytes of other from index, fewer when
   other ends first), `push_back(c)`, `out << x` (any text piece, text.md; String has no `+=`).
 - `insert(index, text)`, `insert(index, count, c)`, `insert(position, first, last)`: throws OutOfRange
   when index > size() (the string unchanged); index size() appends. O(size() + inserted).
   `insert(position, c)` returns the new character's position.
 - `erase(index, count)`: removes count bytes from index (to the end when count is negative or
-  reaches past it). Throws OutOfRange when index > size(). `erase(position)`,
+  reaches past it). Throws OutOfRange when index > size(). `erase()` removes all of them. `erase(position)`,
   `erase(first, last)` with pointers, which return where the byte after the removed ones is now.
 - `replace(index, count, text)`, `replace(index, count, text, n)`: erase then insert; the text may be part of
   the string (it is the text as it was before the call). `replace(index, count, n, c)` (n copies of c),
@@ -69,11 +71,12 @@ forms that take a position return a position:
 Searching (each returns an index or npos; `from` is where the search starts):
 - `find(text, from)`, `find(c, from)`, `find(text, from, n)` (the n bytes at text): first occurrence at
   or after from. An empty text is found at from when from <= size().
-- `rfind(text, from)`, `rfind(c, from)`: the last occurrence starting at or before from (anywhere
-  when from is npos or omitted). `find_first_of(set)`, `find_first_not_of(set)`,
-  `find_last_of(set)`, `find_last_not_of(set)`: first/last byte that is (not) in set;
-  `find_first_not_of(c)`, `find_last_not_of(c)`: first/last byte other than c; each takes a `from` too
-  (set or c), as C++'s pos: the last ones search at or before it.
+- `rfind(text, from)`, `rfind(c, from)`, `rfind(text, from, n)` (the n bytes at text): the last occurrence
+  starting at or before from (anywhere when from is npos or omitted). `find_first_of(set)`,
+  `find_first_not_of(set)`, `find_last_of(set)`, `find_last_not_of(set)`: first/last byte that is (not) in
+  set, a String's bytes (zero bytes too) or a C text's; `find_first_not_of(c)`, `find_last_not_of(c)`:
+  first/last byte other than c; each takes a `from` too (set or c), as C++'s pos: the last ones search at
+  or before it; and `(set, from, n)`, the set of the n bytes at set.
 - `startsWith(prefix)`, `endsWith(suffix)` (kpp additions), and C++20's `starts_with(x)` and
   `ends_with(x)` of a text (a String, a StringView, a literal) or a char; StringView has the same.
 
@@ -94,7 +97,9 @@ the n bytes at text, `compare(pos, count, other, pos2, n)` with up to n bytes of
 Comparison: `==`, `!=` byte-wise with the same length; `<` byte-wise lexicographic (as unsigned
 bytes), a proper prefix before the longer string; `<=>` orders the same way and gives `>`, `<=`
 and `>=` (common.md). Comparison with a `const char*` treats it as its zero-terminated text, on
-either side. A StringView compares the same way.
+either side. A StringView compares the same way. String's own comparisons take a String (or an object of a class
+derived from String) as it is, as C++'s function templates do: an object of another class that converts to a String
+is compared by that class's own operators, and a StringView by StringView's.
 
 Hashing: `hashOf(string)` depends on every byte.
 

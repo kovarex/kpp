@@ -1,0 +1,19 @@
+// spec: two `[` side by side begin an attribute ([dcl.attr.grammar] 7), which ends with `]]`: an array's bound that begins with a lambda is an error that says to put it in parentheses, `[([] {...}())]`, for a member, a global, a local and a type
+// factorio: none; a silent wrong answer until 2026-12-22: the bound was read as an attribute, so that `i32 cells[[] { return 4; }()];` was one i32
+// error: bound_that_begins_with_a_lambda_is_error.kpp:9: error: `[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, `[([] {...}())]`
+// error: bound_that_begins_with_a_lambda_is_error.kpp:11: error: `[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, `[([] {...}())]`
+// error: bound_that_begins_with_a_lambda_is_error.kpp:16: error: `[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, `[([] {...}())]`
+// error: bound_that_begins_with_a_lambda_is_error.kpp:18: error: `[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, `[([] {...}())]`
+struct Gauge
+{
+  i32 cells[[] { return 4; }()]; // error
+};
+i32 plain[[] { return 4; }()]; // error
+i32 right[([] { return 4; }())];
+
+int main()
+{
+  i32 local[[] { return 3; }()] = {}; // error
+  [[maybe_unused]] i32 kept = 1;
+  return i32(sizeof(i32[[] { return 8; }()])) + local[0] + right[0] + plain[0] + Gauge().cells[0]; // error
+}

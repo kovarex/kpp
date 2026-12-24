@@ -5,6 +5,7 @@
 class Counter
 {
   public:
+    Counter() = delete;
     implicit Counter(i32 start) : value(start) {}
     i32 next() { return ++this->value; }
 

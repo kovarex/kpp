@@ -1,0 +1,58 @@
+// spec: [temp.variadic] 5: `sum((!v ? 1 : 2)...)`, `sum(!v...)`, `sum((v == 1)...)`, `sum((v ?: v)...)`, `sum(i32(sizeof(v))...)`, casts, and an array's elements `{(v ? 1 : 2)...}`: one argument or element for each parameter (one was passed on for all of them, silently)
+constexpr i32 code(i32 x) { return x; }
+constexpr i32 code(f64 x) { return i32(x * 4) + 200; }
+constexpr i32 code(bool x) { return 100 + i32(x); }
+
+template <typename... T>
+constexpr i32 sum(T... v) { return (code(v) + ... + 0) * 10 + i32(sizeof...(T)); }
+
+template <typename... T>
+i32 choice(T... v) { return sum((!v ? 1 : 2)...); }
+
+template <typename... T>
+i32 conditionalPlain(T... v) { return sum((v ? 1 : 2)...); }
+
+template <typename... T>
+i32 conditionalValue(T... v) { return sum((true ? v : v)...); }
+
+template <typename... T>
+i32 negated(T... v) { return sum(!v...); }
+
+template <typename... T>
+i32 compared(T... v) { return sum((v == 1)...); }
+
+template <typename... T>
+i32 sized(T... v) { return sum(i32(sizeof(v))...); }
+
+template <typename... T>
+i32 sizedType(T...) { return sum(i32(sizeof(T))...); }
+
+template <typename... T>
+i32 cast(T... v) { return sum(i32(v)...); }
+
+template <typename... T>
+i32 staticCast(T... v) { return sum(static_cast<f64>(v)...); }
+
+template <typename... T>
+i32 logical(T... v) { return sum((v && true)...); }
+
+template <typename... T>
+i32 elvis(T... v) { return sum((v ?: v)...); }
+
+template <typename... T>
+i32 listed(T... v)
+{
+  i32 cells[] = {(v ? 1 : 2)...};
+  i32 all = 0;
+  for (i32 c : cells)
+    all = all * 10 + c;
+  return all;
+}
+
+i32 main()
+{
+  std::println(choice(7, 0, 1, 0), " ", conditionalPlain(7, 0, 1, 0), " ", conditionalValue(7, 0, 1.5));
+  std::println(negated(7, 0, 1, 0), " ", compared(7, 0, 1.0), " ", cast(7, 1.5, true), " ", staticCast(7, 1.5, true), " ", logical(1, 0, true));
+  std::println(elvis(7, 0, 2), " ", listed(1, 0, 1, 1, 0));
+  std::println(sized(u8(1), i16(2), 3), " ", sizedType(u8(1), i16(2), 3));
+}

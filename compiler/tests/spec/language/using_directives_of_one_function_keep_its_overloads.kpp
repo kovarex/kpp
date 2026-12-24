@@ -1,0 +1,53 @@
+// spec: two using-directives whose namespaces find one function, one of them with another function of the name beside it (`namespace relay { using one::pick; int pick(char); }`), bring both functions, in whichever order they stand ([namespace.udir] 6): a call takes the better of them (`1 4` in each order, and `1 4` where the namespace's own function stands before its using-declaration); a function that both find is no candidate twice (`5 6 4 7`); clang prints the same
+namespace one
+{
+  int pick(int) { return 1; }
+}
+namespace relay
+{
+  using one::pick;
+  int pick(char) { return 4; }
+}
+namespace later
+{
+  int pick(char) { return 4; }
+  using one::pick;
+}
+namespace own
+{
+  struct Word { int size; };
+  int choose(const Word&) { return 5; }
+  int choose(double) { return 6; }
+}
+namespace first
+{
+  int choose(char) { return 4; }
+  using own::choose;
+}
+namespace second
+{
+  int choose(int) { return 7; }
+  using own::choose;
+}
+int main()
+{
+  {
+    using namespace one;
+    using namespace relay;
+    std::println(pick(1), " ", pick('c'));
+  }
+  {
+    using namespace relay;
+    using namespace one;
+    std::println(pick(1), " ", pick('c'));
+  }
+  {
+    using namespace later;
+    using namespace one;
+    std::println(pick(1), " ", pick('c'));
+  }
+  using namespace first;
+  using namespace second;
+  std::println(choose(own::Word{1}), " ", choose(1.5), " ", choose('c'), " ", choose(1));
+  return 0;
+}

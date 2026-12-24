@@ -1,0 +1,22 @@
+// spec: a using-directive's name is found through the using-directives before it, as any unqualified name's first part is ([basic.lookup.udir] 1, [namespace.udir] 4): in the same namespace, the file's private one, a block's earlier one, a namespace's reached through another's directive (`using namespace passing::units;`), and in a function template's body; a namespace's directives in any order, as what a namespace declares
+// until 2026-12-22 such a directive brought nothing in, without a word, and the names it was to bring were not declared
+namespace lib { namespace units { i32 scale() { return 10; } struct Unit { i32 value = 1; }; } namespace parts { i32 part() { return 2; } } }
+namespace passing { using namespace lib; }
+private using namespace lib;
+namespace own { using namespace units; i32 here() { return scale(); } Unit unit; }
+namespace other { using namespace passing::units; i32 here() { return scale() + 1; } }
+namespace chain { namespace first { namespace second { namespace third { i32 last() { return 5; } } } } }
+namespace chain { using namespace first; using namespace second; using namespace third; i32 here() { return last(); } }
+namespace backwards { using namespace third; using namespace second; using namespace first; i32 here() { return last() + 1; } }
+namespace backwards { namespace first { namespace second { namespace third { i32 last() { return 6; } } } } }
+i32 inFunction() { using namespace units; return scale() + 2; }
+i32 inFunction2() { using namespace passing::units; return scale() + 3; }
+i32 inBlock() { using namespace lib; { using namespace parts; return part(); } }
+i32 inLambda() { auto f = []() { using namespace parts; return part() + 1; }; return f(); }
+template<typename T> T inTemplate(T x) { using namespace units; return x + T(scale()) + T(Unit().value); }
+i32 main()
+{
+  std::println(own::here(), " ", own::unit.value, " ", other::here(), " ", chain::here(), " ", backwards::here());
+  std::println(inFunction(), " ", inFunction2(), " ", inBlock(), " ", inLambda(), " ", inTemplate(0.5));
+  return 0;
+}

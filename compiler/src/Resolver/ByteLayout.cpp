@@ -44,7 +44,7 @@ auto GlobalScope::Impl::layoutClassKey(const Ty* t) -> const Ty*
       case TyKind::Pointer: result = types.pointer(self(self, u->inner, depth + 1)); break;
       case TyKind::LRef: result = types.lref(self(self, u->inner, depth + 1)); break;
       case TyKind::RRef: result = types.rref(self(self, u->inner, depth + 1)); break;
-      case TyKind::Array: result = u->decl ? u : types.array(self(self, u->inner, depth + 1), u->count); break;
+      case TyKind::Array: result = u->decl ? u : types.arrayLike(u, self(self, u->inner, depth + 1)); break;
       case TyKind::Class:
         if (!u->isBraceList())
         {
@@ -263,6 +263,53 @@ auto GlobalScope::Impl::closureByteLayout(const Ty* t, int depth) -> std::option
   return l;
 }
 
+auto GlobalScope::Impl::storesCLongDouble(const Type* t, Scope* scope, const LocalStack* locals, int depth) -> bool
+{
+  if (!cLongDoubleWider || !t || depth > 32)
+    return false;
+  switch (t->kind)
+  {
+    case NodeKind::BuiltinType:
+    {
+      auto* b = static_cast<const BuiltinType*>(t);
+      return b->ofC && b->keyword == Kw::double_ && b->longCount > 0;
+    }
+    case NodeKind::ConstType:
+      return storesCLongDouble(static_cast<const ConstType*>(t)->inner, scope, locals, depth + 1);
+    case NodeKind::ArrayType:
+      return storesCLongDouble(static_cast<const ArrayType*>(t)->element, scope, locals, depth + 1);
+    case NodeKind::NamedType:
+    {
+      auto* n = static_cast<const NamedType*>(t);
+      Decl* d = n->resolved ? n->resolved : scope ? lookupTypeName(n, scope, locals, depth + 1, nullptr).decl : nullptr;
+      const Type* named = !d ? nullptr
+                        : d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) ? static_cast<const VariableDecl*>(d)->type
+                        : d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty() ? static_cast<const UsingAliasDecl*>(d)->type : nullptr;
+      if (!named)
+        return false;
+      DeclContext dc;
+      declContextFor(d, dc);
+      LocalStack own(d);
+      return storesCLongDouble(named, dc.scope, &own, depth + 1);
+    }
+    default:
+      return false; // (a pointer to one is a pointer as any)
+  }
+}
+
+auto GlobalScope::Impl::cLongDoubleMember(ClassDecl* c) -> Decl*
+{
+  if (!cLongDoubleWider || !c || !c->file || !c->file->isImported)
+    return nullptr;
+  DeclContext dc;
+  declContextFor(c, dc);
+  LocalStack own(c);
+  for (Decl* m : membersRead(c))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && storesCLongDouble(static_cast<VariableDecl*>(m)->type, dc.scope, &own, 0))
+      return m;
+  return nullptr;
+}
+
 auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional<ByteLayout>
 {
   LayoutReads layoutReads; // (a constant its bit-fields' widths or alignments read: its edit is a build from scratch)
@@ -270,8 +317,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   if (!key || key->kind != TyKind::Class)
     return std::nullopt;
   auto* c = static_cast<ClassDecl*>(key->decl);
-  if ((c->attributes & ATTR_Draft) || c->importError)
-    return std::nullopt; // (an undeclared type's placeholder, a C struct read in part: the code generator's errors)
+  if ((c->attributes & ATTR_Draft) || c->importError || cLongDoubleMember(c))
+    return std::nullopt; // (an undeclared type's placeholder, a C struct read in part or of C's long double: the code generator's errors)
   for (const Ty* a : key->args)
     if (!a || !a->isKnown())
       return std::nullopt; // (an argument the checker could not work out: the code generator's error)
@@ -280,6 +327,13 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   DeclContext dc;
   declContextFor(c, dc);
   TypeContext ctx{dc.scope, &dc.params, sp, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+  // Its members' bit widths, alignas and `when` conditions are read in its own scope, as C++ looks them up and the walk
+  // resolves them: `u16 storeIndex : This::STORE_INDEX_BITS;` (Unreal's FMapHandle, FNameEntryHeader) asked for before the
+  // walk had resolved the width found no `This` around the class (until 2026-12-21 no layout: every class holding one had no
+  // constant offset, "narrows uint64, which is no constant" in UHT's tables).
+  TypeContext memberCtx = ctx;
+  if (c->ownScope)
+    memberCtx.scope = c->ownScope;
   // The class's own declarations (its members' types, alignas, `when` conditions, bit widths) are evaluated afresh, at
   // depth 0, as the code generator evaluates them: the layouts around this one are no nesting of theirs, and convertType
   // stops at 40 levels (Unreal's `alignas(ElementType)` of an inline allocator's storage, a dozen layouts deep in a
@@ -294,15 +348,15 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   {
     if (!m->when || m->whenKnown >= 0)
       return m->whenKnown != 0;
-    std::optional<int64_t> holds = constEval(m->when, ctx, 0);
+    std::optional<int64_t> holds = constEval(m->when, memberCtx, 0);
     if (!holds)
       return std::nullopt;
     return *holds != 0;
   };
   // An alignas, under the class's arguments: a power of two (1 for none and for alignas(0)), else none.
-  auto alignmentOf = [&](Expr* alignment) -> std::optional<int64_t>
+  auto alignmentOf = [&](Expr* alignment, Scope* in = nullptr) -> std::optional<int64_t>
   {
-    std::optional<int64_t> a = constDeclaredAlign(c, alignment, sp, 0);
+    std::optional<int64_t> a = constDeclaredAlign(c, alignment, sp, 0, false, in);
     if (!a || !powerOfTwo(*a))
       return std::nullopt;
     return a;
@@ -327,7 +381,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       Expr* length = static_cast<ArrayType*>(declared)->size;
       if (!length)
         return true;
-      std::optional<int64_t> n = constEval(length, ctx, 0);
+      std::optional<int64_t> n = constEval(length, memberCtx, 0);
       return n && *n == 0;
     };
     bool lengthless = false, sized = false;
@@ -383,14 +437,17 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       required = std::max(required, f->requiredAlign);
       if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment)
       {
-        std::optional<int64_t> declared = alignmentOf(static_cast<VariableDecl*>(m)->alignment);
+        std::optional<int64_t> declared = alignmentOf(static_cast<VariableDecl*>(m)->alignment, memberCtx.scope);
         if (!declared)
           return std::nullopt;
         align = std::max(align, *declared);
         written = std::max(written, *declared);
         required = std::max(required, *declared);
       }
-      out.members.push_back({m, 0});
+      if (isAnonymous(m))
+        out.anonymous.push_back({ft, 0});
+      else
+        out.members.push_back({m, 0});
     }
     if (lengthless && !sized)
       return std::nullopt; // (such an array alone in a union: the code generator's error)
@@ -646,12 +703,23 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (Expr* widthExpr = v->bitfield)
     {
       anyBitField = true;
-      std::optional<int64_t> w = constEval(widthExpr, ctx, 0);
+      std::optional<int64_t> w = constEval(widthExpr, memberCtx, 0);
       if (!w || *w < 0)
         return std::nullopt;
       const Ty* unit = types.unqualified(ft);
       if (unit->kind == TyKind::Enum)
-        unit = declaredUnderlying(unit);
+      {
+        // An enumeration without a fixed type whose enumerators fit in int (MSVC's always; declaredUnderlying names only a
+        // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
+        // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
+        // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
+        bool notKnown = false;
+        const Ty* e = unit;
+        unit = declaredUnderlying(e, nullptr, &notKnown);
+        if (!unit && !notKnown && !types.isDependent(e) && e->decl && e->decl->kind == NodeKind::EnumDecl &&
+            !static_cast<EnumDecl*>(e->decl)->underlying)
+          unit = types.intType(32);
+      }
       if (unit && unit->kind == TyKind::Bool)
         unit = types.intType(8, true);
       std::optional<FieldBytes> uf = unit ? facts(unit) : std::nullopt;
@@ -781,7 +849,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       uint32_t i = fieldIndex[m];
       if (v->alignment)
       {
-        std::optional<int64_t> a = alignmentOf(v->alignment);
+        std::optional<int64_t> a = alignmentOf(v->alignment, memberCtx.scope);
         if (!a)
           return std::nullopt;
         declaredAt[i] = std::max(declaredAt[i], *a);
@@ -903,6 +971,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   for (Decl* m : fieldDecls)
     if (!isAnonymous(m))
       out.members.push_back({m, place[fieldIndex[m]]});
+    else
+      out.anonymous.push_back({fieldTypes[fieldIndex[m]], place[fieldIndex[m]]});
   for (const auto& [m, index] : fieldIndex)
     if (std::none_of(out.members.begin(), out.members.end(), [&](const auto& p) { return p.first == m; }) && !isAnonymous(const_cast<Decl*>(m)))
       out.members.push_back({m, place[index]}); // (a bit field after the first of its unit: the unit's place)

@@ -1,0 +1,12 @@
+abc 42
+in: true false
+in: false true
+ios: good false eof true
+7 7 8
+out: true
+ios: good true eof false
+12 3.5
+XYcdef abcXY New text 8
+putback other: true ab
+putback other with out: false zb
+putback same: true a

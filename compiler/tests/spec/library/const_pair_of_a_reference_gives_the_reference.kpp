@@ -1,0 +1,42 @@
+// spec: get<0> and get<1> of a const Pair, and the names a const structured binding of a Pair binds, are const members, but a reference member is the reference it is, as an element of a const Tuple: `const auto [i, node] = Pair<i32, Node&>(...)` binds node to a Node&, which can be assigned (std::get of a const std::pair<int, T&>, [pair.astuple] and [dcl.struct.bind]); clang and g++ print the same
+// found by the Blender conversion (2026-12-22): `for (const auto [i, input] : node->inputs.enumerate()) input.is_zone_io = i >= count;` over ListBase's iterator, whose operator* gives a std::pair<int, T &> (30 errors "assignment to a const value")
+struct Node { i32 value = 0; };
+
+struct Numbered
+{
+  Node* nodes;
+  i32 count;
+
+  struct Iterator
+  {
+    i32 index;
+    Node* node;
+    std::Pair<i32, Node&> operator*() const { return std::Pair<i32, Node&>(this.index, *this.node); }
+    Iterator& operator++()
+    {
+      ++this.index;
+      ++this.node;
+      return this;
+    }
+    bool operator==(const Iterator& other) const { return this.index == other.index; }
+  };
+  Iterator begin() const { return Iterator{0, this.nodes}; }
+  Iterator end() const { return Iterator{this.count, this.nodes + this.count}; }
+};
+
+int main()
+{
+  Node nodes[3];
+  for (const auto [i, node] : Numbered{nodes, 3})
+    node.value = i * 10;
+  std::println(nodes[0].value, " ", nodes[1].value, " ", nodes[2].value);
+  const std::Pair<Node&, i32> p(nodes[0], 5);
+  std::get<0>(p).value = 7;
+  std::get<Node&>(p).value += 1;
+  const auto& [node, five] = p;
+  node.value += 100;
+  static_assert(std::isSame<decltype(std::get<0>(p)), Node&>);
+  static_assert(std::isSame<decltype(std::get<1>(p)), const i32&>);
+  std::println(nodes[0].value, " ", five);
+  return 0;
+}

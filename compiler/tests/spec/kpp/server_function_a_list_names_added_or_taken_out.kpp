@@ -1,0 +1,94 @@
+// spec: a compile server's builds after edits that take out a function that a list of an audience names, `private(drop, game::step) i32 limit()`, put it back, and add one of the name where the list then finds it first (`game::step` beside `::step`, for a list in the namespace game that names `step`) are a build from scratch's, with its errors (design.md 15): the list's names are looked up again after an edit that adds or takes out a declaration
+//--- step: the first build
+i32 main()
+{
+  std::println(drop(), " ", step(1));
+  return 0;
+}
+// expect: 10 11
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+}
+//--- file: machines.kpp
+i32 drop() { return game::limit(); }
+i32 step(i32 x) { return game::limit() + x; }
+//--- step: a listed function taken out
+i32 main()
+{
+  std::println(step(1));
+  return 0;
+}
+// error: limits.kpp:3: error: private's list of functions and classes names 'drop', which is not declared
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+}
+//--- file: machines.kpp
+i32 step(i32 x) { return game::limit() + x; }
+//--- step: put back
+i32 main()
+{
+  std::println(drop(), " ", step(1));
+  return 0;
+}
+// expect: 10 11
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+}
+//--- file: machines.kpp
+i32 drop() { return game::limit(); }
+i32 step(i32 x) { return game::limit() + x; }
+//--- step: a function of a listed name added in the list's namespace, which the list names then
+i32 main()
+{
+  std::println(drop(), " ", step(1));
+  return 0;
+}
+// error: machines.kpp:2: error: 'game::limit' is private to drop and step
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+  i32 step() { return limit(); }
+}
+//--- file: machines.kpp
+i32 drop() { return game::limit(); }
+i32 step(i32 x) { return game::limit() + x; }
+//--- step: the global one takes the namespace's
+i32 main()
+{
+  std::println(drop(), " ", step(1));
+  return 0;
+}
+// expect: 10 11
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+  i32 step() { return limit(); }
+}
+//--- file: machines.kpp
+i32 drop() { return game::limit(); }
+i32 step(i32 x) { return game::step() + x; }
+//--- step: another overload of the listed function, which names the private one
+i32 main()
+{
+  std::println(drop(), " ", step(1));
+  return 0;
+}
+// expect: 10 21
+//--- file: limits.kpp
+namespace game
+{
+  private(drop, step) i32 limit() { return 10; }
+  i32 step() { return limit(); }
+  i32 step(i32 x) { return limit() * x; }
+}
+//--- file: machines.kpp
+i32 drop() { return game::limit(); }
+i32 step(i32 x) { return game::step() + game::step(1) + x; }

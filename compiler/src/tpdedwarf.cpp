@@ -299,7 +299,8 @@ namespace
   constexpr int LINE_RANGE = 14;
   constexpr int OPCODE_BASE = 13;
 
-  // A variable's declaration: its storage (an alloca, for a debug build's variables), and the expression from there.
+  // A variable's declaration: its storage (an alloca, for most of a debug build's variables; an argument or a capture's
+  // field, whose address TPDE keeps in a slot), and the expression from there.
   struct Declared
   {
     const llvm::DILocalVariable* variable;
@@ -340,7 +341,10 @@ namespace
       }
       written.rowEnd = uint32_t(this->rows.size());
       written.firstSlot = uint32_t(this->slots.size());
-      this->slots.insert(this->slots.end(), function.slots.begin(), function.slots.end());
+      for (auto [alloca, offset] : function.slots)
+        this->slots.push_back({alloca, offset, false});
+      for (auto [address, offset] : function.addresses)
+        this->slots.push_back({address, offset, true});
       written.slotEnd = uint32_t(this->slots.size());
     }
 
@@ -444,6 +448,14 @@ namespace
     {
       uint32_t offset;
       const llvm::DILocation* location; // (none: the function's prologue)
+    };
+
+    // A place in a function's frame, rbp plus offset: a static alloca's, or one TPDE keeps an address in (holdsAddress).
+    struct Slot
+    {
+      const llvm::Value* address;
+      int32_t offset;
+      bool holdsAddress;
     };
 
     struct Function
@@ -702,23 +714,25 @@ namespace
       }
     }
 
-    // A variable's location: where its alloca is in the frame (rbp's offset), and the operations of its expression.
+    // A variable's location: where its alloca is in the frame (rbp's offset), or the slot its address is kept in (an
+    // argument's, a capture's field's: read through it), and the operations of its expression.
     bool locationOf(const Declared& variable, const Function& function, Section& expression)
     {
-      const auto* alloca = llvm::dyn_cast_if_present<llvm::AllocaInst>(variable.address);
-      if (!alloca)
+      if (!variable.address)
         return false;
-      const std::pair<const llvm::AllocaInst*, int32_t>* slot = nullptr;
+      const Slot* slot = nullptr;
       for (uint32_t i = function.firstSlot; i < function.slotEnd; ++i)
-        if (this->slots[i].first == alloca)
+        if (this->slots[i].address == variable.address)
         {
           slot = &this->slots[i];
           break;
         }
-      if (!slot || slot->second == 0)
+      if (!slot || slot->offset == 0)
         return false;
       expression.u8(dw::DW_OP_fbreg);
-      expression.sleb(slot->second);
+      expression.sleb(slot->offset);
+      if (slot->holdsAddress)
+        expression.u8(dw::DW_OP_deref);
       return appendExpression(variable.expression, expression);
     }
 
@@ -1195,7 +1209,7 @@ namespace
     tpde::elf::AssemblerElf* assembler = nullptr;
     std::vector<Function> functions;
     std::vector<Row> rows;
-    std::vector<std::pair<const llvm::AllocaInst*, int32_t>> slots;
+    std::vector<Slot> slots;
     Section info, ranges, addresses;
     uint32_t abbrevSymbol = 0, lineSymbol = 0, rangesSymbol = 0, voidType = 0;
     llvm::DenseMap<uint32_t, uint32_t> textSymbols;

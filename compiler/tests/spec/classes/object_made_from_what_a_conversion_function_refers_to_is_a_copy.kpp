@@ -1,0 +1,56 @@
+// spec: `Text t = std::move(holder);` with a Holder that converts to `const Text&` copies the text it refers to, for the conversion function's result is an lvalue whatever the holder is; one that converts to `Text&&` gives a text to move from ([dcl.init] 17.6.3)
+// factorio: none; until 2026-12-22 the holder's text was moved from, silently
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length) { std::println("copied ", this.length); }
+
+  Text(Text&& other) : length(other.length)
+  {
+    other.length = 0;
+    std::println("moved ", this.length);
+  }
+
+  i32 length = 0;
+};
+
+struct Holder
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text{5};
+};
+
+struct Giver
+{
+  implicit operator Text&&() { return std::move(this.text); }
+
+  Text text{6};
+};
+
+struct Line
+{
+  Text text;
+  i32 number = 0;
+};
+
+i32 lengthOf(Text text) { return text.length; }
+
+Text given(Holder& holder) { return std::move(holder); }
+
+i32 main()
+{
+  Holder holder;
+  Text a = std::move(holder);
+  std::println(a.length, " ", holder.text.length);
+  Text b(std::move(holder));
+  std::println(b.length, " ", holder.text.length);
+  std::println(lengthOf(std::move(holder)), " ", holder.text.length);
+  Line line{std::move(holder), 1};
+  std::println(line.text.length, " ", holder.text.length);
+  std::println(given(holder).length, " ", holder.text.length);
+  Giver giver;
+  Text c = std::move(giver);
+  std::println(c.length, " ", giver.text.length);
+  return 0;
+}

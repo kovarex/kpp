@@ -60,6 +60,10 @@ Thread runs its function through it) and returns what that call returns:
   same way, as a reference (assignable through when the object is).
 - Otherwise f is called with all the arguments, forwarded as they were given.
 
+It takes only what `isInvocable<F, Args...>` says can be called so: a function template whose return type is
+`decltype(std::invoke(f, args...))` is no candidate for anything else, and a requirement that names such a call is
+false (library/invoke_is_no_candidate_where_the_call_cannot_be_made).
+
 # notFn
 
 `notFn(f)` (what `std::not_fn` converts to) is a `NotFn<F>`, F the decayed type of f: a callable holding its own

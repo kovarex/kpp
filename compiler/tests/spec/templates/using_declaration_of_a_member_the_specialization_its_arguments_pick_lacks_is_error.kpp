@@ -1,0 +1,36 @@
+// spec: a class template's using-declaration of a base's member that the class its arguments pick does not declare names nothing in that instance: with `using Base<T>::Value;` and `using Base<T>::counter;` in Holder and a partial specialization `Base<T[N]>` that declares neither, `Holder<i32[4]>::Value`, and `This::Value` and `This::counter` in Holder<i32[4]>'s code, are errors, as clang's "no member named 'Value' in 'Base<int[4]>'"
+// error: using_declaration_of_a_member_the_specialization_its_arguments_pick_lacks_is_error.kpp:25: error: Base<int32[4]> has no member 'Value' (in T = int32[4])
+// error: using_declaration_of_a_member_the_specialization_its_arguments_pick_lacks_is_error.kpp:26: error: Base<int32[4]> has no member 'counter' (in T = int32[4])
+// error: using_declaration_of_a_member_the_specialization_its_arguments_pick_lacks_is_error.kpp:29: error: Base<int32[4]> has no member 'Value'
+// found beside templates/member_of_a_base_its_specialization_lacks_is_no_member_of_the_instance (2026-12-14): the primary's Value and counter, 7 and 40, silently (the using-declaration's target looked up without the instance's arguments)
+template<typename T>
+struct Base
+{
+  static constexpr i32 Value = 7;
+  static i32 counter = 40;
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  static constexpr i32 Other = 9;
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+  using Base<T>::Value;
+  using Base<T>::counter;
+
+  static i32 value() { return This::Value; }
+  static i32 count() { return This::counter; }
+};
+
+i32 direct() { return Holder<i32[4]>::Value; }
+
+i32 main()
+{
+  std::println(Holder<i32>::value(), " ", Holder<i32>::count(), " ", direct());
+  std::println(Holder<i32[4]>::value(), " ", Holder<i32[4]>::count());
+  return 0;
+}

@@ -1,0 +1,5 @@
+// The global Thing, which other.cpp sees without main.cpp's using-declaration.
+
+struct Thing {
+  i32 v = 9;
+};

@@ -1,0 +1,30 @@
+private(package) template <typename F>
+struct Call
+{
+  i32 a = 1;
+};
+
+private(library) template <typename F>
+struct Reply
+{
+  i32 b = 20;
+};
+
+template <typename F>
+i32 which(const Call<F>& call)
+{
+  return call.a;
+}
+
+template <typename F>
+Reply<F> answer(const Reply<F>& reply)
+{
+  return reply;
+}
+
+i32 run()
+{
+  Call<i8> call;
+  Reply<i16> reply;
+  return which(call) + which<i8>(call) + answer(reply).b;
+}

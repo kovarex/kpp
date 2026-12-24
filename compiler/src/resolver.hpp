@@ -35,6 +35,26 @@ struct TemplateArgs
   // expansion inside it takes its packs whole (`sumAll(args, args...)...`: each element and all of
   // them, [temp.variadic] 5); null where the code generator names no pattern.
   const Node* elementPattern = nullptr;
+  // Where that expansion is in the pattern of others, or in a lambda in it: their patterns, each with the element it is
+  // emitted for (a lambda in the inner pattern is a closure of its own for each element of each: Walker::expansionTrail).
+  std::vector<std::pair<const Node*, uint32_t>> patternsAround;
+};
+
+// A lambda in a pack expansion's pattern whose body this thread types or emits for one element, for as long as the object
+// lives: what the lambda declares (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's,
+// also where an expansion in its body names it for an element of its own.
+struct ElementClosure
+{
+  // args: the arguments that bind the packs whole.
+  ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args, uint32_t index);
+  ~ElementClosure();
+  ElementClosure(const ElementClosure&) = delete;
+  ElementClosure& operator=(const ElementClosure&) = delete;
+
+  const LambdaExpr* lambda;
+  std::vector<std::pair<Decl*, const Ty*>> packs; // each with its type, the pack whole
+  uint32_t index;
+  const ElementClosure* around; // the one the thread was in before
 };
 
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or
@@ -58,10 +78,8 @@ inline Expr* branchBesideThrow(const ConditionalExpr* c)
 
 inline bool isLvalueExpression(const Expr* e);
 
-// A non-static data member that is no reference, of an object that is an rvalue (`make().b`, `move(h).b`,
-// `Holder{...}.a`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
-// 2026-11-08 an lvalue: copied, and f(const T&) chosen over f(T&&); thread J's expression generator).
-inline bool isXvalueMember(const Expr* e)
+// A non-static data member that is no reference, named by `.`: a part of the object before it.
+inline bool isMemberPart(const Expr* e)
 {
   if (!e || e->kind != NodeKind::MemberExpr)
     return false;
@@ -70,14 +88,31 @@ inline bool isXvalueMember(const Expr* e)
   if (!d || d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)) || !m->base || P(m->op) != P::Dot)
     return false;
   const Type* declared = static_cast<const VariableDecl*>(d)->type;
-  if ((declared && (declared->kind == NodeKind::LRefType || declared->kind == NodeKind::RRefType)) || (e->ty && e->ty->isReference()))
+  return !(declared && (declared->kind == NodeKind::LRefType || declared->kind == NodeKind::RRefType)) && !(e->ty && e->ty->isReference());
+}
+
+// A part (isMemberPart) of an object that is an rvalue (`make().b`, `move(h).b`,
+// `Holder{...}.a`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
+// 2026-11-08 an lvalue: copied, and f(const T&) chosen over f(T&&); thread J's expression generator).
+inline bool isXvalueMember(const Expr* e)
+{
+  if (!isMemberPart(e))
     return false;
-  const Expr* b = m->base;
+  const Expr* b = static_cast<const MemberExpr*>(e)->base;
   while (b && b->kind == NodeKind::ParenExpr)
     b = static_cast<const ParenExpr*>(b)->inner;
   if (!b || !b->ty || !b->ty->isKnown() || b->ty->kind == TyKind::LRef || b->ty->kind == TyKind::Pointer)
     return false;
   return !isLvalueExpression(b);
+}
+
+// Whether e is an array that is an xvalue, whose elements are so too ([expr.sub] 2): a member of an object that is an rvalue
+// (`make().items`), what move() gives, an element of such an array of arrays.
+inline bool isXvalueArray(const Expr* e)
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<const ParenExpr*>(e)->inner;
+  return isXvalueMember(e) || (e && e->ty && e->ty->kind == TyKind::RRef && !isLvalueExpression(e));
 }
 
 inline bool isLvalueExpression(const Expr* e)
@@ -126,7 +161,7 @@ inline bool isLvalueExpression(const Expr* e)
       const Ty* base = static_cast<const IndexExpr*>(e)->base->ty;
       if (base && base->isReference())
         base = base->inner;
-      return base && (base->kind == TyKind::Pointer || base->kind == TyKind::Array);
+      return base && (base->kind == TyKind::Pointer || (base->kind == TyKind::Array && !(e->ty && e->ty->kind == TyKind::RRef))); // (isXvalueArray)
     }
     case NodeKind::UnaryExpr:
     {
@@ -211,7 +246,10 @@ inline const Expr* expansionPattern(const Expr* e)
 
 // The type a brace list `{a, b, c}` presents to overload resolution: the brace list type
 // (TypeTable::braceList) of the first element's type, the first of a pack's for `{args...}` (null
-// when the elements are untyped or there is no such class); for `{}`, and `{args...}` of an empty pack, the empty brace list.
+// when the elements are untyped or no class is given: the walk and the code generator give braceListDecl(), the
+// library's InitializerList or the stand-in of a program without the standard library, the evaluator, which makes
+// no value of a list without the library, the library's); for `{}`, and `{args...}` of an empty pack, the empty
+// brace list.
 // Only for ranking and deduction: the expression itself stays untyped, since a brace list also initialises aggregates and calls
 // constructors. Each element initialises one of the list's from what it is, so when every
 // element is an lvalue the element type is an lvalue reference: a converting constructor taking
@@ -319,9 +357,12 @@ public:
   // discarded, a [[deprecated]] function called (no error: code is generated).
   std::vector<std::string> checkerWarnings();
   // Whether the checker has reported an error in the program (checkerErrors' own, before any
-  // instance codegen emits is checked): kpp --check stops before codegen then, when codegen has no
-  // session to follow the edit (main.cpp, reportResolve).
+  // instance codegen emits is checked).
   bool hasCheckerErrors();
+  // Whether it has reported one codegen fails at too: any but a name declared and never used (CheckerError::unused). kpp
+  // --check runs codegen beside only such errors, which keeps its session, so that codegen's own errors show beside them (a
+  // new local is never used while it is typed).
+  bool hasCheckerErrorsCodegenFails();
   // Access checking, warnings only, after enableAccessWarnings() before the resolve (kpp
   // --access-warnings; design.md, "struct and class"): the uses of private and protected members
   // outside their class, its derived classes (protected) and its friends, and the structs with a
@@ -376,6 +417,11 @@ public:
   // The target is Windows (windows-gnu too): a class's bit fields are laid out by MSVC's rules where the front end lays
   // classes out for its constants (as the code generator does), SysV's elsewhere.
   void setWindowsTarget(bool windows);
+  // The target's C has a long double that is no double (Target::longDoubleIsDouble), where kpp's is double on every target.
+  void setCLongDoubleWider(bool wider);
+  // The data member of an imported C struct that stores such a long double (itself, in an array, through a typedef), null for
+  // none: kpp has no type of its size, so the struct has no layout in kpp.
+  Decl* cLongDoubleMember(ClassDecl* c);
   // A conversion's resolve (kpp --convert): both branches of an `if constexpr` in a function that is no
   // template are walked, as C++ checks them (the converter rewrites both); a build walks the taken one.
   void setConverting(bool converting);
@@ -394,8 +440,8 @@ public:
   // given owner, one of owner's own (an instance's copy's, or one in an element of a `for constexpr` in owner: those its
   // emission reports): the code generator's failure on an expression holding it follows from that error.
   bool checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner = nullptr);
-  // Whether the checker reported "'name' is not declared" somewhere (an undeclared type the code
-  // generator meets in a layout: its own error would only follow from that one).
+  // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
+  // generator then meets in a layout or a parameter: its own error would only follow from that one).
   bool undeclaredReported(const std::string& name);
   // The first part of checkerErrors: the static_asserts of the class template instances named so
   // far. The code generator runs it once its functions are emitted (they name instances of their
@@ -403,9 +449,17 @@ public:
   // it checked by an earlier call of the same build); returns how many there are now.
   size_t checkInstanceStaticAsserts(size_t from = 0);
   // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
-  // declaration, layout or name, a body the evaluator may have run, an instance checked again or dropped): every
+  // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
   // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.
   void forgetInstanceChecks();
+  // How many class instances checkInstanceStaticAsserts checked since the program was made, each time counted: a compile
+  // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
+  // instance again shows).
+  size_t instancesChecked() const;
+  // A compile server's edit that dropped class instances (dropUnusedInstances) and changed nothing their checks read: what their
+  // checks left to the code generator's layouts goes with them (an instance made since under the same name, of a new closure,
+  // has its own), but for one made again since. The other instances' checks keep their answers.
+  void forgetInstanceChecksOf(const std::vector<const Ty*>& dropped);
   // Whether the last reportUnusedFields' answer stands, so that a compile server's edit that changed no declaration need not
   // report again: no walk unit's record of the private fields it names changed since, and it reported none (a field's place
   // may have moved). Every report reads what every unit named and every class of the program (kovarex, 2026-11-18: 16 to 34 ms
@@ -443,7 +497,8 @@ public:
   std::optional<std::pair<uint64_t, uint64_t>> classLayout(const Ty* t) const;
   // A class's layout as the front end has it for its constants (the code generator's, which checks each one a constant
   // took against its own): its size and alignment, whether it has a vtable pointer, each data member's offset (not a bit
-  // field's) and each base's. None for a type that is no complete class, or one that depends on a template's parameter.
+  // field's), each base's and each anonymous struct's or union's. None for a type that is no complete class, or one that
+  // depends on a template's parameter.
   struct ClassBytes
   {
     int64_t size = 0;
@@ -451,6 +506,7 @@ public:
     bool polymorphic = false;
     std::vector<std::pair<const Decl*, int64_t>> members;
     std::vector<std::pair<const Ty*, int64_t>> bases;
+    std::vector<std::pair<const Ty*, int64_t>> anonymous;
   };
   std::optional<ClassBytes> classBytes(const Ty* t);
   // A type's size and alignment as a field of a class's layout; none when it is not known.
@@ -460,7 +516,7 @@ public:
   size_t entryCount() const;
   size_t typeCount() const;
   // The types that mention no unknown one (TypeTable::sizeWithoutUnknown): the report's, deterministic.
-  size_t typeCountWithoutUnknown() const;
+  size_t typeCountWithoutUnknown(unsigned threads = 1) const;
   struct InstantiationStats
   {
     size_t classes, functions, bodies, requests, waits;
@@ -484,28 +540,40 @@ public:
 
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
-  // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false when the walk
-  // reused an instance codegen made (a resolve from scratch would differ; the instances it made
-  // itself are counted, rewalkCounts). forgetWalks: the file's walks' recorded reads, before they
+  // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false, with why, when
+  // the walk reused an instance codegen made (a resolve from scratch would differ; the instances it
+  // made itself are counted, rewalkCounts), or a `for constexpr`'s copies of its body are for another
+  // number of elements than its list has now. forgetWalks: the file's walks' recorded reads, before they
   // are walked again. instancesWalksUse: the instances the file's walks requested.
   void resolveDone();
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
   // class definition that no walk unit named (Walker::recordFieldNames) is an error; the last report's errors go first.
   void reportUnusedFields(const std::vector<std::unique_ptr<ParsedFile>>& files);
   void beginRewalk();
-  bool endRewalk();
+  bool endRewalk(std::string& why);
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
+  // One function's walk, for a compile server's edit of its body alone (BodyGraft.cpp): whether its file's walk noted where it
+  // starts (the scope, `this` and the locals around it), its walk forgotten (as forgetWalks forgets a file's), what it asked for,
+  // and its walk again from where it starts, its statistics into stats (the file's are then not the file's walk's).
+  bool walksAlone(const FunctionDecl* f);
+  void forgetWalk(const FunctionDecl* f);
+  std::vector<const void*> instancesWalkUses(const FunctionDecl* f);
+  void resolveFunction(FunctionDecl* f, ResolveStats& stats);
   // Those of the instances (the old walks' of the files walked again, and those that the old checks of instances checked
   // again asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from
   // scratch never makes them): what the report counted of them added to dropped, their templates to
   // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
-  // makes again from its template: the same code, made after the resolve.) One call for all the files: each call
-  // goes over every unit's recorded uses.
+  // makes again from its template: the same code, made after the resolve.) One call for all the files: what is used is
+  // found by following the candidates' askers back (the index of instances' askers, made at the first call that needs it),
+  // not by a pass over every unit's recorded uses. And every instance made for a closure the files no longer have, with
+  // closuresGone also when no instance is given (an edit took out a closure that codegen alone made an instance for).
   void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
-                           InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                           bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                            std::vector<const Ty*>& droppedClasses);
+  // What the last dropUnusedInstances did: the instances it took out, and the requests of their askers it looked at.
+  std::pair<size_t, size_t> lastDrop() const;
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;
   // Whether the class instance classTy is made now: asked for by a walk, a check or codegen, and taken out by no drop since.
@@ -543,6 +611,25 @@ public:
   // only a whole index gives. Both forget the cached overload sets.
   void unindexClass(ClassDecl* c);
   bool indexClasses(const std::vector<ClassDecl*>& added);
+  // An enumeration's enumerators edited (step 4: BodyGraft's plainEnum, kept whole): unindexEnumerator takes one out of its
+  // scope (with what its value's walk read), indexEnumerators puts the new ones in it, and forgetEnumerators forgets what was
+  // kept of them (their values, the declared type of its values, `E[count]`), as a build from scratch never computed it.
+  void unindexEnumerator(EnumDecl* e, EnumeratorDecl* en);
+  void indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl*>& added);
+  void forgetEnumerators(EnumDecl* e);
+  // The virtual functions of the bases of member function f's class (directly or deeper) that f overrides, by its override key,
+  // and f's class (owner; f may be its definition outside it): an override added or taken out (step 4) changes its class's
+  // tables, and what the evaluator ran of those it overrides. False, with why, where a compile server's edit leaves it to a
+  // build from scratch: f overrides none, a base is not known here, or one that it overrides is pure (whether a class is
+  // abstract changes with it) or a template's.
+  bool overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why);
+  // Member function f, a virtual function its class introduces (written `virtual`, overriding nothing), and its class (owner):
+  // one added or taken out (step 4) gives the class's table a slot more or less, and every derived class's after it. False,
+  // with why, where a compile server's edit leaves it to a build from scratch: f overrides a base's function (it says so
+  // with `override`, or it is an error), its class or a base is not known here, or no base and no virtual function the edit
+  // leaves (edited: the functions it adds and takes out) makes the class polymorphic, so that f is its first or its last:
+  // what the class is changes (a table pointer in its objects, a virtual destructor, its traits).
+  bool virtualIntroduced(FunctionDecl* f, const std::unordered_set<const Decl*>& edited, ClassDecl*& owner, std::string& why);
   // The instances the walks and the declared types of declarations about to be taken out asked for (unindexFunction,
   // unindexMember and unindexClass forget what they read): candidates the rewalk's dropUnusedInstances takes out when nothing
   // else asks for them, as a build from scratch never makes them (a fixture test's __kppRunFixture<its class>).
@@ -553,6 +640,10 @@ public:
   // Whether an elaborated type specifier outside a function body names the symbol (`class Cache* getCache();`), which may
   // declare the class (finishIndex): a class of the name taken out is a change a build from scratch decides.
   bool namedByElaborated(uint32_t symbol) const;
+  // Whether the names that lists of functions and classes write as audiences (`private(Inserter::update, Belt)`, design.md 15)
+  // name after an edit's functions and classes what they named before it, looked up again: false, a build from scratch gives
+  // the names private to them their new audience, or the list its error.
+  bool audienceListsStand();
   // What read a name (by symbol) or a declaration's declared type: the files of the walks that did
   // (to walk again), the declarations whose declared types did (forgotten here, with what they
   // cached, and followed: what read those types is found too); false when an instance, a class
@@ -564,7 +655,8 @@ public:
   // an enumeration's values or a class's layout read one, or a declared type ran one (an array bound, a
   // constant template argument: what it typed may be a layout; a constant read by a declared type whose
   // change is followed, a function's or an alias's, is followed as a changed name is). classes: the
-  // classes whose member lists changed, for what read them by position (USE_ClassMembers). why: the
+  // classes whose member lists changed, and the enumerations whose enumerators did, for what read them
+  // by position (USE_ClassMembers; a function's declared type that read an enumeration's is followed). why: the
   // reason it is false. instances: the function and member instances that read them, to be checked
   // again (recheckInstancesOf); without it such an instance makes it false. typedByWalk: the
   // declarations among the reading walks whose type the walk gives (decltype, a deduced auto), to be
@@ -632,7 +724,8 @@ public:
   // (codegen drops their names and layouts, as a replaced body's). unasked: the instances the old checks asked for that no
   // unit asks for now, the walks of the files walked again aside (forgotten: walked after this), which a build from scratch
   // may not make (dropUnusedInstances takes out those that no walk reaches once the files are walked); without it such an
-  // instance makes it false.
+  // instance makes it false. removed: function templates an edit took out, whose instances are taken out of the table (none is
+  // checked again: what asks for one now finds no template), what they asked for left to the walks as unasked.
   // Of functions, those with an instance record that copied their body, though they are no template
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
@@ -673,13 +766,16 @@ public:
   bool layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes);
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr,
-                          std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr);
+                          std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr,
+                          const std::unordered_set<const Decl*>& removed = {});
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.
   ResolveStats instanceStatsAtResolveEnd();
 
   // Queries for code generation (after resolveFile ran on every file).
   TypeTable& types();
   const Ty* typeOfDecl(Decl* d);                 // Declared (or deduced) canonical type.
+  // The type of the name symbol of `auto [a, b] = e;` (v), its hidden object being of type object: null when symbol is no binding of v.
+  const Ty* bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object);
   const Ty* typeOfAst(Type* t, Decl* context);   // A written type, resolved in the context of a declaration.
   Decl* definitionOf(Decl* d);                   // Class/enum definition, or the out-of-line definition of a member function or a static data member.
   // The same for a member of a class template instantiation (classArgs: the class's arguments):
@@ -698,12 +794,16 @@ public:
   // template, private or protected or private to its file does not count. Made at the first ask, again after the index changed
   // or an edit forgot an alias's declared type (it may name another instance now: a constant's edit).
   std::string aliasNameOf(const Ty* t);
+  // Makes aliasNameOf's table now, as its first ask would (the driver, on a thread of its own as code generation starts: the
+  // emitters that ask then find it made, where they waited for the first asker).
+  void prepareAliasNames();
   // A message with each template instance's name replaced by its alias as aliasNameOf chooses it (`EntityID` for
   // `ID<EntityPrototype>`, `std::Vector<EntityID>`; kovarex, 2026-11-21: "use this in error messages as well, this would make
   // them much more readable"): the build's errors and warnings as printed. A name another class instance prints alike, or
   // part of a longer name, is left as it is. Not for IR names, which TypeTable::toString's text keeps.
   std::string withAliasNames(const std::string& message);
   Decl* initializerListDecl();                   // The library's InitializerList class, or null.
+  Decl* braceListDecl();                         // The class a brace list's type names (braceListType): that one, or a stand-in.
   const Ty* textType();                          // The library's Text class (design.md 14), or null.
   // Which of the library's compiler intrinsics f is (Text.kpp: 1 kppEnumeratorName, 2
   // kppEnumTypeName), 0 for none: code generation computes their calls.
@@ -735,6 +835,22 @@ public:
     uint32_t name;
     const Ty* type;
   };
+  // What a closure is laid out from: the names its lambda's body uses (lambdaNames) and, for a lambda in the body of a
+  // `for constexpr` or in the pattern of a pack expansion or a fold, the type that each variable it captures has for the
+  // element its closure is of (held: by the variable, or the init-capture).
+  struct LambdaNames
+  {
+    std::vector<Decl*> used;
+    bool usesThis = false;
+    std::unordered_map<Decl*, const Ty*> useTypes;
+    std::vector<BindingUse> bindingUses;
+    std::unordered_map<Decl*, const Ty*> held;
+  };
+  // Those of lambda l's closure of type closure, l the lambda its class names: for a closure of one element as the walk of the
+  // function met the lambda for that element, the nodes holding the last one's names and types; else as its nodes have them.
+  LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
+  // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted.
+  LambdaNames namesOfLambda(LambdaExpr* l);
   // What a lambda's body names, from its AST alone: the locals of the functions around it (each once,
   // in the order first written: used) and whether it uses `this`. inner gathers what is declared
   // inside it (its parameters, its locals, nested lambdas' own), which is no capture; C++ declares a
@@ -774,11 +890,12 @@ public:
   Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
-  // full specialisation, its own parameters bound in specArgs, or the primary (specArgs = args).
+  // full specialisation, or the primary, that one's own parameters bound in sourceArgs, and those of the classes around it by
+  // owner, the instance of a class template that it is a member of (or null).
   // A specialisation matches when its written arguments deduce to these and stay well-formed with
   // them (`force_memcpy_save<T, VoidT<T::force_memcpy_save>>` needs T to have the member). Null
   // when no match is more specialised than all the others (ambiguous, an error in C++).
-  VariableDecl* variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, TemplateArgs& specArgs);
+  VariableDecl* variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, const Ty* owner, TemplateArgs& sourceArgs);
   // Whether requires-expression r, written in owner (a variable template's initializer:
   // `hasBegin<T> = requires (T& t) { t.begin(); }`), holds for args: its requirements probed for
   // them, not the value its last typing left on the shared node. nullopt when it cannot be told.
@@ -805,7 +922,11 @@ public:
   // finishIndex: an out-of-line definition `= default` (`Flow::Flow() = default;`) makes the declaration in its class defaulted
   // too (DF_Default, FunctionDecl::defaultedOutOfLine), before any walk reads it.
   void settleDefaulted(FunctionDecl* def);
-  std::string qualifiedName(Decl* d);            // `ns::Class::name`
+  // `ns::Class::name`, as the IR names it: what is private to a file or to other code has its audience's tag before it
+  // (filePrivatePrefix, `belt.kpp@6c1f0e2a::limit`), so that two files' are two names.
+  std::string qualifiedName(Decl* d);
+  // The same as code writes it, without the tag: what a message or a text of the program's shows (`caller.function_name()`).
+  std::string writtenName(Decl* d);
   // The name a type name declared nowhere was written with, for the placeholder class the resolver
   // gives it (a draft, ATTR_Draft) so that checking goes on; "?" for any other declaration.
   std::string draftName(const Decl* d);
@@ -841,6 +962,9 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
+  // The type the qualifier of a destructor call's name names (`Base` of `object.Base::~Base()`), looked up in the class of
+  // the object (its type) first, then as typeOfAstIn does.
+  const Ty* destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args);
   // A base class written in c's base clause (c->bases[i].type) under args: its names looked up around c, with c's template
   // parameters, as the checker's lookups and layouts do and C++ does, never among c's members or its bases' (a member of a
   // base named as the base, typeOfAstIn's scope for a type written inside c).
@@ -860,6 +984,11 @@ public:
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.
   bool enumeratorDescriptorsOf(const Ty* enumType, std::vector<const Ty*>& out);
+  // What the variable of a `for constexpr` in function, an instantiation for args, is bound to in turn; false when the
+  // compiler cannot list them. held: the typed union whose alternatives the switch of a `u[]` goes over, null for a loop
+  // the program writes.
+  bool forConstexprElementsIn(ForConstexprStmt* loop, FunctionDecl* function, const TemplateArgs& args, const Ty* held,
+                              std::vector<const Ty*>& out);
   // The value of the constant expression e (read from file, written in context: a function, the
   // variable whose initializer it is, a class) under args: the checker's compile-time evaluator,
   // with the code generator's arithmetic mode, enumeration storage and layouts (hooks). Null when
@@ -886,12 +1015,16 @@ public:
   // build.kpp at compile time (design.md 12): a Project default-constructed, its configuration
   // the enumerator of that name, build(project) run, then describe(project): that String's
   // characters. Nullopt with error ("Build.kpp:12: why") when that is no constant (a call it
-  // cannot run, memory left allocated, more than a million steps).
-  std::optional<std::string> runBuild(std::string_view configuration, std::string& error);
+  // cannot run, memory left allocated, more than a million steps). With projectlib's
+  // kppDescribe(project, part, parts), up to `threads` parts at once, each after a build() of its own.
+  std::optional<std::string> runBuild(std::string_view configuration, std::string& error, unsigned threads = 1);
   // Why this thread's last evaluation that failed is no constant ("a call to puts, ..."), empty
   // when the interpreter cannot evaluate it yet; cleared by clearConstantReason.
   static std::string constantReason();
   static void clearConstantReason();
+  // Whether the initializer of v (defined by def, of type t) is one that C++ requires to be a constant: a constexpr variable's,
+  // a static const integral member's in its class.
+  static bool constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t);
   // What an object no call operator of which takes these arguments is called through
   // (Impl::surrogateFunction): a conversion's pointer or reference to a function, or null.
   const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args);
@@ -902,6 +1035,12 @@ public:
   std::optional<ConstValue> evaluateEnumerator(Decl* enumerator, const Ty* enumType, const ConstHooks& hooks);
   std::optional<ConstValue> evaluateInitializer(const Ty* t, Expr* init, ParsedFile* file, Decl* context, const TemplateArgs& args,
                                                 const ConstHooks& hooks);
+  // The arguments that the name n, written in context (its tokens file's) under args, gives the parameters of the variable
+  // template v, a member of an instance of owner (or null), as the evaluator takes them: those it writes, a pack's elements
+  // each its own (`total<4, Ns...>`), a value the parser read as a type (`width<bool(flag)>`), and for the rest the defaults,
+  // which may name the classes' parameters. False where one is not known.
+  bool variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* owner, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                            const ConstHooks& hooks, TemplateArgs& own);
   // The value of variable template definition source (the primary or the specialisation that arguments picked) for the
   // arguments of its parameters (and of the classes' around a member template), as the evaluator takes it where code names
   // it (ConstHooks::variable gave both): kept, or computed again with what it reads now.
@@ -991,6 +1130,8 @@ public:
   // initializer (a local, a member, an element, `E()`, `E{}`) by its default constructor; `E(x)` of one number or
   // enumeration value stays the conversion. chooseConstructor chooses among them.
   EnumDecl* enumWithConstructors(const Ty* t);
+  // Whether t is the closure type of a lambda with captures, which has no default constructor ([expr.prim.lambda.closure] 13).
+  bool closureHasCaptures(const Ty* t);
   // Which conversion operator of class `from` (own or a base's, the class first, then each base
   // level) a conversion runs (design.md 24: one rule for codegen, the interpreter and the checker), or
   // null. ToType: to `to` (implicit, or an explicit cast with explicitCast): the operator to `to`
@@ -1013,9 +1154,14 @@ public:
   FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
   // Whether a value of type from (an lvalue as a reference to its type) converts implicitly to to.
   bool converts(const Ty* from, const Ty* to);
-  // The same for a free function by name (`begin(range)` and `end(range)` of a range-for over a
-  // class without those members).
+  // Whether class t is an aggregate as C++ has it ([dcl.init.aggr] 1): no constructors (inherited ones included), no private
+  // or protected data member or base, no virtual base or function. Not known (no definition): nullopt.
+  std::optional<bool> aggregateClass(const Ty* t);
+  // The same for a free function by name (the library's `__kppCallValue`).
   FunctionDecl* findFreeFunction(std::string_view name, const std::vector<const Ty*>& argTypes, Decl* context);
+  // The free function `begin(range)` or `end(range)` (name) that a range-for of context's code calls over a class without
+  // both as members, as the walk chooses it (Impl::rangeFunction); null if none, or if two take the range equally well.
+  FunctionDecl* rangeFunction(std::string_view name, const Ty* range, Decl* context);
   // What the compiler names in the standard library, std (design.md 16).
   FunctionDecl* libraryFunction(std::string_view name);
   bool isLibraryClass(const Ty* t, std::string_view name);
@@ -1050,18 +1196,42 @@ public:
   // when two are equally good (ambiguousOut), and where a class converts to a pointer or an
   // enumeration otherwise, whose candidates are not here.
   bool builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut = nullptr);
-  // The class instances the explicit instantiations of a file name (`template struct
-  // Registry<int>;`, ParsedFile::explicitInstantiations), in order, each with the token it is
-  // written at; one naming no instance of a class template is left out.
-  std::vector<std::pair<const Ty*, uint32_t>> explicitInstantiationsOf(ParsedFile& file);
+  // What the explicit instantiations of file (ExplicitInstantiationDecl) instantiate, in order: an instance of a class
+  // template, or a class nested in one (`template struct Registry<i32>;`), or one static data member of it alone (member:
+  // `template i32 Registry<i32>::loaded;`). One that names no such thing is left out (its walk's error), and one of an
+  // instance that an explicit specialization is written for (specialized), which has no effect ([temp.explicit] 14).
+  struct ExplicitInstantiation
+  {
+    ExplicitInstantiationDecl* decl;
+    const Ty* cls;
+    VariableDecl* member = nullptr;
+    bool specialized = false;
+  };
+  std::vector<ExplicitInstantiation> explicitInstantiationsOf(const ParsedFile& file);
+  // The definition of the class that member m of class template (or of a class nested in one) cls declares, which an
+  // instance's explicit instantiation instantiates with it ([temp.explicit] 12): null where m is no class, a member
+  // template or a closure, or is only declared. In cls or outside it (`template <typename T> struct Registry<T>::Inner {...}`).
+  ClassDecl* nestedClassOf(const ClassDecl* cls, Decl* m);
+  // The static data members that the program specializes for one instance of a class template each, a global of its own
+  // (`template <> i32 Registry<i64>::loaded = first();`): the class's declaration of the member and the instance, in the
+  // order the specializations are written.
+  std::vector<std::pair<VariableDecl*, const Ty*>> specializedStaticMembers();
+  // A conversion's C++ (kpp --convert): each integer division that C++ converts to a floating type implicitly
+  // (`float s = a / b;`, its quotient truncated first), which kpp refuses ("an integer division converted to float"),
+  // noted by the walks, so that the converter writes the conversion C++ makes (`float(a / b)`). Before the resolve.
+  void noteConvertedDivisions();
+  // Those of file, by their `/` tokens in order, each with the floating type it converts to as C++ spells it (`float`,
+  // `double`): none where two walks of it named two types.
+  std::vector<std::pair<Expr*, std::string>> convertedDivisionsOf(const ParsedFile& file);
   // The user's free operator for `lhs op rhs` with an enumeration operand (`Flags operator|(Flags,
   // Flags)`), which wins over the built-in one; null when the built-in applies. The resolver types
   // the expression by the same rule.
   FunctionDecl* enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
   // Whether free operator f takes `lhs op rhs` strictly better than member operator member, which
   // C++ ranks together with the free ones ([over.match.oper]) and the resolver too: no worse for
-  // either operand, better for one. freeArgs: f's class's arguments (a hidden friend's); memberArgs:
-  // those of the class member was found in.
+  // either operand, better for one, where a member that lhs's class inherits converts it to the base ([over.match.funcs]
+  // 4). rhs null: a unary operator. freeArgs: f's class's arguments (a hidden friend's); memberArgs: those of the class
+  // member was found in.
   bool freeOperatorBeatsMember(FunctionDecl* f, const TemplateArgs& freeArgs, FunctionDecl* member, const TemplateArgs& memberArgs, const Ty* lhs,
                                const Ty* rhs);
   // Whether the implicit copy or move assignment of class lhs beats member, the operator= of lhs's class codegen found for
@@ -1080,7 +1250,10 @@ public:
 private:
   struct Impl;
   const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass = true,
-                            const TemplateArgs* earlier = nullptr);
+                            const TemplateArgs* earlier = nullptr, const Ty* destroyed = nullptr);
+  // use(the names and arguments in scope where t is written, an Impl::TypeContext).
+  template<typename Use>
+  auto withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use);
   // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
   // Impl::aliasNamesMutex).
   void makeAliasNames();
@@ -1121,6 +1294,21 @@ public:
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
   // The same for every file at once, with the file each copy's tokens index (`kpp --lsp`'s rename).
   void forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit);
+  // The instances' own copies of functions and of generic lambdas' bodies, each with what it is an instance of: its template's
+  // arguments and its class's (args), and the class instance it is a member of (thisType, null for none). `kpp query`'s calls
+  // of one instance.
+  struct FunctionInstance
+  {
+    FunctionDecl* body = nullptr;
+    LambdaExpr* lambda = nullptr; // a generic lambda's call operator's (body is null then)
+    const Decl* source = nullptr;
+    const Ty* thisType = nullptr;
+    TemplateArgs args;
+  };
+  void forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit);
+  // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`), each
+  // with its first token and the declarations it names, every overload's of a function: `kpp --lsp`'s references of them.
+  void forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const;
   // The function instances' bodies, each with where the program's own code asked for it in the end
   // (through the instances that asked for one another: InstanceRecord::rootFile; null rootFile for
   // none): `kpp --lsp`'s references of a constructor an instance runs.

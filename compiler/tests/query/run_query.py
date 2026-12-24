@@ -52,6 +52,9 @@ def commit(project, tag):
     if not os.path.isdir(os.path.join(project, ".git", "objects")):
         shutil.rmtree(os.path.join(project, ".git"))
         git("init", "-q", "-b", "query-tests")
+        # (settings of a user's own that change what git diff writes: the answers do not depend on them)
+        git("config", "diff.mnemonicPrefix", "true")
+        git("config", "diff.interHunkContext", "20")
     git("add", "-A")
     git("commit", "-q", "--allow-empty", "-m", tag)
     git("tag", tag)
@@ -179,6 +182,24 @@ def run_session(kpp, lines, work, env, no_server, std):
     return "\n".join(out).rstrip("\n")
 
 
+def stamp_session(kpp, work, env, no_server, std):
+    """The transcript of `changed` against a stamp, in a new copy of project/: nothing changed, then comments and lines
+    moved, a function's text changed, one whose text is the same and whose call runs another function, a member added."""
+    std_pattern = re.compile(re.escape(std.replace("\\", "/")) + "/", re.IGNORECASE if os.name == "nt" else 0)
+    project = os.path.join(work, "stamp-alone" if no_server else "stamp-served")
+    copy_project(project, [])
+    out = []
+    for line, edits in (("changed --stamp stamp.txt", []),
+                        ("changed --since stamp.txt", []),
+                        ("changed --since stamp.txt", [("src/Passes.kpp", "  void work() {", "  // (moved)\\n  void work() {")]),
+                        ("changed --since stamp.txt", [("src/Passes.kpp", "this.sent += value;", "this.sent -= value;"),
+                                                       ("src/Passes.kpp", "  i32 sent = 0;", "  i32 sent = 0;\\n  void work() { this.sent = 0; }\\n  i32 handed = 0;")])):
+        make_edits(project, edits)
+        out += ["edit " + ": ".join((path, old + " => " + new)) for path, old, new in edits]
+        out += ask(kpp, line, project, env, no_server, std_pattern, project) + [""]
+    return "\n\n" + "\n".join(out).rstrip("\n")
+
+
 def server_logs(temp):
     """The compile servers' logs in temp (TMP), each as its lines: shown when an answer through them differs (a server that
     crashed wrote its stack there)."""
@@ -295,14 +316,14 @@ def main():
     std = std_folder(kpp)
     started = time.monotonic()
     try:
-        served = run_session(kpp, lines, work, env, False, std)
+        served = run_session(kpp, lines, work, env, False, std) + stamp_session(kpp, work, env, False, std)
         served_seconds = time.monotonic() - started
         mcp_served, mcp_served_log = run_mcp(kpp, work, env, False, std)
     finally:
         subprocess.run([kpp, "--stop-all-servers"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     logs = server_logs(temp)
     started = time.monotonic()
-    alone = run_session(kpp, lines, work, env, True, std)
+    alone = run_session(kpp, lines, work, env, True, std) + stamp_session(kpp, work, env, True, std)
     alone_seconds = time.monotonic() - started
     mcp_alone, mcp_alone_log = run_mcp(kpp, work, env, True, std)
     shutil.rmtree(temp, ignore_errors=True)

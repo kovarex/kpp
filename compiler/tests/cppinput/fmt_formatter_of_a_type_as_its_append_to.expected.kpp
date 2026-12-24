@@ -19,6 +19,7 @@ class PoolID {
 public:
 	using BaseType = TBaseType;
 
+	PoolID() = delete;
 	implicit constexpr PoolID(const TBaseType &value) : value(value) {}
 	constexpr TBaseType base() const noexcept { return this->value; }
 	void appendTo(std::String &out) const { out << this->base(); }

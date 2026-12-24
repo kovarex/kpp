@@ -9,6 +9,9 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/Dwarf.h"
+
+#include <optional>
 
 namespace kir
 {
@@ -89,6 +92,8 @@ namespace kir
 
     DIFile* getFile() const;
     llvm::StringRef getName() const { return name; }
+    // The scope it is in (a type's, a subprogram's, a lexical block's; none for a file, a unit or another scope).
+    DIScope* getScope() const;
     static bool classof(const Metadata* node) { return node->kind >= DIFileKind && node->kind <= DIOtherScopeKind; }
   };
 
@@ -106,6 +111,8 @@ namespace kir
 
   struct DIType;
   struct DICompositeType;
+  struct DIDerivedType;
+  struct DIGlobalVariableExpression;
 
   struct DICompileUnit : DIScope
   {
@@ -122,6 +129,7 @@ namespace kir
     DebugEmissionKind emissionKind = NoDebug;
     llvm::ArrayRef<Metadata*> retainedTypes;
     llvm::ArrayRef<DICompositeType*> enumTypes;
+    llvm::ArrayRef<DIGlobalVariableExpression*> globals;
 
     llvm::StringRef getProducer() const { return producer; }
     unsigned getSourceLanguage() const { return language; }
@@ -129,12 +137,14 @@ namespace kir
     DebugEmissionKind getEmissionKind() const { return emissionKind; }
     llvm::ArrayRef<Metadata*> getRetainedTypes() const { return retainedTypes; }
     llvm::ArrayRef<DICompositeType*> getEnumTypes() const { return enumTypes; }
+    llvm::ArrayRef<DIGlobalVariableExpression*> getGlobalVariables() const { return globals; }
     static bool classof(const Metadata* node) { return node->kind == DICompileUnitKind; }
   };
 
   struct DIType : DIScope
   {
     using DIScope::DIScope;
+    DIScope* scope = nullptr;
     uint64_t size = 0, offset = 0;
     uint32_t flags = 0;
     unsigned line = 0;
@@ -147,6 +157,7 @@ namespace kir
     bool isArtificial() const { return flags & FlagArtificial; }
     bool isStaticMember() const { return flags & FlagStaticMember; }
     bool isBitField() const { return flags & FlagBitField; }
+    bool isObjectPointer() const { return flags & FlagObjectPointer; }
     static bool classof(const Metadata* node) { return node->kind >= DIBasicTypeKind && node->kind <= DISubroutineTypeKind; }
   };
 
@@ -164,13 +175,21 @@ namespace kir
     using DIType::DIType;
     DIType* baseType = nullptr;
     Metadata* extraData = nullptr; // (a pointer to member's class)
-    bool hasConstant = false;      // (a static member's value: `extraData: i32 5`)
-    int64_t constant = 0;
+    bool hasConstant = false;      // (a static member's value: `extraData: i32 5`; a bit field's storage's offset, a virtual
+    int64_t constant = 0;          //   base's offset of its vbptr: an integer of extraData too)
+    unsigned constantBits = 0;     // (the integer's width: 32 of `i32 5`)
 
     DIType* getBaseType() const { return baseType; }
     DIType* getClassType() const;
     // A static member's constant, where it has one (LLVM's getConstant, a ConstantInt).
     std::optional<int64_t> getConstantValue() const { return hasConstant ? std::optional<int64_t>(constant) : std::nullopt; }
+    // A bit field's storage unit's offset in bits (LLVM's getStorageOffsetInBits).
+    std::optional<uint64_t> getStorageOffsetInBits() const
+    {
+      return tag == llvm::dwarf::DW_TAG_member && isBitField() && hasConstant ? std::optional<uint64_t>(uint64_t(constant)) : std::nullopt;
+    }
+    // A virtual base's offset of the vbptr (LLVM's getVBPtrOffset), 0 where none is written.
+    uint32_t getVBPtrOffset() const { return tag == llvm::dwarf::DW_TAG_inheritance && hasConstant ? uint32_t(constant) : 0; }
     static bool classof(const Metadata* node) { return node->kind == DIDerivedTypeKind; }
   };
 
@@ -191,8 +210,10 @@ namespace kir
   {
     using DIType::DIType;
     llvm::ArrayRef<DIType*> types; // (the returned type first, null for void; a null last: `...`)
+    unsigned cc = 0;               // (a DW_CC_*, 0: the normal one)
 
     llvm::ArrayRef<DIType*> getTypeArray() const { return types; }
+    unsigned getCC() const { return cc; }
     static bool classof(const Metadata* node) { return node->kind == DISubroutineTypeKind; }
   };
 
@@ -209,14 +230,25 @@ namespace kir
   struct DISubprogram : DILocalScope
   {
     using DILocalScope::DILocalScope;
+    DIScope* scope = nullptr;
     llvm::StringRef linkageName;
-    unsigned line = 0;
+    unsigned line = 0, scopeLine = 0;
     DISubroutineType* type = nullptr;
     uint32_t flags = 0, spFlags = 0;
+    DISubprogram* declaration = nullptr; // (a member function's declaration in its class)
+    unsigned virtualIndex = 0;
+    int thisAdjustment = 0;
 
     llvm::StringRef getLinkageName() const { return linkageName; }
     unsigned getLine() const { return line; }
+    unsigned getScopeLine() const { return scopeLine; }
     DISubroutineType* getType() const { return type; }
+    DIFlags getFlags() const { return DIFlags(flags); }
+    DISubprogram* getDeclaration() const { return declaration; }
+    unsigned getVirtuality() const { return spFlags & (SPFlagVirtual | SPFlagPureVirtual); } // (a DW_VIRTUALITY_*)
+    unsigned getVirtualIndex() const { return virtualIndex; }
+    int getThisAdjustment() const { return thisAdjustment; }
+    bool isThunk() const { return flags & FlagThunk; }
     bool isArtificial() const { return flags & FlagArtificial; }
     bool isLocalToUnit() const { return spFlags & SPFlagLocalToUnit; }
     bool isDefinition() const { return spFlags & SPFlagDefinition; }
@@ -241,6 +273,17 @@ namespace kir
     unsigned getColumn() const { return column; }
     static bool classof(const Metadata* node) { return node->kind == DILexicalBlockKind; }
   };
+
+  inline DIScope* DIScope::getScope() const
+  {
+    if (const auto* type = llvm::dyn_cast<DIType>(this))
+      return type->scope;
+    if (const auto* subprogram = llvm::dyn_cast<DISubprogram>(this))
+      return subprogram->scope;
+    if (const auto* block = llvm::dyn_cast<DILexicalBlockBase>(this))
+      return block->scope;
+    return nullptr;
+  }
 
   inline DILocalScope* DILocalScope::getNonLexicalBlockFileScope() const
   {
@@ -290,6 +333,7 @@ namespace kir
     uint32_t flags = 0;
 
     unsigned getArg() const { return arg; }
+    bool isParameter() const { return arg != 0; }
     DILocalScope* getScope() const { return llvm::dyn_cast_or_null<DILocalScope>(scope); }
     bool isArtificial() const { return flags & FlagArtificial; }
     static bool classof(const Metadata* node) { return node->kind == DILocalVariableKind; }
@@ -300,8 +344,10 @@ namespace kir
     using DIVariable::DIVariable;
     llvm::StringRef linkageName;
     bool local = false, definition = true;
+    DIDerivedType* declaration = nullptr; // (a static data member's: its member in the class)
 
     bool isLocalToUnit() const { return local; }
+    DIDerivedType* getStaticDataMemberDeclaration() const { return declaration; }
     bool isDefinition() const { return definition; }
     static bool classof(const Metadata* node) { return node->kind == DIGlobalVariableKind; }
   };

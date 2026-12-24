@@ -1,0 +1,20 @@
+// A member named behind `decltype(other)::` is of the class the decltype names, never of the object the code runs on:
+// `&decltype(other)::field` is a pointer to member, and no `this->` is written before it.
+struct Pair
+{
+  i32 field = 5;
+  i32 other = 7;
+  i32 read(const Pair& second) const
+  {
+    Pair copy = second;
+    auto member = &decltype(copy)::field;
+    i32 Pair::* last = &decltype(copy)::other;
+    return copy.*member * 10 + this->field + copy.*last + i32(sizeof(decltype(copy)::field)) + i32(sizeof(this->field));
+  }
+};
+i32 main()
+{
+  Pair a, b;
+  b.field = 3;
+  return a.read(b) == 30 + 5 + 7 + 4 + 4 ? 0 : 1;
+}

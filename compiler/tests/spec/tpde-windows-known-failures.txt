@@ -1,0 +1,6 @@
+# The known failures of the spec in a Windows debug build with KPP_BACKEND=tpde (run_spec.py: CI's spec job tpde,
+# docs/compile-speed.md, "The back end"). One line each:
+#   fails area/name  why   the snippet builds and does not print what it should
+#   build area/name  why   the snippet does not build
+# A known failure is reported as "known"; one that starts working fails the run until its line goes, and so
+# does a line naming no snippet.

@@ -1,0 +1,8 @@
+namespace lib::gpu {
+enum class Format { RGBA_8, RGBA_16, DEPTH_32 };
+constexpr i32 SLOT_LAST = 5;
+constexpr i32 SLOT_FIRST = 1;
+inline i32 bytes(Format format) { return format == Format::RGBA_16 ? 8 : 4; }
+}
+// macro written out at its uses: RENDER_FORMAT
+// TODO(kpp) macro: #define DEPTH_FORMAT lib::gpu::Format::DEPTH_32

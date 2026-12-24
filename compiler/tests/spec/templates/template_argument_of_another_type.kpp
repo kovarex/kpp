@@ -1,0 +1,41 @@
+// spec: a constant template argument is converted to its parameter's type as a converted constant expression ([expr.const], [temp.arg.nontype] 2): a function template whose parameter's type it does not convert to is no candidate ([temp.deduct] 2), so that overloads are told apart by it: a scoped enumerator and an integer, an integer and an enumeration, a pointer to a function, to a static and to another member function, to a data member of one type and of another, to an object of a class and of a class derived from it, true, nullptr, a type
+enum class Color { Red, Green };
+enum Plain { A, B };
+struct Data { i32 id = 1; };
+struct Base
+{
+  i32 field = 1;
+  i64 wide = 2;
+  i32 get() const { return 5; }
+  static i32 make() { return 6; }
+};
+struct Derived : Base { };
+Base base;
+Derived derived;
+i32 other() { return 7; }
+Data info() { return Data(); }
+template<i32 Base::*M> i32 pick(const Base& b) { return b.*M + 10; }
+template<i64 Base::*M> i32 pick(const Base& b) { return i32(b.*M) + 20; }
+template<Color C> i32 which() { return i32(C) + 10; }
+template<i32 N> i32 which() { return N + 20; }
+template<Plain P> i32 plain() { return i32(P) + 10; }
+template<i64 N> i32 plain() { return i32(N) + 20; }
+template<i32 (*F)()> i32 call() { return F() + 10; }
+template<Data (*F)()> i32 call() { return F().id + 20; }
+template<i32 (Base::*F)() const> i32 call() { return (base.*F)() + 30; }
+template<Base* P> i32 at() { return P->field + 10; }
+template<Derived* P> i32 at() { return P->field + 20; }
+template<bool V> i32 flag() { return i32(V) + 10; }
+template<i32* V> i32 flag() { return V == nullptr ? 20 : 21; }
+template<typename T> i32 kind() { return 10; }
+template<i32 V> i32 kind() { return V + 20; }
+
+i32 main()
+{
+  std::println(pick<&Base::field>(base), " ", pick<&Base::wide>(base));
+  std::println(which<1>(), " ", which<Color::Green>(), " ", plain<1>(), " ", plain<7>());
+  std::println(call<&other>(), " ", call<&info>(), " ", call<&Base::get>(), " ", call<&Base::make>(), " ", call<Base::make>());
+  std::println(at<&base>(), " ", at<&derived>());
+  std::println(flag<true>(), " ", flag<nullptr>(), " ", kind<i32>(), " ", kind<3>());
+  return 0;
+}

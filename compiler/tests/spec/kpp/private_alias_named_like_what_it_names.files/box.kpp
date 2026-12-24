@@ -1,0 +1,25 @@
+// The program's names, which this file's code goes on using.
+using Count = i64;
+
+template<typename T>
+struct Box
+{
+  T first;
+  T second;
+};
+
+i32 boxes() { return i32(sizeof(Box<i64>)) * 10 + i32(sizeof(Count)); }
+
+namespace geo
+{
+  using Side = i16;
+
+  template<typename T>
+  struct Pair
+  {
+    T first;
+    T second;
+  };
+
+  i32 sides() { return i32(sizeof(Pair<i64>)) * 10 + i32(sizeof(Side)); }
+}

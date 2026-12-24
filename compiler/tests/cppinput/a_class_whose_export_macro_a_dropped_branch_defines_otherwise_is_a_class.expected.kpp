@@ -1,0 +1,16 @@
+// A class's export macro whose every definition the configuration keeps is attributes or nothing, beside one in a
+// branch it drops that is more (ThorVG's thorvg.h: `#define TVG_API __global`, Sun's compiler's): the class is read
+// as a class, its members converted, not a variable Paint of the type `struct LIB_API` whose body is an initializer.
+// macro written out at its uses: LIB_API
+
+struct __attribute__((visibility("default"))) Paint
+{
+  i32 width = 3;
+  i32 area() const { return this->width * this->width; }
+};
+
+i32 main()
+{
+  Paint paint;
+  return paint.area() == 9 ? 0 : 1;
+}

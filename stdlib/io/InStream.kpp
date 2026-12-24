@@ -1,0 +1,729 @@
+// The input streams' base (std::istream: what code that reads from any stream takes). A stream reads the bytes of its
+// source, which a derived class defines (nextByte, peekByte and, where it has them, readBytes, ungetByte and
+// seekRead); `>>` reads numbers, strings and chars as std::istream's extractors do (libstdc++'s rules, in the C
+// locale), by the stream's flags and width (docs/stdlib/streams.md).
+//
+// Each function starts as std's sentry: a stream that is not good fails and reads nothing, the tied stream is flushed,
+// and `>>` skips whitespace first when skipws is set (meeting the end there fails and sets the end).
+class InStream : public Ios
+{
+  StreamSize count = 0;
+
+public:
+  // The source, past the stream's state (what std::streambuf's sbumpc and sgetc are): the next byte, moved past, or
+  // -1 at the end; the next byte, not moved past, or -1.
+  virtual i32 nextByte() = 0;
+  virtual i32 peekByte() = 0;
+
+  // The next count bytes, fewer at the end: how many.
+  virtual ContainerSize readBytes(char* buffer, ContainerSize count)
+  {
+    ContainerSize got = 0;
+    while (got < count)
+    {
+      i32 c = this.nextByte();
+      if (c == -1)
+        break;
+      buffer[got] = (char)c;
+      ++got;
+    }
+    return got;
+  }
+
+  // Puts the byte back before the next one (-1: the byte last read): whether the source could (std::streambuf's
+  // sputbackc and sungetc).
+  virtual bool ungetByte(i32) { return false; }
+  // The place of the next read after a move (std::streambuf::pubseekoff), -1 where there is none.
+  virtual StreamPos seekRead(StreamOff, SeekDir) { return -1; }
+  // Whether getline with the newline as its delimiter drops a '\r' right before it: a file's lines, on every platform
+  // (files have no text mode); a String's keep it.
+  virtual bool dropsCarriageReturn() const { return false; }
+
+  // How many bytes the last unformatted input read.
+  StreamSize gcount() const { return this.count; }
+
+  // The next byte, or -1 at the end, which fails and sets the end.
+  i32 get()
+  {
+    this.count = 0;
+    if (!this.startInput(true))
+      return -1;
+    i32 c = this.nextByte();
+    if (c == -1)
+      this.setstate(Ios::eofbit | Ios::failbit);
+    else
+      this.count = 1;
+    return c;
+  }
+
+  InStream& get(char& c)
+  {
+    i32 got = this.get();
+    if (got != -1)
+      c = (char)got;
+    return this;
+  }
+
+  // Up to size - 1 bytes before the delimiter, which stays, and a NUL after them; none fails.
+  InStream& get(char* buffer, StreamSize size, char delimiter = '\n')
+  {
+    this.count = 0;
+    IoState state;
+    if (this.startInput(true))
+    {
+      i32 c = this.peekByte();
+      while (this.count + 1 < size && c != -1 && c != (u8)delimiter)
+      {
+        buffer[this.count] = (char)c;
+        ++this.count;
+        this.nextByte();
+        c = this.peekByte();
+      }
+      if (c == -1)
+        state |= Ios::eofbit;
+    }
+    if (size > 0)
+      buffer[this.count] = '\0';
+    if (this.count == 0)
+      state |= Ios::failbit;
+    this.setstate(state);
+    return this;
+  }
+
+  // Up to size - 1 bytes before the delimiter, which is read and not stored, and a NUL after them; a line longer than
+  // that fails, as does reading nothing.
+  InStream& getline(char* buffer, StreamSize size, char delimiter = '\n')
+  {
+    this.count = 0;
+    IoState state;
+    StreamSize stored = 0;
+    if (this.startInput(true))
+    {
+      i32 c = this.peekByte();
+      while (this.count + 1 < size && c != -1 && c != (u8)delimiter)
+      {
+        buffer[this.count] = (char)c;
+        ++this.count;
+        this.nextByte();
+        c = this.peekByte();
+      }
+      stored = this.count;
+      if (c == -1)
+        state |= Ios::eofbit;
+      else if (c == (u8)delimiter)
+      {
+        this.nextByte();
+        ++this.count;
+        if (delimiter == '\n' && stored > 0 && buffer[stored - 1] == '\r' && this.dropsCarriageReturn())
+          --stored;
+      }
+      else
+        state |= Ios::failbit;
+    }
+    if (size > 0)
+      buffer[stored] = '\0';
+    if (this.count == 0)
+      state |= Ios::failbit;
+    this.setstate(state);
+    return this;
+  }
+
+  // Skips up to count bytes, through the first delimiter met (-1: none); count Limits<StreamSize>::max() skips
+  // without a limit (the tests' ForkLogic skips an XML declaration with `in.ignore(Limits<StreamSize>::max(), '>')`).
+  // Reaching the end sets the end and is no failure.
+  InStream& ignore(StreamSize count = 1, i32 delimiter = -1)
+  {
+    this.count = 0;
+    if (!this.startInput(true) || count <= 0)
+      return this;
+    bool unlimited = count == Limits<StreamSize>::max();
+    i32 c = this.peekByte();
+    while ((unlimited || this.count < count) && c != -1 && c != delimiter)
+    {
+      if (this.count < Limits<StreamSize>::max())
+        ++this.count;
+      this.nextByte();
+      c = this.peekByte();
+    }
+    if (!unlimited && this.count >= count)
+      return this;
+    if (c == -1)
+      this.setstate(Ios::eofbit);
+    else
+    {
+      if (this.count < Limits<StreamSize>::max())
+        ++this.count;
+      this.nextByte();
+    }
+    return this;
+  }
+
+  // The next byte, not read; -1 at the end, which sets the end.
+  i32 peek()
+  {
+    this.count = 0;
+    if (!this.startInput(true))
+      return -1;
+    i32 c = this.peekByte();
+    if (c == -1)
+      this.setstate(Ios::eofbit);
+    return c;
+  }
+
+  // The end coming before count bytes fails and sets the end.
+  InStream& read(char* buffer, ContainerSize count)
+  {
+    this.count = 0;
+    if (!this.startInput(true))
+      return this;
+    ContainerSize got = this.readBytes(buffer, count);
+    this.count = (StreamSize)got;
+    if (got != count)
+      this.setstate(Ios::eofbit | Ios::failbit);
+    return this;
+  }
+
+  // c before the next byte (putback), or the byte last read (unget); a source that cannot sets badbit. Both forget the
+  // end first.
+  InStream& putback(char c) { return this.stepBack((u8)c); }
+  InStream& unget() { return this.stepBack(-1); }
+
+  // Where the next read is, -1 for a stream that is not good, which fails (std::istream::tellg, through its sentry).
+  StreamPos tellg()
+  {
+    if (!this.startInput(true) || this.fail())
+      return -1;
+    return this.seekRead(0, SeekDir::Cur);
+  }
+
+  // Forgets the end first; a stream that failed stays where it is, and a place the source cannot go to fails.
+  InStream& seekg(StreamPos pos) { return this.seekg(pos, SeekDir::Beg); }
+
+  InStream& seekg(StreamOff offset, SeekDir dir)
+  {
+    this.clear(this.rdstate() & ~Ios::eofbit);
+    if (this.startInput(true) && !this.fail() && this.seekRead(offset, dir) == -1)
+      this.setstate(Ios::failbit);
+    return this;
+  }
+
+  // The rest of the stream as `out << in.rdbuf()` writes it (std's idiom for reading a whole file into a
+  // stringstream); the stream's state stays as it is, as a streambuf's reads leave it.
+  InStreamBuffer rdbuf() { return InStreamBuffer{&this}; }
+
+  // std::istream::sentry, which every input function starts with: whether to read. `>>` (noSkip false) skips
+  // whitespace first when skipws is set.
+  bool startInput(bool noSkip)
+  {
+    if (!this.good())
+    {
+      this.setstate(Ios::failbit);
+      return false;
+    }
+    OutStream* tied = this.tie();
+    if (tied)
+      tied->flush();
+    if (!noSkip && (this.flags() & Ios::skipws))
+    {
+      i32 c = this.peekByte();
+      while (c != -1 && This::isSpaceByte(c))
+      {
+        this.nextByte();
+        c = this.peekByte();
+      }
+      if (c == -1)
+      {
+        this.setstate(Ios::eofbit | Ios::failbit);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // `>>` of an integer: libstdc++'s num_get in the C locale. A short and an int are read as an i64, and one outside
+  // their range fails and gives the nearest limit.
+  template<typename T>
+  InStream& extractInteger(T& value)
+  {
+    if (!this.startInput(false))
+      return this;
+    IoState state;
+    if constexpr (isSame<T, i16> || isSame<T, i32>)
+    {
+      i64 wide = 0;
+      state = this.parseInteger(wide);
+      if (wide < (i64)Limits<T>::min())
+      {
+        state |= Ios::failbit;
+        value = Limits<T>::min();
+      }
+      else if (wide > (i64)Limits<T>::max())
+      {
+        state |= Ios::failbit;
+        value = Limits<T>::max();
+      }
+      else
+        value = (T)wide;
+    }
+    else
+      state = this.parseInteger(value);
+    this.setstate(state);
+    return this;
+  }
+
+  // `>>` of a floating value: libstdc++'s num_get, the digits it takes given to strtod or strtof.
+  template<typename T>
+  InStream& extractFloating(T& value)
+  {
+    if (!this.startInput(false))
+      return this;
+    this.setstate(this.parseFloating(value));
+    return this;
+  }
+
+  // `>>` of a bool: 0 or 1 (another number fails, true), or with boolalpha the words true and false.
+  InStream& extractBool(bool& value)
+  {
+    if (!this.startInput(false))
+      return this;
+    IoState state;
+    if (!(this.flags() & Ios::boolalpha))
+    {
+      i64 number = -1;
+      state = this.parseInteger(number);
+      if (number == 0 || number == 1)
+        value = number == 1;
+      else
+      {
+        value = true;
+        state = Ios::failbit;
+        if (this.peekByte() == -1)
+          state |= Ios::eofbit;
+      }
+      this.setstate(state);
+      return this;
+    }
+    const char* falseName = "false";
+    const char* trueName = "true";
+    bool testFalse = true;
+    bool testTrue = true;
+    bool doneFalse = false;
+    bool doneTrue = false;
+    bool atEnd = false;
+    i32 n = 0;
+    while (!doneFalse || !doneTrue)
+    {
+      i32 c = this.peekByte();
+      if (c == -1)
+      {
+        atEnd = true;
+        break;
+      }
+      if (!doneFalse)
+        testFalse = c == falseName[n];
+      if (!testFalse && doneTrue)
+        break;
+      if (!doneTrue)
+        testTrue = c == trueName[n];
+      if (!testTrue && doneFalse)
+        break;
+      if (!testTrue && !testFalse)
+        break;
+      ++n;
+      this.nextByte();
+      doneFalse = !testFalse || n >= 5;
+      doneTrue = !testTrue || n >= 4;
+    }
+    if (testFalse && n == 5)
+    {
+      value = false;
+      state = atEnd ? Ios::eofbit : IoState();
+    }
+    else if (testTrue && n == 4)
+    {
+      value = true;
+      state = atEnd ? Ios::eofbit : IoState();
+    }
+    else
+    {
+      value = false;
+      state = Ios::failbit;
+      if (atEnd)
+        state |= Ios::eofbit;
+    }
+    this.setstate(state);
+    return this;
+  }
+
+  // `>>` of a char: the next one after whitespace.
+  InStream& extractChar(char& value)
+  {
+    if (!this.startInput(false))
+      return this;
+    i32 c = this.nextByte();
+    if (c == -1)
+      this.setstate(Ios::eofbit | Ios::failbit);
+    else
+      value = (char)c;
+    return this;
+  }
+
+  // `>>` of a String: the bytes up to the next whitespace, at most width() of them when it is set (then 0 again);
+  // none fails.
+  InStream& extractString(String& value)
+  {
+    ContainerSize extracted = 0;
+    IoState state;
+    if (this.startInput(false))
+    {
+      value.clear();
+      StreamSize width = this.width();
+      i32 c = this.peekByte();
+      while ((width <= 0 || (StreamSize)extracted < width) && c != -1 && !This::isSpaceByte(c))
+      {
+        value.append((char)c);
+        ++extracted;
+        this.nextByte();
+        c = this.peekByte();
+      }
+      if (c == -1)
+        state |= Ios::eofbit;
+      this.width(0);
+    }
+    if (extracted == 0)
+      state |= Ios::failbit;
+    this.setstate(state);
+    return this;
+  }
+
+  // What getline reads (std::getline): a stream that is not good fails and leaves line as it was; the end before any
+  // byte fails and sets the end, the end after a last line with no delimiter only sets it.
+  InStream& readLine(String& line, char delimiter)
+  {
+    ContainerSize extracted = 0;
+    IoState state;
+    if (this.startInput(true))
+    {
+      line.clear();
+      i32 c = this.peekByte();
+      while (c != -1 && c != (u8)delimiter)
+      {
+        line.append((char)c);
+        ++extracted;
+        this.nextByte();
+        c = this.peekByte();
+      }
+      if (c == -1)
+        state |= Ios::eofbit;
+      else
+      {
+        ++extracted;
+        this.nextByte();
+        if (delimiter == '\n' && !line.empty() && line.back() == '\r' && this.dropsCarriageReturn())
+          line.pop_back();
+      }
+    }
+    if (extracted == 0)
+      state |= Ios::failbit;
+    this.setstate(state);
+    return this;
+  }
+
+private:
+  static bool isSpaceByte(i32 c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+  // One step back, as putback and unget.
+  InStream& stepBack(i32 c)
+  {
+    this.count = 0;
+    this.clear(this.rdstate() & ~Ios::eofbit);
+    if (this.startInput(true) && !this.ungetByte(c))
+      this.setstate(Ios::badbit);
+    return this;
+  }
+
+  // libstdc++'s num_get::_M_extract_int in the C locale: a sign, then the base's prefix where the flags leave the
+  // base to it (0x 16, 0 8, else 10; with hex a 0x is read too), then digits. No digit gives 0 and fails; a value
+  // past the type's range gives its limit and fails; an unsigned type takes a '-' as C's strtoul does.
+  template<typename T>
+  IoState parseInteger(T& value)
+  {
+    FormatFlags baseField = this.flags() & Ios::basefield;
+    i32 base = baseField == Ios::oct ? 8 : baseField == Ios::hex ? 16 : 10;
+    i32 c = this.peekByte();
+    bool atEnd = c == -1;
+    bool negative = false;
+    if (!atEnd)
+    {
+      negative = c == '-';
+      if (negative || c == '+')
+      {
+        this.nextByte();
+        c = this.peekByte();
+        atEnd = c == -1;
+      }
+    }
+    bool foundZero = false;
+    i32 digitsSeen = 0;
+    while (!atEnd)
+    {
+      if (c == '.')
+        break;
+      if (c == '0' && (!foundZero || base == 10))
+      {
+        foundZero = true;
+        ++digitsSeen;
+        if (baseField.empty())
+          base = 8;
+        if (base == 8)
+          digitsSeen = 0;
+      }
+      else if (foundZero && (c == 'x' || c == 'X'))
+      {
+        if (baseField.empty())
+          base = 16;
+        if (base != 16)
+          break;
+        foundZero = false;
+        digitsSeen = 0;
+      }
+      else
+        break;
+      this.nextByte();
+      c = this.peekByte();
+      if (c == -1)
+        atEnd = true;
+      else if (!foundZero)
+        break;
+    }
+    u64 max = (u64)Limits<T>::max();
+    if constexpr (isSigned<T>)
+      if (negative)
+        max = max + 1;
+    u64 limit = max / (u64)base;
+    u64 result = 0;
+    bool overflow = false;
+    while (!atEnd)
+    {
+      i32 digit = This::digitValue(c, base);
+      if (digit == -1)
+        break;
+      if (result > limit)
+        overflow = true;
+      else
+      {
+        result *= (u64)base;
+        overflow = overflow || result > max - (u64)digit;
+        result += (u64)digit;
+        ++digitsSeen;
+      }
+      this.nextByte();
+      c = this.peekByte();
+      atEnd = c == -1;
+    }
+    IoState state;
+    if (digitsSeen == 0 && !foundZero)
+    {
+      value = 0;
+      state = Ios::failbit;
+    }
+    else if (overflow)
+    {
+      if constexpr (isSigned<T>)
+        value = negative ? Limits<T>::min() : Limits<T>::max();
+      else
+        value = Limits<T>::max();
+      state = Ios::failbit;
+    }
+    else
+      value = negative ? (T)((u64)0 - result) : (T)result;
+    if (atEnd)
+      state |= Ios::eofbit;
+    return state;
+  }
+
+  static i32 digitValue(i32 c, i32 base)
+  {
+    if (base <= 10)
+      return c >= '0' && c < '0' + base ? c - '0' : -1;
+    if (c >= '0' && c <= '9')
+      return c - '0';
+    if (c >= 'a' && c <= 'f')
+      return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+      return c - 'A' + 10;
+    return -1;
+  }
+
+  // libstdc++'s num_get::_M_extract_float in the C locale: a sign, digits, a point and digits, an exponent; then
+  // __convert_to_v: text strtod (strtof) does not read whole gives 0 and fails, an infinity the type's largest value,
+  // signed, and fails; the end reached is set beside either.
+  template<typename T>
+  IoState parseFloating(T& value)
+  {
+    String text;
+    i32 c = this.peekByte();
+    bool atEnd = c == -1;
+    if (!atEnd && (c == '+' || c == '-'))
+    {
+      text.append((char)c);
+      this.nextByte();
+      c = this.peekByte();
+      atEnd = c == -1;
+    }
+    bool foundMantissa = false;
+    while (!atEnd && c == '0')
+    {
+      if (!foundMantissa)
+      {
+        text.append('0');
+        foundMantissa = true;
+      }
+      this.nextByte();
+      c = this.peekByte();
+      atEnd = c == -1;
+    }
+    bool foundPoint = false;
+    bool foundExponent = false;
+    while (!atEnd)
+    {
+      if (c >= '0' && c <= '9')
+      {
+        text.append((char)c);
+        foundMantissa = true;
+      }
+      else if (c == '.' && !foundPoint && !foundExponent)
+      {
+        text.append('.');
+        foundPoint = true;
+      }
+      else if ((c == 'e' || c == 'E') && !foundExponent && foundMantissa)
+      {
+        text.append('e');
+        foundExponent = true;
+        this.nextByte();
+        c = this.peekByte();
+        if (c == -1)
+        {
+          atEnd = true;
+          break;
+        }
+        if (c != '+' && c != '-')
+          continue;
+        text.append((char)c);
+      }
+      else
+        break;
+      this.nextByte();
+      c = this.peekByte();
+      atEnd = c == -1;
+    }
+    IoState state = atEnd ? Ios::eofbit : IoState();
+    const char* start = text.c_str();
+    char* end = nullptr;
+    T converted = 0;
+    if constexpr (isSame<T, f32>)
+      converted = strtof(start, &end);
+    else
+      converted = strtod(start, &end);
+    if (end == start || *end != '\0')
+    {
+      value = 0;
+      return state | Ios::failbit;
+    }
+    if (converted == Limits<T>::infinity())
+    {
+      value = Limits<T>::max();
+      return state | Ios::failbit;
+    }
+    if (converted == -Limits<T>::infinity())
+    {
+      value = -Limits<T>::max();
+      return state | Ios::failbit;
+    }
+    value = converted;
+    return state;
+  }
+};
+
+// The rest of an InStream, which `out << in.rdbuf()` copies.
+struct InStreamBuffer
+{
+  InStream* stream = nullptr;
+};
+
+InStream& operator>>(InStream& s, i16& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, u16& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, i32& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, u32& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, long& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, unsigned long& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, i64& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, u64& value) { return s.extractInteger(value); }
+InStream& operator>>(InStream& s, f32& value) { return s.extractFloating(value); }
+InStream& operator>>(InStream& s, f64& value) { return s.extractFloating(value); }
+InStream& operator>>(InStream& s, bool& value) { return s.extractBool(value); }
+InStream& operator>>(InStream& s, char& value) { return s.extractChar(value); }
+// A u8 or an i8 as a char, as std's extractors of unsigned char and signed char.
+InStream& operator>>(InStream& s, u8& value) { return s.extractChar((char&)value); }
+InStream& operator>>(InStream& s, i8& value) { return s.extractChar((char&)value); }
+InStream& operator>>(InStream& s, String& value) { return s.extractString(value); }
+
+// An address as `<<` of a pointer writes it, or in hexadecimal without the 0x, whatever the stream's base; a failed read
+// gives a null pointer.
+InStream& operator>>(InStream& s, void*& value)
+{
+  const FormatFlags flags = s.flags();
+  s.setf(Ios::hex, Ios::basefield);
+  u64 address = (uintptr_t)value; // (which a stream that is not good leaves)
+  s.extractInteger(address);
+  s.flags(flags);
+  value = (void*)(uintptr_t)address;
+  return s;
+}
+
+// getline(stream, line[, delimiter]) (std::getline): reads a line, the delimiter read and not stored. A file stream's
+// line drops a '\r' before the newline (files have no text mode, on any platform).
+InStream& getline(InStream& stream, String& line, char delimiter = '\n') { return stream.readLine(line, delimiter); }
+
+// Skips whitespace (std::ws); the end sets the end and is no failure.
+InStream& ws(InStream& s)
+{
+  if (!s.startInput(true))
+    return s;
+  i32 c = s.peekByte();
+  while (c != -1 && (c == ' ' || (c >= '\t' && c <= '\r')))
+  {
+    s.nextByte();
+    c = s.peekByte();
+  }
+  if (c == -1)
+    s.setstate(Ios::eofbit);
+  return s;
+}
+
+// Copies the rest of a stream, which stays good (the reads are its source's). Nothing copied fails, and no stream
+// sets badbit.
+OutStream& operator<<(OutStream& s, InStreamBuffer buffer)
+{
+  if (!s.startOutput())
+    return s;
+  if (!buffer.stream)
+  {
+    s.setstate(Ios::badbit);
+    return s;
+  }
+  char bytes[4096];
+  ContainerSize copied = 0;
+  while (s.good())
+  {
+    ContainerSize got = buffer.stream->readBytes(bytes, 4096);
+    if (got == 0)
+      break;
+    s.writeBytes(bytes, got);
+    copied += got;
+  }
+  if (copied == 0)
+    s.setstate(Ios::failbit);
+  return s;
+}

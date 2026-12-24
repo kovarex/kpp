@@ -1,0 +1,57 @@
+// spec: a member under a label's list of functions and classes, named by other code (design.md 15), is an error that names the list: by another function of a listed one's class, a class derived from a listed one or from the class itself, a function, a variable's initializer, and each kind of member
+// factorio: none
+// error: thief.kpp:1: error: Account::balance is private to its class and to Belt::drop and Crane, named in the function thief
+// error: private_list_label_member_named_by_other_code_is_error.kpp:29: error: Account::balance is private to its class and to Belt::drop and Crane, named in Belt::take
+// error: private_list_label_member_named_by_other_code_is_error.kpp:41: error: Account::secret is private to its class and to Belt::drop and Crane, named in Tower::lift
+// error: private_list_label_member_named_by_other_code_is_error.kpp:47: error: Account::balance is private to its class and to Belt::drop and Crane, named in Savings::all
+// error: private_list_label_member_named_by_other_code_is_error.kpp:50: error: Account::count is private to its class and to Belt::drop and Crane, named in loot
+// error: private_list_label_member_named_by_other_code_is_error.kpp:55: error: Account::Amount is private to its class and to Belt::drop and Crane, named in the function main
+// error: private_list_label_member_named_by_other_code_is_error.kpp:56: error: Account::Kind is private to its class and to Belt::drop and Crane, named in the function main
+// error: private_list_label_member_named_by_other_code_is_error.kpp:54: error: Account::Account is private to its class and to Belt::drop and Crane, named in the function main
+class Account
+{
+public:
+  i32 total() const { return this.balance + this.secret(); }
+
+private(Belt::drop, Crane):
+  Account(i32 balance) : balance(balance) {}
+  i32 secret() const { return 1; }
+  static i32 count() { return 1; }
+  using Amount = i64;
+  enum class Kind : u8 { Open };
+  i32 balance = 7;
+};
+
+class Belt
+{
+public:
+  i32 drop(const Account& account) const { return account.balance; }
+  i32 take(const Account& account) const { return account.balance; } // error
+};
+
+class Crane
+{
+public:
+  i32 lift(const Account& account) const { return account.secret(); }
+};
+
+class Tower : public Crane
+{
+public:
+  i32 lift(const Account& account, i32 times) const { return account.secret() * times; } // error
+};
+
+class Savings : public Account
+{
+public:
+  i32 all() const { return this.balance; } // error
+};
+
+i32 loot = Account::count(); // error
+
+int main()
+{
+  Account account(4); // error
+  Account::Amount amount = 4; // error
+  return i32(amount) + i32(u8(Account::Kind::Open)); // error
+}

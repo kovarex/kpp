@@ -1,0 +1,51 @@
+// spec: a list of functions and classes names what its file sees where it is written (design.md 15): a file's own private function and not another file's of its name, what a using-declaration names, a name of the namespace around it, one qualified from the global scope, one that a false `when` drops (nobody), and one more private to the same list; other code of the names asks beside it in its own file, whichever asks first; `1 7 | 2 3 | 11 | 40 | 1 2 1 2`
+// factorio: none
+private(helper) i32 one() { return 1; }
+private i32 helper() { return one(); }
+
+namespace tools { i32 measure() { return 2 + weight() - 2; } }
+using tools::measure;
+private(measure) i32 weight() { return 2; }
+
+namespace game
+{
+  i32 tick() { return step() + ::game::deep::tock(); }
+  private(tick, ::game::deep::tock) i32 step() { return 1; }
+
+  namespace deep { i32 tock() { return step() + 1; } }
+}
+
+config bool extra = true;
+private(run) when (config::extra) i32 bonus() { return 5; }
+private(run) when (!config::extra) i32 malus() { return 5; }
+private(run, missing) i32 other() { return 6; }
+when (!config::extra) i32 missing() { return other(); }
+
+i32 run()
+{
+  if constexpr (config::extra)
+    return bonus() + other();
+  else
+    return malus();
+}
+
+private(first) i32 second(i32 x) { return x * 10; }
+private(call, first) i32 first(i32 x) { return second(x); }
+i32 call() { return first(4); }
+
+private(in1, in2) i32 pick() { return 1; }
+i32 in1() { return pick(); }
+i32 out1() { return others::pick(); }
+i32 in2() { return pick(); }
+namespace others
+{
+  i32 pick() { return 2; }
+  i32 use() { return pick(); }
+}
+
+int main()
+{
+  std::print(helper(), " ", otherHelper(), " | ", measure(), " ", game::tick(), " | ", run(), " | ", call(), " | ");
+  std::println(in1(), " ", out1(), " ", in2(), " ", others::use());
+  return 0;
+}

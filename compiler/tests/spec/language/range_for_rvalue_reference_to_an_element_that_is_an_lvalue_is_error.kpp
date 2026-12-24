@@ -1,0 +1,82 @@
+// spec: `for (Text&& text : texts)` over elements that are lvalues, an array's or what an operator* returning a reference refers to, is an error, as `Text&& text = *iterator;` is: an rvalue reference binds a temporary or what move() gives ([stmt.ranged] 1, [dcl.init.ref] 5.4.4); `auto&&` refers to the element
+// factorio: none; until 2026-12-22 accepted, and what moved from the variable emptied the element, silently
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:39: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofClass(Texts&))
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:47: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofArray(Texts&))
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:55: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofVector(std::Vector<Text>&))
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:63: error: the Text&& variable given the lvalue that a conversion function of Holder gives (const Text&): an rvalue reference binds only a temporary or what move() gives (in converted(Holder[2]&))
+struct Text
+{
+  i32 length = 0;
+};
+
+struct Holder
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+struct TextIterator
+{
+  Text& operator*() const { return this.at[0]; }
+  void operator++() { ++this.at; }
+  bool operator==(const TextIterator& other) const { return this.at == other.at; }
+
+  Text* at = nullptr;
+};
+
+struct Texts
+{
+  TextIterator begin() { return TextIterator{&this.items[0]}; }
+  TextIterator end() { return TextIterator{&this.items[0] + 2}; }
+
+  Text items[2] = {{1}, {2}};
+};
+
+i32 ofClass(Texts& texts)
+{
+  i32 sum = 0;
+  for (Text&& text : texts) // error
+    sum += text.length;
+  return sum;
+}
+
+i32 ofArray(Texts& texts)
+{
+  i32 sum = 0;
+  for (Text&& text : texts.items) // error
+    sum += text.length;
+  return sum;
+}
+
+i32 ofVector(std::Vector<Text>& texts)
+{
+  i32 sum = 0;
+  for (Text&& text : texts) // error
+    sum += text.length;
+  return sum;
+}
+
+i32 converted(Holder (&holders)[2])
+{
+  i32 sum = 0;
+  for (Text&& text : holders) // error
+    sum += text.length;
+  return sum;
+}
+
+i32 deduced(Texts& texts)
+{
+  i32 sum = 0;
+  for (auto&& text : texts)
+    sum += text.length;
+  return sum;
+}
+
+i32 main()
+{
+  Texts texts;
+  std::Vector<Text> vector;
+  Holder holders[2];
+  return ofClass(texts) + ofArray(texts) + ofVector(vector) + converted(holders) + deduced(texts);
+}

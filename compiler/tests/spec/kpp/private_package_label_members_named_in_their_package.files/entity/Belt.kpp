@@ -1,0 +1,1 @@
+i32 belt(const Inserter& inserter) { return inserter.lift * 10; }

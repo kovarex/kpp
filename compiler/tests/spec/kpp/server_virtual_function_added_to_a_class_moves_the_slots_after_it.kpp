@@ -1,0 +1,323 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental (docs/compile-speed.md, "The compile server"): a virtual function added to a class, before the virtual functions it had and after them, gives the class's table a slot of its own and moves the slots after it, in the class's table and in the tables of the classes derived from it; overrides of it added with it, in files before the class's and after it, are called through the class; a function made virtual in a class polymorphic by its second base is called through the table, which reaches a derived class's override; and each taken out again, with its overrides, leaves the program it was
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Box box;
+  Shape& shape = box;
+  Corner corner;
+  Box& asBox = corner;
+  BigTile bigTile;
+  std::println(shape.area(), " ", box.corners(), " ", asBox.corners(), " ", corner.edges());
+  std::println(tileKind(bigTile), " ", extra(box));
+  return 0;
+}
+// expect: 20 4 1 2
+// expect: 13 20
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 area() const { return this.width * 3; }
+  i32 width = 2;
+};
+//--- file: box.kpp
+class Box : public Shape
+{
+public:
+  virtual i32 area() const override { return this.width * 10; }
+  virtual i32 corners() const { return 4; }
+};
+
+class Corner : public Box
+{
+public:
+  virtual i32 corners() const override { return 1; }
+  virtual i32 edges() const { return 2; }
+};
+//--- file: tile.kpp
+struct Spot
+{
+  i32 x = 3;
+};
+
+class Tile : public Spot, public Shape
+{
+public:
+  i32 kind() const { return 1; }
+};
+
+class BigTile : public Tile
+{
+public:
+  i32 size() const { return 4; }
+};
+//--- file: extra.kpp
+i32 extra(const Shape& s)
+{
+  return s.area();
+}
+
+i32 tileKind(const Tile& t)
+{
+  return t.kind() * 10 + t.x;
+}
+//--- step: a virtual function added to Shape before area, called, which Box overrides in a file before Shape's and Tile in one after it
+i32 main()
+{
+  Box box;
+  Shape& shape = box;
+  Corner corner;
+  Box& asBox = corner;
+  BigTile bigTile;
+  std::println(shape.area(), " ", box.corners(), " ", asBox.corners(), " ", corner.edges());
+  std::println(tileKind(bigTile), " ", extra(box));
+  return 0;
+}
+// expect: 20 4 1 2
+// expect: 513 620
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+  virtual i32 area() const { return this.width * 3; }
+  i32 width = 2;
+};
+//--- file: box.kpp
+class Box : public Shape
+{
+public:
+  virtual i32 area() const override { return this.width * 10; }
+  virtual i32 corners() const { return 4; }
+  virtual i32 sides() const override { return 6; }
+};
+
+class Corner : public Box
+{
+public:
+  virtual i32 corners() const override { return 1; }
+  virtual i32 edges() const { return 2; }
+};
+//--- file: tile.kpp
+struct Spot
+{
+  i32 x = 3;
+};
+
+class Tile : public Spot, public Shape
+{
+public:
+  i32 kind() const { return 1; }
+  virtual i32 sides() const override { return 5; }
+};
+
+class BigTile : public Tile
+{
+public:
+  i32 size() const { return 4; }
+};
+//--- file: extra.kpp
+i32 extra(const Shape& s)
+{
+  return s.sides() * 100 + s.area();
+}
+
+i32 tileKind(const Tile& t)
+{
+  return t.sides() * 100 + t.kind() * 10 + t.x;
+}
+//--- step: another added after area, and Tile's kind made virtual, which BigTile overrides
+i32 main()
+{
+  Box box;
+  Shape& shape = box;
+  Corner corner;
+  Box& asBox = corner;
+  BigTile bigTile;
+  std::println(shape.area(), " ", box.corners(), " ", asBox.corners(), " ", corner.edges());
+  std::println(tileKind(bigTile), " ", extra(box));
+  return 0;
+}
+// expect: 20 4 1 2
+// expect: 583 629
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+  virtual i32 area() const { return this.width * 3; }
+  virtual i32 depth() const { return 9; }
+  i32 width = 2;
+};
+//--- file: box.kpp
+class Box : public Shape
+{
+public:
+  virtual i32 area() const override { return this.width * 10; }
+  virtual i32 corners() const { return 4; }
+  virtual i32 sides() const override { return 6; }
+};
+
+class Corner : public Box
+{
+public:
+  virtual i32 corners() const override { return 1; }
+  virtual i32 edges() const { return 2; }
+};
+//--- file: tile.kpp
+struct Spot
+{
+  i32 x = 3;
+};
+
+class Tile : public Spot, public Shape
+{
+public:
+  virtual i32 kind() const { return 1; }
+  virtual i32 sides() const override { return 5; }
+};
+
+class BigTile : public Tile
+{
+public:
+  i32 size() const { return 4; }
+  virtual i32 kind() const override { return 8; }
+};
+//--- file: extra.kpp
+i32 extra(const Shape& s)
+{
+  return s.depth() + s.sides() * 100 + s.area();
+}
+
+i32 tileKind(const Tile& t)
+{
+  return t.sides() * 100 + t.kind() * 10 + t.x;
+}
+//--- step: Tile's kind plain again, and the one after area taken out
+i32 main()
+{
+  Box box;
+  Shape& shape = box;
+  Corner corner;
+  Box& asBox = corner;
+  BigTile bigTile;
+  std::println(shape.area(), " ", box.corners(), " ", asBox.corners(), " ", corner.edges());
+  std::println(tileKind(bigTile), " ", extra(box));
+  return 0;
+}
+// expect: 20 4 1 2
+// expect: 513 620
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+  virtual i32 area() const { return this.width * 3; }
+  i32 width = 2;
+};
+//--- file: box.kpp
+class Box : public Shape
+{
+public:
+  virtual i32 area() const override { return this.width * 10; }
+  virtual i32 corners() const { return 4; }
+  virtual i32 sides() const override { return 6; }
+};
+
+class Corner : public Box
+{
+public:
+  virtual i32 corners() const override { return 1; }
+  virtual i32 edges() const { return 2; }
+};
+//--- file: tile.kpp
+struct Spot
+{
+  i32 x = 3;
+};
+
+class Tile : public Spot, public Shape
+{
+public:
+  i32 kind() const { return 1; }
+  virtual i32 sides() const override { return 5; }
+};
+
+class BigTile : public Tile
+{
+public:
+  i32 size() const { return 4; }
+};
+//--- file: extra.kpp
+i32 extra(const Shape& s)
+{
+  return s.sides() * 100 + s.area();
+}
+
+i32 tileKind(const Tile& t)
+{
+  return t.sides() * 100 + t.kind() * 10 + t.x;
+}
+//--- step: the first one taken out with its overrides
+i32 main()
+{
+  Box box;
+  Shape& shape = box;
+  Corner corner;
+  Box& asBox = corner;
+  BigTile bigTile;
+  std::println(shape.area(), " ", box.corners(), " ", asBox.corners(), " ", corner.edges());
+  std::println(tileKind(bigTile), " ", extra(box));
+  return 0;
+}
+// expect: 20 4 1 2
+// expect: 13 20
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 area() const { return this.width * 3; }
+  i32 width = 2;
+};
+//--- file: box.kpp
+class Box : public Shape
+{
+public:
+  virtual i32 area() const override { return this.width * 10; }
+  virtual i32 corners() const { return 4; }
+};
+
+class Corner : public Box
+{
+public:
+  virtual i32 corners() const override { return 1; }
+  virtual i32 edges() const { return 2; }
+};
+//--- file: tile.kpp
+struct Spot
+{
+  i32 x = 3;
+};
+
+class Tile : public Spot, public Shape
+{
+public:
+  i32 kind() const { return 1; }
+};
+
+class BigTile : public Tile
+{
+public:
+  i32 size() const { return 4; }
+};
+//--- file: extra.kpp
+i32 extra(const Shape& s)
+{
+  return s.area();
+}
+
+i32 tileKind(const Tile& t)
+{
+  return t.kind() * 10 + t.x;
+}

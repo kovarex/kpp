@@ -1,0 +1,92 @@
+// spec: at compile time a member call on what another call gives evaluates that call's object and arguments once, as at run time, whether it gives an object by value (`item.more(++k).plain()`), a reference to one, to a constant or to a base part of one, or a pointer (`pointed(k)->plain()`), a chain of them and a member read of one too
+// found by the visibility lists' thread (2026-12-22): a call by value was run once to look for a place of its result and again for its value, so `++k` counted twice (`1202` where the program computes 1101, a silent wrong answer)
+struct Item
+{
+  constexpr i32 plain() const { return this.n; }
+  constexpr Item more(i32 by) const { return Item{this.n + by}; }
+  constexpr const Item& same(i32) const { return this; }
+
+  i32 n = 0;
+};
+class Base
+{
+public:
+  constexpr Base() {}
+
+  constexpr virtual i32 id() const { return 1; }
+  constexpr i32 plain() const { return 7; }
+  constexpr const Base& self() const { return this; }
+
+  i32 n = 3;
+};
+class Derived : public Base
+{
+public:
+  constexpr Derived() {}
+
+  constexpr virtual i32 id() const override { return 2; }
+};
+constexpr Derived DERIVED;
+
+constexpr const Base& picked(i32& k) { ++k; return DERIVED; }
+constexpr const Base* pointed(i32& k) { ++k; return &DERIVED; }
+constexpr Derived made(i32& k) { ++k; return Derived(); }
+
+constexpr i32 byValue()
+{
+  i32 k = 0;
+  Item item{10};
+  i32 r = item.more(++k).plain();
+  return r * 100 + k;
+}
+
+constexpr i32 chained()
+{
+  i32 k = 0;
+  Item item{10};
+  i32 r = item.more(++k).more(++k).plain();
+  return r * 100 + k;
+}
+
+constexpr i32 byReference()
+{
+  i32 k = 0;
+  i32 r = Item{10}.same(++k).plain() + Item{20}.same(++k).n;
+  return r * 100 + k;
+}
+
+constexpr i32 field()
+{
+  i32 k = 0;
+  Item item{10};
+  i32 r = item.more(++k).n;
+  return r * 100 + k;
+}
+
+constexpr i32 ofConstant()
+{
+  i32 k = 0;
+  i32 r = picked(k).id() + picked(k).self().id() * 10 + pointed(k)->id() * 100 + picked(k).plain() * 1000 + picked(k).n * 10000;
+  return r * 10 + k;
+}
+
+constexpr i32 ofMade()
+{
+  i32 k = 0;
+  i32 r = made(k).id() + made(k).self().id() * 10 + made(k).self().self().plain() * 100;
+  return r * 10 + k;
+}
+
+constexpr i32 BY_VALUE = byValue();
+constexpr i32 CHAINED = chained();
+constexpr i32 BY_REFERENCE = byReference();
+constexpr i32 FIELD = field();
+constexpr i32 OF_CONSTANT = ofConstant();
+constexpr i32 OF_MADE = ofMade();
+
+i32 main()
+{
+  std::println(BY_VALUE, " ", CHAINED, " ", BY_REFERENCE, " ", FIELD, " ", OF_CONSTANT, " ", OF_MADE);
+  std::println(byValue(), " ", chained(), " ", byReference(), " ", field(), " ", ofConstant(), " ", ofMade());
+  return 0;
+}

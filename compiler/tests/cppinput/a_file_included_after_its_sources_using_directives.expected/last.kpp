@@ -1,0 +1,4 @@
+private using namespace geo;
+private using namespace geo::inner;
+private using geo::inner::Box;
+i32 testScale() { return scale(7); }

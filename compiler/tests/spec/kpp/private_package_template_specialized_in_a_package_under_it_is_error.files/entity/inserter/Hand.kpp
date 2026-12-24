@@ -1,0 +1,5 @@
+template <> struct Traits<f64>
+{
+  static i32 id() { return 2; }
+};
+i32 handID() { return Traits<f64>::id(); }

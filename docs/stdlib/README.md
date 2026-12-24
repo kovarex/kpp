@@ -28,14 +28,16 @@ Files:
   (std::ranges' algorithms).
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)
 - [Optional](optional.md), [Function](function.md), [Any](any.md): one value of any copyable type (std::any)
+- [Variant](variant.md): one value of one of a template's types, where no typed union can be declared (std::variant)
 - [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, apply, tupleCat, TupleSize, IndexSequence, Pair's
   piecewise constructor (std::tuple and its helpers).
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables
-  (std::thread, std::mutex, std::unique_lock, std::condition_variable).
-- [Atomic](atomic.md): values that threads share without locks; AtomicRef<T>; Atomic<SharedPtr<T>>.
+  (std::thread, std::mutex, std::unique_lock, std::condition_variable, std::condition_variable_any).
+- [Atomic](atomic.md): values that threads share without locks; AtomicFlag; AtomicRef<T>; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), Endian (std::endian) and the
   mathematical constants, Numbers (std::numbers).
 - [Complex](complex.md): complex numbers of f32 or f64 parts, their arithmetic and functions (std::complex).
+- [Random numbers](random.md): engines and distributions (std::mt19937, std::uniform_real_distribution).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
 - [The system's version](osversion.md): osAtLeast(MacOS(10, 15)), for `__builtin_available`.
 - [Views](views.md): Subrange, iotaView, transformView, reverseView, takeView, filterView (std::views,
@@ -50,10 +52,12 @@ Files:
 - [Text](text.md): numbers as text (std::to_string), the formatting pieces (hex, fixed,
   significant, alignRight, zeroPadded, address, ...; design.md 14), and run-time formats, a pattern known only when
   the program runs (formatRuntime, fmt::format(fmt::runtime(pattern), ...)).
+- [Streams](streams.md): InStream, OutStream, file and string streams, cout and cin, with C++'s formatting state
+  and manipulators (std::istream, std::ostream, std::fstream, std::stringstream, `<iomanip>`).
 - [Regex](regex.md): regular expressions in ECMAScript's grammar over bytes (std::regex, std::regex_search,
   std::smatch, std::sregex_iterator, std::regex_replace).
 
-Not specified yet: the rest of text output (print, Text, `<<`), streams, futures and async, and the C library wrappers
+Not specified yet: the rest of text output (print, Text, `<<` to a String), futures and async, and the C library wrappers
 beyond one rule: every C function the library declares has the type its C header gives it (the UCRT's for the C
 runtime, windows.h's for Win32), so that a program importing that header declares the same function the same way. The
 C runtime's are global, as in C (`FILE*` streams, `char*` from strchr, strrchr and strstr); the Win32 ones are in

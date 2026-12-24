@@ -1,0 +1,88 @@
+// spec: a compile server's builds after edits of a list of functions and classes as an audience, `private(Belt) i32 limit()`, are a build from scratch's (design.md 15): a name added to the list, whose code then names the function (`10 20`), the name taken out again and the function still named there (the error of a build from scratch), the listed class renamed with the list, a function private to the list added (`10 30`), and the function made the program's (`10 30 10`)
+//--- step: the first build
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane());
+  return 0;
+}
+// expect: 10 2
+//--- file: limits.kpp
+private(Belt) i32 limit() { return 10; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return 2; }
+//--- step: a name added to the list, and its code naming the function
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane());
+  return 0;
+}
+// expect: 10 20
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 10; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return 2 * limit(); }
+//--- step: the name taken out of the list
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane());
+  return 0;
+}
+// error: machines.kpp:2: error: 'limit' is private to Belt
+//--- file: limits.kpp
+private(Belt) i32 limit() { return 10; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return 2 * limit(); }
+//--- step: the function not named there any more
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane());
+  return 0;
+}
+// expect: 10 2
+//--- file: limits.kpp
+private(Belt) i32 limit() { return 10; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return 2; }
+//--- step: another function private to a list added, which the crane calls
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane());
+  return 0;
+}
+// expect: 10 30
+//--- file: limits.kpp
+private(Belt) i32 limit() { return 10; }
+private(crane) i32 limit() { return 30; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return limit(); }
+//--- step: the first made the program's
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane(), " ", limit());
+  return 0;
+}
+// error: limits.kpp:2: error: 'limit' is declared private(crane) here and without private at 
+//--- file: limits.kpp
+i32 limit() { return 10; }
+private(crane) i32 limit() { return 30; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return limit(); }
+//--- step: the second renamed
+i32 main()
+{
+  std::println(Belt().drop(), " ", crane(), " ", limit());
+  return 0;
+}
+// expect: 10 30 10
+//--- file: limits.kpp
+i32 limit() { return 10; }
+private(crane) i32 limitOfCrane() { return 30; }
+//--- file: machines.kpp
+struct Belt { i32 drop() { return limit(); } };
+i32 crane() { return limitOfCrane(); }

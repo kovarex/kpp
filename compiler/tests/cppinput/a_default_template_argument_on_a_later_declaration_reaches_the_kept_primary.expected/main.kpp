@@ -1,0 +1,17 @@
+class FOnLoaded : public TDynamicDelegate<void(i32, f32)>
+{
+};
+
+i32 main()
+{
+  FOnLoaded loaded;
+  TDynamicDelegate<i32(), FThreadSafeDelegateMode> safe;
+  TTriple<char*> triple;
+  THandle<i32>* handle = nullptr;
+  THandle<i32, FDefaultTag>* same = handle;
+  if (loaded.arity() != 2 || loaded.mode() != 1 || safe.arity() != 0 || safe.mode() != 2)
+    return 1;
+  if (triple.sizes() != i32(sizeof(long) * 10 + sizeof(i16)) || same != nullptr || !isDynamic(&loaded))
+    return 2;
+  return 0;
+}

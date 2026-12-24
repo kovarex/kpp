@@ -1,0 +1,80 @@
+// spec: --char-sign-warnings (on in --convert when the predefines define __CHAR_UNSIGNED__, a build with -funsigned-char): kpp's plain char is signed on every target, so where a char holds 128 to 255 its use as an index, its conversion to a wider integer or a float (an initializer, an assignment, an argument, a return, arithmetic or a cast whose integer is used so), its comparison by size, its comparison with an integer other than a constant of 0 to 127, a division and a shift right give another result than unsigned: each is a warning at the char; what keeps its low 8 bits (a char, an unsigned char, == of chars or with a constant of 0 to 127, a literal, an enumerator, a constant variable or true and false, & with such a constant of 0 to 255, after a cast too) and a range test that pairs a comparison below with one above (`c >= '0' && c <= '9'`) are none, as a cast to a reference, which converts no value
+// kpp: --char-sign-warnings
+// warning: char_sign_warnings_mode.kpp:37: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// warning: char_sign_warnings_mode.kpp:38: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// warning: char_sign_warnings_mode.kpp:51: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its use as an index
+// warning: char_sign_warnings_mode.kpp:53: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// warning: char_sign_warnings_mode.kpp:58: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison by size
+// warning: char_sign_warnings_mode.kpp:62: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison with an integer
+// warning: char_sign_warnings_mode.kpp:69: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// warning: char_sign_warnings_mode.kpp:70: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// warning: char_sign_warnings_mode.kpp:71: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison by size
+// warning: char_sign_warnings_mode.kpp:72: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its shift right
+// warning: char_sign_warnings_mode.kpp:73: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): a division by it
+// warning: char_sign_warnings_mode.kpp:74: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to float
+// warning: char_sign_warnings_mode.kpp:75: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+// no-warning: char_sign_warnings_mode.kpp:39:
+// no-warning: char_sign_warnings_mode.kpp:47:
+// no-warning: char_sign_warnings_mode.kpp:50:
+// no-warning: char_sign_warnings_mode.kpp:52:
+// no-warning: char_sign_warnings_mode.kpp:54:
+// no-warning: char_sign_warnings_mode.kpp:56:
+// no-warning: char_sign_warnings_mode.kpp:60:
+// no-warning: char_sign_warnings_mode.kpp:64:
+// no-warning: char_sign_warnings_mode.kpp:65:
+// no-warning: char_sign_warnings_mode.kpp:66:
+// no-warning: char_sign_warnings_mode.kpp:67:
+// no-warning: char_sign_warnings_mode.kpp:68:
+enum class Space : i32
+{
+  View = 1,
+  Sequencer = 8
+};
+const char SLASH = '/';
+struct Reader
+{
+  i32 last = 0;
+  Reader(char c) : last(c) {}
+  i32 read(char c) { return c; }
+  char same(char c) { return c; }
+};
+i32 classify(i32 c) { return c > 127 ? 1 : 0; }
+i32 table[256];
+i32 main()
+{
+  const char* text = "a1Z";
+  i32 sum = 0;
+  Reader reader(text[0]);
+  for (const char* p = text; *p; ++p)
+  {
+    char c = *p;
+    sum += table[c];
+    if (c >= '0' && c <= '9')
+      sum += c - '0';
+    if (sum > 3 && c >= 'a' && c <= 'z')
+      sum += 1;
+    if ('A' <= c && c <= 'Z' || c < 'a' || c > 'z')
+      sum += 1;
+    if (c < ' ')
+      sum += 1;
+    if (c == 'a' || c != '\n' || c == reader.same(c) || c == SLASH || c == false || i32(c) == i32(Space::Sequencer))
+      sum += 1;
+    if (c == 0xE9)
+      sum += 1;
+    char lower = c + 32;
+    u8 byte = c;
+    sum += (c & 0x7F) + (c & 0xFF) + (lower == c ? 1 : 0) + i32(byte);
+    sum += i32(u64(c) & 2) + i32(i64(c) & i64(Space::Sequencer));
+    sum += *reinterpret_cast<const i32*>(&table[0]) + (i32&)(table[1]);
+    sum += classify(c);
+    sum += i32(c);
+    sum += i64(c) > 0 ? 1 : 0;
+    sum += c >> 1;
+    sum += 100 / c;
+    sum += f32(c) > 0 ? 1 : 0;
+    f32 f = c;
+    sum += f > 0 ? 1 : 0;
+  }
+  std::println(sum > 0);
+  return 0;
+}

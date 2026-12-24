@@ -1,0 +1,32 @@
+// spec: a parameter `const std::Function<F>&` given a class deriving from std::Function<i32(i32)> deduces F = i32(i32) from that base ([temp.deduct.call] 4.3), as it does given the Function itself: the template is called, not an overload taking anything (`...`); given a class deriving from no Function, the other overload is
+// found beside Unreal's TDynamicDelegate (2026-12-20): std::Function is a template only declared, which kpp makes FunctionImpl<R, Args...>, and deduction looked at no base of the argument, so `which(...)` was called, silently (`1 2` for clang's `1 1`)
+struct Callback : std::Function<i32(i32)>
+{
+  Callback() : std::Function<i32(i32)>([](i32 x) { return x + 1; }) {}
+};
+
+struct Twice : Callback
+{
+};
+
+struct Plain
+{
+};
+
+template <typename F>
+i32 which(const std::Function<F>&) { return 1; }
+i32 which(...) { return 2; }
+
+template <typename R, typename A>
+R call(const std::Function<R(A)>& f, A a) { return f(a); }
+
+i32 main()
+{
+  Callback c;
+  Twice t;
+  Plain p;
+  std::Function<i32(i32)> plain = c;
+  std::println(which(plain), " ", which(c), " ", which(t), " ", which(p));
+  std::println(call(c, 4), " ", call(t, 9));
+  return 0;
+}

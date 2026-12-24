@@ -1,0 +1,56 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), and a static constexpr data member added to a class, which a function added beside it reads, or taken out of it with that function, is built from the program the server kept: the function reads the new member's value, `5 10 7` with it, `5 10` without
+// found making a constant added or taken out incremental (2026-12-14): until then any static data member added or taken out was a build from scratch ("an added or changed data member of a template, a union, or static, an alias")
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(Tuning::BASE * 1, " ", scaled(2));
+  return 0;
+}
+// expect: 5 10
+//--- file: tuning.kpp
+class Tuning
+{
+public:
+  static constexpr i32 BASE = 5;
+
+  i32 unused = 0;
+};
+
+i32 scaled(i32 x) { return x * Tuning::BASE; }
+//--- step: a static constexpr member added, read by a function added beside it
+i32 main()
+{
+  std::println(Tuning::BASE * 1, " ", scaled(2), " ", stepped(4));
+  return 0;
+}
+// expect: 5 10 7
+//--- file: tuning.kpp
+class Tuning
+{
+public:
+  static constexpr i32 BASE = 5;
+  static constexpr i32 STEP = 3;
+
+  i32 unused = 0;
+};
+
+i32 scaled(i32 x) { return x * Tuning::BASE; }
+i32 stepped(i32 x) { return x + Tuning::STEP; }
+//--- step: the member and its reader taken out
+i32 main()
+{
+  std::println(Tuning::BASE * 1, " ", scaled(2));
+  return 0;
+}
+// expect: 5 10
+//--- file: tuning.kpp
+class Tuning
+{
+public:
+  static constexpr i32 BASE = 5;
+
+  i32 unused = 0;
+};
+
+i32 scaled(i32 x) { return x * Tuning::BASE; }

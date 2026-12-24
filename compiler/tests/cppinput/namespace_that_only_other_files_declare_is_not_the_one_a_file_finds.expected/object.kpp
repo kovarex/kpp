@@ -15,4 +15,11 @@ i32 aliased(i32 frame)
   namespace keys = lib::anim;
   return keys::key(frame) + keys::insert(frame);
 }
+
+i32 keyed_after(i32 frame) { return (lib::anim::key(frame) + (lib::anim::insert(3))); }
+
+i32 inserted_and_keyed(i32 frame)
+{
+  { i32 inserted = lib::anim::insert(frame); return inserted + lib::anim::key(inserted); }
+}
 }  // namespace lib::ed::object

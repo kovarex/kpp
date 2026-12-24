@@ -17,8 +17,9 @@ static bool isCatchHeader(const std::string& header)
          header.find("/catch2/") != std::string::npos;
 }
 
-// Whether a file's text includes Catch2's header, on an #include line.
-static bool includesCatch(std::string_view text)
+// Whether a file's text includes a header that isIt takes (isCatchHeader, GoogleTests.inl's isGoogleTestHeader), on an
+// #include line.
+static bool includesHeader(std::string_view text, bool (*isIt)(const std::string&))
 {
   for (size_t at = 0; at < text.size();)
   {
@@ -35,7 +36,7 @@ static bool includesCatch(std::string_view text)
       continue;
     size_t open = line.find_first_of("<\"", k + 7);
     size_t close = open == std::string_view::npos ? open : line.find_first_of(">\"", open + 1);
-    if (close != std::string_view::npos && isCatchHeader(std::string(line.substr(open + 1, close - open - 1))))
+    if (close != std::string_view::npos && isIt(std::string(line.substr(open + 1, close - open - 1))))
       return true;
   }
   return false;

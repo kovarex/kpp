@@ -1,0 +1,40 @@
+// spec: a class private to a list of functions and classes in the library's templates that the list's code makes (design.md 15): what a template calls for it, a hash and an order private to the same list, is found through the argument, as any function beside the class is; printed by its appendTo; `K2 K9 | 8`
+// factorio: none
+namespace game
+{
+  private(Belt, hashOf, byID) struct Key
+  {
+    void appendTo(std::String& out) const { out << "K" << this.id; }
+
+    i32 id = 0;
+  };
+  private(Belt, hashOf, byID) usize hashOf(const Key& key) { return usize(key.id) * 31; }
+  private(Belt) bool byID(const Key& a, const Key& b) { return a.id < b.id; }
+
+  class Belt
+  {
+  public:
+    i32 run()
+    {
+      this.map[Key{3}] = 5;
+      this.map[Key{4}] = 6;
+      this.keys.push_back(Key{9});
+      this.keys.push_back(Key{2});
+      std::sort(this.keys.begin(), this.keys.end(), byID);
+      std::sort(this.keys.begin(), this.keys.end(), [](const Key& a, const Key& b) { return byID(a, b); });
+      std::print(this.keys[0], " ", this.keys[1], " | ");
+      return this.map[Key{4}] + this.keys[0].id;
+    }
+
+  private:
+    std::HashMap<Key, i32> map;
+    std::Vector<Key> keys;
+  };
+}
+
+int main()
+{
+  game::Belt belt;
+  std::println(belt.run());
+  return 0;
+}

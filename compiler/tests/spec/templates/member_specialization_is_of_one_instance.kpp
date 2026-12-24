@@ -1,0 +1,132 @@
+// spec: an explicit specialization of a class template's member, or of its member template, is for the one instance that its qualifier names, and no other instance runs it: `template<> template<> i32 Box<i32>::put<f32>(f32)` for Box<i32> alone. Of a member and a member template of one name the headers tell which it is ([temp.expl.spec] 15, 16): one for each instance of a class template that it names, and one more for the member template; a class that is itself an explicit specialization needs none. The instance may be one that a partial specialization gives, whose member it then is, a static data member too, and one named through a namespace is that namespace's template's
+// found by Blender's conversion (2026-12-22, a probe of Eigen's explicit specializations beside clang: 15 calls ran another function than C++ calls, silently)
+namespace part1
+{
+template<typename T> struct Box
+{
+  template<typename U> i32 put(U u) { return i32(u) + 1; }
+  template<typename U> i32 both(U u, T t) { return i32(u) + i32(t) + 1; }
+  template<i32 N> static i32 number() { return N; }
+};
+template<> template<> i32 Box<i32>::put<i32>(i32 u) { return u + 300; }
+template<> template<> i32 Box<i32>::both<f32>(f32 u, i32 t) { return i32(u) + t + 400; }
+template<> template<> i32 Box<i32>::number<7>() { return 700; }
+struct Plain
+{
+  template<typename U> i32 put(U u) { return i32(u) + 1; }
+  template<typename U, typename V> i32 put(U u) { return i32(u) + 2; }
+};
+template<> i32 Plain::put<i32>(i32 u) { return u + 500; }
+template<> i32 Plain::put<i32, f32>(i32 u) { return u + 600; }
+void run()
+{
+  Box<i32> b;
+  Box<f64> c;
+  std::println(b.put<i32>(5), " ", b.put(5), " ", b.put(5.0f), " ", c.put<i32>(5), " ", c.put(5));
+  std::println(b.both<f32>(5.0f, 1), " ", b.both(5.0f, 1), " ", c.both(5.0f, 1.0), " ", b.both(5, 1));
+  std::println(Box<i32>::number<7>(), " ", Box<f64>::number<7>(), " ", Box<i32>::number<6>());
+  Plain p;
+  std::println(p.put(5), " ", p.put<i32>(5), " ", p.put<i32, f32>(5), " ", p.put<i32, f64>(5));
+}
+}
+
+namespace part2
+{
+template<typename T> struct Box
+{
+  i32 put(T t) { return i32(t) + 1; }
+  template<typename U> i32 put(U u) { return i32(u) + 2; }
+  i32 plain(T t) { return i32(t) + 3; }
+  static i32 count() { return 4; }
+  template<typename U> struct Inner
+  {
+    i32 plain(U u, T t) { return i32(u) + i32(t) + 5; }
+    template<typename V> i32 put(V v, U u, T t) { return i32(v) + i32(u) + i32(t) + 6; }
+  };
+};
+template<> i32 Box<i32>::put(i32 t) { return t + 100; }
+template<> template<> i32 Box<i64>::put(i64 u) { return i32(u) + 200; }
+template<> template<> i32 Box<i32>::Inner<f32>::plain(f32 u, i32 t) { return i32(u) + t + 300; }
+template<> template<> template<> i32 Box<i32>::Inner<f32>::put(f64 v, f32 u, i32 t) { return i32(v) + i32(u) + t + 400; }
+template<> template<> template<> i32 Box<i32>::Inner<f32>::put<i32>(i32 v, f32 u, i32 t) { return v + i32(u) + t + 500; }
+void run()
+{
+  i64 five = 5;
+  Box<i32> b; Box<i64> c; Box<f64> d;
+  std::println(b.put(5), " ", b.put<i32>(5), " ", b.put(5.0), " ", c.put(five), " ", c.put<i64>(five), " ", d.put(5.0), " ", d.put<f64>(5.0));
+  Box<i32>::Inner<f32> bi; Box<i32>::Inner<f64> bj; Box<f64>::Inner<f32> di;
+  std::println(bi.plain(5.0f, 1), " ", bj.plain(5.0, 1), " ", di.plain(5.0f, 1.0));
+  std::println(bi.put(2.0, 5.0f, 1), " ", bi.put(2, 5.0f, 1), " ", bi.put(2.0f, 5.0f, 1), " ", bj.put(2.0, 5.0, 1), " ", bj.put(2, 5.0, 1), " ", di.put(2.0, 5.0f, 1.0), " ", di.put(2, 5.0f, 1.0));
+}
+}
+
+namespace part3
+{
+namespace ns { template<typename T> i32 f(T a) { (void)a; return 1; } template<typename T> i32 f(T* a) { (void)a; return 2; } }
+template<> i32 ns::f<i32>(i32 a) { (void)a; return 3; }
+template<> i32 ns::f(f32* a) { (void)a; return 4; }
+template<typename T> struct Box
+{
+  template<typename U> i32 put(U u) { return i32(u) + 1; }
+  i32 put(T* u) { (void)u; return 2; }
+  i32 plain(T t) { return i32(t) + 3; }
+  struct Inner { template<typename U> i32 put(U u, T t) { return i32(u) + i32(t) + 4; } };
+};
+template<> template<> i32 Box<i32>::put(i32 u) { return u + 300; }
+template<> i32 Box<i32>::plain(i32 t) { return t + 400; }
+template<> template<> i32 Box<i32>::Inner::put(f32 u, i32 t) { return i32(u) + t + 500; }
+template<> template<> i32 Box<i32>::Inner::put<f64>(f64 u, i32 t) { return i32(u) + t + 600; }
+template<> struct Box<f32>
+{
+  template<typename U> i32 put(U u) { return i32(u) + 10; }
+};
+template<> i32 Box<f32>::put(i32 u) { return u + 700; }
+template<> i32 Box<f32>::put<f64>(f64 u) { return i32(u) + 800; }
+template<typename T> struct Part { template<typename U> i32 put(U u) { return i32(u) + 20; } };
+template<typename T> struct Part<T*> { template<typename U> i32 put(U u, T t) { return i32(u) + i32(t) + 30; } };
+template<> template<> i32 Part<i32*>::put<f32>(f32 u, i32 t) { return i32(u) + t + 900; }
+template<> template<> i32 Part<i32>::put<f32>(f32 u) { return i32(u) + 1000; }
+void run()
+{
+  i32 x = 1; f32 y = 2; f64 z = 3;
+  std::println(ns::f(x), " ", ns::f(y), " ", ns::f(&x), " ", ns::f(&y), " ", ns::f(&z));
+  Box<i32> b; Box<f64> c; Box<f32> d;
+  std::println(b.put(5), " ", b.put<i32>(5), " ", b.put(5.0), " ", b.put(&x), " ", c.put(5), " ", c.put<i32>(5), " ", b.plain(5), " ", c.plain(5));
+  Box<i32>::Inner bi; Box<f64>::Inner ci;
+  std::println(bi.put(5.0f, 1), " ", ci.put(5.0f, 1.0), " ", bi.put(5.0, 1), " ", bi.put(5, 1), " ", ci.put(5.0, 1.0));
+  std::println(d.put(5), " ", d.put(5.0), " ", d.put(5.0f), " ", d.put<f64>(5));
+  Part<i32*> p; Part<f64*> q; Part<i32> r; Part<f64> s;
+  std::println(p.put(5.0f, 1), " ", q.put(5.0f, 1.0), " ", r.put(5.0f), " ", s.put(5.0f), " ", p.put(5, 1), " ", r.put(5));
+}
+}
+
+namespace part4
+{
+template<typename T> struct Part { i32 plain(T t) { return i32(t) + 1; } static i32 count() { return 2; } i32 held = 7; };
+template<typename T> struct Part<T*> { i32 plain(T t) { return i32(t) + 3; } static i32 count() { return 4; } i32 only(T t) { return i32(t) + 5; } i32 held = 8; };
+template<> struct Part<f32> { i32 plain(f32 t); static i32 count(); template<typename U> i32 put(U u) { return i32(u) + 6; } template<typename U> static i32 made() { return 7; } };
+i32 Part<f32>::plain(f32 t) { return i32(t) + 10; }
+i32 Part<f32>::count() { return 11; }
+template<> i32 Part<f32>::put(i32 u) { return u + 12; }
+template<> i32 Part<f32>::made<i32>() { return 13; }
+template<> i32 Part<i32*>::plain(i32 t) { return t + 100; }
+template<> i32 Part<i32*>::count() { return 200; }
+template<> i32 Part<i32*>::only(i32 t) { return t + 300; }
+template<> i32 Part<i32>::plain(i32 t) { return t + 400; }
+void run()
+{
+  Part<i32> a; Part<i64> b; Part<i32*> c; Part<i64*> d; Part<f32> e;
+  std::println(a.plain(5), " ", b.plain(5), " ", c.plain(5), " ", d.plain(5), " ", e.plain(5.0f));
+  std::println(a.count(), " ", b.count(), " ", c.count(), " ", d.count(), " ", e.count());
+  std::println(c.only(5), " ", d.only(5), " ", e.put(5), " ", e.put(5.0), " ", Part<f32>::made<i32>(), " ", Part<f32>::made<f32>(), " ", c.held, " ", a.held);
+}
+}
+
+i32 main()
+{
+  part1::run();
+  part2::run();
+  part3::run();
+  part4::run();
+  return 0;
+}

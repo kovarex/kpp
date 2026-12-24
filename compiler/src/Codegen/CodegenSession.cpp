@@ -3,7 +3,9 @@
 // codegen.cpp held after the emitters, and its prologue (codegen.cpp split, stage 2), moved without
 // a change.
 #include "Emitter.hpp"
+#include "KeptThreads.hpp"
 #include "host.hpp"
+#include <array>
 #include <condition_variable>
 #include <deque>
 #include <iterator>
@@ -54,190 +56,110 @@ void CodegenSessionDeleter::operator()(CodegenSession* session) const
 static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                               const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream);
 
-// The threads of codegen's parallel steps, kept from one step to the next while a build's code is
-// generated (KeptThreadsScope). A step used to start its own, n - 1 of them with a 1 GB stack each:
-// 5 to 8 ms for 31 on an idle machine before the last of them did any work, and a build has some forty
-// steps, most of them a few milliseconds of work. While the back end's threads compiled beside codegen
-// it was far worse: the last thread of level 1 started up to 1.2 s into the level, which most of its
-// threads so emitted for a part of its time only (the back end's allocator maps and unmaps memory all
-// the time, and a thread's start waits for the same lock of the address space). A kept thread waits
-// for the next step and is woken for it (docs/compile-speed.md, "Codegen").
-namespace
+// The sorted elements of list from added on merged in among the sorted ones before them, as std::inplace_merge merges them, for
+// a few among many whose comparison is dear: the place of each is found by a binary search.
+template<typename T, typename Less>
+static void mergeIn(std::vector<T>& list, size_t added, const Less& less)
 {
-  struct KeptThreads
+  std::vector<T> few(std::make_move_iterator(list.begin() + added), std::make_move_iterator(list.end()));
+  for (size_t n = few.size(), end = added; n; --n)
   {
-    // call(argument, i) for i in [1, n) on kept threads, each with a 1 GB stack as a step's own have.
-    // False, with nothing run, when no scope is open, when a step is running (another build's in this
-    // process, or a step inside a step) or when a thread did not start: the caller starts threads of its
-    // own then, as before. After true, wait() once the caller's own part is done.
-    bool run(unsigned n, void (*stepCall)(void*, unsigned), void* stepArgument)
-    {
-      std::unique_lock lock(mutex);
-      if (scopes == 0 || busy || closing)
-        return false;
-      while (threads.size() + 1 < n)
-      {
-        starts.push_back({this, unsigned(threads.size()) + 1});
-        host::LargeStackThread thread;
-        if (!host::startOnLargeStack(size_t(1) << 30, [](void* p)
-        {
-          auto* start = static_cast<Start*>(p);
-          start->threads->work(start->index);
-        }, &starts.back(), thread))
-        {
-          starts.pop_back();
-          return false; // (those started stay, for a later step)
-        }
-        threads.push_back(thread);
-      }
-      busy = true;
-      call = stepCall;
-      argument = stepArgument;
-      count = n;
-      left = n - 1;
-      ++step;
-      lock.unlock();
-      wake.notify_all();
-      return true;
-    }
-
-    void wait()
-    {
-      std::unique_lock lock(mutex);
-      done.wait(lock, [&] { return left == 0; });
-      busy = false;
-      lock.unlock();
-      done.notify_all(); // (close, waiting for the step to end)
-    }
-
-    void open()
-    {
-      std::lock_guard lock(mutex);
-      ++scopes;
-    }
-
-    // The last scope's end: the threads return and are joined, their stacks freed.
-    void close()
-    {
-      std::vector<host::LargeStackThread> ended;
-      {
-        std::unique_lock lock(mutex);
-        if (--scopes != 0)
-          return;
-        done.wait(lock, [&] { return !busy; });
-        closing = true;
-        ended.swap(threads);
-      }
-      wake.notify_all();
-      for (host::LargeStackThread& thread : ended)
-        host::joinThread(thread);
-      std::lock_guard lock(mutex);
-      starts.clear();
-      closing = false;
-    }
-
-  private:
-    struct Start
-    {
-      KeptThreads* threads;
-      unsigned index;
-    };
-
-    // A kept thread: each step once, when its index is one of the step's.
-    void work(unsigned index)
-    {
-      uint64_t seen = 0;
-      std::unique_lock lock(mutex);
-      for (;;)
-      {
-        wake.wait(lock, [&] { return closing || step != seen; });
-        if (closing)
-          return;
-        seen = step;
-        if (index >= count)
-          continue;
-        void (*stepCall)(void*, unsigned) = call;
-        void* stepArgument = argument;
-        lock.unlock();
-        stepCall(stepArgument, index);
-        lock.lock();
-        if (--left == 0)
-          done.notify_all();
-      }
-    }
-
-    std::mutex mutex;
-    std::condition_variable wake, done;
-    std::vector<host::LargeStackThread> threads; // thread k runs a step's index k + 1
-    std::deque<Start> starts;                    // what each was started with (the addresses stay put)
-    void (*call)(void*, unsigned) = nullptr;     // the step running: its work
-    void* argument = nullptr;
-    unsigned count = 0;                          // its indices are [0, count)
-    unsigned left = 0;                           // its threads not done yet
-    uint64_t step = 0;                           // its number: a thread takes each step once
-    unsigned scopes = 0;                         // KeptThreadsScope objects alive
-    bool busy = false;                           // a step is running
-    bool closing = false;                        // the last scope ended: the threads return
-  };
-
-  // (never destroyed: a program that exits beside waiting threads must not wait for them)
-  KeptThreads& keptThreads = *new KeptThreads;
-
-  // While one is alive, onThreads keeps its threads.
-  struct KeptThreadsScope
-  {
-    KeptThreadsScope() { keptThreads.open(); }
-    ~KeptThreadsScope() { keptThreads.close(); }
-    KeptThreadsScope(const KeptThreadsScope&) = delete;
-    KeptThreadsScope& operator=(const KeptThreadsScope&) = delete;
-  };
+    const size_t at = std::upper_bound(list.begin(), list.begin() + end, few[n - 1], less) - list.begin();
+    std::move_backward(list.begin() + at, list.begin() + end, list.begin() + end + n);
+    list[at + n - 1] = std::move(few[n - 1]);
+    end = at;
+  }
 }
 
-// Runs work(i) for i in [0, n): the calling thread runs work(0), n - 1 threads with 1 GB stacks
-// (reserved, committed as used: the emitter recurses as deep as the code it walks) the rest: the kept
-// ones (KeptThreads), else threads of the call's own.
-// (on every host: a Linux one's default 8 MB stacks are less than the game's deepest code needs)
-template<typename F>
-static void onThreads(unsigned n, F& work)
+// The elements of list at places, in order, go: the others keep their order.
+template<typename T>
+static void takeOutAt(std::vector<T>& list, const std::vector<uint32_t>& places)
 {
-  if (n > 1 && keptThreads.run(n, [](void* w, unsigned i) { (*static_cast<F*>(w))(i); }, &work))
+  if (places.empty())
+    return;
+  size_t kept = places.front();
+  for (size_t i = kept, next = 0; i < list.size(); ++i)
+    if (next < places.size() && places[next] == i)
+      ++next;
+    else
+      list[kept++] = std::move(list[i]);
+  list.erase(list.begin() + kept, list.end());
+}
+
+// SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
+// level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
+// place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
+// with every other core idle.) A bad_alloc on any thread is thrown here, as finish threw it.
+static void finishOnThreads(SharedText& shared, unsigned threads)
+{
+  std::vector<std::string>& entries = shared.entries;
+  const size_t n = entries.size();
+  const unsigned parts = std::min<unsigned>(threads, unsigned(std::min<size_t>(32, n / 4096)));
+  if (parts < 2)
   {
-    struct Done
-    {
-      ~Done() { keptThreads.wait(); } // (whatever work(0) does: the threads use work)
-    };
-    {
-      Done done;
-      work(0);
-    }
+    shared.finish();
     return;
   }
-  struct Arg
+  std::vector<size_t> bounds(parts + 1);
+  for (unsigned i = 0; i <= parts; ++i)
+    bounds[i] = n * i / parts;
+  std::atomic<bool> outOfMemory{false};
+  auto sortPart = [&](unsigned i)
   {
-    F* work;
-    unsigned i;
-  };
-  std::vector<Arg> args(n);
-  std::vector<host::LargeStackThread> threads;
-  std::vector<unsigned> unstarted; // (run here after work(0): never left out)
-  for (unsigned i = 1; i < n; ++i)
-  {
-    args[i] = {&work, i};
-    host::LargeStackThread t;
-    if (host::startOnLargeStack(size_t(1) << 30, [](void* p)
+    try
     {
-      auto* a = static_cast<Arg*>(p);
-      (*a->work)(a->i);
-    }, &args[i], t))
-      threads.push_back(t);
-    else
-      unstarted.push_back(i);
+      std::sort(entries.begin() + bounds[i], entries.begin() + bounds[i + 1]);
+    }
+    catch (const std::bad_alloc&)
+    {
+      outOfMemory = true;
+    }
+  };
+  onThreads(parts, sortPart);
+  if (outOfMemory)
+    throw std::bad_alloc();
+  for (unsigned width = 1; width < parts; width *= 2)
+  {
+    std::vector<unsigned> firsts; // the merges of this level, by their first part
+    for (unsigned i = 0; i + width < parts; i += 2 * width)
+      firsts.push_back(i);
+    auto merge = [&](unsigned k)
+    {
+      unsigned i = firsts[k];
+      try
+      {
+        std::inplace_merge(entries.begin() + bounds[i], entries.begin() + bounds[i + width], entries.begin() + bounds[std::min(i + 2 * width, parts)]);
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true;
+      }
+    };
+    onThreads(unsigned(firsts.size()), merge);
+    if (outOfMemory)
+      throw std::bad_alloc();
   }
-  work(0);
-  for (unsigned i : unstarted)
-    work(i);
-  for (host::LargeStackThread& t : threads)
-    host::joinThread(t);
+  std::vector<size_t> at(parts + 1);
+  at[0] = shared.text.size();
+  for (unsigned i = 0; i < parts; ++i)
+  {
+    at[i + 1] = at[i];
+    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
+      at[i + 1] += entries[e].size();
+  }
+  shared.text.resize(at[parts]);
+  auto copyPart = [&](unsigned i)
+  {
+    char* to = shared.text.data() + at[i];
+    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
+    {
+      memcpy(to, entries[e].data(), entries[e].size());
+      to += entries[e].size();
+      std::string().swap(entries[e]);
+    }
+  };
+  onThreads(parts, copyPart);
+  entries.clear();
 }
 
 // --stub-missing: the definition of a function that was left out, which reports it and aborts when
@@ -337,19 +259,234 @@ static std::string declareUndefined(const std::string& text, const NameKeyMap<st
         stubbed->insert(name);
     }
     else
-      out += "declare void " + name + "()\n";
+      append(out, "declare void ", name, "()\n");
   return out;
 }
 
-// A module's own definitions of string literals the shared declarations (which every module carries)
-// came to define too, after the module's: dropped (Emitter::constantName).
-static void dropSharedLiterals(Shared& sh, std::vector<std::string>& entries)
+std::string_view codegen::Shared::homeKey(std::string_view name)
+{
+  if (const size_t lambda = name.find("::__lambda_"); lambda != std::string_view::npos)
+  {
+    // (back to where the name of the function that writes it starts: an argument's after its < or comma)
+    size_t start = lambda;
+    for (int depth = 0; start > 0; --start)
+    {
+      const char c = name[start - 1];
+      if (c == '>' || c == ')')
+        ++depth;
+      else if (depth == 0 && (c == '<' || c == '(' || c == ',' || c == ' ' || c == '"'))
+        break;
+      else if (c == '<' || c == '(')
+        --depth;
+    }
+    return name.substr(start, lambda - start);
+  }
+  std::string_view key = name;
+  bool instance = false; // (a < outside () came before)
+  int depth = 0;
+  for (size_t i = 0; i < name.size() && (name[i] != '(' || depth != 0); ++i)
+  {
+    if (name[i] == '<')
+    {
+      ++depth;
+      instance = true;
+    }
+    else if (name[i] == '>')
+      --depth;
+    else if (instance && depth == 0 && name.substr(i).starts_with("::"))
+      key = name.substr(0, i++);
+  }
+  return key;
+}
+
+// Where in the shared declarations' text, its entries in order (SharedText::finish), the first one starts that does not sort
+// before `key`, an entry or how one begins. Before the first type line an entry starts at a comdat's line (the global's line
+// after it may be its second), from there on at each line that begins with a sigil, `declare ` or `define ` (no line of a
+// definition's body does).
+static size_t entryPlace(const Shared& sh, std::string_view key)
+{
+  const std::string_view text = sh.decls.text;
+  const size_t types = sh.typeLines.empty() ? text.size() : size_t(sh.typeLines.front().line.data() - text.data());
+  auto starts = [&](size_t line)
+  {
+    const std::string_view rest = text.substr(line);
+    if (line < types)
+      return rest.starts_with("$");
+    return rest.starts_with("%") || rest.starts_with("@") || rest.starts_with("declare ") || rest.starts_with("define ");
+  };
+  size_t low = 0, high = text.size(); // (the entries before low sort before key, the one at high and those after it do not)
+  while (low < high)
+  {
+    size_t entry = low + (high - low) / 2; // (a byte of an entry: the start of that one)
+    for (;; --entry)
+    {
+      const size_t end = entry ? text.rfind('\n', entry - 1) : std::string_view::npos;
+      entry = end == std::string_view::npos ? 0 : end + 1;
+      if (entry <= low || starts(entry))
+        break;
+    }
+    if (text.substr(entry, key.size()) >= key)
+    {
+      high = entry;
+      continue;
+    }
+    low = entry;
+    do
+    {
+      const size_t end = text.find('\n', low);
+      low = end == std::string_view::npos ? text.size() : end + 1;
+    } while (low < text.size() && !starts(low));
+  }
+  return low;
+}
+
+// The two lines of the shared declarations' text that define global `name` in its own comdat: `$name = comdat any` and its
+// definition (one entry of the text, a string's or a reference's, or two). Both empty where the text has no such definition.
+struct KeptGlobal
+{
+  std::string_view comdat, definition;
+};
+
+static KeptGlobal keptGlobal(const Shared& sh, std::string_view name)
+{
+  const std::string_view text = sh.decls.text;
+  auto lineAt = [&](size_t at, const std::string& head)
+  { return text.substr(at).starts_with(head) ? text.substr(at, text.find('\n', at) - at + 1) : std::string_view(); };
+  const std::string comdat = "$" + std::string(name.substr(1)) + " = comdat any\n", head = std::string(name) + " = linkonce_odr ";
+  KeptGlobal kept;
+  const size_t at = entryPlace(sh, comdat);
+  kept.comdat = lineAt(at, comdat);
+  if (kept.comdat.empty())
+    return {};
+  kept.definition = lineAt(at + comdat.size(), head);
+  if (kept.definition.empty())
+    kept.definition = lineAt(entryPlace(sh, head), head);
+  return kept.definition.empty() ? KeptGlobal() : kept;
+}
+
+// The global whose definition in its own comdat an entry of the shared declarations holds, or one of its two lines
+// (keptGlobal's); an empty name for any other entry.
+static std::string globalOfEntry(std::string_view entry)
+{
+  static constexpr std::string_view comdat = " = comdat any\n", definition = " = linkonce_odr ";
+  std::string name;
+  if (entry.starts_with("$"))
+  {
+    const size_t is = entry.find(comdat);
+    if (is == std::string_view::npos || entry.find('\n') + 1 != is + comdat.size())
+      return {};
+    name = "@" + std::string(entry.substr(1, is - 1));
+    entry.remove_prefix(is + comdat.size());
+    if (entry.empty())
+      return name;
+  }
+  const size_t is = entry.find(definition);
+  if (!entry.starts_with("@") || is == std::string_view::npos || entry.find('\n') + 1 != entry.size() || (!name.empty() && entry.substr(0, is) != name))
+    return {};
+  return std::string(entry.substr(0, is));
+}
+
+// Calls part(text) for the shared declarations' text in parts, without the definitions of the globals that are no more
+// (Shared::globalsGone), which name what they were made for.
+template<typename F>
+static void eachKeptDeclarations(const Shared& sh, F&& part)
+{
+  const std::string_view text = sh.decls.text;
+  std::vector<std::string_view> gone;
+  for (const std::string& name : sh.globalsGone)
+    if (const KeptGlobal kept = keptGlobal(sh, name); !kept.definition.empty())
+      gone.insert(gone.end(), {kept.comdat, kept.definition});
+  std::sort(gone.begin(), gone.end(), [](std::string_view a, std::string_view b) { return a.data() < b.data(); });
+  const char* from = text.data();
+  for (std::string_view line : gone)
+  {
+    if (line.data() > from)
+      part(std::string_view(from, size_t(line.data() - from)));
+    from = line.data() + line.size();
+  }
+  if (from < text.data() + text.size())
+    part(std::string_view(from, size_t(text.data() + text.size() - from)));
+}
+
+// What a compile server's build changes in the shared declarations' text: whole lines taken out of it, and entries put in where
+// they sort, as in a build from scratch.
+struct DeclarationChanges
+{
+  explicit DeclarationChanges(Shared& sh) : sh(sh) {}
+  void takeOut(std::string_view lines) { this->changes.push_back({size_t(lines.data() - this->sh.decls.text.data()), lines.size(), std::string()}); }
+  void putIn(std::string entry)
+  {
+    const size_t at = entryPlace(this->sh, entry);
+    this->changes.push_back({at, 0, std::move(entry)});
+  }
+  // The text with them, the tables made from it made again.
+  void make(Emitter& e)
+  {
+    if (this->changes.empty())
+      return;
+    // (what goes in at a place in its entries' order, before what goes from there)
+    std::sort(this->changes.begin(), this->changes.end(), [](const Change& a, const Change& b)
+    { return std::tuple(a.at, a.length != 0, std::string_view(a.entry)) < std::tuple(b.at, b.length != 0, std::string_view(b.entry)); });
+    const std::string_view text = this->sh.decls.text;
+    std::string made;
+    size_t size = text.size(), from = 0;
+    for (const Change& change : this->changes)
+      size += change.entry.size();
+    made.reserve(size);
+    for (const Change& change : this->changes)
+    {
+      made.append(text.substr(from, change.at - from));
+      made += change.entry;
+      from = change.at + change.length;
+    }
+    made.append(text.substr(from));
+    this->sh.decls.text = std::move(made);
+    this->sh.typeLines.clear();
+    this->sh.typeIndex.clear();
+    e.prepareModuleTexts();
+  }
+
+  struct Change
+  {
+    size_t at, length;
+    std::string entry;
+  };
+  Shared& sh;
+  std::vector<Change> changes;
+};
+
+// The entry of the shared definitions' text (SharedText::finish's) that defines function `name` in its own comdat, its
+// `$name = comdat any` line and its definition (Emitter::emitEnumStr's), or empty.
+static std::string sharedEntryOf(std::string_view text, const std::string& name)
+{
+  const std::string comdat = "$" + name.substr(1) + " = comdat any\n";
+  size_t at = text.starts_with(comdat) ? 0 : text.find("\n" + comdat);
+  if (at == std::string_view::npos)
+    return {};
+  at += at ? 1 : 0;
+  size_t define = at + comdat.size(), end = text.find("\n}\n", define);
+  if (!text.substr(define).starts_with("define ") || text.substr(define, text.find('\n', define) - define).find(" " + name + "(") == std::string_view::npos ||
+      end == std::string_view::npos)
+    return {};
+  return std::string(text.substr(at, end + 3 - at));
+}
+
+// Module k's own definitions of string literals the shared declarations (which every module carries)
+// came to define too, after the module's: dropped (Emitter::constantName), with the module's record of them
+// (Shared::LiteralShard::modules): once the shared declarations define one no more, the module defines it again.
+static void dropSharedLiterals(Shared& sh, unsigned k, std::vector<std::string>& entries)
 {
   std::erase_if(entries, [&](const std::string& e) {
     if (!e.starts_with("$.str.") && !e.starts_with("$.wstr.") && !e.starts_with("$.data.") && !e.starts_with("$.params."))
       return false;
     std::string name = "@" + e.substr(1, e.find(" = comdat") - 1);
-    return sh.literalShard(name).shared.count(name) != 0;
+    Shared::LiteralShard& shard = sh.literalShard(name);
+    std::lock_guard lock(shard.mutex);
+    if (!shard.shared.count(name))
+      return false;
+    if (k < shard.modules.size())
+      shard.modules[k].erase(name);
+    return true;
   });
 }
 
@@ -379,8 +516,12 @@ static std::vector<std::string> dropUnusedLiterals(Shared& sh, unsigned k, std::
         named.insert(text.substr(at, length));
     });
   };
+  // (a definition's names: every name its text names, once, Shared::definitionOf. Until 2026-12-14 each whole text was scanned
+  // again: the game's codegen after a data member was added, which assembles every module again, took 2.68 s, now 2.43 s)
   for (const Shared::Definition& d : sh.definitions[k])
-    scan(d.text); // (its whole text: Definition::names leaves out what the module defines, its literals)
+    for (auto [at, length] : d.names)
+      if (length > 2 && d.text[at + 1] == '.')
+        named.insert(std::string_view(d.text).substr(at, length));
   for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
     scan(o.text);
   for (const std::string& e : entries)
@@ -550,32 +691,32 @@ static unsigned pieceOfOwner(const Shared& sh, unsigned k, const std::string& ow
 // (pieceOfOwner's): its definitions, and a program or edit piece's owned entries (an instance's are its module's declarations);
 // the instance piece's also the names the module's other pieces define (it declares those it names), the debug definitions of the
 // classes homed in it and, module 0's, the startup list; and folding's (Shared::foldInstances): the names of the instances left
-// out of the piece, whose texts are not in it (it declares those it names, by a function's declare line: shared, below), and the
+// out of the piece, whose texts are not in it (it declares those it names, by a function's declare line: its trace), and the
 // aliases it defines of each one kept. Each text's hash is summed into its piece's, as the pieces sort their texts. Then what a
 // piece takes units from by name: its module's own declarations (the kept entries and the instances' owned entries), and shared:
-// the shared declarations and definitions, and how many builds made a text that pieces take by key or name again otherwise
-// (Shared::takenTextChanges: a debug type, a global's debug text, a function's declare line). What else a piece takes by name, a
-// literal (named by its contents), a type line (a layout replaced takes every piece again), its name gives the same in every
-// build. A piece whose inputs are those its last assembly took has the text it had (rebuildModules).
+// the shared declarations but their type lines, and the shared definitions. What else a piece takes by name or key, a type line,
+// a debug type or a global's debug text, a function's declare line, is its trace's (Shared::PieceTrace), and a literal is named by
+// its contents. A piece whose inputs are those its last assembly took, and whose trace stands, has the text it had (rebuildModules).
 static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared, std::vector<uint64_t>& inputs)
 {
   const size_t slots = 2 + sh.editFiles.size();
   std::vector<uint64_t> sums(slots, 0), counts(slots, 0);
-  auto add = [&](unsigned slot, uint64_t kind, std::string_view text)
+  auto addHash = [&](unsigned slot, uint64_t kind, uint64_t hash)
   {
-    uint64_t h = NameHash::hash(text.data(), text.size()) ^ kind;
+    uint64_t h = hash ^ kind;
     h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull; // (splitmix64's finish: the sum's terms each well mixed)
     h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
     sums[slot] += h ^ (h >> 31);
     ++counts[slot];
   };
+  auto add = [&](unsigned slot, uint64_t kind, std::string_view text) { addHash(slot, kind, NameHash::hash(text.data(), text.size())); };
   std::string aliases;
   for (const Shared::Definition& d : sh.definitions[k])
   {
     unsigned slot = pieceOfOwner(sh, k, d.owner);
     const bool leftOut = sh.folded.count(d.name) != 0;
     if (!leftOut)
-      add(slot, 1, d.text);
+      addHash(slot, 1, d.text.hash()); // (kept with the text)
     if (slot != 1 && !d.name.empty())
       add(1, 2, d.name);
     if (leftOut)
@@ -584,7 +725,7 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
     {
       aliases = d.name; // (its aliases in their order, as its piece's text writes them)
       for (const std::string& name : it->second)
-        aliases += " " + name;
+        append(aliases, " ", name);
       add(slot, 8, aliases);
     }
   }
@@ -612,13 +753,99 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
   }
 }
 
-// What every piece takes by name from the program's shared texts (pieceInputsOf's shared): the shared declarations and definitions,
-// and how many builds made a text that pieces take by key or name again otherwise (Shared::takenTextChanges).
-static uint64_t pieceSharedInputs(const Shared& sh)
+// What every piece takes by name from the program's shared texts (pieceInputsOf's shared): the shared declarations but their type
+// lines, which each piece's trace holds those of (Shared::PieceTrace: a class's layout changed, the pieces that hold its line are
+// assembled again, not every piece), how many type lines there are, and the shared definitions.
+static uint64_t pieceSharedInputs(const Shared& sh, unsigned threads)
 {
-  const uint64_t parts[] = {NameHash::hash(sh.decls.text.data(), sh.decls.text.size()), NameHash::hash(sh.shared.text.data(), sh.shared.text.size()),
-                            sh.takenTextChanges};
-  return NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
+  const std::string& text = sh.decls.text;
+  const char* const end = text.data() + text.size();
+  auto after = [&](const Shared::TypeLine& t) { return std::min(end, t.line.data() + t.line.size() + 1); };
+  // The declarations between the type lines in parts, each of so many type lines and what stands before them, the last with what
+  // stands after them all; and the shared definitions, the largest text, by themselves.
+  constexpr size_t together = 1024;
+  const size_t lines = sh.typeLines.size(), parts = lines / together + 1;
+  std::vector<uint64_t> hashes(parts + 1, 0);
+  std::atomic<bool> inText{true}; // (the type lines are views into the text, in its order: else it is hashed whole)
+  std::atomic<size_t> next{0};
+  auto hash = [&](unsigned)
+  {
+    for (size_t part; (part = next++) <= parts;)
+    {
+      if (part == 0)
+      {
+        hashes[parts] = NameHash::hash(sh.shared.text.data(), sh.shared.text.size());
+        continue;
+      }
+      const size_t first = (part - 1) * together, last = std::min(lines, part * together);
+      const char* from = first ? after(sh.typeLines[first - 1]) : text.data();
+      uint64_t h = 0;
+      for (size_t t = first; t < last; ++t)
+      {
+        std::string_view line = sh.typeLines[t].line;
+        if (line.data() < from || line.data() + line.size() > end)
+        {
+          inText = false;
+          return;
+        }
+        h = (h ^ NameHash::hash(from, size_t(line.data() - from))) * 0x9E3779B97F4A7C15ull;
+        from = after(sh.typeLines[t]);
+      }
+      if (part == parts)
+        h = (h ^ NameHash::hash(from, size_t(end - from))) * 0x9E3779B97F4A7C15ull;
+      hashes[part - 1] = h;
+    }
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, parts + 1))), hash);
+  if (!inText)
+    hashes.assign({NameHash::hash(text.data(), text.size()), hashes[parts], 1});
+  hashes.push_back(lines);
+  return NameHash::hash(reinterpret_cast<const char*>(hashes.data()), hashes.size() * sizeof hashes[0]);
+}
+
+// The hashes of the texts a piece's trace takes by name or key (Shared::PieceTrace): each type line's, and each debug type's text
+// and definition, made again as each build assembles, its texts made by then. (A build of few modules takes those it asks about
+// alone, Shared::takenTextsHashed.)
+static void hashTakenTexts(Shared& sh, unsigned threads)
+{
+  sh.takenTextsHashed = true;
+  const size_t lines = sh.typeLines.size();
+  sh.typeLineHashes.resize(lines);
+  constexpr size_t together = 1024;
+  std::atomic<size_t> nextLines{0}, nextShard{sh.fullDebugInfo ? 0 : Shared::debugTypeShardCount};
+  auto hash = [&](unsigned)
+  {
+    for (size_t from; (from = nextLines.fetch_add(together)) < lines;)
+      for (size_t t = from; t < std::min(lines, from + together); ++t)
+        sh.typeLineHashes[t] = takenTextHash(sh.typeLines[t].line);
+    for (size_t s; (s = nextShard++) < Shared::debugTypeShardCount;)
+      for (auto& entry : sh.debugTypeShards[s].types)
+      {
+        entry.second.textHash = takenTextHash(entry.second.text);
+        entry.second.definitionHash = takenTextHash(entry.second.definition);
+      }
+  };
+  onThreads(std::max(1u, threads), hash);
+}
+
+// Whether each text a piece's last assembly took by name or key is the one there now (its trace, Shared::PieceTrace).
+static bool pieceTraceStands(const Shared& sh, const Shared::PieceTrace& trace)
+{
+  if (!trace.complete)
+    return false;
+  for (auto [t, hash] : trace.types)
+    if (t >= sh.typeLines.size() || takenTypeLineHash(sh, t) != hash)
+      return false;
+  for (const Shared::TakenDebugType& taken : trace.debugTypes)
+    if (takenDebugTypeHash(sh, sh.findDebugType(taken.key), taken.homed) != taken.hash)
+      return false;
+  for (auto [key, hash] : trace.debugGlobals)
+    if (takenDebugGlobalHash(sh, key) != hash)
+      return false;
+  for (const auto& [name, hash] : trace.declarations)
+    if (takenDeclarationHash(sh, name, trace.requests) != hash)
+      return false;
+  return true;
 }
 
 CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
@@ -710,13 +937,6 @@ static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 static bool collectInParallel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level);
 static void collectNextLevel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level)
 {
-  level.clear();
-  for (auto& em : emitters)
-  {
-    for (Instantiation& item : em->worklist)
-      level.push_back(std::move(item));
-    em->worklist.clear();
-  }
   if (collectInParallel(emitters, level))
     return;
   NameKeyMap<Request*> first;
@@ -739,84 +959,140 @@ static void collectNextLevel(std::vector<std::unique_ptr<Emitter>>& emitters, st
   std::sort(level.begin(), level.end(), [](const Instantiation& a, const Instantiation& b) { return a.name < b.name; });
 }
 
-// collectNextLevel's work for a level of at least 4,096 functions, on as many threads as there are emitters, with
-// its result: the emitters' requests scanned and freed each on its emitter's thread, the level's chunks given their
-// items' first requesters and sorted each on a thread of its own, then merged. On one thread the game's collections
-// took 513 to 537 ms between its levels, with the other 31 cores idle (42,420 items: 157 ms, 103 ms of it a map of
-// the names copied). This way costs about 5 ms of its own (three thread starts, the index, the merge), the serial
-// one 2.5 us an item. False (nothing done) for a smaller level, and for a name twice or an empty one, whose order
-// only the serial way gives.
+// collectNextLevel's work for a level of at least 1,024 functions, all of it on as many threads as there are emitters
+// (a sample sort): the emitters' worklists gathered, each on its emitter's thread, in their order; the names split
+// into ranges by splitters taken from a sample of them; each range's items given their first requesters and sorted on
+// a thread of its own; the ranges, in the splitters' order, are the level in the order of the names. On one thread,
+// the gathering, an index of the names and a merge of sorted chunks took 17 of the 22 ms the game's largest
+// collection took with the other emitters idle. Otherwise (a smaller level, a name twice or an empty one, whose order
+// only the serial way gives) false, with the level gathered in the worklists' order and the requests kept.
 static bool collectInParallel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level)
 {
-  const size_t n = level.size();
   const unsigned threads = unsigned(emitters.size());
-  if (threads < 2 || n < 4096 || n >= UINT32_MAX)
+  std::vector<size_t> from(threads + 1); // emitter e's worklist goes to level[from[e], from[e + 1])
+  for (unsigned e = 0; e < threads; ++e)
+    from[e + 1] = from[e] + emitters[e]->worklist.size();
+  const size_t n = from[threads];
+  level.clear();
+  auto gather = [&](unsigned e)
+  {
+    std::move(emitters[e]->worklist.begin(), emitters[e]->worklist.end(), level.begin() + from[e]);
+    emitters[e]->worklist.clear();
+  };
+  const bool parallel = threads >= 2 && n >= 1024 && n < UINT32_MAX;
+  level.resize(n);
+  if (!parallel)
+  {
+    for (unsigned e = 0; e < threads; ++e)
+      gather(e);
     return false;
-  NameViewKeyMap<uint32_t> index; // the names, each item's (views into level: it stays put until the merge)
-  index.reserve(n);
-  for (uint32_t i = 0; i < n; ++i)
-    if (level[i].name.empty() || !index.emplace(level[i].name, i).second)
-      return false;
-  // Chunk c is level[bounds[c], bounds[c + 1]).
+  }
+  onThreads(threads, gather);
+  // The splitters: a sample of the names, sorted, each name once. Range b holds the names from splitters[b - 1] up to
+  // splitters[b] (the first range from the start, the last to the end): a name's range does not depend on the
+  // sample, which spreads the names over the threads.
+  std::vector<std::string_view> splitters;
+  {
+    const size_t samples = std::min<size_t>(n, size_t(threads) * 16);
+    splitters.reserve(samples);
+    for (size_t s = 0; s < samples; ++s)
+      splitters.push_back(level[s * n / samples].name);
+    std::sort(splitters.begin(), splitters.end());
+    std::vector<std::string_view> picked;
+    for (unsigned c = 1; c < threads; ++c)
+      if (std::string_view cut = splitters[size_t(c) * samples / threads]; picked.empty() || picked.back() < cut)
+        picked.push_back(cut);
+    splitters = std::move(picked);
+  }
+  const unsigned ranges = unsigned(splitters.size()) + 1;
+  auto rangeOf = [&](std::string_view name) { return unsigned(std::upper_bound(splitters.begin(), splitters.end(), name) - splitters.begin()); };
+  // Each thread: the range of each item of its chunk of the level (chunk c is level[bounds[c], bounds[c + 1])), and its
+  // emitter's requests by the range of the name.
   std::vector<size_t> bounds(threads + 1);
   for (unsigned c = 0; c <= threads; ++c)
     bounds[c] = size_t(c) * n / threads;
-  auto chunkOf = [&](uint32_t i) { return unsigned(std::upper_bound(bounds.begin(), bounds.end(), size_t(i)) - bounds.begin() - 1); };
-  // Each emitter's requests of the level's names, by the chunk of the item named.
-  std::vector<std::vector<std::vector<std::pair<uint32_t, const Request*>>>> found(threads, std::vector<std::vector<std::pair<uint32_t, const Request*>>>(threads));
-  auto scan = [&](unsigned e)
+  std::vector<uint32_t> rangeOfItem(n);
+  std::vector<std::vector<uint32_t>> counts(threads, std::vector<uint32_t>(ranges));
+  std::vector<std::vector<std::vector<std::pair<std::string_view, const Request*>>>> found(threads, std::vector<std::vector<std::pair<std::string_view, const Request*>>>(ranges));
+  auto classify = [&](unsigned c)
   {
-    for (auto& [name, r] : emitters[e]->levelRequests)
-      if (auto it = index.find(name); it != index.end())
-        found[e][chunkOf(it->second)].push_back({it->second, &r});
-  };
-  onThreads(threads, scan);
-  // Each chunk: its items' first requesters by name (over the emitters in their order, as the serial way takes
-  // them: of two equal ones, the first emitter's), then its items sorted by name.
-  auto byName = [](const Instantiation& a, const Instantiation& b) { return a.name < b.name; };
-  auto merge = [&](unsigned c)
-  {
-    std::vector<const Request*> best(bounds[c + 1] - bounds[c], nullptr);
-    for (unsigned e = 0; e < threads; ++e)
-      for (auto [i, r] : found[e][c])
-        if (const Request*& b = best[i - bounds[c]]; !b || r->by < b->by)
-          b = r;
     for (size_t i = bounds[c]; i < bounds[c + 1]; ++i)
-      if (const Request* r = best[i - bounds[c]])
-      {
-        level[i].requestedBy = r->by;
-        level[i].requestedByContext = r->byContext;
-        level[i].depth = r->depth;
-        level[i].chain = requestStep(*r);
-      }
-    std::sort(level.begin() + bounds[c], level.begin() + bounds[c + 1], byName);
+      ++counts[c][rangeOfItem[i] = rangeOf(level[i].name)];
+    for (auto& [name, r] : emitters[c]->levelRequests)
+      found[c][rangeOf(name)].push_back({name, &r});
   };
-  onThreads(threads, merge);
-  // The requests and what pointed into them, freed on the emitters' threads.
-  auto release = [&](unsigned e)
+  onThreads(threads, classify);
+  // The items' places, by range and in a range by chunk: order[at[r], at[r + 1]) are range r's items' indices.
+  std::vector<size_t> at(ranges + 1);
+  std::vector<std::vector<size_t>> place(threads, std::vector<size_t>(ranges));
+  for (unsigned r = 0; r < ranges; ++r)
+  {
+    at[r + 1] = at[r];
+    for (unsigned c = 0; c < threads; ++c)
+    {
+      place[c][r] = at[r + 1];
+      at[r + 1] += counts[c][r];
+    }
+  }
+  std::vector<uint32_t> order(n);
+  auto scatter = [&](unsigned c)
+  {
+    for (size_t i = bounds[c]; i < bounds[c + 1]; ++i)
+      order[place[c][rangeOfItem[i]]++] = uint32_t(i);
+  };
+  onThreads(threads, scatter);
+  // Each range: its items' first requesters by name (over the emitters in their order, as the serial way takes them:
+  // of two equal ones, the first emitter's), then its items sorted by name. A name twice or an empty one: the serial
+  // way, for all of the level (what a range gave its items is what that way gives them).
+  std::atomic<bool> serial{false};
+  std::atomic<unsigned> nextRange{0};
+  auto byName = [&](uint32_t a, uint32_t b) { return level[a].name < level[b].name; };
+  auto sortRanges = [&](unsigned)
+  {
+    for (unsigned r; (r = nextRange++) < ranges;)
+    {
+      NameViewKeyMap<uint32_t> index; // the range's names, each its item's place in the range (k - at[r])
+      index.reserve(at[r + 1] - at[r]);
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        if (level[order[k]].name.empty() || !index.emplace(level[order[k]].name, uint32_t(k - at[r])).second)
+        {
+          serial = true;
+          return;
+        }
+      std::vector<const Request*> best(at[r + 1] - at[r], nullptr);
+      for (unsigned e = 0; e < threads; ++e)
+        for (auto [name, request] : found[e][r])
+          if (auto it = index.find(name); it != index.end())
+            if (const Request*& b = best[it->second]; !b || request->by < b->by)
+              b = request;
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        if (const Request* request = best[k - at[r]])
+        {
+          Instantiation& item = level[order[k]];
+          item.requestedBy = request->by;
+          item.requestedByContext = request->byContext;
+          item.depth = request->depth;
+          item.chain = requestStep(*request);
+        }
+      std::sort(order.begin() + at[r], order.begin() + at[r + 1], byName);
+    }
+  };
+  onThreads(threads, sortRanges);
+  if (serial)
+    return false;
+  // The items moved in that order, and the requests and what pointed into them freed, each on its emitter's thread.
+  std::vector<Instantiation> sorted(n);
+  nextRange = 0;
+  auto moveRanges = [&](unsigned e)
   {
     emitters[e]->levelRequests.clear();
-    std::vector<std::vector<std::pair<uint32_t, const Request*>>>().swap(found[e]);
+    std::vector<std::vector<std::pair<std::string_view, const Request*>>>().swap(found[e]);
+    for (unsigned r; (r = nextRange++) < ranges;)
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        sorted[k] = std::move(level[order[k]]);
   };
-  onThreads(threads, release);
-  // The sorted chunks merged (the names are unique: one order, the serial sort's).
-  std::vector<Instantiation> merged;
-  merged.reserve(n);
-  std::vector<size_t> at(bounds.begin(), bounds.end() - 1);
-  auto later = [&](unsigned a, unsigned b) { return level[at[a]].name > level[at[b]].name; };
-  std::priority_queue<unsigned, std::vector<unsigned>, decltype(later)> heads(later);
-  for (unsigned c = 0; c < threads; ++c)
-    if (at[c] < bounds[c + 1])
-      heads.push(c);
-  while (!heads.empty())
-  {
-    unsigned c = heads.top();
-    heads.pop();
-    merged.push_back(std::move(level[at[c]]));
-    if (++at[c] < bounds[c + 1])
-      heads.push(c);
-  }
-  level = std::move(merged);
+  onThreads(threads, moveRanges);
+  level = std::move(sorted);
   return true;
 }
 
@@ -1034,12 +1310,11 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
     if (!text.empty())
       others.push_back(text);
   };
+  addOther(sh.shared.text);
+  eachKeptDeclarations(sh, addOther);
   for (const SharedText* text : {&sh.shared, &sh.decls})
-  {
-    addOther(text->text);
     for (const std::string& entry : text->entries)
       addOther(entry);
-  }
   for (const auto& [type, info] : sh.structs)
     if (!info.vtableText.empty() && !layoutNumber.count(&info))
       addOther(info.vtableText);
@@ -1225,42 +1500,183 @@ static void appendOwnedEntries(const Shared& sh, unsigned k, std::vector<std::st
 // units (a line, or a definition with its body: Emitter::forEachLine) of the shared declarations and
 // of the shared definitions every module carries, by the name each defines or declares, and the type
 // lines by type name. At level 0's barrier from the entries written so far, less the shared functions
-// the end homes in one module (pieces declare those); at the end from the finished texts. A unit is
-// one text in both.
+// the end homes in one module (pieces declare those); at the end from the finished texts, the type
+// lines then those of Shared::typeLines. A unit is one text in both.
 struct PieceSources
 {
-  NameViewKeyMap<std::vector<std::string_view>> decls, shared;
-  NameViewKeyMap<std::string_view> types;
+  // (one table of both: a name a piece takes is looked up once)
+  struct Units
+  {
+    std::vector<std::string_view> shared, decls;
+  };
+  // (the table in shards by the names' hashes, each filled on one thread)
+  static constexpr size_t shardCount = 32;
+  std::array<NameViewKeyMap<Units>, shardCount> units;
+  NameViewKeyMap<std::string_view> types; // (at the barrier alone)
   bool atBarrier = false;
+
+  static size_t shardOf(std::string_view name) { return NameHash::hash(name.data(), name.size()) % shardCount; }
+  const Units* unitsOf(std::string_view name) const
+  {
+    const NameViewKeyMap<Units>& shard = this->units[shardOf(name)];
+    auto it = shard.find(name);
+    return it != shard.end() ? &it->second : nullptr;
+  }
+  std::string_view typeLine(const Shared& sh, std::string_view name) const // (empty: none)
+  {
+    if (this->atBarrier)
+    {
+      auto it = this->types.find(name);
+      return it != this->types.end() ? it->second : std::string_view();
+    }
+    auto it = sh.typeIndex.find(name);
+    return it != sh.typeIndex.end() ? sh.typeLines[it->second].line : std::string_view();
+  }
 };
 
-static PieceSources pieceSources(const Shared& sh, bool atBarrier)
+static PieceSources pieceSourcesAtBarrier(const Shared& sh)
 {
   PieceSources sources;
-  sources.atBarrier = atBarrier;
-  auto add = [&](NameViewKeyMap<std::vector<std::string_view>>& index, std::string_view text)
+  sources.atBarrier = true;
+  auto add = [&](std::vector<std::string_view> PieceSources::Units::* index, std::string_view text)
   {
     Emitter::forEachLine(text, [&](std::string_view unit)
     {
       if (Emitter::isTypeLine(unit))
         sources.types.emplace(unit.substr(0, unit.find(" = type ")), unit);
       else if (std::string_view name = Emitter::definedBy(unit); !name.empty())
-        index[name].push_back(unit);
+        (sources.units[PieceSources::shardOf(name)][name].*index).push_back(unit);
     });
   };
-  if (atBarrier)
+  for (const std::string& entry : sh.decls.entries)
+    add(&PieceSources::Units::decls, entry);
+  for (const std::string& entry : sh.shared.entries)
+    if (std::string header; sharedFunctionIn(entry, header).empty())
+      add(&PieceSources::Units::shared, entry);
+  return sources;
+}
+
+// A text cut into parts of about so many bytes, each of whole units (Emitter::forEachLine): before a line that begins with a
+// global's, a comdat's or a type's sigil or that is a declare line, or after a definition's last one. (No line of a definition's
+// body begins so.)
+static void cutIntoParts(std::string_view text, size_t bytes, std::vector<std::string_view>& parts)
+{
+  for (size_t from = 0; from < text.size();)
   {
-    for (const std::string& entry : sh.decls.entries)
-      add(sources.decls, entry);
-    for (const std::string& entry : sh.shared.entries)
-      if (std::string header; sharedFunctionIn(entry, header).empty())
-        add(sources.shared, entry);
+    size_t to = from + bytes < text.size() ? text.find('\n', from + bytes) : std::string_view::npos;
+    while (to != std::string_view::npos && to + 1 < text.size() && text[to + 1] != '@' && text[to + 1] != '$' && text[to + 1] != '%' &&
+           !text.substr(to + 1).starts_with("declare ") && !text.substr(0, to).ends_with("\n}"))
+      to = text.find('\n', to + 1);
+    to = to == std::string_view::npos ? text.size() : to + 1;
+    parts.push_back(text.substr(from, to - from));
+    from = to;
   }
-  else
+}
+
+static PieceSources pieceSourcesAtEnd(const Shared& sh, unsigned threads)
+{
+  PieceSources sources;
+  constexpr size_t bytes = 256 * 1024;
+  std::vector<std::string_view> parts;
+  cutIntoParts(sh.decls.text, bytes, parts);
+  const size_t declsParts = parts.size();
+  cutIntoParts(sh.shared.text, bytes, parts);
+  // The parts' units by the shards of the names they define or declare, then each shard filled in the parts' order.
+  using Found = std::vector<std::pair<std::string_view, std::string_view>>; // (names, units)
+  std::vector<std::array<Found, PieceSources::shardCount>> found(parts.size());
+  std::atomic<size_t> nextPart{0}, nextShard{0};
+  auto find = [&](unsigned)
   {
-    add(sources.decls, sh.decls.text);
-    add(sources.shared, sh.shared.text);
+    for (size_t p; (p = nextPart++) < parts.size();)
+      Emitter::forEachLine(parts[p], [&](std::string_view unit)
+      {
+        if (std::string_view name = Emitter::definedBy(unit); !name.empty())
+          found[p][PieceSources::shardOf(name)].push_back({name, unit});
+      });
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, parts.size()))), find);
+  auto fill = [&](unsigned)
+  {
+    for (size_t s; (s = nextShard++) < PieceSources::shardCount;)
+    {
+      NameViewKeyMap<PieceSources::Units>& units = sources.units[s];
+      size_t count = 0;
+      for (const auto& shards : found)
+        count += shards[s].size();
+      units.reserve(count);
+      for (size_t p = 0; p < parts.size(); ++p)
+        for (auto [name, unit] : found[p][s])
+          (p < declsParts ? units[name].decls : units[name].shared).push_back(unit);
+    }
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, PieceSources::shardCount))), fill);
+  return sources;
+}
+
+// What the modules assembled next are assembled with, besides their own texts: the program pieces' sources, where the build is
+// in pieces, and for the modules the emitters assemble (Emitter::modulePieces), so many, Shared::HeadNames, from definedIn,
+// placedIn, declareLines, the homed globals, sharedDeclared, folded and the shared texts as they are now. Each number's facts are
+// asked here, once, on the threads, where most of the program's modules are assembled.
+static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads, size_t modules)
+{
+  std::optional<PieceSources> sources;
+  if (sh.splitPieces)
+    sources = pieceSourcesAtEnd(sh, threads);
+  using HeadNames = Shared::HeadNames;
+  HeadNames& names = sh.headNames;
+  names = HeadNames();
+  if (!modules)
+    return sources;
+  names.defined = sh.definedIn.size();
+  for (const auto& [name, module] : sh.placedIn)
+    if (!sh.definedIn.count(name))
+      names.extra.emplace(std::string_view(name), uint32_t(names.defined + names.extra.size()));
+  if (modules * 2 > sh.moduleCount)
+  {
+    std::vector<HeadNames::Facts> facts(names.count());
+    constexpr size_t chunk = 4096;
+    std::atomic<size_t> next{0};
+    auto ask = [&](unsigned)
+    {
+      for (size_t from; (from = next.fetch_add(chunk)) < facts.size();)
+        for (size_t n = from, end = std::min(facts.size(), from + chunk); n < end; ++n)
+        {
+          facts[n] = names.ask(sh, uint32_t(n));
+          facts[n].declareLine = names.declareLineOf(sh, uint32_t(n));
+        }
+    };
+    onThreads(std::max(1u, threads), ask);
+    names.facts = std::move(facts);
   }
+  const std::string_view shared = sh.shared.text;
+  irNamesIn(shared, [&](size_t at, size_t length)
+  {
+    HeadNames::Use use;
+    use.name = shared.substr(at, length);
+    use.number = names.numberOf(sh, use.name);
+    use.homed = use.number != HeadNames::none && !names.facts.empty() ? names.facts[use.number].homed : names.homedOf(sh, use.name);
+    use.foldedAddress = (at + length >= shared.size() || shared[at + length] != '(') && sh.folded.count(use.name);
+    names.sharedUses.push_back(use);
+  });
+  for (std::string_view name : sh.namedByShared)
+    names.namedByShared.push_back({name, names.numberOf(sh, name)});
+  for (const std::string& name : sh.sharedReferences)
+    if (uint32_t n = names.numberOf(sh, name); n != HeadNames::none)
+      names.sharedReferences.push_back(n);
+  // Where globals are homed, the functions the lines every module copies name, and those a homed global's initializer names
+  // for the module that defines it: the others declare the global and hold no text that names them. (Every instance piece
+  // declared every one: 2,385 in each of the game's 128, a third of the undefined symbols its link looked up.)
+  auto functionsOf = [&](const std::vector<std::string_view>& used, std::vector<uint32_t>& functions)
+  {
+    for (std::string_view name : used)
+      if (uint32_t n = names.numberOf(sh, name); n < names.defined && !sh.sharedDeclared.count(name))
+        functions.push_back(n);
+  };
+  functionsOf(sh.namedByShared, names.sharedReferences);
+  names.homeReferences.resize(sh.homeNames.size());
+  for (size_t k = 0; k < sh.homeNames.size(); ++k)
+    functionsOf(sh.homeNames[k], names.homeReferences[k]);
+  names.made = true;
   return sources;
 }
 
@@ -1281,11 +1697,17 @@ static PieceSources pieceSources(const Shared& sh, bool atBarrier)
 // static locals) that the piece names; complete is false when a type it names has no line in sources
 // (at the barrier: one laid out only later, Shared::latePieces).
 // edit: an edit piece's (Shared::editFiles), its file's program functions' alone (k their module); -1, the module's program
-// piece, without the edit pieces' functions.
-static std::string programPieceText(const Shared& sh, unsigned k, const std::string& prefix, const PieceSources& sources, std::string* errors,
-                                    bool* complete = nullptr, int edit = -1)
+// piece, without the edit pieces' functions. trace: what it takes by name or key (Shared::PieceTrace).
+static ModulePieces programPieces(const Shared& sh, unsigned k, const std::string& prefix, const PieceSources& sources, std::string* errors,
+                                  bool* complete = nullptr, int edit = -1, Shared::PieceTrace* trace = nullptr)
 {
   const bool atBarrier = sources.atBarrier;
+  if (trace)
+  {
+    *trace = {};
+    trace->complete = true;
+    trace->requests = true;
+  }
   // (an edit piece's file's program functions own definitions in other modules too, a generic lambda's operator instances:
   // those stay in their modules' program pieces)
   auto takes = [&](const std::string& owner)
@@ -1358,14 +1780,18 @@ static std::string programPieceText(const Shared& sh, unsigned k, const std::str
     work.pop_back();
     if (name.size() < 2 || !seen.insert(name).second || defined.count(name.substr(1)))
       continue;
-    std::string key(name);
-    const Shared::LiteralShard& literals = sh.literalShard(key);
-    if (auto literal = literals.contents.find(key); literal != literals.contents.end())
+    // (a literal's name begins with `@.`, as each of Emitter::constantName's prefixes does)
+    if (name.starts_with("@."))
     {
-      std::string_view text = made.emplace_back(Emitter::literalDefinition(key, literal->second));
-      lines.push_back(text.substr(0, text.size() - 1)); // (its comdat and its definition)
-      uses(literal->second);                            // (a constant array's pointers and types)
-      continue;
+      std::string key(name);
+      const Shared::LiteralShard& literals = sh.literalShard(key);
+      if (auto literal = literals.contents.find(key); literal != literals.contents.end())
+      {
+        std::string_view text = made.emplace_back(Emitter::literalDefinition(key, literal->second));
+        lines.push_back(text.substr(0, text.size() - 1)); // (its comdat and its definition)
+        uses(literal->second);                            // (a constant array's pointers and types)
+        continue;
+      }
     }
     std::string_view bare = name.substr(1);
     const std::vector<std::string_view>* units = nullptr;
@@ -1375,42 +1801,48 @@ static std::string programPieceText(const Shared& sh, unsigned k, const std::str
       units = &it->second;
       fromOwn = true;
     }
-    else if (auto it = sources.shared.find(bare); it != sources.shared.end())
-      units = &it->second;
-    else if (auto it = sources.decls.find(bare); it != sources.decls.end())
+    else if (const PieceSources::Units* found = sources.unitsOf(bare))
     {
-      units = &it->second;
-      fromDecls = true;
+      fromDecls = found->shared.empty();
+      units = fromDecls ? &found->decls : &found->shared;
     }
     if (units)
     {
-      std::string external; // a homed global of the shared declarations
-      if (fromDecls)
+      // a homed global of the shared declarations: at the end, its declaration made once (prepareModuleTexts)
+      std::string_view external;
+      if (fromDecls && !atBarrier && sh.homeGlobals)
+      {
+        if (auto homed = sh.homedGlobals.find(name); homed != sh.homedGlobals.end())
+          external = homed->second.declaration;
+      }
+      else if (fromDecls)
         for (std::string_view unit : *units)
           if (std::string_view ignored; external.empty())
-            external = Emitter::externalDeclarationOf(unit, ignored);
+            if (std::string declaration = Emitter::externalDeclarationOf(unit, ignored); !declaration.empty())
+              external = made.emplace_back(std::move(declaration));
       if (!external.empty())
       {
-        std::string_view text = made.emplace_back(std::move(external));
-        declarations.push_back(text);
-        Emitter::typeNamesIn(text, [&](std::string_view type) { typeWork.push_back(type); });
+        declarations.push_back(external);
+        Emitter::typeNamesIn(external, [&](std::string_view type) { typeWork.push_back(type); });
         continue;
       }
       for (std::string_view unit : *units)
       {
         // (a private vtable in a comdat named after its MSVC symbol, Layout.cpp, is a copy: the linker keeps one)
         if (fromOwn && errors && Emitter::localLine(unit) && unit.find(", comdat($\"??_7") == std::string_view::npos)
-          *errors += "codegen: module " + std::to_string(k) + "'s program piece names " + key + ", private to its instance piece (step 4's pieces)\n";
+          *errors += "codegen: module " + std::to_string(k) + "'s program piece names " + std::string(name) + ", private to its instance piece (step 4's pieces)\n";
         lines.push_back(unit);
         uses(unit);
       }
       continue;
     }
     const std::string* declaration = nullptr;
-    if (auto it = sh.declareLines.find(key); it != sh.declareLines.end())
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
       declaration = &it->second;
-    else if (auto it = sh.requestDeclarations.find(key); it != sh.requestDeclarations.end())
+    else if (auto it = sh.requestDeclarations.find(name); it != sh.requestDeclarations.end())
       declaration = &it->second;
+    if (trace)
+      trace->declarations.push_back({std::string(name), declaration ? takenTextHash(*declaration) : 0});
     if (declaration)
     {
       declarations.push_back(*declaration);
@@ -1425,15 +1857,22 @@ static std::string programPieceText(const Shared& sh, unsigned k, const std::str
     typeWork.pop_back();
     if (!typeSeen.insert(name).second)
       continue;
-    auto it = sources.types.find(name);
-    if (it == sources.types.end())
+    const std::string_view line = sources.typeLine(sh, name);
+    if (line.empty())
     {
       if (complete)
         *complete = false;
+      if (trace)
+        trace->complete = false; // (assembled again by each build)
       continue;
     }
-    types.push_back(it->second);
-    Emitter::typeNamesIn(it->second.substr(it->second.find(" = type ")), [&](std::string_view type) { typeWork.push_back(type); });
+    types.push_back(line);
+    if (trace) // (traced at the end alone: the line is typeLines')
+    {
+      const uint32_t t = sh.typeIndex.find(name)->second;
+      trace->types.push_back({t, takenTypeLineHash(sh, t)});
+    }
+    Emitter::typeNamesIn(line.substr(line.find(" = type ")), [&](std::string_view type) { typeWork.push_back(type); });
   }
   for (std::vector<std::string_view>* part : {&types, &lines, &declarations})
   {
@@ -1463,33 +1902,15 @@ static std::string programPieceText(const Shared& sh, unsigned k, const std::str
     out += '\n';
   }
   out += '\n';
-  uint32_t nextDebugId = debugFirstId;
-  size_t definitionsAt = out.size();
-  std::vector<uint32_t> marks; // (the definitions' `!T` and `!G`: appendDebugTypes)
+  std::vector<KeptText> texts;
+  texts.reserve(definitions.size());
   for (const Shared::Definition* d : definitions)
-  {
-    size_t at = out.size();
-    if (sh.debugInfo)
-    {
-      appendDefinitionMetadataFirst(out, d->text);
-      nextDebugId += renumberDebugIds(out.data() + at, d->text.size(), nextDebugId, sh.fullDebugInfo ? &marks : nullptr, at);
-    }
-    else
-      out += d->text;
-  }
-  size_t metadataAt = out.size();
-  DebugLists lists;
-  if (sh.fullDebugInfo)
-    lists = appendDebugTypes(sh, out, definitionsAt, nextDebugId, nullptr, &marks);
-  if (sh.debugInfo)
-  {
-    out += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);
-    moveMetadataBeforeDefinitions(out, definitionsAt, metadataAt);
-  }
-  return out;
+    texts.push_back(d->text);
+  return modulePiecesOf(sh, std::move(out), std::move(texts), std::string(), nullptr, trace);
 }
 
-// A text's FNV-1a hash: step 4's P2 checks that a program piece handed to the stream is the end's text.
+// A text's FNV-1a hash: step 4's P2 checks that a program piece handed to the stream is the end's text (a module handed
+// over as pieces: their identity, ModulePieces::identity).
 static uint64_t textHash(std::string_view text)
 {
   uint64_t h = 1469598103934665603ull;
@@ -1499,27 +1920,65 @@ static uint64_t textHash(std::string_view text)
 }
 
 // Output module i of a build (Shared::outputModules): module i's text, or with pieces, the program piece
-// of module i (i < M) or the instance piece of module i - M.
-static std::string outputText(Emitter& em, unsigned i, const std::string& prefix, const PieceSources* sources, std::string* errors)
+// of module i (i < M) or the instance piece of module i - M; trace, a piece's (Shared::PieceTrace).
+static ModulePieces outputPieces(Emitter& em, unsigned i, const std::string& prefix, const PieceSources* sources, std::string* errors,
+                                 Shared::PieceTrace* trace = nullptr)
 {
   Shared& sh = em.sh;
   if (!sh.splitPieces)
-    return em.moduleText(i, prefix);
+    return em.modulePieces(i, prefix);
   if (i < sh.moduleCount)
-    return programPieceText(sh, i, prefix, *sources, errors);
+    return programPieces(sh, i, prefix, *sources, errors, nullptr, -1, trace);
   if (i >= 2 * sh.moduleCount) // (an edit piece)
-    return programPieceText(sh, sh.editModule(i - 2 * sh.moduleCount), prefix, *sources, errors, nullptr, int(i - 2 * sh.moduleCount));
-  return em.moduleText(i - sh.moduleCount, prefix, true, errors);
+    return programPieces(sh, sh.editModule(i - 2 * sh.moduleCount), prefix, *sources, errors, nullptr, int(i - 2 * sh.moduleCount), trace);
+  return em.modulePieces(i - sh.moduleCount, prefix, true, errors, trace);
+}
+static std::string outputText(Emitter& em, unsigned i, const std::string& prefix, const PieceSources* sources, std::string* errors,
+                              Shared::PieceTrace* trace = nullptr)
+{
+  return outputPieces(em, i, prefix, sources, errors, trace).text();
 }
 
-// The classes laid out, for the language server's hover of sizeof and alignof (GlobalScope::classLayouts).
-static void publishClassLayouts(Shared& sh, GlobalScope& global)
+// Output module i as Shared::form asks: its text into text, its pieces into pieces, or both. A build with errors has its
+// text alone (the end declares what failed in it).
+static void outputModule(Emitter& em, unsigned i, const std::string& prefix, const PieceSources* sources, std::string* errors,
+                         Shared::PieceTrace* trace, bool failed, std::string& text, ModulePieces* pieces)
+{
+  ModulePieces made = outputPieces(em, i, prefix, sources, errors, trace);
+  if (em.sh.form == ModuleForm::Text || failed || !pieces)
+  {
+    text = std::move(made).text();
+    return;
+  }
+  text.clear();
+  if (em.sh.form == ModuleForm::Both)
+    text = made.text();
+  *pieces = std::move(made);
+}
+
+// A module handed over (its text, or its pieces where it has them): its size and its hash, as step 4's P2 compares the
+// barrier's with the end's and KPP_CHECK_PIECES a rebuild's with the last.
+static size_t handedSize(const std::string& text, const ModulePieces* pieces)
+{
+  return pieces && !pieces->head.empty() ? pieces->size() : text.size();
+}
+static uint64_t handedHash(const std::string& text, const ModulePieces* pieces)
+{
+  return pieces && !pieces->head.empty() ? pieces->identity() : textHash(text);
+}
+
+// The classes laid out, for the language server's hover of sizeof and alignof (GlobalScope::classLayouts): its builds are checks,
+// and a build that writes its modules has none.
+static void publishClassLayouts(Shared& sh, GlobalScope& global, bool check)
 {
   std::unordered_map<const Ty*, std::pair<uint64_t, uint64_t>> layouts;
-  layouts.reserve(sh.structs.size());
-  for (const auto& [t, info] : sh.structs)
-    if (info.complete && info.align)
-      layouts.emplace(t, std::pair{info.size, info.align});
+  if (check)
+  {
+    layouts.reserve(sh.structs.size());
+    for (const auto& [t, info] : sh.structs)
+      if (info.complete && info.align)
+        layouts.emplace(t, std::pair{info.size, info.align});
+  }
   global.setClassLayouts(std::move(layouts));
 }
 
@@ -1545,6 +2004,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.sanitizeUndefined = options.sanitizeUndefined;
   sh.sanitizeOverflow = options.sanitizeOverflow;
   sh.sanitizeThread = options.sanitizeThread;
+  sh.sanitizeAddress = options.sanitizeAddress;
   sh.coverage = options.coverage;
   if (sh.coverage)
   {
@@ -1560,10 +2020,14 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.setModules(moduleCount);
   // A release build (ThinLTO) puts its short definitions in modules of their own (Emitter::placeShortDefinitions).
   if (!debug && sh.moduleCount >= 2)
-    sh.importableModules = sh.moduleCount / 2;
+    sh.importableModules = std::max(1u, sh.moduleCount / 4);
+  // (a release build's placement reads whole texts: placeShortDefinitions)
+  sh.definitionTexts = options.assemble || !keep || sh.moduleCount <= 1 || sh.importableModules != 0;
   sh.patchableLines = !optimize && sh.target.windows() && !sh.importableModules;
   // A debug build of several modules, not optimized, has each in two pieces (Shared::splitPieces).
   sh.splitPieces = codegenOutputModules(sh.moduleCount, debug, optimize) != sh.moduleCount;
+  // (KPP_CHECK_REBUILD compares the texts it assembles again with the build's: a build in pieces has both under it)
+  sh.form = options.form == ModuleForm::Pieces && getenv("KPP_CHECK_REBUILD") ? ModuleForm::Both : options.form;
   // (a debug build of several modules not optimized, and a release build, which ThinLTO would otherwise optimize every
   // instance of: an optimized debug build's instances are each optimized on their own, a build of one module writes each
   // definition straight into its text (addDefinition), and coverage's probes are each function's own)
@@ -1574,8 +2038,10 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
                        "target datalayout = \"" + sh.target.dataLayout + "\"\n"
                        "target triple = \"" + sh.target.triple + "\"\n"
                        "attributes #0 = { memory(inaccessiblemem: readwrite) }\n\n";
+  // The files are in the order of their paths, and a module takes as many as follow one another as another module: those of a
+  // directory name one another's functions and types most.
   for (size_t i = 0; i < files.size(); ++i)
-    sh.fileModule[files[i].get()] = sh.emissionModule(i);
+    sh.fileModule[files[i].get()] = sh.importableModules + unsigned(i * (sh.moduleCount - sh.importableModules) / files.size());
   if (sh.splitPieces)
     for (const std::string& path : options.editPieces)
       for (const std::unique_ptr<ParsedFile>& file : files)
@@ -1612,6 +2078,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     {
       if (keep && session->usable)
       {
+        for (const std::unique_ptr<Emitter>& em : emitters)
+          em->forgetDebugAsks();
         session->shared = std::move(shared);
         session->emitters = std::move(emitters);
         *keep = std::move(session);
@@ -1642,16 +2110,29 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   }
   // `template struct Registry<int>;`: the instance's static data members too (the Lua bindings'
   // LuaStruct<T> register their metamethods so), built where the explicit instantiation is
-  // written, in their definitions' order.
+  // written, in their definitions' order, whichever function or global defines one first (Shared::instanceStartupPlaces).
   std::vector<std::pair<VariableDecl*, const Ty*>> instanceStartupGlobals;
-  std::vector<Shared::Startup> instanceStartupAt;
+  sh.instanceStartupPlaces.clear();
   for (auto& file : files)
     if (!file->isImported)
-      for (auto& [cls, token] : global.explicitInstantiationsOf(*file))
+      for (const GlobalScope::ExplicitInstantiation& written : global.explicitInstantiationsOf(*file))
       {
-        e.collectInstanceStartupGlobals(cls, instanceStartupGlobals);
-        instanceStartupAt.resize(instanceStartupGlobals.size(), Shared::Startup{file->index, token, 0, ""});
+        size_t from = instanceStartupGlobals.size();
+        if (written.member)
+          e.considerInstanceStartupGlobal(written.member, written.cls, instanceStartupGlobals);
+        else
+          e.collectInstanceStartupGlobals(written.cls, instanceStartupGlobals);
+        for (size_t j = from; j < instanceStartupGlobals.size(); ++j)
+        {
+          auto [v, instance] = instanceStartupGlobals[j];
+          sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"",
+                                           Shared::Startup{file->index, written.decl, nullptr, ""});
+        }
       }
+  // The static data members specialized for an instance, `template <> i32 Registry<i64>::loaded = first();`: globals of
+  // their own, as any other. (Until 2026-12-22 one that nothing named was never built, silently.)
+  for (const auto& [member, cls] : global.specializedStaticMembers())
+    e.considerInstanceStartupGlobal(member, cls, instanceStartupGlobals, true);
   // Every global built at startup is defined and built, read or not (C++ initialises them all);
   // what their initializers ask for joins the next level's requests. They are the first items of
   // level 0's queue, on all threads with the program's functions: one thread took 4.5 s of the
@@ -1659,6 +2140,12 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // initializers (a few take a second each). The order they run in at startup is ctorsText's (where
   // each is defined), not the order they are defined in here.
   size_t startupCount = startupGlobals.size() + instanceStartupGlobals.size();
+  // (by their keys as globalFor takes them, for the evaluation of those a global's value names: Emitter::preEvaluateNamed)
+  sh.startupKeys.reserve(startupCount);
+  for (VariableDecl* v : startupGlobals)
+    sh.startupKeys.insert({(v->flags & DF_Extern) ? e.variableDefinition(v) : v, nullptr});
+  for (auto& [v, cls] : instanceStartupGlobals)
+    sh.startupKeys.insert({v, cls});
   auto emitStartup = [&](Emitter& em, size_t k)
   {
     if (k < startupGlobals.size())
@@ -1666,7 +2153,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     else
     {
       size_t j = k - startupGlobals.size();
-      em.emitStartupGlobal(instanceStartupGlobals[j].first, instanceStartupGlobals[j].second, instanceStartupAt[j]);
+      em.emitStartupGlobal(instanceStartupGlobals[j].first, instanceStartupGlobals[j].second);
     }
   };
   // Level 0: the functions the program writes. Each later level: the instantiations the previous
@@ -1753,6 +2240,40 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           sh.barrierCounts[k] = sh.definitions[k].size();
           sh.barrierOwned[k] = sh.ownedEntries[k].size();
         }
+        // The program pieces as the barrier has them: each one it has whole handed to the stream as soon
+        // as it is assembled (step 4's P2), when no error came before (an error's --keep-going
+        // declarations come at the end); and kept under KPP_CHECK_BARRIER for the check at the end that
+        // each is the end's.
+        bool streaming = stream && sh.splitPieces &&
+                         std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
+        const bool assemble = ((sh.checkBarrier && sh.definitionTexts) || streaming) && sh.splitPieces;
+        // Their sources, from the shared texts alone, made on a thread beside the gathering of the program functions and
+        // the declarations below, which read those texts and write nothing they are made from (the game's: 10 ms on one
+        // thread while every emitter and the back end waited).
+        std::optional<PieceSources> sources;
+        std::exception_ptr sourcesFailed;
+        std::thread besideSources;
+        struct JoinSources
+        {
+          std::thread& thread;
+          ~JoinSources()
+          {
+            if (thread.joinable())
+              thread.join();
+          }
+        } joinSources{besideSources};
+        if (assemble)
+          besideSources = std::thread([&]
+          {
+            try
+            {
+              sources.emplace(pieceSourcesAtBarrier(sh));
+            }
+            catch (...)
+            {
+              sourcesFailed = std::current_exception();
+            }
+          });
         gatherProgramFunctions(sh, emitters);
         // The shared definitions written so far (destructor helpers, the runtimes' functions): a
         // program piece declares them, never takes their text (homed later, among the instance
@@ -1779,15 +2300,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         if (sh.checkBarrier)
           for (const auto& [name, line] : definedNames(sh))
             sh.barrierDefined.insert(name);
-        // The program pieces as the barrier has them: each one it has whole handed to the stream as soon
-        // as it is assembled (step 4's P2), when no error came before (an error's --keep-going
-        // declarations come at the end); and kept under KPP_CHECK_BARRIER for the check at the end that
-        // each is the end's.
-        bool streaming = stream && sh.splitPieces &&
-                         std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
-        if ((sh.checkBarrier || streaming) && sh.splitPieces)
+        if (assemble)
         {
-          PieceSources sources = pieceSources(sh, true);
+          besideSources.join();
+          if (sourcesFailed)
+            std::rethrow_exception(sourcesFailed);
           if (sh.checkBarrier)
             sh.barrierPieces.assign(sh.moduleCount, {});
           if (streaming)
@@ -1811,14 +2328,16 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
               unsigned k = order[i];
               bool complete = true;
               std::string errors; // (the end assembles the piece again and reports them)
-              std::string text = programPieceText(sh, k, prefix, sources, &errors, &complete);
+              ModulePieces made = programPieces(sh, k, prefix, *sources, &errors, &complete);
+              const bool pieces = sh.form != ModuleForm::Text;
+              std::string text = sh.form == ModuleForm::Both || sh.checkBarrier ? made.text() : pieces ? std::string() : std::move(made).text();
               sh.latePieces[k] = !complete;
               if (sh.checkBarrier)
                 sh.barrierPieces[k] = text;
               if (streaming && complete && errors.empty())
               {
-                sh.streamedPieces[k] = {true, textHash(text), text.size()};
-                stream->piece(k, std::move(text));
+                sh.streamedPieces[k] = {true, handedHash(text, pieces ? &made : nullptr), handedSize(text, pieces ? &made : nullptr)};
+                stream->piece(k, sh.form == ModuleForm::Pieces ? std::string() : std::move(text), pieces ? &made : nullptr);
               }
             }
           };
@@ -1828,8 +2347,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   emitLevels();
+  sh.startupKeys.clear();
   e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
-  publishClassLayouts(sh, global);
+  publishClassLayouts(sh, global, !options.assemble);
   e.finishAssertRuntime();
   e.finishThreadExitRuntime();
   e.finishProgramExitRuntime();
@@ -1843,7 +2363,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         sh.stubMessages.emplace(name, where);
     for (auto& [name, f] : sh.undefinedUses)
       if (!sh.definedIn.count(name))
-        sh.stubMessages.emplace(name, e.qualifiedName(f) + " at " + e.programLocationOf(f, f->file) + " (used, but no definition of it was found)");
+        sh.stubMessages.emplace(name, e.writtenName(f) + " at " + e.programLocationOf(f, f->file) + " (used, but no definition of it was found)");
     e.finishStubRuntime();
   }
   // A closure that functions name but whose lambda was never laid out: the function it is written
@@ -1862,7 +2382,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           e.currentFile = t->decl->file;
           e.error(t->decl, "the closure of " + e.irString(t) + " is used, but its lambda was never emitted");
         }
-        sh.decls += info.structName + " = type { i8 } ; left out by codegen errors\n";
+        append(sh.decls, info.structName, " = type { i8 } ; left out by codegen errors\n");
         placeholders = true;
       }
   }
@@ -1873,7 +2393,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     if (!sh.definedIn.count(name))
     {
       e.currentFile = f->file;
-      e.error(f, e.qualifiedName(f) + " is used, but no definition of it was found (" + name + ")");
+      e.error(f, e.writtenName(f) + " is used, but no definition of it was found (" + name + ")");
     }
   // A lambda's call operator is emitted with the function the lambda is written in; one called
   // that never was is reported, unless that function failed (its own error says why).
@@ -2051,9 +2571,36 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     std::sort(different.begin(), different.end());
     result.errors.insert(result.errors.end(), different.begin(), different.end());
   }
-  sh.decls.finish();
-  sh.shared.finish();
-  sh.body.finish();
+  // The three shared texts finished at once, each sorting and joining its own entries, the shared declarations' on the
+  // emitters' threads (finishOnThreads).
+  {
+    std::atomic<bool> textsOutOfMemory{false};
+    auto finishing = [&](SharedText& text)
+    {
+      try
+      {
+        text.finish();
+      }
+      catch (const std::bad_alloc&)
+      {
+        textsOutOfMemory = true; // (thrown again below, on this thread, as the calls one after another threw it)
+      }
+    };
+    std::thread shared([&] { finishing(sh.shared); });
+    std::thread body([&] { finishing(sh.body); });
+    try
+    {
+      finishOnThreads(sh.decls, threads); // (the largest of the three by far)
+    }
+    catch (const std::bad_alloc&)
+    {
+      textsOutOfMemory = true;
+    }
+    shared.join();
+    body.join();
+    if (textsOutOfMemory)
+      throw std::bad_alloc();
+  }
   // KPP_CHECK_REBUILD=n, a check of the incremental path (docs/compile-speed.md, "Codegen's kept session"): every
   // n-th function of the program is emitted again in the kept state, as an edit of its body would
   // be, and the modules assembled again must be byte for byte the ones just built.
@@ -2099,10 +2646,14 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
             late = sh.programOwned(sh.ownedEntries[k][i].owner);
           sh.latePieces[k] = sh.latePieces[k] || late;
         }
+        // (those not written by addDefinition: the shared functions homed here)
+        if (!sh.definitionTexts)
+          for (Shared::Definition& d : sh.definitions[k])
+            Shared::outlineText(d, sh.fullDebugInfo);
         // The definitions in the order SharedText puts entries: by their text.
         std::sort(sh.definitions[k].begin(), sh.definitions[k].end(),
                   [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; });
-        dropSharedLiterals(sh, sh.moduleDecls[k].entries);
+        dropSharedLiterals(sh, k, sh.moduleDecls[k].entries);
         if (literalsReached)
           literalsDropped[k] = dropUnusedLiterals(sh, k, sh.moduleDecls[k].entries);
         if (keepTexts)
@@ -2214,16 +2765,23 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   e.placeShortDefinitions(threads);
   const unsigned outputs = sh.outputModules();
   result.modules.resize(outputs);
+  if (sh.form != ModuleForm::Text)
+    result.pieces.resize(outputs);
   std::vector<NameKeySet> stubbedIn(outputs);
   std::vector<std::string> pieceErrors(e.moduleCount);
-  std::optional<PieceSources> sources;
-  if (sh.splitPieces)
-    sources = pieceSources(sh, false);
+  std::optional<PieceSources> sources = prepareAssembly(sh, unsigned(emitters.size()), sh.moduleCount);
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
   bool placed = sh.importableModules != 0;
   std::vector<char> asStreamed(e.moduleCount); // (step 4's P2: a program piece's text is the one the stream has)
+  // (a compile server's debug build in pieces: what each piece takes by name or key, kept with its inputs below)
+  const bool tracing = keep && keepTexts && sh.splitPieces && !sh.importableModules && !sh.reachShared;
+  if (tracing)
+  {
+    hashTakenTexts(sh, unsigned(emitters.size()));
+    sh.pieceTraces.assign(outputs, {});
+  }
   auto assemble = [&](unsigned thread)
   {
     Emitter& em = *emitters[thread];
@@ -2235,7 +2793,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           pieces.push_back(i);
       for (unsigned i : pieces)
         if (i < outputs)
-          result.modules[i] = outputText(em, i, prefix, sources ? &*sources : nullptr, &pieceErrors[k]);
+          outputModule(em, i, prefix, sources ? &*sources : nullptr, &pieceErrors[k], tracing ? &sh.pieceTraces[i] : nullptr, failed, result.modules[i],
+                       result.pieces.empty() ? nullptr : &result.pieces[i]);
       if (!keepTexts)
       {
         if (!placed)
@@ -2247,15 +2806,27 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           if (i < outputs)
             result.modules[i] += declareUndefined(result.modules[i], sh.stubMissing ? &sh.stubMessages : nullptr, &stubbedIn[i]);
       if (k < sh.streamedPieces.size() && sh.streamedPieces[k].handed)
-        asStreamed[k] = result.modules[k].size() == sh.streamedPieces[k].size && textHash(result.modules[k]) == sh.streamedPieces[k].hash;
+      {
+        const ModulePieces* pieces = result.pieces.empty() ? nullptr : &result.pieces[k];
+        asStreamed[k] = handedSize(result.modules[k], pieces) == sh.streamedPieces[k].size && handedHash(result.modules[k], pieces) == sh.streamedPieces[k].hash;
+      }
     }
   };
   onThreads(unsigned(emitters.size()), assemble);
+  sh.headNames = {};
+  // KPP_CHECK_BARRIER: each program piece's text at the end, for the checks below (of a piece handed over as its pieces,
+  // written out of them).
+  const bool checkingBarrier = sh.splitPieces && !sh.barrierPieces.empty() && !failed;
+  std::vector<std::string> endTexts(checkingBarrier && !result.pieces.empty() ? e.moduleCount : 0);
+  for (unsigned k = 0; k < endTexts.size(); ++k)
+    if (!sh.latePieces[k] && result.modules[k].empty() && !result.pieces[k].head.empty())
+      endTexts[k] = result.pieces[k].text();
+  auto endText = [&](unsigned k) -> const std::string& { return k < endTexts.size() && !endTexts[k].empty() ? endTexts[k] : result.modules[k]; };
   // Step 4's P2: the build links the stream's object of a program piece handed over at the barrier when
-  // its text is the end's (CodegenResult::streamed). Otherwise the driver compiles the end's: as it may
-  // differ (--keep-going's declarations of what failed, a program function's lambda emitted at a later
-  // level), or, in a build without errors, as kpp's error, never silently (KPP_CHECK_BARRIER shows the
-  // first difference).
+  // its text is the end's (CodegenResult::streamed; of a piece handed over as its pieces, its identity). Otherwise the
+  // driver compiles the end's: as it may differ (--keep-going's declarations of what failed, a program function's
+  // lambda emitted at a later level), or, in a build without errors, as kpp's error, never silently
+  // (KPP_CHECK_BARRIER shows the first difference, and that the identities differ where the texts do and only there).
   if (!sh.streamedPieces.empty())
   {
     result.streamed.assign(outputs, false);
@@ -2265,16 +2836,19 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       if (sh.streamedPieces[k].handed && !asStreamed[k] && !failed && !sh.latePieces[k] && sh.barrierPieces.empty())
         pieceErrors[k] += "codegen: module " + std::to_string(k) + "'s program piece handed to the back end at level 0's barrier is not the end's "
                           "(step 4's pieces; KPP_CHECK_BARRIER=1 shows the first difference)\n";
+      if (checkingBarrier && sh.streamedPieces[k].handed && !sh.latePieces[k] && (sh.barrierPieces[k] == endText(k)) != (asStreamed[k] != 0))
+        pieceErrors[k] += "codegen: module " + std::to_string(k) + "'s program piece at level 0's barrier and at the end has " +
+                          (asStreamed[k] ? "one identity and two texts" : "two identities and one text") + " (ModulePieces::identity)\n";
     }
     sh.streamedPieces.clear();
   }
   // KPP_CHECK_BARRIER: each program piece is the one level 0's barrier assembled, unless it is late.
-  if (sh.splitPieces && !sh.barrierPieces.empty() && !failed)
+  if (checkingBarrier)
     for (unsigned k = 0; k < e.moduleCount; ++k)
-      if (!sh.latePieces[k] && sh.barrierPieces[k] != result.modules[k])
+      if (!sh.latePieces[k] && sh.barrierPieces[k] != endText(k))
       {
         const std::string& early = sh.barrierPieces[k];
-        const std::string& end = result.modules[k];
+        const std::string& end = endText(k);
         size_t at = std::mismatch(early.begin(), early.end(), end.begin(), end.end()).first - early.begin();
         auto lineAt = [&](const std::string& text)
         {
@@ -2307,7 +2881,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   if (keep && keepTexts && !failed && sh.splitPieces && !sh.importableModules && !sh.reachShared &&
       std::all_of(pieceErrors.begin(), pieceErrors.end(), [](const std::string& errors) { return errors.empty(); }))
   {
-    const uint64_t sharedInputs = pieceSharedInputs(sh);
+    const uint64_t sharedInputs = pieceSharedInputs(sh, unsigned(emitters.size()));
     sh.pieceInputs.assign(outputs, 0);
     std::atomic<unsigned> nextInputs{0};
     auto take = [&](unsigned thread)
@@ -2320,7 +2894,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     {
       sh.pieceTexts.assign(outputs, 0);
       for (unsigned i = 0; i < outputs; ++i)
-        sh.pieceTexts[i] = NameHash::hash(result.modules[i].data(), result.modules[i].size());
+        sh.pieceTexts[i] = handedHash(result.modules[i], result.pieces.empty() ? nullptr : &result.pieces[i]);
     }
   }
   if (placed && !keepTexts)
@@ -2345,7 +2919,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     session->usable = true;
     auto start = std::chrono::steady_clock::now();
     bool rebuilt = false;
-    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
+    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     shared = std::move(session->shared);
     emitters = std::move(session->emitters);
@@ -2353,9 +2927,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     // The modules it assembled (none, when every function came out the same), then all the others
     // assembled from the state it left: each must be the build's.
     std::vector<std::string> texts(rebuilt ? again.changedModules.size() : 0);
-    std::optional<PieceSources> sourcesNow;
-    if (sh.splitPieces && rebuilt)
-      sourcesNow = pieceSources(sh, false);
+    std::optional<PieceSources> sourcesNow = prepareAssembly(sh, unsigned(emitters.size()), sh.moduleCount);
     std::atomic<unsigned> nextCheck{0};
     auto assembleAll = [&](unsigned t)
     {
@@ -2363,6 +2935,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         texts[k] = again.changedModules[k] ? std::move(again.modules[k]) : outputText(*emitters[t], k, prefix, sourcesNow ? &*sourcesNow : nullptr, nullptr);
     };
     onThreads(unsigned(emitters.size()), assembleAll);
+    sh.headNames = {};
     size_t changed = 0, differ = 0;
     std::string first;
     for (size_t k = 0; k < texts.size(); ++k)
@@ -2596,7 +3169,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
                                     bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
 
 // Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
@@ -2645,12 +3219,15 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules)
+                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                          const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                          bool assembleModules, ModuleForm form)
 {
+  KeptThreadsScope keptThreadsScope; // (over the rounds below and what follows them)
+  session.shared->form = form;
   std::vector<std::string> unreached;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
-                                     changedGlobals, droppedClasses, rebuilt, assembleModules, {}, unreached);
+                                     changedGlobals, removedConstants, changedEnums, droppedClasses, rebuilt, assembleModules, {}, unreached);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
   // found some and assembled no module): dropped by a rebuild of their own, as a removed function is, each with its lambdas, its
   // static locals and the instances made for its closures, and its name released, so that a later use makes it anew. That rebuild
@@ -2663,7 +3240,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
   }
@@ -2676,13 +3253,24 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     out.declined = "the functions made on demand that no text reaches did not end (" + unreached.front() + ")";
   }
   out.droppedUnreached = dropped;
+  for (const std::unique_ptr<Emitter>& em : session.emitters)
+    em->forgetDebugAsks();
   // The classes every module defines (the session's, made again by homeDebugClasses when this
   // build named a class), whatever path the rebuild took: one place, so that no return of it
   // gives the natvis an empty list. (A build from scratch's homeDebugClasses fills its result.)
   if (rebuilt && session.shared)
   {
     if (!session.emitters.empty())
-      publishClassLayouts(*session.shared, session.emitters[0]->global);
+    {
+      publishClassLayouts(*session.shared, session.emitters[0]->global, !assembleModules);
+      // The classes whose debugValue() the driver checks (debugValueErrors), as the layouts are now: a class an edit took out
+      // and made again (its head edited) is the new one, as a build from scratch has it. Until 2026-12-15 a rebuild that rewrote
+      // no type line kept the list as the last build that did made it, and the old class's debugValue was checked, its literal
+      // read at a token of the new text: "a string literal with a prefix or an escape" failed the build where a build from
+      // scratch builds (found by the edit fuzzer, seed 159, `final` added to a class with a debugValue;
+      // kpp/server_debug_value_of_a_class_whose_head_an_edit_changed_is_its_own).
+      session.emitters[0]->findDebugValueClasses();
+    }
     out.debugClasses = session.shared->debugClasses;
     out.debugValueClasses = session.shared->debugValueClasses;
     out.folded = session.shared->folded.size(); // (the program's, the modules kept from before included)
@@ -2735,7 +3323,11 @@ namespace
     {
       auto inserted = names.insert(name);
       if (inserted.second)
-        hashes.insert(std::hash<std::string>()(name));
+      {
+        const size_t hash = std::hash<std::string>()(name);
+        hashes.insert(hash);
+        bits |= uint64_t(1) << (hash & 63);
+      }
       return inserted;
     }
     size_t count(const std::string& name) const { return names.count(name); }
@@ -2749,13 +3341,14 @@ namespace
         hash = std::hash<std::string>()(name);
         hashed = !name.empty();
       }
-      return hashes.count(hash) != 0 && names.count(name) != 0;
+      return (bits >> (hash & 63) & 1) != 0 && hashes.count(hash) != 0 && names.count(name) != 0;
     }
     bool holdsOwnerOf(const Shared::Definition& d) const { return holds(d.owner, d.asked.ownerHash, d.asked.ownerHashed); }
     bool holdsOwnerOf(const Shared::OwnedEntry& o) const { return holds(o.owner, o.ownerHash, o.ownerHashed); }
 
     NameKeySet names;
     std::unordered_set<size_t> hashes;
+    uint64_t bits = 0; // (a bit for each hash: after a small edit most definitions' owners have none of them)
   };
 }
 
@@ -2763,7 +3356,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
                                     bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
 {
   KeptThreadsScope keptThreadsScope;
@@ -2781,15 +3375,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     out.declined = "--coverage generates the program in full";
     return out;
   }
+  if (assembleModules && !session.shared->definitionTexts)
+  {
+    out.declined = "the session is a check's, which keeps no definition's text";
+    return out;
+  }
   session.usable = false; // until this rebuild is done: one that fails leaves the session to a build from scratch
   Shared& sh = *session.shared;
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
-  sh.takenTextChanged = false;
   sh.debugGlobalsRemade.clear();
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
   for (auto& em : emitters)
-    em->forgetLines(); // the edited files' lines moved
+  {
+    em->forgetLines();              // the edited files' lines moved
+    em->forgetDeclarationAnswers(); // and the classes' declarations may have changed
+  }
   sh.lineStarts.clear();
   // Work on each emitter's own answers, the emitters on threads (one pass over the game's 32 on one thread was 0.23 s of an
   // edit of ElectricNetworkValues::computeUsage, whose old local struct's member functions are released).
@@ -2802,6 +3403,69 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         fn(*emitters[i]);
     };
     onThreads(std::max(1u, std::min(session.threads, unsigned(emitters.size()))), work);
+  };
+  // What a pass over everything the program has looks at first: work(part) for each part in [0, parts), on threads (a module's
+  // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
+  // answers, or the part's module alone. The pass itself then goes over what they found, in order, on this thread. (Each pass
+  // looked on this thread: half of the 0.1 s codegen took of a small edit of the game.)
+  auto onParts = [&](size_t parts, const auto& work)
+  {
+    std::atomic<size_t> next{0};
+    std::atomic<bool> outOfMemory{false};
+    auto take = [&](unsigned)
+    {
+      try
+      {
+        for (size_t part; (part = next++) < parts;)
+          work(part);
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true; // (thrown again below, on this thread, as a loop on one thread threw it)
+      }
+    };
+    onThreads(unsigned(std::max<size_t>(1, std::min<size_t>({session.threads, 16, parts}))), take);
+    if (outOfMemory)
+      throw std::bad_alloc();
+  };
+  // The places of the definitions that wanted holds of, by module.
+  auto definitionsWhere = [&](const auto& wanted)
+  {
+    std::vector<std::vector<uint32_t>> found(sh.moduleCount);
+    onParts(sh.moduleCount, [&](size_t k)
+    {
+      for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
+        if (wanted(sh.definitions[k][i]))
+          found[k].push_back(i);
+    });
+    return found;
+  };
+  // The entries of a hash table that wanted holds of.
+  auto entriesWhere = [&](auto& table, const auto& wanted)
+  {
+    using Entry = std::remove_reference_t<decltype(*table.begin())>;
+    const size_t buckets = table.bucket_count(), parts = std::min<size_t>(64, buckets / 512 + 1);
+    std::vector<std::vector<Entry*>> found(parts);
+    onParts(parts, [&](size_t part)
+    {
+      for (size_t b = buckets * part / parts; b < buckets * (part + 1) / parts; ++b)
+        for (auto it = table.begin(b); it != table.end(b); ++it)
+          if (wanted(*it))
+            found[part].push_back(&*it);
+    });
+    std::vector<Entry*> all;
+    for (const std::vector<Entry*>& entries : found)
+      all.insert(all.end(), entries.begin(), entries.end());
+    return all;
+  };
+  // The layouts in gone go from the types that lead to them (their classes' spellings).
+  auto forgetSpellings = [&](const std::unordered_set<const StructInfo*>& gone)
+  {
+    std::vector<const Ty*> spellings;
+    for (auto* entry : entriesWhere(sh.structsByType, [&](auto& entry) { return gone.count(entry.second) != 0; }))
+      spellings.push_back(entry->first);
+    for (const Ty* t : spellings)
+      sh.structsByType.erase(t);
   };
   // What the changed and removed functions' emissions added goes (their definitions, their
   // lambdas' operators, their static locals); the changed and the added ones are emitted again,
@@ -2821,7 +3485,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       owners.insert(e.functionName(f, {}, nullptr));
       level.push_back(programFunction(f));
     }
-  // A registration the parser wrote (ATTR_Startup: a test's, added, removed or renamed) changes module 0's list of the
+  // A function run at startup (a test's registration, added, removed or renamed) changes module 0's list of the
   // startup functions (ctorsText): an added one's emission puts it in, a removed one goes here.
   bool startupsChanged = false;
   // A function taken out that an instance's code names through a template argument's value (Shared::functionArguments): the
@@ -2831,7 +3495,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (FunctionDecl* f : removed)
     if (sh.functionArguments.count(f))
     {
-      out.declined = "the function " + e.global.qualifiedName(f) + ", taken out, is a template argument's value that an instance's code names";
+      out.declined = "the function " + e.global.writtenName(f) + ", taken out, is a template argument's value that an instance's code names";
       return out;
     }
   for (FunctionDecl* f : removed)
@@ -2840,7 +3504,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::string name = e.functionName(f, {}, nullptr);
       owners.insert(name);
       sh.programFunctions.erase(name); // (an added one's name comes back with its emission)
-      if ((f->attributes & ATTR_Startup) && sh.startupFunctions.erase(name))
+      if (f->runsAtStartup() && sh.startupFunctions.erase(name))
       {
         std::erase_if(sh.startups, [&](const Shared::Startup& s) { return s.function == name; });
         startupsChanged = true;
@@ -2855,7 +3519,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (e.isProgramFunction(f))
     {
       level.push_back(programFunction(f));
-      startupsChanged |= (f->attributes & ATTR_Startup) != 0;
+      startupsChanged |= f->runsAtStartup();
       std::string name = e.functionName(f, {}, nullptr);
       mainAdded = mainAdded || name == "@kpp.main" || name == "@kpp.wmain";
     }
@@ -2936,16 +3600,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // default constructor, which may throw, where a build from scratch printed false, silently
   // (kpp/server_trait_value_follows_an_edit).
   std::vector<const Decl*> traitSourcesChanged;
-  for (auto it = sh.traitValues.begin(); it != sh.traitValues.end();)
   {
-    std::optional<bool> kept = e.global.keptTraitValue(it->first.first, it->first.second);
-    if (kept && *kept == it->second.value)
+    std::vector<decltype(sh.traitValues)::iterator> taken;
+    taken.reserve(sh.traitValues.size());
+    for (auto it = sh.traitValues.begin(); it != sh.traitValues.end(); ++it)
+      taken.push_back(it);
+    std::vector<char> stands(taken.size());
+    constexpr size_t together = 256;
+    onParts((taken.size() + together - 1) / together, [&](size_t part)
     {
-      ++it;
-      continue;
-    }
-    traitSourcesChanged.insert(traitSourcesChanged.end(), it->second.sources.begin(), it->second.sources.end());
-    it = sh.traitValues.erase(it); // (taken again where the code holding it is emitted again)
+      for (size_t i = part * together; i < std::min(taken.size(), (part + 1) * together); ++i)
+      {
+        std::optional<bool> kept = e.global.keptTraitValue(taken[i]->first.first, taken[i]->first.second);
+        stands[i] = kept && *kept == taken[i]->second.value;
+      }
+    });
+    for (size_t i = 0; i < taken.size(); ++i)
+      if (!stands[i])
+      {
+        const std::vector<const Decl*>& sources = taken[i]->second.sources;
+        traitSourcesChanged.insert(traitSourcesChanged.end(), sources.begin(), sources.end());
+        sh.traitValues.erase(taken[i]); // (taken again where the code holding it is emitted again)
+      }
   }
   // So are the names qualifiednameof wrote (Shared::namesWritten): one written otherwise now, an instance in it given another
   // alias or none (GlobalScope::aliasNameOf, made again after such an edit), is held by code that is emitted again, noted by
@@ -2992,7 +3668,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const Decl* g : changedConstants)
       if (!keptConstantGlobal(sh, e, g, constantLines))
       {
-        out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) +
+        out.declined = "the global " + e.global.writtenName(const_cast<Decl*>(g)) +
                        " read an edited function or has an edited initializer, and it has no constructor to emit again";
         return false;
       }
@@ -3000,6 +3676,100 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   if (changedLayouts.empty() && !remakeChangedConstants())
     return out;
+  // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
+  // (Shared::Definition::inlined), hold it: emitted again too, each as it was emitted (an instance
+  // in the module that asked for it). So do those whose folds read a changed constant's value: one
+  // whose initializer was edited or read an edited function (the evaluator's read hook; no walk
+  // of theirs need have named it: `*pointer` of a pointer to it, or another constant made of it).
+  // A global built by a constructor is no constant a fold reads: its constructor is emitted again
+  // (globalsAgain, above), which the definitions it wrote are, not edited ones.
+  std::unordered_set<const Decl*> edited(changedBodies.begin(), changedBodies.end());
+  edited.insert(removed.begin(), removed.end());
+  for (const Decl* g : changedGlobals)
+    if (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g))
+      edited.insert(g);
+  for (const auto& [key, taken] : valuesChanged)
+    edited.insert(taken.source);
+  edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
+  edited.insert(nameSourcesChanged.begin(), nameSourcesChanged.end());
+  // A constant taken out, as an edited one: what read its value is made again (the constant globals whose evaluation read it,
+  // remakeRanEdited); the walks that named it, the resolver walks again. Until 2026-12-15 an evaluation that read it through a
+  // template's instance kept its value: Yes::size taken out, `Total<Yes, No>::value`, whose class template's member is
+  // `(0 + ... + B::size)`, kept 7 where a build from scratch has the error that it is no constant, and the server's build
+  // gave none (found by the edit fuzzer, seed 167; kpp/server_constant_read_through_an_instance_taken_out_is_an_error).
+  edited.insert(removedConstants.begin(), removedConstants.end());
+  // An instance whose template's body (the definition it is emitted from, as written: an
+  // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
+  // resolver checked again.
+  // So is every instance of a template one of whose instances read a change (instancesOf: the
+  // resolver checked it again, or took it out to be made anew by its first use here), and a
+  // function that inlined one (its body as written is the template's).
+  std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
+  std::unordered_set<const FunctionDecl*> linesMoved(movedLines.begin(), movedLines.end()); // (a template's: its instances again, for their lines)
+  // (and by their places: a class declared in a function template's body is the instance's copy's, whose function is a copy too)
+  std::set<std::pair<const ParsedFile*, uint32_t>> linesMovedAt;
+  for (const FunctionDecl* f : movedLines)
+    linesMovedAt.insert({f->file, f->token});
+  // (the three in one: an instance's written function and its own are each looked up once)
+  std::unordered_set<const Decl*> editedOrRechecked(rechecked.begin(), rechecked.end());
+  editedOrRechecked.insert(edited.begin(), edited.end());
+  editedOrRechecked.insert(linesMoved.begin(), linesMoved.end());
+  // What the passes over every definition ask of one, taken once and kept on it (Shared::Definition::Asked): whether it is its
+  // own owner, the function an instance is emitted from as written (an out-of-line definition, an explicit specialisation; its
+  // own otherwise; taken again once an edit indexed declarations anew, GlobalScope::indexVersion), whether its own function is
+  // declared in a function's body.
+  auto ownsItself = [](const Shared::Definition& d)
+  {
+    if (d.asked.ownsItself < 0)
+      d.asked.ownsItself = d.name == d.owner;
+    return d.asked.ownsItself != 0;
+  };
+  auto isInstance = [](const Shared::Definition& d)
+  {
+    if (d.asked.isInstance < 0)
+    {
+      d.asked.isInstance = !d.emitted->args.empty() || d.emitted->classTy;
+      d.asked.function = d.emitted->f;
+    }
+    return d.asked.isInstance != 0;
+  };
+  const uint64_t indexNow = e.global.indexVersion() + 1;
+  auto writtenOf = [&](const Shared::Definition& d)
+  {
+    if (d.asked.writtenAt != indexNow)
+    {
+      Decl* defined = e.global.definitionOf(d.emitted->f, d.emitted->args);
+      d.asked.written = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(defined) : d.emitted->f;
+      d.asked.writtenAt = indexNow;
+    }
+    return d.asked.written;
+  };
+  auto inFunction = [](const Shared::Definition& d)
+  {
+    if (d.asked.inFunction < 0)
+      d.asked.inFunction = Emitter::declaredInFunction(d.emitted->f);
+    return d.asked.inFunction != 0;
+  };
+  auto instanceOfEdited = [&](const Shared::Definition& d)
+  {
+    if (!isInstance(d) || !ownsItself(d))
+      return false;
+    if (!editedOrRechecked.empty() && (editedOrRechecked.count(writtenOf(d)) != 0 || editedOrRechecked.count(d.asked.function) != 0))
+      return true;
+    // A member function of a class declared in a function: its walk is that function's (the server names the function when the
+    // member read an edited name: one that became trivial is inlined now), and its lines are in that function's. In a function
+    // template's instance the class is the instance's copy's, and the function around it a copy at the template's place: until
+    // 2026-12-14 its lines moved and the member functions of each instance's class kept the lines they had, with --debug-info
+    // (`Inner(F&& g)` and `run()` of a class in makeHelper<F>, after a function was added above it in its file: spec
+    // kpp/server_local_class_of_a_function_template_has_its_debug_lines_after_lines_added_above).
+    if (inFunction(d))
+      for (const Decl* p = d.emitted->f->parent; p; p = p->parent)
+        if (p->kind == NodeKind::FunctionDecl &&
+            (edited.count(static_cast<const FunctionDecl*>(p)) != 0 || linesMoved.count(static_cast<const FunctionDecl*>(p)) != 0 ||
+             linesMovedAt.count({p->file, p->token}) != 0))
+          return true;
+    return false;
+  };
   // Code holding a source position an edit moved (Shared::Definition::positions: an assert's line and column, a check's, a test
   // call's, a caller location's, in its own body or an inlined callee's or a default argument's) is emitted again with the body it
   // had, in every build: its text is then a build from scratch's, and where only its lines changed its object is patched, not
@@ -3024,11 +3794,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   HashedNames positionsMovedIn; // (the owners emitted again for their positions alone: by the definitions' pass)
   if (!movedPositions.empty())
+  {
+    const std::vector<std::vector<uint32_t>> moved = definitionsWhere([&](const Shared::Definition& d)
+    {
+      return !d.positions.empty() && std::any_of(d.positions.begin(), d.positions.end(), positionMoved);
+    });
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
+      for (uint32_t i : moved[k])
       {
-        if (d.positions.empty() || !std::any_of(d.positions.begin(), d.positions.end(), positionMoved) || owners.holdsOwnerOf(d) ||
-            positionsMovedIn.holdsOwnerOf(d))
+        const Shared::Definition& d = sh.definitions[k][i];
+        if (owners.holdsOwnerOf(d) || positionsMovedIn.holdsOwnerOf(d))
           continue;
         if (d.emitted)
           positionsMovedIn.insert(d.owner);
@@ -3044,8 +3819,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           out.declined = d.name + " holds a source position an edit moved, and nothing emits it again on its own";
           return out;
         }
-        sameClosures.insert(d.owner); // (the body it had: its lambdas' closures are the types they were)
+        // (the body it had: its lambdas' closures are the types they were. Not an instance whose template's body was edited or
+        // checked again: emitted again from its new copy, whose lambdas' closures are new types, as the definitions' pass has it.
+        // Until 2026-12-14 such an instance holding a moved position kept the closures its copy before had, and its new copy's
+        // closure took a name after them (`%closure.<hash>.2`) where a build from scratch has none: after a checker error in a
+        // template's instance was fixed, --verify-incremental "what it wrote differs", found by the edit fuzzer (seed 109); spec
+        // kpp/server_lambda_of_an_instance_fixed_after_an_error_keeps_its_closure_name)
+        if (!d.emitted || !instanceOfEdited(d))
+          sameClosures.insert(d.owner);
       }
+  }
   // Each emitter's verdicts on which callees are trivial (inlined) were taken on the old bodies:
   // taken again. (A changed body that is trivial now is inlined by callers that only called it
   // before, which codegen does not know: the server passes an edited function's callers too.)
@@ -3054,22 +3837,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->trivialDefinitions.clear();
     em->inlinedInstances.clear(); // (an instance's copy made again is another)
   }
-  // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
-  // (Shared::Definition::inlined), hold it: emitted again too, each as it was emitted (an instance
-  // in the module that asked for it). So do those whose folds read a changed constant's value: one
-  // whose initializer was edited or read an edited function (the evaluator's read hook; no walk
-  // of theirs need have named it: `*pointer` of a pointer to it, or another constant made of it).
-  // A global built by a constructor is no constant a fold reads: its constructor is emitted again
-  // (globalsAgain, above), which the definitions it wrote are, not edited ones.
-  std::unordered_set<const Decl*> edited(changedBodies.begin(), changedBodies.end());
-  edited.insert(removed.begin(), removed.end());
-  for (const Decl* g : changedGlobals)
-    if (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g))
-      edited.insert(g);
-  for (const auto& [key, taken] : valuesChanged)
-    edited.insert(taken.source);
-  edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
-  edited.insert(nameSourcesChanged.begin(), nameSourcesChanged.end());
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
   // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V
@@ -3102,60 +3869,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   if (changedLayouts.empty() && !remakeRanEdited({}))
     return out;
-  // An instance whose template's body (the definition it is emitted from, as written: an
-  // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
-  // resolver checked again.
-  // So is every instance of a template one of whose instances read a change (instancesOf: the
-  // resolver checked it again, or took it out to be made anew by its first use here), and a
-  // function that inlined one (its body as written is the template's).
-  std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
-  std::unordered_set<const FunctionDecl*> linesMoved(movedLines.begin(), movedLines.end()); // (a template's: its instances again, for their lines)
-  // (the three in one: an instance's written function and its own are each looked up once)
-  std::unordered_set<const Decl*> editedOrRechecked(rechecked.begin(), rechecked.end());
-  editedOrRechecked.insert(edited.begin(), edited.end());
-  editedOrRechecked.insert(linesMoved.begin(), linesMoved.end());
-  // What the passes over every definition ask of one, taken once and kept on it (Shared::Definition::Asked): whether it is its
-  // own owner, the function an instance is emitted from as written (an out-of-line definition, an explicit specialisation; its
-  // own otherwise; taken again once an edit indexed declarations anew, GlobalScope::indexVersion), whether its own function is
-  // declared in a function's body.
-  auto ownsItself = [](const Shared::Definition& d)
-  {
-    if (d.asked.ownsItself < 0)
-      d.asked.ownsItself = d.name == d.owner;
-    return d.asked.ownsItself != 0;
-  };
-  const uint64_t indexNow = e.global.indexVersion() + 1;
-  auto writtenOf = [&](const Shared::Definition& d)
-  {
-    if (d.asked.writtenAt != indexNow)
-    {
-      Decl* defined = e.global.definitionOf(d.emitted->f, d.emitted->args);
-      d.asked.written = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(defined) : d.emitted->f;
-      d.asked.writtenAt = indexNow;
-    }
-    return d.asked.written;
-  };
-  auto inFunction = [](const Shared::Definition& d)
-  {
-    if (d.asked.inFunction < 0)
-      d.asked.inFunction = Emitter::declaredInFunction(d.emitted->f);
-    return d.asked.inFunction != 0;
-  };
-  auto instanceOfEdited = [&](const Shared::Definition& d)
-  {
-    if ((d.emitted->args.empty() && !d.emitted->classTy) || !ownsItself(d))
-      return false;
-    if (!editedOrRechecked.empty() && (editedOrRechecked.count(writtenOf(d)) != 0 || editedOrRechecked.count(d.emitted->f) != 0))
-      return true;
-    // A member function of a class declared in a function: its walk is that function's (the server names the function when the
-    // member read an edited name: one that became trivial is inlined now), and its lines are in that function's.
-    if (inFunction(d))
-      for (const Decl* p = d.emitted->f->parent; p; p = p->parent)
-        if (p->kind == NodeKind::FunctionDecl &&
-            (edited.count(static_cast<const FunctionDecl*>(p)) != 0 || linesMoved.count(static_cast<const FunctionDecl*>(p)) != 0))
-          return true;
-    return false;
-  };
   // Changed class layouts (the resolver's changedLayouts: data members of non-template classes
   // added, removed or changed): those layouts, and every one holding one of them by value or as a
   // base (transitively), are dropped and laid out again by their first use; every function whose
@@ -3178,6 +3891,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     const Ty* key;
     std::string vtableText, descriptorText;
+    std::string vtableName, typeInfoName; // (a class made again under its name takes them out of the modules: below)
   };
   std::vector<KeptTables> keptTables;
   // A dropped layout's destructor helper (`@kpp.dtor.X`): its code is the layout's (the members it destroys), so it goes
@@ -3185,12 +3899,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // where a build from scratch homes it (by its name). One that kept code names and nothing wrote again: codegen in full.
   std::vector<std::string> droppedHelpers;
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
-  auto layoutFor = [&](const Ty* t) -> const StructInfo*
+  auto laidOutType = [&](const Ty* t) // (what a reference is to, what an array has elements of)
   {
     t = e.types.stripRef(t);
     while (t && t->kind == TyKind::Array)
       t = t->inner;
-    if (!t || !e.isClass(t))
+    return t;
+  };
+  auto layoutFor = [&](const Ty* t) -> const StructInfo*
+  {
+    t = laidOutType(t);
+    if (!e.isClass(t))
       return nullptr;
     auto [it, isNew] = layoutOf.emplace(t, nullptr);
     if (!isNew)
@@ -3207,6 +3926,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     return it->second;
   };
+  // Whether t's layout is a dropped one, or perhaps is (a class that sh.structsByType does not list: layoutFor tells), on any
+  // thread: layoutFor and its memo are this one's.
+  auto mayBeDropped = [&](const Ty* t)
+  {
+    t = laidOutType(t);
+    if (!e.isClass(t))
+      return false;
+    auto known = sh.structsByType.find(t);
+    return known == sh.structsByType.end() || droppedLayouts.count(known->second) != 0;
+  };
   // The class a noted type's layout is kept under (sh.structs' key, its canonical class): a definition notes a class as its
   // code spells it (Shared::Definition::layouts), `const Entry` where it reads an element of a constant array, and the layouts
   // the dropped definitions used are looked for by their keys (lostLayouts, unusedLayouts, below). Until 2026-12-08 they were
@@ -3214,10 +3943,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (kpp/server_class_held_by_a_constant_array_stays_laid_out_after_an_edit_of_its_first_reader).
   auto layoutKey = [&](const Ty* t) -> const Ty*
   {
-    if (!t || sh.structs.count(t))
-      return t;
     const Ty* u = e.types.unqualified(t);
-    if (u == t || sh.structs.count(u) || !e.isClass(u))
+    if (u == t || sh.structs.count(t))
+      return t;
+    if (sh.structs.count(u) || !e.isClass(u))
       return u;
     try
     {
@@ -3232,9 +3961,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!changedLayouts.empty())
   {
     std::unordered_set<const Decl*> changedClasses(changedLayouts.begin(), changedLayouts.end());
-    for (auto& [key, info] : sh.structs)
-      if (key->decl && changedClasses.count(key->decl))
-        droppedLayouts.insert(&info);
+    for (auto* layout : entriesWhere(sh.structs, [&](auto& layout) { return layout.first->decl && changedClasses.count(layout.first->decl) != 0; }))
+      droppedLayouts.insert(&layout->second);
     // (and the layouts that hold one: a class with such a field, a union with such a member, whose storage is its largest
     // member's size: until 2026-12-12 a union kept its old storage, 8 bytes where its member's class grew to 24 and a build
     // from scratch gives 24, and its objects were written past)
@@ -3267,19 +3995,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       return false;
     };
+    // (those that may, found on the threads, are asked here: holdsDropped and measuredDropped have memos)
+    auto mayHoldDropped = [&](auto& layout)
+    {
+      const StructInfo& info = layout.second;
+      auto held = [&](const Ty* t) { return t && !t->isReference() && mayBeDropped(t); };
+      auto measured = [&](const Ty* t) { return !e.isClass(laidOutType(t)) || mayBeDropped(t); };
+      return !droppedLayouts.count(&info) && (std::any_of(info.fieldTypes.begin(), info.fieldTypes.end(), held) ||
+                                              std::any_of(info.memberTypes.begin(), info.memberTypes.end(), held) ||
+                                              std::any_of(info.measured.begin(), info.measured.end(), measured));
+    };
     for (bool grew = true; grew;)
     {
       grew = false;
-      for (auto& [key, info] : sh.structs)
-        if (!droppedLayouts.count(&info) && (holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured)))
+      for (auto* layout : entriesWhere(sh.structs, mayHoldDropped))
+        if (const StructInfo& info = layout->second; holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured))
         {
           droppedLayouts.insert(&info);
           grew = true;
         }
     }
-    for (auto& [key, info] : sh.structs)
-      if (droppedLayouts.count(&info))
-        droppedKeys.push_back(key);
+    for (auto* layout : entriesWhere(sh.structs, [&](auto& layout) { return droppedLayouts.count(&layout.second) != 0; }))
+      droppedKeys.push_back(layout->first);
     auto decline = [&](const std::string& why)
     {
       out.declined = why;
@@ -3290,7 +4027,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       const StructInfo& info = sh.structs[key];
       if (!info.vtableText.empty() || !info.descriptorText.empty())
-        keptTables.push_back({key, info.vtableText, info.descriptorText});
+        keptTables.push_back({key, info.vtableText, info.descriptorText, info.vtableName, info.typeInfoName});
       droppedNames.push_back(info.name);
     }
     // A text other than a function's that names one of them.
@@ -3322,6 +4059,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           }
           return decline("a changed layout that " + name + " was made for");
         }
+    // A pointer to a virtual member function's thunk reads a slot of a table laid out again here, which may have moved (a
+    // virtual function added before it, an override of another base's function given a slot of its own in the class's
+    // table): it goes as a dropped layout's destructor helper does, and the code emitted again that takes the function's
+    // address (slotOf noted the layout) writes it anew. (Until 2026-12-15 it stayed with its old slot, silently: `&Both::more`
+    // called Both's `own`, the function before it, once an override of Second's `twice` was added to Both before them;
+    // kpp/server_pointer_to_a_virtual_member_function_follows_its_slot.)
+    for (auto& [name, slotClass] : sh.slotThunks)
+      if (auto it = sh.structs.find(slotClass); it != sh.structs.end() && droppedLayouts.count(&it->second))
+        if (auto done = sh.emittedShared.find(name); done != sh.emittedShared.end() && done->second)
+          droppedHelpers.push_back(name);
     if (std::string named = namesOne(sh.decls.text, false); !named.empty())
       return decline("a changed layout that the shared declarations name: " + named);
     if (std::string named = namesOne(sh.shared.text, true); !named.empty())
@@ -3336,14 +4083,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
               text.erase(at, table->size());
       return text;
     };
+    std::vector<std::string> namedIn(sh.moduleCount);
+    onParts(sh.moduleCount, [&](size_t k)
+    {
+      namedIn[k] = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true);
+    });
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      if (std::string named = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true); !named.empty())
-        return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + named);
-    for (auto& [t, closure] : sh.closures)
-      if (closure.laidOut)
-        for (size_t i = 0; i < closure.fieldTypes.size(); ++i)
-          if (!closure.byRef[i] && closure.captured[i] && droppedLayouts.count(layoutFor(closure.fieldTypes[i])))
-            return decline("a changed layout that a lambda holds by value");
+      if (!namedIn[k].empty())
+        return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + namedIn[k]);
+    auto capturesOne = [&](auto& entry, const auto& dropped)
+    {
+      const auto& closure = entry.second;
+      for (size_t i = 0; closure.laidOut && i < closure.fieldTypes.size(); ++i)
+        if (!closure.byRef[i] && closure.captured[i] && dropped(closure.fieldTypes[i]))
+          return true;
+      return false;
+    };
+    for (auto* closure : entriesWhere(sh.closures, [&](auto& entry) { return capturesOne(entry, mayBeDropped); }))
+      if (capturesOne(*closure, [&](const Ty* t) { return droppedLayouts.count(layoutFor(t)) != 0; }))
+        return decline("a changed layout that a lambda holds by value");
   }
   std::map<unsigned, std::vector<Instantiation>> holding; // by depth
   auto usesDropped = [&](const Shared::Definition& d)
@@ -3375,23 +4133,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     return found;
   };
   bool oldCopies = false;
-  erase_if(sh.privateCopies, [&](const auto& copy)
-  {
-    if (!owners.count(copy.first))
-      return false;
-    if (declaresTypes(copy.second))
+  for (const std::string& name : owners.names)
+    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end())
     {
-      goneBodies.insert(copy.second);
-      oldCopies = true;
+      if (declaresTypes(copy->second))
+      {
+        goneBodies.insert(copy->second);
+        oldCopies = true;
+      }
+      sh.privateCopies.erase(copy);
     }
-    return true;
-  });
-  std::unordered_map<const Decl*, bool> goneDeclIn;
-  auto goneDecl = [&](const Decl* d)
+  using GoneDecls = std::unordered_map<const Decl*, bool>; // (each declaration's verdict, once taken)
+  auto goneDeclOf = [&](const Decl* d, GoneDecls& known)
   {
     if (!d || goneBodies.empty())
       return false;
-    auto [it, isNew] = goneDeclIn.emplace(d, false);
+    auto [it, isNew] = known.emplace(d, false);
     if (isNew)
       for (const Decl* p = d->parent; p; p = p->parent)
         if (goneBodies.count(p))
@@ -3401,6 +4158,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
     return it->second;
   };
+  GoneDecls goneDeclIn;
+  auto goneDecl = [&](const Decl* d) { return goneDeclOf(d, goneDeclIn); };
   // An instance made for the closure of a lambda whose writer is emitted again with a new body (`applyTo<closure>`):
   // the old lambda's, which no one calls now; dropped, not emitted again (the new lambda's instance is
   // made by its first use). Not a writer emitted again with the body it had (sameClosures).
@@ -3410,24 +4169,26 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // added before it printed what the old member gave, kpp/server_local_struct_member_edited_with_a_line_added).
   // (Every type the instance is made of, each once: the types form a DAG, a lambda nested in holders
   // to any depth; none is cut off, which would keep an instance for a closure that no longer exists.)
-  std::unordered_map<const Ty*, bool> oldClosureIn;
-  std::function<bool(const Ty*)> oldClosure = [&](const Ty* t)
+  using OldClosures = std::unordered_map<const Ty*, bool>; // (each type's verdict, once taken)
+  std::function<bool(const Ty*, OldClosures&, GoneDecls&)> oldClosureOf = [&](const Ty* t, OldClosures& known, GoneDecls& gone)
   {
     if (!t)
       return false;
-    if (auto known = oldClosureIn.find(t); known != oldClosureIn.end())
-      return known->second;
-    oldClosureIn[t] = false; // (a cycle, if any, holds no old closure through itself)
+    if (auto it = known.find(t); it != known.end())
+      return it->second;
+    known[t] = false; // (a cycle, if any, holds no old closure through itself)
     bool found = false;
     if (e.isLambda(t))
       if (auto writer = sh.closureWriters.find(e.types.unqualified(t));
           writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) && !sameClosures.count(writer->second.writtenIn))
         found = true;
-    found = found || goneDecl(t->decl) || oldClosure(t->inner);
+    found = found || goneDeclOf(t->decl, gone) || oldClosureOf(t->inner, known, gone);
     for (const Ty* a : t->args)
-      found = found || oldClosure(a);
-    return oldClosureIn[t] = found;
+      found = found || oldClosureOf(a, known, gone);
+    return known[t] = found;
   };
+  OldClosures oldClosureIn;
+  auto oldClosure = [&](const Ty* t) { return oldClosureOf(t, oldClosureIn, goneDeclIn); };
   // Its name released: the new closure's instance has it, and is asked for by its first use (every
   // emitter's answers forget it too, all at once below: one pass over each emitter's answers, not one
   // per name, which an edit of the game's fmain made 7 s).
@@ -3439,6 +4200,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   for (const std::string& name : unreached)
     releaseName(name); // (a later use makes it anew)
+  // A program function taken out: its name's claim of a define line goes (Shared::declaredNames), and what each emitter's answers
+  // say of it (Emitter::usedFunctions), so that a use of its declaration that stays, emitted now or later, finds no definition,
+  // declares it and notes it (Shared::undefinedUses, asked below), as a build from scratch does. (Its definition added again
+  // claims the name again with its emission.)
+  for (FunctionDecl* f : removed)
+    if (e.isProgramFunction(f))
+    {
+      std::string name = e.functionName(f, {}, nullptr);
+      sh.declaredNames.release(name);
+      releasedNames.insert(std::move(name));
+    }
+  // An instance of a function template the edit took out (BodyGraft's plainFunctionTemplate; the resolver took its instances out of
+  // its table): a build from scratch has none, and what called it is walked again and emitted again, asking for what it finds now.
+  // It goes as one made for an old closure does, never emitted again from how it was emitted.
+  std::unordered_set<const Decl*> removedTemplates;
+  for (FunctionDecl* f : removed)
+    if (!f->templateParams.empty())
+      removedTemplates.insert(f);
+  auto ofRemovedTemplate = [&](const Instantiation& inst) { return !removedTemplates.empty() && removedTemplates.count(inst.f) != 0; };
   auto forOldClosure = [&](const Instantiation& inst)
   {
     if (goneDecl(inst.f) || oldClosure(inst.classTy))
@@ -3491,6 +4271,44 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return true;
     for (const auto& pair : inst.args.pairs)
       if (madeOfGoneClass(pair.second))
+        return true;
+    return false;
+  };
+  // A function of a class instance the resolver took out, or one made of such an instance (droppedClasses' instances:
+  // `Reader<&A::w>` once an edit of A made `&A::w` a member of the new A, and so `Reader<&A::w>` a new instance of the same
+  // name), that would be emitted again (a layout it used changed, a body it inlined was edited, its template's): a build from
+  // scratch has none, and a function of the new instance, of the same name, is made by its first use. So it goes as one of a
+  // class an edit took out does, its name released, never emitted again from how it was emitted, whose types are the old
+  // instance's. One that is not emitted again stays, as a build with errors keeps what was made for the instances it took out
+  // (below). Until 2026-12-14 it was emitted again, and in a build with errors (main failed, so it named the new instance
+  // nowhere) it named the old instance's type again once its name had gone: the next build named the new instance's type
+  // with `.2` after it (--verify-incremental: "what it wrote differs"; found by the edit fuzzer, seed 117; spec
+  // kpp/server_instance_of_a_member_pointer_argument_keeps_its_name_after_a_build_with_errors).
+  std::unordered_set<const Ty*> goneInstances;
+  for (const Ty* t : droppedClasses)
+    if (t && !t->args.empty())
+      goneInstances.insert(e.types.unqualified(t));
+  std::unordered_map<const Ty*, bool> goneInstanceIn;
+  std::function<bool(const Ty*)> madeOfGoneInstance = [&](const Ty* t)
+  {
+    if (!t)
+      return false;
+    if (auto known = goneInstanceIn.find(t); known != goneInstanceIn.end())
+      return known->second;
+    goneInstanceIn[t] = false;
+    bool found = goneInstances.count(e.types.unqualified(t)) || madeOfGoneInstance(t->inner);
+    for (const Ty* a : t->args)
+      found = found || madeOfGoneInstance(a);
+    return goneInstanceIn[t] = found;
+  };
+  auto forGoneInstance = [&](const Instantiation& inst)
+  {
+    if (goneInstances.empty())
+      return false;
+    if (madeOfGoneInstance(inst.classTy))
+      return true;
+    for (const auto& pair : inst.args.pairs)
+      if (madeOfGoneInstance(pair.second))
         return true;
     return false;
   };
@@ -3616,42 +4434,87 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // had, sameClosures): until one is, no instance made for a lambda's closure is made for an old one (forOldClosure). The writers
   // by their names' hashes (ClosureWriter::writtenInHash); each owner the definitions' pass adds is tested against them.
   std::vector<size_t> writerHashes;
-  writerHashes.reserve(sh.closureWriters.size());
-  for (auto& [t, writer] : sh.closureWriters)
-    if (!writer.writtenIn.empty())
-    {
-      if (!writer.writtenInHashed)
-      {
-        writer.writtenInHash = std::hash<std::string>()(writer.writtenIn);
-        writer.writtenInHashed = true;
-      }
-      writerHashes.push_back(writer.writtenInHash);
-    }
-  std::sort(writerHashes.begin(), writerHashes.end());
+  for (const auto* entry : entriesWhere(sh.closureWriters, [](auto& entry)
+       {
+         ClosureWriter& writer = entry.second;
+         if (!writer.writtenInHashed && !writer.writtenIn.empty())
+         {
+           writer.writtenInHash = std::hash<std::string>()(writer.writtenIn);
+           writer.writtenInHashed = true;
+         }
+         return !writer.writtenIn.empty();
+       }))
+    writerHashes.push_back(entry->second.writtenInHash);
+  size_t writersAsked = 0; // (sorted once an edit asks often: a small one asks of a few)
   auto writesLambdas = [&](const std::string& name)
   {
-    return !sameClosures.count(name) && std::binary_search(writerHashes.begin(), writerHashes.end(), std::hash<std::string>()(name));
+    if (sameClosures.count(name))
+      return false;
+    const size_t hash = std::hash<std::string>()(name);
+    if (++writersAsked == 64)
+      std::sort(writerHashes.begin(), writerHashes.end());
+    return writersAsked >= 64 ? std::binary_search(writerHashes.begin(), writerHashes.end(), hash)
+                              : std::find(writerHashes.begin(), writerHashes.end(), hash) != writerHashes.end();
   };
   bool oldWriters = std::any_of(owners.names.begin(), owners.names.end(), writesLambdas);
   // The classes of the members dropped for an old closure whose layouts are polymorphic: a vtable, in the modules that used it,
-  // names those members (checked below: a layout kept is a vtable no one asks for its members again).
+  // names those members (checked below: a layout kept is a vtable no one asks for its members again). Only a member that can be
+  // a slot: collectVtables (Layout.cpp) makes none of a static member function, a constructor or a member function template's
+  // instance, so no vtable names one, and it goes as any other class's member does. Until 2026-12-19 an instance of a member
+  // template made for a closure declined: every edit of a game test that passes a lambda to TestScenario::updateUntil
+  // generated the program in full, about 2.5 s on 32 threads in each check the language server ran while one typed (issue
+  // #523; spec kpp/server_function_passing_its_lambda_to_a_member_template_of_a_polymorphic_class_edited_is_incremental).
   std::vector<std::pair<const Ty*, std::string>> polymorphicDropped;
+  auto mayBeSlot = [](const FunctionDecl* f) { return !f || (!(f->flags & (DF_Static | DF_Constructor)) && f->templateParams.empty()); };
   // An instance whose own body is the edited one (its template's): emitted again below, or gone when its body is trivial now
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
   bool aged = false; // (a writer whose lambdas' closures are new ones added to the owners: see below)
-  for (unsigned k = 0; k < sh.moduleCount; ++k)
-    for (const Shared::Definition& d : sh.definitions[k])
+  const uint64_t editedBits = Shared::listBits(edited) | Shared::listBits(rechecked);
+  auto holdsEdited = [&](const Shared::Definition& d)
+  {
+    return (d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+  };
+  // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
+  // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
+  // owners (oldWriters).
+  // And those with no record of their emission that may use a dropped layout (unrecorded: asked once the pass is through).
+  std::vector<std::vector<uint32_t>> asked(sh.moduleCount), ofLambdas(sh.moduleCount), unrecorded(sh.moduleCount);
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
     {
+      const Shared::Definition& d = sh.definitions[k][i];
+      if (owners.holdsOwnerOf(d))
+        continue;
+      const bool local = d.emitted && madeOfLocals(d);
+      const bool laidOut = !droppedLayouts.empty() && std::any_of(d.layouts.begin(), d.layouts.end(), mayBeDropped); // (usesDropped, or perhaps)
+      if (!d.emitted && laidOut)
+        unrecorded[k].push_back(i);
+      if (!d.emitted ? (d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))
+                     : laidOut || holdsEdited(d) || instanceOfEdited(d) || !goneClasses.empty() || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
+                         (local && d.asked.hasLambda && !movedBodies.empty()) || positionsMovedIn.holdsOwnerOf(d))
+        asked[k].push_back(i);
+      if (local && d.asked.hasLambda)
+        ofLambdas[k].push_back(i);
+    }
+  });
+  auto firstFrom = [](const std::vector<uint32_t>& places, size_t from)
+  {
+    auto it = std::lower_bound(places.begin(), places.end(), from);
+    return it == places.end() ? SIZE_MAX : size_t(*it);
+  };
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    for (size_t i = 0; (i = std::min(firstFrom(asked[k], i), oldWriters ? firstFrom(ofLambdas[k], i) : SIZE_MAX)) != SIZE_MAX; ++i)
+    {
+      const Shared::Definition& d = sh.definitions[k][i];
       if (!d.emitted)
       {
         // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
         // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
         // own when a layout it used changed or a body it inlined was edited (the operator as the definitions go below, the
         // constructor with the globals emitted again, its lambdas' closures the types they were).
-        if ((!d.layouts.empty() || !d.inlined.empty()) && (d.closure || d.owner == d.name) && !owners.holdsOwnerOf(d) &&
-            ((!droppedLayouts.empty() && usesDropped(d)) ||
-             std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
+        if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
         {
           if (d.closure && sh.ownCallOperators.count(d.closure))
           {
@@ -3670,11 +4533,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(d))
         continue;
       bool local = madeOfLocals(d);
-      bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted);
-      bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+      bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted) ||
+                    ofRemovedTemplate(*d.emitted);
+      bool inlinesEdited = holdsEdited(d);
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
-      if (forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
-          positionsMovedIn.holdsOwnerOf(d))
+      bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
+                   positionsMovedIn.holdsOwnerOf(d);
+      forOld = forOld || (again && forGoneInstance(*d.emitted)); // (dropped, not emitted again: see forGoneInstance)
+      if (again)
       {
         // Its own definition, emitted again with the body it had (a layout it used changed, a body it inlined was edited, a
         // position it holds moved, an instance made for a moved closure): its lambdas' closures are the types they were, as a reader
@@ -3703,7 +4569,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         else
         {
           releaseName(d.name);
-          if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic)
+          if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
             polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
         }
       }
@@ -3725,7 +4591,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (owners.insert(d.owner).second && writesLambdas(d.owner))
           aged = true;
         releaseName(d.name);
-        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic)
+        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
           polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
       }
   }
@@ -3735,8 +4601,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // A function that used a dropped layout without a record of how it was emitted cannot be emitted
     // again: declined.
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
-        if (!d.emitted && !owners.holdsOwnerOf(d) && usesDropped(d))
+      for (uint32_t i : unrecorded[k])
+        if (const Shared::Definition& d = sh.definitions[k][i]; !owners.holdsOwnerOf(d) && usesDropped(d))
         {
           out.declined = "a changed layout that " + d.name + " used, with no record of its emission";
           return out;
@@ -3754,8 +4620,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             measuredDropped[name].push_back(it->second);
     }
     // The layouts go, with every answer computed from them (each emitter's and the published ones).
-    for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-      it = droppedLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+    forgetSpellings(droppedLayouts);
     for (const Ty* key : droppedKeys)
     {
       const StructInfo& info = sh.structs[key];
@@ -3854,7 +4719,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the instance with an error " + name + " is of a template removed (or declared in a replaced body)";
         return out;
       }
-      if (forGoneClass(inst))
+      if (forGoneClass(inst) || forGoneInstance(inst))
       {
         releaseName(name); // (made for the new class by its first use)
         continue;
@@ -3965,72 +4830,138 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // The functions the dropped texts name that are defined and no program function: one of them made on demand may have lost its
   // last naming (a call the edit took out), which the texts emitted now say (unreachedOnDemand, once they are).
   NameKeySet lost;
+  // And the global constants made on demand that they name, a static member of a class template's instance or a variable
+  // template's object: asked about as those are (globalsUnchecked, below).
+  std::set<std::string, std::less<>> lostGlobals;
   auto noteLost = [&](std::string_view name, const std::string& own)
   {
-    if (name != own && !sh.programFunctions.count(name) && sh.definedIn.count(name) && !lost.count(name))
-      lost.insert(std::string(name));
+    if (name == own || sh.programFunctions.count(name))
+      return;
+    if (sh.definedIn.count(name))
+    {
+      if (!lost.count(name))
+        lost.insert(std::string(name));
+    }
+    else if (name.starts_with("@\"") && (sh.instanceGlobals.count(name) || sh.variableObjects.find(name) != sh.variableObjects.end()))
+      lostGlobals.insert(std::string(name));
   };
   // (the rebuild that drops what the one before it left unreached: whether it drops more than those and what they own)
   const NameKeySet unreachedNames(unreached.begin(), unreached.end());
   bool droppedBeyond = false;
   oldClosureIn.clear(); // (the verdicts with the owners as they are now: the made-trivial callers' above too)
+  // The thunks of old closures (Shared::thunkClosures): each its own owner, made once by the first use that converts its closure
+  // to a pointer to function, goes with the old closure's call operator, which it calls, as the instances made for the closure do;
+  // a new closure's is made by its first such use (the name released with the definition: lambdaInstances). Until 2026-12-14 one
+  // stayed, calling an operator that went with its writer: `i32 local()` made `i64 local()`, whose lambda a pointer held, did not
+  // link ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"; found by the edit fuzzer, seed 127; spec
+  // kpp/server_lambda_as_a_pointer_to_function_goes_with_its_function_made_again).
+  {
+    constexpr size_t together = 512;
+    std::vector<std::vector<std::string>> old((sh.thunkClosures.size() + together - 1) / together);
+    onParts(old.size(), [&](size_t part)
+    {
+      OldClosures known;
+      GoneDecls gone;
+      for (size_t i = part * together; i < std::min(sh.thunkClosures.size(), (part + 1) * together); ++i)
+        if (const auto& thunk = sh.thunkClosures.begin()[i]; oldClosureOf(thunk.second, known, gone))
+          old[part].push_back(thunk.first);
+    });
+    for (const std::vector<std::string>& names : old)
+      for (const std::string& name : names)
+      {
+        owners.insert(name);
+        sh.thunkClosures.erase(name);
+      }
+  }
+  // So do the functions that build and destroy a static member of a class template's instance made for such a closure, for a
+  // class an edit took out or for an instance the resolver took out (a build with errors leaves that one to the first without:
+  // Shared::globalsUnchecked), and those that alone still named their member (the rebuild before this one: startupsUnnamed):
+  // each its own owner, with no record of an emission. The member itself goes below (globalsGone), and a first use of it makes
+  // it anew, with its functions. Until 2026-12-22 a member that the program names no more was built at its start and destroyed
+  // at its end all the same, silently (spec kpp/server_static_member_with_a_destructor_goes_with_its_last_use).
+  {
+    const bool instancesGo = !goneInstances.empty() && !e.global.hasCheckerErrors();
+    auto goes = [&](const Ty* t) { return oldClosure(t) || madeOfGoneClass(t) || (instancesGo && madeOfGoneInstance(t)); };
+    std::vector<std::string> old;
+    for (const auto& [function, g] : sh.globalInits)
+      if ((g.classTy && goes(g.classTy)) || (!unreachedNames.empty() && unreachedNames.count(function)))
+        old.push_back(function);
+    for (const std::string& function : old)
+    {
+      droppedBeyond = true; // (what their texts named was reached until now, whatever the rebuild before this one found)
+      const Shared::GlobalInit g = sh.globalInits.at(function);
+      for (VariableDecl* v : {g.v, g.definition, e.variableDefinition(g.v, g.classTy)})
+        if (auto of = sh.globalInitsOf.find(v); of != sh.globalInitsOf.end())
+        {
+          std::erase(of->second, function);
+          if (of->second.empty())
+            sh.globalInitsOf.erase(of);
+        }
+      std::erase_if(globalsAgain, [&](const Shared::GlobalInit& again) { return again.name == g.name; });
+      sh.threadLocalInits.erase(g.name);
+      sh.globalInits.erase(function);
+      owners.insert(function);
+      if (sh.startupFunctions.erase(function))
+      {
+        std::erase_if(sh.startups, [&](const Shared::Startup& s) { return s.function == function; });
+        startupsChanged = true;
+      }
+    }
+    if (!old.empty())
+      oldClosureIn.clear(); // (they are owners now: the lambdas they write are old ones)
+  }
+  // The owners' texts, found on the threads, by module.
+  const std::vector<std::vector<uint32_t>> goneDefinitions = definitionsWhere([&](const Shared::Definition& d) { return owners.holdsOwnerOf(d); });
+  std::vector<std::vector<uint32_t>> goneOwned(sh.moduleCount);
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    for (uint32_t i = 0; i < sh.ownedEntries[k].size(); ++i)
+      if (owners.holdsOwnerOf(sh.ownedEntries[k][i]))
+        goneOwned[k].push_back(i);
+  });
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];
-    std::vector<Shared::Definition>& defs = sh.definitions[k];
     std::vector<uint64_t> droppedOwners; // the owners of the module's dropped texts, by their names' hashes (Shared::tableUsers)
-    size_t kept = 0;
-    for (size_t i = 0; i < defs.size(); ++i)
+    for (uint32_t i : goneDefinitions[k])
     {
-      if (owners.holdsOwnerOf(defs[i]))
+      Shared::Definition& d = sh.definitions[k][i];
+      droppedOwners.push_back(NameHash::hash(d.owner.data(), d.owner.size()));
+      for (auto [at, length] : d.names)
+        noteLost(std::string_view(d.text).substr(at, length), d.name);
+      droppedBeyond = droppedBeyond || !unreachedNames.count(d.owner);
+      droppedNames.insert(d.name);
+      droppedUses.insert(droppedUses.end(), d.layouts.begin(), d.layouts.end());
+      droppedFunctions += d.counted;
+      if (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted)))
+        releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
+      if (d.closure && !removedNames.count(d.owner))
       {
-        droppedOwners.push_back(NameHash::hash(defs[i].owner.data(), defs[i].owner.size()));
-        for (auto [at, length] : defs[i].names)
-          noteLost(std::string_view(defs[i].text).substr(at, length), defs[i].name);
-        droppedBeyond = droppedBeyond || !unreachedNames.count(defs[i].owner);
-        droppedNames.insert(defs[i].name);
-        droppedUses.insert(droppedUses.end(), defs[i].layouts.begin(), defs[i].layouts.end());
-        droppedFunctions += defs[i].counted;
-        if (defs[i].emitted && (forOldClosure(*defs[i].emitted) || forGoneClass(*defs[i].emitted)))
-          releaseName(defs[i].name); // (an instance for the old lambda's closure, or of a class taken out)
-        if (defs[i].closure && !removedNames.count(defs[i].owner))
+        // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
+        auto writer = sh.closureWriters.find(d.closure);
+        if (sh.ownCallOperators.count(d.closure))
         {
-          // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
-          auto writer = sh.closureWriters.find(defs[i].closure);
-          if (sh.ownCallOperators.count(defs[i].closure))
-          {
-            if (ownOperatorClosures.insert(defs[i].closure).second)
-              ownOperators.push_back(defs[i].closure);
-          }
-          else if (writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn))
-            operators.push_back({defs[i].name, defs[i].closure, defs[i].callType});
+          if (ownOperatorClosures.insert(d.closure).second)
+            ownOperators.push_back(d.closure);
         }
-        was.definitions.push_back(std::move(defs[i].text));
-        continue;
+        // Nor one whose lambda an edit replaced, which no code made (oldClosure: written in a body replaced): a static local's
+        // lambda as a pointer to function, whose operator the constant's data asked for (the writer's emission asks for the new
+        // lambda's, under the same name). Until 2026-12-15 the old one was emitted again beside it, and clang refused the
+        // module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch
+        // builds (found by the edit fuzzer, seed 159; kpp/server_lambda_of_a_static_local_as_a_pointer_to_function_edited_is_
+        // defined_once).
+        else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn)) && !oldClosure(d.closure))
+          operators.push_back({d.name, d.closure, d.callType});
       }
-      if (kept != i)
-        defs[kept] = std::move(defs[i]);
-      ++kept;
+      was.definitions.push_back(std::move(d.text));
     }
-    defs.erase(defs.begin() + kept, defs.end()); // the kept ones still in order
-    was.keptDefinitions = kept;
-    std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
-    kept = 0;
-    for (size_t i = 0; i < owned.size(); ++i)
+    for (uint32_t i : goneOwned[k])
     {
-      if (owners.holdsOwnerOf(owned[i]))
-      {
-        droppedOwners.push_back(NameHash::hash(owned[i].owner.data(), owned[i].owner.size()));
-        irNamesIn(owned[i].text, [&](size_t at, size_t length) { noteLost(std::string_view(owned[i].text).substr(at, length), owned[i].owner); });
-        was.owned.push_back(std::move(owned[i].text));
-        continue;
-      }
-      if (kept != i)
-        owned[kept] = std::move(owned[i]);
-      ++kept;
+      Shared::OwnedEntry& entry = sh.ownedEntries[k][i];
+      droppedOwners.push_back(NameHash::hash(entry.owner.data(), entry.owner.size()));
+      irNamesIn(entry.text, [&](size_t at, size_t length) { noteLost(std::string_view(entry.text).substr(at, length), entry.owner); });
+      was.owned.push_back(std::move(entry.text));
     }
-    owned.erase(owned.begin() + kept, owned.end());
-    was.keptOwned = kept;
     // What a dropped text asked the module for, a vtable its constructor's code stores, a descriptor a cast names, it asks for
     // no more (one emitted again asks again: Emitter::noteTableUser); a table left with no asker goes when the module is
     // assembled (dropUnusedTables).
@@ -4040,13 +4971,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [table, users] : sh.tableUsers[k])
         std::erase_if(users, [&](uint64_t user) { return std::binary_search(droppedOwners.begin(), droppedOwners.end(), user); });
     }
+  }
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    Dropped& was = dropped[k];
+    takeOutAt(sh.definitions[k], goneDefinitions[k]); // (the kept ones still in order)
+    takeOutAt(sh.ownedEntries[k], goneOwned[k]);
+    was.keptDefinitions = sh.definitions[k].size();
+    was.keptOwned = sh.ownedEntries[k].size();
     std::sort(was.definitions.begin(), was.definitions.end());
     std::sort(was.owned.begin(), was.owned.end());
-  }
+  });
   if (!releasedNames.empty())
     onEachEmitter([&](Emitter& em)
     {
-      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name); });
+      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name(used.first)); });
     });
   // An instance the definitions pass put among those emitted again as they were (its lines moved, a body it inlined was
   // edited) is made for an old closure once a writer of the closures it is made of is emitted again with new ones, which the
@@ -4064,8 +5003,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // kept its definition in the server's build (--verify-incremental: "what it wrote differs" with --debug-info;
   // kpp/server_class_no_longer_used). One laid out again by this build's emissions (an edited function's lambda held in a class
   // instance: the same name) is defined again below, its home assembled again only when its definition changed; one laid out
-  // again by a later build's use is defined by that build (Shared::debugClassesUndefined: the shared declarations kept its
-  // type line, so nothing else says it is back).
+  // again by a later build's use is defined by that build, as one it names first is (firstNamed, below).
   std::vector<uint64_t> debugClassesDropped; // their keys (Emitter::debugType's: the IR spelling's hash)
   auto dropDebugClass = [&](const Ty* t)
   {
@@ -4074,7 +5012,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     uint64_t key = 14695981039346656037ull;
     for (unsigned char c : e.irString(e.types.unqualified(t)))
       key = (key ^ c) * 1099511628211ull;
-    if (sh.debugClassesDefined.erase(key))
+    if (sh.defineDebugClass(key, false))
       debugClassesDropped.push_back(key);
   };
   // A closure of a function emitted again: its name goes to the closure the function's new walk makes
@@ -4086,8 +5024,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // A class's destructor helper (`@kpp.dtor.X`, homed in one module: destructorThunk's, the vtable's destructor of a class that
   // declares none) goes with its layout, below (a class taken out whole, an instance no one asks for now): a build from scratch
   // has none, and a later use writes it again (Shared::emittedShared). Its home module is assembled again without it. False when
-  // it is in every module's shared definitions (a build of one module: codegen in full).
-  auto dropDestructorHelper = [&](const std::string& helper)
+  // it is in every module's shared definitions (a build of one module: codegen in full). So does a pointer to a virtual member
+  // function's thunk whose slot's table is laid out again (Shared::slotThunks), and an edited enumeration's generated function
+  // (changedEnums, below; its text dropped goes to droppedText).
+  auto dropDestructorHelper = [&](const std::string& helper, std::string* droppedText = nullptr)
   {
     auto home = sh.definedIn.find(helper);
     if (home == sh.definedIn.end())
@@ -4107,6 +5047,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::string_view header = text.substr(at, text.find('\n', at + 1) - at);
       if (header.find(" " + helper + "(") == std::string_view::npos)
         continue;
+      if (droppedText)
+        *droppedText = defs[i].text;
       was.definitions.insert(std::upper_bound(was.definitions.begin(), was.definitions.end(), defs[i].text), defs[i].text);
       defs.erase(defs.begin() + ptrdiff_t(i));
       --was.keptDefinitions;
@@ -4116,26 +5058,101 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.declareLines.erase(helper);
     sh.emittedShared.erase(helper);
     sh.describedDestructors.erase(helper);
+    sh.slotThunks.erase(helper);
     return true;
   };
   for (const std::string& helper : droppedHelpers)
     if (!dropDestructorHelper(helper))
     {
-      out.declined = "a changed layout's destructor helper " + helper + ", which is in every module's shared definitions";
+      out.declined = "a changed layout's helper " + helper + ", which is in every module's shared definitions";
       return out;
     }
+  // A global constant of the shared declarations made on demand goes (Shared::globalsGone): one made for a type that is no more,
+  // or one that no text names any more. What its definition named may have lost its last naming: a function made on demand
+  // (noteLost), another such constant, a string (one is among the shared declarations while a text of theirs names it).
+  NameKeySet globalsForgotten;          // (out of the emitters' answers all at once: forgetGlobals)
+  std::vector<std::string> literalsForgotten;
+  auto dropGlobal = [&](const std::string& name)
+  {
+    const KeptGlobal kept = keptGlobal(sh, name);
+    irNamesIn(kept.definition, [&](size_t at, size_t length)
+    {
+      const std::string_view named = kept.definition.substr(at, length);
+      if (named != name && named.starts_with("@."))
+        sh.globalsUnchecked.insert(std::string(named));
+      else
+        noteLost(named, name);
+    });
+    if (name.starts_with("@."))
+    {
+      Shared::LiteralShard& shard = sh.literalShard(name);
+      shard.shared.erase(name);
+      if (auto it = shard.contents.find(name); it != shard.contents.end())
+      {
+        // (a module's use of it noted that it is defined there)
+        const std::string key = "|" + name.substr(0, name.find('.', 2) + 1) + "|" + it->second;
+        literalsForgotten.push_back("*" + key);
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          literalsForgotten.push_back(std::to_string(k) + key);
+      }
+    }
+    else
+    {
+      sh.instanceGlobals.erase(name);
+      sh.instanceGlobalMembers.erase(name);
+      sh.constantGlobals.erase(name);
+      if (sh.variableObjects.erase(name))
+        sh.declaredNames.release(name);
+      globalsForgotten.insert(name);
+      // (a thread_local one's guard with it: Emitter::emitGlobalConstructor)
+      if (const std::string guard = name.substr(0, name.size() - 1) + ".tlsguard\""; !keptGlobal(sh, guard).definition.empty())
+      {
+        sh.declaredNames.release(guard);
+        sh.globalsGone.insert(guard);
+      }
+    }
+    if (!kept.definition.empty())
+      sh.globalsGone.insert(name);
+  };
+  auto forgetGlobals = [&]
+  {
+    forgetConstants(emitters, literalsForgotten);
+    literalsForgotten.clear();
+    if (globalsForgotten.empty())
+      return;
+    onEachEmitter([&](Emitter& em)
+    {
+      std::erase_if(em.globalCache, [&](const auto& mine) { return globalsForgotten.count(mine.second) != 0; });
+      for (const std::string& name : globalsForgotten)
+        em.threadLocalCache.erase(name);
+    });
+    sh.finalGlobals.clear();
+    globalsForgotten.clear();
+  };
+  // The functions that build or destroy global `name` (Emitter::emitGlobalConstructor).
+  auto functionsOf = [&](const std::string& name)
+  {
+    std::vector<std::string> functions;
+    if (name.starts_with("@\""))
+      for (const char* function : {"@\"kpp.init.", "@\"kpp.atexit.", "@\"kpp.tlsinit."})
+        if (sh.globalInits.count(function + name.substr(2)))
+          functions.push_back(function + name.substr(2));
+    return functions;
+  };
+  auto builtAtStartup = [&](const std::string& name) { return !functionsOf(name).empty(); };
   // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
   // made again is named by kept code is asked once the modules are assembled (below).
   std::vector<std::string> goneHelpers;
   // (an owner the passes above added whose private copy declares types: the passes, which drop what was made of an old copy's
   // types, ran before it was an owner: codegen in full)
-  for (const auto& [name, copy] : sh.privateCopies)
-    if (owners.count(name) && declaresTypes(copy))
+  for (const std::string& name : owners.names)
+    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end() && declaresTypes(copy->second))
     {
       out.declined = "the function " + name + ", emitted again from a private copy that declares types of its own";
       return out;
     }
-  erase_if(sh.privateCopies, [&](const auto& copy) { return owners.count(copy.first) != 0; });
+  for (const std::string& name : owners.names)
+    sh.privateCopies.erase(name);
   std::unordered_set<const Ty*> droppedTypes;
   // The layouts that go with them (goneKeys, below), those of the changed layouts' among them (droppedKeys): not laid out again
   // where a changed layout's are, nor their tables made again. One that held a changed layout (a local class of an instance
@@ -4143,27 +5160,57 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // same name) was laid out again after the emission, the new class having its name: `.2` after it (spec
   // kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
   std::unordered_set<const Ty*> layoutsGone;
-  for (auto& [t, info] : sh.closures)
-    if (auto writer = sh.closureWriters.find(t);
-        droppedNames.count(info.functionName) ||
-        (writer != sh.closureWriters.end() && owners.holds(writer->second.writtenIn, writer->second.writtenInHash, writer->second.writtenInHashed))) // (a generic lambda's operators are instances: by its writer)
+  // Per module: the tables of those layouts (their vtables, their descriptors) taken out of it before the emission (below), by
+  // their names.
+  std::vector<std::vector<std::string>> tablesTakenOut(sh.moduleCount);
+  auto takeTableOut = [&](const std::string& name, const std::string& text)
+  {
+    if (name.empty() || text.empty())
+      return;
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
     {
-      sh.closuresEmitted.erase(t);
-      if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
-        droppedTypes.insert(t);
-      // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
-      // capture copies or refers to may have another type now, that body's walk done again having typed it anew
-      // (`[v = this.reading]` once the member is an i64, `auto r = this.reading;` and `[r]`), where the lambda's type is the one
-      // it was (its parameters' and its result's). Codegen in full, which lays the closure out anew, as a build from scratch
-      // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
-      // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
-      // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
-      else if (info.laidOut && !e.closureFieldsStand(t, info))
-      {
-        out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
-        return out;
-      }
+      if (!sh.vtablesIn[k].count(name))
+        continue;
+      std::vector<std::string>& entries = sh.keptModuleEntries[k];
+      auto at = std::find(entries.begin(), entries.end(), text);
+      if (at == entries.end())
+        continue;
+      entries.erase(at);
+      sh.vtablesIn[k].erase(name);
+      sh.tableUsers[k].erase(name);
+      tablesTakenOut[k].push_back(name);
     }
+  };
+  auto ofDropped = [&](const auto& closure) // (a generic lambda's operators are instances: by its writer)
+  {
+    if (droppedNames.count(closure.second.functionName))
+      return true;
+    auto writer = sh.closureWriters.find(closure.first);
+    return writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) != 0;
+  };
+  for (auto* closure : entriesWhere(sh.closures, ofDropped))
+  {
+    auto& [t, info] = *closure;
+    auto writer = sh.closureWriters.find(t);
+    sh.closuresEmitted.erase(t);
+    if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
+    {
+      droppedTypes.insert(t);
+      sh.typeLinesGone.insert(info.structName);
+    }
+    // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
+    // capture copies or refers to may have another type now, that body's walk done again having typed it anew
+    // (`[v = this.reading]` once the member is an i64, `auto r = this.reading;` and `[r]`), where the lambda's type is the one
+    // it was (its parameters' and its result's). Codegen in full, which lays the closure out anew, as a build from scratch
+    // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
+    // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
+    // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
+    else if (info.laidOut && !e.closureFieldsStand(t, info))
+    {
+      out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
+      return out;
+    }
+  }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
   // edit made it `Boxed<long long>`): their layouts and names go (a build from scratch has neither).
   for (const Ty* t : droppedClasses)
@@ -4343,8 +5390,49 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             }
     if (!goneKeys.empty())
     {
-      for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-        it = goneLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+      // What the emitters write once for the program and made for one of them, under its name (Shared::emittedShared): the
+      // exception runtime's type information of a class thrown or caught, or of a pointer to it (Emitter::typeinfoFor,
+      // handlerTypeinfo), in the shared definitions, listing the class's public bases. A class made again under the name (a
+      // base made private, a base renamed) finds it made, and the handlers' search reads the old class's bases: codegen in
+      // full, as for a changed layout's (its destructor helper goes below: dropDestructorHelper). Until 2026-12-15 it stayed,
+      // SILENT: a Boom whose base std::Exception was made private was still caught by `catch (std::Exception&)`, and a
+      // pointer to it by `catch (std::Exception*)` (found by the edit fuzzer, seed 159;
+      // kpp/server_thrown_class_whose_base_is_made_private_is_caught_as_from_scratch).
+      // (named by its layout's name, or by the class's own where it is a pointer's: `@"kpp.ti.Boom*"`)
+      auto names = [](const std::string& name, const std::string& what)
+      {
+        auto part = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+        for (size_t at = what.empty() ? std::string::npos : name.find(what); at != std::string::npos; at = name.find(what, at + 1))
+          if ((at == 0 || (!part(name[at - 1]) && name[at - 1] != ':')) && (at + what.size() == name.size() || !part(name[at + what.size()])))
+            return true;
+        return false;
+      };
+      for (const Ty* key : goneKeys)
+      {
+        const std::string& structName = sh.structs[key].name;
+        std::string own = structName.substr(std::min<size_t>(8, structName.size())), shown = e.types.toString(key, &e.symbols);
+        for (auto& [name, done] : sh.emittedShared)
+          if (done && name != "@kpp.dtor." + own && (names(name, own) || names(name, shown)))
+          {
+            out.declined = "the class " + shown + ", which an edit took out, has " + name + " made for it";
+            return out;
+          }
+      }
+      // Their tables go from the modules that stored them, with each module's record of them (Shared::vtablesIn, tableUsers):
+      // what stored a vtable or named a descriptor named the class, and is emitted again or went, so that a class of the same
+      // name gives a module its own tables where its code asks for them, as a build from scratch does: a class whose head an
+      // edit changed (a base made private, a base renamed), which the graft takes out and puts in again, or a class a function
+      // template declares, made again with the instance's edited body. Until 2026-12-15 they stayed, and the module's record
+      // of their names kept the new class's out, SILENT: dynamic_cast<Named*> of a Both whose base Named was made private
+      // went on finding it, and a call through the base of the template's class given an override ran the base's function
+      // (found by the edit fuzzer, seed 149; kpp/server_dynamic_cast_follows_a_class_whose_base_is_made_private_or_renamed,
+      // kpp/server_override_added_to_a_class_a_function_template_declares_is_called).
+      for (const Ty* key : goneKeys)
+      {
+        takeTableOut(sh.structs[key].vtableName, sh.structs[key].vtableText);
+        takeTableOut(sh.structs[key].typeInfoName, sh.structs[key].descriptorText);
+      }
+      forgetSpellings(goneLayouts);
       for (const Ty* key : goneKeys)
       {
         std::string helper = "@kpp.dtor." + sh.structs[key].name.substr(std::min<size_t>(8, sh.structs[key].name.size()));
@@ -4357,6 +5445,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         if (sh.structs[key].complete)
           --sh.result.structs;
+        sh.typeLinesGone.insert(sh.structs[key].name);
         sh.structs.erase(key);
         dropDebugClass(key);
         layoutsGone.insert(key);
@@ -4366,16 +5455,52 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalSizes.clear();
       sh.finalDestruction.clear();
     }
+    // The global constants made for one of those types go with it: a static member of a class instance made for a lambda's
+    // closure (`std::FunctionOnHeap<closure>::operations`, which names the functions made for the closure), a variable
+    // template's object for one. The new closure's has the name, and its first use makes it. Until 2026-12-22 the old one
+    // stayed, taken for the new one's: the functions it names went with the old closure and nothing asked for the new one's (a
+    // function that hands a std::Function a lambda of more than 48 bytes, edited, did not link), and one whose value the
+    // closure's type gives (`template<typename F> constexpr usize resultSize = sizeof(decltype(declval<F>()()));`) kept the old
+    // value, silently (specs kpp/server_lambda_held_on_a_function_heap_edited_links,
+    // kpp/server_static_member_made_for_a_lambda_follows_its_edit,
+    // kpp/server_variable_template_s_object_for_a_lambda_follows_its_edit). One whose functions stay (above) stays with them.
+    std::vector<std::string> goneGlobals;
+    for (const auto& [name, member] : sh.instanceGlobalMembers)
+      if (gone(member.second) && !builtAtStartup(name))
+        goneGlobals.push_back(name);
+    for (const auto& [name, object] : sh.variableObjects)
+      if (std::any_of(object.named.begin(), object.named.end(), [&](const Ty* t) { return gone(t); }))
+        goneGlobals.push_back(name);
+    // (and a static member of a class that a replaced body declares: `struct Sizes { static constexpr i32 all[] = {1, 2}; };`)
+    std::vector<const Decl*> goneMembers;
+    for (const auto& [decl, name] : sh.globals)
+      if (decl->parent && decl->parent->kind == NodeKind::ClassDecl && goneDecl(decl) && !builtAtStartup(name) &&
+          !keptGlobal(sh, name).definition.empty())
+      {
+        goneMembers.push_back(decl);
+        goneGlobals.push_back(name);
+      }
+    for (const Decl* decl : goneMembers)
+      sh.globals.erase(const_cast<Decl*>(decl));
+    for (const std::string& name : goneGlobals)
+      dropGlobal(name);
+    forgetGlobals();
   }
-  // (a debug build in pieces: their declare lines kept until the texts are emitted again, for the pieces that declare them)
-  NameKeyMap<std::string> droppedDeclarations;
+  // So do those of a changed layout's class made again under its name (dropped, its layout held as it was by keptTables, and
+  // gone: a local class of an instance checked again as it read the changed class), whose new class's table differs (a
+  // function its base overrides now, a slot its base adds). Until 2026-12-15 they stayed, the module's record of their names
+  // keeping the new class's out, SILENT: a function template's local class went on calling its base's base's function through
+  // its table once an override of it was added to its base (kpp/server_local_class_of_an_instance_follows_its_base_s_table).
+  for (const KeptTables& kept : keptTables)
+    if (layoutsGone.count(kept.key))
+    {
+      takeTableOut(kept.vtableName, kept.vtableText);
+      takeTableOut(kept.typeInfoName, kept.descriptorText);
+    }
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);
     sh.definedIn.erase(name);
-    if (sh.splitPieces)
-      if (auto line = sh.declareLines.find(name); line != sh.declareLines.end())
-        droppedDeclarations.emplace(name, std::move(line->second));
     sh.declareLines.erase(name);
   }
   // After errors, a lambda's operator that failed is marked emitted without a definition: emitted
@@ -4388,12 +5513,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
-  // What the shared declarations hold before this build's emission: the shared entries a build keeps, and in the declarations
-  // a type line that a step after the last build's check laid out again (homeDebugClasses, for a class's debug definition:
-  // until 2026-12-12 a union's anonymous struct, whose layout went with the last function that read it while the union
-  // stayed), which the steps below take as they take this build's (held as it is, or a new type line).
-  std::vector<std::string> declsBefore = sh.decls.entries;
-  std::sort(declsBefore.begin(), declsBefore.end());
+  // The shared definitions' entries that a build keeps, before this build's emission. (Those of the shared declarations are all
+  // taken below, also a type line that a step after the last build's check laid out again: homeDebugClasses, for a class's
+  // debug definition.)
   const size_t sharedEntriesBefore = sh.shared.entries.size();
   // (the exception runtime is written once, after a build from scratch emitted every function
   // (finishExceptionRuntime): a first throw, or on Windows a first noexcept function whose catchpad
@@ -4410,6 +5532,157 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->hiddenErrors = 0;
     em->notePlaceLost = false;
   }
+  // An enumeration whose enumerators an edit changed (changedEnums): what codegen generated for it is made again as a build from
+  // scratch makes it from its enumerators now. The functions that switch on its values, str(), isValid(), enumeratorName() and
+  // the enum-name intrinsic's `kpp.enumName.E`, are written once for the program and homed in one module (in a debug build of
+  // several modules: the one this rebuild takes): each one written goes from its home and is written again here, a first use
+  // of this build, homed below as those are, in the module its name hashes to. A string of an enumerator's name that they name
+  // first goes into the shared declarations with them (below); one they named and name no more would stay there, where a build
+  // from scratch has none: codegen in full (an enumerator taken out or renamed). Its values and its count, where code took their
+  // addresses (`@"E::values" = internal constant [3 x i8] [...]`), are constant data in the shared declarations, in every module:
+  // their new definitions take the kept ones' places (constantLines), every module assembled again. With --debug-info its debug
+  // type lists its enumerators, in each module piece that holds it (Shared::PieceTrace): made again for this build, and those
+  // modules assembled again (enumDebugModules). What read its list or its enumerators the resolver walked again, emitted again
+  // here (changedBodies, instancesOf).
+  std::vector<unsigned> enumDebugModules;
+  bool sharedReplaced = false; // (one of the functions, in the shared definitions every module carries, has a new text there)
+  if (!changedEnums.empty())
+  {
+    auto stringsIn = [](std::string_view text)
+    {
+      std::set<std::string> names;
+      irNamesIn(text, [&](size_t at, size_t length)
+      {
+        if (text.substr(at, length).starts_with("@.str."))
+          names.insert(std::string(text.substr(at, length)));
+      });
+      return names;
+    };
+    for (const Decl* d : changedEnums)
+    {
+      auto* en = static_cast<EnumDecl*>(const_cast<Decl*>(d));
+      const Ty* t = e.types.enumType(en);
+      // (one never written is written by its first use, if any)
+      auto writtenAgain = [&](const std::string& name, const std::function<void()>& write)
+      {
+        if (!sh.declaredNames.contains(name))
+          return true;
+        std::string before;
+        size_t keptAt = 0;
+        const bool homed = sh.definedIn.count(name) != 0;
+        if (homed && (!dropDestructorHelper(name, &before) || before.empty()))
+        {
+          out.declined = "the function " + name + " of an edited enumeration, which its home module does not define";
+          return false;
+        }
+        if (!homed)
+        {
+          // (in the shared definitions every module carries: `$name = comdat any` and its definition, one entry of them)
+          before = sharedEntryOf(sh.shared.text, name);
+          keptAt = sh.shared.text.starts_with(before) ? 0 : sh.shared.text.find("\n" + before) + 1;
+          if (before.empty())
+          {
+            out.declined = "the function " + name + " of an edited enumeration, which the shared definitions do not have";
+            return false;
+          }
+        }
+        sh.declaredNames.release(name);
+        const size_t from = sh.shared.entries.size();
+        write();
+        std::set<std::string> now;
+        for (size_t i = from; i < sh.shared.entries.size(); ++i)
+          for (const std::string& s : stringsIn(sh.shared.entries[i]))
+            now.insert(s);
+        if (!homed)
+        {
+          // (its definition now takes the kept one's place, where it sorts the same: its first two lines are the kept one's. At
+          // once: what asks below which texts name a string or a function reads the shared definitions as they are now)
+          const std::string head = before.substr(0, before.find('\n', before.find('\n') + 1) + 1);
+          if (sh.shared.entries.size() != from + 1 || !sh.shared.entries[from].starts_with(head))
+          {
+            out.declined = "the function " + name + " of an edited enumeration, which is written again otherwise";
+            return false;
+          }
+          if (sh.shared.entries[from] != before)
+          {
+            sh.shared.text.replace(keptAt, before.size(), sh.shared.entries[from]);
+            sharedReplaced = true;
+          }
+          sh.shared.entries.resize(from);
+        }
+        for (const std::string& s : stringsIn(before))
+          if (!now.count(s))
+            sh.globalsUnchecked.insert(s);
+        return true;
+      };
+      for (Decl* m : en->members)
+        if (m->kind == NodeKind::FunctionDecl &&
+            (m->builtin == BUILTIN_EnumStr || m->builtin == BUILTIN_EnumEnumeratorName || m->builtin == BUILTIN_EnumIsValid))
+        {
+          auto* f = static_cast<FunctionDecl*>(m);
+          const std::string name = e.functionName(f, {}, nullptr);
+          if (!writtenAgain(name, [&] { if (sh.declaredNames.claim(name)) e.emitEnumStr(f, name, nullptr); }))
+            return out;
+        }
+      if (!writtenAgain(e.enumNameFunctionName(en, t), [&] { e.enumNameFunction(en, t, en); }))
+        return out;
+      for (Decl* m : en->members)
+      {
+        if (m->kind != NodeKind::VariableDecl || (m->builtin != BUILTIN_EnumValues && m->builtin != BUILTIN_EnumCount))
+          continue;
+        auto* v = static_cast<VariableDecl*>(m);
+        auto it = sh.globals.find(v);
+        if (it == sh.globals.end())
+          continue; // (no code took its address: its reads are folded, emitted again with their readers)
+        const std::string name = it->second;
+        const std::string head = name + " = internal constant ";
+        std::string_view text = sh.decls.text, kept;
+        for (size_t at = text.find(head); at != std::string_view::npos && kept.empty(); at = text.find(head, at + 1))
+          if (at == 0 || text[at - 1] == '\n')
+            kept = text.substr(at, text.find('\n', at) - at + 1);
+        const size_t entriesBefore = sh.decls.entries.size();
+        std::string line;
+        sh.globals.erase(it);
+        try
+        {
+          e.globalForOnce(v, v, nullptr);
+        }
+        catch (Emitter::Unsupported&)
+        {
+        }
+        if (sh.decls.entries.size() == entriesBefore + 1)
+          line = sh.decls.entries.back();
+        sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
+        sh.globals[v] = name;
+        if (kept.empty() || !line.starts_with(head) || !line.ends_with('\n') || std::count(line.begin(), line.end(), '\n') != 1)
+        {
+          out.declined = "the constant data " + name + " of an edited enumeration, which cannot be made again";
+          return out;
+        }
+        if (line != kept)
+          constantLines[std::string(kept)] = line;
+      }
+      if (sh.fullDebugInfo)
+      {
+        (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
+        uint64_t key = 14695981039346656037ull;
+        for (unsigned char c : e.irString(t))
+          key = (key ^ c) * 1099511628211ull;
+        // (a piece with no trace, or one not complete, may hold it: its module assembled again too; a piece given to an edited
+        // file now has none, its module assembled again anyway)
+        const unsigned outputs = sh.outputModules();
+        for (unsigned piece = 0; piece < outputs; ++piece)
+        {
+          bool holds = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete;
+          if (!holds)
+            for (const Shared::TakenDebugType& taken : sh.pieceTraces[piece].debugTypes)
+              holds = holds || taken.key == key;
+          if (holds)
+            enumDebugModules.push_back(piece < 2 * sh.moduleCount ? piece % sh.moduleCount : sh.editModule(piece - 2 * sh.moduleCount));
+        }
+      }
+    }
+  }
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
@@ -4420,6 +5693,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (const auto& [name, r] : em->levelRequests)
         askedNow.push_back({r.by, name});
   };
+  const size_t startupsKept = sh.startups.size();
   for (unsigned depth = 0;; ++depth)
   {
     if (auto it = holding.find(depth); it != holding.end())
@@ -4442,6 +5716,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // changed, and a walk done again may have met a new one. Until 2026-12-12 no rebuild checked them, and a body edit or a
       // data member added that made one fail built, silently (kpp/server_static_assert_on_a_class_size_is_checked_again). A
       // layout one builds can ask for functions, which go on; a failed one is an error of no function's (codegen in full).
+      // So are the class instances' (those of every instance after an edit that may change them: forgetInstanceChecks), whose
+      // checks leave theirs to the layouts, before the layouts are asked, as a build from scratch checks them (until 2026-12-15
+      // after codegen, by the driver's report of the checker's errors: an instance's assert that an edit made fail was left
+      // to no layout but the one an earlier build left, kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
+      out.instanceAssertsChecked = e.global.checkInstanceStaticAsserts(out.instanceAssertsChecked);
       bool checked = false;
       for (const GlobalScope::LayoutStaticAssert& a : e.global.layoutStaticAsserts())
         if (assertsChecked.insert({a.decl, a.instance}).second)
@@ -4545,6 +5824,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     collectNextLevel(emitters, level);
   }
   gatherProgramFunctions(sh, emitters);
+  // (a static member of a class template's instance that the emission named first, built at startup)
+  startupsChanged = startupsChanged || sh.startups.size() != startupsKept;
   // The program's entry (emitEntry), written again with main: it calls main with argc and argv or without, as main takes them,
   // and names main's line in its debug information; a session made by a build whose main failed has none. The one a full
   // build writes: main's, or on Windows wmain's when the program has no main. The old one is a dropped text of its module, the
@@ -4617,27 +5898,43 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (e.isProgramFunction(f))
         if (std::string name = e.functionName(f, {}, nullptr); !sh.definedIn.count(name) && takenOut.insert(name).second)
           lengths.push_back(name.size());
-    std::string named;
-    auto look = [&](std::string_view text, size_t at, size_t length)
+    std::vector<std::string> namedIn(takenOut.empty() ? 0 : sh.moduleCount); // (by module, the first its texts name)
+    onParts(namedIn.size(), [&](size_t k)
     {
-      if (named.empty() && std::find(lengths.begin(), lengths.end(), length) != lengths.end() &&
-          takenOut.count(text.substr(at, length)))
-        named = std::string(text.substr(at, length));
-    };
-    for (unsigned k = 0; k < sh.moduleCount && !takenOut.empty() && named.empty(); ++k)
-    {
+      std::string& named = namedIn[k];
+      auto look = [&](std::string_view text, size_t at, size_t length)
+      {
+        if (named.empty() && std::find(lengths.begin(), lengths.end(), length) != lengths.end() &&
+            takenOut.count(text.substr(at, length)))
+          named = std::string(text.substr(at, length));
+      };
       for (const Shared::Definition& d : sh.definitions[k])
         for (auto [at, length] : d.names)
           look(d.text, at, length);
       for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
         irNamesIn(o.text, [&](size_t at, size_t length) { look(o.text, at, length); });
-    }
-    if (!named.empty())
-    {
-      out.declined = "the function " + named + ", taken out, is named by a text that stays or is emitted now";
-      return out;
-    }
+    });
+    for (const std::string& named : namedIn)
+      if (!named.empty())
+      {
+        out.declined = "the function " + named + ", taken out, is named by a text that stays or is emitted now";
+        return out;
+      }
   }
+  // A program function used where no definition of it is found now (Shared::undefinedUses: noted by the emission that declared
+  // it, this build's or one before, whose function failed on another error): a build from scratch says it "is used, but no
+  // definition of it was found" (generate). Codegen in full gives the error. Until 2026-12-14 a definition taken out (its
+  // declaration kept) while its one caller failed on another error, or with its last call, gave no such error: no text that
+  // stayed named it, and the caller emitted again once fixed, or the call added again, found its name claimed by the definition
+  // that went and noted no use; the build failed with clang's "use of undefined value" (found by the edit fuzzer, seed 127; spec
+  // kpp/server_function_used_with_its_definition_taken_out_while_its_caller_fails_is_reported).
+  if (!sh.stubMissing)
+    for (const auto& [name, f] : sh.undefinedUses)
+      if (!sh.definedIn.count(name))
+      {
+        out.declined = "the function " + name + " is used, but no definition of it was found";
+        return out;
+      }
   // The functions made on demand that the dropped texts named: one that the texts emitted now do not name may be named by no
   // text any more (the edit took out its last call), and a build from scratch does not make such a function. Whether some
   // text still reaches it is asked of every text (unreachedOnDemand: a pass over the program's definitions, so only when a
@@ -4655,15 +5952,123 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (const Ty* t = layoutKey(used); t && !t->args.empty())
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
         lostLayouts.insert(t);
-  if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty())
+  // Which texts name each of `asked`, global constants (`@X`) and types (`%X`) of the shared declarations: per part, the modules
+  // first (a module's definitions, static locals and own declarations), then the shared texts; per name, NamedByModule where a
+  // module's own text does, NamedByShared where a shared one does, among them a function of the shared definitions homed in the
+  // module (a destructor helper, an enumeration's str()). A definition's own name is no use of it, nor are those in the
+  // definition of a constant that is no more (Shared::globalsGone) or in the functions that build or destroy the constant.
+  constexpr char NamedByModule = 1, NamedByShared = 2;
+  auto textsNaming = [&](const std::vector<std::string>& asked)
   {
-    for (unsigned k = 0; k < sh.moduleCount && (!lost.empty() || !lostLayouts.empty()); ++k)
+    NameViewKeyMap<uint32_t> index;
+    size_t shortest = SIZE_MAX, longest = 0;
+    bool types = false;
+    NameKeyMap<uint32_t> ownFunctions; // (of the constants asked about: each one's number)
+    for (const std::string& name : asked)
     {
-      auto named = [&](std::string_view name)
+      for (std::string& function : functionsOf(name))
+        ownFunctions.emplace(std::move(function), uint32_t(index.size()));
+      index.emplace(name, uint32_t(index.size()));
+      shortest = std::min(shortest, name.size());
+      longest = std::max(longest, name.size());
+      types = types || name.starts_with("%");
+    }
+    std::vector<std::string_view> shared;
+    auto addShared = [&](std::string_view text)
+    {
+      constexpr size_t together = size_t(256) << 10;
+      while (!text.empty())
       {
-        if (auto it = lost.find(name); it != lost.end())
-          lost.erase(it);
+        const size_t end = text.size() > together ? text.find('\n', together) : std::string_view::npos;
+        shared.push_back(text.substr(0, end == std::string_view::npos ? end : end + 1));
+        text.remove_prefix(shared.back().size());
+      }
+    };
+    addShared(sh.shared.text);
+    eachKeptDeclarations(sh, addShared);
+    for (const SharedText* text : {&sh.shared, &sh.decls})
+      for (const std::string& entry : text->entries)
+        addShared(entry);
+    std::vector<std::vector<char>> namedBy(sh.moduleCount + shared.size());
+    onParts(namedBy.size(), [&](size_t part)
+    {
+      std::vector<char> found(asked.size(), 0);
+      uint32_t own = UINT32_MAX; // (the constant that the text being read builds or destroys)
+      auto ownOf = [&](const std::string& owner)
+      {
+        auto it = ownFunctions.empty() ? ownFunctions.end() : ownFunctions.find(owner);
+        return it == ownFunctions.end() ? UINT32_MAX : it->second;
       };
+      auto look = [&](std::string_view name, char by)
+      {
+        if (name.size() >= shortest && name.size() <= longest)
+          if (auto it = index.find(name); it != index.end() && it->second != own)
+            found[it->second] |= by;
+      };
+      auto scan = [&](std::string_view text, char by)
+      {
+        for (size_t from = 0; from < text.size();)
+        {
+          size_t end = text.find('\n', from);
+          end = end == std::string_view::npos ? text.size() : end + 1;
+          std::string_view line = text.substr(from, end - from);
+          from = end;
+          if (line.starts_with("%"))
+            continue; // (a type's line: what takes it is told by the types it names, TypeLine::uses)
+          if (const size_t is = line.starts_with("@") ? line.find(" = ") : std::string_view::npos; is != std::string_view::npos)
+            line.remove_prefix(is);
+          irNamesIn(line, [&](size_t at, size_t length) { look(line.substr(at, length), by); });
+          if (types)
+            Emitter::typeNamesIn(line, [&](std::string_view name) { look(name, by); });
+        }
+      };
+      if (part >= sh.moduleCount)
+        scan(shared[part - sh.moduleCount], NamedByShared);
+      else
+      {
+        for (const Shared::Definition& d : sh.definitions[part])
+        {
+          const char by = d.name.empty() && d.owner.empty() ? NamedByShared : NamedByModule;
+          own = ownOf(d.owner);
+          for (auto [at, length] : d.names)
+            if (length >= shortest && length <= longest)
+              look(std::string_view(d.text).substr(at, length), by);
+          if (types)
+            for (auto [at, length] : d.types)
+              if (length >= shortest && length <= longest)
+                look(std::string_view(d.text).substr(at, length), by);
+        }
+        for (const Shared::OwnedEntry& o : sh.ownedEntries[part])
+        {
+          own = ownOf(o.owner);
+          scan(o.text, NamedByModule);
+        }
+        own = UINT32_MAX;
+        for (const std::vector<std::string>* entries : {&sh.keptModuleEntries[part], &sh.moduleDecls[part].entries})
+          for (const std::string& entry : *entries)
+            scan(entry, NamedByModule);
+      }
+      namedBy[part] = std::move(found);
+    });
+    return namedBy;
+  };
+  std::set<std::string> globalsUnnamed;     // (those of Shared::globalsGone that this build found named by no text)
+  std::vector<std::string> startupsUnnamed; // (the functions that build or destroy one that no other text names: the next rebuild drops them)
+  if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty() || !lostGlobals.empty() ||
+      !sh.globalsUnchecked.empty())
+  {
+    auto named = [&](std::string_view name)
+    {
+      if (auto it = lost.find(name); it != lost.end())
+        lost.erase(it);
+      if (auto it = lostGlobals.find(name); it != lostGlobals.end())
+        lostGlobals.erase(it);
+    };
+    // (a global constant's definition made now is a text emitted now too)
+    for (const std::string& entry : sh.decls.entries)
+      irNamesIn(entry, [&](size_t at, size_t length) { named(std::string_view(entry).substr(at, length)); });
+    for (unsigned k = 0; k < sh.moduleCount && (!lost.empty() || !lostLayouts.empty() || !lostGlobals.empty()); ++k)
+    {
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         if (const Shared::Definition& d = sh.definitions[k][i]; sh.programOwned(d.owner) || !lost.count(d.owner))
         {
@@ -4676,6 +6081,69 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (const Shared::OwnedEntry& o = sh.ownedEntries[k][i]; sh.programOwned(o.owner) || !lost.count(o.owner))
           irNamesIn(o.text, [&](size_t at, size_t length) { named(std::string_view(o.text).substr(at, length)); });
     }
+    const bool failing = std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em)
+    {
+      return !em->errors.empty() || em->unattributedErrors || em->hiddenErrors != 0;
+    });
+    // The global constants made on demand that no text names now go: a build from scratch makes none that nothing names (one an
+    // explicit instantiation makes, or a member specialized for its class's instance, it does). One that functions build or
+    // destroy goes in the next rebuild, those with it (above). So does a string that a constant or an edited enumeration's
+    // function named: one that only modules' texts name is defined by each of them, as a build from scratch defines it. A build
+    // with errors or a check leaves the question to the first build without errors that writes its modules, as below. Until
+    // 2026-12-22 such a constant stayed, with the functions its data names (--verify-incremental: "what it wrote differs"; spec
+    // kpp/server_static_member_of_an_instance_goes_with_its_last_use), and an enumerator renamed whose old name was a string
+    // elsewhere too generated the program in full.
+    sh.globalsUnchecked.insert(lostGlobals.begin(), lostGlobals.end());
+    while (!failing && assembleModules && !sh.globalsUnchecked.empty())
+    {
+      std::vector<std::string> list;
+      auto askedAbout = [&](const std::string& name)
+      {
+        if (name.starts_with("@."))
+          return sh.literalShard(name).shared.count(name) != 0;
+        auto member = sh.instanceGlobalMembers.find(name);
+        if (member == sh.instanceGlobalMembers.end())
+          return sh.variableObjects.find(name) != sh.variableObjects.end();
+        const VariableDecl* definition = e.variableDefinition(member->second.first, member->second.second);
+        return !(definition && (definition->flags & DF_Specialization)) && !sh.instanceStartupPlaces.count(name);
+      };
+      for (const std::string& name : sh.globalsUnchecked)
+        if (askedAbout(name))
+          list.push_back(name);
+      sh.globalsUnchecked.clear();
+      lostGlobals.clear();
+      if (list.empty())
+        break;
+      const std::vector<std::vector<char>> namedBy = textsNaming(list);
+      for (size_t i = 0; i < list.size(); ++i)
+      {
+        char by = 0;
+        for (const std::vector<char>& named : namedBy)
+          by |= named[i];
+        const std::string& name = list[i];
+        const bool literal = name.starts_with("@.");
+        if (literal ? (by & NamedByShared) != 0 : by != 0)
+          continue;
+        if (std::vector<std::string> functions = functionsOf(name); !functions.empty())
+        {
+          startupsUnnamed.insert(startupsUnnamed.end(), functions.begin(), functions.end());
+          continue; // (asked about again there, as their texts named it)
+        }
+        dropGlobal(name);
+        globalsUnnamed.insert(name);
+        if (!literal)
+          droppedBeyond = true; // (the functions it named are asked about, below)
+        else if (by)
+        {
+          Shared::LiteralShard& shard = sh.literalShard(name);
+          for (unsigned k = 0; k < sh.moduleCount; ++k)
+            if (namedBy[k][i] && shard.modules[k].insert(name).second)
+              sh.moduleDecls[k] += Emitter::literalDefinition(name, shard.contents.find(name)->second);
+        }
+      }
+      sh.globalsUnchecked.insert(lostGlobals.begin(), lostGlobals.end());
+    }
+    forgetGlobals();
     // The candidates: the lost names that are functions made on demand and defined. None in the rebuild that drops what the
     // one before it found unreached, unless it dropped more than that (an instance made for a dropped one's closure): that
     // pass found everything its texts left unreached, and what it reached, the dropped ones did not reach it.
@@ -4689,10 +6157,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::erase_if(lostLayouts, [&](const Ty* t) { return !sh.structs.count(t); });
     const bool open = sh.onDemandUnchecked; // (an earlier build left the question to this one: every text is asked)
     const bool ask = open || !candidates.empty() || !lostLayouts.empty();
-    const bool failing = std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em)
-    {
-      return !em->errors.empty() || em->unattributedErrors || em->hiddenErrors != 0;
-    });
     // (a check writes no module: the pass over the definitions is left to the first build that does, an editor's checks
     // between two builds being many)
     sh.onDemandUnchecked = ask && (failing || !assembleModules);
@@ -4786,12 +6250,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       };
       onThreads(workers, byModules);
+      scan(namedBy[workers], sh.shared.text);
+      eachKeptDeclarations(sh, [&](std::string_view text) { scan(namedBy[workers], text); });
       for (const SharedText* text : {&sh.shared, &sh.decls})
-      {
-        scan(namedBy[workers], text->text);
         for (const std::string& entry : text->entries)
           scan(namedBy[workers], entry);
-      }
       // (each unnamed one with its text, taken before any goes: a definition dropped moves the others of its module)
       std::vector<std::pair<std::string, std::string>> unnamed;
       for (auto& [d, j] : ownDefinition)
@@ -4888,6 +6351,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return out;
       }
     }
+    unreachedNow.insert(unreachedNow.end(), startupsUnnamed.begin(), startupsUnnamed.end());
     // An instance whose emission failed is no error of the program once no text reaches it: the edit took its last naming
     // away (main's call takes an overload added since, or fails before it now), and a build from scratch does not make it. A
     // build with errors asks it of the instances whose emission failed that no program function asked for now, when a naming
@@ -5041,8 +6505,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t at = text.find(head); at != std::string_view::npos && kept.empty(); at = text.find(head, at + 1))
         if (at == 0 || text[at - 1] == '\n')
           kept = text.substr(at, text.find('\n', at) - at + 1);
-      if (kept.empty())
-        continue; // (one this build made: its definition is a first use, below)
+      if (kept.empty() || sh.globalsGone.count(name))
+        continue; // (one this build made: its definition is new, below)
       if (o.key.empty())
       {
         out.declined = "the variable template's object " + name + ", whose value is not kept";
@@ -5058,7 +6522,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         ConstHooks hooks = e.foldHooks(o.v, layoutFailed);
         std::optional<ConstValue> now = e.global.variableTemplateValueFor(source, args, hooks);
         if (!layoutFailed)
-          line = e.variableObjectLine(name, o, now, o.v);
+          line = e.variableObjectLine(o, now, o.v);
       }
       catch (Emitter::Unsupported&)
       {
@@ -5088,7 +6552,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // names them). Each new type line replaces the old one in the shared declarations' text, where it
   // sorts the same (its name), and the modules are assembled again with them. So does a constant's
   // definition whose value changed (constantLines), which its home module has as a build from scratch's.
-  bool layoutsReplaced = false;
+  bool layoutsReplaced = sharedReplaced; // (an edited enumeration's function: changedEnums, above)
   for (const auto& [old, now] : constantLines)
   {
     size_t at = sh.decls.text.starts_with(old) ? 0 : sh.decls.text.find("\n" + old);
@@ -5148,7 +6612,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.typeIndex.clear();
     e.prepareModuleTexts();
   }
-  // Whether code the build keeps names a destructor helper that went (droppedHelpers, goneHelpers) and that nothing made again:
+  // Whether code the build keeps names a helper that went (droppedHelpers, goneHelpers) and that nothing made again:
   // a build from scratch defines it, and the link would find it undefined.
   auto keptNamesGone = [&](const std::string& helper)
   {
@@ -5169,12 +6633,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (const std::string& entry : sh.keptModuleEntries[k])
         names(entry);
     }
+    names(sh.shared.text);
+    eachKeptDeclarations(sh, names);
     for (const SharedText* text : {&sh.shared, &sh.decls})
-    {
-      names(text->text);
       for (const std::string& entry : text->entries)
         names(entry);
-    }
     return named;
   };
   if (!droppedKeys.empty())
@@ -5208,7 +6671,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const std::string& helper : droppedHelpers)
       if (keptNamesGone(helper))
       {
-        out.declined = "a changed layout's destructor helper " + helper + ", which kept code names and nothing made again";
+        out.declined = "a changed layout's helper " + helper + ", which kept code names and nothing made again";
         return out;
       }
   }
@@ -5289,10 +6752,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
           unusedLayouts.erase(layoutKey(t));
-    for (unsigned k = 0; k < sh.moduleCount && !unusedLayouts.empty(); ++k)
-      for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
-        for (const Ty* t : sh.definitions[k][i].layouts)
-          unusedLayouts.erase(layoutKey(t));
+    if (!unusedLayouts.empty())
+    {
+      std::vector<std::vector<const Ty*>> used(sh.moduleCount); // (a spelling of one of them, or one whose key layoutKey finds here)
+      const uint64_t unusedBits = Shared::listBits(unusedLayouts);
+      onParts(sh.moduleCount, [&](size_t k)
+      {
+        for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
+          if (const Shared::Definition& d = sh.definitions[k][i]; d.layoutBits & unusedBits)
+            for (const Ty* t : d.layouts)
+              if (const Ty* u = e.types.unqualified(t); unusedLayouts.count(u) || (u != t && (unusedLayouts.count(t) || !sh.structs.count(u))))
+                used[k].push_back(t);
+      });
+      for (const std::vector<const Ty*>& spelled : used)
+        for (const Ty* t : spelled)
+          if (!unusedLayouts.empty())
+            unusedLayouts.erase(layoutKey(t));
+    }
     // (a field's class, also one held in an array: `RowCell cells[2]`; a layout that stays holds its fields' classes, a
     // union its members' (until 2026-12-12 none: its fields are its storage, and an anonymous struct of a union that only a
     // dropped function used went, its debug definition with it), and one it keeps so holds its own, kept below)
@@ -5347,8 +6823,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::unordered_set<const StructInfo*> gone;
       for (const Ty* t : unusedLayouts)
         gone.insert(&sh.structs[t]);
-      for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-        it = gone.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+      forgetSpellings(gone);
       for (const Ty* t : unusedLayouts)
       {
         // (and its destructor helper: a base's of a fixture class taken out, which only the fixture class's helper called)
@@ -5359,6 +6834,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         if (sh.structs[t].complete)
           --sh.result.structs;
+        sh.typeLinesGone.insert(sh.structs[t].name);
         sh.structs.erase(t);
         dropDebugClass(t);
       }
@@ -5367,56 +6843,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalSizes.clear();
       sh.finalDestruction.clear();
     }
-  }
-  // A type line the shared declarations hold as it is (a closure laid out again by its function,
-  // emitted again) adds nothing.
-  std::erase_if(sh.decls.entries, [&](const std::string& entry)
-  {
-    size_t is = entry.find(" = type ");
-    if (is == std::string::npos || entry.find('\n') + 1 != entry.size())
-      return false;
-    auto it = sh.typeIndex.find(std::string_view(entry).substr(0, is));
-    return it != sh.typeIndex.end() && sh.typeLines[it->second].line == std::string_view(entry).substr(0, entry.size() - 1);
-  });
-  // A type line of a new name (a class instance laid out first by the edit, `Boxed<long long>`): into
-  // the shared declarations' text where it sorts among the type lines (each one entry of one line),
-  // the type index made again. A module takes the type lines it names: only those naming it change.
-  std::vector<std::string> newTypes;
-  std::erase_if(sh.decls.entries, [&](std::string& entry)
-  {
-    size_t is = entry.find(" = type ");
-    if (is == std::string::npos || entry.find('\n') + 1 != entry.size() || !(entry.starts_with("%struct.") || entry.starts_with("%closure.")) ||
-        sh.typeLines.empty() || sh.typeIndex.count(std::string_view(entry).substr(0, is)))
-      return false;
-    newTypes.push_back(std::move(entry));
-    return true;
-  });
-  if (!newTypes.empty())
-  {
-    std::sort(newTypes.begin(), newTypes.end());
-    std::string_view text = sh.decls.text;
-    std::vector<size_t> at; // per new line: the offset it goes in at
-    for (const std::string& line : newTypes)
-    {
-      std::string_view own = std::string_view(line).substr(0, line.size() - 1);
-      auto after = std::upper_bound(sh.typeLines.begin(), sh.typeLines.end(), own, [](std::string_view l, const Shared::TypeLine& t) { return l < t.line; });
-      at.push_back(after != sh.typeLines.end() ? size_t(after->line.data() - text.data())
-                                               : size_t(sh.typeLines.back().line.data() + sh.typeLines.back().line.size() - text.data()) + 1);
-    }
-    std::string merged;
-    merged.reserve(text.size() + newTypes.size() * 64);
-    size_t from = 0;
-    for (size_t i = 0; i < newTypes.size(); ++i)
-    {
-      merged.append(text.substr(from, at[i] - from));
-      merged += newTypes[i];
-      from = at[i];
-    }
-    merged.append(text.substr(from));
-    sh.decls.text = std::move(merged);
-    sh.typeLines.clear();
-    sh.typeIndex.clear();
-    e.prepareModuleTexts();
   }
   if ((!exceptionsBefore && sh.usesExceptions) || (!noexceptFilterBefore && sh.usesNoexceptFilter))
   {
@@ -5449,31 +6875,233 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     sh.shared.entries = std::move(left);
   }
-  // A first use this build added to the shared declarations, which their text lacks: the entries that were not there before
-  // its emission. (Until 2026-12-12 their count against the count before: a type line held over from the last build and taken
-  // above made it smaller, and the first of no first use crashed the server.)
-  std::vector<std::string> entriesNow = sh.decls.entries;
-  std::sort(entriesNow.begin(), entriesNow.end());
-  std::vector<std::string> firstUses;
-  std::set_difference(entriesNow.begin(), entriesNow.end(), declsBefore.begin(), declsBefore.end(), std::back_inserter(firstUses));
-  if (sh.shared.entries.size() > sharedEntriesBefore)
-    firstUses.insert(firstUses.end(), sh.shared.entries.begin() + ptrdiff_t(sharedEntriesBefore), sh.shared.entries.end());
-  if (!firstUses.empty())
+  // What the build changes in the shared declarations, all at once: each entry its emissions added goes into their text where a
+  // build from scratch has it (SharedText::finish: its entries sorted), in the place of the one of its name that is no more
+  // (Shared::typeLinesGone, globalsGone), and a constant that is no more and that nothing made again goes from it. Such an
+  // entry is a type's line (a class instance laid out first by the edit, `Boxed<long long>`; the closure of a lambda that
+  // captures another variable now), a C function's `declare` line, or a global constant made on demand, the line of its comdat
+  // and its definition: a static member of a class template's instance, a variable template's object, a string that one of
+  // those or an edited enumeration's function names. The modules that take from there what changed are assembled again: the one
+  // that defines a constant (Shared::homedGlobals), those that defined a string themselves (dropSharedLiterals), and those
+  // whose texts name a type whose line changed, or a constant whose type did; a module that names what is new has a new text.
+  // In a build that homes no globals (a release build) every module carries the shared declarations, or what of them it
+  // reaches. An entry of another kind, or one whose name the text defines otherwise: codegen in full. Until 2026-12-22 that
+  // was every first use of such a constant, and every type with another line than the last of its name (a lambda of more than
+  // 48 bytes handed to a std::Function where none was, a variable added to a lambda's captures).
+  std::vector<unsigned> declarationModules;
+  bool declarationsAgain = false;
+  if (!sh.decls.entries.empty() || !sh.globalsGone.empty())
   {
-    std::sort(firstUses.begin(), firstUses.end());
-    out.declined = std::to_string(firstUses.size()) + " first use(s) added to the shared declarations, the first: " + cut(firstUses.front());
-    return out;
+    DeclarationChanges changes(sh);
+    std::vector<std::string> firstUses; // (those that take codegen in full)
+    bool everyModule = false;
+    auto assembleHome = [&](const std::string& name)
+    {
+      if (auto home = sh.homedGlobals.find(name); home != sh.homedGlobals.end())
+        declarationModules.push_back(home->second.home);
+      else
+        everyModule = true;
+    };
+    std::set<std::string> madeAgain;
+    for (const std::string& entry : sh.decls.entries)
+      if (std::string name = globalOfEntry(entry); sh.globalsGone.count(name))
+        madeAgain.insert(std::move(name));
+    // (a build that writes no module leaves the others to the first that does: what it lacks may name one)
+    if (!errors && assembleModules && unreachedNow.empty() && madeAgain.size() < sh.globalsGone.size())
+    {
+      std::vector<std::string> gone, unknown;
+      std::set_difference(sh.globalsGone.begin(), sh.globalsGone.end(), madeAgain.begin(), madeAgain.end(), std::back_inserter(gone));
+      std::set_difference(gone.begin(), gone.end(), globalsUnnamed.begin(), globalsUnnamed.end(), std::back_inserter(unknown));
+      if (!unknown.empty())
+        for (const std::vector<char>& named : textsNaming(unknown))
+          for (size_t i = 0; i < unknown.size(); ++i)
+            if (named[i] & (unknown[i].starts_with("@.") ? NamedByShared : NamedByShared | NamedByModule))
+            {
+              out.declined = "the global " + unknown[i] + ", made for a type that is no more, which kept code names and nothing made again";
+              return out;
+            }
+      for (const std::string& name : gone)
+      {
+        const KeptGlobal kept = keptGlobal(sh, name);
+        changes.takeOut(kept.comdat);
+        changes.takeOut(kept.definition);
+        assembleHome(name);
+      }
+      sh.globalsGone = madeAgain;
+    }
+    std::vector<std::string> added = std::move(sh.decls.entries), typesChanged, globalsMade, globalsRetyped;
+    sh.decls.entries.clear();
+    std::sort(added.begin(), added.end());
+    added.erase(std::unique(added.begin(), added.end()), added.end());
+    std::map<std::string, std::vector<std::string>> globals; // (each constant's entries: one, or its comdat's and its own)
+    bool declared = false;
+    for (std::string& entry : added)
+    {
+      const bool line = entry.find('\n') + 1 == entry.size();
+      const size_t is = line && entry.starts_with("%") ? entry.find(" = type ") : std::string::npos;
+      if (std::string global = globalOfEntry(entry); !global.empty())
+        globals[std::move(global)].push_back(std::move(entry));
+      else if (sh.typeLines.empty()) // (where a definition starts is told by them: entryPlace)
+        firstUses.push_back(std::move(entry));
+      else if (is != std::string::npos)
+      {
+        const std::string name = entry.substr(0, is);
+        const bool gone = sh.typeLinesGone.erase(name) != 0;
+        if (const auto kept = sh.typeIndex.find(name); kept != sh.typeIndex.end())
+        {
+          const std::string_view old = sh.typeLines[kept->second].line;
+          if (old == std::string_view(entry).substr(0, entry.size() - 1))
+            continue; // (the same line: a closure laid out again by its function, emitted again)
+          if (!gone)
+          {
+            firstUses.push_back(std::move(entry));
+            continue;
+          }
+          changes.takeOut(std::string_view(old.data(), old.size() + 1));
+          typesChanged.push_back(name);
+        }
+        changes.putIn(std::move(entry));
+      }
+      else if (line && entry.starts_with("declare "))
+      {
+        changes.putIn(std::move(entry));
+        declared = true;
+      }
+      else
+        firstUses.push_back(std::move(entry));
+    }
+    for (auto& [name, entries] : globals)
+    {
+      std::string lines;
+      for (const std::string& entry : entries)
+        lines += entry;
+      const std::string comdat = "$" + name.substr(1) + " = comdat any\n";
+      const KeptGlobal kept = keptGlobal(sh, name);
+      const bool gone = sh.globalsGone.erase(name) != 0;
+      if (sh.typeLines.empty() || entries.size() > 2 || !lines.starts_with(comdat) || lines.size() == comdat.size() || (!kept.definition.empty() && !gone))
+      {
+        if (kept.definition.empty() || kept.definition != std::string_view(lines).substr(std::min(lines.size(), comdat.size())))
+          firstUses.push_back(std::move(lines));
+        continue;
+      }
+      const std::string_view definition = std::string_view(lines).substr(comdat.size());
+      if (kept.definition == definition)
+        continue;
+      if (!kept.definition.empty())
+      {
+        changes.takeOut(kept.comdat);
+        changes.takeOut(kept.definition);
+        std::string_view ignored;
+        auto elsewhere = [&](std::string_view line) { return Emitter::externalDeclarationOf(line.substr(0, line.size() - 1), ignored); };
+        if (elsewhere(kept.definition) != elsewhere(definition))
+          globalsRetyped.push_back(name);
+      }
+      for (std::string& entry : entries)
+        changes.putIn(std::move(entry));
+      globalsMade.push_back(name);
+    }
+    if (sh.shared.entries.size() > sharedEntriesBefore)
+      firstUses.insert(firstUses.end(), sh.shared.entries.begin() + ptrdiff_t(sharedEntriesBefore), sh.shared.entries.end());
+    if (!firstUses.empty())
+    {
+      std::sort(firstUses.begin(), firstUses.end());
+      out.declined = std::to_string(firstUses.size()) + " first use(s) added to the shared declarations, the first: " + cut(firstUses.front());
+      return out;
+    }
+    everyModule = everyModule || (!sh.homeGlobals && (declared || !globalsMade.empty()));
+    declarationsAgain = !changes.changes.empty();
+    changes.make(e);
+    for (const std::string& name : globalsMade)
+    {
+      assembleHome(name);
+      if (name.starts_with("@."))
+      {
+        const Shared::LiteralShard& shard = sh.literalShard(name);
+        for (unsigned k = 0; k < shard.modules.size(); ++k)
+          if (shard.modules[k].count(name))
+            declarationModules.push_back(k);
+      }
+    }
+    // (the types whose lines name a changed one's, whatever the depth: a module that names one of them takes its line too)
+    if (!typesChanged.empty())
+    {
+      std::vector<char> takes(sh.typeLines.size(), 0);
+      std::vector<std::string_view> all;
+      auto take = [&](size_t t)
+      {
+        takes[t] = 1;
+        const std::string_view line = sh.typeLines[t].line;
+        all.push_back(line.substr(0, line.find(" = type ")));
+      };
+      for (const std::string& name : typesChanged)
+        take(sh.typeIndex.find(name)->second);
+      for (bool more = true; more;)
+      {
+        more = false;
+        for (size_t t = 0; t < sh.typeLines.size(); ++t)
+          if (!takes[t] && std::any_of(sh.typeLines[t].uses.begin(), sh.typeLines[t].uses.end(), [&](uint32_t used) { return takes[used] != 0; }))
+          {
+            take(t);
+            more = true;
+          }
+      }
+      typesChanged.assign(all.begin(), all.end());
+      // (a C function's `declare` line names the class it gives by a pointer, `ptr sret(%struct.X)`: no text of a module's own)
+      const std::unordered_set<std::string_view> names(all.begin(), all.end());
+      auto namedIn = [&](const NameKeyMap<std::string>& declarations)
+      {
+        constexpr size_t together = 4096;
+        std::atomic<bool> named{false};
+        onParts(declarations.size() / together + 1, [&](size_t part)
+        {
+          for (size_t i = part * together; i < std::min(declarations.size(), (part + 1) * together); ++i)
+            if (const std::string& line = declarations.begin()[i].second; line.find("sret(%") != std::string::npos)
+              Emitter::typeNamesIn(line, [&](std::string_view name)
+              {
+                if (names.count(name))
+                  named = true;
+              });
+        });
+        return named.load();
+      };
+      if (std::any_of(all.begin(), all.end(), [](std::string_view name) { return name.starts_with("%struct."); }))
+        everyModule = everyModule || namedIn(sh.declareLines) || namedIn(sh.requestDeclarations);
+    }
+    if (!typesChanged.empty() || !globalsRetyped.empty())
+    {
+      std::vector<std::string> asked = typesChanged;
+      asked.insert(asked.end(), globalsRetyped.begin(), globalsRetyped.end());
+      const std::vector<std::vector<char>> namedBy = textsNaming(asked);
+      for (size_t part = 0; part < namedBy.size(); ++part)
+        for (size_t i = 0; i < asked.size(); ++i)
+          if (namedBy[part][i])
+          {
+            // (a constant's definition that names such a type: the modules that name the constant take the type's line)
+            if (part < sh.moduleCount)
+              declarationModules.push_back(unsigned(part));
+            else if (i < typesChanged.size())
+              everyModule = true;
+          }
+    }
+    if (everyModule)
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        declarationModules.push_back(k);
   }
   // (the classes whose member functions with code changed: defined again, unless prepareModuleTexts did above; and the homes
   // made again without the classes whose definitions went with their layouts, which prepareModuleTexts did only where a new
   // type line called it after them)
-  // And a class this build names whose definition an earlier build dropped (Shared::debugClassesUndefined): laid out again, its
-  // type line is the one the shared declarations kept, so no new type line called prepareModuleTexts for it.
-  bool undefinedNamed = false;
-  for (uint64_t key : sh.debugClassesUndefined)
-    if (const Shared::DebugTypeText* entry = sh.findDebugType(key); entry && entry->generation == sh.debugGeneration)
-      undefinedNamed = true;
-  if ((classesNamedAgain && !layoutsReplaced && newTypes.empty()) || ((!debugClassesDropped.empty() || undefinedNamed) && newTypes.empty()))
+  // And a class that no definition was made for yet, or one that went with its layout in an earlier build, which this build names: laid
+  // out by a function that names it nowhere (its member functions inlined until now) or laid out again, its type line is in the shared
+  // declarations already, so no new type line called prepareModuleTexts for it.
+  bool firstNamed = false;
+  for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (uint64_t key : shard.classesNamed)
+      if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type && it->second.generation == sh.debugGeneration)
+        firstNamed = firstNamed || it->second.definitionGeneration == UINT32_MAX;
+  }
+  if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
     e.homeDebugClasses();
   // A class whose definition went and that no emission of this build named again: its home loses the definition.
   for (uint64_t key : debugClassesDropped)
@@ -5487,20 +7115,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       sh.unassembled.resize(sh.moduleCount);
       sh.unassembled[key % sh.moduleCount] = true;
-      sh.debugClassesUndefined.insert(key);
     }
-  std::erase_if(sh.debugClassesUndefined, [&](uint64_t key) { return sh.debugClassesDefined.count(key) != 0; });
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
-  for (unsigned k = 0; k < sh.moduleCount; ++k)
+  std::vector<char> textChanged(sh.moduleCount, 0), linesChanged(sh.moduleCount, 0); // (which, and linesOnly: set by the threads)
+  onParts(sh.moduleCount, [&](size_t k)
   {
+    // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's.
+    // The kept ones, hundreds of thousands, are outlines since the build that made them.)
+    if (!sh.definitionTexts)
+      for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
+        Shared::outlineText(sh.definitions[k][i], sh.fullDebugInfo);
     Dropped& was = dropped[k];
     std::vector<Shared::Definition>& defs = sh.definitions[k];
     std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
-    bool declared = !sh.moduleDecls[k].entries.empty(); // a first use declared something in this module
+    // (a first use declared something in this module, or a table of a class taken out went from it)
+    bool declared = !sh.moduleDecls[k].entries.empty() || !tablesTakenOut[k].empty();
     if (was.definitions.empty() && was.owned.empty() && defs.size() == was.keptDefinitions && owned.size() == was.keptOwned && !declared &&
         !layoutsReplaced)
-      continue;
+      return;
     // The new definitions sorted and merged in among the kept ones (as from scratch, all in order).
     auto byText = [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; };
     std::sort(defs.begin() + was.keptDefinitions, defs.end(), byText);
@@ -5521,25 +7154,90 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // (its definitions the same but for their debug lines, its owned entries but for their lines; without --debug-info its
       // definitions are the same, and its assert lines' constants changed alone)
       if (!same && !layoutsReplaced && sh.patchableLines)
-        linesOnly[k] = sameButLines(was.definitions, defs.begin() + was.keptDefinitions, defs.end()) && sameButLines(was.owned, ownedNow);
+        linesChanged[k] = sameButLines(was.definitions, defs.begin() + was.keptDefinitions, defs.end()) && sameButLines(was.owned, ownedNow);
     }
-    std::inplace_merge(defs.begin(), defs.begin() + was.keptDefinitions, defs.end(), byText);
-    if (same && !layoutsReplaced)
-      continue; // its text would be the one it has
-    which.push_back(k);
-    // The module's declarations again: those kept, those a first use added now (kept from here on),
-    // and its functions' own.
-    std::vector<std::string>& kept = sh.keptModuleEntries[k];
-    kept.insert(kept.end(), sh.moduleDecls[k].entries.begin(), sh.moduleDecls[k].entries.end());
-    dropSharedLiterals(sh, kept);
-    forgetConstants(emitters, dropUnusedLiterals(sh, k, kept));
-    dropUnusedTables(sh, k, kept);
-    std::vector<std::string> entries = kept;
-    appendOwnedEntries(sh, k, entries);
-    sh.moduleDecls[k].entries = std::move(entries);
-    sh.moduleDecls[k].text.clear();
-    sh.moduleDecls[k].finish();
+    mergeIn(defs, was.keptDefinitions, byText);
+    textChanged[k] = !same || layoutsReplaced; // (else its text would be the one it has)
+  });
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    if (textChanged[k])
+    {
+      which.push_back(k);
+      linesOnly[k] = linesChanged[k];
+    }
+  // (the modules that what changed in the shared declarations, or an edited enumeration's debug type, changes, whatever their
+  // definitions: above)
+  for (const std::vector<unsigned>* more : {&declarationModules, &enumDebugModules})
+    for (unsigned k : *more)
+      if (k < sh.moduleCount && std::find(which.begin(), which.end(), k) == which.end())
+      {
+        which.push_back(k);
+        linesOnly[k] = false;
+      }
+  // Each of those modules' declarations again: those kept, those a first use added now (kept from here on), and its functions'
+  // own. Each module's on the threads, as a build from scratch finishes them: a module's step touches its own lists, the literals'
+  // shards under their locks; the emitters' constant caches lose the literals dropped once all are done. (Until 2026-12-14 one
+  // module after another: the game's edit that adds a data member to Inserter makes 16 modules' declarations again, and its
+  // codegen took 1.73 s, now 1.22 s, with --check on 4 threads.)
+  {
+    std::vector<std::vector<std::string>> literalsDropped(which.size());
+    std::atomic<size_t> next{0};
+    std::atomic<bool> outOfMemory{false};
+    auto declsAgain = [&](unsigned)
+    {
+      try
+      {
+        for (size_t i; (i = next++) < literalsDropped.size();)
+        {
+          unsigned k = which[i];
+          std::vector<std::string>& kept = sh.keptModuleEntries[k];
+          kept.insert(kept.end(), sh.moduleDecls[k].entries.begin(), sh.moduleDecls[k].entries.end());
+          dropSharedLiterals(sh, k, kept);
+          literalsDropped[i] = dropUnusedLiterals(sh, k, kept);
+          dropUnusedTables(sh, k, kept);
+          std::vector<std::string> entries = kept;
+          appendOwnedEntries(sh, k, entries);
+          sh.moduleDecls[k].entries = std::move(entries);
+          sh.moduleDecls[k].text.clear();
+          sh.moduleDecls[k].finish();
+        }
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true; // (thrown again below, on this thread, as the loop on one thread threw it)
+      }
+    };
+    onThreads(std::max(1u, std::min(session.threads, unsigned(which.size()))), declsAgain);
+    if (outOfMemory)
+      throw std::bad_alloc();
+    for (const std::vector<std::string>& keys : literalsDropped)
+      forgetConstants(emitters, keys);
   }
+  // A table of a class taken out (tablesTakenOut, above) that a text the module keeps names, and that no emission gave it again:
+  // codegen in full (none is expected: what stored or named the tables named the class).
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    for (const std::string& name : tablesTakenOut[k])
+    {
+      if (sh.vtablesIn[k].count(name))
+        continue;
+      bool named = false;
+      auto names = [&](std::string_view text)
+      {
+        irNamesIn(text, [&](size_t at, size_t length) { named = named || text.substr(at, length) == name; });
+      };
+      for (const Shared::Definition& d : sh.definitions[k])
+        for (auto [at, length] : d.names)
+          named = named || std::string_view(d.text).substr(at, length) == name;
+      for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+        names(o.text);
+      for (const std::string& entry : sh.keptModuleEntries[k])
+        names(entry);
+      if (named)
+      {
+        out.declined = "the table " + name + " of a class an edit took out, which module " + std::to_string(k) + "'s kept code names";
+        return out;
+      }
+    }
   // A destructor helper that went with a type taken out (goneHelpers) and that a module's text names now, nothing having made it
   // again: codegen in full. Asked once the modules are assembled: a removed class's vtable that names its helper goes from them
   // there (dropUnusedTables). Such a text: a class instance taken out whose static member is destroyed at exit,
@@ -5584,20 +7282,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (t && sh.homedGlobals.count(name) && sh.debugGlobals.count(debugGlobalKey(name)))
         e.debugGlobal(name, def, t); // (one whose line changed is noted: Shared::debugGlobalsRemade, below)
     };
-    for (auto& [decl, name] : sh.globals)
-    {
-      if (decl->kind != NodeKind::VariableDecl)
-        continue;
-      VariableDecl* def = e.variableDefinition(static_cast<VariableDecl*>(decl));
-      if (def && movedFiles.count(def->file))
-        lineAgain(name, def, e.global.typeOfDecl(decl));
-    }
+    auto moved = [&](const VariableDecl* def) { return def && movedFiles.count(def->file) != 0; };
+    for (auto* entry : entriesWhere(sh.globals, [&](auto& global)
+         {
+           return global.first->kind == NodeKind::VariableDecl && moved(e.variableDefinition(static_cast<VariableDecl*>(global.first)));
+         }))
+      lineAgain(entry->second, e.variableDefinition(static_cast<VariableDecl*>(entry->first)), e.global.typeOfDecl(entry->first));
     for (auto& [name, member] : sh.instanceGlobalMembers)
-    {
-      VariableDecl* def = e.variableDefinition(member.first, member.second);
-      if (def && movedFiles.count(def->file))
+      if (VariableDecl* def = e.variableDefinition(member.first, member.second); moved(def))
         lineAgain(name, def, e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
-    }
   }
   // --debug-info: a global whose metadata this build made otherwise than it was (Emitter::debugGlobal: its line made again above,
   // or the global emitted again) has its home module assembled again, whose text names that metadata by its key alone
@@ -5632,8 +7325,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [helper, t] : sh.describedDestructors)
     {
       Decl* def = t->decl ? e.global.definitionOf(t->decl) : nullptr;
+      if (!def || !movedFiles.count(def->file))
+        continue;
       auto home = sh.definedIn.find(helper);
-      if (!def || !movedFiles.count(def->file) || home == sh.definedIn.end())
+      if (home == sh.definedIn.end())
         continue;
       size_t line = e.generatedDestructorLine(t);
       if (!line)
@@ -5662,19 +7357,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.erroringInstances = std::move(erroringInstances);
   sh.unassembled.resize(sh.moduleCount);
   sh.unassembledInputs.resize(sh.moduleCount);
-  // (a function emitted again with another declare line, its return type changed under the same name: the pieces that declare
-  // it take that line by its name, Shared::takenTextChanges)
-  for (const auto& [name, line] : droppedDeclarations)
-    if (auto now = sh.declareLines.find(name); now != sh.declareLines.end() && now->second != line)
-    {
-      sh.takenTextChanged = true;
-      break;
-    }
-  if (sh.takenTextChanged.exchange(false))
-    ++sh.takenTextChanges;
-  // A debug build in pieces, its pieces each taken by its inputs (pieceInputsOf): not with the release's placement, which
-  // moves definitions between modules (Emitter::placeShortDefinitions), nor once layouts were replaced.
-  const bool byInputs = sh.splitPieces && !sh.importableModules && !sh.reachShared && !layoutsReplaced;
+  // A debug build in pieces, its pieces each taken by its inputs (pieceInputsOf) and trace (Shared::PieceTrace): not with the
+  // release's placement, which moves definitions between modules (Emitter::placeShortDefinitions).
+  const bool byInputs = sh.splitPieces && !sh.importableModules && !sh.reachShared;
   if (errors || !assembleModules || !unreachedNow.empty())
   {
     // Nothing assembled (a build with errors writes no module, nor does a check: assembleModules false; nor one that left
@@ -5767,28 +7452,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.unassembled.assign(sh.moduleCount, false);
   sh.unassembledInputs.assign(sh.moduleCount, false);
   // A module changed: its pieces assembled again (the one whose text is the same keeps its object), in a debug build in pieces
-  // those whose inputs changed since their last assembly (pieceInputsOf). The body edit of a function assembled its module's
-  // three pieces again, two of them only to find them the same: the game's Linux debug build on 4 cores, 0.24 to 0.28 s of the
-  // edit's 0.33 to 0.39 s of codegen, for an instance piece of 52 MB and a program piece of 29 MB (2026-12-07).
-  // KPP_CHECK_PIECES: those whose inputs are the same are assembled too, and each one's text compared with its last.
+  // those whose inputs changed since their last assembly (pieceInputsOf), or a text their trace took (pieceTraceStands). The
+  // body edit of a function assembled its module's three pieces again, two of them only to find them the same: the game's Linux
+  // debug build on 4 cores, 0.24 to 0.28 s of the edit's 0.33 to 0.39 s of codegen, for an instance piece of 52 MB and a program
+  // piece of 29 MB (2026-12-07). KPP_CHECK_PIECES: those whose inputs are the same are assembled too, and each one's text compared
+  // with its last.
   const unsigned outputs = sh.outputModules();
-  std::vector<uint64_t> inputs;
-  if (byInputs)
-  {
-    inputs.assign(outputs, 0);
-    sh.pieceInputs.resize(outputs, 0);
-    const uint64_t shared = pieceSharedInputs(sh);
-    std::atomic<size_t> nextInputs{0};
-    auto take = [&](unsigned t)
-    {
-      for (size_t i; (i = nextInputs++) < which.size();)
-        pieceInputsOf(*emitters[t], sh, which[i], shared, inputs);
-    };
-    onThreads(std::max(1u, std::min(session.threads, unsigned(which.size()))), take);
-  }
-  const bool checkPieces = byInputs && getenv("KPP_CHECK_PIECES");
-  std::vector<unsigned> assembled, compared; // (compared: KPP_CHECK_PIECES' pieces whose inputs are the same)
-  for (unsigned k : which)
+  auto piecesOf = [&](unsigned k)
   {
     std::vector<unsigned> pieces{k};
     if (sh.splitPieces)
@@ -5797,27 +7467,62 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (unsigned i : editPiecesOf(sh, k))
         pieces.push_back(i);
     }
-    for (unsigned i : pieces)
-      if (!byInputs || everyPiece[k] || inputs[i] != sh.pieceInputs[i])
+    return pieces;
+  };
+  std::vector<uint64_t> inputs;
+  std::vector<char> stands; // (per output piece: its inputs and trace are those of its last assembly)
+  if (byInputs)
+  {
+    inputs.assign(outputs, 0);
+    stands.assign(outputs, 0);
+    sh.pieceInputs.resize(outputs, 0);
+    sh.pieceTraces.resize(outputs);
+    sh.takenTextsHashed = false;
+    if (which.size() * 8 > sh.moduleCount)
+      hashTakenTexts(sh, session.threads);
+    const uint64_t shared = pieceSharedInputs(sh, session.threads);
+    std::atomic<size_t> nextInputs{0};
+    auto take = [&](unsigned t)
+    {
+      for (size_t i; (i = nextInputs++) < which.size();)
+      {
+        pieceInputsOf(*emitters[t], sh, which[i], shared, inputs);
+        for (unsigned piece : piecesOf(which[i]))
+          stands[piece] = inputs[piece] == sh.pieceInputs[piece] && pieceTraceStands(sh, sh.pieceTraces[piece]);
+      }
+    };
+    onThreads(std::max(1u, std::min(session.threads, unsigned(which.size()))), take);
+  }
+  const bool checkPieces = byInputs && getenv("KPP_CHECK_PIECES");
+  std::vector<unsigned> assembled, compared; // (compared: KPP_CHECK_PIECES' pieces whose inputs are the same)
+  for (unsigned k : which)
+    for (unsigned i : piecesOf(k))
+      if (!byInputs || everyPiece[k] || !stands[i])
         assembled.push_back(i);
       else if (checkPieces)
         compared.push_back(i);
-  }
   const size_t toAssemble = assembled.size();
   assembled.insert(assembled.end(), compared.begin(), compared.end());
   out.modules.resize(outputs);
   out.changedModules.assign(outputs, false);
-  std::optional<PieceSources> sources;
-  if (sh.splitPieces)
-    sources = pieceSources(sh, false);
+  std::optional<PieceSources> sources =
+      prepareAssembly(sh, session.threads, size_t(std::count_if(assembled.begin(), assembled.end(), [&](unsigned i)
+      {
+        return !sh.splitPieces || (i >= sh.moduleCount && i < 2 * sh.moduleCount); // (instance pieces: outputPieces)
+      })));
   std::vector<std::string> pieceErrors(assembled.size());
+  std::vector<Shared::PieceTrace> traces(byInputs ? outputs : 0);
   std::atomic<size_t> nextModule{0};
+  if (sh.form != ModuleForm::Text)
+    out.pieces.resize(outputs);
   auto assemble = [&](unsigned t)
   {
     for (size_t i; (i = nextModule++) < assembled.size();)
-      out.modules[assembled[i]] = outputText(*emitters[t], assembled[i], session.prefix, sources ? &*sources : nullptr, &pieceErrors[i]);
+      outputModule(*emitters[t], assembled[i], session.prefix, sources ? &*sources : nullptr, &pieceErrors[i], byInputs ? &traces[assembled[i]] : nullptr,
+                   false, out.modules[assembled[i]], out.pieces.empty() ? nullptr : &out.pieces[assembled[i]]);
   };
   onThreads(std::max(1u, std::min(session.threads, unsigned(assembled.size()))), assemble);
+  sh.headNames = {};
   for (const std::string& errors : pieceErrors)
     if (!errors.empty())
     {
@@ -5827,26 +7532,36 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (checkPieces)
   {
     sh.pieceTexts.resize(outputs, 0);
+    std::vector<char> same(outputs, 0);
     for (size_t n = toAssemble; n < assembled.size(); ++n)
     {
       unsigned i = assembled[n];
-      if (uint64_t h = NameHash::hash(out.modules[i].data(), out.modules[i].size()); sh.pieceTexts[i] && h != sh.pieceTexts[i])
+      const ModulePieces* pieces = out.pieces.empty() ? nullptr : &out.pieces[i];
+      if (uint64_t h = handedHash(out.modules[i], pieces); sh.pieceTexts[i] && h != sh.pieceTexts[i])
         fprintf(stderr, "kpp: KPP_CHECK_PIECES: output module %u's text changed, yet what it is assembled from is what it was\n", i);
       else
-        out.modules[i].clear(); // (the same: it keeps its object, as a piece not assembled does)
+      {
+        same[i] = 1; // (the same: it keeps its object, as a piece not assembled does)
+        out.modules[i].clear();
+        if (pieces)
+          out.pieces[i] = {};
+      }
     }
-    std::erase_if(assembled, [&](unsigned i) { return out.modules[i].empty(); });
+    std::erase_if(assembled, [&](unsigned i) { return same[i] != 0; });
   }
   out.foldSeconds = foldSeconds;
   for (unsigned i : assembled)
   {
     out.changedModules[i] = true;
     if (byInputs)
+    {
       sh.pieceInputs[i] = inputs[i];
+      sh.pieceTraces[i] = std::move(traces[i]);
+    }
     else if (i < sh.pieceInputs.size())
       sh.pieceInputs[i] = 0; // (assembled otherwise: its next assembly by its inputs takes it again)
     if (checkPieces)
-      sh.pieceTexts[i] = NameHash::hash(out.modules[i].data(), out.modules[i].size());
+      sh.pieceTexts[i] = handedHash(out.modules[i], out.pieces.empty() ? nullptr : &out.pieces[i]);
   }
   out.linesOnlyModules.assign(outputs, false);
   for (unsigned k : which)

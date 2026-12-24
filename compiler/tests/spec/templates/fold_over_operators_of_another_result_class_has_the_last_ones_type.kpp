@@ -1,0 +1,17 @@
+// spec: a fold over operators that return another class than they take has the type of its last step ([expr.prim.fold] 2: the chain of operators it stands for), the initial value's class (`(a + ... + others)` of an Acc whose `+` gives a Proxy) when the pack is empty
+// until 2026-12-22 the fold had its initial value's type: "initialising a Acc from a Proxy whose type the checker left open"
+struct Proxy { i32 v; };
+struct Acc { i32 v; };
+struct Other { i32 v; };
+Proxy operator+(const Acc& a, const Other& b) { return Proxy{a.v * 10 + b.v}; }
+Proxy operator+(const Proxy& a, const Other& b) { return Proxy{a.v * 100 + b.v}; }
+i64 operator*(const Other& a, i64 b) { return a.v * 10 + b; }
+template<class... Ts> i32 left(Ts... others) { Acc a{7}; auto r = (a + ... + others); return r.v; }
+template<class... Ts> i64 right(Ts... others) { auto r = (others * ... * i64(3)); return r; }
+template<class... Ts> usize sizeOfIt(Ts... others) { return sizeof((others * ... * i64(3))); }
+template<class... Ts> i32 kept(Ts... others) { Acc a{5}; return (a + ... + others).v; }
+i32 main()
+{
+  std::println(left(Other{1}, Other{2}), " ", left(Other{1}), " ", right(Other{1}, Other{2}), " ", sizeOfIt(Other{1}), " ", kept());
+  return 0;
+}

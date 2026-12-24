@@ -98,9 +98,15 @@ namespace platform
     return result;
   }
 
-  // The C stream of the file a wide name names, binary, to read or to write (the file streams', io/Stream.kpp): its
+  // The C stream of the file a wide name names, opened in fopen's mode (the file streams', io/FileStreams.kpp): its
   // UTF-16 as it is, _wfopen's.
-  FILE* openWide(const wchar_t* name, bool write) { return win32::_wfopen(name, write ? L"wb" : L"rb"); }
+  FILE* openWide(const wchar_t* name, const char* mode)
+  {
+    wchar_t wideMode[8] = {};
+    for (i32 i = 0; i < 7 && mode[i] != '\0'; ++i)
+      wideMode[i] = (wchar_t)mode[i];
+    return win32::_wfopen(name, wideMode);
+  }
 
   // A UTF-8 copy getenv handed out, kept until its variable changes. A program reads few variables:
   // a list, with no container instantiated for every program. Never destroyed: a global's
@@ -260,6 +266,10 @@ namespace platform
   // FindFirstFile and FindNextFile.
   class DirectoryReader
   {
+    void* find = invalidHandle;
+    Win32FindData data;
+    bool pending = false; // data holds an entry next() has not given yet
+
   public:
     DirectoryReader() {}
     DirectoryReader(const DirectoryReader&) = delete;
@@ -319,11 +329,6 @@ namespace platform
         return true;
       }
     }
-
-  private:
-    void* find = invalidHandle;
-    Win32FindData data;
-    bool pending = false; // data holds an entry next() has not given yet
   };
 
   // A path a Win32 function writes (its size, its buffer -> the length, or the size it needs).

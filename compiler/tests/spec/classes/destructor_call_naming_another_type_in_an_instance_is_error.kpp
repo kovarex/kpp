@@ -1,0 +1,27 @@
+// spec: an explicit destructor call in a template names its object's type in every instance: `object->~U()` and `object.~Other()` with an object of another type are errors where the instance is, and a call that is no valid expression in a requirement ([expr.prim.id.dtor]); clang and g++ refuse each
+// error: destructor_call_naming_another_type_in_an_instance_is_error.kpp:11: error: the destructor of Other is called on an object of another type, Mine: `~T` names the object's own type ([expr.prim.id.dtor]) (in T = Mine, U = Other)
+// error: destructor_call_naming_another_type_in_an_instance_is_error.kpp:16: error: the destructor of Other is called on an object of another type, Mine: `~T` names the object's own type ([expr.prim.id.dtor]) (in T = Mine)
+// found beside destructor_call_naming_another_type_is_error (2026-12-21): each ran ~Mine, silently, and the requirement held
+struct Mine { ~Mine() { std::println("mine"); } };
+struct Other { ~Other() { std::println("other"); } };
+template<typename T, typename U> concept Destroys = requires(T* object) { object->~U(); };
+template<typename T, typename U>
+void destroy(T* object)
+{
+  object->~U();
+}
+template<typename T>
+struct Keep
+{
+  static void end(T& object) { object.~Other(); }
+};
+static_assert(Destroys<Mine, Mine> && Destroys<int, int> && Destroys<Other, const Other>);
+static_assert(!Destroys<Mine, Other> && !Destroys<int, Mine> && !Destroys<int, long> && !Destroys<Mine, Mine&>);
+int main()
+{
+  destroy<Mine, Mine>(new Mine());
+  destroy<Mine, Other>(new Mine());
+  Keep<Other>::end(*new Other());
+  Keep<Mine>::end(*new Mine());
+  return 0;
+}

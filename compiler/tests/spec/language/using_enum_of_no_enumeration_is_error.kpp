@@ -1,0 +1,64 @@
+// spec: `using enum` names an enumeration that is defined, as in C++ ([enum.udecl] 1): one of a name that is not declared, of a class, an instance of a class template, a variable, a function, a namespace or an alias of another type, and one of an enumeration that is only declared are errors where they are written, at a namespace's scope, a class's and a block's: a name it was to bring is not left to whatever else of it is visible, here the global Busy
+// found beside language/using_declaration_of_an_undeclared_global_name_is_error (2026-12-22): none of them said anything
+// error: using_enum_of_no_enumeration_is_error.kpp:33: error: 'Mdoe' is not declared
+// error: using_enum_of_no_enumeration_is_error.kpp:39: error: 'Nothing' is not declared
+// error: using_enum_of_no_enumeration_is_error.kpp:40: error: 'shop::Nothing' is not declared
+// error: using_enum_of_no_enumeration_is_error.kpp:41: error: Shape has no member 'Nothing'
+// error: using_enum_of_no_enumeration_is_error.kpp:46: error: `using enum` names an enumeration, and 'Shape' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:47: error: `using enum` names an enumeration, and 'Crate' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:52: error: `using enum` names an enumeration, and 'busy' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:53: error: `using enum` names an enumeration, and 'work' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:54: error: `using enum` names an enumeration, and 'shop' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:55: error: `using enum` names an enumeration, and 'Shape::Number' is none
+// error: using_enum_of_no_enumeration_is_error.kpp:56: error: `using enum` brings an enumeration's enumerators, and 'Later' is only declared (no definition in the program)
+enum class Mode : u8 { Idle, Busy };
+enum class Later : u8;
+
+struct Shape
+{
+  using Number = i32;
+
+  i32 sides = 3;
+};
+
+template <typename T> struct Crate { T value = T(1); };
+
+const i32 Busy = 40;
+i32 busy = 5;
+
+namespace shop { i32 open = 1; }
+
+i32 work()
+{
+  using enum Mdoe;
+  return i32(Busy);
+}
+
+namespace undeclared
+{
+  using enum ::Nothing;
+  using enum shop::Nothing;
+  using enum Shape::Nothing;
+}
+
+struct InClass
+{
+  using enum Shape;
+  using enum Crate<i32>;
+};
+
+i32 inBlock()
+{
+  using enum busy;
+  using enum work;
+  using enum shop;
+  using enum Shape::Number;
+  using enum Later;
+  return busy;
+}
+
+i32 main()
+{
+  std::println(work(), " ", inBlock(), " ", i32(Mode::Busy), " ", sizeof(InClass), " ", Shape().sides, " ", Crate<i32>().value, " ", shop::open);
+  return 0;
+}

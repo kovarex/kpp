@@ -1,0 +1,89 @@
+// spec: a name behind `decltype(x)::` is a member of the class the decltype names, whatever the code around it calls so: a local or a parameter (in a constant evaluation too), the enumerators, using-declared overloads and nested classes of the instance it is written in; a function named so is called itself, not the one that overrides it. Every line is clang's and g++'s output of the C++ twin
+struct Holder
+{
+  static constexpr i32 value = 7;
+  static constexpr i32 get() { return 9; }
+  static i32 all[3];
+};
+i32 Holder::all[3] = {1, 2, 3};
+constexpr i32 local(i32 value) { Holder h; return decltype(h)::value * 100 + value; }
+constexpr i32 call(i32 get) { Holder h; return decltype(h)::get() * 100 + get; }
+
+class Base
+{
+public:
+  virtual i32 update() { return 1; }
+  virtual ~Base() = default;
+  i32 plain = 3;
+};
+class Derived : public Base
+{
+public:
+  i32 update() override { return 2; }
+  i32 both() { return decltype(Base())::update() * 10 + this.update(); }
+  i32 plain = 5;
+  i32 read() { return decltype(Base())::plain * 10 + this.plain; }
+};
+class More : public Derived
+{
+public:
+  i32 update() override { return 4; }
+};
+
+template<typename T>
+struct Store
+{
+  struct Item { T value; Item(i32 v) : value(T(v)) {} i32 size() const { return i32(sizeof(T)); } };
+  static i32 save(i32) { return i32(sizeof(T)); }
+};
+template<typename T>
+struct Extra { static i32 save(const char*) { return i32(sizeof(T)) + 100; } };
+template<typename T>
+struct Both : Store<T>, Extra<T>
+{
+  using Store<T>::save;
+  using Extra<T>::save;
+  enum { Count = sizeof(T) * 3 };
+  enum class Kind { A = sizeof(T), B };
+  template<typename U> void show()
+  {
+    Both<U> other;
+    Both<T> own;
+    std::println(decltype(other)::save(1), " ", decltype(other)::save("a"), " ", decltype(own)::save(1), " ", decltype(own)::save("a"), " ",
+                 typename decltype(other)::Item(3).size(), " ", typename decltype(own)::Item(3).size(), " ", typename Both<U>::Item(3).size());
+    i32 a = i32(decltype(other)::Count);
+    auto b = decltype(other)::Count;
+    constexpr i32 c = decltype(other)::Count + 1;
+    i32 d = decltype(other)::Count + 0;
+    i32 e = i32(decltype(other)::Kind::B);
+    std::println(a, " ", i32(b), " ", c, " ", d, " ", e);
+    i32 array[decltype(other)::Count] = {};
+    std::println(std::size(array));
+    switch (i32(sizeof(U)) * 3)
+    {
+      case decltype(other)::Count: std::println("other");
+      default: std::println("none");
+    }
+  }
+};
+template<typename T>
+struct Plain : Store<T>
+{
+  template<typename U> i32 show()
+  {
+    Both<U> other;
+    return decltype(other)::save("a") * 1000 + decltype(other)::save(1);
+  }
+};
+
+i32 main()
+{
+  constexpr i32 a = local(3);
+  constexpr i32 b = call(3);
+  More more;
+  std::println(a, " ", local(3), " ", b, " ", call(3), " ", more.both(), " ", more.read(), " ", decltype(Holder())::all[1]);
+  Both<i64>().show<i16>();
+  Both<i16>().show<i64>();
+  std::println(Plain<i32>().show<i16>());
+  return 0;
+}

@@ -1,0 +1,116 @@
+// spec: a UniquePtr whose deleter has state, a function's pointer, a lambda that captures, a class with members or a reference to a deleter, keeps the deleter given with the object beside the pointer, calls that one, and moves, swaps and converts it with the object, as std::unique_ptr does; one whose deleter has no state stays one pointer; until 2026-12-22 there was no constructor taking a deleter, and `UniquePtr<T, void(*)(T*)>(object)` compiled and called a null function's pointer in the end
+// found by: Blender's libraries, oneTBB's `std::unique_ptr<std::FILE, decltype(&close_file)>`, abseil's `std::unique_ptr<FILE, int (*)(FILE*)>(file, fclose)` and Blender's `std::unique_ptr<BVHTree, void (*)(BVHTree *)>`
+private struct Item
+{
+  i32 id;
+};
+
+private void drop(Item* item)
+{
+  std::println("drop ", item->id);
+  delete item;
+}
+
+private i32 give(Item* item)
+{
+  std::println("give ", item->id);
+  delete item;
+  return 0;
+}
+
+private class Counting
+{
+public:
+  Counting() {}
+  Counting(i32* count) : count(count) {}
+
+  void operator()(Item* item) const
+  {
+    if (this.count)
+      ++*this.count;
+    delete item;
+  }
+
+private:
+  i32* count = nullptr;
+};
+
+private class Base
+{
+public:
+  virtual ~Base() {}
+};
+
+private class Derived : public Base
+{
+public:
+  ~Derived() { std::println("~Derived"); }
+};
+
+private struct Plain
+{
+  void operator()(Item* item) const
+  {
+    std::println("plain ", item->id);
+    delete item;
+  }
+};
+
+i32 main()
+{
+  using ByFunction = std::UniquePtr<Item, void(*)(Item*)>;
+  {
+    ByFunction a(new Item{1}, drop);
+    ByFunction b(new Item{2}, &drop);
+    a.swap(b);
+    std::println(a->id, " ", (*b).id, " ", a.get_deleter() == b.get_deleter());
+    ByFunction c = move(a);
+    std::println(a == nullptr, " ", c->id);
+    b = move(c); // drops 1
+    b.reset(new Item{3}); // drops 2
+    Item* released = b.release();
+    std::println("released ", released->id, " ", !b);
+    b.reset(released);
+  }
+  {
+    std::UniquePtr<Item, i32(*)(Item*)> none(nullptr, give); // null: never given to it
+    std::UniquePtr<Item, i32(*)(Item*)> four(new Item{4}, give);
+    std::println(!none, " ", !four);
+  }
+  i32 count = 0;
+  {
+    auto counts = [&count](Item* item) {
+      ++count;
+      delete item;
+    };
+    std::UniquePtr<Item, decltype(counts)> a(new Item{5}, counts);
+    std::UniquePtr<Item, decltype(counts)> b = move(a);
+    std::UniquePtr<Item, Counting> c(new Item{6}, Counting(&count));
+    std::UniquePtr<Item, Counting> d(new Item{7}); // a Counting made without a count
+    d = move(c); // 7 goes to the old deleter, 6 to the one that came with it
+    std::println(count, " ", d->id);
+    Counting shared(&count);
+    std::UniquePtr<Item, Counting&> e(new Item{8}, shared);
+    std::println(&e.get_deleter() == &shared);
+  }
+  std::println(count);
+  {
+    auto destroy = [&count](Base* object) {
+      ++count;
+      delete object;
+    };
+    using Destroy = decltype(destroy);
+    std::UniquePtr<Derived, Destroy> derived(new Derived(), destroy);
+    std::UniquePtr<Base, Destroy> base = move(derived);
+    std::SharedPtr<Base> shared = move(base);
+    std::println(base == nullptr, " ", shared.use_count());
+  }
+  std::println(count);
+  {
+    std::UniquePtr<Item, Plain> plain(new Item{9}, Plain());
+    auto last = [](Item* item) { drop(item); };
+    std::UniquePtr<Item, decltype(last)> lambda(new Item{10}, last);
+    std::println(sizeof(plain) == sizeof(void*), " ", sizeof(lambda) == sizeof(void*), " ", sizeof(ByFunction) == 2 * sizeof(void*));
+  }
+  return 0;
+}

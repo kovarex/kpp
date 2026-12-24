@@ -1,0 +1,6 @@
+# The errors c_scope_header_lines_that_name_no_file_or_two's conversion fails with, one a line (a part of
+# the converter's output): interface.txt's side.h, the name of include/box/side.h and of include/internal/side.h, and its
+# include/box/sides.h, which no file is.
+error: interface.txt's side.h is the name of 2 files of the conversion (
+): name the interface header by its path, or its path's end
+error: interface.txt's include/box/sides.h names no file of the conversion

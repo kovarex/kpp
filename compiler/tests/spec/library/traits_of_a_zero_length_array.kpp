@@ -1,0 +1,24 @@
+// spec: the type traits of a zero-length array `T[0]` (the GNU extension clang takes) answer as clang's builtins do, which libc++'s std traits are: it is an object of no elements, so default-constructible, trivially and nothrow so, trivially destructible, trivially copyable, trivial, a POD, standard-layout and an aggregate as its element is; not empty, not a scalar, and not copy-constructible from another; isArray is false (clang's __is_array, which std::is_array is in libc++, says no for it); RemoveExtent and RemoveAllExtents give the element, Decay a pointer to it, and a pointer to it converts to a pointer to `T[]`, not back; `T[]` keeps its own answers (no object of it)
+// found by the Lyra thread K3 (2026-12-20): `T[0]` was `T[]` in kpp's types, so it answered as an array of no known bound (not default-constructible, not trivially destructible, not trivial), and isSame of the two was true
+struct WithDestructor
+{
+  ~WithDestructor() {}
+};
+
+i32 main()
+{
+  std::println(std::isArray<i32[0]>, " ", std::isArray<i32[]>, " ", std::isArray<i32[2]>);
+  std::println(std::isSame<std::RemoveExtent<i32[0]>, i32>, " ", std::isSame<std::RemoveAllExtents<i32[0]>, i32>, " ",
+               std::isSame<std::Decay<i32[0]>, i32*>);
+  std::println(std::isConvertible<i32 (&)[0], i32*>, " ", std::isConvertible<i32 (*)[0], i32 (*)[]>, " ",
+               std::isConvertible<i32 (*)[], i32 (*)[0]>);
+  std::println(std::isConstructible<i32[0]>, " ", std::isDefaultConstructible<i32[0]>, " ", std::isNothrowDefaultConstructible<i32[0]>, " ",
+               std::isTriviallyDefaultConstructible<i32[0]>, " ", std::isConstructible<WithDestructor[0]>, " ",
+               std::isConstructible<i32[0], i32 (&)[0]>);
+  std::println(std::isTriviallyDestructible<i32[0]>, " ", std::isTriviallyDestructible<WithDestructor[0]>);
+  std::println(std::isTriviallyCopyable<i32[0]>, " ", std::isTrivial<i32[0]>, " ", std::isPod<i32[0]>, " ", std::isStandardLayout<i32[0]>, " ",
+               std::isAggregate<i32[0]>, " ", std::isObject<i32[0]>, " ", std::isScalar<i32[0]>, " ", std::isEmpty<i32[0]>);
+  std::println(std::isConstructible<i32[]>, " ", std::isTriviallyDestructible<i32[]>, " ", std::isTriviallyDefaultConstructible<i32[]>);
+  std::println(sizeof(i32[0]), " ", alignof(i32[0]));
+  return 0;
+}

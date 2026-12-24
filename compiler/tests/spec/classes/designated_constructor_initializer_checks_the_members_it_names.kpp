@@ -1,0 +1,21 @@
+// spec: a constructor's initializer whose list names members, `plain{.c = 1.5f}`, gives each value to the member it names ([dcl.init.aggr] 3.1), an anonymous union's too, and checks it against that one's type; and an anonymous struct or union is one member of a list in order (`0 0 1.5 0 2.5 3 1 7.5 4`, as clang)
+// found reading designators of anonymous members (2026-12-22): "a brace initialization narrows float to int32", the value checked against the first member; and against the member after it for a value after an anonymous one
+struct Plain { i32 a; i32 b; f32 c; };
+struct Mixed { i32 a; union { i32 b; f32 c; }; i32 d; };
+
+struct Holder
+{
+  Holder() : plain{.c = 1.5f}, mixed{.c = 2.5f, .d = 3} {}
+
+  Plain plain;
+  Mixed mixed;
+};
+struct Fractions { i32 a; struct { f32 b; }; i32 c; };
+
+i32 main()
+{
+  Holder h;
+  Fractions f{1, {7.5f}, 4};
+  std::println(h.plain.a, " ", h.plain.b, " ", h.plain.c, " ", h.mixed.a, " ", h.mixed.c, " ", h.mixed.d, " ", f.a, " ", f.b, " ", f.c);
+  return 0;
+}

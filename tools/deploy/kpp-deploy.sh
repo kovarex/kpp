@@ -5,6 +5,9 @@
 # sha256sum, GNU stat) when those are missing. docs/build.md, "Deploying a kpp web app".
 #
 #   kpp-deploy.sh [VERSION]       install VERSION (a release's tag; the latest release without one)
+#   kpp-deploy.sh --if-new        install the latest release only if it is not installed and was not tried
+#                                 before: otherwise nothing, and no output (for a scheduled task, which
+#                                 mails what a run prints)
 #   kpp-deploy.sh --from FILE     install a package file (FILE.sha256 beside it) instead
 #   kpp-deploy.sh --migrate ...   also run the package's database migrations that are not applied
 #   kpp-deploy.sh --rollback      put back the program and static files the last install replaced
@@ -40,6 +43,9 @@ CONFIG_ENV=GORATING_CONFIG
 CONFIG_MODE=-rw-r-----
 CONFIG_GROUP=web
 STATE=/home/protected/deploy
+# Where releases are asked for and downloaded (another place only in test-deploy.sh, as file:// URLs).
+GITHUB=https://github.com
+GITHUB_API=https://api.github.com
 # The database client for migrations: a defaults file with the user, password, host and database
 # ("": the app has no database).
 DATABASE="mysql --defaults-extra-file=/home/protected/deploy/my.cnf"
@@ -144,11 +150,13 @@ rollback()
 }
 
 migrate=no
+if_new=no
 from=""
 version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --migrate) migrate=yes ;;
+    --if-new) if_new=yes ;;
     --from) shift; from=$1 ;;
     --rollback) lock; rollback; exit 0 ;;
     --status)
@@ -166,6 +174,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ "$if_new" = no ] || [ -z "$from$version" ] || fail "--if-new installs the latest release: no VERSION or --from with it"
+
 lock
 mkdir -p "$STATE/releases" || fail "cannot make $STATE/releases"
 
@@ -177,13 +187,19 @@ if [ -n "$from" ]; then
   rm -rf "$dir" && mkdir -p "$dir" && cp "$from" "$dir/$ASSET" && cp "$from.sha256" "$dir/$ASSET.sha256" || fail "cannot copy $from"
 else
   if [ -z "$version" ]; then
-    download "https://api.github.com/repos/$REPOSITORY/releases/latest" "$STATE/latest.json" || fail "cannot ask GitHub for $REPOSITORY's latest release"
+    download "$GITHUB_API/repos/$REPOSITORY/releases/latest" "$STATE/latest.json" || fail "cannot ask GitHub for $REPOSITORY's latest release"
     version=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$STATE/latest.json" | head -n 1)
     [ -n "$version" ] || fail "GitHub names no latest release of $REPOSITORY"
   fi
+  if [ "$if_new" = yes ]; then
+    # The installed release, or one that failed before (its failure was printed then), is not tried again.
+    [ "$version" = "$(cat "$STATE/current" 2> /dev/null || true)" ] && exit 0
+    [ "$version" = "$(cat "$STATE/tried" 2> /dev/null || true)" ] && exit 0
+    echo "$version" > "$STATE/tried" || fail "cannot write $STATE/tried"
+  fi
   dir=$STATE/releases/$version
   rm -rf "$dir" && mkdir -p "$dir" || fail "cannot make $dir"
-  base="https://github.com/$REPOSITORY/releases/download/$version"
+  base="$GITHUB/$REPOSITORY/releases/download/$version"
   download "$base/$ASSET" "$dir/$ASSET" && download "$base/$ASSET.sha256" "$dir/$ASSET.sha256" || fail "cannot download $version's $ASSET"
 fi
 expected=$(cut -d' ' -f1 < "$dir/$ASSET.sha256")

@@ -1,0 +1,21 @@
+// spec: std::ratioLess and its kin compare ratios whose cross products are past i64 (C++ [ratio.comparison] 2: an implementation may use other algorithms to avoid the overflow; libstdc++, libc++ and MSVC's library do)
+// found reading why programs of the comparison with C++ that name std::ratioLess began to work (2026-12-22): the wrapped products said 3037000500 / 1 < 1 / 3037000500
+using Big = std::Ratio<3037000500>;
+using Small = std::Ratio<1, 3037000500>;
+using Most = std::Ratio<9223372036854775807>;
+using NearlyMost = std::Ratio<9223372036854775807, 2>;
+using Least = std::Ratio<-9223372036854775807>;
+using NearlyOne = std::Ratio<9223372036854775806, 9223372036854775807>;
+using NearerOne = std::Ratio<9223372036854775805, 9223372036854775806>;
+static_assert(!std::ratioLess<Big, Small> && std::ratioLess<Small, Big> && std::ratioGreater<Big, Small>);
+static_assert(std::ratioLess<Least, Most> && std::ratioLess<Least, NearlyMost> && std::ratioLess<NearlyMost, Most>);
+static_assert(std::ratioLess<NearerOne, NearlyOne> && !std::ratioLess<NearlyOne, NearerOne> && !std::ratioLess<Most, Most>);
+static_assert(std::ratioLessEqual<Most, Most> && std::ratioGreaterEqual<Most, NearlyMost> && !std::ratioGreaterEqual<Least, Small>);
+static_assert(std::ratioLess<std::Ratio<-1, 3>, std::Ratio<-1, 4>> && std::ratioLess<std::Ratio<-1, 3>, std::Ratio<1, 4>>);
+static_assert(std::ratioLess<std::Ratio<-7, 2>, std::Ratio<-3>> && !std::ratioLess<std::Ratio<-3>, std::Ratio<-7, 2>>);
+static_assert(std::ratioLess<std::Milli, std::Centi> && !std::ratioLess<std::Kilo, std::Centi> && std::ratioLess<std::Ratio<0>, std::Atto>);
+int main()
+{
+  std::println(std::ratioLess<Big, Small>, " ", std::ratioLess<NearerOne, NearlyOne>, " ", std::ratioGreaterEqual<Least, Small>);
+  return 0;
+}

@@ -1,0 +1,136 @@
+// spec: what the body of a member function defined outside its class declares by a using-declaration, a using-directive, `using enum` or an alias is looked up from the class, as the rest of the body is ([basic.lookup.unqual] 7): the class's members, then the namespace around the class, before those of the namespace that the definition is written in, in the walk, the constant evaluator and code generation alike, in a lambda there, in a template's member and in a partial specialization's
+namespace names
+{
+  template<typename T> struct Cell { static constexpr i32 size = 1; static i32 made = 10; T value = 0; };
+  constexpr i32 first = 100;
+  i32 second() { return 100; }
+  enum class Kind : i8 { A = 1, B = 2 };
+}
+struct Inner { i32 value = 3; static i32 make() { return 4; } static constexpr i32 count = 5; };
+namespace outer
+{
+  namespace names
+  {
+    template<typename T> struct Cell { static constexpr i32 size = 2; static i32 made = 20; T value = 0; T other = 0; };
+    constexpr i32 first = 200;
+    i32 second() { return 200; }
+    enum class Kind : i32 { A = 3, B = 4 };
+  }
+  class Reader
+  {
+  public:
+    struct Inner { i8 value = 6; static i32 make() { return 7; } static constexpr i32 count = 8; };
+    i32 byDeclaration();
+    i32 byDirective();
+    i32 byAlias();
+    i32 byEnum();
+    i32 inLambda();
+    template<typename T> i32 ofTemplate(T value);
+  };
+  template<typename T> class Held
+  {
+  public:
+    struct Inner { T value = 9; static i32 make() { return 10; } static constexpr i32 count = 11; };
+    i32 byAlias();
+    i32 byDirective();
+  };
+  template<typename T> class Held<T*>
+  {
+  public:
+    struct Inner { T value = 12; T other = 13; static i32 make() { return 14; } static constexpr i32 count = 15; };
+    i32 byAlias();
+    i32 byDirective();
+  };
+}
+
+i32 outer::Reader::byDeclaration()
+{
+  using names::Cell;
+  using names::first;
+  using names::second;
+  static_assert(Cell<i32>::size == 2);
+  i32 table[first] = {};
+  Cell<i32>::made += 1;
+  return i32(sizeof(Cell<i32>)) * 10000 + Cell<i32>::size * 1000 + Cell<i32>::made + second() + i32(sizeof(table));
+}
+
+i32 outer::Reader::byDirective()
+{
+  using namespace names;
+  static_assert(Cell<i32>::size == 2);
+  i32 table[first] = {};
+  Cell<i32>::made += 1;
+  return i32(sizeof(Cell<i32>)) * 10000 + Cell<i32>::size * 1000 + Cell<i32>::made + second() + i32(sizeof(table));
+}
+
+i32 outer::Reader::byAlias()
+{
+  using Mine = Inner;
+  Mine mine;
+  static_assert(Mine::count == 8 && sizeof(Mine) == 1);
+  return i32(sizeof(Mine)) * 1000 + mine.value * 100 + Mine::make() * 10 + Mine::count;
+}
+
+i32 outer::Reader::byEnum()
+{
+  using enum names::Kind;
+  static_assert(sizeof(A) == 4);
+  return i32(A) * 10 + i32(B);
+}
+
+i32 outer::Reader::inLambda()
+{
+  using namespace names;
+  using Mine = Inner;
+  auto f = []() { return i32(sizeof(Cell<i32>)) + Cell<i32>::made + second() + first + Mine::make(); };
+  return f();
+}
+
+template<typename T> i32 outer::Reader::ofTemplate(T value)
+{
+  using namespace names;
+  using names::Kind;
+  using Mine = Inner;
+  Cell<T> cell;
+  cell.other = value;
+  return i32(sizeof(cell)) * 100 + i32(cell.other) + i32(Kind::A) + Mine::count;
+}
+
+template<typename T> i32 outer::Held<T>::byAlias()
+{
+  using Mine = Inner;
+  Mine mine;
+  return i32(sizeof(Mine)) * 1000 + i32(mine.value) * 100 + Mine::make() * 10 + Mine::count;
+}
+
+template<typename T> i32 outer::Held<T>::byDirective()
+{
+  using namespace names;
+  return Cell<T>::size * 1000 + first + second();
+}
+
+template<typename T> i32 outer::Held<T*>::byAlias()
+{
+  using Mine = Inner;
+  Mine mine;
+  return i32(sizeof(Mine)) * 1000 + i32(mine.value) * 100 + Mine::make() * 10 + Mine::count;
+}
+
+template<typename T> i32 outer::Held<T*>::byDirective()
+{
+  using names::first;
+  using names::Cell;
+  return Cell<T>::size * 1000 + first;
+}
+
+i32 main()
+{
+  outer::Reader reader;
+  std::println(reader.byDeclaration());
+  std::println(reader.byDirective());
+  std::println(reader.byAlias(), " ", reader.byEnum(), " ", reader.inLambda(), " ", reader.ofTemplate(i16(5)));
+  outer::Held<i16> held;
+  outer::Held<i16*> pointed;
+  std::println(held.byAlias(), " ", held.byDirective(), " ", pointed.byAlias(), " ", pointed.byDirective());
+  return 0;
+}

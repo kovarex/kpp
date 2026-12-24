@@ -1,0 +1,36 @@
+// cppinput: a `<` after a constant parameter of a template compares, also where the template arguments around it could be the
+// parameter's own, `std::Conditional<Index < 0, Argument<void>, std::Conditional<...>>` (Unreal's
+// TypedElementQueryFunctionArguments.h); a member template named like one of another object takes its arguments
+template<typename T> struct Argument { using Type = T; };
+template<i32 Index, typename... Args> struct InfoImpl {};
+template<i32 Index, typename Front, typename... Args>
+struct InfoImpl<Index, Front, Args...>
+{
+  using Type =
+    std::Conditional<Index < 0, Argument<void>,
+      std::Conditional<Index == 0, Argument<Front>,
+        typename InfoImpl<Index - 1, Args...>::Type>>;
+};
+template<i32 Index> struct InfoImpl<Index> { using Type = Argument<void>; };
+static_assert(std::isSame<InfoImpl<1, i32, bool, char>::Type, Argument<bool>>);
+static_assert(std::isSame<InfoImpl<-1, i32>::Type, Argument<void>>);
+static_assert(std::isSame<InfoImpl<4, i32>::Type, Argument<void>>);
+struct Source { template<i32 K> i32 count() const { return K * 2; } };
+template<i16 count, typename = std::EnableIf<count < 10, Argument<i32>>>
+i32 take(const Source& source, const Source* other)
+{
+  i32 size = count < 5 ? 1 : 2;
+  bool both = count < 5, more = size > (1);
+  return source.count<count>() + other->count<3>() + size * 100 + (both ? 1000 : 0) + (more ? 5000 : 0);
+}
+template<u32 Size> struct Buffer
+{
+  template<u32 Other> static constexpr bool fits = Size < Other;
+  using Wide = std::Conditional<Size < 4, std::IntegralConstant<i32, 1>, std::Conditional<Size < 8, std::IntegralConstant<i32, 2>, std::IntegralConstant<i32, 3>>>;
+};
+i32 main()
+{
+  Source source;
+  return take<4>(source, &source) == 8 + 6 + 100 + 1000 && take<7>(source, &source) == 14 + 6 + 200 + 5000 && Buffer<3>::fits<4> &&
+             !Buffer<4>::fits<4> && Buffer<3>::Wide::value == 1 && Buffer<7>::Wide::value == 2 && Buffer<9>::Wide::value == 3 ? 0 : 1;
+}

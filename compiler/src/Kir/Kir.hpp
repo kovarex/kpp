@@ -26,6 +26,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "ModulePieces.hpp"
 
 namespace kir
 {
@@ -375,8 +376,9 @@ namespace kir
     unsigned getElementContainingOffset(uint64_t offset) const;
   };
 
-  // x86-64 SysV's data layout ("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"), the
-  // one kpp's modules for TPDE give: sizes and alignments as LLVM's DataLayout has them.
+  // x86-64's data layout ("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", SysV's, or
+  // Windows' with "m:w", its names COFF's), the ones kpp's modules for TPDE give: sizes and alignments as LLVM's
+  // DataLayout has them, the same for both.
   class DataLayout
   {
   public:
@@ -405,7 +407,10 @@ namespace kir
     bool isLittleEndian() const { return true; }
     bool isBigEndian() const { return false; }
     // The text of the layout, as kpp's modules write it.
-    static const char* text();
+    const char* text() const { return coffNames ? windowsText : elfText; }
+    static constexpr const char* elfText = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+    static constexpr const char* windowsText = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+    bool coffNames = false; // Windows' (windowsText)
 
   private:
     static Type* laid(Type* type)
@@ -865,6 +870,9 @@ namespace kir
     // Its line in the module's text (KirSlice.cpp): a variable's or an alias's whole line, a function's `define` (up to
     // its body's `{`) or `declare` line.
     std::string_view line;
+    // Read from pieces (ModulePieces): the base its piece's own metadata ids are numbered from (its line's, a function's
+    // body's: Module::referenceAt), 0 where they are the module's.
+    uint32_t textBase = 0;
 
     llvm::StringRef getName() const { return llvm::StringRef(name.data(), name.size()); }
     Type* getValueType() const { return valueType; }
@@ -1530,6 +1538,7 @@ namespace kir
     CallingConv::ID callingConv = CallingConv::C;
     AttributeList attributes;
     bool bundles = false;
+    Value* funclet = nullptr; // (its `[ "funclet"(token %p) ]` bundle's pad, the one bundle kir reads)
 
     FunctionType* getFunctionType() const { return functionType; }
     Value* getCalledOperand() const { return callee; }
@@ -1686,6 +1695,53 @@ namespace kir
     static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == LandingPad; }
   };
 
+  // Windows' exception handling (funclets): a catchswitch, its catchpads and cleanuppads, and their returns. kir reads them
+  // so that a function that has them is in the module (TPDE leaves it to LLVM: backend.cpp's beyondTpde).
+  // `%s = catchswitch within <parent> [label %h, ...] unwind label %u` (or `unwind to caller`): its operand the parent pad
+  // (a token, `none` outside any funclet).
+  struct CatchSwitchInst : Instruction
+  {
+    CatchSwitchInst(Type* tokenType, BasicBlock* parent) : Instruction(tokenType, CatchSwitch, parent) {}
+    BasicBlock** handlers = nullptr;
+    unsigned handlerCount = 0;
+    BasicBlock* unwindDest = nullptr; // (null: unwind to caller)
+
+    Value* getParentPad() const { return operandList[0]; }
+    bool unwindsToCaller() const { return unwindDest == nullptr; }
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CatchSwitch; }
+  };
+
+  // `%p = catchpad within %s [<args>]`, `%p = cleanuppad within <parent> [<args>]`: operand 0 its parent (the catchswitch,
+  // or the parent pad), then its arguments.
+  struct FuncletPadInst : Instruction
+  {
+    FuncletPadInst(Type* tokenType, unsigned opcode, BasicBlock* parent) : Instruction(tokenType, opcode, parent) {}
+    Value* getParentPad() const { return operandList[0]; }
+    unsigned arg_size() const { return operandCount - 1; }
+    Value* getArgOperand(unsigned i) const { return operandList[i + 1]; }
+    static bool classof(const Value* value)
+    {
+      return value->kind == InstructionVal && (value->subclassData == CatchPad || value->subclassData == CleanupPad);
+    }
+  };
+
+  // `catchret from %p to label %b`: its operand the catchpad.
+  struct CatchReturnInst : Instruction
+  {
+    CatchReturnInst(Type* voidType, BasicBlock* parent) : Instruction(voidType, CatchRet, parent) {}
+    BasicBlock* successor = nullptr;
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CatchRet; }
+  };
+
+  // `cleanupret from %p unwind label %u` (or `unwind to caller`): its operand the cleanuppad.
+  struct CleanupReturnInst : Instruction
+  {
+    CleanupReturnInst(Type* voidType, BasicBlock* parent) : Instruction(voidType, CleanupRet, parent) {}
+    BasicBlock* unwindDest = nullptr; // (null: unwind to caller)
+    bool unwindsToCaller() const { return unwindDest == nullptr; }
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CleanupRet; }
+  };
+
   struct ExtractValueInst : UnaryInstruction
   {
     ExtractValueInst(Type* type, BasicBlock* parent) : UnaryInstruction(type, ExtractValue, parent) {}
@@ -1788,6 +1844,8 @@ namespace kir
     const Instruction* getFirstNonPHI() const;
     bool isEntryBlock() const { return number == 0; }
     bool isLandingPad() const { return first && first->getOpcode() == Instruction::LandingPad; }
+    // Whether its first instruction after its phis is a pad: a landingpad, catchswitch, catchpad or cleanuppad.
+    bool isEHPad() const;
     // `inst` placed before `before` (at the end where before is null).
     void insertBefore(Instruction* inst, Instruction* before);
     // The successors of the block's terminator.
@@ -1826,7 +1884,9 @@ namespace kir
     Arena arena;
     TypeTable types;
     DataLayout layout;
-    std::string_view text;           // the module's text, which names point into
+    std::string_view text;           // the module's text, which names point into (read from pieces: their head)
+    const ModulePieces* pieces = nullptr; // read from pieces: those (their placeholders' tables)
+    std::string definedAttributes;   // read from pieces: what the text has after each defined function's parameters
     std::string_view triple;
     std::string_view sourceFileName;
     std::string_view moduleAsm;      // `module asm` lines, joined
@@ -1839,6 +1899,7 @@ namespace kir
     {
       const char* at = nullptr;   // after `!N = ` (its `distinct` if any)
       uint32_t length = 0;
+      uint32_t base = 0;          // read from pieces: the base of the piece it is in (referenceAt)
     };
     std::vector<Node> metadata;
     // Named metadata: `!llvm.dbg.cu = !{!3}` and the like: the numbers each lists.
@@ -1864,9 +1925,9 @@ namespace kir
     Metadata* debugNode(uint32_t number);
     // An expression as a debug record or a global variable's expression writes it: a node's number (`!12`), or the
     // node itself (`!DIExpression(DW_OP_deref)`), made once per text.
-    DIExpression* debugExpression(std::string_view text);
+    DIExpression* debugExpression(std::string_view text, uint32_t base = 0);
     // A node written in place of a reference (`file: !DIFile(...)`): the numbered one alike, or one made once per key.
-    Metadata* debugInline(std::string_view text);
+    Metadata* debugInline(std::string_view text, uint32_t base = 0);
     // Locations (DILocation numbers, 0 for none): whether two are alike (LLVM's one node: the same fields, their scope the
     // same node), and a location's line. A location is not made canonical: there are many, and few are asked whether
     // they are alike.
@@ -1874,6 +1935,47 @@ namespace kir
     // Whether two local variables are alike (LLVM's one node), which are not made canonical either.
     bool sameVariable(const DILocalVariable* a, const DILocalVariable* b);
     uint32_t locationLine(uint32_t number);
+    // A reference to a node at `at` (`!` and a number, or with pieces a placeholder: `!T` or `!G` and a key) in a text of the
+    // module that goes on to `end` at least, whose own metadata ids are numbered from base (pieces::ownIdAt; 0 where they
+    // are the module's): kind Number with the node's number, Null for a placeholder of a node none was made of (the text has
+    // `null` there, padded to its width), None for no reference; length, the characters it takes.
+    struct Reference
+    {
+      enum Kind : uint8_t { None, Number, Null } kind = None;
+      uint32_t number = 0;
+      uint32_t length = 0;
+    };
+    Reference referenceAt(const char* at, const char* end, uint32_t base) const
+    {
+      Reference reference;
+      if (at >= end || *at != '!' || at + 1 >= end)
+        return reference;
+      if (pieces && pieces->placeholders && (at[1] == 'T' || at[1] == 'G'))
+      {
+        if (std::optional<uint64_t> key = pieces::placeholderAt(at - 1, size_t(end - at + 1), 1, at[1]))
+        {
+          uint32_t id = pieces::idIn(at[1] == 'G' ? pieces->globals : pieces->types, *key);
+          reference.kind = id ? Reference::Number : Reference::Null;
+          reference.number = id;
+          reference.length = 18;
+        }
+        return reference;
+      }
+      if (at[1] < '0' || at[1] > '9')
+        return reference;
+      const char* p = at + 1;
+      uint64_t number = 0;
+      while (p < end && *p >= '0' && *p <= '9')
+        number = number * 10 + uint64_t(*p++ - '0');
+      uint32_t local = 0;
+      if (base && pieces::ownIdAt(at, nullptr, end, local))
+        number += base;
+      reference.kind = Reference::Number;
+      reference.number = uint32_t(number);
+      reference.length = uint32_t(p - at);
+      return reference;
+    }
+
     // A numbered node's text, empty for none.
     std::string_view node(uint32_t number) const
     {
@@ -1906,6 +2008,10 @@ namespace kir
   // Reads a module text that kpp's code generation wrote. On text it does not take (a construct kpp never writes, or
   // a mistake), it returns null with `error` set: the caller reads that module with LLVM.
   std::unique_ptr<Module> readModule(std::string_view text, std::string& error);
+  // The same of a module's pieces (ModulePieces: the module of their text, read where each piece is), attributes given to
+  // every function defined after its parameters, as the driver writes them into the text (driver::forTarget). The module
+  // holds what the pieces hold: they outlive it.
+  std::unique_ptr<Module> readModule(const ModulePieces& pieces, std::string_view attributes, std::string& error);
 
   // The text LLVM's back end reads to compile `functions` of `module` (as read) as it compiles them from the module's whole
   // text after keepOnly (backend.cpp), so that its object of them is the same (KirSlice.cpp); false with `why` set where

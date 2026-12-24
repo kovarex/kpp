@@ -1,0 +1,28 @@
+// spec: a copy constructor under `private(file):` is its file's to call (design.md 15): a function of the file copies the class, and so does the implicit copy constructor of a class of the file holding one, which std::isCopyConstructible says, while the class itself is copied by no code outside its file, as a trait asks, nor by the implicit one of a class of another file (`false true false 1 1`)
+class Grip
+{
+public:
+  Grip() {}
+
+private(file):
+  Grip(const Grip& other) : copies(other.copies + 1) {}
+
+public:
+  i32 copies = 0;
+};
+
+struct Holder
+{
+  Grip grip;
+};
+
+int main()
+{
+  Grip grip;
+  Grip copied = grip;
+  Holder holder;
+  Holder held = holder;
+  std::println(std::isCopyConstructible<Grip>, " ", std::isCopyConstructible<Holder>, " ", std::isCopyConstructible<FarHolder>, " ",
+               copied.copies, " ", held.grip.copies);
+  return 0;
+}

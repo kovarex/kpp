@@ -18,7 +18,7 @@ auto codegen::Emitter::itaniumResume() -> std::string
   itaniumSlots();
   std::string block = newLabel("eh.resume"), full = newTemp();
   cleanupPads["itanium.resume"] = block;
-  ehBlocks += block + ":\n  " + full + " = load { ptr, i32 }, ptr %eh.lp\n  resume { ptr, i32 } " + full + "\n";
+  append(ehBlocks, block, ":\n  ", full, " = load { ptr, i32 }, ptr %eh.lp\n  resume { ptr, i32 } ", full, "\n");
   return block;
 }
 
@@ -30,7 +30,7 @@ auto codegen::Emitter::itaniumTerminatePad() -> std::string
   markEH();
   std::string block = newLabel("eh.terminate"), lp = newTemp();
   cleanupPads["itanium.terminate"] = block;
-  ehBlocks += block + ":\n  " + lp + " = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n";
+  append(ehBlocks, block, ":\n  ", lp, " = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n");
   return block;
 }
 
@@ -53,8 +53,8 @@ auto codegen::Emitter::itaniumChain(const std::vector<Object>& objects, size_t f
     return next.empty() ? itaniumResume() : next;
   std::string key = "itanium.chain|" + next;
   for (size_t i = from; i < objects.size(); ++i)
-    key += "|" + objects[i].addr + (objects[i].freeMemory ? "~" + objects[i].freeCall : "") + (objects[i].exception ? "!" : "") +
-           (objects[i].builtFlag.empty() ? "" : "?" + objects[i].builtFlag); // (one built for sure is another pad)
+    append(key, "|", objects[i].addr, (objects[i].freeMemory ? "~" + objects[i].freeCall : ""), (objects[i].exception ? "!" : ""),
+           (objects[i].builtFlag.empty() ? "" : "?" + objects[i].builtFlag)); // (one built for sure is another pad)
   auto found = cleanupPads.find(key);
   if (found != cleanupPads.end())
     return found->second;
@@ -83,7 +83,7 @@ auto codegen::Emitter::itaniumLandingPad(const std::string& head) -> std::string
   for (size_t i = ehFrames.size(); i-- > 0;)
     if (!ehFrames[i].isHandler)
       for (const std::string& type : ehFrames[i].catchTypes)
-        clauses += " catch ptr " + type;
+        append(clauses, " catch ptr ", type);
   if (emittingNoexcept())
     clauses += " filter [0 x ptr] zeroinitializer";
   std::string key = "itanium.pad|" + head + "|" + clauses;
@@ -94,10 +94,10 @@ auto codegen::Emitter::itaniumLandingPad(const std::string& head) -> std::string
   itaniumSlots();
   std::string block = newLabel("eh.pad"), lp = newTemp();
   cleanupPads[key] = block;
-  ehBlocks += block + ":\n  " + lp + " = landingpad { ptr, i32 } cleanup" + clauses + "\n  store { ptr, i32 } " + lp + ", ptr %eh.lp\n";
+  append(ehBlocks, block, ":\n  ", lp, " = landingpad { ptr, i32 } cleanup", clauses, "\n  store { ptr, i32 } ", lp, ", ptr %eh.lp\n");
   if (!emittingNoexcept())
   {
-    ehBlocks += "  br label %" + head + "\n";
+    append(ehBlocks, "  br label %", head, "\n");
     return block;
   }
   // A noexcept function's pad: its empty filter, which the personality ends the program at in the
@@ -108,9 +108,9 @@ auto codegen::Emitter::itaniumLandingPad(const std::string& head) -> std::string
   std::string sel = newTemp(), negative = newTemp(), stop = newLabel("eh.noexcept");
   if (declaredNames.claim("@abort"))
     decls += "declare void @abort()\n";
-  ehBlocks += "  " + sel + " = extractvalue { ptr, i32 } " + lp + ", 1\n  " + negative + " = icmp slt i32 " + sel + ", 0\n  br i1 " + negative +
-              ", label %" + stop + ", label %" + head + "\n" + stop +
-              ":\n  call void @abort()\n  unreachable\n";
+  append(ehBlocks, "  ", sel, " = extractvalue { ptr, i32 } ", lp, ", 1\n  ", negative, " = icmp slt i32 ", sel, ", 0\n  br i1 ", negative,
+              ", label %", stop, ", label %", head, "\n", stop,
+              ":\n  call void @abort()\n  unreachable\n");
   return block;
 }
 
@@ -155,7 +155,7 @@ auto codegen::Emitter::typeinfoFor(const Ty* t, Node* at) -> std::string
   // The list is all this type converts to (a handler's search goes no further): what an object of
   // it is an unambiguous public base of ([except.handle] 3), one list for the whole hierarchy.
   auto convertsTo = [&](const Ty* to, const std::string& offset)
-  { list += (count++ ? ", " : "") + std::string("{ ptr, i64 } { ptr ") + typeinfoFor(to, at) + ", i64 " + offset + " }"; };
+  { append(list, (count++ ? ", " : ""), std::string("{ ptr, i64 } { ptr "), typeinfoFor(to, at), ", i64 ", offset, " }"); };
   if (isClass(t))
   {
     const StructInfo& info = structFor(t, at);
@@ -213,8 +213,8 @@ auto codegen::Emitter::typeinfoFor(const Ty* t, Node* at) -> std::string
   std::string str = cStringConstant(display);
   emittingShared = was;
   std::string arrayType = "[" + std::to_string(count) + " x { ptr, i64 }]";
-  shared += sharedComdat(name) + name + " = linkonce_odr constant { ptr, i64, " + arrayType + " } { ptr " + str + ", i64 " +
-            std::to_string(count) + ", " + arrayType + " " + (count ? "[" + list + "]" : std::string("zeroinitializer")) + " }, comdat\n";
+  append(shared, sharedComdat(name), name, " = linkonce_odr constant { ptr, i64, ", arrayType, " } { ptr ", str, ", i64 ",
+            decimal(count), ", ", arrayType, " ", (count ? "[" + list + "]" : std::string("zeroinitializer")), " }, comdat\n");
   return name;
 }
 
@@ -234,8 +234,8 @@ auto codegen::Emitter::handlerTypeinfo(const Ty* t, Node* at) -> std::string
   emittingShared = true;
   std::string str = cStringConstant(display);
   emittingShared = was;
-  shared += sharedComdat(name) + name + " = linkonce_odr constant { ptr, i64, ptr } { ptr " + str + ", i64 " + (exact ? "-1" : "-2") + ", ptr " + real +
-            " }, comdat\n";
+  append(shared, sharedComdat(name), name, " = linkonce_odr constant { ptr, i64, ptr } { ptr ", str, ", i64 ", (exact ? "-1" : "-2"), ", ptr ", real,
+            " }, comdat\n");
   return name;
 }
 
@@ -248,9 +248,18 @@ auto codegen::Emitter::implicitDestructor(const Ty* t, Node* at) -> std::string
   if (!emittedShared["@kpp.nodtor"])
   {
     emittedShared["@kpp.nodtor"] = true;
-    shared += sharedComdat("@kpp.nodtor") + "define linkonce_odr void @kpp.nodtor(ptr %o) comdat {\nentry:\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp.nodtor"), "define linkonce_odr void @kpp.nodtor(ptr %o) comdat {\nentry:\n  ret void\n}\n");
   }
   return "@kpp.nodtor";
+}
+
+auto codegen::Emitter::claimSharedHelper(const std::string& name, SharedLock& lock) -> bool
+{
+  bool claimed = !emittedShared[name];
+  emittedShared[name] = true;
+  if (claimed)
+    lock.unlock();
+  return claimed;
 }
 
 auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
@@ -259,10 +268,9 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
     return "null";
   // (an array's: `thread_local Tracked pair[2];` destroyed at its thread's exit)
   std::string name = isClass(t) ? "@kpp.dtor." + structFor(t, at).name.substr(8) : "@\"kpp.dtor." + types.toString(t, &symbols) + "\"";
-  auto lock = sharedLock(); // held while the thunk is emitted: one emitter writes it
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   const Ty* savedHelperFor = destructorHelperFor;
@@ -273,6 +281,7 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
   try
   {
     noexceptDestructorHelper = isClass(t) && !destructionMayThrow(t, at);
+    startBody();
     destroy("%o", t, at);
     fn += "  ret void\n";
     std::string code = allocas + fn + ehBlocks;
@@ -281,7 +290,10 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %o) comdat " + (usesEH ? "personality ptr " + personality() + " " : std::string()) +
               (metadata.empty() ? "" : "!dbg " + debugId(0) + " ") + "{\nentry:\n" + code + "}\n" + metadata;
     if (!metadata.empty())
+    {
+      auto described = sharedLock();
       sh.describedDestructors[name] = t;
+    }
   }
   catch (Unsupported&)
   {
@@ -318,8 +330,8 @@ auto codegen::Emitter::emitThrow(ThrowExpr* t) -> void
       if (declaredNames.claim("@llvm.trap"))
         decls += "declare void @llvm.trap()\n";
       std::string none = newTemp(), okL = newLabel("rethrow"), noneL = newLabel("rethrow.none");
-      fn += "  " + none + " = icmp eq ptr " + slot + ", null\n";
-      fn += "  br i1 " + none + ", label %" + noneL + ", label %" + okL + "\n";
+      append(fn, "  ", none, " = icmp eq ptr ", slot, ", null\n");
+      append(fn, "  br i1 ", none, ", label %", noneL, ", label %", okL, "\n");
       startBlock(noneL);
       fn += "  call void @llvm.trap()\n  unreachable\n";
       blockTerminated = true;
@@ -437,18 +449,18 @@ auto codegen::Emitter::tryStatement(TryStmt* t) -> void
   for (size_t i = 0; i < t->handlers.size(); ++i)
   {
     std::string n = std::to_string(i), nextL = i + 1 < t->handlers.size() ? "check" + std::to_string(i + 1) : "no";
-    ft += "check" + n + ":\n";
+    append(ft, "check", n, ":\n");
     if (!t->handlers[i].param)
     {
-      ft += "  call void @kpp_eh_push(ptr %rec, i32 " + n + ", i64 0)\n  ret i32 1\n";
+      append(ft, "  call void @kpp_eh_push(ptr %rec, i32 ", n, ", i64 0)\n  ret i32 1\n");
       break;
     }
     const Ty* pt = declType(t->handlers[i].param);
     if (!pt || !pt->isKnown())
       unsupported(t->handlers[i].param, "a catch parameter of unknown type");
-    ft += "  %off" + n + " = call i64 @kpp_eh_offset(ptr %ti, ptr " + handlerTypeinfo(pt, t) + ")\n"
-          "  %ok" + n + " = icmp sge i64 %off" + n + ", 0\n  br i1 %ok" + n + ", label %yes" + n + ", label %" + nextL + "\n"
-          "yes" + n + ":\n  call void @kpp_eh_push(ptr %rec, i32 " + n + ", i64 %off" + n + ")\n  ret i32 1\n";
+    append(ft, "  %off", n, " = call i64 @kpp_eh_offset(ptr %ti, ptr ", handlerTypeinfo(pt, t), ")\n"
+          "  %ok", n, " = icmp sge i64 %off", n, ", 0\n  br i1 %ok", n, ", label %yes", n, ", label %", nextL, "\n"
+          "yes", n, ":\n  call void @kpp_eh_push(ptr %rec, i32 ", n, ", i64 %off", n, ")\n  ret i32 1\n");
   }
   ft += "no:\n  ret i32 0\n}\n\n";
   addDefinition(filter, ft);
@@ -456,12 +468,12 @@ auto codegen::Emitter::tryStatement(TryStmt* t) -> void
   std::string outer = unwindDestination(); // objects outside the try, then the enclosing try
   startBlock(dispatchL);
   std::string cs = newTemp(), pad = newTemp();
-  fn += "  " + cs + " = catchswitch within " + (frame.parentFunclet.empty() ? "none" : frame.parentFunclet) + " [label %" + handlerL +
-        "] unwind " + (outer.empty() ? "to caller" : "label %" + outer) + "\n";
+  append(fn, "  ", cs, " = catchswitch within ", (frame.parentFunclet.empty() ? "none" : frame.parentFunclet), " [label %", handlerL,
+        "] unwind ", (outer.empty() ? "to caller" : "label %" + outer), "\n");
   startBlock(handlerL);
-  fn += "  " + pad + " = catchpad within " + cs + " [ptr " + filter + "]\n";
+  append(fn, "  ", pad, " = catchpad within ", cs, " [ptr ", filter, "]\n");
   std::string slot = "%v" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca [6 x i64]\n"; // object, typeinfo, destructor, handler, adjusted object, the handler around this one (kpp.eh.current)
+  append(allocas, "  ", slot, " = alloca [6 x i64]\n"); // object, typeinfo, destructor, handler, adjusted object, the handler around this one (kpp.eh.current)
   ehFrames.push_back({true, outer, frame.parentFunclet, pad, slot, scopes.size()});
   fn += "  call void @kpp_eh_begin(ptr " + slot + ")" + bundle() + "\n";
   std::vector<std::string> handlerLabels;
@@ -472,10 +484,10 @@ auto codegen::Emitter::tryStatement(TryStmt* t) -> void
   else
   {
     std::string hp = newTemp(), h = newTemp();
-    fn += "  " + hp + " = getelementptr inbounds i8, ptr " + slot + ", i64 24\n  " + h + " = load i64, ptr " + hp + "\n";
-    fn += "  switch i64 " + h + ", label %" + handlerLabels[0] + " [";
+    append(fn, "  ", hp, " = getelementptr inbounds i8, ptr ", slot, ", i64 24\n  ", h, " = load i64, ptr ", hp, "\n");
+    append(fn, "  switch i64 ", h, ", label %", handlerLabels[0], " [");
     for (size_t i = 1; i < t->handlers.size(); ++i)
-      fn += " i64 " + std::to_string(i) + ", label %" + handlerLabels[i];
+      append(fn, " i64 ", decimal(i), ", label %", handlerLabels[i]);
     fn += " ]\n";
     blockTerminated = true;
   }
@@ -499,7 +511,7 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
       debugLine(h.param);
       const Ty* pt = declType(h.param);
       std::string ap = newTemp(), obj = newTemp();
-      fn += "  " + ap + " = getelementptr inbounds i8, ptr " + slot + ", i64 32\n  " + obj + " = load ptr, ptr " + ap + "\n";
+      append(fn, "  ", ap, " = getelementptr inbounds i8, ptr ", slot, ", i64 32\n  ", obj, " = load ptr, ptr ", ap, "\n");
       const Ty* pointer = types.unqualified(types.stripRef(pt));
       if (pointer->kind == TyKind::Pointer && !(pt->isReference() && !types.stripRef(pt)->isConst))
       {
@@ -510,18 +522,18 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
         // alone: it binds the exception object, below.)
         std::string object = newTemp(), value = newTemp(), from = newTemp(), to = newTemp(), offset = newTemp(), moved = newTemp(),
                     isNull = newTemp(), converted = newTemp();
-        fn += "  " + object + " = load ptr, ptr " + slot + "\n  " + value + " = load ptr, ptr " + object + "\n";
-        fn += "  " + from + " = ptrtoint ptr " + object + " to i64\n  " + to + " = ptrtoint ptr " + obj + " to i64\n";
-        fn += "  " + offset + " = sub i64 " + to + ", " + from + "\n  " + moved + " = getelementptr i8, ptr " + value + ", i64 " + offset + "\n";
-        fn += "  " + isNull + " = icmp eq ptr " + value + ", null\n  " + converted + " = select i1 " + isNull + ", ptr null, ptr " + moved + "\n";
+        append(fn, "  ", object, " = load ptr, ptr ", slot, "\n  ", value, " = load ptr, ptr ", object, "\n");
+        append(fn, "  ", from, " = ptrtoint ptr ", object, " to i64\n  ", to, " = ptrtoint ptr ", obj, " to i64\n");
+        append(fn, "  ", offset, " = sub i64 ", to, ", ", from, "\n  ", moved, " = getelementptr i8, ptr ", value, ", i64 ", offset, "\n");
+        append(fn, "  ", isNull, " = icmp eq ptr ", value, ", null\n  ", converted, " = select i1 ", isNull, ", ptr null, ptr ", moved, "\n");
         std::string v = "%v" + std::to_string(temp++);
-        allocas += "  " + v + " = alloca ptr\n";
-        fn += "  store ptr " + converted + ", ptr " + v + "\n";
+        append(allocas, "  ", v, " = alloca ptr\n");
+        append(fn, "  store ptr ", converted, ", ptr ", v, "\n");
         if (pt->isReference())
         {
           std::string ref = "%v" + std::to_string(temp++);
-          allocas += "  " + ref + " = alloca ptr\n";
-          fn += "  store ptr " + v + ", ptr " + ref + "\n";
+          append(allocas, "  ", ref, " = alloca ptr\n");
+          append(fn, "  store ptr ", v, ", ptr ", ref, "\n");
           locals[h.param] = {ref, pt, true};
           referenceByValue(locals[h.param], v);
         }
@@ -531,8 +543,8 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
       else if (pt->isReference())
       {
         std::string ref = "%v" + std::to_string(temp++);
-        allocas += "  " + ref + " = alloca ptr\n";
-        fn += "  store ptr " + obj + ", ptr " + ref + "\n";
+        append(allocas, "  ", ref, " = alloca ptr\n");
+        append(fn, "  store ptr ", obj, ", ptr ", ref, "\n");
         locals[h.param] = {ref, pt, true};
         referenceByValue(locals[h.param], obj);
       }
@@ -547,8 +559,8 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
       else
       {
         std::string v = "%v" + std::to_string(temp++), loaded = newTemp();
-        allocas += "  " + v + " = alloca " + llType(pt, h.param) + "\n";
-        fn += "  " + loaded + " = load " + llType(pt, h.param) + ", ptr " + obj + "\n  store " + llType(pt, h.param) + " " + loaded + ", ptr " + v + "\n";
+        append(allocas, "  ", v, " = alloca ", llType(pt, h.param), "\n");
+        append(fn, "  ", loaded, " = load ", llType(pt, h.param), ", ptr ", obj, "\n  store ", llType(pt, h.param), " ", loaded, ", ptr ", v, "\n");
         locals[h.param] = {v, pt, false};
       }
       locals[h.param].scopeDepth = scopes.size();
@@ -562,7 +574,7 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
       emitBranch(endL);
     else if (!blockTerminated)
     {
-      fn += "  catchret from " + pad + " to label %" + endL + "\n";
+      append(fn, "  catchret from ", pad, " to label %", endL, "\n");
       blockTerminated = true;
     }
   }
@@ -606,9 +618,9 @@ auto codegen::Emitter::itaniumTry(TryStmt* t) -> void
     decls += "declare i32 @llvm.eh.typeid.for.p0(ptr)\n";
   startBlock(dispatchL);
   std::string selAt = newTemp(), sel = newTemp();
-  fn += "  " + selAt + " = getelementptr inbounds i8, ptr %eh.lp, i64 8\n  " + sel + " = load i32, ptr " + selAt + "\n";
+  append(fn, "  ", selAt, " = getelementptr inbounds i8, ptr %eh.lp, i64 8\n  ", sel, " = load i32, ptr ", selAt, "\n");
   std::string slot = "%v" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca [7 x i64]\n"; // object, typeinfo, destructor, handler, adjusted object, the handler around this one, the exception's header
+  append(allocas, "  ", slot, " = alloca [7 x i64]\n"); // object, typeinfo, destructor, handler, adjusted object, the handler around this one, the exception's header
   std::vector<std::string> handlerLabels, enterLabels;
   for (size_t i = 0; i < frame.catchTypes.size(); ++i)
   {
@@ -618,13 +630,13 @@ auto codegen::Emitter::itaniumTry(TryStmt* t) -> void
   for (size_t i = 0; i < frame.catchTypes.size(); ++i)
   {
     std::string id = newTemp(), is = newTemp(), nextL = i + 1 < frame.catchTypes.size() ? newLabel("catch.next") : outer;
-    fn += "  " + id + " = call i32 @llvm.eh.typeid.for.p0(ptr " + frame.catchTypes[i] + ")\n  " + is + " = icmp eq i32 " + sel + ", " + id +
-          "\n  br i1 " + is + ", label %" + enterLabels[i] + ", label %" + nextL + "\n";
+    append(fn, "  ", id, " = call i32 @llvm.eh.typeid.for.p0(ptr ", frame.catchTypes[i], ")\n  ", is, " = icmp eq i32 ", sel, ", ", id,
+          "\n  br i1 ", is, ", label %", enterLabels[i], ", label %", nextL, "\n");
     blockTerminated = true;
     startBlock(enterLabels[i]);
     std::string exc = newTemp();
-    fn += "  " + exc + " = load ptr, ptr %eh.lp\n  call void @kpp_eh_enter(ptr " + slot + ", ptr " + exc + ", i32 " + std::to_string(i) +
-          ", ptr " + frame.catchTypes[i] + ")\n";
+    append(fn, "  ", exc, " = load ptr, ptr %eh.lp\n  call void @kpp_eh_enter(ptr ", slot, ", ptr ", exc, ", i32 ", decimal(i),
+          ", ptr ", frame.catchTypes[i], ")\n");
     emitBranch(handlerLabels[i]);
     if (nextL != outer)
       startBlock(nextL);
@@ -682,7 +694,7 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
   auto declareOnce = [&](const char* name, const std::string& line)
   {
     if (declaredNames.claim(name))
-      decls += line + "\n";
+      append(decls, line, "\n");
   };
   if (usesExceptions && !sh.target.seh())
   {
@@ -706,44 +718,44 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
                 fmt2 = cStringConstant(": %s"), fmt3 = cStringConstant("\n");
     emittingShared = false;
     std::string err = stderrStream();
-    decls += sharedComdat("@kpp.eh.current") + kppEhCurrentLine + "\n";
+    append(decls, sharedComdat("@kpp.eh.current"), kppEhCurrentLine, "\n");
     shared += baseSearchFunction("@kpp_eh_offset", typeinfoFor(types.nullptrType(), nullptr)); // (a pointer handler takes nullptr)
     // (--via-cpp's Windows build has this model too: the report in a windowed program's error dialog there)
     bool dialog = sh.target.windows();
     std::string message = exceptionMessage(fmt2, dialog), handler = terminateHandlerCall();
-    shared += sharedComdat("@kpp_throw") +
-              std::string(kppThrowHeader) + "\nentry:\n"
+    append(shared, sharedComdat("@kpp_throw"),
+              std::string(kppThrowHeader), "\nentry:\n"
               "  %h = call ptr @malloc(i64 64)\n  %none = icmp eq ptr %h, null\n  br i1 %none, label %nomemory, label %raise\n"
-              "nomemory:\n  %flushed = call i32 @fflush(ptr null)\n" + err +
-              "  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + noMemory + ")\n  call void @abort()\n  unreachable\n"
+              "nomemory:\n  %flushed = call i32 @fflush(ptr null)\n", err,
+              "  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", noMemory, ")\n  call void @abort()\n  unreachable\n"
               "raise:\n  store i64 21198927785840720, ptr %h\n" // "KPP\0KPP\0"
               "  %cleanup = getelementptr inbounds i8, ptr %h, i64 8\n  store ptr null, ptr %cleanup\n"
               "  %private = getelementptr inbounds i8, ptr %h, i64 16\n  call void @llvm.memset.p0.i64(ptr %private, i8 0, i64 16, i1 false)\n"
               "  %op = getelementptr inbounds i8, ptr %h, i64 32\n  store ptr %object, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %h, i64 40\n  store ptr %typeinfo, ptr %tp\n"
-              "  %dp = getelementptr inbounds i8, ptr %h, i64 48\n  store ptr %dtor, ptr %dp\n" + uncaughtChange(1) +
-              "  %r = call i32 @_Unwind_RaiseException(ptr %h)\n  call void @kpp_eh_terminate(ptr %h, i32 1)\n  unreachable\n}\n";
+              "  %dp = getelementptr inbounds i8, ptr %h, i64 48\n  store ptr %dtor, ptr %dp\n", uncaughtChange(1),
+              "  %r = call i32 @_Unwind_RaiseException(ptr %h)\n  call void @kpp_eh_terminate(ptr %h, i32 1)\n  unreachable\n}\n");
     declareOnce("@llvm.memset.p0.i64", "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)");
     std::string foreignDialog = dialog ? "  %foreignWritten = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %dialog, i64 " +
                                              std::to_string(failureDialogSize) + ", ptr " + foreign + ")\n"
                                        : "";
-    shared += sharedComdat("@kpp_eh_terminate") +
-              std::string(kppEhTerminateHeader) + "\nentry:\n" + failureDialogBuffer() +
-              "  %flushed = call i32 @fflush(ptr null)\n" + // (the program's output first: abort writes no buffer out)
-              err +
+    append(shared, sharedComdat("@kpp_eh_terminate"),
+              std::string(kppEhTerminateHeader), "\nentry:\n", failureDialogBuffer(),
+              "  %flushed = call i32 @fflush(ptr null)\n", // (the program's output first: abort writes no buffer out)
+              err,
               "  %class = load i64, ptr %h\n  %isKpp = icmp eq i64 %class, 21198927785840720\n  br i1 %isKpp, label %kpp, label %foreign\n"
-              "foreign:\n  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + foreign + ")\n" + foreignDialog + "  br label %end\n"
+              "foreign:\n  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", foreign, ")\n", foreignDialog, "  br label %end\n"
               "kpp:\n  %op = getelementptr inbounds i8, ptr %h, i64 32\n  %object = load ptr, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %h, i64 40\n  %typeinfo = load ptr, ptr %tp\n"
               "  %isNoexcept = icmp eq i32 %why, 2\n  %isUnlisted = icmp eq i32 %why, 3\n"
-              "  %fmt0 = select i1 %isNoexcept, ptr " + throughNoexcept + ", ptr " + uncaught + "\n"
-              "  %fmt = select i1 %isUnlisted, ptr " + unlisted + ", ptr %fmt0\n"
-              "  %name = load ptr, ptr %typeinfo\n  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" +
-              failureDialogText("%fmt", "ptr %name", true) + message +
-              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + failureDialog() + handler +
-              "  call void @abort()\n  unreachable\n}\n";
-    shared += sharedComdat("@kpp_eh_enter") +
-              std::string(kppEhEnterHeader) + "\nentry:\n" + uncaughtChange(-1) +
+              "  %fmt0 = select i1 %isNoexcept, ptr ", throughNoexcept, ", ptr ", uncaught, "\n"
+              "  %fmt = select i1 %isUnlisted, ptr ", unlisted, ", ptr %fmt0\n"
+              "  %name = load ptr, ptr %typeinfo\n  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n",
+              failureDialogText("%fmt", "ptr %name", true), message,
+              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", fmt3, ")\n", failureDialog(), handler,
+              "  call void @abort()\n  unreachable\n}\n");
+    append(shared, sharedComdat("@kpp_eh_enter"),
+              std::string(kppEhEnterHeader), "\nentry:\n", uncaughtChange(-1),
               "  %op = getelementptr inbounds i8, ptr %h, i64 32\n  %object = load ptr, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %h, i64 40\n  %ti = load ptr, ptr %tp\n"
               "  %dp = getelementptr inbounds i8, ptr %h, i64 48\n  %dtor = load ptr, ptr %dp\n"
@@ -755,23 +767,23 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "  %s5 = getelementptr inbounds i64, ptr %out, i64 5\n  %s6 = getelementptr inbounds i64, ptr %out, i64 6\n"
               "  store ptr %object, ptr %out\n  store ptr %ti, ptr %s1\n  store ptr %dtor, ptr %s2\n  %hz = zext i32 %handler to i64\n  store i64 %hz, ptr %s3\n"
               "  store ptr %adjusted, ptr %s4\n  store ptr %h, ptr %s6\n"
-              "  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  %outer = load ptr, ptr %current\n  store ptr %outer, ptr %s5\n  store ptr %out, ptr %current\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_eh_end") +
-              std::string(kppEhEndHeader) + "\nentry:\n"
+              "  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  %outer = load ptr, ptr %current\n  store ptr %outer, ptr %s5\n  store ptr %out, ptr %current\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_eh_end"),
+              std::string(kppEhEndHeader), "\nentry:\n"
               "  %op = getelementptr inbounds i8, ptr %out, i64 40\n  %outer = load ptr, ptr %op\n  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  store ptr %outer, ptr %current\n"
               "  %obj = load ptr, ptr %out\n  %null = icmp eq ptr %obj, null\n  br i1 %null, label %header, label %live\n"
-              "live:\n  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n"
-              + capturedRelease("header") +
+              "live:\n  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n",
+              capturedRelease("header"),
               "  %nodtor = icmp eq ptr %dtor, null\n  br i1 %nodtor, label %release, label %destroy\n"
               "destroy:\n  call void %dtor(ptr %obj)\n  br label %release\n"
               "release:\n  call void @free(ptr %obj)\n  store ptr null, ptr %out\n  br label %header\n"
               "header:\n  %hp = getelementptr inbounds i8, ptr %out, i64 48\n  %h = load ptr, ptr %hp\n  call void @free(ptr %h)\n"
-              "  store ptr null, ptr %hp\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_eh_rethrow") +
-              std::string(kppEhRethrowHeader) + "\nentry:\n"
+              "  store ptr null, ptr %hp\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_eh_rethrow"),
+              std::string(kppEhRethrowHeader), "\nentry:\n"
               "  %obj = load ptr, ptr %out\n  %tp = getelementptr inbounds i8, ptr %out, i64 8\n  %ti = load ptr, ptr %tp\n"
               "  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n  store ptr null, ptr %out\n"
-              "  call void @kpp_throw(ptr %obj, ptr %ti, ptr %dtor)\n  ret void\n}\n";
+              "  call void @kpp_throw(ptr %obj, ptr %ti, ptr %dtor)\n  ret void\n}\n");
     // std::current_exception's capture (the library's currentException, core/Error.kpp): the exception
     // of the innermost handler running on this thread (kpp.eh.current's record), its object, descriptor
     // and destructor written to into's three words (zeros when no handler runs). The object passes to
@@ -781,7 +793,7 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
     // it so too. The library's kpp_captured_take(object, descriptor, destructor) registers a newly
     // captured one with two references (the record's and the caller's) or takes one more.
     if (declaredNames.contains("@kpp_captured_release") && declaredNames.contains("@kpp_captured_take"))
-    shared += sharedComdat("@kpp_current_exception") + std::string(kppCurrentExceptionHeader) + "\nentry:\n"
+    append(shared, sharedComdat("@kpp_current_exception"), std::string(kppCurrentExceptionHeader), "\nentry:\n"
               "  %s1 = getelementptr inbounds i64, ptr %into, i64 1\n  %s2 = getelementptr inbounds i64, ptr %into, i64 2\n"
               "  store ptr null, ptr %into\n  store ptr null, ptr %s1\n  store ptr null, ptr %s2\n"
               "  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  %rec = load ptr, ptr %current\n  %none = icmp eq ptr %rec, null\n  br i1 %none, label %done, label %some\n"
@@ -790,7 +802,7 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "  %dp = getelementptr inbounds i8, ptr %rec, i64 16\n  %dtor = load ptr, ptr %dp\n"
               "  call void @kpp_captured_take(ptr %obj, ptr %ti, ptr %dtor)\n  store ptr @kpp_captured_release, ptr %dp\n"
               "  store ptr %obj, ptr %into\n  store ptr %ti, ptr %s1\n  store ptr @kpp_captured_release, ptr %s2\n  br label %done\n"
-              "done:\n  ret void\n}\n";
+              "done:\n  ret void\n}\n");
   }
   else if (usesExceptions)
   {
@@ -805,16 +817,16 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
     emittingShared = true;
     std::string fmt1 = cStringConstant("unhandled exception of type %s"), fmt2 = cStringConstant(": %s"), fmt3 = cStringConstant("\n");
     emittingShared = false;
-    shared += sharedComdat("@kpp.eh.stack") + "@kpp.eh.stack = linkonce_odr thread_local global [160 x i64] zeroinitializer, comdat\n" +
-              sharedComdat("@kpp.eh.depth") + "@kpp.eh.depth = linkonce_odr thread_local global i64 0, comdat\n";
-    shared += sharedComdat("@kpp_throw") +
-              std::string(kppThrowHeader) + "\nentry:\n"
+    append(shared, sharedComdat("@kpp.eh.stack"), "@kpp.eh.stack = linkonce_odr thread_local global [160 x i64] zeroinitializer, comdat\n",
+              sharedComdat("@kpp.eh.depth"), "@kpp.eh.depth = linkonce_odr thread_local global i64 0, comdat\n");
+    append(shared, sharedComdat("@kpp_throw"),
+              std::string(kppThrowHeader), "\nentry:\n"
               "  %args = alloca [3 x i64]\n  %a1 = getelementptr inbounds i64, ptr %args, i64 1\n  %a2 = getelementptr inbounds i64, ptr %args, i64 2\n"
-              "  store ptr %object, ptr %args\n  store ptr %typeinfo, ptr %a1\n  store ptr %dtor, ptr %a2\n" + uncaughtChange(1) +
-              "  call void @RaiseException(i32 -536870911, i32 1, i32 3, ptr %args)\n  ret void\n}\n";
+              "  store ptr %object, ptr %args\n  store ptr %typeinfo, ptr %a1\n  store ptr %dtor, ptr %a2\n", uncaughtChange(1),
+              "  call void @RaiseException(i32 -536870911, i32 1, i32 3, ptr %args)\n  ret void\n}\n");
     shared += baseSearchFunction("@kpp_eh_offset", typeinfoFor(types.nullptrType(), nullptr)); // (a pointer handler takes nullptr)
-    shared += sharedComdat("@kpp_eh_push") +
-              std::string(kppEhPushHeader) + "\nentry:\n"
+    append(shared, sharedComdat("@kpp_eh_push"),
+              std::string(kppEhPushHeader), "\nentry:\n"
               "  %depth = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.depth)\n  %stack = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.stack)\n"
               "  %d = load i64, ptr %depth\n  %i = mul i64 %d, 5\n  %slot = getelementptr inbounds i64, ptr %stack, i64 %i\n"
               "  %info = getelementptr inbounds i8, ptr %record, i64 32\n  %obj = load i64, ptr %info\n"
@@ -824,33 +836,33 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "  %s1 = getelementptr inbounds i64, ptr %slot, i64 1\n  %s2 = getelementptr inbounds i64, ptr %slot, i64 2\n"
               "  %s3 = getelementptr inbounds i64, ptr %slot, i64 3\n  %s4 = getelementptr inbounds i64, ptr %slot, i64 4\n"
               "  store i64 %obj, ptr %slot\n  store i64 %ti, ptr %s1\n  store i64 %dtor, ptr %s2\n  store i64 %h, ptr %s3\n  store i64 %adj, ptr %s4\n"
-              "  %d1 = add i64 %d, 1\n  store i64 %d1, ptr %depth\n  ret void\n}\n";
+              "  %d1 = add i64 %d, 1\n  store i64 %d1, ptr %depth\n  ret void\n}\n");
     // A handler's record is the current exception while it runs (kpp.eh.current, the record of
     // the handler around it kept in its sixth word): what `throw;` in a function it calls raises.
-    decls += sharedComdat("@kpp.eh.current") + kppEhCurrentLine + "\n";
-    shared += sharedComdat("@kpp_eh_begin") +
-              std::string(kppEhBeginHeader) + "\nentry:\n" + uncaughtChange(-1) +
+    append(decls, sharedComdat("@kpp.eh.current"), kppEhCurrentLine, "\n");
+    append(shared, sharedComdat("@kpp_eh_begin"),
+              std::string(kppEhBeginHeader), "\nentry:\n", uncaughtChange(-1),
               "  %depth = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.depth)\n  %stack = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.stack)\n"
               "  %d = load i64, ptr %depth\n  %d1 = sub i64 %d, 1\n  store i64 %d1, ptr %depth\n"
               "  %i = mul i64 %d1, 5\n  %slot = getelementptr inbounds i64, ptr %stack, i64 %i\n"
               "  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %slot, i64 40, i1 false)\n"
               "  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  %outer = load ptr, ptr %current\n  %op = getelementptr inbounds i8, ptr %out, i64 40\n  store ptr %outer, ptr %op\n"
-              "  store ptr %out, ptr %current\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_eh_end") +
-              std::string(kppEhEndHeader) + "\nentry:\n"
+              "  store ptr %out, ptr %current\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_eh_end"),
+              std::string(kppEhEndHeader), "\nentry:\n"
               "  %op = getelementptr inbounds i8, ptr %out, i64 40\n  %outer = load ptr, ptr %op\n  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  store ptr %outer, ptr %current\n"
               "  %obj = load ptr, ptr %out\n  %null = icmp eq ptr %obj, null\n  br i1 %null, label %done, label %live\n"
-              "live:\n  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n"
-              + capturedRelease("done") +
+              "live:\n  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n",
+              capturedRelease("done"),
               "  %nodtor = icmp eq ptr %dtor, null\n  br i1 %nodtor, label %release, label %destroy\n"
               "destroy:\n  call void %dtor(ptr %obj)\n  br label %release\n"
               "release:\n  call void @free(ptr %obj)\n  store ptr null, ptr %out\n  br label %done\n"
-              "done:\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_eh_rethrow") +
-              std::string(kppEhRethrowHeader) + "\nentry:\n"
+              "done:\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_eh_rethrow"),
+              std::string(kppEhRethrowHeader), "\nentry:\n"
               "  %obj = load ptr, ptr %out\n  %tp = getelementptr inbounds i8, ptr %out, i64 8\n  %ti = load ptr, ptr %tp\n"
               "  %dp = getelementptr inbounds i8, ptr %out, i64 16\n  %dtor = load ptr, ptr %dp\n  store ptr null, ptr %out\n"
-              "  call void @kpp_throw(ptr %obj, ptr %ti, ptr %dtor)\n  ret void\n}\n";
+              "  call void @kpp_throw(ptr %obj, ptr %ti, ptr %dtor)\n  ret void\n}\n");
     // std::current_exception's capture (the library's currentException, core/Error.kpp): the exception
     // of the innermost handler running on this thread (kpp.eh.current's record), its object, descriptor
     // and destructor written to into's three words (zeros when no handler runs). The object passes to
@@ -860,7 +872,7 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
     // it so too. The library's kpp_captured_take(object, descriptor, destructor) registers a newly
     // captured one with two references (the record's and the caller's) or takes one more.
     if (declaredNames.contains("@kpp_captured_release") && declaredNames.contains("@kpp_captured_take"))
-    shared += sharedComdat("@kpp_current_exception") + std::string(kppCurrentExceptionHeader) + "\nentry:\n"
+    append(shared, sharedComdat("@kpp_current_exception"), std::string(kppCurrentExceptionHeader), "\nentry:\n"
               "  %s1 = getelementptr inbounds i64, ptr %into, i64 1\n  %s2 = getelementptr inbounds i64, ptr %into, i64 2\n"
               "  store ptr null, ptr %into\n  store ptr null, ptr %s1\n  store ptr null, ptr %s2\n"
               "  %current = call ptr @llvm.threadlocal.address.p0(ptr @kpp.eh.current)\n  %rec = load ptr, ptr %current\n  %none = icmp eq ptr %rec, null\n  br i1 %none, label %done, label %some\n"
@@ -869,28 +881,28 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "  %dp = getelementptr inbounds i8, ptr %rec, i64 16\n  %dtor = load ptr, ptr %dp\n"
               "  call void @kpp_captured_take(ptr %obj, ptr %ti, ptr %dtor)\n  store ptr @kpp_captured_release, ptr %dp\n"
               "  store ptr %obj, ptr %into\n  store ptr %ti, ptr %s1\n  store ptr @kpp_captured_release, ptr %s2\n  br label %done\n"
-              "done:\n  ret void\n}\n";
-    shared += sharedComdat("@kpp.eh.filter.any") +
-              std::string(kppEhFilterAnyHeader) + "\nentry:\n"
+              "done:\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp.eh.filter.any"),
+              std::string(kppEhFilterAnyHeader), "\nentry:\n"
               "  %rec = load ptr, ptr %pointers\n  %code = load i32, ptr %rec\n  %is = icmp eq i32 %code, -536870911\n"
               "  br i1 %is, label %yes, label %no\n"
               // (no handler took it: the search ends the program here, the throw site on the stack)
               "yes:\n  %op = getelementptr inbounds i8, ptr %rec, i64 32\n  %obj = load ptr, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %rec, i64 40\n  %ti = load ptr, ptr %tp\n"
-              "  call void @kpp_eh_unhandled(ptr %obj, ptr %ti, i32 1)\n  unreachable\nno:\n  ret i32 0\n}\n";
+              "  call void @kpp_eh_unhandled(ptr %obj, ptr %ti, i32 1)\n  unreachable\nno:\n  ret i32 0\n}\n");
     // (the report in a windowed program's error dialog too, before the terminate handler, which may end the program)
     std::string message = exceptionMessage(fmt2, true), handler = terminateHandlerCall();
     emittingShared = true;
     std::string throughNoexcept = cStringConstant("exception of type %s thrown through a noexcept function");
     emittingShared = false;
-    shared += sharedComdat("@kpp_eh_unhandled") +
-              std::string(kppEhUnhandledHeader) + "\nentry:\n" + failureDialogBuffer() +
+    append(shared, sharedComdat("@kpp_eh_unhandled"),
+              std::string(kppEhUnhandledHeader), "\nentry:\n", failureDialogBuffer(),
               "  %flushed = call i32 @fflush(ptr null)\n" // (the program's output first: abort writes no buffer out)
               "  %err = call ptr @__acrt_iob_func(i32 2)\n  %name = load ptr, ptr %typeinfo\n"
-              "  %isNoexcept = icmp eq i32 %why, 2\n  %fmt = select i1 %isNoexcept, ptr " + throughNoexcept + ", ptr " + fmt1 + "\n"
-              "  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" + failureDialogText("%fmt", "ptr %name", true) + message +
-              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + failureDialog() + handler +
-              "  call void @abort()\n  unreachable\n}\n";
+              "  %isNoexcept = icmp eq i32 %why, 2\n  %fmt = select i1 %isNoexcept, ptr ", throughNoexcept, ", ptr ", fmt1, "\n"
+              "  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n", failureDialogText("%fmt", "ptr %name", true), message,
+              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", fmt3, ")\n", failureDialog(), handler,
+              "  call void @abort()\n  unreachable\n}\n");
     declareOnce("@llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
   }
   // On Windows a noexcept function's outermost catchpad (noexceptDispatch): the search, reaching
@@ -901,13 +913,13 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
   if (usesNoexceptFilter && sh.target.seh())
   {
     // (one append: the shared text is taken definition by definition)
-    shared += sharedComdat("@kpp.eh.filter.noexcept") + std::string(kppEhFilterNoexceptHeader) + "\nentry:\n" +
+    append(shared, sharedComdat("@kpp.eh.filter.noexcept"), std::string(kppEhFilterNoexceptHeader), "\nentry:\n",
               (usesExceptions ? "  %rec = load ptr, ptr %pointers\n  %code = load i32, ptr %rec\n  %is = icmp eq i32 %code, -536870911\n"
                                 "  br i1 %is, label %yes, label %no\n"
                                 "yes:\n  %op = getelementptr inbounds i8, ptr %rec, i64 32\n  %obj = load ptr, ptr %op\n"
                                 "  %tp = getelementptr inbounds i8, ptr %rec, i64 40\n  %ti = load ptr, ptr %tp\n"
                                 "  call void @kpp_eh_unhandled(ptr %obj, ptr %ti, i32 2)\n  unreachable\nno:\n  ret i32 0\n}\n"
-                              : "  ret i32 0\n}\n");
+                              : "  ret i32 0\n}\n"));
   }
   // The program's entry: main, or on Windows the program's wmain when it defines no main (the game's,
   // which makes its wide arguments UTF-8 itself: design.md, "One spelling on every platform"). With
@@ -981,12 +993,12 @@ auto codegen::Emitter::emitEntry(const std::string& mainName) -> bool
   bool reports = usesExceptions && sh.target.seh();
   std::string code = utf8 ? wideArguments() : "";
   if (!reports)
-    code += "  %r = call " + call + "\n  ret i32 %r\n";
+    append(code, "  %r = call ", call, "\n  ret i32 %r\n");
   else
-    code += "  %r = invoke " + call + " to label %done unwind label %dispatch\n"
+    append(code, "  %r = invoke ", call, " to label %done unwind label %dispatch\n"
             "done:\n  ret i32 %r\n"
             "dispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\n"
-            "handler:\n  %pad = catchpad within %cs [ptr @kpp.eh.filter.any]\n  unreachable\n";
+            "handler:\n  %pad = catchpad within %cs [ptr @kpp.eh.filter.any]\n  unreachable\n");
   // With debug information the entry is a function of it too, an artificial one at main's line, each
   // instruction there: what the optimizer inlines into it (main and what main inlines) keeps its lines,
   // inlined at the call. Without, a release build's crash report named every such frame wmain+N with no
@@ -1007,7 +1019,7 @@ auto codegen::Emitter::emitEntry(const std::string& mainName) -> bool
       size_t end = std::min(code.find('\n', from), code.size());
       located.append(code, from, end - from);
       if (code.compare(from, 2, "  ") == 0)
-        located += ", !dbg " + debugId(1);
+        append(located, ", !dbg ", debugId(1));
       located += '\n';
       from = end + 1;
     }
@@ -1017,10 +1029,10 @@ auto codegen::Emitter::emitEntry(const std::string& mainName) -> bool
                      std::string(reports ? "personality ptr @__C_specific_handler " : "") + (described ? "!dbg " + debugId(0) + " " : std::string()) +
                      "{\nentry:\n" + code + "}\n";
   if (described)
-    text += debugId(0) + " = distinct !DISubprogram(name: \"" + entry + "\", scope: " + at.first + ", file: " + at.first + ", line: " +
-            std::to_string(at.second) + ", type: !2, scopeLine: " + std::to_string(at.second) +
-            ", flags: DIFlagArtificial, spFlags: DISPFlagDefinition, unit: !0)\n" + debugId(1) + " = !DILocation(line: " + std::to_string(at.second) +
-            ", scope: " + debugId(0) + ")\n";
+    append(text, debugId(0), " = distinct !DISubprogram(name: \"", entry, "\", scope: ", at.first, ", file: ", at.first, ", line: ",
+            decimal(at.second), ", type: !2, scopeLine: ", decimal(at.second),
+            ", flags: DIFlagArtificial, spFlags: DISPFlagDefinition, unit: !0)\n", debugId(1), " = !DILocation(line: ", decimal(at.second),
+            ", scope: ", debugId(0), ")\n");
   text += '\n';
   if (moduleCount <= 1)
     body += text;

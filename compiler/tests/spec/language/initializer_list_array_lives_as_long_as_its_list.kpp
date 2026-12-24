@@ -1,0 +1,115 @@
+// spec: the array of an InitializerList lives as a temporary bound to a reference would ([dcl.init.list] 6): a temporary list's, one in an aggregate too, to the end of the full expression, and an operand of `?:` or `&&` that does not run makes none and destroys none; a variable's, or one that a part of the variable holds (a list of lists, an aggregate's member, a default member initializer's, an array's element), as long as the variable, in static storage for a static one's; also of a variable chosen by `?:`, of a reference to a list or to an aggregate, and of a range-for's range
+// found on 2026-12-22: every list built in place kept its array to the end of the block, so that `c ? sum(InitializerList<T>{T(1), T(2)}) : 0` destroyed two T that were never made when c was false, `values(InitializerList<T>{...})` in a statement destroyed them only at the end of the block, and the arrays inside `static InitializerList<InitializerList<T>> l = {{T(1)}, {T(2)}}` lay in the function's frame: the second pass read destroyed objects
+struct T // logs what happens to it; destroyed, its value is gone
+{
+  i32 n;
+  T(i32 n) : n(n) { std::print("+", n, " "); if (n == 13) throw 13; }
+  T(const T& o) : n(o.n) { std::print("c", this.n, " "); }
+  ~T() { std::print("-", this.n, " "); this.n = -9; }
+};
+using List = std::InitializerList<T>;
+struct Lists
+{
+  List a, b;
+};
+struct Defaults
+{
+  i32 x = 1;
+  List list = {T(1), T(2)};
+};
+struct Nested
+{
+  Defaults d;
+  i32 y = 2;
+};
+struct Beside // built by its members beside its constructor
+{
+  List list;
+  i32 n;
+  Beside(i32 n) : n(n) {}
+};
+class Constructed // the constructor's body reads its list
+{
+public:
+  List list = {T(1), T(2)};
+  i32 sum = 0;
+  Constructed() { for (const T& t : this.list) this.sum = this.sum * 10 + t.n; }
+};
+bool no() { return false; }
+i32 values(List list) { i32 r = 0; for (const T& t : list) r = r * 10 + t.n; return r; }
+i32 both(const Lists& l) { return values(l.a) * 100 + values(l.b); }
+i32 all(std::InitializerList<List> lists) { i32 r = 0; for (List l : lists) r = r * 100 + values(l); return r; }
+i32 sum(const Defaults& d) { return values(d.list) + d.x; }
+void show(const char* what, i32 n) { std::println(what, " ", n); }
+
+void temporaries()
+{
+  i32 n = no() ? values(List{T(1), T(2)}) : 7;
+  show("| not run", n);
+  n = no() && values(List{T(3)}) == 3 ? 1 : 0;
+  show("| not run", n);
+  n = no() ? both(Lists{{T(1)}, {T(2), T(3)}}) : 8;
+  show("| not run", n);
+  n = no() ? sum(Defaults{}) : 9;
+  show("| not run", n);
+  n = values(List{T(1), T(2)});
+  show("| the statement's", n);
+  n = both(Lists{{T(1)}, {T(2), T(3)}});
+  show("| the statement's", n);
+  n = values(no() ? List{T(1)} : List{T(2), T(3)});
+  show("| the statement's", n);
+  n = sum(Defaults{}) + sum(Defaults{.x = 5});
+  show("| the statement's", n);
+  while (values(List{T(n)}) > 28)
+    --n;
+  show("| each pass's", n);
+}
+void variables()
+{
+  { std::InitializerList<List> l = {{T(1)}, {T(2), T(3)}}; show("| a list of lists", all(l)); }
+  { List l[2] = {{T(1)}, {T(2), T(3)}}; show("| an array of lists", values(l[0]) + values(l[1])); }
+  { List l = no() ? List{T(1)} : List{T(2), T(3)}; show("| a chosen list", values(l)); }
+  { Lists l = no() ? Lists{{T(1)}, {}} : Lists{{T(2)}, {T(3)}}; show("| a chosen aggregate", both(l)); }
+  { Defaults d; show("| a default member initializer's", sum(d)); }
+  { Nested d{}; show("| a nested one's", sum(d.d)); }
+  { Defaults d[2] = {Defaults{.x = 3}}; show("| an array's elements'", sum(d[0]) + sum(d[1])); }
+  { Beside b{{T(1), T(2)}, 3}; show("| beside a constructor", values(b.list) + b.n); }
+  { Constructed c; show("| a constructor's", c.sum); }
+  { auto f = [l = List{T(1), T(2)}] { return values(l); }; show("| a captured list", f()); }
+  { const List& l = List{T(1), T(2)}; show("| a reference to a list", values(l)); }
+  { const Lists& l = no() ? Lists{{T(1)}, {}} : Lists{{T(2)}, {T(3)}}; show("| a reference to a chosen aggregate", both(l)); }
+  { const List& l = Lists{{T(1)}, {T(2), T(3)}}.b; show("| a reference to a member", values(l)); }
+  for (const T& t : Lists{{T(1)}, {T(2), T(3)}}.b)
+    show("| a range's", t.n);
+  for (List l : {List{T(1)}, List{T(2), T(3)}})
+    show("| a range of lists", values(l));
+  std::println();
+}
+void throwing()
+{
+  try
+  {
+    Lists l{{T(1), T(2)}, {T(3), T(13), T(4)}};
+    show("| not reached", both(l));
+  }
+  catch (i32 e)
+  {
+    show("| thrown", e);
+  }
+}
+void statics(i32 pass)
+{
+  static std::InitializerList<List> lists = {{T(pass)}, {T(pass + 1), T(3)}};
+  static Lists chosen = no() ? Lists{{T(4)}, {}} : Lists{{T(pass + 5)}, {T(pass + 6)}};
+  static Defaults defaults{.x = pass};
+  std::println("| statics ", all(lists), " ", both(chosen), " ", sum(defaults));
+}
+i32 main()
+{
+  temporaries();
+  variables();
+  throwing();
+  statics(1);
+  statics(2);
+  return 0;
+}

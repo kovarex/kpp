@@ -1,0 +1,15 @@
+// spec: [alg.sort], [alg.equal]: `std::ranges::sort(range, {}, projection)` compares with std::ranges::less, the comparison's default; design.md "Explicit by default": the braces name it
+// found by Blender's conversion (`std::ranges::sort(curve.samples, {}, &CurveSample::time_sec)`): "a call that did not resolve", where the message that names the type is what a conversion's fix pass applies
+// error: :12: error: the braces of a function argument name their type: write `std::Less<>{}`, not `{}`
+// error: :13: error: the braces of a function argument name their type: write `std::EqualTo<>{}`, not `{}`
+struct Sample { i32 time = 0; };
+
+i32 main()
+{
+  std::Vector<Sample> samples{Sample{3}, Sample{1}};
+  std::ranges::sort(samples, std::Greater<>{}, &Sample::time);
+  std::ranges::stableSort(samples, std::Less<>{}, &Sample::time);
+  std::ranges::sort(samples, {}, &Sample::time);
+  std::println(std::ranges::equal(samples, samples, {}, &Sample::time, &Sample::time));
+  return 0;
+}

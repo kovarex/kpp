@@ -122,6 +122,8 @@ namespace platform
   // file says its signatures, none has a default.
   class Lock
   {
+    u64 storage[mutexWords];
+
   public:
     Lock()
     {
@@ -137,15 +139,14 @@ namespace platform
     void lock() { posix::pthread_mutex_lock(this.mutex()); }
     void unlock() { posix::pthread_mutex_unlock(this.mutex()); }
     bool tryLock() { return posix::pthread_mutex_trylock(this.mutex()) == 0; }
-
-  private:
-    u64 storage[mutexWords];
   };
 
   // A lock for one writer or many readers (SharedMutex, Atomic<SharedPtr>): a pthread_rwlock_t, set
   // as PTHREAD_RWLOCK_INITIALIZER (rwlockSignature, then zeroes).
   class SharedLock
   {
+    u64 storage[rwlockWords];
+
   public:
     SharedLock()
     {
@@ -164,15 +165,14 @@ namespace platform
     void lockShared() { posix::pthread_rwlock_rdlock(this.rwlock()); }
     void unlockShared() { posix::pthread_rwlock_unlock(this.rwlock()); }
     bool tryLockShared() { return posix::pthread_rwlock_tryrdlock(this.rwlock()) == 0; }
-
-  private:
-    u64 storage[rwlockWords];
   };
 
   // A condition variable that waits with a Lock: a pthread_cond_t, set as PTHREAD_COND_INITIALIZER
   // (conditionSignature, then zeroes; its clock the realtime one).
   class Condition
   {
+    u64 storage[conditionWords];
+
   public:
     Condition()
     {
@@ -209,9 +209,6 @@ namespace platform
       }
       return posix::pthread_cond_timedwait(this.cond(), lock.mutex(), (const timespec*)&deadline) == 0;
     }
-
-  private:
-    u64 storage[conditionWords];
   };
 
   // What a thread runs: a function of one pointer, and what it returns (pthread_create's).

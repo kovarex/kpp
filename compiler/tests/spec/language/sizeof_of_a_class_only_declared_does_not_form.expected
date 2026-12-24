@@ -1,0 +1,9 @@
+Later 00000 000 00 000
+Sized 11111 111 11 111
+i32 11000 111 11 111
+complete truefalsetruefalsetruetruetruetrue truetrue
+others truefalsetruefalsetruetruetruetrue
+aligned truefalsefalsetruetruefalse
+objects truefalsefalsetruetruefalse
+no objects falsefalsefalsetruetrue
+aligned no objects falsefalsetruefalse

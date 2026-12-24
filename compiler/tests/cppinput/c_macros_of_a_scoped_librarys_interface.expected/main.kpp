@@ -1,0 +1,89 @@
+// What the macros give a program in kpp, as C has them.
+private i32 failures = 0;
+
+private void expect(bool holds, i32 line = caller.line())
+{
+  if (holds)
+    return;
+  std::println("line ", line);
+  ++failures;
+}
+
+private i32 here(i32 line = caller.line()) { return line; }
+private i32 lengthOf(const char* text) { return i32(strlen(text)); }
+private i32 difference(i32 a, i32 b) { return a - b; }
+
+private i32 onRaise(TAP* tap)
+{
+  TAP_raise(1, 2);
+  expect(tap_error_line() == here() - 1);
+  expect(strcmp(tap_error_function(), "onRaise") == 0);
+  return TAP_flush(tap);
+}
+
+i32 main()
+{
+  expect(TAP_KIND_COLD == 1 && TAP_KIND_HOT == 4 && TAP_KIND_SHIFT == 2 && sizeof(TAP_KIND_UNIT) == 4 && TAP_FIRST_STATE == TAP_CLOSED);
+  expect(TAP_OP_SLOW == 2 && TAP_OP_WIDE == u64(1) << 36 && TAP_OP_ALL == (u64(1) << 36 | 2));
+  static_assert(TAP_OP_BIT(3) == 8);
+  expect(TAP_ERROR_FLAG == 0x80000000u && TAP_LETTER == 'T' && TAP_NAME_SIZE == 12);
+  expect(sizeof(TAP_VERSION_TEXT) == 8 && sizeof(TAP_VERSION) == 8 && std::StringView(TAP_VERSION) == "tap 3.5");
+  tap_ssize_t size = -1;
+  TAP_NAMED named{4, "abc"};
+  expect(TAP_kind_is_hot(&named));
+  TAP_LIST* untyped = list_new();
+  expect(size < 0 && LIST_num(untyped) == 0);
+  list_free(untyped);
+
+  auto* list = list_TAP_NAME_new();
+  list_TAP_NAME_push(list, &named);
+  expect(list_TAP_NAME_num(list) == 1 && list_TAP_NAME_value(list, 0) == &named);
+  list_TAP_NAME_free(list);
+
+  TAP* tap = tap_new();
+  expect(tap_set_options(tap, TAP_OP_ALL) == TAP_OP_ALL);
+  expect(TAP_flush(tap) == 1 && TAP_flush_all(tap) == 2);
+  expect(TAP_set_name(tap, "faucet") == 1 && TAP_length(tap) == 6 && TAP_size(tap) == 6);
+  expect(TAP_is_named(tap, "faucet") && !TAP_is_named(tap, "sink"));
+  expect(TAP_set_callback(tap, lengthOf) == 6);
+  const char* name = nullptr;
+  TAP_get0_name(tap, &name);
+  expect(name && strcmp(name, "faucet") == 0);
+  expect(TAP_set_limit(tap, 7) == 7 && TAP_apply(difference, 7, 3) == 4);
+
+  void* memory = TAP_malloc(4);
+  expect(memory && tap_error_line() == here() - 1);
+  TAP_release(memory);
+  expect(tap_error_line() == here() - 1);
+  expect(onRaise(tap) == 3 && tap_errors() == 121);
+
+  TAP_load_strings();
+  TAP_reset(tap);
+  expect(TAP_flush(tap) == 5);
+  TAP_clear(tap);
+  expect(TAP_length(tap) == 0);
+  TAP_trace(tap);
+  TAP_twice(tap);
+  expect(TAP_flush(tap) == 8);
+
+  TAP_kind(&named) = 5;
+  i32* kind = &TAP_kind(&named);
+  ++*kind;
+  strcpy(TAP_text(&named), "hot");
+  expect(named.kind == 6 && strcmp(named.label, "hot") == 0 && sizeof(TAP_text(&named)) == 8);
+  tap->shown = &named;
+  expect(&TAP_shown(tap) == &named && TAP_shown(tap).kind == 6);
+  TAP_total() += 2;
+  expect(tap_count == 3);
+  i32 count = 4;
+  TAP_same(count) = 6;
+  expect(TAP_step(count) == 7 && count == 7 && TAP_same(2) == 2);
+
+  expect(strcmp(TAP_label(named), "hot") == 0 && TAP_label_size(named) == 8);
+  TAP_NAME copy;
+  TAP_copy_name(copy, named);
+  expect(copy.kind == 6 && strcmp(copy.label, "hot") == 0);
+  expect(TAP_remember(&copy, 9) == 9 && copy.kind == 9);
+  tap_free(tap);
+  return failures;
+}

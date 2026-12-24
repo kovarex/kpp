@@ -1,0 +1,18 @@
+// spec: a struct is a public value type (design.md "struct and class"): a private(class): label in it is the struct rule's error, as private: is, and so is one with an audience, private(package):, make it a class
+// factorio: none
+// kpp: --struct-rule
+// error: struct_private_audience_label_is_error.kpp:9: error: a struct's members are all public (a struct is a public value type, design.md "struct and class"): make it a class
+// error: struct_private_audience_label_is_error.kpp:11: error: a struct's members are all public
+struct Counter
+{
+  i32 value = 0;
+private(class):
+  i32 hidden = 0;
+private(package):
+  i32 shared = 0;
+};
+int main()
+{
+  Counter c;
+  return c.value;
+}

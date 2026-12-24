@@ -828,6 +828,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       s = s.substr(1, s.size() - 2);
     }
   };
+  // A body that is C's null pointer constant written as a pointer, the literal 0 cast to void* (C's 6.3.2.3 3), which every
+  // pointer type takes as it takes NULL: stddef.h's own body of NULL, `((void *)0)`, and vulkan_core.h's `#define
+  // VK_NULL_HANDLE ((void*)0)`, a value of each of its handles' types.
+  auto nullPointer = [&](const std::string& body)
+  {
+    std::string s = unwrapped(body);
+    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
+    return s.rfind("(void*)", 0) == 0 && isZeroLiteral(unwrapped(s.substr(7)));
+  };
   // A body that is one string literal, `"text"` or `L"text"`, in parentheses or not; not one that has one inside, as
   // wininet.h's `#define INTERNET_MAX_URL_LENGTH (INTERNET_MAX_SCHEME_LENGTH + sizeof("://") + INTERNET_MAX_PATH_LENGTH)`, a
   // number (until 2026-11-30 a `const char*` of the number's value, which printing crashed on).
@@ -1090,8 +1099,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     // A macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer parameter not
     // given): kpp's null pointer, as the converter writes NULL, which converts to every pointer type; a macro of it is an
     // alias (laterAliases). Until 2026-12-05 none was a constant, "'WINHTTP_NO_REFERER' is not declared", 8 of them in
-    // OpenTTD's http_winhttp.cpp.
-    if (body == "NULL")
+    // OpenTTD's http_winhttp.cpp. So is one of what NULL is (nullPointer), until 2026-12-22 a void*, which no other pointer
+    // type takes in kpp.
+    if (body == "NULL" || nullPointer(body))
     {
       out += "const auto " + name + " = nullptr;\n";
       constants.insert(name);
@@ -1468,11 +1478,13 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
   // The static initializers in braces (bracedInitializers), each a constant of the type that POSIX names it for: its
   // name in lower case, with `_t` for its `_INIT` or `_INITIALIZER` (PTHREAD_ONCE_INIT pthread_once_t's,
   // PTHREAD_MUTEX_INITIALIZER pthread_mutex_t's), where the headers declare that type and each of the list's values is
-  // a number, a constant or NULL (kpp's nullptr). C code initializes a declaration of the type with it: FreeBSD's
-  // pthread.h has `#define PTHREAD_ONCE_INIT { PTHREAD_NEEDS_INIT, NULL }` (glibc's is 0), which OpenSSL's crypto.h
-  // names, `#define CRYPTO_ONCE_STATIC_INIT PTHREAD_ONCE_INIT`. Until 2026-12-08 none was a constant:
-  // "'PTHREAD_ONCE_INIT' is not declared", 33 times in OpenSSL's conversion for FreeBSD. A list of lists is none yet
-  // (glibc's PTHREAD_MUTEX_INITIALIZER, whose union's member has braces of its own).
+  // a number, a constant, NULL (kpp's nullptr) or a list of such values in braces of its own, the braces kept where C
+  // has them: glibc's `#define PTHREAD_MUTEX_INITIALIZER { { __PTHREAD_MUTEX_INITIALIZER (PTHREAD_MUTEX_TIMED_NP) } }`,
+  // a union's first member, a struct whose last member is a struct of two pointers, `{ 0, 0 }`. C code initializes a
+  // declaration of the type with it: FreeBSD's pthread.h has `#define PTHREAD_ONCE_INIT { PTHREAD_NEEDS_INIT, NULL }`
+  // (glibc's is 0), which OpenSSL's crypto.h names, `#define CRYPTO_ONCE_STATIC_INIT PTHREAD_ONCE_INIT`. Until 2026-12-08
+  // none was a constant: "'PTHREAD_ONCE_INIT' is not declared", 33 times in OpenSSL's conversion for FreeBSD; until
+  // 2026-12-19 a list of lists was none, "'PTHREAD_MUTEX_INITIALIZER' is not declared", 10 times in Blender's.
   for (const auto& [name, body] : bracedInitializers)
   {
     std::string base = name;
@@ -1486,36 +1498,72 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     for (char ch : base)
       type += char(tolower((unsigned char)ch));
     type += "_t";
-    std::string inner = body.substr(1, body.size() - 2);
-    if (base == name || !typedefs.count(type) || inner.find_first_of("{}") != std::string::npos)
+    if (base == name || !typedefs.count(type))
       continue;
-    std::string list;
-    bool ok = true;
-    for (size_t start = 0; ok && start <= inner.size();)
+    // The list in braces from open on as kpp's C writes it (out), past its `}` (at); false where a value is none of
+    // those or the braces do not close.
+    std::function<bool(size_t&, std::string&)> list = [&](size_t& at, std::string& written)
     {
-      size_t end = inner.find(',', start);
-      if (end == std::string::npos)
-        end = inner.size();
-      std::string value = inner.substr(start, end - start);
-      value.erase(0, value.find_first_not_of(' '));
-      value.erase(value.find_last_not_of(' ') + 1);
-      start = end + 1;
-      if (value.empty() && end == inner.size() && !list.empty()) // (a comma after the last value)
-        break;
-      std::string number = value.size() > 1 && value[0] == '-' ? value.substr(1) : value;
-      if (value == "NULL")
-        value = "nullptr";
-      else if (identifier(value))
-        ok = constants.count(value) || integerTypes.count(value) || floatTypes.count(value) || values.count(value) ||
-             valueAliases.count(value);
-      else
-        ok = !number.empty() && isdigit((unsigned char)number[0]) &&
-             (number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(number));
-      list += (list.empty() ? "" : ", ") + value;
-    }
-    if (!ok)
+      written += '{';
+      ++at; // (the `{`)
+      bool first = true;
+      for (;;)
+      {
+        while (at < body.size() && body[at] == ' ')
+          ++at;
+        if (at >= body.size())
+          return false;
+        if (body[at] == '}')
+        {
+          ++at;
+          written += '}';
+          return !first; // (no empty list: C has none before C23)
+        }
+        if (!first)
+          written += ", ";
+        first = false;
+        if (body[at] == '{')
+        {
+          if (!list(at, written))
+            return false;
+        }
+        else
+        {
+          size_t end = body.find_first_of(",{}", at);
+          if (end == std::string::npos)
+            return false;
+          std::string value = body.substr(at, end - at);
+          value.erase(value.find_last_not_of(' ') + 1);
+          at = end;
+          std::string number = value.size() > 1 && value[0] == '-' ? value.substr(1) : value;
+          // (NULL, also as stddef.h's body, `((void *)0)`, which a body expanded for a call it makes has: glibc's
+          // `{ 0, NULL }` in a function-like macro)
+          if (value == "NULL" || nullPointer(value))
+            value = "nullptr";
+          else if (identifier(value))
+          {
+            if (!constants.count(value) && !integerTypes.count(value) && !floatTypes.count(value) && !values.count(value) &&
+                !valueAliases.count(value))
+              return false;
+          }
+          else if (number.empty() || !isdigit((unsigned char)number[0]) ||
+                   (number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(number)))
+            return false;
+          written += value;
+        }
+        while (at < body.size() && body[at] == ' ')
+          ++at;
+        if (at < body.size() && body[at] == ',') // (also the comma after the last value)
+          ++at;
+        else if (at >= body.size() || body[at] != '}')
+          return false;
+      }
+    };
+    size_t at = 0;
+    std::string written;
+    if (!list(at, written) || at != body.size())
       continue;
-    out += "const " + type + " " + name + " = {" + list + "};\n";
+    out += "const " + type + " " + name + " = " + written + ";\n";
     constants.insert(name);
   }
   return out;
@@ -2348,8 +2396,8 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   // a function pointer type written out, `(void (*)(int))1`; 26 for C's type of an integer literal, `0x80000000` an
   // unsigned int; 27 for glibc's assert as a conditional, withGlibcAssertsAsConditionals; 28 for a static initializer in
   // braces, FreeBSD's PTHREAD_ONCE_INIT, macroConstants' bracedInitializers; 30 for a macro of a variable's name, a
-  // reference), then what it is made from
-  for (unsigned char c : "kpp import 30\n" + wrapper + includeArgs + "\n" + toolchain)
+  // reference; 31 for a static initializer of lists in braces, glibc's PTHREAD_MUTEX_INITIALIZER), then what it is made from
+  for (unsigned char c : "kpp import 31\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

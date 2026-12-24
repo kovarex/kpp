@@ -1,0 +1,31 @@
+// A build description of 4 targets in 6 configurations, 24 cells that each configure() changes in its own way:
+// kpp makes it in parts at once (GlobalScope::runBuild, projectlib's kppDescribe), and the parts joined are
+// describe()'s text on one thread. run_tests' runbuild check (tests\inline.cmd) describes it with -j 1 and -j 8 and
+// compares them; with cells_fail.kpp's settings (fail=CELL), configure() fails in that cell, and the error is the same
+// at both.
+void build(Project& project)
+{
+  for (std::StringView name : {"game", "server", "editor", "tests"})
+  {
+    Executable& e = project.executable(name, {"src"});
+    e.argument("--this-reference");
+    e.config("name", name);
+  }
+  project.configuration("profile", "release").config("profile", true);
+  project.configuration("checked", "debug").clangFlag("-O1");
+  project.configuration("asan", "checked").sanitize("address");
+  project.cLibrary("zlib").source("libraries/zlib");
+  project.solutionFile("cells.sln");
+}
+
+void configure(Cell& cell)
+{
+  std::String name = cell.target.name;
+  name.push_back('-');
+  name.append(cell.configuration.name.data(), cell.configuration.name.size());
+  if (name == kppSetting("fail", ""))
+    puts("configure fails here");
+  cell.config("cell", name);
+  for (i32 i = 0; i < i32(cell.target.name.size()); ++i)
+    cell.target.linkFile(std::toString(name, "-", i, ".lib"));
+}

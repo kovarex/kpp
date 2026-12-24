@@ -1,0 +1,82 @@
+// spec: a Span views an object of a program's own class of contiguous elements, one with data(), begin() (pointers), end() and size(), as std::span's constructor of a contiguous range does: implicitly for any length, explicitly for a fixed extent, a temporary only as const elements, deduced to a Span of what its data() points to; never where the elements are of another type or const ones for a mutable Span; until 2026-12-22 "an Array<int32, 4> does not convert to std::Span<const int32, -1>"
+// found by: Blender's own Array and Span passed for a std::span (subdiv_converter_mesh.cc's `converter->corner_verts = storage.corner_verts;`)
+private template<typename T>
+class Buffer
+{
+public:
+  Buffer(std::InitializerList<T> values) : values(values) {}
+  T* data() { return this.values.data(); }
+  const T* data() const { return this.values.data(); }
+  T* begin() { return this.values.data(); }
+  const T* begin() const { return this.values.data(); }
+  T* end() { return this.begin() + this.size(); }
+  const T* end() const { return this.begin() + this.size(); }
+  i64 size() const { return i64(this.values.size()); }
+
+private:
+  std::Vector<T> values;
+};
+
+private class View
+{
+public:
+  View(const i32* first, i64 count) : first(first), count(count) {}
+  const i32* data() const { return this.first; }
+  const i32* begin() const { return this.first; }
+  const i32* end() const { return this.first + this.count; }
+  i64 size() const { return this.count; }
+
+private:
+  const i32* first;
+  i64 count;
+};
+
+// Elements, but not one after another in memory.
+private struct Strided
+{
+  const i32* data() const { return nullptr; }
+  std::ReverseIterator<const i32*> begin() const { return std::ReverseIterator<const i32*>(nullptr); }
+  std::ReverseIterator<const i32*> end() const { return std::ReverseIterator<const i32*>(nullptr); }
+  i64 size() const { return 0; }
+};
+
+private i32 sum(std::Span<const i32> values)
+{
+  i32 total = 0;
+  for (i32 value : values)
+    total += value;
+  return total;
+}
+
+private void negate(std::Span<i32> values)
+{
+  for (i32& value : values)
+    value = -value;
+}
+
+i32 main()
+{
+  Buffer<i32> buffer = {1, 2, 3, 4};
+  std::println(sum(buffer), " ", sum(Buffer<i32>{5, 6}), " ", sum(View(buffer.data() + 1, 2)));
+  negate(buffer);
+  const Buffer<i32>& constant = buffer;
+  std::Span<const i32> kept;
+  kept = constant;
+  std::println(sum(kept), " ", kept.data() == buffer.data(), " ", kept.size());
+  std::Span<const i32, 4> four(constant);
+  std::println(four[3]);
+  std::Span deduced(buffer);
+  std::Span deducedConst(constant);
+  static_assert(std::isSame<decltype(deduced), std::Span<i32>>);
+  static_assert(std::isSame<decltype(deducedConst), std::Span<const i32>>);
+  static_assert(std::isConvertible<Buffer<i32>&, std::Span<i32>>);
+  static_assert(!std::isConvertible<const Buffer<i32>&, std::Span<i32>>);
+  static_assert(!std::isConvertible<Buffer<i32>, std::Span<i32>>);
+  static_assert(std::isConvertible<Buffer<i32>, std::Span<const i32>>);
+  static_assert(!std::isConvertible<Buffer<i16>&, std::Span<const i32>>);
+  static_assert(!std::isConvertible<View&, std::Span<i32>>);
+  static_assert(!std::isConvertible<Buffer<i32>&, std::Span<const i32, 4>>);
+  static_assert(std::isConstructible<std::Span<const i32, 4>, Buffer<i32>&>);
+  static_assert(!std::isConvertible<const Strided&, std::Span<const i32>>);
+  return 0;
+}

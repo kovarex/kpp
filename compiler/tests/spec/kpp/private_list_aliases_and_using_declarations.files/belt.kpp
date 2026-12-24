@@ -1,0 +1,8 @@
+namespace game
+{
+  class Belt
+  {
+  public:
+    i32 run() const { return Count().x + Size().x; }
+  };
+}

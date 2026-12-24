@@ -3,6 +3,10 @@ requires config::platform == Platform::Windows;
 // The WinHTTP handles of one request, closed in reverse order.
 struct HttpClientHandles
 {
+  HttpClientHandle session = nullptr;
+  HttpClientHandle connection = nullptr;
+  HttpClientHandle request = nullptr;
+
   ~HttpClientHandles()
   {
     const WinHttp& w = winHttp();
@@ -13,8 +17,4 @@ struct HttpClientHandles
     if (this.session != nullptr)
       w.closeHandle(this.session);
   }
-
-  HttpClientHandle session = nullptr;
-  HttpClientHandle connection = nullptr;
-  HttpClientHandle request = nullptr;
 };

@@ -1,0 +1,17 @@
+// text.h does not include this file: in C++ its calls find none of these, in kpp these before the ones they call.
+namespace base::lib
+{
+template <class T> i32 lengthOf(const T&) { return 100; }
+template <class T> i32 depthOf(const T&) { return 200; }
+template <class T> i32 heightOf(T&) { return 400; }
+}
+namespace base::wide
+{
+template <class T> i32 widthOf(const T&) { return 300; }
+template <class T> struct Four { T parts[4]; };
+template <i32 I, class T> const T& partOf(const Four<T>& four) { return four.parts[I]; }
+}
+namespace base
+{
+using namespace base::wide;
+}

@@ -3,6 +3,8 @@
 // (Moved out of project.cpp on 2026-11-05 without a change.)
 #include "Project/Internal.hpp"
 
+#include <cstdlib>
+
 namespace projects
 {
   // A C library's source by its extension: Objective-C (.m) and Objective-C++ (.mm), a Mac build's, beside
@@ -425,6 +427,10 @@ namespace projects
       std::string cppFlags = gnu ? " -std=" + language : " /EHsc /std:" + language;
       // What the objects are built with: the flags and the compiler (another toolchain's are built again).
       job.stamp = flags + cppFlags + (c.objcArc ? " -fobjc-arc" : "") + "\n" + platformClangPath() +(c.precompiled.empty() ? std::string() : "\nprecompiled " + c.precompiled);
+      if (!c.prefix.empty())
+        job.stamp += "\nprefix " + c.prefix;
+      for (const std::string& e : c.unprefixed)
+        job.stamp += "\nwithout " + e;
       bool flagsChanged = readText(job.directory / "flags.txt") != job.stamp;
       // Gone until all of this build's objects are made (written before the archive): a build that
       // fails part way leaves objects of the new flags beside the old ones, which the old flags'
@@ -436,25 +442,57 @@ namespace projects
       // directories give, built once per language, and used by each source whose first directive
       // includes it as written and that has no file of that name of its own beside it (which its
       // `#include "..."` would find first). The objects are those of the compiles without it.
+      // Or its prefix header (CLibrary::prefixHeader), built the same way and put before every source, but the ones
+      // whose first directive is no #include and the unprefixed ones.
+      const bool prefixed = !c.prefix.empty();
+      const std::string& headerName = prefixed ? c.prefix : c.precompiled;
+      if (prefixed && !c.precompiled.empty())
+      {
+        fprintf(stderr, "error: the C library %s has the precompiled header %s and the prefix header %s: clang takes one for a file\n", c.name.c_str(),
+                c.precompiled.c_str(), c.prefix.c_str());
+        return false;
+      }
       fs::path pchHeader;
-      if (!c.precompiled.empty())
+      if (!headerName.empty())
       {
         for (const std::string& i : forPlatform(c.includes, platform))
-          if (!i.empty() && i[0] != '=' && fs::is_regular_file(rooted(root, i) / c.precompiled, ec))
+          if (!i.empty() && i[0] != '=' && fs::is_regular_file(rooted(root, i) / headerName, ec))
           {
-            pchHeader = fs::absolute(rooted(root, i) / c.precompiled, ec).lexically_normal();
+            pchHeader = fs::absolute(rooted(root, i) / headerName, ec).lexically_normal();
             break;
           }
         if (pchHeader.empty())
         {
-          fprintf(stderr, "error: the C library %s: its precompiled header %s is in none of its include directories\n", c.name.c_str(),
-                  c.precompiled.c_str());
+          fprintf(stderr, "error: the C library %s: its %s header %s is in none of its include directories\n", c.name.c_str(),
+                  prefixed ? "prefix" : "precompiled", headerName.c_str());
           return false;
         }
       }
+      std::vector<fs::path> unprefixed; // (a file or a directory, as source() takes one)
+      for (const std::string& e : c.unprefixed)
+      {
+        unprefixed.push_back(fs::absolute(rooted(root, e), ec).lexically_normal());
+        if (!unprefixed.back().has_filename()) // (`DIR/`)
+          unprefixed.back() = unprefixed.back().parent_path();
+        if (!prefixed || !fs::exists(unprefixed.back(), ec))
+        {
+          fprintf(stderr, prefixed ? "error: the C library %s: withoutPrefixHeader's %s does not exist\n"
+                                   : "error: the C library %s has no prefix header that %s is compiled without\n", c.name.c_str(), e.c_str());
+          return false;
+        }
+      }
+      auto below = [](const fs::path& file, const fs::path& at)
+      {
+        return std::mismatch(at.begin(), at.end(), file.begin(), file.end()).first == at.end();
+      };
       auto usesHeader = [&](const fs::path& source)
       {
-        if (pchHeader.empty() || firstInclude(source) != c.precompiled)
+        if (pchHeader.empty())
+          return false;
+        const std::string first = firstInclude(source);
+        if (prefixed)
+          return !first.empty() && std::none_of(unprefixed.begin(), unprefixed.end(), [&](const fs::path& at) { return below(source, at); });
+        if (first != c.precompiled)
           return false;
         fs::path beside = source.parent_path() / c.precompiled;
         return !fs::exists(beside, ec) || fs::equivalent(beside, pchHeader, ec);
@@ -477,7 +515,7 @@ namespace projects
         pchFile[l] = job.directory / (name + ".pch");
         fs::path stub = job.directory / (name + (gnu ? (l ? ".hpp" : ".h") : (l ? ".cpp" : ".c")));
         fs::path deps = job.directory / (name + ".d"), log = job.directory / (name + ".log");
-        std::string include = "#include \"" + c.precompiled + "\"\n";
+        std::string include = "#include \"" + headerName + "\"\n";
         if (readText(stub) != include)
           if (FILE* f = host::openFile(stub, "wb"))
             fwrite(include.data(), 1, include.size(), f), fclose(f);
@@ -490,11 +528,11 @@ namespace projects
         p.log = log;
         if (gnu)
           p.command = quoteArg(platformClangPath()) + " " + flags + (l ? cppFlags : "") + (l ? " -x c++-header" : " -x c-header") + " -MD -MF" + quoteArg(deps.string()) +
-                      " -o " + quoteArg(pchFile[l].string()) + " " + quoteArg(stub.string()) + " > " + quoteArg(log.string()) + " 2>&1";
+                      " -o " + quoteArg(pchFile[l].string()) + " " + quoteArg(stub.string());
         else
-          p.command = quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (l ? cppFlags : "") + " /Yc" + quoteArg(c.precompiled) + " /Fp" +
+          p.command = quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (l ? cppFlags : "") + " /Yc" + quoteArg(headerName) + " /Fp" +
                       quoteArg(pchFile[l].string()) + " /clang:-MD /clang:-MF" + quoteArg(deps.string()) + " /Fo" +
-                      quoteArg((job.directory / (name + ".obj")).string()) + " " + quoteArg(stub.string()) + " > " + quoteArg(log.string()) + " 2>&1";
+                      quoteArg((job.directory / (name + ".obj")).string()) + " " + quoteArg(stub.string());
       }
       for (size_t n = 0; n < sources.size(); ++n)
       {
@@ -515,15 +553,16 @@ namespace projects
         job.logs.push_back(job.directory / (stem + ".log"));
         job.usesPch.push_back(withPch ? pchIndex[l] : -1);
         std::string pch = !withPch ? std::string() : gnu ? " -include-pch " + quoteArg(pchFile[l].string())
-                                                         : " /Yu" + quoteArg(c.precompiled) + " /Fp" + quoteArg(pchFile[l].string());
+                                                         : (prefixed ? " /FI" + quoteArg(headerName) : std::string()) + " /Yu" + quoteArg(headerName) +
+                                                             " /Fp" + quoteArg(pchFile[l].string());
         // clang-cl is clang in its cl mode (no clang-cl.exe to ship).
         if (gnu)
           job.commands.push_back(quoteArg(platformClangPath()) + " " + flags + (cpp ? cppFlags : "") + objc + pch + " -MD -MF" + quoteArg(dependencies.string()) +
-                                 " -o " + quoteArg(object.string()) + " " + quoteArg(source.string()) + " > " + quoteArg(job.logs.back().string()) + " 2>&1");
+                                 " -o " + quoteArg(object.string()) + " " + quoteArg(source.string()));
         else
           job.commands.push_back(quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (cpp ? cppFlags : "") + pch +
                                  " /clang:-MD /clang:-MF" + quoteArg(dependencies.string()) + " /Fo" + quoteArg(object.string()) +
-                                 " " + quoteArg(source.string()) + " > " + quoteArg(job.logs.back().string()) + " 2>&1");
+                                 " " + quoteArg(source.string()));
       }
       job.compiles = job.commands.size();
       job.lib = clibDirectory(root, cFlags, platform) / (c.name + (target.posix() ? ".a" : ".lib"));
@@ -561,6 +600,38 @@ namespace projects
     return true;
   }
 
+  // What clang is started with to be loaded once and copied for each file (host::LoadedProgram): a library compiled by clang
+  // itself into the import cache, as driver::madeOnce's files are. Its path; "" where there is none.
+  static std::string loadedProgramLibrary(const std::string& clang)
+  {
+    const std::string source = host::LoadedProgram::librarySource();
+    if (source.empty())
+      return "";
+    uint64_t hash = 1469598103934665603ull;
+    for (unsigned char c : source + clang)
+      hash = (hash ^ c) * 1099511628211ull;
+    char hex[32];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
+    std::error_code ec;
+    const fs::path cache = fs::temp_directory_path(ec) / "kpp-imports", library = cache / ("loaded-program-" + std::string(hex) + ".so");
+    if (fs::exists(library, ec))
+      return library.string();
+    const fs::path own = cache / ("loaded-program-" + std::to_string(host::processId())), text = own / "loaded-program.c", made = own / "loaded-program.so";
+    fs::create_directories(own, ec);
+    if (FILE* f = host::openFile(text, "wb"))
+      fwrite(source.data(), 1, source.size(), f), fclose(f);
+    host::Run how;
+    how.appendTo = own / "loaded-program.log";
+    how.emptied = true;
+    std::string why;
+    const std::vector<std::string> arguments{"-shared", "-fPIC", "-O1", "-fuse-ld=lld", "-nostdlib", text.string(), "-o", made.string(), "-ldl", "-lc"};
+    const bool compiled = host::run(clang, arguments, how, why) == 0;
+    if (compiled)
+      fs::rename(made, library, ec);
+    fs::remove_all(own, ec);
+    return compiled && fs::exists(library, ec) ? library.string() : "";
+  }
+
   // Every library's commands in one pool on all cores (none waits for another library), in lowered's
   // group when given (below kpp's threads until kpp is done: Build.cpp), then each one's errors and
   // archive; false when one did not build.
@@ -580,9 +651,59 @@ namespace projects
         for (size_t k = 0; k < jobs[j].commands.size(); ++k)
           if ((usesPch(j, k) >= 0) == (pass == 1))
             work.push_back({j, k});
+    // More files than are started at once are compiled by copies of one clang, from when it is loaded; the first ones, and all
+    // where it cannot be loaded so, by a process of their own. (To compare, KPP_LOADED_CLANG=0: all of them; =1: none, they
+    // wait until clang is loaded.)
+    const unsigned count = std::max(1u, std::thread::hardware_concurrency());
+    size_t files = 0;
+    for (const LibraryJob& job : jobs)
+      files += job.compiles;
+    std::unique_ptr<host::LoadedProgram> loaded;
+    std::atomic<host::LoadedProgram*> clang{nullptr};
+    std::atomic<size_t> copies{0};
+    std::thread loading;
+    const char* wanted = getenv("KPP_LOADED_CLANG");
+    if (files > 2 * count && !(wanted && std::string(wanted) == "0"))
+      loading = std::thread([&]
+      {
+        const std::string library = loadedProgramLibrary(platformClangPath());
+        if (library.empty())
+          return;
+        loaded = std::make_unique<host::LoadedProgram>(platformClangPath(), library);
+        clang = loaded.get();
+      });
+    if (loading.joinable() && wanted && std::string(wanted) == "1")
+    {
+      loading.join();
+      if (loaded)
+        loaded->waitUntilLoaded();
+    }
+    // A compile, its messages in log: clang started by this process and not by a shell, whose own start costs 1 to 2 ms of CPU
+    // for each file. Whether it succeeded.
+    auto compiles = [&](const std::string& command, const fs::path& log)
+    {
+      host::Run how;
+      how.appendTo = log;
+      how.emptied = true;
+      how.group = lowered;
+      std::string why;
+      host::LoadedProgram* program = clang;
+      int code = program ? program->run(command, how) : -1;
+      if (code != -1)
+        ++copies;
+      else
+        code = host::runCommandLine(command, how, why);
+      if (code == -1)
+      {
+        FILE* file = host::openFile(log, "wb");
+        fprintf(file ? file : stderr, "error: %s could not be started: %s\n", platformClangPath().c_str(), why.c_str());
+        if (file)
+          fclose(file);
+      }
+      return code == 0;
+    };
     std::atomic<size_t> next = 0;
     std::vector<std::thread> threads;
-    unsigned count = std::max(1u, std::thread::hardware_concurrency());
     for (unsigned t = 0; t < count && t < work.size(); ++t)
       threads.emplace_back([&]
       {
@@ -593,7 +714,7 @@ namespace projects
           if (k >= job.commands.size())
           {
             LibraryJob::Precompiled& p = job.pchs[SIZE_MAX - k];
-            p.state->store(host::shell(p.command, fs::path(), lowered) == 0 ? 1 : 2);
+            p.state->store(compiles(p.command, p.log) ? 1 : 2);
             continue;
           }
           if (int p = usesPch(work[i].first, k); p >= 0)
@@ -606,12 +727,18 @@ namespace projects
               continue;
             }
           }
-          if (host::shell(job.commands[k], k >= job.compiles ? job.scripts[k - job.compiles].parent_path() : fs::path(), lowered) != 0)
+          if (k < job.compiles ? !compiles(job.commands[k], job.logs[k])
+                               : host::shell(job.commands[k], job.scripts[k - job.compiles].parent_path(), lowered) != 0)
             job.failed[k] = true;
         }
       });
     for (std::thread& t : threads)
       t.join();
+    if (loading.joinable())
+      loading.join();
+    loaded.reset();
+    if (getenv("KPP_STEP_TIMES") && files)
+      printf("kpp C libraries: %zu files compiled, %zu of them by copies of one clang\n", files, copies.load());
     bool ok = true;
     std::error_code ec;
     for (LibraryJob& job : jobs)
@@ -626,7 +753,8 @@ namespace projects
             fprintf(stderr, "%s", text.c_str());
           if (p.state->load() == 2)
           {
-            fprintf(stderr, "error: the C library %s: its precompiled header %s did not compile (above)\n", c.name.c_str(), c.precompiled.c_str());
+            fprintf(stderr, "error: the C library %s: its %s header %s did not compile (above)\n", c.name.c_str(),
+                    c.prefix.empty() ? "precompiled" : "prefix", (c.prefix.empty() ? c.precompiled : c.prefix).c_str());
             pchFailed = true;
           }
         }

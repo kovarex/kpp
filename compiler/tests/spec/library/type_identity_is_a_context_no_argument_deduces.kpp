@@ -1,0 +1,19 @@
+// spec: TypeIdentity (std::type_identity_t) is T itself, and a parameter of that type deduces no T: its T comes from the other parameters (an i64* and the literal 5 make T i64, where a parameter T would deduce i32 from 5 and conflict) or from the template's arguments, and its argument converts to it
+// blender: cycles' atomic_fetch_and_add(T* p, std::type_identity_t<T> x) and BlendWriter::write_struct's FunctionRef<void(BlendStructWriter<T>&)> parameter after a T* one
+template<typename T>
+T addTo(T* target, std::TypeIdentity<T> amount)
+{
+  *target = *target + amount;
+  return *target;
+}
+
+int main()
+{
+  static_assert(std::isSame<std::TypeIdentity<const i32&>, const i32&>);
+  i64 big = 1;
+  i64 after = addTo(&big, 5);
+  f64 ratio = 0.5;
+  f64 doubled = addTo<f64>(&ratio, 2);
+  std::println(after, " ", big, " ", doubled);
+  return 0;
+}

@@ -1,0 +1,58 @@
+// spec: a member function or static member defined out of its class, in another file than its class, names its own file's private names (design.md 15) and its class's members also where a constant evaluation runs or reads it, as the program's run does: a function's body in a `constexpr` call of it, an operator, a size, a constructor, a static constant's initializer as an array's bound, an element of a static array; a default argument written in the class names the class's file's
+// found reading the lookups (2026-12-21): the evaluator looked the definition's names up for the class's file, so `constexpr i32 total = Machine::total();` was 71, of machine.kpp's SIZE and helper, where the program's call prints 441, silently
+// factorio: none
+private const i32 SIZE = 40;
+private i32 helper(i32 x) { return x + SIZE; }
+
+private struct Box
+{
+  i64 a = 1;
+  i64 b = 2;
+};
+
+private bool operator<(Point l, Point r) { return l.x < r.x; }
+
+i32 Machine::total() { return SIZE * 10 + helper(1); }
+i32 Machine::scaled(i32 x) const { return helper(x) * SIZE; }
+i32 Machine::less(Point l, Point r) { return l < r ? 1 : 0; }
+usize Machine::boxSize() { return sizeof(Box); }
+i32 Machine::defaulted(i32 x) { return x + SIZE; }
+const i32 Machine::LIMIT = This::BASE + SIZE + 2;
+const i32 Machine::WIDTH = i32(sizeof(Count)) + i32(sizeof(Box));
+const std::Array<i32, 3> Machine::TABLE = { SIZE, helper(This::twice(1)), i32(sizeof(Count)) };
+
+Wheel::Wheel(i32 turns, i32 size) : turns(helper(turns)), size(size * SIZE) {}
+
+template<typename T>
+i32 Crate<T>::count() { return helper(i32(sizeof(T))); }
+
+template<typename T>
+const i32 Crate<T>::SLOTS = This::BASE + helper(i32(sizeof(T)));
+
+i32 main()
+{
+  constexpr i32 total = Machine::total();
+  constexpr i32 scaled = Machine().scaled(2);
+  constexpr i32 less = Machine::less(Point{1}, Point{2});
+  constexpr usize boxSize = Machine::boxSize();
+  constexpr i32 defaulted = Machine::defaulted();
+  std::println(total, " ", scaled, " ", less, " ", boxSize, " ", defaulted);
+  std::println(Machine::total(), " ", Machine().scaled(2), " ", Machine::less(Point{1}, Point{2}), " ", Machine::boxSize(), " ",
+               Machine::defaulted());
+  std::Array<i8, Machine::LIMIT> limit;
+  std::Array<i8, Machine::WIDTH> width;
+  constexpr i32 second = Machine::TABLE[1];
+  constexpr i32 third = Machine::TABLE[2];
+  std::println(sizeof(limit), " ", sizeof(width), " ", second, " ", third);
+  std::println(Machine::LIMIT, " ", Machine::WIDTH, " ", Machine::TABLE[1], " ", Machine::TABLE[2]);
+  constexpr Wheel wheel(1);
+  constexpr i32 turned = wheel.turns + wheel.size;
+  std::println(turned);
+  std::println(Wheel(1).turns + Wheel(1).size);
+  constexpr i32 count = Crate<i64>::count();
+  std::Array<i8, Crate<i64>::SLOTS> slots;
+  std::println(count, " ", sizeof(slots));
+  std::println(Crate<i64>::count(), " ", Crate<i64>::SLOTS);
+  std::println(classFile());
+  return 0;
+}

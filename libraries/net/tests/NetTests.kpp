@@ -42,14 +42,10 @@ test aTimeout
 
 test errors
 {
-  // A port nobody listens on: take one, then close it.
-  i32 port = 0;
-  {
-    TcpListener listener = TcpListener::listen("127.0.0.1", 0);
-    port = listener.port();
-  }
+  // A port nobody listens on: 4, which has no service and no system hands out (one a listener was just given and closed goes
+  // to the next program that asks, a test beside this one).
   bool refused = false;
-  try { TcpStream::connect("127.0.0.1", port); } catch (const NetError& e) { refused = true; }
+  try { TcpStream::connect("127.0.0.1", 4); } catch (const NetError& e) { refused = true; }
   check(refused);
   bool unresolved = false;
   try { TcpStream::connect("no-such-host.invalid", 80); } catch (const NetError& e) { unresolved = true; }

@@ -1,0 +1,38 @@
+// spec: a constant null pointer has its pointer's type, however it is made (`Chars()`, `nullptr` converted, a member's or an element's zero), and that type chooses the constructor a constant runs with it, as at run time (it had none, so Taker's for an i64 was run at compile time only, silently); clang's output
+using Chars = const char*;
+struct Taker
+{
+  i32 what = 0;
+
+  constexpr implicit Taker(i32) : what(1) {}
+  constexpr implicit Taker(i64) : what(2) {}
+  constexpr implicit Taker(f32) : what(3) {}
+  template<typename T>
+  constexpr implicit Taker(T*) : what(4) {}
+};
+struct Holder
+{
+  Chars text;
+  i32 count;
+};
+constexpr Chars made = Chars();
+constexpr Chars null = nullptr;
+constexpr Holder holder{};
+constexpr Chars cells[2] = {};
+constexpr Taker convert(Chars text) { return text; }
+constexpr i32 fromMade = Taker(made).what;
+constexpr i32 fromNull = Taker(null).what;
+constexpr i32 fromValue = Taker(Chars()).what;
+constexpr i32 fromMember = Taker(holder.text).what;
+constexpr i32 fromElement = Taker(cells[1]).what;
+constexpr i32 fromParameter = convert(Chars()).what;
+constexpr i32 fromNullptr = convert(nullptr).what;
+constexpr i32 fromCount = Taker(holder.count).what;
+i32 main()
+{
+  std::println(fromMade, " ", fromNull, " ", fromValue, " ", fromMember, " ", fromElement, " ", fromParameter, " ", fromNullptr, " ", fromCount);
+  Chars text = nullptr;
+  std::println(Taker(text).what, " ", Taker(Chars()).what, " ", convert(nullptr).what);
+  std::println(made == nullptr, " ", null == made, " ", !holder.text);
+  return 0;
+}

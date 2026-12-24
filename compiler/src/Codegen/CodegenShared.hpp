@@ -3,12 +3,14 @@
 // moved without a change).
 #pragma once
 #include "codegen.hpp"
+#include "ModulePieces.hpp"
 #include "NameHash.hpp"
 #include "Ast/AstWalk.hpp"
 #include "consteval.hpp"
 #include "source.hpp"
 #include "Restore.hpp"
 #include "LineStarts.hpp"
+#include "AppendText.hpp"
 #include <map>
 #include <memory>
 #include <set>
@@ -47,12 +49,14 @@ namespace codegen
   // A key has several slots in a table where a covariant override's result does not start with the
   // class its callers so far expect: the override takes a slot of its own, the last of its key, and
   // the earlier ones keep their callers, each with the result they expect (design.md section 9).
+  // The key and the path are interned (one copy for the process, never freed): every class derived
+  // from another holds all of its slots, so they would be copied for each.
   struct VtableSlot
   {
-    std::string key;                  // name(param types) [const], "~" for the destructor
+    const std::string* key = nullptr; // name(param types) [const], "~" for the destructor; equal keys are one pointer
     FunctionDecl* function = nullptr; // null: pure virtual, or (key "~") the owner's implicit destructor
     const Ty* owner = nullptr;
-    std::vector<uint32_t> ownerPath;
+    const std::vector<uint32_t>* ownerPath = nullptr;
     bool overridesTest = false; // over a test function, whose call notes its site (Emitter::forgetTestCall)
     const Ty* result = nullptr;       // the class whose pointer or reference this slot's callers expect back: the function's that made the slot, whichever overrides it
   };
@@ -64,6 +68,9 @@ namespace codegen
     std::string name;                 // @"vtable.C" for the primary, @"vtable.C.1" and on for the others
     std::string vptrValue;            // what the pointer holds: the address of the first function's slot
   };
+  // The one copy of a slot's key, of its owner's path; safe from any thread.
+  const std::string* internSlotKey(const std::string& key);
+  const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path);
 
   // A bit field's place in its class's layout: its bits of a storage unit.
   struct BitfieldInfo
@@ -189,6 +196,83 @@ namespace codegen
 
   struct Emitter;
 
+  // A debug type's text (Shared::DebugTypeText's text and definition) with what module assembly reads of it, found when it is
+  // set (on the emitter's thread that made it): the keys of the debug types it names (`!T`, each once), and where its own
+  // metadata ids are and its placeholders (`!T` and `!G`), which renumberDebugIds found again in each module that took it.
+  // Read-only to the modules' assembly, which appends it renumbered (appendRenumbered) without reading it through.
+  class DebugText
+  {
+  public:
+    DebugText() = default;
+    DebugText(std::string text) { this->set(std::move(text)); }
+    DebugText& operator=(std::string text)
+    {
+      this->set(std::move(text));
+      return *this;
+    }
+
+    const std::string& str() const { return this->text; }
+    operator const std::string&() const { return this->text; }
+    operator std::string_view() const { return this->text; }
+    bool empty() const { return this->text.empty(); }
+    size_t size() const { return this->text.size(); }
+    void clear() { this->set(std::string()); }
+    friend bool operator==(const DebugText& a, const DebugText& b) { return a.text == b.text; }
+    friend bool operator==(const DebugText& a, const std::string& b) { return a.text == b; }
+
+    // The keys of the `!T` it names, sorted, each once.
+    const std::vector<uint64_t>& typeKeys() const { return this->keys; }
+
+    // The text appended to out, its own ids from base on (renumberDebugIds), the place in out of each `!T` and `!G` added to
+    // places in order. Returns how many ids it has (the highest + 1).
+    uint32_t appendRenumbered(std::string& out, uint32_t base, std::vector<uint32_t>& places) const
+    {
+      size_t at = out.size();
+      out += this->text;
+      for (const auto& [offset, local] : this->ids)
+        pieces::writeId(out.data() + at + offset + 1, base + local);
+      for (uint32_t offset : this->marks)
+        places.push_back(uint32_t(at + offset));
+      return this->used;
+    }
+
+  private:
+    void set(std::string made)
+    {
+      this->text = std::move(made);
+      this->keys.clear();
+      this->ids.clear();
+      this->marks.clear();
+      this->used = 0;
+      const char* begin = this->text.data();
+      const char* end = begin + this->text.size();
+      for (const char* at = (const char*)memchr(begin, '!', this->text.size()); at;
+           at = (const char*)memchr(at + 1, '!', size_t(end - at - 1)))
+      {
+        if (at + 1 < end && (at[1] == 'T' || at[1] == 'G'))
+        {
+          this->marks.push_back(uint32_t(at - begin));
+          if (at[1] == 'T')
+            if (std::optional<uint64_t> key = pieces::placeholderAt(begin, this->text.size(), size_t(at - begin), 'T'))
+              this->keys.push_back(*key);
+        }
+        uint32_t local = 0;
+        if (!pieces::ownIdAt(at, begin, end, local))
+          continue;
+        this->ids.push_back({uint32_t(at - begin), local});
+        this->used = std::max(this->used, local + 1);
+      }
+      std::sort(this->keys.begin(), this->keys.end());
+      this->keys.erase(std::unique(this->keys.begin(), this->keys.end()), this->keys.end());
+    }
+
+    std::string text;
+    std::vector<uint64_t> keys;
+    std::vector<std::pair<uint32_t, uint32_t>> ids; // (an own id's '!', its number in the text)
+    std::vector<uint32_t> marks;
+    uint32_t used = 0;
+  };
+
   // What the emitters of one program share, under `mutex` (recursive: laying out a class lays out
   // the classes of its fields): class layouts, closures, globals, the instantiations asked for,
   // and the output. Everything else an emitter has is its own (the function it is emitting, and
@@ -197,19 +281,24 @@ namespace codegen
   {
     // The startup functions of the globals built at startup, each with where its global is
     // defined (ctorsText runs them in that order).
-    // (An explicit instantiation's static data member is at the `template class` line, then in
-    // its definitions' order: member is the definition's token there, 0 for any other global.)
-    // A global's, and a function the parser wrote to run at startup (ATTR_Startup: a test's registration), also has its
-    // declaration (at), whose token orders it: a compile server's build moves the tokens of an edited file's kept
-    // declarations, and adds and removes the registrations of the tests added and removed (Emitter::ctorsText).
+    // Its declaration (at) is where it is: a global's, that of a function the parser wrote to run at startup (ATTR_Startup: a
+    // test's registration), none for a function with GCC's constructor attribute (member: before its file's globals, in the
+    // order of the definitions), the explicit instantiation (ExplicitInstantiationDecl) that asks for an instance's static data
+    // member, then in the order of the members' definitions (member, no other's). By their tokens as they are: a compile
+    // server's build moves those of an edited file's kept declarations, and adds and removes the registrations of the tests
+    // added and removed (Emitter::ctorsText).
     struct Startup
     {
       uint32_t file;
-      uint32_t token;
-      uint32_t member;
+      const Decl* at;
+      const Decl* member;
       std::string function;
-      const Decl* at = nullptr;
-      uint32_t place() const { return at ? at->token : token; }
+      // The static members of class templates' instances that its initializer names (Emitter::noteStartupRead), whose
+      // startup functions run before it (ctorsText).
+      std::vector<std::string> after;
+
+      uint32_t place() const { return this->at ? this->at->token : 0; }
+      uint32_t memberPlace() const { return this->member ? this->member->token : 0; }
     };
     // What a global's startup function does: builds it and registers its destruction; builds it alone
     // (one built before everything else, whose destruction is registered in its place: ExitOnly); or
@@ -244,7 +333,7 @@ namespace codegen
     {
       std::string name;  // the IR name it defines (empty for a helper placed in its home module)
       std::string owner; // the function whose emission added it: itself, or the function a lambda is written in
-      std::string text;
+      KeptText text; // (shared with the module pieces that hold it: ModulePieces.hpp)
       std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` in the text (offset, length), in order, as moduleText scans them
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
       bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
@@ -265,6 +354,9 @@ namespace codegen
       // copy) its emission and its lambdas' used (Emitter::noteLayout), sorted: a changed layout
       // emits it again (rebuildLLVM's changedLayouts).
       std::vector<const Ty*> layouts;
+      // The two lists' bits (listBits): a pass over every definition looks at a list where its bits meet those of what it looks
+      // for. (A layout spelled otherwise than its class, const or a reference to it: all of them.)
+      uint64_t inlinedBits = 0, layoutBits = 0;
       // A lambda's call operator its first caller emitted (Emitter::emitCallOperatorOnDemand): its
       // closure and call types, to emit it again on its own once its writer's edit dropped it.
       const Ty* closure = nullptr;
@@ -280,19 +372,38 @@ namespace codegen
         size_t ownerHash = 0;
         const FunctionDecl* written = nullptr;
         uint64_t writtenAt = 0; // GlobalScope::indexVersion() + 1 when written was taken, 0 before
+        const FunctionDecl* function = nullptr; // (emitted's, taken with isInstance)
         std::vector<const Decl*> localScopes; // the functions whose bodies declare what its instance is made of, sorted
         bool ownerHashed = false;
         bool hasLambda = false; // its instance is made of a lambda's closure
         int8_t ownsItself = -1, inFunction = -1, madeOfLocals = -1; // -1: not taken yet
+        int8_t isInstance = -1; // emitted for arguments or a class
       };
       mutable Asked asked;
       // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was
-      // emitted, and a candidate's part in the folds while it stays (FoldState holds it too: a definition emitted again has a
-      // new one).
+      // emitted, and a candidate's part in the folds while it stays (FoldState holds it too, by which the next fold finds the
+      // definitions that came and went: one emitted again has a new one).
       struct FoldShape;
       mutable std::shared_ptr<FoldShape> fold;
+      bool outline = false; // text is its outline (outlineText), not its IR
     };
     static Definition definitionOf(std::string text);
+    // The bits of a list of declarations or types, one of the 64 for each: two lists that have one in common have its bit.
+    static uint64_t listBit(const void* entry) { return uint64_t(1) << (uint64_t(uintptr_t(entry)) * 0x9E3779B97F4A7C15ull >> 58); }
+    template<typename List>
+    static uint64_t listBits(const List& list)
+    {
+      uint64_t bits = 0;
+      for (const auto* entry : list)
+        bits |= listBit(entry);
+      return bits;
+    }
+    // A kept session that assembles nothing (Shared::definitionTexts false) keeps of a definition's text only what its later
+    // builds read: its define line, which finds a destructor helper's definition and main's; a hash of the whole text, so that
+    // two outlines are equal only where the texts are; with --debug-info the lines naming a member function's declaration, by
+    // which a class's debug definition lists the functions with code; and each name and type it names, names and types pointing
+    // into the outline. A check of the game kept 1.4 GB of IR it never assembled.
+    static void outlineText(Definition& d, bool debugDeclarations);
     bool programOwned(const std::string& owner) const { return programFunctions.count(owner) != 0; }
     unsigned outputModules() const { return splitPieces ? 2 * moduleCount + unsigned(editFiles.size()) : moduleCount; }
     // Step 4's P2: per module, its program piece as handed to the stream at the barrier (PieceStream),
@@ -316,6 +427,14 @@ namespace codegen
     // The module emission puts item x in (x: a file's index, a name's hash): one of the modules after
     // the importable ones.
     unsigned emissionModule(size_t x) const { return importableModules + unsigned(x % (moduleCount - importableModules)); }
+    // The module of what its first use emits, an instance or a lambda's function: by the hash of its name in a release build,
+    // of its homeKey in a debug build.
+    unsigned homeModule(std::string_view name) const { return emissionModule(std::hash<std::string_view>()(importableModules ? name : homeKey(name))); }
+    // What a debug build homes the function of an IR name by (`@"std::Vector<Item*>::push_back(Item*&&)"`): the function that
+    // writes a lambda, where the name has a lambda's (its own function's, or an argument's, the closure an instance is made
+    // for); the class, of a member of a class template's instance; else the name. What calls one another is so in one module
+    // more often, and is then no name the linker looks up there.
+    static std::string_view homeKey(std::string_view name);
     // The module that defines a function: where it was placed, else where it was emitted; null if none.
     const unsigned* moduleDefining(const std::string& name) const
     {
@@ -352,12 +471,13 @@ namespace codegen
     // definition of the program names it: its class's definition lists those alone.
     struct DebugTypeText
     {
-      std::string text;
+      DebugText text;
       uint32_t generation = 0;
       const Ty* type = nullptr;       // a class's, as its build named it
-      std::string definition;         // a class's members, bases and vtable pointer
-      uint32_t definitionGeneration = UINT32_MAX;
+      DebugText definition;           // a class's members, bases and vtable pointer
+      uint32_t definitionGeneration = UINT32_MAX; // (that: none made yet, or it went with the class's layout: rebuildModules)
       bool hasCode = false;           // a member function's: a definition names it (rebuildModules takes it back with the definition)
+      uint64_t textHash = 0, definitionHash = 0; // (theirs while takenTextsHashed: hashTakenTexts, PieceTrace)
     };
 
     explicit Shared(CodegenResult& result) : result(result) {}
@@ -455,19 +575,20 @@ namespace codegen
     std::unordered_map<const Ty*, NameWritten> namesWritten;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
-    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, and
-    // which of the definitions it is (a scalar constant's, a class object's, a global's). A server's build makes its
-    // definition again with the value asked again, and puts it in the kept one's place where it changed (rebuildModules,
-    // constantLines).
+    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, the
+    // types its name holds (its arguments, the class it is a member of: made for a lambda's closure, it goes with that,
+    // globalsGone), and its definition's text around the value. A server's build makes its definition again with the value
+    // asked again, and puts it in the kept one's place where it changed (rebuildModules, constantLines).
     struct VariableObject
     {
       VariableDecl* v = nullptr;
       std::vector<const void*> key;
       const Ty* type = nullptr;
       const Ty* valueType = nullptr;
-      enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
+      std::vector<const Ty*> named;
+      std::string before, after;
     };
-    std::map<std::string, VariableObject> variableObjects;
+    std::map<std::string, VariableObject, std::less<>> variableObjects;
     std::mutex variableValuesMutex; // (the four: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
@@ -476,6 +597,9 @@ namespace codegen
     // server's rebuild takes a dropped text's asking back, and a table that no text of the module asks for any more goes from
     // the module's declarations (rebuildModules, dropUnusedTables).
     std::vector<NameKeyMap<std::vector<uint64_t>>> tableUsers;
+    // vtablesIn's and tableUsers' locks, a module's by its number (Emitter::tablesLock), not the shared lock: under one, only
+    // that module's tables and its declarations' text (whose own lock is taken under it), so it is taken last.
+    std::mutex tablesMutexes[64];
     std::unordered_map<ParsedFile*, unsigned> fileModule;   // file -> module
     NameKeyMap<unsigned> definedIn;    // function name -> module
     NameKeyMap<std::string> declareLines; // function name -> its declare line
@@ -514,22 +638,43 @@ namespace codegen
     NameKeyMap<std::string> sharedStatics;
     NameKeySet sharedStaticsDefined;
     std::map<std::pair<Decl*, const Ty*>, std::string> failedGlobals; // globals whose definition failed -> what their uses report
-    // Globals whose initializer an emitter evaluates before taking the lock (Emitter::globalFor):
-    // another emitter that needs one waits for it to be defined instead of evaluating it again.
+    // Globals an emitter is defining (Emitter::claimGlobal), by the emitter: another emitter that needs one waits for that
+    // definition (or failure) alone, not for the shared lock, which no definition holds. What each waiting emitter waits for,
+    // so that a wait that would close a cycle (two globals whose initializers name each other, defined by two emitters) is
+    // not made.
     std::mutex claimsMutex;
     std::condition_variable claimsChanged;
+    std::map<std::pair<Decl*, const Ty*>, const void*> evaluating;
+    std::unordered_map<const void*, std::pair<Decl*, const Ty*>> claimWaits;
     // Each file's line starts, made by the first emitter that asks (Emitter::linesOf) for every emitter: each emitter's own
     // scanned each file it emitted code from once more (the game's debug code comes from 4,086 files, 46.6 MB and 1.14 M
     // lines), and kept them, on every thread.
     std::mutex lineStartsMutex;
     std::unordered_map<const ParsedFile*, std::unique_ptr<LineStarts>> lineStarts;
-    std::set<std::pair<Decl*, const Ty*>> evaluating;
+    // The static members an explicit instantiation names (`template struct Registry<int>;`), by IR name: where their startup
+    // functions run, the explicit instantiation's place, whichever function or global defines them first (globalForOnce).
+    NameKeyMap<Startup> instanceStartupPlaces;
+    // The globals built at startup (level 0's first items), while a build from scratch emits its levels: a global's value that
+    // names one has its initializer evaluated before the global's lock (Emitter::preEvaluateNamed). Read only meanwhile.
+    std::unordered_set<std::pair<Decl*, const Ty*>, GlobalKeyHash> startupKeys;
     std::atomic<size_t> failuresRemembered{0}; // failed layouts, closures and globals, whose uses fail with them (no session kept)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`
     NameKeyMap<std::string> instanceGlobals; // static members of class template instantiations, by name
     // Each of those by its name: the member and the instance (--debug-info: an edit that moves the member's line makes its
     // DIGlobalVariable again, rebuildLLVM, as it does a global's).
     NameKeyMap<std::pair<VariableDecl*, const Ty*>> instanceGlobalMembers;
+    // A compile server's: the global constants that the text of the shared declarations still defines and nothing else here
+    // knows any more, a static member of a class template's instance or a variable template's object, made for a type that is
+    // no more (an old lambda's closure) or that no text names. A use makes one anew: its new definition takes the old one's
+    // place in the text, or the old one goes from it once no text is found to name it (rebuildModules).
+    std::set<std::string> globalsGone;
+    // Those, and the strings that such a constant or an edited enumeration's function named, that an edit's dropped texts named
+    // and no text emitted since does: whether another text does is asked by the first build without errors that writes its
+    // modules.
+    std::set<std::string> globalsUnchecked;
+    // The names of the types that are no more (`%closure.X`, `%struct.X`) whose lines that text still has: the line of another
+    // type of the name takes the old one's place.
+    std::set<std::string, std::less<>> typeLinesGone;
     NameSet declaredNames;                               // IR names with a declare/define line
     std::atomic<size_t> functions{0};                    // functions defined (result.functions once done)
     std::unordered_map<const Ty*, ClosureInfo> closures; // keyed by the lambda type (one per enclosing instantiation)
@@ -540,6 +685,10 @@ namespace codegen
     // one again on its own when a layout it used, a body it inlined or a position it holds changed.
     std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
     NameKeySet lambdaInstances;     // call operators of generic lambdas emitted so far, by IR name
+    // A lambda's function-pointer thunk (Emitter::lambdaThunk), by its IR name -> the (unqualified) closure whose call operator it
+    // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator
+    // (rebuildLLVM: the thunks of old closures).
+    NameKeyMap<const Ty*> thunkClosures;
     NameSet requested;                                   // instantiated names queued or emitted
     FinalAnswers<const Ty*, StructInfo*> finalLayouts;   // complete (or failed) layouts, by any spelling of the class type
     FinalAnswers<const Ty*, std::pair<uint64_t, uint64_t>> finalSizes; // classSizeAndAlign
@@ -554,10 +703,18 @@ namespace codegen
     std::atomic<bool> usesExceptions{false};             // the program needs the exception runtime
     std::atomic<bool> usesNoexceptFilter{false};         // Windows: a noexcept function's catchpad names kpp.eh.filter.noexcept
     NameKeyMap<bool> emittedShared; // typeinfo and destructor thunks emitted
+    // The thunks of pointers to virtual member functions, which read a slot of the object's vtable (`@"pmf.Both.Both::more()"`,
+    // made once for the program: Emitter::memberFunctionThunk), each with the class whose table gave the slot: a compile
+    // server's rebuild that lays that class out again drops the thunk, its slot may have moved, and the code emitted again
+    // writes it anew (rebuildModules). Under the shared lock.
+    NameKeyMap<const Ty*> slotThunks;
     std::string exceptionTypeinfo;                       // typeinfo of the library's Exception, once seen
     std::string exceptionMessageOffset = "0"; // where the message is in an Exception, after its vtable pointer
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small
     std::vector<std::vector<Definition>> definitions;    // per module, sorted by text at the end (as SharedText sorts)
+    // False in the kept session of a check (CodegenOptions::assemble false) of a debug build: it never assembles a module, so
+    // each definition keeps its outline alone (outlineText); a build that would assemble declines it (rebuildModules).
+    bool definitionTexts = true;
     // Folding (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"): a debug
     // build of several modules, and a release build, compile once each set of instances whose code and lines are the same (the
     // same template's, whose types have the same layouts and whose callees are folded alike), the one its key's order keeps;
@@ -571,8 +728,9 @@ namespace codegen
     NameKeySet folded;                               // the instances left out, by IR name
     NameKeyMap<std::vector<std::string>> foldedInto; // each instance kept, by IR name: those left out that are its aliases
     // What the last fold found, kept by a compile server's session for the next (Codegen/FoldInstances.cpp): each candidate's
-    // key, callees and callers, the sets of each key. A build after an edit keys again only the definitions made since and the
-    // candidates that call them, and folds again the sets they leave or join.
+    // key, callees and callers, the sets of each key, how many texts take each name's address. A build after an edit reads the
+    // texts made since alone, keys again only the definitions made since and the candidates that call them, and folds again
+    // the sets they leave or join.
     struct FoldState;
     std::shared_ptr<FoldState> foldState;
     // Streaming's barrier (docs/compile-speed.md, "Codegen"): a debug build's module is cut into a
@@ -591,6 +749,8 @@ namespace codegen
     // the end that every name level 0 uses and only a later text defines has a barrier declaration,
     // and that it is its definition's (B's review: test-only until the pieces rely on it).
     bool checkBarrier = getenv("KPP_CHECK_BARRIER") != nullptr;
+    // How the build hands its modules over (CodegenOptions::form; with KPP_CHECK_REBUILD, Both where it would be Pieces).
+    ModuleForm form = ModuleForm::Text;
     // The pieces: a debug build of several modules (the builds that home their globals) has each
     // module's text in two, the output's modules being the program pieces (0..M-1), then the instance
     // pieces (M..2M-1). A module's program piece holds what the functions the program writes (level
@@ -643,8 +803,117 @@ namespace codegen
     NameViewKeyMap<unsigned> homedComdats;     // `$name` -> its global's home
     std::vector<std::vector<std::string_view>> homeNames;            // per module: the names its homed globals' initializers use
     std::vector<std::string_view> namedByShared;                     // the names the shared lines every module keeps use
-    // A release build's (ThinLTO's) shared units: each line of the shared declarations that defines a global or its comdat,
-    // and each unit of the shared definitions (a function, a global, a comdat), with the names it uses (prepareModuleTexts).
+    // The shared declarations as homedDeclsFor takes them, made with homedGlobals (prepareModuleTexts) so that a module's
+    // pass is over these and not over the text's lines (the game's 27 MB, most of it its homed tables, walked line by line
+    // for each module): each line in order, with what a module's choice of it depends on, the lines every module copies as
+    // they are joined into one unit where they follow one another. A unit's text is a view into decls without its last
+    // line's end; homeNameGlobals and namedBySharedGlobals are homeNames' and namedByShared's homed globals (their
+    // places among homedGlobals' entries, each found once a build), homeNameDeclared and namedBySharedDeclared their
+    // functions and external variables that decls declares (their places among declUnitNames' entries).
+    struct DeclUnit
+    {
+      enum class Kind : uint8_t
+      {
+        Copy,    // (lines every module copies)
+        Type,    // a type definition: left out (the module's own are written apart)
+        Declare, // a function's or an external variable's declaration: copied where it is named (which: its place among declUnitNames') and not defined (Emitter::declarationLeftOut)
+        Comdat,  // a homed global's comdat: copied where it is defined (which: its home)
+        Global   // a homed global: defined in its home, declared where named (which: its place among homedGlobals')
+      };
+      std::string_view text;
+      Kind kind = Kind::Copy;
+      uint32_t which = 0;
+    };
+    std::vector<DeclUnit> declUnits;
+    size_t declUnitsCopied = 0; // the bytes of the Copy units with their lines' ends
+    NameViewKeyMap<uint32_t> declUnitNames; // by `@name`, a view into decls: its place
+    std::vector<std::vector<uint32_t>> homeNameGlobals, homeNameDeclared;
+    std::vector<uint32_t> namedBySharedGlobals, namedBySharedDeclared;
+    // Module assembly's names as numbers (Emitter::modulePieces), made by prepareAssembly once the texts, the fold and the
+    // placement are final and before the modules are assembled, read-only while they are. A name's number is its place among
+    // definedIn's entries (a function by its IR name, with its sigil), past them its place among `extra`'s (a placed one
+    // definedIn lacks); per number what a module asks of the name (Facts), asked beforehand for a build that assembles every
+    // module, and by the module itself where few are (a server's build after an edit). A module marks the numbers in an array
+    // of its own, where each name went through std::string sets and maps by its text, several times a module, nearly all of
+    // them the same names in every module (the game's debug build: 771,270 names asked about in its 128 instance pieces,
+    // 469,426 of them once a module). Also, the same for every module: the names shared.text uses (sharedUses, in order, as
+    // irNamesIn finds them: the reach of an instance piece's own declarations and the declares read them all),
+    // namedByShared's with their numbers, and the functions the shared declarations name (sharedReferences; per module those
+    // of the homed globals it defines, homeReferences).
+    struct HeadNames
+    {
+      static constexpr uint32_t none = UINT32_MAX;
+      static constexpr uint32_t unknown = UINT32_MAX - 1; // (a homed global's place not asked yet)
+      enum : uint8_t
+      {
+        SharedDeclared = 1,
+        Folded = 2
+      };
+      struct Use
+      {
+        std::string_view name; // (with its sigil, a view into shared.text)
+        uint32_t number = none, homed = none;
+        bool foldedAddress = false; // (its address taken, not called, and folding left it out: an error)
+      };
+
+      struct Facts
+      {
+        uint32_t module = 0, homed = none;       // where it is defined (moduleDefining); its place among homedGlobals' entries
+        const std::string* declareLine = nullptr; // (declareLines' text, or null; not in ask's)
+        uint8_t flags = 0;                        // whether the shared declarations declare it, whether folding left it out
+      };
+
+      bool made = false;
+      size_t defined = 0; // (definedIn's entries when made)
+      NameViewKeyMap<uint32_t> extra;
+      std::vector<Facts> facts; // (per number, or empty: each asked as it comes)
+      std::vector<Use> sharedUses;
+      std::vector<std::pair<std::string_view, uint32_t>> namedByShared;
+      std::vector<uint32_t> sharedReferences;
+      std::vector<std::vector<uint32_t>> homeReferences;
+
+      size_t count() const { return this->defined + this->extra.size(); }
+      bool madeFor(const Shared& sh) const { return this->made && this->defined == sh.definedIn.size(); }
+      uint32_t numberOf(const Shared& sh, std::string_view name) const
+      {
+        if (auto it = sh.definedIn.find(name); it != sh.definedIn.end())
+          return uint32_t(it - sh.definedIn.begin());
+        if (!this->extra.empty())
+          if (auto it = this->extra.find(name); it != this->extra.end())
+            return it->second;
+        return none;
+      }
+      std::string_view nameOf(const Shared& sh, uint32_t n) const
+      {
+        return n < this->defined ? std::string_view(sh.definedIn.begin()[n].first) : this->extra.begin()[n - this->defined].first;
+      }
+      uint32_t homedOf(const Shared& sh, std::string_view name) const
+      {
+        if (!sh.homeGlobals)
+          return none;
+        auto it = sh.homedGlobals.find(name);
+        return it == sh.homedGlobals.end() ? none : uint32_t(it - sh.homedGlobals.begin());
+      }
+      Facts of(const Shared& sh, uint32_t n) const { return this->facts.empty() ? this->ask(sh, n) : this->facts[n]; }
+      Facts ask(const Shared& sh, uint32_t n) const
+      {
+        std::string_view name = this->nameOf(sh, n);
+        auto placed = sh.placedIn.find(name); // (an extra one is always placed)
+        return {placed != sh.placedIn.end() ? placed->second : sh.definedIn.begin()[n].second, this->homedOf(sh, name), nullptr,
+                uint8_t((sh.sharedDeclared.count(name) ? SharedDeclared : 0) | (sh.folded.count(name) ? Folded : 0))};
+      }
+      const std::string* declareLineOf(const Shared& sh, uint32_t n) const
+      {
+        if (!this->facts.empty())
+          return this->facts[n].declareLine;
+        auto line = sh.declareLines.find(this->nameOf(sh, n));
+        return line != sh.declareLines.end() ? &line->second : nullptr;
+      }
+    };
+    HeadNames headNames;
+    // A release build's (ThinLTO's) shared units: each line of the shared declarations that defines or declares a global or a
+    // function, or is a global's comdat, and each unit of the shared definitions (a function, a global, a comdat), with the
+    // names it uses (prepareModuleTexts).
     // A module carries those its own texts reach, not all of them (moduleText): every module carried every one before, and
     // the game's two tint tables (8.7 MB of IR each, Tile::waterEffectTints and pollutedWaterEffectTints) were in all 64 of
     // its modules, 1,098 of its 2,462 MB of release IR (copies in all 1,253 MB), which clang parsed to throw away.
@@ -652,7 +921,7 @@ namespace codegen
     std::vector<std::vector<std::string_view>> reachUnitNames;                     // per unit: the names it uses, without the sigil
     std::unordered_map<const char*, uint32_t> reachUnitAt;                          // a unit's first character -> its index
     NameViewKeyMap<std::vector<uint32_t>> reachUnitsDefining;                     // a name without the sigil -> the units defining it
-    std::vector<std::string_view> reachRoots; // the names the shared lines every module carries use (declarations, LLVM's own globals)
+    std::vector<std::string_view> reachRoots; // the names the shared lines every module carries use (LLVM's own globals, those of a section by name)
     std::vector<std::vector<const Definition*>> placedHere; // per module: the definitions placed in it
     std::vector<std::string> placedDecls;                    // per module: what they name from where they were emitted
     NameKeyMap<unsigned> placedIn;      // a placed definition's name -> its module
@@ -664,7 +933,7 @@ namespace codegen
     std::vector<std::vector<OwnedEntry>> ownedEntries;   // per module
     std::vector<std::vector<std::string>> keptModuleEntries; // KPP_CHECK_REBUILD: the module declarations, before they were finished
     NameKeySet sharedDeclared;      // functions with a declare line in `decls`, found once
-    std::set<std::string> sharedReferences;              // program functions `decls` names (sorted: the same declares in every run)
+    std::set<std::string> sharedReferences;              // program functions `decls` names (sorted: the same declares in every run); none where globals are homed (homeNames, namedByShared)
     std::vector<TypeLine> typeLines;                     // the type definitions, in `decls` order (prepareModuleTexts)
     NameViewKeyMap<uint32_t> typeIndex; // a type's name -> its line
     std::map<std::string, FunctionDecl*> undefinedUses;  // kpp functions used whose definition was not found (only declared)
@@ -686,11 +955,32 @@ namespace codegen
     std::vector<bool> unassembledInputs;
     // KPP_CHECK_PIECES: per output piece, its text's hash when last assembled (each piece kept is assembled too, and compared).
     std::vector<uint64_t> pieceTexts;
-    // A text a piece takes by key or name that a build made again otherwise than it was: a debug type's or a global's debug text
-    // (Emitter::debugType's, debugGlobal's), a function's declare line (its return type changed under the same name,
-    // rebuildModules). A piece holds those only once assembled, so each such build is counted, in every piece's inputs.
-    std::atomic<bool> takenTextChanged{false};
-    uint64_t takenTextChanges = 0;
+    // What each piece took by name or key, as its last assembly found them, from texts that change apart from what its inputs
+    // hash (pieceInputsOf, pieceSharedInputs): the type lines it holds (each one's place in typeLines: a class's layout), the
+    // debug types (a class's members, an enum's enumerators) and globals' debug texts it holds (by key; a type with whether the
+    // piece is its home), the declare lines of the functions it declares (by name), each with its text's hash (0: none there).
+    // A build assembles a piece again when one of them is another text now (pieceTraceStands), and only that piece: the game's
+    // Inserter given a data member, the 16 of its 33 debug pieces that hold neither its type line nor its debug type keep their
+    // texts, where every piece was assembled again (2026-12-14).
+    struct TakenDebugType
+    {
+      uint64_t key = 0, hash = 0;
+      bool homed = false; // (appendDebugTypes' defined: the piece's module is the class's home, its definition taken)
+    };
+    struct PieceTrace
+    {
+      bool complete = false; // (false: none recorded, or a type named that has no line)
+      bool requests = false; // (its declarations taken from requestDeclarations too: a program piece's)
+      std::vector<std::pair<uint32_t, uint64_t>> types;
+      std::vector<TakenDebugType> debugTypes;
+      std::vector<std::pair<uint64_t, uint64_t>> debugGlobals;
+      std::vector<std::pair<std::string, uint64_t>> declarations;
+    };
+    std::vector<PieceTrace> pieceTraces;  // (per output piece)
+    // Whether the hashes of the texts a trace can hold are made for this assembly (hashTakenTexts: typeLines' in typeLineHashes,
+    // the debug types' beside their texts), as a build that assembles every module has them; else each is taken as it is asked.
+    bool takenTextsHashed = false;
+    std::vector<uint64_t> typeLineHashes;
     // A build with errors, or a check, dropped texts that named functions made on demand, and did not ask which of those no
     // text reaches now (the functions that failed have no text; a check writes no module): the first build without errors
     // that writes its modules asks (rebuildModules, unreachedOnDemand).
@@ -704,6 +994,7 @@ namespace codegen
     bool sanitizeUndefined = false;                      // --sanitize undefined: Emitter::undefinedCheck
     bool sanitizeOverflow = false;                       // --sanitize overflow: signed overflow, Emitter::undefinedCheck
     bool sanitizeThread = false;                         // --sanitize thread: vtable pointers' loads and stores tagged (vptrAccess)
+    bool sanitizeAddress = false;                        // --sanitize address: the startup functions run from one (Emitter::ctorsText)
     bool coverage = false;                               // --coverage: probes in the program's own functions (Emitter::coverBegin)
     std::string generatedSources;                        // CodegenOptions::generatedSources
     bool debugInfo = false;                              // --debug-info: line tables for the debugger (Emitter::debugLines)
@@ -736,14 +1027,21 @@ namespace codegen
     // The classes that have a definition (homeDebugClasses alone changes one), kept with the entries
     // across a compile server's builds.
     std::unordered_set<uint64_t> debugClassesDefined;
+    // Those of them that debugHomes lacks, and those it has that have none now.
+    std::unordered_set<uint64_t> debugHomesChanged;
+    // Whether the class of key has a definition from now on. False: nothing changed.
+    bool defineDebugClass(uint64_t key, bool defined)
+    {
+      if (defined ? !debugClassesDefined.insert(key).second : !debugClassesDefined.erase(key))
+        return false;
+      if (!debugHomesChanged.insert(key).second)
+        debugHomesChanged.erase(key);
+      return true;
+    }
     // The classes whose definitions hold a static constant's value read from another constant
     // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
     std::mutex debugConstantReadersMutex;
     std::unordered_map<const Decl*, std::unordered_set<const Ty*>> debugConstantReaders;
-    // The classes whose definition a compile server's build dropped with their layout (rebuildModules' dropDebugClass) and
-    // that no build has defined again since. A build that names one again defines it (homeDebugClasses): laid out again, it
-    // has the type line the shared declarations kept, so no new type line calls prepareModuleTexts for it.
-    std::unordered_set<uint64_t> debugClassesUndefined;
     // --debug-info's globals (Emitter::debugGlobal), by their IR names' hash: the metadata of each,
     // which the module whose text defines it gets (appendDebugTypes).
     std::unordered_map<uint64_t, std::string> debugGlobals;
@@ -752,7 +1050,8 @@ namespace codegen
     std::vector<std::pair<std::string, std::string>> debugGlobalsRemade;
     uint32_t debugGeneration = 0;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
-    std::vector<DebugClass> debugClasses;          // those classes with their names (CodegenResult::debugClasses), made with debugHomes
+    std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
+    std::atomic<bool> debugClassRetyped{false}; // a class's name leads to another type than when debugClasses was made
     std::vector<DebugClass> debugValueClasses;     // CodegenResult::debugValueClasses (Emitter::findDebugValueClasses)
     // Work after the emission on every emitter of the build at once, each on a thread of its own
     // (the caller's thread runs the first): homeDebugClasses' levels. Set by the session that made
@@ -773,63 +1072,21 @@ namespace codegen
   };
 
   // A metadata id as the IR text writes it: ten digits, zeros before (`%010u`), at to[0..9].
-  inline void writeDebugId(char* to, uint32_t id)
-  {
-    for (int k = 9; k >= 0; --k)
-    {
-      to[k] = char('0' + id % 10);
-      id /= 10;
-    }
-  }
+  inline void writeDebugId(char* to, uint32_t id) { pieces::writeId(to, id); }
 
   // --debug-info: a definition's own metadata ids (Emitter::debugId: `!` and ten digits, after a
-  // space or at a line's start) become base + its own id, in place. Returns how many it used. With
+  // space or at a line's start) become base + its own id, in place (pieces::renumber). Returns how many it used. With
   // marks, the place (offset + its place in text) of every `!T` and `!G` it passes is added to marks,
   // in order: what appendDebugTypes would otherwise find again by a scan of the whole text.
   inline uint32_t renumberDebugIds(char* text, size_t size, uint32_t base, std::vector<uint32_t>* marks = nullptr, size_t offset = 0)
   {
-    uint32_t used = 0;
-    for (char* at = (char*)memchr(text, '!', size); at; at = (char*)memchr(at + 1, '!', text + size - at - 1))
-    {
-      if (marks && at + 1 < text + size && (at[1] == 'T' || at[1] == 'G'))
-        marks->push_back(uint32_t(offset + size_t(at - text)));
-      if (at + 11 > text + size || (at > text && at[-1] != ' ' && at[-1] != '\n') || (at + 11 < text + size && isdigit((unsigned char)at[11])))
-        continue;
-      uint32_t local = 0;
-      bool digits = true;
-      for (int k = 1; k <= 10 && digits; ++k)
-        if (isdigit((unsigned char)at[k]))
-          local = local * 10 + uint32_t(at[k] - '0');
-        else
-          digits = false;
-      if (!digits)
-        continue;
-      writeDebugId(at + 1, base + local);
-      used = std::max(used, local + 1);
-    }
-    return used;
+    return pieces::renumber(text, size, base, marks, offset);
   }
 
-  // --debug-info with variables: the key of a placeholder at text[at] (`!` and its letter, `T` a
-  // type's, `G` a global's, and 16 hex digits, after a blank, before a delimiter:
-  // Emitter::debugTypePlaceholder, debugGlobal), or nothing.
+  // --debug-info with variables: the key of a placeholder at text[at] (pieces::placeholderAt), or nothing.
   inline std::optional<uint64_t> debugTypeKeyAt(std::string_view text, size_t at, char letter = 'T')
   {
-    if (at == 0 || text[at - 1] != ' ' || at + 18 > text.size() || text[at] != '!' || text[at + 1] != letter ||
-        (at + 18 < text.size() && !strchr(",)} \n", text[at + 18])))
-      return std::nullopt;
-    uint64_t key = 0;
-    for (size_t i = at + 2; i < at + 18; ++i)
-    {
-      char c = text[i];
-      if (c >= '0' && c <= '9')
-        key = key * 16 + uint64_t(c - '0');
-      else if (c >= 'a' && c <= 'f')
-        key = key * 16 + uint64_t(c - 'a' + 10);
-      else
-        return std::nullopt;
-    }
-    return key;
+    return pieces::placeholderAt(text, at, letter);
   }
 
   // What a module text reserves past the texts it is assembled from: room for what its debug information appends after
@@ -860,12 +1117,199 @@ namespace codegen
   {
     uint32_t retained = 0, globals = 0;
   };
-  inline DebugLists appendDebugTypes(const Shared& sh, std::string& out, size_t from, uint32_t& nextDebugId, const std::vector<uint64_t>* homed = nullptr,
-                                     const std::vector<uint32_t>* marks = nullptr)
+  // The hash a piece's trace keeps of a text it took (Shared::PieceTrace): never 0, which is none.
+  inline uint64_t takenTextHash(std::string_view text)
+  {
+    uint64_t h = NameHash::hash(text.data(), text.size());
+    return h ? h : 1;
+  }
+  inline uint64_t takenTypeLineHash(const Shared& sh, size_t t)
+  {
+    return sh.takenTextsHashed ? sh.typeLineHashes[t] : takenTextHash(sh.typeLines[t].line);
+  }
+  // Of the text appendDebugTypes takes for a debug type: its definition where the piece is its home and it has one, its text
+  // otherwise, 0 for none.
+  inline uint64_t takenDebugTypeHash(const Shared& sh, const Shared::DebugTypeText* type, bool homed)
+  {
+    if (!type)
+      return 0;
+    uint64_t h;
+    if (homed && !type->definition.empty())
+      h = (sh.takenTextsHashed ? type->definitionHash : takenTextHash(type->definition)) * 0x9E3779B97F4A7C15ull + 1;
+    else
+      h = sh.takenTextsHashed ? type->textHash : takenTextHash(type->text);
+    return h ? h : 1;
+  }
+  inline uint64_t takenDebugGlobalHash(const Shared& sh, uint64_t key)
+  {
+    auto it = sh.debugGlobals.find(key);
+    return it == sh.debugGlobals.end() || it->second.empty() ? 0 : takenTextHash(it->second);
+  }
+  // Of the declaration a piece takes for a function defined elsewhere: its declare line, or a program piece's its request's
+  // (requests: Shared::requestDeclarations), 0 for none.
+  inline uint64_t takenDeclarationHash(const Shared& sh, const std::string& name, bool requests)
+  {
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
+      return takenTextHash(it->second);
+    if (requests)
+      if (auto it = sh.requestDeclarations.find(name); it != sh.requestDeclarations.end())
+        return takenTextHash(it->second);
+    return 0;
+  }
+
+  // The core of appendDebugTypes, for a module whose definitions are kept apart from its head (ModulePieces): the
+  // globals head names (each `!G` in it, written as its id in place) and those globalKeys name (the definitions', in order),
+  // then the types typeKeys name (the definitions'), with those their texts and the globals' name, appended to metadata,
+  // their own placeholders resolved. types and globals: each placeholder's id (the definitions' are resolved by whoever
+  // writes or reads them: ModulePieces::text, kir's reader).
+  inline DebugLists debugMetadataFor(const Shared& sh, char* head, size_t headSize, const std::vector<uint64_t>& globalKeys,
+                                     const std::vector<uint64_t>& typeKeys, std::string& metadata, uint32_t& nextDebugId,
+                                     const std::vector<uint64_t>* homed, Shared::PieceTrace* trace,
+                                     std::vector<std::pair<uint64_t, uint32_t>>& types, std::vector<std::pair<uint64_t, uint32_t>>& globals)
   {
     DebugLists lists;
-    // The places of the `!T` and `!G` in out from `from` on: the definitions' (marks, or a scan), then each text appended here
-    // (noted as renumberDebugIds numbers it).
+    std::vector<uint32_t> places; // (the `!T` and `!G` of each text appended to metadata, noted as renumberDebugIds numbers it)
+    std::vector<uint32_t> headPlaces;
+    std::vector<uint64_t> globalOrder; // (every valid `!G` before the metadata, in order)
+    std::string_view before(head, headSize);
+    for (size_t at = before.find("!G"); at != std::string_view::npos; at = before.find("!G", at + 2))
+    {
+      headPlaces.push_back(uint32_t(at));
+      if (std::optional<uint64_t> key = pieces::placeholderAt(head, headSize, at, 'G'))
+        globalOrder.push_back(*key);
+    }
+    globalOrder.insert(globalOrder.end(), globalKeys.begin(), globalKeys.end());
+    auto listOf = [&](const std::vector<uint32_t>& ids) -> uint32_t
+    {
+      if (ids.empty())
+        return 0;
+      char line[24];
+      snprintf(line, sizeof line, "!%010u = !{", nextDebugId);
+      metadata += line;
+      for (size_t i = 0; i < ids.size(); ++i)
+      {
+        char id[16];
+        snprintf(id, sizeof id, "!%010u", ids[i]);
+        metadata += i ? ", " : " ";
+        metadata += id;
+      }
+      metadata += "}\n";
+      return nextDebugId++;
+    };
+    std::unordered_map<uint64_t, uint32_t> globalIds;
+    std::vector<uint32_t> globalList;
+    if (trace)
+    {
+      std::unordered_set<uint64_t> taken;
+      for (uint64_t key : globalOrder)
+        if (taken.insert(key).second)
+          trace->debugGlobals.push_back({key, takenDebugGlobalHash(sh, key)});
+    }
+    for (uint64_t key : globalOrder)
+      if (!globalIds.count(key))
+        if (auto it = sh.debugGlobals.find(key); it != sh.debugGlobals.end() && !it->second.empty())
+        {
+          globalIds[key] = nextDebugId;
+          globalList.push_back(nextDebugId);
+          size_t start = metadata.size();
+          metadata += it->second;
+          nextDebugId += renumberDebugIds(metadata.data() + start, it->second.size(), nextDebugId, &places, start);
+        }
+    for (const auto& [key, id] : globalIds)
+      globals.push_back({key, id});
+    std::sort(globals.begin(), globals.end());
+    for (uint32_t at : headPlaces)
+      if (std::optional<uint64_t> key = pieces::placeholderAt(head, headSize, at, 'G'))
+      {
+        if (uint32_t id = pieces::idIn(globals, *key))
+        {
+          writeDebugId(head + at + 1, id);
+          memset(head + at + 11, ' ', 7);
+        }
+        else if (at >= 7 && memcmp(head + at - 7, ", !dbg ", 7) == 0)
+          memset(head + at - 7, ' ', 25); // (a global no emitter described: no attachment)
+      }
+    // The types: each key once, then all of them in the order of their keys (keys, sorted after the closure). Each with its
+    // type and the text the module takes of it (its definition where the module is its home), asked once.
+    struct Taken
+    {
+      const Shared::DebugTypeText* type = nullptr;
+      const DebugText* text = nullptr;
+      bool defined = false;
+    };
+    FlatMap<uint64_t, Taken> taken;
+    std::vector<uint64_t> keys, work;
+    auto add = [&](uint64_t key)
+    {
+      if (taken.try_emplace(key).second)
+      {
+        keys.push_back(key);
+        work.push_back(key);
+      }
+    };
+    // (the definitions', then those of the globals' metadata appended above)
+    for (uint64_t key : typeKeys)
+      add(key);
+    for (uint32_t at : places)
+      if (metadata[at + 1] == 'T')
+        if (std::optional<uint64_t> key = debugTypeKeyAt(metadata, at))
+          add(*key);
+    if (homed)
+      for (uint64_t key : *homed)
+        add(key);
+    while (!work.empty())
+    {
+      uint64_t key = work.back();
+      work.pop_back();
+      if (const Shared::DebugTypeText* type = sh.findDebugType(key))
+      {
+        bool defined = homed && std::binary_search(homed->begin(), homed->end(), key);
+        const DebugText& text = defined && !type->definition.empty() ? type->definition : type->text;
+        taken.find(key)->second = {type, &text, defined};
+        for (uint64_t named : text.typeKeys())
+          add(named);
+      }
+    }
+    std::sort(keys.begin(), keys.end());
+    if (trace)
+      for (uint64_t key : keys)
+      {
+        const Taken& t = taken.find(key)->second;
+        bool defined = homed && std::binary_search(homed->begin(), homed->end(), key);
+        trace->debugTypes.push_back({key, takenDebugTypeHash(sh, t.type, defined), defined});
+      }
+    for (uint64_t key : keys)
+      if (const Taken& t = taken.find(key)->second; t.type && !t.text->empty())
+      {
+        types.push_back({key, nextDebugId});
+        nextDebugId += t.text->appendRenumbered(metadata, nextDebugId, places);
+      }
+    for (uint32_t at : places)
+      if (metadata[at + 1] == 'T')
+        if (std::optional<uint64_t> key = debugTypeKeyAt(metadata, at))
+        {
+          if (uint32_t id = pieces::idIn(types, *key))
+          {
+            writeDebugId(&metadata[at + 1], id);
+            memset(&metadata[at + 11], ' ', 7);
+          }
+          else
+            memcpy(&metadata[at], "null              ", 18); // (a type no emitter made: none)
+        }
+    std::vector<uint32_t> retained;
+    for (uint64_t key : keys)
+      if (uint32_t id = pieces::idIn(types, key); id)
+        if (const Taken& t = taken.find(key)->second; t.defined && !t.type->definition.empty())
+          retained.push_back(id);
+    lists.retained = listOf(retained);
+    lists.globals = listOf(globalList);
+    return lists;
+  }
+
+  inline DebugLists appendDebugTypes(const Shared& sh, std::string& out, size_t from, uint32_t& nextDebugId, const std::vector<uint64_t>* homed = nullptr,
+                                     const std::vector<uint32_t>* marks = nullptr, Shared::PieceTrace* trace = nullptr)
+  {
+    // The places of the `!T` and `!G` in out from `from` on: the definitions' (marks, or a scan).
     std::vector<uint32_t> places;
     if (marks)
       places = *marks;
@@ -873,114 +1317,15 @@ namespace codegen
       for (size_t at = out.find('!', from); at != std::string::npos; at = out.find('!', at + 1))
         if (at + 1 < out.size() && (out[at + 1] == 'T' || out[at + 1] == 'G'))
           places.push_back(uint32_t(at));
-    std::vector<uint32_t> globalPlaces; // (every `!G` before out's end now, in order)
-    // (the text before the definitions searched, theirs being in places: until 2026-11-30 the search went on into them up
-    // to their first `!G`, through all of them in a module that has none)
-    std::string_view before(out.data(), std::min(out.size(), from + 1));
-    for (size_t at = before.find("!G"); at != std::string_view::npos && at < from; at = before.find("!G", at + 2))
-      globalPlaces.push_back(uint32_t(at));
+    std::vector<uint64_t> globalKeys, typeKeys;
     for (uint32_t at : places)
-      if (out[at + 1] == 'G')
-        globalPlaces.push_back(at);
-    auto listOf = [&](const std::vector<uint32_t>& ids) -> uint32_t
-    {
-      if (ids.empty())
-        return 0;
-      char head[24];
-      snprintf(head, sizeof head, "!%010u = !{", nextDebugId);
-      std::string line = head;
-      for (size_t i = 0; i < ids.size(); ++i)
-      {
-        char id[16];
-        snprintf(id, sizeof id, "!%010u", ids[i]);
-        line += std::string(i ? ", " : " ") + id;
-      }
-      out += line + "}\n";
-      return nextDebugId++;
-    };
-    std::unordered_map<uint64_t, uint32_t> globalIds;
-    std::vector<uint32_t> globalList;
-    for (uint32_t at : globalPlaces)
-      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'); key && !globalIds.count(*key))
-        if (auto it = sh.debugGlobals.find(*key); it != sh.debugGlobals.end() && !it->second.empty())
-        {
-          globalIds[*key] = nextDebugId;
-          globalList.push_back(nextDebugId);
-          size_t start = out.size();
-          out += it->second;
-          nextDebugId += renumberDebugIds(out.data() + start, it->second.size(), nextDebugId, &places, start);
-        }
-    for (uint32_t at : globalPlaces)
-      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'))
-      {
-        if (auto it = globalIds.find(*key); it != globalIds.end())
-        {
-          out[at] = '!';
-          writeDebugId(&out[at + 1], it->second);
-          memset(&out[at + 11], ' ', 7);
-        }
-        else if (at >= 7 && out.compare(at - 7, 7, ", !dbg ") == 0)
-          memset(&out[at - 7], ' ', 25); // (a global no emitter described: no attachment)
-      }
-    std::set<uint64_t> keys;
-    std::vector<uint64_t> work;
-    auto defined = [&](uint64_t key) { return homed && std::binary_search(homed->begin(), homed->end(), key); };
-    auto textOf = [&](const Shared::DebugTypeText& t, uint64_t key) -> const std::string& { return defined(key) && !t.definition.empty() ? t.definition : t.text; };
-    auto collect = [&](std::string_view text)
-    {
-      for (size_t at = text.find("!T"); at != std::string_view::npos; at = text.find("!T", at + 2))
-        if (std::optional<uint64_t> key = debugTypeKeyAt(text, at); key && keys.insert(*key).second)
-          work.push_back(*key);
-    };
-    // (the definitions' and the globals' metadata appended above: what out holds from `from` on)
-    for (uint32_t at : places)
-      if (out[at + 1] == 'T')
-        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at); key && keys.insert(*key).second)
-          work.push_back(*key);
-    if (homed)
-      for (uint64_t key : *homed)
-        if (keys.insert(key).second)
-          work.push_back(key);
-    std::unordered_map<uint64_t, const Shared::DebugTypeText*> typeOf; // (each looked up once)
-    while (!work.empty())
-    {
-      uint64_t key = work.back();
-      work.pop_back();
-      if (const Shared::DebugTypeText* type = sh.findDebugType(key))
-      {
-        typeOf.emplace(key, type);
-        collect(textOf(*type, key));
-      }
-    }
-    std::unordered_map<uint64_t, uint32_t> ids;
-    for (uint64_t key : keys)
-      if (auto found = typeOf.find(key); found != typeOf.end() && !textOf(*found->second, key).empty())
-      {
-        const std::string& text = textOf(*found->second, key);
-        ids[key] = nextDebugId;
-        size_t at = out.size();
-        out += text;
-        nextDebugId += renumberDebugIds(out.data() + at, text.size(), nextDebugId, &places, at);
-      }
-    for (uint32_t at : places)
-      if (out[at + 1] == 'T')
-        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at))
-        {
-          if (auto it = ids.find(*key); it != ids.end())
-          {
-            out[at] = '!';
-            writeDebugId(&out[at + 1], it->second);
-            memset(&out[at + 11], ' ', 7);
-          }
-          else
-            memcpy(&out[at], "null              ", 18); // (a type no emitter made: none)
-        }
-    std::vector<uint32_t> retained;
-    for (uint64_t key : keys)
-      if (auto it = ids.find(key); it != ids.end() && defined(key) && !typeOf.at(key)->definition.empty())
-        retained.push_back(it->second);
-    lists.retained = listOf(retained);
-    lists.globals = listOf(globalList);
+      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, out[at + 1]))
+        (out[at + 1] == 'G' ? globalKeys : typeKeys).push_back(*key);
+    std::string metadata;
+    std::vector<std::pair<uint64_t, uint32_t>> types, globals;
+    DebugLists lists = debugMetadataFor(sh, out.data(), from, globalKeys, typeKeys, metadata, nextDebugId, homed, trace, types, globals);
+    pieces::resolve(out.data(), out.size(), places, types, globals);
+    out += metadata;
     return lists;
   }
 
@@ -1041,19 +1386,50 @@ namespace codegen
   }
   inline const uint32_t debugFirstId = 16;
 
+  // Module assembly's end, the same for every module (Emitter::modulePieces, programPieces): after its head, its definitions
+  // (with --debug-info each one's own metadata ids from its base on, the bases one after another from debugFirstId), the
+  // debug globals and types they name (with variables: appendDebugTypes' core, homed and trace as there), the module's tail
+  // of metadata (debugModuleTailFor), and its aliases. The module's text is the pieces' (ModulePieces::text): the head,
+  // the metadata, the definitions, the aliases.
+  inline ModulePieces modulePiecesOf(const Shared& sh, std::string head, std::vector<KeptText> definitions, std::string aliases,
+                                     const std::vector<uint64_t>* homed, Shared::PieceTrace* trace)
+  {
+    ModulePieces made;
+    made.numbered = sh.debugInfo;
+    made.placeholders = sh.fullDebugInfo;
+    uint32_t nextDebugId = debugFirstId;
+    std::vector<uint64_t> globalKeys, typeKeys;
+    made.definitions.reserve(definitions.size());
+    for (KeptText& text : definitions)
+    {
+      uint32_t base = sh.debugInfo ? nextDebugId : 0;
+      if (sh.debugInfo)
+        nextDebugId += text.debugIds();
+      if (sh.fullDebugInfo)
+      {
+        typeKeys.insert(typeKeys.end(), text.typeKeys(), text.typeKeys() + text.typeKeyCount());
+        globalKeys.insert(globalKeys.end(), text.globalKeys(), text.globalKeys() + text.globalKeyCount());
+      }
+      made.definitions.push_back({std::move(text), base});
+    }
+    made.head = std::move(head);
+    DebugLists lists;
+    if (sh.fullDebugInfo)
+      lists = debugMetadataFor(sh, made.head.data(), made.head.size(), globalKeys, typeKeys, made.metadata, nextDebugId, homed, trace, made.types,
+                               made.globals);
+    if (sh.debugInfo)
+      made.metadata += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);
+    made.tail = std::move(aliases);
+    return made;
+  }
+
   // --debug-info: metadata before what names it. To LLVM's parser a `!N` it has not read yet is a temporary
   // node and later a replaceAllUsesWith, and every `!dbg` in a function body was one, each function's metadata
   // following its body and the shared metadata ending the module: 3 to 4% of a module's compile. The order of
   // the text does not change the object. A definition is kept as Emitter::debugLines writes it (its body, then
   // its own metadata), so appended with the metadata first; the shared metadata moves when it is known, after
   // the definitions (appendDebugTypes reads what they name).
-  inline void appendDefinitionMetadataFirst(std::string& out, std::string_view definition)
-  {
-    size_t bodyEnd = definition.rfind("\n}\n");
-    bodyEnd = bodyEnd == std::string_view::npos ? 0 : bodyEnd + 3;
-    out += definition.substr(bodyEnd);
-    out += definition.substr(0, bodyEnd);
-  }
+  inline void appendDefinitionMetadataFirst(std::string& out, std::string_view definition) { pieces::appendMetadataFirst(out, definition); }
 
   // out's text from metadataAt on, moved to definitionsAt.
   inline void moveMetadataBeforeDefinitions(std::string& out, size_t definitionsAt, size_t metadataAt)
@@ -1097,7 +1473,7 @@ namespace codegen
   inline Shared::Definition Shared::definitionOf(std::string text)
   {
     Definition d;
-    d.text = std::move(text);
+    d.text = KeptText(std::move(text));
     std::string_view t = d.text;
     NameViewKeySet seen;
     irNamesIn(t, [&](size_t at, size_t length)
@@ -1119,6 +1495,49 @@ namespace codegen
       i = end - 1;
     }
     return d;
+  }
+
+  inline void Shared::outlineText(Definition& d, bool debugDeclarations)
+  {
+    if (d.outline)
+      return;
+    std::string_view t = d.text;
+    size_t define = t.starts_with("define ") ? 0 : t.find("\ndefine ");
+    size_t headerEnd = define == std::string_view::npos ? 0 : t.find('\n', define + 1);
+    headerEnd = headerEnd == std::string_view::npos ? t.size() : headerEnd;
+    size_t size = headerEnd + 20;
+    for (auto [at, length] : d.names)
+      size += length + 1;
+    for (auto [at, length] : d.types)
+      size += length + 1;
+    std::string out;
+    out.reserve(size);
+    out.append(t.substr(0, headerEnd));
+    char hash[24];
+    snprintf(hash, sizeof hash, "\n; %016llx\n", (unsigned long long)d.text.hash());
+    out += hash;
+    if (debugDeclarations)
+    {
+      static constexpr std::string_view declaration = ", declaration: !T";
+      for (size_t at = t.find(declaration); at != std::string_view::npos;)
+      {
+        size_t from = t.rfind('\n', at);
+        from = from == std::string_view::npos ? 0 : from + 1;
+        size_t to = t.find('\n', at);
+        to = to == std::string_view::npos ? t.size() : to;
+        out.append(t.substr(from, to - from)).push_back('\n');
+        at = to == t.size() ? std::string_view::npos : t.find(declaration, to);
+      }
+    }
+    for (auto& span : {&d.names, &d.types})
+      for (auto& [at, length] : *span)
+      {
+        uint32_t now = uint32_t(out.size());
+        out.append(t.substr(at, length)).push_back('\n');
+        at = now;
+      }
+    d.text = KeptText(std::move(out));
+    d.outline = true;
   }
 
   // Folding (Shared::foldInstances, Codegen/FoldInstances.cpp): takes the shape of each definition that has none, keys the

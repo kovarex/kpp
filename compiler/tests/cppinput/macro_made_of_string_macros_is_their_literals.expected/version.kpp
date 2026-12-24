@@ -1,0 +1,12 @@
+const auto TOOL_MAJOR = 3;
+const auto TOOL_MINOR = 1;
+// macro written out at its uses: TOOL_RELEASE
+
+const auto TOOL_VERSION_STRING = "3" "." "1" "";
+const auto TOOL_INTRO = "Tool " "3" "." "1" "" " (example)";
+
+// (an argument written as a string at the use itself is its own text, no macro's)
+const auto TOOL_NAMED = "TOOL_MAJOR" ": " "3" "." "1" "";
+
+// macro written out at its uses: SUFFIX
+const auto LIBRARY_NAME = "libtool" ".so." "2" "." "0" "b";

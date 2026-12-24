@@ -244,13 +244,8 @@ test theProtocolAgainstAFakeServer
 
 test noServer
 {
-  i32 port = 0;
-  {
-    net::TcpListener listener = net::TcpListener::listen("127.0.0.1", 0);
-    port = listener.port();
-  }
   MariaDbOptions options;
-  options.port = port;
+  options.port = 4; // (it has no service, and no system hands it out)
   bool threw = false;
   try { MariaDbConnection::connect(options); } catch (const net::NetError& e) { threw = true; }
   check(threw);

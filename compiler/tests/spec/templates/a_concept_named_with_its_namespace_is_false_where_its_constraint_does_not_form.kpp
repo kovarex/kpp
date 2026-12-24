@@ -1,0 +1,36 @@
+// spec: a concept-id that names its concept with a namespace is false where an atomic constraint does not form for the arguments, as one named alone is ([temp.constr.atomic] 3): in a constexpr variable's initializer, a static_assert, an if constexpr, as an argument and bound to a reference; with a parameter pack and a default argument too (clang's and g++'s C++ of it print the same)
+// found by Blender's round of kpp (2026-12-22): `lib::HasValue<i16>` of `concept HasValue = T::value;` was "a variable template whose value is not a constant", where `HasValue<i16>` in lib is false
+namespace lib
+{
+template<typename T>
+concept HasValue = T::value;
+template<typename T, typename... Rest>
+concept FirstHasValue = T::value && sizeof...(Rest) < 2;
+template<typename T, typename U = T>
+concept BothHaveValue = T::value && U::value;
+}
+
+struct Yes { static constexpr bool value = true; };
+struct No { static constexpr bool value = false; };
+
+template<typename T>
+i32 pick()
+{
+  if constexpr (lib::HasValue<T>)
+    return 1;
+  else
+    return 2;
+}
+
+static_assert(!lib::HasValue<i16> && lib::HasValue<Yes> && !lib::HasValue<No>);
+
+i32 main()
+{
+  constexpr bool none = lib::HasValue<i16>;
+  const bool &bound = lib::HasValue<i32 *>;
+  std::println(lib::HasValue<Yes>, " ", lib::HasValue<No>, " ", lib::HasValue<i16>, " ", none, " ", bound);
+  std::println(lib::FirstHasValue<Yes, i32>, " ", lib::FirstHasValue<Yes, i32, i32>, " ", lib::FirstHasValue<i32>, " ", lib::BothHaveValue<Yes>, " ",
+               lib::BothHaveValue<Yes, i32>);
+  std::println(pick<Yes>(), " ", pick<No>(), " ", pick<i16>());
+  return 0;
+}

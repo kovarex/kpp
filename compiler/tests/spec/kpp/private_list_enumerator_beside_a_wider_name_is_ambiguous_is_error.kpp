@@ -1,0 +1,15 @@
+// spec: an enumerator that a list's `using enum` brings in (design.md 15), named by the list's code where another declaration of the name is visible, is ambiguous, as a list hides no name; other code has the other declaration
+// factorio: none
+// error: private_list_enumerator_beside_a_wider_name_is_ambiguous_is_error.kpp:12: error: 'Flat' is ambiguous: the one declared at
+// error: (a name private to a list of functions and classes hides none: design.md 15)
+enum class Kind : u8 { Round, Flat };
+private(Belt) using enum Kind;
+const i32 Flat = 8;
+
+class Belt
+{
+public:
+  bool run() const { return Flat == Kind::Flat; } // error
+};
+
+int main() { return Belt().run() ? Flat : 0; }

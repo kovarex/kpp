@@ -1,6 +1,7 @@
 class Square
 {
 public:
+  Square() = delete;
   Square(i32 side) : side(side) {}
   i32 area() const { return this->side * this->side; }
 

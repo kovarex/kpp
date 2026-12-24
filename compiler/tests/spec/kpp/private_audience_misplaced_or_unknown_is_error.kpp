@@ -1,0 +1,39 @@
+// spec: private's audience is one of design.md 15's: an unknown one, none, several, private(class) outside a class's label, private(namespace) in the global namespace or on a class's label, and one on a base are errors, and a declaration with an audience before a class's member or a local is the misplaced private's error
+// factorio: none
+// error: private_audience_misplaced_or_unknown_is_error.kpp:16: error: private's audience is file, package, library, namespace, class (on a class's label) or a list of functions and classes (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:17: error: private's audience is file, package, library, namespace, class (on a class's label) or a list of functions and classes (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:18: error: a declaration has one audience: private(file), private(package), private(library), private(namespace) or a list of functions and classes, not several (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:19: error: a declaration has one audience
+// error: private_audience_misplaced_or_unknown_is_error.kpp:20: error: private(class) is a class's label, `private(class):`: a namespace's declaration is private or private(file) for a name of its file (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:21: error: private(namespace) stands in a named namespace's block: the global namespace is the program's (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:27: error: private(namespace) is a namespace's declaration's audience, not a class's label's: write private: (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:29: error: a class's member is private under the label `private:`, not by the word before it
+// error: private_audience_misplaced_or_unknown_is_error.kpp:32: error: a base is public, protected or private: an audience, private(...), is a declaration's (design.md 15)
+// error: private_audience_misplaced_or_unknown_is_error.kpp:37: error: a local is not private: it is its block's already
+class Base
+{
+};
+private(42) i32 a = 1;
+private() i32 b = 2;
+private(file, package) i32 c = 3;
+private(Base, library) i32 d = 4;
+private(class) i32 e = 5;
+private(namespace) i32 f = 6;
+class Holder
+{
+public:
+  i32 sum() const { return this.x + this.y; }
+
+private(namespace):
+  i32 x = 1;
+  private(file) i32 y = 2;
+};
+class Derived
+  : private(file) Base
+{
+};
+int main()
+{
+  private(file) i32 local = 0;
+  return local + a + b + c + d + e + f;
+}

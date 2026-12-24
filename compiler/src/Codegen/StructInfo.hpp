@@ -51,6 +51,14 @@ struct StructInfo
   uint64_t llvmAlign = 1;
   bool overAligned = false;                 // align > llvmAlign
   uint64_t tailPadding = 0;                 // the `[n x i8]` the struct's text ends with (after its byte of its own, when empty)
+  // Each field's offset in bytes, where LLVM lays it out in the struct's type line (each field at its type's alignment, 1 in a
+  // packed struct; a zero-size one where the field before it ends), set as the layout completes (setFieldOffsets). gep addresses
+  // a field by it, `getelementptr inbounds i8, ptr %p, i64 16`, so that a function's text names no class's type to reach its
+  // fields: a module has a class's type line only where its code holds an object of the class by value, and a class's layout
+  // changed, the modules whose code reaches only fields that kept their offsets are the same texts (a compile server's build
+  // compiles them no more). offsetsKnown: they are set (none where gep names the type: a closure's struct, which LLVM lays out).
+  std::vector<uint64_t> fieldOffsets;
+  bool offsetsKnown = false;
   // MSVC's zero-width bit fields (`unsigned : 0;` right after a bit field): the alignment the
   // next field starts at, by that field's index (none past the last); and the alignment the class
   // takes from its bit fields (those zero-width ones on Windows, its named bit fields' types off

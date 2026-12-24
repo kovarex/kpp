@@ -59,6 +59,9 @@
     std::unordered_map<const ParsedFile*, std::string> debugFilesAsked;
     uint32_t debugAskedGeneration = UINT32_MAX;
     void debugAskedThisGeneration();
+    // Frees the answers above once a build is done: a kept session's next build is a new generation, whose first ask clears
+    // them unread, so the session would keep them for nothing until then.
+    void forgetDebugAsks();
 
     // A type's name in the debug information (and so in the .natvis, which takes the classes' from
     // CodegenResult::debugClasses): kpp's (TypeTable::toString, qualified) with closing angle
@@ -177,6 +180,9 @@
     // The classes laid out (Shared::structs) whose definition has a member function debugValue, with
     // their debugger names, sorted by name: Shared::debugValueClasses and the build's result. Every build.
     void findDebugValueClasses();
+    // work(emitter, i) for each i below count, in chunks on every emitter at once (Shared::onEmitters; on this one when there is
+    // one chunk): each item is written by its own work alone. The first failed chunk's exception is thrown here.
+    void onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work);
 
     // The definition with line information: every instruction gets the line of the statement whose
     // marker (`  ;@LINE`, from statement()) precedes it, those before the first the declaration's

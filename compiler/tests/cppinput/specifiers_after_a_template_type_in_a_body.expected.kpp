@@ -1,0 +1,35 @@
+// cppinput: a local whose specifiers follow its type, `TDesc<N, Args...> static const Desc(...);`, is a static local, as
+// `static const TDesc<N, Args...> Desc(...);` is (Unreal's RHIBreadcrumbs.h, RHI_BREADCRUMB_PRIVATE_DEFINE's
+// `TRHIBreadcrumbDesc<...> static const Desc(FRHIBreadcrumbData(...), FormatString, Values...);`, in every breadcrumb).
+// Until 2026-12-20 the conversion's parse took the statement for an expression when a template's arguments ended the
+// type, and lost at `static`, "expected ';' after expression"; so did kpp's.
+
+template <i32 N, typename... T> struct Desc
+{
+	const char* name;
+	i32 made;
+	Desc() = delete;
+	Desc(const char* n, i32 m) : name(n), made(m) {}
+};
+
+template <typename T> struct Traits
+{
+	using DescType = T;
+};
+
+i32 built = 0;
+
+template <typename... V> const Desc<2, V...>* describe(V... values)
+{
+	Desc<2, typename Traits<V>::DescType...> static const d("breadcrumb", ++built + i32(sizeof...(values)));
+	return &d;
+}
+
+i32 main()
+{
+	auto first = [&](auto&&... values) { return describe(values...); };
+	const Desc<2, i32, f64>* a = first(1, 2.0);
+	const Desc<2, i32, f64>* b = first(3, 4.0);
+	std::print(a->name, " ", a->made, " ", built, " ", i32(a == b), "\n");
+	return a == b && a->made == 3 && built == 1 ? 0 : 1;
+}

@@ -1,0 +1,43 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an enumerator taken out whose name other code names as a string (`Color::fromStr("Blue")`) leaves the string in that code's module, where a build from scratch defines it, and not among the shared declarations, where the enumeration's str() had it (until 2026-12-22 codegen in full); put back, the string is the shared declarations' again
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(Color::fromStr("Blue").hasValue(), " ", Color::count, " ", Color::Green);
+  return 0;
+}
+// expect: true 3 Green
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+//--- step: the enumerator taken out
+i32 main()
+{
+  std::println(Color::fromStr("Blue").hasValue(), " ", Color::count, " ", Color::Green);
+  return 0;
+}
+// expect: false 2 Green
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- step: put back
+i32 main()
+{
+  std::println(Color::fromStr("Blue").hasValue(), " ", Color::count, " ", Color::Green);
+  return 0;
+}
+// expect: true 3 Green
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};

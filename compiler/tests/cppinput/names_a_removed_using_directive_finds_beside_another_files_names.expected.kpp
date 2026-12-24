@@ -8,7 +8,7 @@
 // returned 1 without a word), and qualified a name the directive's namespace declares in another file only, where C++
 // finds a global one (templates.cpp's lexer::Width, beside this file's Width).
 
-i32 Width() { return 5; }
+private i32 Width() { return 5; }
 
 namespace lib::gpu {
 i32 Kind()

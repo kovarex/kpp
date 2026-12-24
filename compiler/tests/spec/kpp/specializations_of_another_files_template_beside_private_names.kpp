@@ -1,0 +1,71 @@
+// spec: a class template's specializations in another file than the template's are its own whatever `private` names their file has (design.md 15): a private using-directive, a private function, a private name in the namespace. An instance of a partial or an explicit one is an instance of its template: another template's partial specialization over it matches (`IsCall<Call<i32()>>`), a function template deduces from it and from a class derived from it, `std::isInstanceOf` is true; the template's bare name in its code is the specialization, as a type and as a qualifier (`sizeof(Call)`, `Call::id()`); `true true 5 6 true 20 2 12 3 true true 7 20 2`
+// a silent wrong answer until 2026-12-21: a specialization was known as its template's by the scope around it, which in a file with private names is the file's own view, never equal to the template's file's: `IsCall<Call<i32()>>` was false and the functions called the overloads for anything else, `Call::id()` was the template's 1, `sizeof(Call)` in its own code no constant (found by the wave 2 thread "Make ensure take smart pointers" in Unreal's TFunction, whose converting constructor took a copy of itself and recursed until the stack ran out)
+template <typename F>
+class Call
+{
+public:
+  static i32 id() { return 1; }
+  i32 one = 0;
+};
+
+template <typename T>
+constexpr bool isCall = false;
+template <typename F>
+constexpr bool isCall<Call<F>> = true;
+
+template <typename T>
+struct IsCall
+{
+  static constexpr bool value = false;
+};
+template <typename F>
+struct IsCall<Call<F>>
+{
+  static constexpr bool value = true;
+};
+
+i32 which(...) { return 0; }
+template <typename F>
+i32 which(const Call<F>&)
+{
+  return 4 + i32(sizeof(F*) / 8);
+}
+
+i32 derived(...) { return 0; }
+template <typename F>
+i32 derived(const Call<F>&)
+{
+  return 6;
+}
+
+struct Derived : Call<i32()>
+{
+};
+
+namespace Traits
+{
+  template <typename T>
+  struct Of
+  {
+    static i32 id() { return 1; }
+  };
+
+  template <typename T>
+  i32 of(const Of<T>&)
+  {
+    return 7;
+  }
+  i32 of(...) { return 0; }
+}
+
+i32 main()
+{
+  Call<i32()> call;
+  Call<i8> full;
+  Traits::Of<i32*> inside;
+  std::print(isCall<Call<i32()>>, " ", IsCall<Call<i32()>>::value, " ", which(call), " ", derived(Derived{}), " ");
+  std::print(std::isInstanceOf<Call<i32()>, Call>, " ", call.size(), " ", call.ownId(), " ", full.size(), " ", full.ownId(), " ");
+  std::print(isCall<Call<i8>>, " ", IsCall<Call<i8>>::value, " ");
+  std::println(Traits::of(inside), " ", inside.size(), " ", inside.ownId());
+  return 0;
+}

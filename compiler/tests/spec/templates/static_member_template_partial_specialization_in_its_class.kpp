@@ -1,0 +1,24 @@
+// spec: a static data member template's partial specializations declared in the class beside it are its specializations, not second members of its name, as in C++ ([temp.spec.partial.general]): a use takes the most specialized that matches. From 2026-12-15 to 2026-12-20 each was the error "is declared twice in" (Unreal's StructuredLog.h, FLogFieldCreator::ValueCount)
+// factorio: none
+template<typename T>
+struct Named {};
+template<typename T>
+struct Many {};
+
+struct Counts
+{
+  template<typename T>
+  static constexpr i32 values = 1;
+  template<typename T>
+  static constexpr i32 values<Named<T>> = 0;
+  template<typename T>
+  static constexpr i32 values<Many<T>> = 2;
+  template<>
+  static constexpr i32 values<Many<char>> = 5;
+};
+
+int main()
+{
+  std::println(Counts::values<int>, " ", Counts::values<Named<int>>, " ", Counts::values<Many<int>>, " ", Counts::values<Many<char>>);
+  return 0;
+}

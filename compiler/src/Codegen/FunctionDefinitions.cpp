@@ -27,7 +27,7 @@ auto codegen::Emitter::retypedPerElement(FunctionDecl* f) -> bool
     for (Decl* tp : p->templateParams)
       if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->isPack)
         return true;
-  if (!f->body)
+  if (!f->body || (f->body->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(f->body)->noForConstexpr))
     return false;
   // In a lambda's body too for an instantiation's copy, which other threads read (a lambda's `for
   // constexpr` retypes the function it is written in); a plain function's own nodes are retyped in
@@ -55,6 +55,8 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
   {
     case NodeKind::ForConstexprStmt: return true;
     case NodeKind::BlockStmt:
+      if (static_cast<BlockStmt*>(n)->noForConstexpr)
+        return false;
       for (Stmt* inner : static_cast<BlockStmt*>(n)->stmts)
         if (in(inner))
           return true;
@@ -975,12 +977,14 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       programFunctionsNow.push_back(currentFunctionName);
       programFunctionFilesNow.push_back(original->file);
     }
-    // A registration the parser wrote (a test's: ATTR_Startup) runs at startup, in its place among the globals' constructors.
-    if ((original->attributes & ATTR_Startup) && currentDepth == 0 && args.empty() && !classTy && nameOverride.empty())
+    // A registration the parser wrote (a test's) runs at startup in its place among the globals' constructors, a function with
+    // GCC's constructor attribute before those of its file, as GCC and clang order them.
+    if (original->runsAtStartup() && currentDepth == 0 && args.empty() && !classTy && nameOverride.empty())
     {
       auto lock = sharedLock();
       if (sh.startupFunctions.insert(currentFunctionName).second) // (once: a server's build emits it again)
-        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original->token, 0, currentFunctionName, original});
+        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original->constructorAttribute ? nullptr : original,
+                                           original->constructorAttribute ? original : nullptr, currentFunctionName});
     }
   }
   try
@@ -1006,7 +1010,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       auto parameter = [&](const std::string& type)
       {
         std::string pn = "%p" + std::to_string(next++);
-        params += (params.empty() ? "" : ", ") + type + " " + pn;
+        append(params, (params.empty() ? "" : ", "), type, " ", pn);
         return pn;
       };
       for (size_t i = 0; i < s.paramTypes.size(); ++i)
@@ -1083,8 +1087,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       if (currentClassTy && sh.fullDebugInfo)
       {
         self.addr = "%v" + std::to_string(temp++);
-        allocas += "  " + self.addr + " = alloca ptr\n";
-        fn += "  store ptr " + paramNames[slot] + ", ptr " + self.addr + "\n";
+        append(allocas, "  ", self.addr, " = alloca ptr\n");
+        append(fn, "  store ptr ", paramNames[slot], ", ptr ", self.addr, "\n");
         debugVariable("this", f, self.addr, types.pointer(types.qualified(currentClassTy, f->flags & DF_Const, f->flags & DF_Volatile)), 1, true); // (a const one's points to const, as clang's)
       }
       locals[nullptr] = self;
@@ -1125,8 +1129,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
         {
           bool isRef = pt->isReference();
           std::string ps = "%v" + std::to_string(temp++);
-          allocas += "  " + ps + " = alloca " + (isRef ? std::string("ptr") : parameterType(pt, f)) + "\n";
-          fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, f)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
+          append(allocas, "  ", ps, " = alloca ", (isRef ? std::string("ptr") : parameterType(pt, f)), "\n");
+          append(fn, "  store ", (isRef ? std::string("ptr") : parameterType(pt, f)), " ", paramNames[slot], ", ptr ", ps, "\n");
           local = {ps, pt, isRef};
           referenceByValue(local, paramNames[slot]);
           if (!isRef && !pd->isPack && onlyRead.count(pd) && ParameterReads::scalar(pt))
@@ -1146,8 +1150,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           if (isAggregate(pt) && sh.fullDebugInfo && debugFile && debugFile == currentFile && inlining.empty())
           {
             address = "%v" + std::to_string(temp++);
-            allocas += "  " + address + " = alloca ptr\n";
-            fn += "  store ptr " + paramNames[slot] + ", ptr " + address + "\n";
+            append(allocas, "  ", address, " = alloca ptr\n");
+            append(fn, "  store ptr ", paramNames[slot], ", ptr ", address, "\n");
             indirect = true;
           }
           debugVariable(sym(pd->name) + (pd->isPack ? "#" + std::to_string(k) : std::string()), pd, address, pt,
@@ -1159,6 +1163,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           locals[pd] = local;
       }
     }
+    startBody();
     forgetTestCall(f);
     if ((f->flags & DF_Default) && !f->body)
     {
@@ -1172,15 +1177,15 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       {
         // A class result (a defaulted operator<=>'s strong_ordering): into the result slot.
         if (!sretAddr.empty() && r.ty && isClass(r.ty))
-          fn += "  store i8 " + orderOf(r, f).text + ", ptr " + gep(structFor(currentReturn, f).name, sretAddr, 0) + "\n";
+          append(fn, "  store i8 ", orderOf(r, f).text, ", ptr ", gep(structFor(currentReturn, f).name, sretAddr, 0), "\n");
         fn += "  ret void\n";
       }
       else if (currentReturn->kind == TyKind::Void)
         fn += "  ret void\n";
       else if (currentReturn->isReference())
-        fn += "  ret ptr " + r.text + "\n";
+        append(fn, "  ret ptr ", r.text, "\n");
       else
-        fn += "  ret " + llType(currentReturn, f) + " " + r.text + "\n";
+        append(fn, "  ret ", llType(currentReturn, f), " ", r.text, "\n");
       addFunction(name, functionText(header));
       currentArgs = nullptr;
       currentClassTy = nullptr;
@@ -1194,7 +1199,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     // assigns `this` on some paths only (`ActivationType(input, key) { if (auto t = input.findp(key)) this = ...; }`) left
     // the storage's garbage on the others (coordinator 2026-11-23, a later switch on it aborted).
     if ((f->flags & DF_Constructor) && !isClass(currentClassTy) && currentClassTy && currentClassTy->kind == TyKind::Enum)
-      fn += "  store " + llType(currentClassTy, f) + " 0, ptr " + thisPointer(f) + "\n";
+      append(fn, "  store ", llType(currentClassTy, f), " 0, ptr ", thisPointer(f), "\n");
     if ((f->flags & DF_Constructor) && isClass(currentClassTy) && !constructorTryOf(f))
     {
       std::string held = holdTestCall(f);
@@ -1255,7 +1260,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       else // falling off the end (after a throw, usually): a zero rather than `unreachable`, see emitThrow
       {
         endReached(f->body);
-        fn += "  ret " + (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, f) + " zeroinitializer") + "\n";
+        append(fn, "  ret ", (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, f) + " zeroinitializer"), "\n");
       }
     }
     coverFinish();
@@ -1264,7 +1269,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   catch (Unsupported&)
   {
     failedFunctions.push_back(currentFunctionName);
-    failedAt[currentFunctionName] = qualifiedName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
+    failedAt[currentFunctionName] = writtenName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
   }
   currentArgs = nullptr;
   currentClassTy = nullptr;
@@ -1312,10 +1317,10 @@ auto codegen::Emitter::checkLayoutAssert(const GlobalScope::LayoutStaticAssert& 
   else if (s->message && s->message->kind == NodeKind::LiteralExpr && s->file && s->file->tokens && !s->file->tokens->empty())
   {
     const Token& t = (*s->file->tokens)[std::min<size_t>(s->message->token, s->file->tokens->size() - 1)];
-    message += ": " + std::string(s->file->text.substr(t.offset, t.length));
+    append(message, ": ", std::string(s->file->text.substr(t.offset, t.length)));
   }
   if (v && !a.instance.empty())
-    message += " (in " + a.instance + ")";
+    append(message, " (in ", a.instance, ")");
   error(s, message);
 }
 
@@ -1381,13 +1386,25 @@ auto codegen::Emitter::collectStartupGlobals(Span<Decl*> decls, std::vector<Vari
           collectStartupGlobals(Span<Decl*>{&m, 1}, out); // a nested class
       }
     }
-    else if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->name.parts.size() == 1)
+    else if (d->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(d)->name.parts.size() == 1 || specializesVariableTemplate(d)))
       considerStartupGlobal(static_cast<VariableDecl*>(d), out); // (an out-of-line static member: through its class)
   }
 }
 
+auto codegen::Emitter::specializesVariableTemplate(const Decl* d) -> bool
+{
+  return d->kind == NodeKind::VariableDecl && (d->flags & DF_Specialization) && !(d->flags & DF_Typedef) && d->templateParams.empty() &&
+         !static_cast<const VariableDecl*>(d)->name.empty() && static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs;
+}
+
 auto codegen::Emitter::considerStartupGlobal(VariableDecl* v, std::vector<VariableDecl*>& out) -> void
 {
+  if (specializesVariableTemplate(v))
+  {
+    if (v->init && !(v->flags & (DF_Constexpr | DF_ThreadLocal)) && !(v->file && v->file->isImported) && !global.isTemplateContext(v))
+      out.push_back(v); // (`template <> i32 counter<i64> = first();`: refused where it is no constant, emitStartupGlobal)
+    return;
+  }
   VariableDecl* def = variableDefinition(v);
   if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate ||
       !v->structuredBindings.empty() || (v->file && v->file->isImported) || global.isTemplateContext(v))
@@ -1416,41 +1433,67 @@ auto codegen::Emitter::collectInstanceStartupGlobals(const Ty* cls, std::vector<
   Decl* d = global.definitionOf(cls->decl);
   if (!d || d->kind != NodeKind::ClassDecl)
     return;
-  for (Decl* m : static_cast<ClassDecl*>(d)->members)
-  {
-    if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static))
-      continue;
-    auto* v = static_cast<VariableDecl*>(m);
-    VariableDecl* def = variableDefinition(v);
-    if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate)
-      continue;
-    if (def->init ? def->init->kind == NodeKind::LiteralExpr : !needsConstruction(global.typeOfDeclIn(v, global.classArgsOf(cls)), v))
-      continue;
-    out.push_back({v, cls});
-  }
+  auto* definition = static_cast<ClassDecl*>(d);
+  std::vector<const ClassDecl*> nested; // (one declared in the class and defined further down or outside it is one class)
+  for (Decl* m : definition->members)
+    if (m->kind == NodeKind::VariableDecl)
+      considerInstanceStartupGlobal(static_cast<VariableDecl*>(m), cls, out);
+    // (a class nested in it is instantiated with it, its arguments the instance's. Until 2026-12-22 its static data members
+    // were not built, silently.)
+    else if (ClassDecl* c = global.nestedClassOf(definition, m); c && std::find(nested.begin(), nested.end(), c) == nested.end())
+    {
+      nested.push_back(c);
+      collectInstanceStartupGlobals(types.classType(c, cls->args), out);
+    }
 }
 
-auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy, std::optional<Shared::Startup> at) -> void
+auto codegen::Emitter::considerInstanceStartupGlobal(VariableDecl* v, const Ty* cls, std::vector<std::pair<VariableDecl*, const Ty*>>& out,
+                                                      bool specialized) -> void
 {
-  struct AtRestore { ~AtRestore() { a.reset(); } std::optional<Shared::Startup>& a; } atRestore{startupAt};
-  startupAt = at;
+  if (!(v->flags & DF_Static))
+    return;
+  VariableDecl* def = variableDefinition(v, cls);
+  if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate)
+    return;
+  if (specialized != (def != v && (def->flags & DF_Specialization)) || (specialized && !def->init))
+    return; // (one without an initializer declares, [temp.expl.spec] 14)
+  if (def->init ? def->init->kind != NodeKind::LiteralExpr : needsConstruction(global.typeOfDeclIn(v, global.classArgsOf(cls)), v))
+    out.push_back({v, cls});
+}
+
+auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> void
+{
   auto it = fileModule.find(v->file);
   currentModule = it == fileModule.end() ? 0 : it->second;
   currentFunctionName = "@\"kpp.init." + (classTy ? irString(classTy) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "\"";
   currentRequestedBy.clear();
-  currentContext = "the initializer of " + (classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : qualifiedName(v));
+  currentContext = "the initializer of " + shownVariable(v, classTy);
   currentRequestedByContext.clear();
   currentChain.reset();
   currentFile = v->file; // its errors point at its declaration
   try
   {
-    globalFor(v, v, classTy);
+    if (specializesVariableTemplate(v))
+      requireConstantSpecialization(v);
+    else
+      globalFor(v, v, classTy);
   }
   catch (Unsupported&)
   {
   }
   currentFunctionName.clear();
   currentFile = nullptr;
+}
+
+auto codegen::Emitter::requireConstantSpecialization(VariableDecl* v) -> void
+{
+  const Ty* t = global.typeOfDecl(v);
+  if (!t || !t->isKnown() || (v->init->kind == NodeKind::LiteralExpr && !isClass(types.stripRef(t))) || (t->isReference() && v->init->kind == NodeKind::NameExpr))
+    return;
+  PreEvaluated value;
+  preEvaluateGlobal(v, v, nullptr, value);
+  if (!value.scalar && !value.data)
+    unsupported(v, "a variable template built at startup (" + writtenName(v) + ")");
 }
 
 auto codegen::Emitter::collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out) -> void

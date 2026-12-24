@@ -1,0 +1,6 @@
+:9: error: C++ declares a variable mutex here
+:10: error: C++ declares a variable mutex here
+:11: error: C++ declares a variable mutex here
+:12: error: C++ declares a variable mutex here
+:13: error: C++ declares a variable mutex here
+:14: error: C++ declares a variable mutex here

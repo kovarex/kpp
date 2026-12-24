@@ -1,0 +1,35 @@
+// spec: clang's type-generic bit builtins, which C++ code calls and clang declares itself: __builtin_clzg, __builtin_ctzg and __builtin_popcountg of an unsigned integer of any width count its leading zeros, trailing zeros and ones, an int; the first two take a second argument, an int, that a zero gives (a zero gives its width without one, as __builtin_clz's does here); in a constant expression too, where a zero without a second argument is no constant, as clang's. __builtin_assume(condition) does nothing, its condition not evaluated (`3 4 7 8 99 -2 32 0 63 4 7 64 4 0`)
+// blender: abseil's numeric/internal/bits.h under `#if ABSL_HAVE_BUILTIN(__builtin_clzg)` and ABSL_ASSUME under NDEBUG (btree.h, 30 uses) were "'__builtin_assume' is not declared", "'__builtin_clzg' is not declared"
+constexpr i32 leading(u16 x) { return x == 0 ? 16 : __builtin_clzg(x); }
+constexpr i32 trailing(u64 x) { return __builtin_ctzg(x, 64); }
+static_assert(leading(1) == 15 && leading(0x8000) == 0 && trailing(0) == 64 && trailing(8) == 3);
+static_assert(__builtin_popcountg(u8(0xF1)) == 5);
+static_assert(__builtin_clzg(u32(0), -1) == -1 && __builtin_ctzg(u8(0x80)) == 7);
+
+i32 sixteenths(i32 x)
+{
+  __builtin_assume(x > 0);
+  return x / 16;
+}
+
+i32 evaluated = 0;
+
+bool touch()
+{
+  ++evaluated;
+  return true;
+}
+
+i32 main()
+{
+  u8 a = 0x10;
+  u16 b = 0x0100;
+  u32 c = 0;
+  u64 d = 0x8000000000000000ull;
+  __builtin_assume(touch());
+  std::println(__builtin_clzg(a), " ", __builtin_ctzg(a), " ", __builtin_clzg(b), " ", __builtin_ctzg(b), " ",
+               __builtin_clzg(c, 99), " ", __builtin_ctzg(c, -2), " ", __builtin_clzg(c), " ", __builtin_clzg(d), " ",
+               __builtin_ctzg(d), " ", __builtin_popcountg(d | 7ull), " ", leading(b), " ", trailing(0), " ", sixteenths(64), " ",
+               evaluated);
+  return 0;
+}

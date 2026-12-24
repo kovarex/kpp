@@ -1,0 +1,43 @@
+// cppinput: a function of the library's called bare, which C++ finds by its argument, is named as the library has it where that is another name (std::backInserter, std::lowerBound); a function of the program's of such a name, a namespace's or the class's own, stays the program's
+
+namespace shapes
+{
+struct Path { std::Vector<i32> points; };
+i32 lower_bound(const Path& path, i32 least) { return path.points.front() < least ? 1000 : 2000; }
+i32 max_element(const Path& path) { return i32(path.points.size()) + 100; }
+i32 first(const Path& path) { return lower_bound(path, 2) + max_element(path); }
+}
+
+class Solution
+{
+public:
+  void Add(const std::Vector<i32>& path)
+  {
+    this->points.reserve(this->points.size() + path.size());
+    copy(path.begin(), path.end(), std::backInserter(this->points));
+  }
+  i32 From(i32 least) const { return i32(std::lowerBound(this->points.begin(), this->points.end(), least) - this->points.begin()); }
+  i32 Greatest() const { return *std::maxElement(this->points.begin(), this->points.end()); }
+  i32 Even() const { return this->count_if(2); }
+
+private:
+  i32 count_if(i32 divisor) const
+  {
+    i32 count = 0;
+    for (i32 p : this->points)
+      count += p % divisor == 0;
+    return count;
+  }
+  std::Vector<i32> points;
+};
+
+i32 main()
+{
+  Solution solution;
+  solution.Add({1, 3, 4});
+  solution.Add({6, 9});
+  if (solution.From(4) != 2 || solution.Greatest() != 9 || solution.Even() != 2)
+    return 1;
+  shapes::Path path{{1, 2}};
+  return shapes::first(path) == 1102 && max_element(path) == 102 ? 0 : 2;
+}

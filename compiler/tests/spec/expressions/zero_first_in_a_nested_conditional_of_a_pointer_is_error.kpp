@@ -1,0 +1,12 @@
+// spec: a literal 0 before a pointer in ?: is that pointer's null, to write nullptr, in a nested ?: too: each 0 is said, and the conditional is the pointer to the one around it
+// error: zero_first_in_a_nested_conditional_of_a_pointer_is_error.kpp:7: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_first_in_a_nested_conditional_of_a_pointer_is_error.kpp:7: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+int* choose(int size, int* small, int* large)
+{
+  return
+    size == 0 ? 0 : (size <= 16 ? (size == 0 ? 0 : small) : large);
+}
+int main()
+{
+  return 0;
+}

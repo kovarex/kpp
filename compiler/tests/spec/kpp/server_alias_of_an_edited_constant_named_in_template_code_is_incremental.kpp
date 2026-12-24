@@ -1,0 +1,210 @@
+// spec: a compile server's builds after edits of constants that aliases name as template arguments (`using Label = Limited<LABEL_SIZE>;` at namespace scope, a typedef, a plain class's member alias) are incremental and what a build from scratch gives, where template code names the aliases (a local of a class template's member function, a constant one compared, a return type, a local of a function template): `a label l false a label l a caption a tit` after the edit
+// found surveying the game's edits (2026-12-14): an edit of MAXIMUM_LABEL_SIZE was a build from scratch ("the evaluator read a changed constant outside any recorded unit"): an alias named in an instance was typed again under the instance's arguments, keeping none of what it read, and the code generator's question came first
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Namer<i32> namer;
+  std::println(namer.cut("a label longer than both"), " ", namer.same("a label"), " ", namer.make("a label longer than both").value, " ",
+               namer.caption("a caption longer than both"), " ", title<i8>("a title longer than both"));
+  return 0;
+}
+// expect: a label true a label a capti a title
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 7;
+constexpr u32 CAPTION_SIZE = 7;
+constexpr u32 TITLE_SIZE = 7;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  bool operator==(std::StringView other) const { return this.value == other; }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+typedef Limited<CAPTION_SIZE> Caption;
+
+class Texts
+{
+public:
+  using Title = Limited<TITLE_SIZE>;
+};
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  std::String cut(std::StringView text) const
+  {
+    Label label(text);
+    return label.value;
+  }
+
+  bool same(std::StringView text) const
+  {
+    const Label label("a label longer than both");
+    return label == text;
+  }
+
+  Label make(std::StringView text) const { return Label(text); }
+
+  std::String caption(std::StringView text) const
+  {
+    Caption caption(text);
+    return caption.value;
+  }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Texts::Title title(text);
+  return title.value;
+}
+//--- step: the constants edited
+i32 main()
+{
+  Namer<i32> namer;
+  std::println(namer.cut("a label longer than both"), " ", namer.same("a label"), " ", namer.make("a label longer than both").value, " ",
+               namer.caption("a caption longer than both"), " ", title<i8>("a title longer than both"));
+  return 0;
+}
+// expect: a label l false a label l a caption a tit
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 9;
+constexpr u32 CAPTION_SIZE = 9;
+constexpr u32 TITLE_SIZE = 5;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  bool operator==(std::StringView other) const { return this.value == other; }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+typedef Limited<CAPTION_SIZE> Caption;
+
+class Texts
+{
+public:
+  using Title = Limited<TITLE_SIZE>;
+};
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  std::String cut(std::StringView text) const
+  {
+    Label label(text);
+    return label.value;
+  }
+
+  bool same(std::StringView text) const
+  {
+    const Label label("a label longer than both");
+    return label == text;
+  }
+
+  Label make(std::StringView text) const { return Label(text); }
+
+  std::String caption(std::StringView text) const
+  {
+    Caption caption(text);
+    return caption.value;
+  }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Texts::Title title(text);
+  return title.value;
+}
+//--- step: the constants as they were
+i32 main()
+{
+  Namer<i32> namer;
+  std::println(namer.cut("a label longer than both"), " ", namer.same("a label"), " ", namer.make("a label longer than both").value, " ",
+               namer.caption("a caption longer than both"), " ", title<i8>("a title longer than both"));
+  return 0;
+}
+// expect: a label true a label a capti a title
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 7;
+constexpr u32 CAPTION_SIZE = 7;
+constexpr u32 TITLE_SIZE = 7;
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  bool operator==(std::StringView other) const { return this.value == other; }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+typedef Limited<CAPTION_SIZE> Caption;
+
+class Texts
+{
+public:
+  using Title = Limited<TITLE_SIZE>;
+};
+//--- file: named.kpp
+template<typename T>
+class Namer
+{
+public:
+  std::String cut(std::StringView text) const
+  {
+    Label label(text);
+    return label.value;
+  }
+
+  bool same(std::StringView text) const
+  {
+    const Label label("a label longer than both");
+    return label == text;
+  }
+
+  Label make(std::StringView text) const { return Label(text); }
+
+  std::String caption(std::StringView text) const
+  {
+    Caption caption(text);
+    return caption.value;
+  }
+};
+
+template<typename T>
+std::String title(std::StringView text)
+{
+  Texts::Title title(text);
+  return title.value;
+}

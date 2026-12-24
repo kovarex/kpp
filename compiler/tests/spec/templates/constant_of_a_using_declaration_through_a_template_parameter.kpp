@@ -1,0 +1,38 @@
+// spec: a constant that a class has by a using-declaration of its base's (`using Up::Rows;`), named through a template's parameter (`T::Rows`), is the base's under the arguments the class gives it: an enumerator or a static member, in an enumerator's initializer, a static member's, a template argument, a function's body and a static_assert, through a class derived from it too, and a specialization's of the base where the arguments pick one, as through the class itself
+// found by Blender's Eigen (Core/Transpose.h, `MaxRowsAtCompileTime = MatrixType::MaxColsAtCompileTime`, a name MatrixBase has by `using Base::MaxColsAtCompileTime;`): until 2026-12-22 no constant, and what depended on it unknown, so that no transposed matrix converted to a matrix
+template<typename D> struct Info { enum { Rows = 3, Cols = 2 }; static constexpr i32 count = 6; };
+template<> struct Info<i8> { enum { Rows = 1, Cols = 8 }; static constexpr i32 count = 8; };
+
+template<typename D> struct Dense { enum { Rows = Info<D>::Rows, Cols = Info<D>::Cols, Bytes = sizeof(D) }; static constexpr i32 count = Info<D>::count; };
+template<typename D> struct Dense<D*> { enum { Rows = 9, Cols = 9, Bytes = 1 }; static constexpr i32 count = 81; };
+
+template<typename D> struct Matrix : public Dense<D>
+{
+  using Up = Dense<D>;
+  using Up::Rows;
+  using Up::Cols;
+  using Up::Bytes;
+  using Up::count;
+};
+template<typename D> struct Named : public Matrix<D> {};
+
+template<i32 N> struct Size { static constexpr i32 value = N; };
+template<typename T> struct Turned { enum { Rows = T::Cols, Cols = T::Rows, Bytes = T::Bytes * 2, Last = 1 }; static constexpr i32 count = T::count; };
+template<typename T> i32 area() { return T::Rows * T::Cols + Size<T::Bytes>::value; }
+
+static_assert(Turned<Matrix<i32>>::Rows == 2 && Turned<Matrix<i32>>::Cols == 3 && Turned<Matrix<i32>>::Last == 1);
+static_assert(Turned<Turned<Matrix<i32>>>::Rows == 3);
+
+template<typename T> void print()
+{
+  std::println(i32(Turned<T>::Rows), " ", i32(Turned<T>::Cols), " ", i32(Turned<T>::Bytes), " ", Turned<T>::count, " ", area<T>());
+}
+
+i32 main()
+{
+  print<Matrix<i32>>();
+  print<Named<i64>>();
+  print<Matrix<i8>>();
+  print<Named<i32*>>();
+  return 0;
+}

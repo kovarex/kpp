@@ -1,0 +1,35 @@
+// spec: a member function of a class template nested in a class template, or of a class nested in that, defined outside both (`template<typename T> template<typename U> U Box<T>::Inner<U>::get(T t) const { ... }`), has the parameters of both in its signature and its body, and a member function template its own beside them
+template<typename T, typename K>
+struct Box
+{
+  template<typename U>
+  struct Inner
+  {
+    Inner(U u);
+    U get(T t) const;
+    template<typename V> V all(V v) const;
+    struct Low { T low(U u, K k) const; };
+    U u;
+  };
+};
+template<typename T, typename K> template<typename U> Box<T, K>::Inner<U>::Inner(U u) : u(u) {}
+template<typename T, typename K> template<typename U> U Box<T, K>::Inner<U>::get(T t) const { return U(t) + this.u + U(sizeof(U)); }
+template<typename T, typename K> template<typename U> T Box<T, K>::Inner<U>::Low::low(U u, K k) const { return T(u) + T(k) + T(sizeof(T)); }
+template<typename T, typename K> template<typename U> template<typename V> V Box<T, K>::Inner<U>::all(V v) const { return V(this.u) + v + V(sizeof(T)) + V(sizeof(U)); }
+
+template<typename T>
+void show()
+{
+  using Inner = typename Box<T, i32>::template Inner<i16>;
+  Inner inner(i16(2));
+  std::println(inner.get(T(6)), " ", typename Inner::Low().low(i16(4), 5), " ", inner.all(0.5));
+}
+
+i32 main()
+{
+  show<i64>();
+  show<f32>();
+  Box<u8, u16>::Inner<i32> other(7);
+  std::println(other.get(1), " ", other.all<i64>(3));
+  return 0;
+}

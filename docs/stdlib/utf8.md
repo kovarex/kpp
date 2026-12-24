@@ -3,7 +3,7 @@
 Functions over UTF-8 text in a `StringView` (a `String` converts to one): validating it, decoding
 and iterating its code points, encoding a code point, counting code points. C++ has no
 equivalent worth keeping (std::codecvt is deprecated, char8_t brings no functions), so these are
-kpp's own. json, html, markdown and url use them.
+kpp's own. json, html, markdown, url and WStringConvert use them.
 
 ## Terms
 
@@ -59,6 +59,15 @@ utf8Encode and appendUtf8 throw InvalidArgument("not a Unicode scalar value") fo
 is not a scalar value: a surrogate, or past U+10FFFF. Nothing is written then; they never write a
 replacement themselves. (A caller with an unpaired surrogate from JSON's `\uD800` decides what it
 means and passes U+FFFD itself.)
+
+## WStringConvert
+
+`WStringConvert<CodecvtUtf8<wchar_t>>` is C++'s deprecated std::wstring_convert over std::codecvt_utf8<wchar_t>, for
+code that uses it (its second parameter, the wide character, is wchar_t): `from_bytes(text)` gives the WString of a UTF-8
+text, `to_bytes(wide)` the UTF-8 of a WString or of one wchar_t. A WString's character is a code point where wchar_t has
+32 bits; where it has 16, on Windows, a code point past U+FFFF is a UTF-16 pair both ways. Bytes that are not UTF-8, and
+a wide character that UTF-8 cannot encode, throw RangeError; a sequence that the text's end cuts short is left out
+(spec library/wstring_convert_of_every_code_point).
 
 ## Complexity
 

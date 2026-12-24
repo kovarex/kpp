@@ -1,0 +1,38 @@
+// cppinput: an object whose parentheses hold macros of values, two string macros side by side among them, is no function
+// with a parameter of a type and a name: Blender's blenlib tests write `StringRef ref(SUPERSCRIPT_2 SUPERSCRIPT_2);`. In
+// a function and at namespace scope, where such an object that nothing names was dropped without a word.
+
+private const auto PLUGIN_ID = 7;
+private const auto PREFIX = "pre";
+private const auto SUFFIX = "fix";
+private const auto NAME = "pre";
+private const auto LIMIT = (3 + 4);
+// macro written out at its uses: NUMBER
+
+private i32 registered = 0;
+private std::String names;
+
+struct Registrar
+{
+  Registrar() = delete;
+  Registrar(const char* name, i32 id = 1)
+  {
+    names << std::StringView(name);
+    names << ' ';
+    registered += id;
+  }
+};
+
+private Registrar joined{"pre" "fix"};
+private Registrar joinedWithId{"pre" "fix", PLUGIN_ID};
+private Registrar withSum{"pre", LIMIT};
+
+i32 main()
+{
+  Registrar local("pre" "fix");
+  std::String text("fix" "pre");
+  std::print(registered, " ", names, text, " ", twice(LIMIT), "\n");
+  return 0;
+}
+
+i32 twice(i32 value) { return value * 2; }

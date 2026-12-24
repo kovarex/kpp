@@ -1,0 +1,103 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an object zeroed (`Holder h;`) whose data member an edit makes a pointer to a data member (an i64 before) has -1 stored in that member's bytes after its zero ones, as a build from scratch zeroes it (a null pointer to a data member is -1: zero is the offset of the first member), and no -1 once that is undone: `isZero(h.m)` is true after each, after an edit of main's file gave main a module of its own
+// found probing the code generator's answers that a compile server keeps from build to build (2026-12-14), after seed 137's constructor choice (kpp/server_constructor_a_brace_list_picks_follows_an_edit_of_its_classes): the server kept the answer that Holder holds no pointer to a data member and zeroed h without the -1, which the member's own initialization stored after, so the program printed the same but its code differed from a build from scratch's (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Holder h;
+  std::println(isZero(h.m));
+  return 0;
+}
+// expect: true
+//--- file: holder.kpp
+struct S
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i64 m;
+};
+//--- file: zero.kpp
+template<typename T>
+bool isZero(const T& v)
+{
+  return v == T{};
+}
+//--- step: the line main prints edited
+i32 main()
+{
+  Holder h;
+  std::println(isZero(h.m), "!");
+  return 0;
+}
+// expect: true!
+//--- file: holder.kpp
+struct S
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i64 m;
+};
+//--- file: zero.kpp
+template<typename T>
+bool isZero(const T& v)
+{
+  return v == T{};
+}
+//--- step: the data member made a pointer to a data member
+i32 main()
+{
+  Holder h;
+  std::println(isZero(h.m), "!");
+  return 0;
+}
+// expect: true!
+//--- file: holder.kpp
+struct S
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i32 S::* m;
+};
+//--- file: zero.kpp
+template<typename T>
+bool isZero(const T& v)
+{
+  return v == T{};
+}
+//--- step: undone
+i32 main()
+{
+  Holder h;
+  std::println(isZero(h.m), "!");
+  return 0;
+}
+// expect: true!
+//--- file: holder.kpp
+struct S
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i64 m;
+};
+//--- file: zero.kpp
+template<typename T>
+bool isZero(const T& v)
+{
+  return v == T{};
+}

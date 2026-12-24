@@ -1,0 +1,118 @@
+// spec: at compile time a virtual call on a base part of an object runs the object's own override, as at run time, however the part is reached: a constexpr reference or pointer to a base (of an array's element, a member, a table's entry too), `super::` and a named base, a base's non-virtual function, operator or conversion, what a call returns by reference, a reference member, a lambda's capture; a copy of the part is an object of its own, whose override is the base's
+// found by the visibility lists' thread (2026-12-22), comparing random programs with clang's: a base part read as a value lost the object it is part of, and the base's own function ran (`9 9 109 901`, `701 201 101`, a silent wrong answer) or the call was no constant
+class Shape
+{
+public:
+  constexpr Shape() {}
+
+  constexpr virtual i32 sides() const { return 1; }
+  constexpr i32 twice() const { return 2 * this.sides(); }
+  constexpr i32 operator-() const { return -this.sides(); }
+  constexpr i32 operator()(i32 n) const { return n * this.sides(); }
+  constexpr bool operator==(const Shape& other) const { return this.sides() == other.sides(); }
+  constexpr implicit operator i32() const { return this.sides(); }
+  constexpr const Shape& self() const { return this; }
+  constexpr const Shape* pointer() const { return &this; }
+
+  i32 number = 5;
+};
+class Square : public Shape
+{
+public:
+  constexpr Square() {}
+
+  constexpr virtual i32 sides() const override { return 2 + this.more; }
+  constexpr i32 viaSuper() const { return super::twice() * 100 + Shape::twice() * 10 + super::sides(); }
+
+  i32 more = 2;
+};
+struct Pair
+{
+  Shape first;
+  Square second;
+};
+struct Holder
+{
+  constexpr i32 twice() const { return this.shape.twice(); }
+
+  const Shape& shape;
+};
+constexpr Square SQUARE;
+constexpr Shape SHAPE;
+constexpr Square ALL[2] = {};
+constexpr Pair PAIR;
+constexpr const Shape& REFERENCE = SQUARE;
+constexpr const Shape* POINTER = &SQUARE;
+constexpr const Shape* TABLE[] = {&SHAPE, &SQUARE, &PAIR.first, &PAIR.second, &ALL[1]};
+constexpr Holder HOLDER{SQUARE};
+
+constexpr i32 ofReference(const Shape& shape) { return shape.sides() * 10 + shape.twice(); }
+constexpr i32 ofPointer(const Shape* shape) { return shape->sides() * 10 + shape->twice(); }
+constexpr const Shape& picked(i32& n) { ++n; return SQUARE; }
+
+constexpr i64 references()
+{
+  const Shape& again = REFERENCE;
+  const Shape& pointed = *POINTER;
+  const Shape& member = PAIR.second;
+  return i64(ofReference(again)) * 1000000 + ofReference(pointed) * 1000 + ofReference(member);
+}
+
+constexpr i32 table()
+{
+  i32 sum = 0;
+  for (const Shape* shape : TABLE)
+    sum = sum * 10 + shape->twice();
+  return sum;
+}
+
+constexpr i32 operators()
+{
+  i32 converted = REFERENCE;
+  return -REFERENCE * 10000 - -*POINTER * 1000 - (*POINTER == SQUARE ? 100 : 0) - converted * 10 - REFERENCE(2);
+}
+
+constexpr i32 results()
+{
+  i32 n = 0;
+  i32 chained = picked(n).self().twice() + picked(n).pointer()->sides() * 10 + Square().self().twice() * 100;
+  return chained * 10 + n;
+}
+
+constexpr i32 lambdas()
+{
+  Square square;
+  const Shape& part = square;
+  auto byReference = [&](i32 n) { return n + part.twice(); };
+  auto byCopy = [square](i32 n) { return n + square.twice(); };
+  auto ofPart = [part](i32 n) { return n + part.twice(); };
+  return byReference(0) * 100 + byCopy(0) * 10 + ofPart(0);
+}
+
+constexpr i32 copies()
+{
+  Square square;
+  Shape copy = square;
+  Shape assigned;
+  assigned = square;
+  return copy.twice() * 100 + assigned.twice() * 10 + Shape(square).twice();
+}
+
+constexpr i32 A = REFERENCE.twice() * 100 + POINTER->twice() * 10 + (*POINTER).sides();
+constexpr i32 B = ofReference(REFERENCE) * 100 + ofPointer(POINTER);
+constexpr i64 C = references();
+constexpr i32 D = table();
+constexpr i32 E = operators();
+constexpr i32 F = SQUARE.viaSuper();
+constexpr i32 G = results();
+constexpr i32 H = HOLDER.twice() * 10 + HOLDER.shape.sides();
+constexpr i32 I = lambdas();
+constexpr i32 J = copies();
+
+i32 main()
+{
+  std::println(A, " ", B, " ", C, " ", D, " ", E, " ", F, " ", G, " ", H, " ", I, " ", J);
+  std::println(REFERENCE.twice() * 100 + POINTER->twice() * 10 + (*POINTER).sides(), " ", ofReference(REFERENCE) * 100 + ofPointer(POINTER), " ", references(), " ",
+               table(), " ", operators(), " ", SQUARE.viaSuper(), " ", results(), " ", HOLDER.twice() * 10 + HOLDER.shape.sides(), " ", lambdas(), " ", copies());
+  return 0;
+}

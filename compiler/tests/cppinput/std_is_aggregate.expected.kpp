@@ -9,6 +9,7 @@ struct FTwoFieldAggregate
 
 struct FTwoArgConstructor
 {
+  FTwoArgConstructor() = delete;
   FTwoArgConstructor(void*, bool);
 };
 

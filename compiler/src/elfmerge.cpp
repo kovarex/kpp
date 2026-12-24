@@ -1,9 +1,11 @@
 // Two ELF relocatable objects of one module made into one (elfmerge.hpp).
 #include "elfmerge.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace
@@ -59,9 +61,9 @@ namespace
 
   static_assert(sizeof(Header) == 64 && sizeof(SectionHeader) == 64 && sizeof(Symbol) == 24 && sizeof(Relocation) == 24);
 
-  constexpr uint32_t SHT_SYMTAB = 2, SHT_STRTAB = 3, SHT_RELA = 4, SHT_NOBITS = 8, SHT_REL = 9, SHT_GROUP = 17,
-                     SHT_SYMTAB_SHNDX = 18, SHT_LLVM_ADDRSIG = 0x6fff4c03;
-  constexpr uint64_t SHF_INFO_LINK = 0x40, SHF_LINK_ORDER = 0x80;
+  constexpr uint32_t SHT_PROGBITS = 1, SHT_SYMTAB = 2, SHT_STRTAB = 3, SHT_RELA = 4, SHT_NOBITS = 8, SHT_REL = 9,
+                     SHT_GROUP = 17, SHT_SYMTAB_SHNDX = 18, SHT_LLVM_ADDRSIG = 0x6fff4c03;
+  constexpr uint64_t SHF_ALLOC = 0x2, SHF_INFO_LINK = 0x40, SHF_LINK_ORDER = 0x80, SHF_GROUP = 0x200;
   constexpr uint32_t SHN_UNDEF = 0, SHN_LORESERVE = 0xff00, SHN_XINDEX = 0xffff;
   constexpr unsigned char STB_GLOBAL = 1, STB_WEAK = 2, STT_NOTYPE = 0, STT_SECTION = 3, STT_FILE = 4;
   constexpr uint32_t GRP_COMDAT = 1;
@@ -217,6 +219,7 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
   // added, unless the second's defines a symbol the first defines (the same group twice, as each back end writes the
   // personality routine's DW.ref): then the second's sections are left out.
   std::vector<char> dropped[2] = {std::vector<char>(in[0].sections.size()), std::vector<char>(in[1].sections.size())};
+  std::vector<char> grouped[2] = {std::vector<char>(in[0].sections.size()), std::vector<char>(in[1].sections.size())};
   std::vector<Group> groups;
   std::unordered_map<std::string_view, size_t> comdats;
   // The global symbols each section of an object defines (made the first time a signature is in both).
@@ -242,6 +245,9 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
       uint32_t signature = in[x].sections[i].info;
       if (content.empty() || signature >= in[x].symbols.size())
         return error = "a group of the " + std::string(x ? "second" : "first") + " object is broken", false;
+      for (size_t k = 1; k < content.size(); ++k)
+        if (content[k] < grouped[x].size())
+          grouped[x][content[k]] = 1;
       std::string_view name = in[x].symbolName(signature);
       auto known = content[0] & GRP_COMDAT ? comdats.find(name) : comdats.end();
       if (known == comdats.end())
@@ -304,16 +310,70 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
       return true;
     }
   };
+  // The second object's debug sections (DWARF's, outside groups) join the first's of the same name, after its bytes, as
+  // a link joins them: a DWARF reader of an object reads one section of each name (llvm-dwarfdump --verify of two read
+  // the second's tables for the first's units).
+  auto joinable = [&](int x, uint32_t i)
+  {
+    const SectionHeader& section = in[x].sections[i];
+    return keeps(x, i) && !grouped[x][i] && section.type == SHT_PROGBITS && !(section.flags & (SHF_ALLOC | SHF_GROUP)) &&
+           in[x].sectionName(i).starts_with(".debug_");
+  };
+  std::unordered_map<std::string_view, uint32_t> debugSections;
+  for (uint32_t i = 1; i < in[0].sections.size(); ++i)
+    if (joinable(0, i))
+      debugSections.emplace(in[0].sectionName(i), i);
+  std::vector<uint32_t> joinedTo(in[1].sections.size());   // the first's section a section of the second joins (0: none)
+  std::vector<uint64_t> joinedAt(in[1].sections.size());   // and where its bytes start there
+  std::vector<std::vector<uint32_t>> joining(in[0].sections.size()); // the second's sections joining each of the first's
+  std::vector<SectionHeader> joinedHeaders = in[0].sections;           // the first's sections with the bytes joined
+  for (uint32_t i = 1; i < in[1].sections.size(); ++i)
+  {
+    if (!joinable(1, i))
+      continue;
+    auto to = debugSections.find(in[1].sectionName(i));
+    if (to == debugSections.end())
+      continue;
+    const SectionHeader& section = in[1].sections[i];
+    SectionHeader& target = joinedHeaders[to->second];
+    if (section.flags != target.flags || section.entrySize != target.entrySize)
+      continue;
+    uint64_t alignment = section.alignment ? section.alignment : 1;
+    joinedTo[i] = to->second;
+    joinedAt[i] = (target.size + alignment - 1) / alignment * alignment;
+    target.size = joinedAt[i] + section.size;
+    target.alignment = std::max(target.alignment, alignment);
+    joining[to->second].push_back(i);
+  }
+  // The first's sections' relocation sections in the merged object, a joining section's relocations among them (0: none).
+  std::vector<uint32_t> joinedRelocations(in[0].sections.size());
   std::vector<uint32_t> newIndex[2] = {std::vector<uint32_t>(in[0].sections.size()), std::vector<uint32_t>(in[1].sections.size())};
   uint32_t count = 1 + uint32_t(groups.size());
   for (int x = 0; x < 2; ++x)
     for (uint32_t i = 1; i < in[x].sections.size(); ++i)
-      if (keeps(x, i))
+      if (x == 1 && joinedTo[i])
+        newIndex[1][i] = newIndex[0][joinedTo[i]];
+      else if (keeps(x, i))
       {
         newIndex[x][i] = count++;
-        if (uint32_t relocations = in[x].relocationsOf[i])
-          newIndex[x][relocations] = count++;
+        bool relocated = in[x].relocationsOf[i] != 0;
+        if (x == 0)
+          for (uint32_t joined : joining[i])
+            relocated = relocated || in[1].relocationsOf[joined] != 0;
+        if (!relocated)
+          continue;
+        if (in[x].relocationsOf[i])
+          newIndex[x][in[x].relocationsOf[i]] = count;
+        if (x == 0)
+          joinedRelocations[i] = count;
+        ++count;
       }
+  // Where a symbol's section is a joined one of the second, its offset there.
+  auto shiftOf = [&](int x, uint32_t s) -> uint64_t
+  {
+    uint32_t section = in[x].symbolSections[s];
+    return x == 1 && section ? joinedAt[section] : 0;
+  };
   const uint32_t symbolTableIndex = count++, symbolNamesIndex = count++, sectionNamesIndex = count++;
   const bool extended = count + 1 >= SHN_LORESERVE;
   const uint32_t extendedIndex = extended ? count++ : 0;
@@ -352,6 +412,8 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
       Symbol out = symbol;
       std::string_view name = in[x].symbolName(s);
       out.name = typeOf(symbol) == STT_SECTION ? 0 : addName(name);
+      if (typeOf(symbol) != STT_SECTION)
+        out.value += shiftOf(x, s);
       symbolMap[x][s] = uint32_t(locals.size());
       if (typeOf(symbol) != STT_SECTION && typeOf(symbol) != STT_FILE && in[x].defined(s) && localNames.count(name))
         localByName[x].emplace(name, s);
@@ -384,6 +446,8 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
       {
         Symbol out = symbol;
         out.name = addName(name);
+        if (defines)
+          out.value += shiftOf(x, s);
         globals.push_back(out);
         globalSections.push_back(defines ? section : 0);
         if (!defines)
@@ -402,6 +466,7 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
           uint32_t keptName = out.name;
           out = symbol;
           out.name = keptName;
+          out.value += shiftOf(x, s);
           globalSections[at->second] = section;
           state.defined = true;
         }
@@ -475,12 +540,42 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
     header.size = content.size() * 4;
     place(uint32_t(1 + g), header, std::string_view(reinterpret_cast<const char*>(content.data()), content.size() * 4));
   }
+  // The relocations of section i of object x, for the merged object: their symbols its, their offsets moved by shift (the
+  // section's place in a joined one); one naming the section symbol of a joined section of the second adds its place.
+  std::vector<Relocation> relocations;
+  auto addRelocations = [&](int x, uint32_t i, uint64_t shift) -> bool
+  {
+    std::string_view name = in[x].sectionName(i);
+    uint32_t r = in[x].relocationsOf[i];
+    if (!r)
+      return true;
+    size_t start = relocations.size();
+    std::vector<Relocation> read;
+    if (!readArray(in[x].bytes, in[x].sections[r].offset, in[x].sections[r].size / sizeof(Relocation), read))
+      return error = "the relocations of " + std::string(name) + " are broken", false;
+    relocations.insert(relocations.end(), read.begin(), read.end());
+    for (size_t k = start; k < relocations.size(); ++k)
+    {
+      Relocation& relocation = relocations[k];
+      uint32_t symbol = uint32_t(relocation.info >> 32);
+      if (symbol >= in[x].symbols.size())
+        return error = "a relocation of " + std::string(name) + " names no symbol", false;
+      uint32_t mapped = symbol ? finalSymbol(x, symbol) : 0;
+      if (symbol && !mapped)
+        return error = "a relocation of " + std::string(name) + " names a symbol left out (" + std::string(in[x].symbolName(symbol)) + ")", false;
+      relocation.info = (uint64_t(mapped) << 32) | (relocation.info & 0xffffffffu);
+      relocation.offset += shift;
+      if (symbol && typeOf(in[x].symbols[symbol]) == STT_SECTION)
+        relocation.addend += int64_t(shiftOf(x, symbol));
+    }
+    return true;
+  };
   for (int x = 0; x < 2; ++x)
     for (uint32_t i = 1; i < in[x].sections.size(); ++i)
     {
-      if (!keeps(x, i))
+      if (!keeps(x, i) || (x == 1 && joinedTo[i]))
         continue;
-      SectionHeader header = in[x].sections[i];
+      SectionHeader header = x == 0 ? joinedHeaders[i] : in[x].sections[i];
       std::string_view name = in[x].sectionName(i);
       header.name = addSectionName(name);
       if (header.flags & SHF_LINK_ORDER)
@@ -489,28 +584,39 @@ bool mergeElfObjects(std::string_view first, std::string_view second, const std:
         return error = "section " + std::string(name) + " links to another section, which the merge does not know", false;
       if ((header.flags & SHF_INFO_LINK) && header.info)
         header.info = header.info < newIndex[x].size() ? newIndex[x][header.info] : 0;
-      place(newIndex[x][i], header, in[x].data(i));
-      uint32_t r = in[x].relocationsOf[i];
-      if (!r)
-        continue;
-      std::vector<Relocation> relocations;
-      if (!readArray(in[x].bytes, in[x].sections[r].offset, in[x].sections[r].size / sizeof(Relocation), relocations))
-        return error = "the relocations of " + std::string(name) + " are broken", false;
-      for (Relocation& relocation : relocations)
+      relocations.clear();
+      if (!addRelocations(x, i, 0))
+        return false;
+      // The relocation section whose header the merged one's copies: the section's own, or a joining one's.
+      int rx = x;
+      uint32_t r = in[x].relocationsOf[i], relocationIndex = x == 0 ? joinedRelocations[i] : r ? newIndex[x][r] : 0;
+      if (x == 0 && !joining[i].empty())
       {
-        uint32_t symbol = uint32_t(relocation.info >> 32);
-        if (symbol >= in[x].symbols.size())
-          return error = "a relocation of " + std::string(name) + " names no symbol", false;
-        uint32_t mapped = symbol ? finalSymbol(x, symbol) : 0;
-        if (symbol && !mapped)
-          return error = "a relocation of " + std::string(name) + " names a symbol left out (" + std::string(in[x].symbolName(symbol)) + ")", false;
-        relocation.info = (uint64_t(mapped) << 32) | (relocation.info & 0xffffffffu);
+        std::string bytes(in[x].data(i));
+        for (uint32_t joined : joining[i])
+        {
+          bytes.resize(size_t(joinedAt[joined]), '\0');
+          bytes.append(in[1].data(joined));
+          if (!addRelocations(1, joined, joinedAt[joined]))
+            return false;
+          if (!r && in[1].relocationsOf[joined])
+          {
+            rx = 1;
+            r = in[1].relocationsOf[joined];
+          }
+        }
+        place(newIndex[x][i], header, bytes);
       }
-      SectionHeader relocationHeader = in[x].sections[r];
-      relocationHeader.name = addSectionName(in[x].sectionName(r));
+      else
+        place(newIndex[x][i], header, in[x].data(i));
+      if (!relocationIndex)
+        continue;
+      SectionHeader relocationHeader = in[rx].sections[r];
+      relocationHeader.name = addSectionName(in[rx].sectionName(r));
       relocationHeader.link = symbolTableIndex;
       relocationHeader.info = newIndex[x][i];
-      place(newIndex[x][r], relocationHeader,
+      relocationHeader.size = relocations.size() * sizeof(Relocation);
+      place(relocationIndex, relocationHeader,
             std::string_view(reinterpret_cast<const char*>(relocations.data()), relocations.size() * sizeof(Relocation)));
     }
 

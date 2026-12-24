@@ -1,0 +1,78 @@
+// spec: [basic.scope.pdecl] 3, [class.qual], [class.member.lookup] 4: an alias is declared after its type, so in `using Context = typename Decoder<T>::Context;` of Decoder the name is the member that Decoder inherits
+// found by Blender's conversion (OpenImageIO's demosaicing, `using Context = typename LinearXTransDemosaicing<Rtype, Atype>::Context;`): the name was the alias itself, "nested more than 4096 deep" or a type unknown to codegen
+template<typename T, i32 N> struct Base
+{
+  struct Window
+  {
+    T items[N]{};
+    T operator()(i32 i) const { return this.items[i]; }
+  };
+  struct Context
+  {
+    Window window;
+    T out{};
+  };
+  static constexpr i32 count = N;
+
+  template<bool check, typename Fun> static bool decode(Context &c, Fun fun)
+  {
+    if (check && c.out)
+      return false;
+    fun();
+    return true;
+  }
+
+  T run(void (*f)(Context &))
+  {
+    Context c;
+    for (i32 i = 0; i < N; ++i)
+      c.window.items[i] = T(i + 1);
+    f(c);
+    return c.out;
+  }
+};
+template<typename T, i32 N> struct Middle : Base<T, N> {};
+
+template<typename T> struct Decoder : Middle<T, 5>
+{
+  using Window = typename Decoder<T>::Window;
+  using Context = typename Decoder<T>::Context;
+
+  template<bool check> static bool one(Context &c)
+  {
+    auto &w = c.window;
+    Window copy = w;
+    return This::template decode<check>(c, [&c, &w, copy] { c.out = w(1) + copy(2); });
+  }
+  template<bool check> static void both(Context &c)
+  {
+    if (This::template one<check>(c) && !This::template one<check>(c))
+      c.out *= 10;
+  }
+  T go() { return this.run(This::both<true>); }
+};
+
+// (a class that is no template, a typedef, an alias of the same name in the base too, and a class of the name outside)
+struct Item { i64 wide[4]; };
+struct Plain
+{
+  struct Item { u8 one; };
+  using Items = Item[3];
+};
+struct Named : Plain
+{
+  using Item = Named::Item;
+  typedef Named::Items Items;
+  Item first{7};
+  Items all{};
+};
+
+i32 main()
+{
+  Decoder<i32> a;
+  Decoder<f32> b;
+  std::println(a.go(), " ", b.go(), " ", sizeof(Decoder<i32>::Context), " ", sizeof(Decoder<f64>::Window));
+  std::println(std::isSame<Decoder<i32>::Context, Base<i32, 5>::Context>, " ", std::isSame<Named::Item, Plain::Item>);
+  std::println(sizeof(Named), " ", Named{}.first.one, " ", sizeof(Named::Items));
+  return 0;
+}

@@ -1,0 +1,52 @@
+// spec: design.md 3 ([temp.expl.spec], [temp.deduct.decl]): an explicit specialization of a function template whose parameter or result type computes a constant from the template's arguments, `const Selector<Traits<Packet>::size>&` or `T (&)[Traits<T>::size]`, writes the type that it has for the specialization's arguments, deduced from its other parameters or written; it is the one of the template with that type
+// found 2026-12-22 compiling Unreal's Lyra: Eigen's `template<> Packet4f pblend(const Selector<4>& ifPacket, const Packet4f& thenPacket, const Packet4f& elsePacket)`, "no function template pblend of its scope has its type"
+struct P4 { f32 v[4]; };
+struct P2 { f64 v[2]; };
+template<typename P> struct Traits { enum { size = 1 }; };
+template<> struct Traits<P4> { enum { size = 4 }; };
+template<> struct Traits<P2> { static constexpr i32 size = 2; };
+template<usize N> struct Selector { bool select[N]; };
+
+template<typename Packet> Packet blend(const Selector<Traits<Packet>::size>& i, const Packet& t, const Packet& e) { return i.select[0] ? t : e; }
+template<> P4 blend(const Selector<4>& i, const P4& t, const P4& e)
+{
+  P4 r;
+  for (i32 k = 0; k < 4; ++k)
+    r.v[k] = i.select[k] ? t.v[k] : e.v[k];
+  return r;
+}
+
+template<typename T> i32 count(T (&)[Traits<T>::size], i32 more) { return more; }
+template<> i32 count<P2>(P2 (&a)[2], i32 more) { return i32(a[1].v[1]) + more * 10; }
+
+// Of two templates of the name, the one that has the specialization's type for its arguments.
+template<typename T> i32 kind(const Selector<Traits<T>::size>&, T) { return 1; }
+template<typename T> i32 kind(const Selector<Traits<T>::size + 1>&, T) { return 2; }
+template<> i32 kind(const Selector<3>&, P2) { return 3; }
+
+template<typename T> Selector<Traits<T>::size * 2> twice(T) { return {}; }
+template<> Selector<8> twice(P4) { return Selector<8>{false, true}; }
+
+class Mixer
+{
+public:
+  template<typename T> i32 mix(const Selector<Traits<T>::size>&, T) const { return this.own; }
+  i32 own = 5;
+};
+template<> i32 Mixer::mix(const Selector<4>&, P4 p) const { return this.own + i32(p.v[3]); }
+
+i32 main()
+{
+  P4 a{1, 2, 3, 4}, b{5, 6, 7, 8};
+  P4 c = blend(Selector<4>{true, false, true, false}, a, b);
+  P4 d = blend<P4>(Selector<4>{false, false, true, false}, a, b);
+  P2 e = blend(Selector<2>{true, false}, P2{1, 2}, P2{3, 4});
+  std::println(c.v[0], c.v[1], c.v[2], c.v[3], " ", d.v[0], d.v[1], d.v[2], d.v[3], " ", e.v[0], e.v[1]);
+  P2 pairs[2]{P2{1, 2}, P2{3, 4}};
+  P4 one[4]{};
+  std::println(count(pairs, 1), " ", count(one, 1));
+  std::println(kind(Selector<2>{}, P2{}), kind(Selector<3>{}, P2{}), kind(Selector<4>{}, P4{}), kind(Selector<5>{}, P4{}));
+  std::println(twice(P4{}).select[1], " ", twice(P2{}).select[1]);
+  Mixer mixer;
+  std::println(mixer.mix(Selector<4>{}, b), " ", mixer.mix(Selector<2>{}, e));
+}

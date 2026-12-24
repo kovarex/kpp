@@ -1,0 +1,40 @@
+// The std traits' classes where a type stands (a template's argument, an alias, `::type`), negation_v and the
+// in-place tags' values: each as C++ has it.
+
+template <class T>
+using IsNumber = std::Disjunction<std::IsIntegral<T>, std::IsFloatingPoint<T>>;
+
+template <class T, class U>
+constexpr bool bothPointers = std::Conjunction<std::IsPointer<T>, std::IsPointer<U>>::value;
+
+template <class R, class F>
+constexpr bool returns = std::Disjunction<std::IsInvocableR<R, F>, std::IsVoid<R>>::value;
+
+template <class T>
+using Signed = std::IsSigned<T>::type;
+
+i32 one() { return 1; }
+
+struct Box {
+  i32 value = 0;
+  Box() = delete;
+  template <class T>
+  Box(std::InPlaceType<T>, i32 v) : value(v + i32(sizeof(T))) {}
+  Box(std::InPlaceTag, i32 v) : value(-v) {}
+};
+
+i32 main() {
+  bool numbers = IsNumber<i32>::value && IsNumber<f64>::value && !IsNumber<i32 *>::value;
+  bool pointers = bothPointers<i32 *, char *> && !bothPointers<i32 *, i32>;
+  bool invocable = returns<long, i32 (*)()> && !returns<i32 *, i32 (*)()>;
+  bool sign = Signed<i32>::value && !Signed<u32>::value;
+  bool negated = std::negation<std::IsPointer<i32>> && !std::negation<std::IsUnsigned<u32>>;
+  Box typed(std::InPlaceType<i64>(), 2);
+  Box plain(std::inPlace, 5);
+  i64 femto = std::Femto::den, pico = std::Pico::den, atto = std::Atto::den;
+  std::print(i32(numbers), " ", i32(pointers), " ", i32(invocable), " ", i32(sign), " ", i32(negated), " ", typed.value, " ", plain.value, " ", femto, " ", pico, " ", atto, "\n");
+  return numbers && pointers && invocable && sign && negated && typed.value == 10 && plain.value == -5 &&
+                 femto == 1000000000000000LL && pico == 1000000000000LL && atto == 1000000000000000000LL
+             ? 0
+             : 1;
+}

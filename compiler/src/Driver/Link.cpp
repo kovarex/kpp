@@ -199,10 +199,12 @@ std::string linkFlags(const Options& options, bool wideEntry)
   // drops them in an optimized build, the C library's math and threads (libm and pthreads are
   // libraries of their own there), --lib files. An unoptimized build keeps its unused sections: lld's
   // search for them is serial, 0.15 s of the game's 0.72 s debug link, which every edit build ran
-  // (2026-12-12; the executable 6 MB larger, of 172).
+  // (2026-12-12; the executable 6 MB larger, of 172). Its link takes 8 of lld's threads at most: lld takes 16 where the
+  // machine has them, and the time they spend starting and waiting for one another is more than they save.
   if (!options.target.windows())
   {
-    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" + std::string(linkKeepsEverySection(options) ? "" : " -Wl,--gc-sections") +
+    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" +
+                        (linkKeepsEverySection(options) ? " -Wl,--threads=" + std::to_string(std::clamp(options.threads, 1u, 8u)) : " -Wl,--gc-sections") +
                         " -lm -pthread";
     // FreeBSD links statically: kpp.net's programs then need none of the host's shared libraries,
     // and keep running when NearlyFreeSpeech.NET upgrades its realm (design.md, "Targets and
@@ -307,6 +309,13 @@ std::string ltoLinkFlags(const Options& options)
     flags += msvc ? " -Wl,/opt:lldltopartitions=" + partitions : " -Wl,--lto-partitions=" + partitions;
   if (options.optLevel != 2)
     flags += msvc ? " -Wl,/opt:lldlto=" + level : " -Wl,--lto-O" + level;
+  // The link verifies no module again: clang did as it compiled each one (-fverify-intermediate-code, ModuleCompile.cpp). lld
+  // would before and after it optimizes them, and LLVM's reader each copy of a module that another imports functions from
+  // (UpgradeDebugInfo, for debug information of older versions than kpp writes): 4% of the game's release link, for the same
+  // executable. (lld's COFF drivers have no option for the first, nor has LLVM 19's ld64.lld.)
+  if (!msvc && !options.target.gnu && !options.target.mac())
+    flags += " -Wl,--disable-verify";
+  flags += msvc ? " -Wl,/mllvm:-disable-auto-upgrade-debug-info" : " -Wl,-mllvm,-disable-auto-upgrade-debug-info";
   // MinGW-w64's startup walks .ctors from its end, and LLVM writes the list reversed for that only
   // when told it has .ctors: lld's LTO back end assumes .init_array, so a release build's globals
   // were built last to first.

@@ -1,0 +1,36 @@
+// spec: `fixed.*count = 9` of a const object is an error, as `fixed.count = 9` is, a mutable member's too, and so is a `i32&` bound to it ([expr.mptr.oper] 5)
+// factorio: none; until 2026-12-22 it wrote into the const object, silently
+// error: member_pointer_write_into_a_const_object_is_error.kpp:14: error: assignment to a const value (const int32)
+// error: member_pointer_write_into_a_const_object_is_error.kpp:20: error: increment of a const value (const int32)
+// error: member_pointer_write_into_a_const_object_is_error.kpp:26: error: count (int32&) is bound to a const object (const int32): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+struct Line
+{
+  i32 count = 3;
+  mutable i32 reads = 4;
+};
+
+i32 written(const Line& line, i32 Line::* member)
+{
+  line.*member = 9; // error
+  return line.count;
+}
+
+i32 throughPointer(const Line* line, i32 Line::* member)
+{
+  ++(line->*member); // error
+  return line->count;
+}
+
+i32 bound(const Line& line, i32 Line::* member)
+{
+  i32& count = line.*member; // error
+  count = 9;
+  return line.count;
+}
+
+i32 main()
+{
+  Line line;
+  line.*(&Line::reads) = 5;
+  return written(line, &Line::count) + throughPointer(&line, &Line::count) + bound(line, &Line::reads);
+}

@@ -720,6 +720,11 @@
         for (size_t k = open; k < b.size(); ++k)
         {
           char c = b[k];
+          if (size_t end = commentEnd(b, k); end != std::string_view::npos)
+          {
+            k = end - 1; // (a comment: no parentheses, no literals)
+            continue;
+          }
           if (c == '"' || c == '\'')
           {
             for (++k; k < b.size() && b[k] != c; ++k)
@@ -1201,21 +1206,75 @@
         return;
       writePrivate(d);
     }
-    // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
-    // ConfirmationBoxConnectToServer): its braces go and its declarations are the file's private ones
-    // (design.md 15), when it holds no namespace (private is for a file's top-level declarations).
-    bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
+    // Whether a namespace and each in it has a name and is not inline.
+    static bool namedNamespacesOnly(const NamespaceDecl* n)
     {
-      for (Decl* inner : n->decls)
-        if (inner->kind == NodeKind::NamespaceDecl || inner->kind == NodeKind::UsingDirectiveDecl)
-          return false;
+      return (n->name != UINT32_MAX || !n->nested.empty()) && !n->isInline && std::all_of(n->decls.begin(), n->decls.end(), [](Decl* d) {
+        return d->kind != NodeKind::NamespaceDecl || namedNamespacesOnly(static_cast<NamespaceDecl*>(d));
+      });
+    }
+    // Whether the conversion takes a using-directive out: a source file's, the names it finds written qualified
+    // (collectDirectiveRanges), or std's (kpp has none).
+    bool directiveGoes(const Decl* d) const
+    {
+      if (nameText(static_cast<const UsingDirectiveDecl*>(d)->name, symbols) == "std")
+        return true;
+      return d->token < toks.size() && std::any_of(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& r)
+                                                   { return r.removed && r.begin == toks[d->token].offset; });
+    }
+    // The tokens of the `{` and after the `}` of an anonymous namespace whose braces cUnwrapAnonymousNamespace takes,
+    // UINT32_MAX for one it leaves.
+    std::pair<uint32_t, uint32_t> anonymousNamespaceToUnwrap(const NamespaceDecl* n) const
+    {
+      constexpr std::pair<uint32_t, uint32_t> none = {UINT32_MAX, UINT32_MAX};
+      for (const Decl* inner : n->decls)
+        if ((inner->kind == NodeKind::UsingDirectiveDecl && !directiveGoes(inner)) ||
+            (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<const NamespaceDecl*>(inner))))
+          return none;
       uint32_t open = n->token;
       while (open < toks.size() && !toks[open].is(P::LBrace))
         ++open;
       uint32_t close = n->endToken;
       while (close > open && !toks[close - 1].is(P::RBrace))
         --close;
-      if (open >= toks.size() || close <= open + 1 || !toks[n->token].is(Kw::namespace_))
+      if (n->isInline || open >= toks.size() || close <= open + 1 || !toks[n->token].is(Kw::namespace_))
+        return none;
+      return {open, close};
+    }
+    // C++: whether a declaration written at offset may be `private`, a source file's own (design.md 15): it stands at the
+    // file's top level or directly in the blocks of named namespaces, or of anonymous ones whose braces go.
+    bool privateStandsAt(uint32_t offset) const
+    {
+      int blocks = 0;
+      Span<Decl*> decls = in.parsed->decls;
+      for (bool inside = true; inside;)
+      {
+        inside = false;
+        for (const Decl* d : decls)
+          if (d->kind == NodeKind::NamespaceDecl && d->endToken > d->token && d->endToken <= toks.size() && toks[d->token].offset < offset &&
+              offset < endOffset(d->endToken - 1))
+          {
+            auto* n = static_cast<const NamespaceDecl*>(d);
+            if (n->name == UINT32_MAX && n->nested.empty() && anonymousNamespaceToUnwrap(n).first == UINT32_MAX)
+              return false;
+            ++blocks;
+            decls = n->decls;
+            inside = true;
+            break;
+          }
+      }
+      return braceDepthAt(offset) == blocks;
+    }
+    // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
+    // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
+    // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
+    // using-directive that stays (private is for a file's top level and its named namespaces' blocks). Until 2026-12-22
+    // one with a using-directive that went kept its braces, its names the program's (keyframes_general.cc's `namespace {
+    // using namespace blender::animrig; ...`), and at the file's top level its declarations had `private`, a parse error.
+    bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
+    {
+      auto [open, close] = anonymousNamespaceToUnwrap(n);
+      if (open == UINT32_MAX)
         return false;
       uint32_t end = endOffset(open);
       remove(toks[n->token].offset, end - toks[n->token].offset);
@@ -1223,6 +1282,50 @@
       counts.add("C++ anonymous namespaces unwrapped, their declarations private");
       return true;
     }
+    // The place of a function defined out of its namespace's block, `static int lib::pick(int value) {...}`: the tokens of its name
+    // and of the qualifier before it, and the namespace as the block it is written in names it. No name for any other function; no
+    // namespace where `namespace lib { private i32 pick(i32 value) {...} }` could be another function: its result names what the
+    // namespace declares too, which C++ looks up around the definition, or the namespace is inline, or its name is written otherwise.
+    struct OutOfItsBlock
+    {
+      uint32_t name = UINT32_MAX, qualifier = UINT32_MAX;
+      std::string space;
+    };
+    OutOfItsBlock outOfItsNamespacesBlock(const FunctionDecl* f, uint32_t first) const
+    {
+      OutOfItsBlock out;
+      if (in.c || !f->body || !f->parent || f->parent->kind != NodeKind::NamespaceDecl || f->name.parts.size() != 1 || f->name.last().special != 0)
+        return out;
+      uint32_t name = first, end = std::min<uint32_t>(f->body->token, uint32_t(toks.size()));
+      while (name + 1 < end && !(toks[name].getKind() == TokenKind::Identifier && toks[name].id == f->name.last().symbol && toks[name + 1].is(P::LParen)))
+        ++name;
+      uint32_t qualifier = name;
+      while (name + 1 < end && qualifier > first + 1 && toks[qualifier - 1].is(P::ColonColon) && toks[qualifier - 2].getKind() == TokenKind::Identifier)
+        qualifier -= 2;
+      if (qualifier == name)
+        return out;
+      out.name = name;
+      out.qualifier = qualifier;
+      std::string path, around = namespaceAround(toks[name].offset);
+      for (const std::string& part : namespaceNamesAround(f, symbols))
+        path += part + "::";
+      bool same = !toks[qualifier - 1].is(P::ColonColon) && path.compare(0, 2, "::") != 0 && path.find("::::") == std::string::npos &&
+                  path.size() > around.size() + 2 && path.compare(0, around.size(), around) == 0;
+      for (const Decl* p = f->parent; p; p = p->parent)
+        same = same && !(p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->isInline);
+      for (const Edit& e : edits)
+        same = same && !(e.offset >= toks[qualifier].offset && e.offset < toks[name].offset);
+      if (scopeNames)
+        if (auto names = scopeNames->find(path); names != scopeNames->end())
+          for (uint32_t k = first; k < qualifier; ++k)
+            same = same && !(toks[k].getKind() == TokenKind::Identifier && !(k > 0 && toks[k - 1].is(P::ColonColon)) && names->second.count(std::string(spelling(k))));
+      if (same)
+        out.space = path.substr(around.size(), path.size() - around.size() - 2);
+      return out;
+    }
+    // The end of the block that writePrivate wrote around such a function, and its namespace: the next one's goes on in it.
+    uint32_t blockWrittenTo = UINT32_MAX;
+    std::string blockWrittenFor;
     // `private` before a declaration (design.md 15) and its `static` gone, also a `static` a keyword
     // macro writes (zstd's FORCE_INLINE_TEMPLATE, `static inline`), which drops the word from that
     // rewrite. Not a function's prototype or a type's forward declaration: the conversion removes
@@ -1302,8 +1405,69 @@
       uint32_t start = 0;
       if (!privateOrSharedStart(d, start))
         return;
+      // A specialization and a definition out of its class's block declare no name of their file (design.md 15): the
+      // first is its template's, private where its template is, the second what its declaration in the class says
+      // (`private class Foo` and its `i32 Foo::count = 0;`, `struct Foo::Inner {...}`). Until 2026-12-20 each was written
+      // private, as abseil's charconv.cc's anonymous namespace's `template <> struct FloatTraits<double>` and its
+      // numbers.cc's and gflags.cc's static members of an anonymous namespace's class, which kpp refuses.
+      const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                  : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                  : d->kind == NodeKind::ClassDecl    ? &static_cast<ClassDecl*>(d)->name
+                                                                      : nullptr;
+      bool specialization = (d->flags & DF_Specialization) || (name && !name->empty() && name->last().hasTemplateArgs &&
+                                                               d->kind != NodeKind::ClassDecl);
+      bool qualified = name && name->parts.size() > 1;
+      // (a class's name as the C++ parse keeps it is its last part: `struct Foo::Inner {` read from its tokens)
+      if (d->kind == NodeKind::ClassDecl)
+        for (uint32_t k = declFirstToken(d); k + 1 < toks.size() && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi) &&
+                                             !toks[k].is(P::Colon);
+             ++k)
+          qualified = qualified || (toks[k].getKind() == TokenKind::Identifier && toks[k + 1].is(P::ColonColon) &&
+                                    k > 0 && (toks[k - 1].is(Kw::struct_) || toks[k - 1].is(Kw::class_) || toks[k - 1].is(Kw::union_)));
+      if (specialization || qualified)
+      {
+        cPrivateAt.erase(start); // (no `private` at it: the writers of a definition moved or rewritten read cPrivateAt)
+        dropStatic(d, start);
+        counts.add(specialization ? "C++ specializations of a file's own template left its template's, not private"
+                                  : "C++ definitions out of their class's block left their declaration's, not private");
+        return;
+      }
       uint32_t first = dropStatic(d, start);
       std::string before;
+      // (a function defined out of its namespace's block, where the word cannot stand: in a block of its own, or in the one
+      // written for the function before it)
+      if (d->kind == NodeKind::FunctionDecl)
+        if (OutOfItsBlock out = outOfItsNamespacesBlock(static_cast<FunctionDecl*>(d), first); out.name != UINT32_MAX)
+        {
+          if (out.space.empty())
+          {
+            cPrivateAt.erase(start);
+            counts.add("C++ functions of a file defined out of their namespace's block left the program's: their result or namespace is not "
+                       "written the same in the block");
+            return;
+          }
+          remove(toks[out.qualifier].offset, toks[out.name].offset - toks[out.qualifier].offset);
+          auto closing = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == blockWrittenTo && e.length == 0 && e.text == "\n}"; });
+          bool goesOn = closing != edits.end() && blockWrittenFor == out.space &&
+                        std::all_of(text.begin() + blockWrittenTo, text.begin() + std::min(start, uint32_t(text.size())), [](char c) { return isspace((unsigned char)c) || c == ';'; });
+          if (goesOn)
+            edits.erase(closing);
+          else
+            before = "namespace " + out.space + "\n{\n";
+          blockWrittenTo = endOffset(d->endToken - 1);
+          blockWrittenFor = out.space;
+          insert(blockWrittenTo, "\n}");
+          counts.add("C++ functions of a file defined out of their namespace's block written private in it");
+        }
+      // (a function defined `extern "C"` in an anonymous namespace, OpenEXR's `extern "C" void catchSigFpe (int sig,
+      // siginfo_t* info, ucontext_t* ucon) {...}`, which its file gives sigaction: its name is its file's alone
+      // ([basic.link] 4), and a private declaration is no extern "C" one. The words go, as a `static` does)
+      if (!in.c && d->kind == NodeKind::FunctionDecl && (d->flags & DF_ExternC) && first + 2 < toks.size() &&
+          toks[first].is(Kw::extern_) && toks[first + 1].getKind() == TokenKind::String && !toks[first + 2].is(P::LBrace))
+      {
+        remove(toks[first].offset, toks[first + 2].offset - toks[first].offset);
+        counts.add("extern \"C\" of functions kept to their file removed");
+      }
       if (scope && !in.c && (d->flags & DF_ExternC) && insideExternCBlock(start))
       {
         privateInExternC.insert(d);
@@ -1317,7 +1481,21 @@
           counts.add("extern \"C\" blocks closed around private declarations");
         }
       }
-      cInsertBefore(start, before + "private ");
+      // (before the namespace that the token pass qualified the declaration's first name with, a removed using-directive's:
+      // OpenEXR's `V3f ywFromHeader (const Header& header) {...}` in an anonymous namespace, `private Imath::V3f`; until
+      // 2026-12-20 `Imath::private V3f`)
+      uint32_t length = first < toks.size() && toks[first].offset == start ? uint32_t(toks[first].length) : 0;
+      bool namespaceFirst = false, rewritten = false;
+      for (const Edit& e : edits)
+        if (e.offset == start)
+        {
+          namespaceFirst = namespaceFirst || (e.length == 0 && e.text.ends_with("::"));
+          rewritten = rewritten || e.length > length;
+        }
+      if (namespaceFirst && !rewritten)
+        insertFirst(start, length, before + "private ");
+      else
+        cInsertBefore(start, before + "private ");
       counts.add(in.c ? "C names kept to their file written private" : "C++ names kept to their file written private");
     }
     // C++: a source file's own name that a header only it includes names (headerSharedNames) stays global, as the
@@ -1506,6 +1684,12 @@
       std::string out;
       for (size_t i = 0; i < body.size();)
       {
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          out.append(body, i, end - i); // (a comment as written: no macros, no literals)
+          i = end;
+          continue;
+        }
         if (body[i] == '"' || body[i] == '\'')
         {
           size_t k = i + 1;
@@ -1547,11 +1731,33 @@
     // constants and type words (a variable it named would be the use's local in C, a global here).
     std::map<std::string, std::string> cOwnConstants; // name -> its value's text ("" once found not to be one)
     std::set<std::string> cScopeEnumerators; // an interface header's: its unscoped enumerations' enumerators
-    std::vector<std::pair<uint32_t, uint32_t>> cTopLevelRanges;
+    // A declaration at the file's top level, from its first token to its last one's end
+    struct CTopLevelRange
+    {
+      uint32_t from;
+      uint32_t to;
+      const Decl* declaration;
+    };
+    std::vector<CTopLevelRange> cTopLevelRanges;
     bool cTopLevelRangesRead = false;
+    // The one an offset is in, nullptr outside them
+    const CTopLevelRange* cTopLevelAround(uint32_t offset)
+    {
+      if (!cTopLevelRangesRead && in.parsed)
+      {
+        cTopLevelRangesRead = true;
+        for (Decl* d : in.parsed->decls)
+          if (d->endToken > d->token && d->endToken <= toks.size())
+            cTopLevelRanges.push_back({toks[d->token].offset, endOffset(d->endToken - 1), d});
+      }
+      for (const CTopLevelRange& range : cTopLevelRanges)
+        if (range.from <= offset && offset < range.to)
+          return &range;
+      return nullptr;
+    }
     const std::string* cOwnConstant(const std::string& name, int depth = 0)
     {
-      bool scope = isScopeHeader();
+      bool scope = isScopeHeader;
       if (!in.c || (in.path.extension() != ".c" && !scope) || !cWrittenOutMacros || !cWrittenOutMacros->count("*") || depth > 16)
         return nullptr;
       if (scope && cStandardName(name))
@@ -1572,16 +1778,8 @@
         }
       if (!own || own->to != UINT32_MAX)
         return nullptr;
-      if (!cTopLevelRangesRead && in.parsed)
-      {
-        cTopLevelRangesRead = true;
-        for (Decl* d : in.parsed->decls)
-          if (d->endToken > d->token && d->endToken <= toks.size())
-            cTopLevelRanges.push_back({toks[d->token].offset, endOffset(d->endToken - 1)});
-      }
-      for (const auto& [from, to] : cTopLevelRanges)
-        if (from <= own->from && own->from < to)
-          return nullptr; // in a function or a struct
+      if (cTopLevelAround(own->from))
+        return nullptr; // in a function or a struct
       // the body, header macros written out
       std::string value;
       std::string body = own->body;
@@ -2130,7 +2328,9 @@
         for (size_t k = 0, nesting = 0; k < text.size(); ++k)
         {
           char c = text[k];
-          if (c == '"' || c == '\'')
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no commas, no literals)
+          else if (c == '"' || c == '\'')
           {
             for (++k; k < text.size() && text[k] != c; ++k)
               if (text[k] == '\\')
@@ -2411,7 +2611,9 @@
         for (size_t k = 0; k < text.size() && close == std::string::npos; ++k)
         {
           char c = text[k];
-          if (c == '"' || c == '\'')
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no parentheses, no literals)
+          else if (c == '"' || c == '\'')
           {
             for (++k; k < text.size() && text[k] != c; ++k)
               if (text[k] == '\\')
@@ -3226,6 +3428,11 @@
       for (size_t k = first; k <= last; ++k)
       {
         char d = text[k];
+        if (size_t end = commentEnd(text, k); end != std::string::npos && end <= last)
+        {
+          k = end - 1; // (a comment: no braces, no literals)
+          continue;
+        }
         if (d == '"' || d == '\'')
         {
           for (++k; k < last && text[k] != d; ++k)
@@ -3855,7 +4062,9 @@
         for (int depth = 0; k < text.size(); ++k)
         {
           char ch = text[k];
-          if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no commas, no literals)
+          else if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
             for (++k; k < text.size() && text[k] != ch; ++k)
               k += text[k] == '\\';
           else if (ch == '(' || ch == '[' || ch == '{')
@@ -4284,7 +4493,9 @@
             int inner = 0;
             size_t close = i;
             for (; close < expansion.size(); ++close)
-              if (expansion[close] == '"' || expansion[close] == '\'')
+              if (size_t end = commentEnd(expansion, close); end != std::string::npos)
+                close = end - 1; // (a comment: no parentheses, no literals)
+              else if (expansion[close] == '"' || expansion[close] == '\'')
                 close = skipQuoted(close) - 1;
               else if (expansion[close] == '(')
                 ++inner;
@@ -4401,6 +4612,11 @@
       for (size_t i = 0; i < text.size(); ++i)
       {
         char c = text[i];
+        if (size_t end = commentEnd(text, i); end != std::string::npos)
+        {
+          i = end - 1; // (a comment: no braces, no literals)
+          continue;
+        }
         if (c == '"' || c == '\'')
         {
           for (++i; i < text.size() && text[i] != c; ++i)
@@ -5286,7 +5502,13 @@
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
-        if (ch == '"' || ch == '\'')
+        if (size_t end = commentEnd(expansion, i); end != std::string::npos)
+        {
+          out.append(expansion, i, end - i); // (a comment as written, white space between a keyword and its tag)
+          i = end;
+          continue;
+        }
+        if (ch == '"' || (ch == '\'' && !isDigitSeparator(expansion, i)))
         {
           size_t end = i + 1;
           while (end < expansion.size() && expansion[end] != ch)
@@ -5320,27 +5542,44 @@
       }
       return out;
     }
-    // C: this file's names that another file declares too (cStaticRenames and its aliases, fileAliasRenames, renamed with
+    // This file's names that another file declares too (C's cStaticRenames, and the aliases, fileAliasRenames, renamed with
     // the file's name wherever its code names them) in a macro's expansion written out at offset, which no token of the
     // file's is: OpenSSL's decode_der2key.c and decode_msblob2key.c each `typedef void free_key_fn(void *);`, and
     // decode_der2key.c's `#define dh_free (free_key_fn *)DH_free`, which MAKE_DECODER's expansion names, kept
-    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). Not a member's name, after `.` or
-    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt). And an enumerator
-    // of an enumeration in a struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators):
-    // ec_local.h's SETPRECOMP pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec }
-    // pre_comp_type;`, and ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
-    std::string cStaticRenamesIn(const std::string& expansion, uint32_t offset)
+    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). In C++ the aliases: Blender's
+    // mallocn_guarded_impl.cc and mallocn_lockfree_impl.cc each define MemHead and MemHeadAligned, and their MEMNEXT and
+    // MEMHEAD_ALIGN_PADDING name them (until 2026-12-14 only C's expansions were renamed: "'MemHead' is not declared", 33
+    // errors of kpp's check of Blender's conversion). Not a member's name, after `.` or `->`, as the code's tokens, nor an
+    // alias a scope around offset declares again (fileAliasHiddenAt), but one behind its namespace's name (fileAliasRenamedIn).
+    // And in C an enumerator of an enumeration in a
+    // struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators): ec_local.h's SETPRECOMP
+    // pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec } pre_comp_type;`, and
+    // ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
+    std::string fileRenamesIn(const std::string& expansion, uint32_t offset)
     {
-      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
-          (!cStructEnumerators || cStructEnumerators->empty()))
+      if ((!in.c || !cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
+          (!in.c || !cStructEnumerators || cStructEnumerators->empty()))
         return expansion;
       std::string out;
       out.reserve(expansion.size());
       bool member = false; // (the last token was `.`, `->` or `::`)
+      // The namespace's name that the last tokens are, `a::b`, "" for none, and whether a `::` behind it, or behind no name
+      // (the global one's), was the last; none where what is before the `::` is no plain name (`Holder<int>::`).
+      std::string names;
+      std::optional<std::string> qualifier;
+      char before = 0;
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
-        if (ch == '"' || ch == '\'')
+        // (a comment as written: its words are no names, and a quote in it opens no literal, which took the code after it
+        // for a literal, its names not renamed, and a literal after it for code, its words renamed)
+        if (size_t end = commentEnd(expansion, i); end != std::string::npos)
+        {
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        if (ch == '"' || (ch == '\'' && !isDigitSeparator(expansion, i)))
         {
           size_t end = i + 1;
           while (end < expansion.size() && expansion[end] != ch)
@@ -5349,6 +5588,8 @@
           out.append(expansion, i, end - i);
           i = end;
           member = false;
+          names.clear();
+          before = ch;
           continue;
         }
         if (isdigit((unsigned char)ch))
@@ -5359,15 +5600,25 @@
           out.append(expansion, i, end - i);
           i = end;
           member = false;
+          names.clear();
+          before = '0';
           continue;
         }
         if (!(isalpha((unsigned char)ch) || ch == '_'))
         {
           out += ch;
-          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || (ch == ':' && i > 0 && expansion[i - 1] == ':'))
+          const bool colons = ch == ':' && i > 0 && expansion[i - 1] == ':';
+          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || colons)
             member = true;
           else if (!isspace((unsigned char)ch))
             member = false;
+          if (colons)
+            qualifier = names.empty() && (before == '>' || before == ')') ? std::optional<std::string>() : names;
+          else if (!isspace((unsigned char)ch) && !(ch == ':' && i + 1 < expansion.size() && expansion[i + 1] == ':'))
+          {
+            names.clear();
+            before = ch;
+          }
           ++i;
           continue;
         }
@@ -5376,17 +5627,23 @@
           ++end;
         std::string word = expansion.substr(i, end - i);
         const std::string* renamed = nullptr;
-        if (!member && cStaticRenames)
+        if (!member && in.c && cStaticRenames)
           if (auto found = cStaticRenames->find(word); found != cStaticRenames->end())
             renamed = &found->second;
         if (!member && !renamed)
           if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
             renamed = &found->second;
-        std::string qualifier = member || renamed ? std::string() : cStructEnumeratorQualifier(word, offset);
+        const bool behind = i >= 2 && member && out.find_last_not_of(" \t\n") != std::string::npos && out[out.find_last_not_of(" \t\n")] == ':';
+        if (behind && qualifier)
+          renamed = fileAliasRenamedIn(*qualifier, word, offset);
+        names = behind ? (qualifier ? *qualifier + "::" + word : std::string()) : lookupKeyword(word) == UINT32_MAX ? word : std::string();
+        before = behind && !qualifier ? '>' : 'a';
+        std::string qualifier = member || renamed || !in.c ? std::string() : cStructEnumeratorQualifier(word, offset);
         if (renamed)
         {
           out += *renamed;
-          counts.add("C statics and aliases another file declares too renamed with their file's name in macros' expansions");
+          counts.add(in.c ? "C statics and aliases another file declares too renamed with their file's name in macros' expansions"
+                          : "aliases another file declares too renamed with their file's name in macros' expansions and types written again");
         }
         else if (!qualifier.empty())
         {
@@ -5547,6 +5804,7 @@
               {
                 counts.add("C functions taking the library's private types kept kpp's linkage");
                 written = true;
+                cKppLinkage.push_back(cDeclName(d));
                 break;
               }
           }
@@ -5559,6 +5817,7 @@
             {
               counts.add("C++ overloads of the interface's functions kept kpp's linkage");
               written = true;
+              cKppLinkage.push_back(cDeclName(d));
             }
           // The program's main (a C program's, or a library's test driver): kpp's linkage, as the
           // program's entry calls it and kpp has no extern "C" main.

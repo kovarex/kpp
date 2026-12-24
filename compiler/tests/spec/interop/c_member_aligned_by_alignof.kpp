@@ -1,0 +1,10 @@
+// spec: an imported C struct's member aligned by an attribute that asks a type's alignment, `__attribute__((__aligned__(__alignof__(long long))))`, in GCC's spelling or C11's `_Alignof`, is placed as C places it (`16 8 32 16` twice, kpp's and C's)
+// found by clang's stddef.h (2026-12-22), whose max_align_t is such a struct: "codegen does not support the alignment of the member __clang_max_align_nonce1, which is not a constant power of two yet"
+extern "C" import "c_member_aligned_by_alignof.h";
+
+int main()
+{
+  std::println(sizeof(SpecCounter), " ", offsetof(SpecCounter, count), " ", sizeof(SpecPair), " ", offsetof(SpecPair, name));
+  std::println(spec_layout(0), " ", spec_layout(1), " ", spec_layout(2), " ", spec_layout(3));
+  return 0;
+}

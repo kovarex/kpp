@@ -1,0 +1,56 @@
+// spec: a specialization and a deduction guide of a template private to its file are that template's (design.md 15), written without private: `template <> struct Traits<f64>` beside `private template <typename T> struct Traits`, a function template's and a variable template's specialization, a class template's partial specialization and a guide, in two files whose private templates have one name; `196 8 1 1264 4 2`
+// factorio: the converter writes a source file's anonymous namespace's templates private and their specializations as they are (abseil's charconv.cc, FloatTraits<double>), which kpp refused before 2026-12-20 unless each was private
+private template <typename T>
+struct Traits;
+
+template <>
+struct Traits<f64>
+{
+  static i32 bits() { return 64; }
+};
+
+template <>
+struct Traits<f32>
+{
+  static i32 bits() { return 32; }
+};
+
+private template <typename T>
+i32 kindOf(T)
+{
+  return 1;
+}
+
+template <>
+i32 kindOf<f64>(f64) { return 100; }
+
+private template <typename T>
+struct Box
+{
+  T value;
+
+  Box(T value) : value(value) {}
+};
+
+template <typename T>
+struct Box<T*>
+{
+  u8 marker = 1;
+};
+
+Box(i32) -> Box<i64>;
+
+private template <typename T>
+constexpr i32 rank = 1;
+
+template <>
+constexpr i32 rank<f64> = 2;
+
+i32 here() { return Traits<f64>::bits() + Traits<f32>::bits() + kindOf(2.0); }
+
+int main()
+{
+  Box box(3);
+  std::println(here(), " ", sizeof(box), " ", sizeof(Box<i32*>), " ", there(), " ", thereBox(), " ", rank<f64>);
+  return 0;
+}

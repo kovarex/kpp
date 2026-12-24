@@ -25,6 +25,16 @@
   Scope root{ScopeKind::Namespace, nullptr, nullptr, 256};
   std::mutex deferredMutex;
   std::vector<std::pair<const ParsedFile*, Scope*>> privateScopes; // each file's private names (design.md 15), as indexFile made them
+  // Each file's private names in a namespace (design.md 15), as the index made them (namespacePrivateScopeMade).
+  std::vector<std::pair<const ParsedFile*, Scope*>> namespacePrivateScopes;
+  // The packages and libraries as audiences (design.md 15: private(package), private(library)), made by the index for each
+  // file's (audienceOf), under audienceMutex: by its library and its root's directory and path, by its name.
+  std::mutex audienceMutex;
+  std::map<std::tuple<std::string, std::string, std::string>, std::unique_ptr<Audience>> packageAudiences;
+  std::map<std::string, std::unique_ptr<Audience>> libraryAudiences;
+  // The scopes of their names, in each namespace (audienceScopeMade), sorted as the private ones by finishIndex: by the
+  // audience's name, then the namespace's first declaration.
+  std::vector<std::pair<const Audience*, Scope*>> audienceScopes;
   Scope* stdScope = nullptr;          // the standard library's names, std (design.md 16); null without a standard library (--no-std)
   // Where the compiler finds what it names in the standard library: std, or the global scope without one.
   Scope* stdlibScope() { return stdScope ? stdScope : &root; }
@@ -35,12 +45,14 @@
   std::vector<std::pair<FunctionDecl*, Scope*>> deferredFunctions; // Out-of-line member function definitions.
   std::vector<std::pair<VariableDecl*, Scope*>> deferredVariables; // Out-of-line static data member definitions.
   std::vector<std::pair<DeductionGuideDecl*, Scope*>> deferredGuides; // Deduction guides, attached to their class templates by finishIndex.
+  std::vector<std::pair<FunctionDecl*, Scope*>> memberObjectCandidates; // `T C::five(a, m);` likewise
   std::vector<std::pair<FunctionDecl*, Scope*>> objectCandidates; // `T five(a, m);`: an object when a and m are variables (finishIndex).
   std::vector<ParsedFile*> castFiles; // files with `(name) op x` candidates (ParsedFile::castCandidates), for finishIndex
   std::vector<ParsedFile*> lambdaFiles; // files with lambdas' template parameter lists (ParsedFile::templateLambdas), for finishIndex
   std::vector<ParsedFile*> splitDefaultFiles; // files with ParsedFile::splitDefaults, for finishIndex
   std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
   std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
+  std::unordered_set<uint32_t> importedTags; // the names the imported C headers write `struct NAME` (ParsedFile::tagNames)
   std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): sortEntries, decided by finishIndex
   std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions by name, in every namespace: sortEntries, compared by finishIndex
 
@@ -52,7 +64,7 @@
   // the parser read as the call `(uint32)(uint8)` times p, is two casts when both names are types
   // (until 2026-11-30 "codegen does not support the type uint8 used as a value": Unreal's
   // Utf8Iterator). Run by finishIndex.
-  void castFromBinary(BinaryExpr* b, Decl* where)
+  void castFromBinary(const ParsedFile& file, BinaryExpr* b, Decl* where)
   {
     Expr** paren = &b->lhs; // `(long long)(HANDLE) -2`: the parenthesised name under the casts before it
     while ((*paren)->kind == NodeKind::CastExpr)
@@ -68,8 +80,15 @@
       second = static_cast<NameExpr*>(static_cast<CallExpr*>(*paren)->args[0]);
     if (!name)
       return;
-    LocalStack locals;
+    const Decl* in = declarationAt(file, where, b->token);
+    LocalStack locals = in ? LocalStack(in) : LocalStack(&file);
     Scope* scope = lexicalScopeOf(where);
+    // The initializer of a variable at a namespace's or a class's scope has the namespace or the class for its place (the
+    // parser's currentParent): its names are visible, as C++ looks the name up from inside it. (Until 2026-12-14 from the
+    // scope around it, so that `(Handler)&target` in a namespace stayed the bitwise and of a type and a function: oneTBB's
+    // MallocLinkTable, `(pointer_to_handler)&scalable_malloc`, code generation's "the type used as a value".)
+    if (where && where->ownScope && (where->kind == NodeKind::NamespaceDecl || where->kind == NodeKind::ClassDecl))
+      scope = where->ownScope;
     if (where && where->kind == NodeKind::FunctionDecl)
     {
       auto* f = static_cast<FunctionDecl*>(where);
@@ -131,16 +150,20 @@
   // with unnamed parameters of the types a and m: when every name is a variable (or an enumerator
   // or a function) instead, an object constructed from them (design.md rule 2: no most vexing
   // parse), which replaces the function in its scope and among its file's or namespace's
-  // declarations. Run by finishIndex, when every name is known.
-  void objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope)
+  // declarations. Run by finishIndex, when every name is known. cls: the class of a static data member's definition,
+  // `T C::five(a, m);`, whose names are looked up in it first. The object, or null where the function stands.
+  VariableDecl* objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope, Scope* cls = nullptr)
   {
+    const LocalStack ofDeclaration(f);
     for (Expr* a : f->objectArgs)
     {
-      Decl* d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, nullptr, 0).decl;
+      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, &ofDeclaration, 0).decl : nullptr;
+      if (!d)
+        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, &ofDeclaration, 0).decl;
       bool value = d && ((d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) || d->kind == NodeKind::EnumeratorDecl ||
                          d->kind == NodeKind::FunctionDecl);
       if (!value)
-        return; // a type (or nothing known): the function stands
+        return nullptr; // a type (or nothing known): the function stands
     }
     Arena& arena = instanceArena();
     auto* v = arena.make<VariableDecl>();
@@ -162,7 +185,7 @@
     init->braced = false;
     v->init = init;
     uint32_t symbol = functionSymbol(f->name);
-    if (const std::vector<Entry>* entries = scope->find(symbol))
+    if (const std::vector<Entry>* entries = f->name.parts.size() == 1 ? scope->find(symbol) : nullptr)
       for (Entry& e : const_cast<std::vector<Entry>&>(*entries))
       {
         if (e.decl == f)
@@ -176,10 +199,13 @@
     for (Decl*& sibling : siblings)
       if (sibling == f)
         sibling = v;
+    return v;
   }
   // A class template's deduction guides, each as a function (template) returning the class it
   // deduces: built by finishIndex (single-threaded), only read after.
   std::unordered_map<Decl*, std::vector<FunctionDecl*>> guidesOf;
+  // Each guide that names a class template, and the function made of it, with that template, whose code it is.
+  std::unordered_map<const Decl*, Decl*> guideClasses;
   std::vector<std::unique_ptr<FunctionDecl>> guideFunctions;
   std::unordered_map<FunctionDecl*, std::vector<Scope*>> localTypesOfOutOfLine; // Scopes of classes and enums declared in their bodies.
   std::vector<Scope*> scopesWithUsingEnums; // `using enum E;` in them: resolved once by finishIndex, before parallel lookups
@@ -196,6 +222,11 @@
   // The warnings it reported likewise ([[nodiscard]] discarded, [[deprecated]] called): no error,
   // forgotten with their units as errors are (forgetErrorsOf), rendered by checkerWarnings.
   std::unordered_map<CheckerError, std::vector<const void*>, CheckerError::Hash> checkerWarningSet;
+  // A conversion's C++ (GlobalScope::noteConvertedDivisions): each integer division its C++ converts to a floating type
+  // implicitly, which the slip check refuses (FlowChecks' floatContext), with that type as C++ spells it (`float`,
+  // `double`; "" where two walks of it name two types). Under checkerErrorsMutex.
+  bool convertedDivisionNotes = false;
+  std::map<std::pair<const ParsedFile*, Expr*>, std::string> convertedDivisions;
   std::unordered_set<CheckerError, CheckerError::Hash> reportedErrors; // what a collected USE_ReportedError points at (never erased)
   // Those a compile server's edit moved to the place of another (GlobalScope::moveCheckerPlaces): their pointers stay.
   std::vector<std::unordered_set<CheckerError, CheckerError::Hash>::node_type> reportedErrorsMerged;
@@ -206,6 +237,8 @@
     std::string instance;
     const FunctionDecl* inFunction = nullptr;                      // the instance's function body it is in: counts if emitted
     const void* unit = nullptr;                                    // the unit that met it (reportingUnit)
+    bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts (forgetInstanceChecks)
+    const Ty* instanceTy = nullptr;                                // the class instance it checked then (forgetInstanceChecksOf)
   };
   std::vector<LayoutAssert> layoutAsserts;                          // (under checkerErrorsMutex) for the code generator
   // The code generator's class layouts of the last build (size, alignment): GlobalScope::setClassLayouts.
@@ -220,12 +253,50 @@
   // its copy for them: errors once the code generator emits that copy (GlobalScope::lambdaInstance, emittedLambdas), as a
   // function template's instance's are.
   std::unordered_map<const LambdaExpr*, std::vector<CheckerError>> instanceLambdaErrors;
-  std::unordered_set<const LambdaExpr*> emittedLambdas;
+  // What the code generator emitted (functionEmitted, lambdaInstance, defaultArgumentUsed): its threads add to these sets as
+  // they emit, each shard under its own mutex (not checkerErrorsMutex, on which 32 emitters queued); read once the emission
+  // is done, as the errors that count only for emitted code are asked for, and never walked, only asked by address.
+  template<typename T> struct EmittedSet
+  {
+    static constexpr size_t shardBits = 6;
+    struct alignas(64) Shard
+    {
+      std::mutex mutex;
+      std::unordered_set<T> set;
+    };
+    std::array<Shard, size_t(1) << shardBits> shards;
+    Shard& shardOf(T p) const
+    {
+      size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(p)) >> 4) * 0x9E3779B97F4A7C15ull >> (64 - shardBits));
+      return const_cast<Shard&>(shards[at]);
+    }
+    bool insert(T p) // (true: it was not there)
+    {
+      Shard& shard = shardOf(p);
+      std::lock_guard lock(shard.mutex);
+      return shard.set.insert(p).second;
+    }
+    bool contains(T p) const
+    {
+      Shard& shard = shardOf(p);
+      std::lock_guard lock(shard.mutex);
+      return shard.set.count(p) > 0;
+    }
+    void clear()
+    {
+      for (Shard& shard : shards)
+      {
+        std::lock_guard lock(shard.mutex);
+        shard.set.clear();
+      }
+    }
+  };
+  EmittedSet<const LambdaExpr*> emittedLambdas;
   // (under checkerErrorsMutex) A default argument's errors in a template instance's function, by the instance's parameter (the
   // copy's, instanceBody's): errors once code generation evaluates it for a call (GlobalScope::defaultArgumentUsed,
   // usedDefaults), as C++ instantiates a default argument only where a call uses it ([temp.inst] 12).
   std::unordered_map<const ParamDecl*, std::vector<CheckerError>> instanceDefaultErrors;
-  std::unordered_set<const ParamDecl*> usedDefaults;
+  EmittedSet<const ParamDecl*> usedDefaults;
   void forgetElementErrors(const std::vector<const Decl*>& walked) // (walks forgotten: GlobalScope::forgetWalks, forgetUnitsOf)
   {
     std::lock_guard lock(checkerErrorsMutex);
@@ -248,17 +319,20 @@
   // once the code generator emits it, as C++ warns in the instances it makes only (the checker walks
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
-  std::unordered_set<const FunctionDecl*> emittedFunctions;
-  // (under checkerErrorsMutex) Template instances' copies a constant evaluation of the checker ran (ranInChecker), counting as
+  EmittedSet<const FunctionDecl*> emittedFunctions;
+  // (under constRanMutex) Template instances' copies a constant evaluation of the checker ran (ranInChecker), counting as
   // emitted functions do, as C++ instantiates a function a constant expression calls: for code whose errors count wherever
   // (plain code's walk, a used member initializer's, the checks outside any walk), by the units whose walks asked (a compile
   // server's edit takes a unit's back with its errors: forgetErrorsOf); for an instance's walk, by what that walk's errors
   // belong to (an instance's function, a generic lambda's copy for a call, an instance's parameter for its default argument),
-  // counting where that does.
+  // counting where that does. The code generator's evaluations add to them as it emits: their own lock, which a run noted
+  // already takes for reading only; taken inside checkerErrorsMutex where both are held.
+  mutable std::shared_mutex constRanMutex;
   std::unordered_map<const FunctionDecl*, std::vector<const void*>> constRanPlain;
   std::unordered_map<const void*, std::unordered_set<const FunctionDecl*>> constRanIn;
   void forgetConstRuns(const FunctionDecl* body, const LambdaExpr* lambda) // (an instance's record dropped or typed again)
   {
+    std::unique_lock lock(constRanMutex);
     if (body)
     {
       constRanIn.erase(body);
@@ -271,13 +345,20 @@
   }
   // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
   mutable std::unordered_set<const FunctionDecl*> constCounted;
-  mutable bool constCountedStale = true;
+  // (an emitter's add sets it without checkerErrorsMutex: an atomic, stored only when it was not set yet)
+  mutable std::atomic<bool> constCountedStale{true};
+  void constCountedChanged()
+  {
+    if (!constCountedStale.load(std::memory_order_relaxed))
+      constCountedStale.store(true);
+  }
   const std::unordered_set<const FunctionDecl*>& countedByConstant() const
   {
     if (!constCountedStale)
       return constCounted;
     constCountedStale = false;
     constCounted.clear();
+    std::shared_lock lock(constRanMutex);
     std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
     auto count = [&](const FunctionDecl* f)
     {
@@ -291,8 +372,8 @@
     // looked up in its set by its address: a copy of the sets took 0.11 s of the game's debug build, on one thread at the end
     // of code generation).
     for (const auto& [in, ran] : constRanIn)
-      if (emittedFunctions.count(static_cast<const FunctionDecl*>(in)) || emittedLambdas.count(static_cast<const LambdaExpr*>(in)) ||
-          usedDefaults.count(static_cast<const ParamDecl*>(in)))
+      if (emittedFunctions.contains(static_cast<const FunctionDecl*>(in)) || emittedLambdas.contains(static_cast<const LambdaExpr*>(in)) ||
+          usedDefaults.contains(static_cast<const ParamDecl*>(in)))
         counting.push_back(in);
     while (!counting.empty())
     {
@@ -311,13 +392,14 @@
   bool cLong64 = false;      // GlobalScope::setCLong64: the target's C long is 64 bits (printf's %ld)
   bool msvcAbi = false;      // GlobalScope::setMsvcAbi: MSVC's C++ ABI (a pointer to a data member is 4 bytes)
   bool windowsTarget = false; // GlobalScope::setWindowsTarget: Windows' C (bit fields by MSVC's rules, windows-gnu's too)
+  bool cLongDoubleWider = false; // GlobalScope::setCLongDoubleWider: C's long double is no double
   // The layouts constants took from the front end's (noteFrontLayout, noteFrontOffset): GlobalScope::takeFrontLayouts.
   std::mutex frontLayoutsMutex;
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
-  bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.count(f) || countedByConstant().count(f)); }
-  bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.count(l); }
-  bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.count(p); }
+  bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.contains(f) || countedByConstant().count(f)); }
+  bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.contains(l); }
+  bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.contains(p); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
   // scope tree so Phase 2 lookups remain lock-free. Keyed by (scope*, symbol).
@@ -402,11 +484,17 @@
           return;
         }
       }
-    FileOfLookups ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
-    Lookup l = lookupQualified(name, scope, nullptr, 0);
+    const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
+    Lookup l = lookupQualified(name, scope, &ofParameter, 0);
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+      p->isType = false;
+    // A type parameter of a template around this one, `template<typename E> struct Bits { template<E Mask> struct Id; };`
+    // (Unreal's FBitManip::FRepMask). Until 2026-12-22 a type parameter constrained by E: `Id<5>` was "a template argument
+    // for Id's Mask, a type parameter, is a value", and Mask an int whatever E is before that was an error.
+    else if (d && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
+             static_cast<TemplateParamDecl*>(d)->innerParams.empty())
       p->isType = false;
     else if (!d && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(name.parts[0].symbol))
       p->isType = false; // `template<typename T, size_t N>`: size_t is a type by its name
@@ -467,6 +555,21 @@
     std::lock_guard lock(shard.mutex);
     auto [it, inserted] = shard.map.emplace(key, raw);
     return it->second; // If another thread beat us, theirs.
+  }
+
+  // Whether an alias is C's `typedef struct Handle Handle;`, a typedef of the class of its own name. That class is what
+  // `struct Handle` names wherever the lookup finds the typedef ([dcl.typedef] 3), and what the typedef itself names. (t:
+  // the type looked up, which is not to be the typedef's own.) Until 2026-12-22 one written in a namespace was that
+  // namespace's class: libheif's C++ header has `struct heif_image_handle* handle;` in namespace heif, and no constructor
+  // took it.
+  bool aliasOfItsTag(const Decl* alias, const NamedType* t) const
+  {
+    const Type* type = alias->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(alias)->type : static_cast<const VariableDecl*>(alias)->type;
+    if (!type || type == t || type->kind != NodeKind::NamedType)
+      return false;
+    auto* named = static_cast<const NamedType*>(type);
+    return named->elaborated && named->name.parts.size() == 1 && !named->name.global && !named->name.parts[0].hasTemplateArgs &&
+           named->name.parts[0].symbol == t->name.parts[0].symbol;
   }
 
   // The class the index declared for an elaborated type specifier (declareElaborated), the one getOrCreateTag gives for
@@ -571,6 +674,7 @@
       const Ty* thisType = nullptr;
       Subst subst;
       std::vector<LocalStack::Item> locals;
+      std::vector<LocalStack::ClassFrame> classFrames;
       const ParsedFile* file = nullptr; // the template's: walked in its tokens and text as they are now (a graft replaces them)
       int depth = 0;
       const ParsedFile* requestFile = nullptr;
@@ -600,6 +704,8 @@
     LambdaExpr* lambda = nullptr;      // for a generic lambda's call operator: the copy of its body (checkLambdaInstance)
     Dependencies deps;                 // what its walk read (step 2 of the persistent compiler)
     uint8_t counted = 0;               // the report's counters it added to: 1 instBodies, 2 instFunctions (a server's edit that drops it takes them off)
+    uint8_t shard = 0;                 // its place in instanceShards, and its key there (null once taken out: takeOutInstance)
+    const std::string* key = nullptr;
   };
   struct InstanceShard
   {
@@ -610,7 +716,7 @@
   // A thread's last answers of claimInstance by key (direct-mapped): an instance asked for again (92%
   // of the game's 1,288,637 requests) is found without its shard's lock and without allocating. An
   // entry holds for one generation of the table: one is a GlobalScope's life (a new one may reuse
-  // addresses) until a record leaves the table (recheckInstancesOf, dropUnusedInstances).
+  // addresses) until a record leaves the table (takeOutInstance).
   static inline std::atomic<uint64_t> instanceGeneration{1};
   struct InstanceCacheEntry
   {
@@ -621,9 +727,20 @@
     InstanceRecord* record = nullptr;
   };
   static constexpr size_t instanceCacheSize = 1024;
-  // Instances codegen made that a compile server's edit took out of the table (recheckInstancesOf):
-  // kept, not freed, so that no address the recorded reads mention is ever another record's.
+  // Instances a compile server's edit took out of the table: kept, not freed, so that no address the recorded reads mention is
+  // ever another record's.
   std::vector<std::unique_ptr<InstanceRecord>> droppedInstances;
+  void takeOutInstance(InstanceRecord* record)
+  {
+    noteInstanceDropped(record);
+    InstanceShard& shard = instanceShards[record->shard];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(*record->key);
+    droppedInstances.push_back(std::move(it->second));
+    shard.map.erase(it);
+    record->key = nullptr;
+    instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
+  }
 
   // The record of f's instantiation for subst with `this` of thisType (null: none), whatever the
   // order of subst's pairs; producer: the caller just claimed it and builds it. f: a function, or
@@ -688,10 +805,12 @@
       remember(it->second.get());
       return found(it->second.get());
     }
-    auto& slot = shard.map[std::string(keyView)];
-    slot = std::make_unique<InstanceRecord>();
+    auto& [ownKey, slot] = *shard.map.emplace(std::string(keyView), std::make_unique<InstanceRecord>()).first;
     slot->late = afterResolve.load(std::memory_order_relaxed) && !rewalking.load(std::memory_order_relaxed);
     slot->of = f;
+    slot->shard = uint8_t(&shard - instanceShards);
+    slot->key = &ownKey;
+    noteInstanceMade(slot.get(), USE_Instance, &slot->deps);
     // (Made by a rewalk: a build from scratch makes it too; what the old walks asked for and no one
     // uses now goes, GlobalScope::dropUnusedInstances.)
     if (rewalking.load(std::memory_order_relaxed))
@@ -866,15 +985,39 @@
           return it->second->owner; // `int Flag<true>::value() {...}`: the specialisation's member
         QualifiedName qualifier = f->name;
         qualifier.parts.count -= 1;
-        LocalStack params;
+        LocalStack params(f);
         for (Decl* p : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(p)->name, p);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
+        // (an instance's copy of a specialisation's member; until 2026-12-22 the primary template's, which granted it no
+        // access to its own class: GTEngine's `Real& LexicoArray2<true, Real>::operator()(int r, int c) { return
+        // mMatrix[c + mNumCols*r]; }`, "LexicoArray2::mMatrix is private, named in LexicoArray2::operator()")
+        if (Scope* special = copiedSpecializationScope(f, qualifier, l, params))
+          return special->owner;
         if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method too)
           return l.scope->owner;
       }
     }
     return nullptr;
+  }
+
+  // `auto C::operator<=>(const C&) const = default;` of its class's `auto operator<=>(const C&) const;`: the definition
+  // returns the ordering (computeDeclaredType), the declaration `auto` until the definition defaults it too
+  // (GlobalScope::settleDefaulted, which finds it here), so their parameters and qualifiers decide.
+  bool defaultedThreeWayOf(FunctionDecl* def, FunctionDecl* decl)
+  {
+    if (!(def->flags & DF_Default) || !autoThreeWay(def) || !autoThreeWay(decl) ||
+        (def->flags & (DF_Const | DF_Volatile)) != (decl->flags & (DF_Const | DF_Volatile)))
+      return false;
+    const Ty* dt = typeAs(def, decl);
+    const Ty* mt = matchedType(decl);
+    if (!dt || !mt || dt->kind != TyKind::Function || mt->kind != TyKind::Function || dt->args.size() != mt->args.size() ||
+        dt->variadic != mt->variadic)
+      return false;
+    for (size_t i = 0; i < dt->args.size(); ++i)
+      if (dt->args[i] != mt->args[i])
+        return false;
+    return true;
   }
 
   // The in-class declaration of an out-of-line member definition, whose `static` and `virtual`
@@ -895,7 +1038,9 @@
         auto* decl = static_cast<FunctionDecl*>(e.decl);
         if (decl->body)
           continue;
-        if (decl->refQualifier == def->refQualifier && typeAs(def, decl) == matchedType(decl)) // (`f() &` and `f() &&`: two)
+        // (`f() &` and `f() &&`: two)
+        if (decl->refQualifier == def->refQualifier &&
+            ((typeAs(def, decl) == matchedType(decl) && definesDeclaration(def, decl, cls)) || defaultedThreeWayOf(def, decl)))
         {
           uint32_t taken = decl->flags & (DF_Static | DF_Virtual);
           if ((def->flags & taken) != taken)
@@ -953,6 +1098,10 @@
   // Step 3b (the compile server's fast path): the resolve is over (what is made from now on is
   // codegen's), and a changed file's walk is being redone (what it makes or reuses of codegen's).
   std::atomic<bool> afterResolve{false}, rewalking{false}, rewalkTouchedLate{false};
+  // A rewalk's `for constexpr` whose copies of its body (copyElementBodies: one with a local class or a static) were made for
+  // another number of elements than its list has now (members(T), enumerators(E) of an edited class or enumeration): a build
+  // from scratch makes them anew (endRewalk).
+  std::atomic<bool> rewalkCopiesStale{false};
   // The instances a rewalk made (a build from scratch makes them too; the report counts them in):
   // GlobalScope::rewalkCounts.
   std::mutex rewalkMadeMutex;
@@ -961,6 +1110,15 @@
   // The ones a server's edit took out of the tables (dropUnusedInstances): kept, not freed, so that no
   // address the recorded reads mention is ever another record's.
   std::vector<std::unique_ptr<Instantiation>> droppedClasses;
+  void takeOutClass(Instantiation* instance)
+  {
+    noteInstanceDropped(instance);
+    InstShard& shard = instShards[(reinterpret_cast<uintptr_t>(instance->classTy) >> 4) % instShardCount];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.classes.find(instance->classTy);
+    droppedClasses.push_back(std::move(it->second));
+    shard.classes.erase(it);
+  }
   // Every instance walk's statistics (GlobalScope::instanceStats), not its asker's: an instance
   // first asked for by a probe (a requires-expression's, whose statistics are dropped) would
   // otherwise go uncounted in some runs and counted in others.
@@ -973,7 +1131,8 @@
   {
     const void* owner;
     std::unique_ptr<ResolveStats> stats;
-    bool late; // added after the resolve (codegen's instances): not in the resolve's report
+    bool late;   // added after the resolve (codegen's instances): not in the resolve's report
+    bool places; // its statistics name places in the sources ("first at"), which an edit moves: hardly any one's do
   };
   std::vector<InstanceContribution> instanceContributions;
   bool rechecking = false; // an instance checked again counts as the resolve's (step 4)
@@ -985,7 +1144,96 @@
     std::lock_guard lock(instanceStatsMutex);
     instanceStatsTotal.add(s);
     if (kept)
-      instanceContributions.push_back({owner, std::move(kept), afterResolve.load() && !rechecking && !rewalking.load()}); // (a rewalk is the resolve's)
+    {
+      const bool places = !kept->unresolvedFirst.empty() || !kept->missingMembersFirst.empty() || !kept->why.empty();
+      instanceContributions.push_back({owner, std::move(kept), afterResolve.load() && !rechecking && !rewalking.load(), places}); // (a rewalk is the resolve's)
+    }
+  }
+
+  // This program's number for its units (Dependencies::program), and the index of who asks for each instance (InstanceAskers),
+  // made at the first edit that needs it (indexAskers), with what it keeps beside it: every class and function instance in the
+  // tables (live) and by its unit (liveByUnit), the instances made since the closures and classes they name were noted
+  // (madeSinceNoted: closureUsers, memberUsers), and the walks taken out with their declarations (forgottenUnits: an asker the
+  // index holds is never freed).
+  uint8_t program = 0;
+  std::unique_ptr<InstanceAskers> askers;
+  struct LiveInstance
+  {
+    uint8_t kind; // USE_Instance (an InstanceRecord) or USE_ClassInstance (an Instantiation of a class)
+    Dependencies* deps;
+  };
+  std::mutex liveMutex;
+  std::unordered_map<const void*, LiveInstance> live;
+  std::unordered_map<const Dependencies*, const void*> liveByUnit;
+  std::vector<const void*> madeSinceNoted;
+  // The instances made for each closure (a generic lambda's call operator, an instance whose arguments or `this` name the closure's
+  // type: Hold<Hold<closure>>), by the lambda's class, and those classes by their files; and the instances of the member functions
+  // of each class instance, by its type: what goes with a closure an edit took out, or with a class instance dropped.
+  std::unordered_map<const Decl*, std::vector<const void*>> closureUsers;
+  std::unordered_map<const ParsedFile*, std::unordered_set<const Decl*>> closuresByFile;
+  std::unordered_map<const Ty*, std::vector<const void*>> memberUsers;
+  std::vector<std::unique_ptr<Dependencies>> forgottenUnits;
+  // Where each function's walk starts in its file's (a compile server's: Walker::walkDeclUnchecked), so that an edit of its
+  // body alone walks it again alone (GlobalScope::resolveFunction): the scope, `this` and the locals around it, as a queued
+  // walk takes them (DeclWalk). A walk of its file again notes them again.
+  struct WalkContext
+  {
+    Scope* scope;
+    const Ty* thisType;
+    LocalStack locals = LocalStack::unknown();
+  };
+  struct WalkContextShard
+  {
+    std::mutex mutex;
+    std::unordered_map<const FunctionDecl*, WalkContext> map;
+  };
+  WalkContextShard walkContexts[16];
+  WalkContextShard& walkContextShard(const FunctionDecl* f) { return walkContexts[(reinterpret_cast<uintptr_t>(f) >> 6) % std::size(walkContexts)]; }
+  void noteWalkContext(const FunctionDecl* f, Scope* scope, const Ty* thisType, const LocalStack& locals)
+  {
+    WalkContextShard& shard = walkContextShard(f);
+    std::lock_guard lock(shard.mutex);
+    WalkContext& c = shard.map[f];
+    c.scope = scope;
+    c.thisType = thisType;
+    c.locals = locals;
+  }
+  size_t askersLookedAt = 0, instancesTakenOut = 0; // (the last dropUnusedInstances': GlobalScope::lastDrop)
+  struct InstanceNames;
+  void indexAskers();
+  void forgetAskers();
+  std::vector<InstanceRecord*> functionInstancesAsking(const void* instance);
+  bool askedByAny(const void* instance);
+  bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);
+  void noteInstanceMade(const void* instance, uint8_t kind, Dependencies* deps)
+  {
+    deps->program = program;
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    live[instance] = LiveInstance{kind, deps};
+    liveByUnit[deps] = instance;
+    madeSinceNoted.push_back(instance);
+  }
+  // One whose check started (InstanceRecord::recheck: what its arguments and `this` are, which closures they name).
+  void noteInstanceChecked(const void* instance)
+  {
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    madeSinceNoted.push_back(instance);
+  }
+  // One taken out of the tables (kept in droppedInstances or droppedClasses: its address stays its own).
+  void noteInstanceDropped(const void* instance)
+  {
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    if (auto it = live.find(instance); it != live.end())
+    {
+      liveByUnit.erase(it->second.deps);
+      live.erase(it);
+    }
   }
 
   // The dependencies of the units that are declarations: a function's or a variable's walk (its
@@ -1011,6 +1259,8 @@
     if (!slot)
     {
       slot = std::make_unique<Dependencies>();
+      slot->program = program;
+      slot->root = true;
       shard.byFile[d->file].push_back(key);
     }
     return slot.get();
@@ -1019,14 +1269,18 @@
   // checked (checkInstanceStaticAsserts) with the answers still standing: a compile server's edit that cannot change
   // them keeps the count, any other forgets it (GlobalScope::forgetInstanceChecks), and those made since are checked.
   std::atomic<size_t> instanceChecksStanding{0};
+  std::atomic<size_t> instancesChecked{0}; // (GlobalScope::instancesChecked)
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
   // GlobalScope::aliasNameOf: each template instance one alias names, by its type, with the alias as qualifiednameof writes
-  // it; an instance two or more name has an empty one. Made at the first ask, again after the index changed or an edit forgot
-  // an alias's declared type (aliasTypesForgotten, one more each time: invalidateReaders), which may name another instance now.
+  // it; an instance two or more name has an empty one. Made at the first ask, again after an edit indexed a class with aliases
+  // or took one out (aliasesVersion, one more each time: no other declaration an edit adds or takes out has an alias in it
+  // that a scope lists) or forgot an alias's declared type (aliasTypesForgotten, likewise: invalidateReaders), which may name
+  // another instance now.
+  uint64_t aliasesVersion = 0;
   std::mutex aliasNamesMutex;
   bool aliasNamesMade = false;
-  uint64_t aliasNamesVersion = 0;
+  uint64_t aliasNamesVersion = 0; // (aliasesVersion as it was made)
   uint64_t aliasNamesTypes = 0; // (aliasTypesForgotten as it was made)
   std::atomic<uint64_t> aliasTypesForgotten{0};
   std::unordered_map<const Ty*, std::string> aliasNames;
@@ -1038,6 +1292,7 @@
   std::mutex typeDependenciesMutex;
   std::vector<std::unique_ptr<Dependencies>> typeDependencies;
   std::vector<std::pair<const Decl*, Dependencies*>> typeDependencyOwners; // the same, with their declarations
+  std::unordered_map<const ParsedFile*, std::vector<size_t>> typeOwnersByFile; // their places in it, by their declarations' files
   Dependencies* typeDependenciesOf(Decl* d)
   {
     if (Dependencies* own = d->typeDependencies.load(std::memory_order_acquire))
@@ -1046,7 +1301,10 @@
     if (Dependencies* own = d->typeDependencies.load(std::memory_order_acquire))
       return own;
     typeDependencies.push_back(std::make_unique<Dependencies>());
+    typeDependencies.back()->program = program;
+    typeDependencies.back()->root = true;
     typeDependencyOwners.push_back({d, typeDependencies.back().get()});
+    typeOwnersByFile[d->file].push_back(typeDependencyOwners.size() - 1);
     d->typeDependencies.store(typeDependencies.back().get(), std::memory_order_release);
     return typeDependencies.back().get();
   }
@@ -1104,11 +1362,15 @@
   // methods: constEnumMethod): an edit of one has what ran it found (GlobalScope::ranFromOwnBodies).
   std::unordered_set<const Decl*> ranOwnBodies; // (under ranOutsideMutex)
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
+  std::unordered_set<const void*> enumsReadByLayouts; // (under membersOutsideMutex) see enumsLaidOutSink
   // The classes and enumerations a compile server's edit took out of the program (GlobalScope::unindexClass: a class and those
   // declared in it), which the names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes
   // none of them for a name that finds nothing (wasTakenOut).
   std::mutex takenOutMutex;
   std::unordered_set<const Decl*> takenOut; // (under takenOutMutex)
+  // The class instances a compile server's edit dropped (GlobalScope::dropUnusedInstances), whose types the type table keeps: no
+  // check of the instances checks one (checkInstanceStaticAsserts) unless it was made again since (GlobalScope::hasClassInstance).
+  std::unordered_set<const Ty*> droppedClassTypes; // (under takenOutMutex)
   bool wasTakenOut(const Decl* d)
   {
     std::lock_guard lock(takenOutMutex);
@@ -1122,13 +1384,16 @@
   struct LambdaEnv
   {
     LambdaExpr* lambda = nullptr;
-    std::vector<LocalStack::Item> locals; // the enclosing locals, template parameters included
+    // The enclosing locals, template parameters included, and the frames of the classes a function's body declares around the
+    // lambda (a member function's of one): a name in the body finds the class's members before the function's locals below a
+    // frame, as the walk of the lambda has it. And whose code it is (LocalStack::writtenIn, code).
+    LocalStack locals = LocalStack::unknown();
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
     Subst subst;                          // the enclosing instantiation's arguments
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
-    const ParsedFile* file = nullptr;
+    const ParsedFile* file = nullptr; // where its errors are reported
     int depth = 0;
   };
   std::mutex lambdaEnvMutex;
@@ -1213,6 +1478,7 @@
     inst->classTy = classTy;
     inst->counted = true;
     Instantiation* result = inst.get();
+    noteInstanceMade(result, USE_ClassInstance, &result->deps);
     if (rewalking.load(std::memory_order_relaxed))
     {
       std::lock_guard made(rewalkMadeMutex);
@@ -1359,6 +1625,8 @@
     add("ptrdiff_t", types.ptrdiffType());
     add("intptr_t", types.intType(64));
     add("uintptr_t", types.intType(64, true));
+    add("intmax_t", types.intType(64)); // (std::Ratio's numbers, whose C++ type it is, are i64)
+    add("uintmax_t", types.intType(64, true));
     add("__int64", types.intType(64));
     add("__int32", types.intType(32));
     add("__int16", types.intType(16));

@@ -8,6 +8,7 @@
 class Money
 {
 public:
+	Money() = delete;
 	constexpr Money(i64 v) : value(v) {}
 	constexpr Money operator-() const { return Money(-this->value); }
 	constexpr bool operator<(const Money &other) const { return this->value < other.value; }

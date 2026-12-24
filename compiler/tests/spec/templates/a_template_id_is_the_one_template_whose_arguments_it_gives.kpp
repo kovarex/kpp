@@ -1,0 +1,72 @@
+// spec: [temp.arg.explicit] 4, [over.over] 2, [namespace.udecl] 1: a template-id whose arguments, with the defaults of the parameters it leaves out, give one of a name's function templates all of its arguments is that specialization, whatever other templates the name has; of several, a target's type chooses; a name that a namespace's using-declaration brings in is the function it names
+// found by Blender's Eigen (`pminmax_propagate_nan(a, b, pmax<Packet4f>)` beside a `template<int NaNPropagation, typename Packet> Packet pmax(...)`): the first template of the name was taken, with no argument bound, and code generation said "a call that did not resolve"; and `apply(high::twice)` of a namespace's `using low::twice;` was "a call to apply whose template arguments could not be deduced"
+struct Packet { f32 x; };
+template<typename P, typename Op> P propagate(const P &a, const P &b, Op op) { return a.x != a.x ? a : op(a, b); }
+
+// (one declared before the template that takes a rule, and defined after its use; one after it)
+template<typename P> P smaller(const P &a, const P &b);
+template<i32 Rule, typename P> P smaller(const P &a, const P &) { return P{a.x * Rule}; }
+
+template<i32 Rule, typename P> P larger(const P &, const P &b) { return P{b.x * Rule}; }
+template<typename P> P larger(const P &a, const P &b) { return a.x < b.x ? b : a; }
+
+template<typename P> P minMax(const P &a, const P &b)
+{
+  return P{propagate(a, b, larger<P>).x * 10 + propagate(a, b, smaller<P>).x + propagate(a, b, &larger<4, P>).x * 100};
+}
+
+template<typename P> P smaller(const P &a, const P &b) { return a.x < b.x ? a : b; }
+
+template<typename F, typename X> i32 call(F f, X x) { return f(x); }
+
+// By the number of its arguments
+template<typename Rule, typename P> i32 width(i32 x) { return i32(sizeof(Rule) * 10 + sizeof(P)) + x; }
+template<typename P> i32 width(i32 x) { return i32(sizeof(P)) + x; }
+
+// By a constraint, by a default that the function's type does not name
+template<typename T> requires (sizeof(T) > 4) i32 size(T) { return 8; }
+template<typename T> requires (sizeof(T) <= 4) i32 size(T) { return 4; }
+template<typename T, i32 N = 7> i32 scaled(T x) { return i32(x) * N; }
+
+// Of two that the arguments give, the target's
+template<typename R> i32 pick(f64 x) { return i32(R(x)) + 1000; }
+template<typename T> i32 pick(T x) { return i32(x) + 100; }
+
+namespace low
+{
+  template<typename T> i32 plus(T x) { return i32(x) + 1; }
+  i32 thrice(i32 x) { return x * 3; }
+}
+namespace high
+{
+  using low::plus;
+  using low::thrice;
+  template<i32 N, typename T> i32 plus(T x) { return i32(x) + N; }
+}
+
+struct Sizes
+{
+  template<typename T, i32 N> static i32 of(T x) { return i32(sizeof(T)) * N + i32(x); }
+  template<typename T> static i32 of(T x) { return i32(sizeof(T)) + i32(x); }
+};
+template<typename V> struct Beside
+{
+  template<typename T, i32 N> static i32 of(T x) { return i32(sizeof(T) + sizeof(V)) * N + i32(x); }
+  template<typename T> static i32 of(T x) { return i32(sizeof(T) + sizeof(V)) + i32(x); }
+};
+template<typename T> i32 sizes(T x) { return call(Sizes::of<T>, x) * 10000 + call(Beside<T>::template of<T>, x) * 100 + call(&Beside<T>::template of<T, 3>, x); }
+
+i32 main()
+{
+  std::println(minMax(Packet{2}, Packet{3}).x);
+  auto p = &larger<Packet>;
+  std::println(p(Packet{5}, Packet{4}).x, " ", propagate(Packet{3}, Packet{2}, smaller<Packet>).x, " ", propagate(Packet{3}, Packet{2}, smaller<5, Packet>).x);
+  std::println(call(width<i64>, 100), " ", call(width<i64, i16>, 100));
+  std::println(call(size<i32>, 1), " ", call(size<i64>, i64(1)), " ", call(scaled<i32>, 3), " ", call(scaled<i32, 2>, 3));
+  i32 (*whole)(i32) = pick<i32>;
+  i32 (*rounded)(f64) = &pick<i64>;
+  std::println(whole(5), " ", rounded(2.5));
+  std::println(call(high::thrice, 4), " ", call(high::plus<i32>, 4), " ", call(&high::plus<20, i32>, 4));
+  std::println(sizes(i32(1)), " ", sizes(u8(2)));
+  return 0;
+}

@@ -1,0 +1,8 @@
+private template <typename T>
+struct Hidden
+{
+  Hidden(T value) : value(value) {}
+
+  T value;
+};
+i32 hidden() { return Hidden(3).value; }

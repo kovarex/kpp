@@ -3,6 +3,7 @@ namespace Freestyle
 class Node
 {
 public:
+  Node() = delete;
   Node(const std::String& name) : name_(name) {}
   const std::String& name() const { return this->name_; }
 

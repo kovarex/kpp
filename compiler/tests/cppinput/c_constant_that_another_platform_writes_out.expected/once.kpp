@@ -1,0 +1,23 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+
+/* A scoped library's interface (interface.txt), one of whose macros is a number on Windows alone: a constant of the
+   library's scope there, whose uses name it, and written out at its uses elsewhere (OpenSSL's CRYPTO_ONCE_STATIC_INIT, 0
+   or pthread.h's PTHREAD_ONCE_INIT). The platforms' merge chooses between the name and what is written out. */
+// macro written out at its uses: ONCE_H
+
+when (config::platform == Platform::Windows) typedef long ONCE;
+when (config::platform == Platform::Windows) const auto ONCE_INIT = 0;
+
+when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) typedef struct
+{
+  int state;
+  int waiting;
+} ONCE;
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  // macro written out at its uses: ONCE_INIT
+}
+
+/* (a number everywhere, its uses alike) */
+const auto ONCE_DONE = config::platform == Platform::Windows ? 2 : 1;

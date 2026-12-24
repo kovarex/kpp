@@ -1,0 +1,14 @@
+namespace lib
+{
+template <class T> i32 bitsNeeded(T value) { return value ? 1 : 0; }
+class Handle
+{
+public:
+  Handle() = delete;
+  Handle(i32 value) : value(value) {}
+  // Defined in shapes.cpp, and found only by an argument of the class.
+  friend i32 openedOf(const Handle& handle);
+  i32 value;
+};
+}
+// Declared where a file that includes this one, or a system header, defines a macro: code that the conversion skips.

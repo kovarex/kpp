@@ -1,0 +1,50 @@
+// cppinput: C++'s ifstream, ofstream and fstream opened by a std::filesystem::path (C++17's constructors and open of
+// one) are the library's file streams of a path, as OpenEXR's ImfStdIO.cpp opens its files:
+// `new ifstream (filesystem::u8path (filename), ios_base::in | ios_base::binary)` and its ofstream twin.
+
+private inline std::InFileStream*
+make_ifstream (const char* filename)
+{
+    return new std::InFileStream (std::filesystem::u8path (filename),
+                         std::Ios::in | std::Ios::binary);
+}
+
+private inline std::OutFileStream*
+make_ofstream (const char* filename)
+{
+    return new std::OutFileStream (std::filesystem::u8path (filename),
+                         std::Ios::out | std::Ios::binary);
+}
+
+i32 main()
+{
+    i32 failures = 0;
+    const char* name = "file_streams_opened_by_a_filesystem_path.out";
+    std::OutFileStream* out = make_ofstream (name);
+    *out << "first\n";
+    delete out;
+    std::filesystem::path path (name);
+    {
+        std::OutFileStream more;
+        more.open (path, std::Ios::app);
+        more << "second\n";
+    }
+    std::InFileStream* in = make_ifstream (name);
+    std::String line;
+    std::getline (*in, line);
+    if (line != "first") ++failures;
+    delete in;
+    {
+        std::FileStream both (path);
+        std::getline (both, line);
+        std::getline (both, line);
+        if (line != "second") ++failures;
+    }
+    {
+        std::InFileStream again;
+        again.open (path);
+        if (!again.is_open ()) ++failures;
+    }
+    std::filesystem::remove (path);
+    return failures;
+}

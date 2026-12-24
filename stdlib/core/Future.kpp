@@ -203,6 +203,8 @@ struct SharedState<void>
 template<typename T>
 class Future
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   Future() {}
   Future(SharedPtr<SharedState<T>> state) : state(move(state)) {}
@@ -235,13 +237,13 @@ public:
 
 private:
   template<typename U> friend class SharedFuture;
-
-  SharedPtr<SharedState<T>> state;
 };
 
 template<>
 class Future<void>
 {
+  SharedPtr<SharedState<void>> state;
+
 public:
   Future() {}
   Future(SharedPtr<SharedState<void>> state) : state(move(state)) {}
@@ -268,14 +270,13 @@ public:
   FutureStatus wait_for(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
   template<typename Rep, typename Period>
   FutureStatus waitFor(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
-
-private:
-  SharedPtr<SharedState<void>> state;
 };
 
 template<typename T>
 class SharedFuture
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   SharedFuture() {}
   implicit SharedFuture(Future<T>&& f) noexcept : state(move(f.state)) {}
@@ -286,14 +287,13 @@ public:
   void wait() const { this.state->wait(); }
   template<typename Rep, typename Period>
   FutureStatus wait_for(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
-
-private:
-  SharedPtr<SharedState<T>> state;
 };
 
 template<typename T>
 class Promise
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   Promise() : state(makeShared<SharedState<T>>()) {}
   Promise(const Promise<T>&) = delete;
@@ -324,14 +324,13 @@ public:
   void setValue(T&& value) { this.state->set(move(value)); }
 
   void set_exception(ExceptionPtr e) { this.state->setException(e); }
-
-private:
-  SharedPtr<SharedState<T>> state;
 };
 
 template<>
 class Promise<void>
 {
+  SharedPtr<SharedState<void>> state;
+
 public:
   Promise() : state(makeShared<SharedState<void>>()) {}
   Promise(const Promise<void>&) = delete;
@@ -357,9 +356,6 @@ public:
   void set_value() { this.state->set(); }
   void setValue() { this.state->set(); }
   void set_exception(ExceptionPtr e) { this.state->setException(e); }
-
-private:
-  SharedPtr<SharedState<void>> state;
 };
 
 // Calls callable and stores what it returns in state (a void callable just completes it), or what
@@ -382,6 +378,89 @@ void runInto(SharedState<R>* state, F callable)
     state->setException(currentException());
   }
 }
+
+// A callable to be called once, by any thread, whose result, or what it throws, goes to its Future (std::packaged_task).
+// Moved, never copied. One that goes without a call leaves its Future ready with a broken promise.
+template<typename Signature>
+class PackagedTask;
+
+template<typename R, typename... Args>
+class PackagedTask<R(Args...)>
+{
+  Function<R(Args...)> callable;
+  SharedPtr<SharedState<R>> state;
+  bool called = false;
+  bool retrieved = false;
+
+public:
+  PackagedTask() noexcept {}
+  template<typename F> requires (!isSame<RemoveCvRef<F>, PackagedTask<R(Args...)>>)
+  PackagedTask(F&& callable) : callable(forward<F>(callable)), state(makeShared<SharedState<R>>()) {}
+  PackagedTask(const PackagedTask<R(Args...)>&) = delete;
+  PackagedTask(PackagedTask<R(Args...)>&& other) noexcept
+    : callable(move(other.callable)), state(move(other.state)), called(other.called), retrieved(other.retrieved)
+  {}
+  PackagedTask<R(Args...)>& operator=(const PackagedTask<R(Args...)>&) = delete;
+
+  PackagedTask<R(Args...)>& operator=(PackagedTask<R(Args...)>&& other) noexcept
+  {
+    this.abandon();
+    this.callable = move(other.callable);
+    this.state = move(other.state);
+    this.called = other.called;
+    this.retrieved = other.retrieved;
+    return this;
+  }
+
+  ~PackagedTask() { this.abandon(); }
+
+  bool valid() const noexcept { return (bool)this.state; }
+
+  // Its one Future: a second one is an error.
+  Future<R> get_future() { return this.getFuture(); }
+
+  Future<R> getFuture()
+  {
+    this.check();
+    if (this.retrieved)
+      throw FutureError(FutureErrc::futureAlreadyRetrieved);
+    this.retrieved = true;
+    return Future<R>(this.state);
+  }
+
+  // Calls the callable; its Future is ready then. A second call throws, as the result is there.
+  void operator()(Args... args)
+  {
+    this.check();
+    if (this.called)
+      throw FutureError(FutureErrc::promiseAlreadySatisfied);
+    this.called = true;
+    runInto<R>(this.state.get(), [&this, &args...]() -> R { return this.callable(forward<Args>(args)...); });
+  }
+
+  // The same callable again, for a new Future.
+  void reset()
+  {
+    this.check();
+    this.abandon();
+    this.state = makeShared<SharedState<R>>();
+    this.called = false;
+    this.retrieved = false;
+  }
+
+private:
+  void check() const
+  {
+    if (!this.state)
+      throw FutureError(FutureErrc::noState);
+  }
+
+  void abandon()
+  {
+    if (this.state && !this.called)
+      this.state->abandon();
+  }
+};
 
 // async: runs a callable on a new thread (Launch::async) or on the first get() or wait() of its
 // Future (Launch::deferred), and returns a Future to its result.
@@ -406,26 +485,70 @@ auto async(F callable) -> Future<decltype(callable())>
   return async(Launch::async, move(callable));
 }
 
-// Free-standing atomic operations (what std::atomic_load/store convert to).
+// Free-standing atomic operations, each the member's of an Atomic (what std::atomic_load, atomic_fetch_or ... convert to,
+// and with an order last their _explicit forms). T is the Atomic's alone, as in C++: `atomicStore(&count, 1)` of an
+// Atomic<u32>.
 template<typename T>
 T atomicLoad(const Atomic<T>* a) { return a->load(); }
 
 template<typename T>
-void atomicStore(Atomic<T>* a, T value) { a->store(value); }
-
-// std::atomic_fetch_add ... atomic_fetch_xor: the member's, returning the value before (Unreal's FNameEntryAllocator
-// `std::atomic_fetch_or((std::atomic<WordType>*)DestDword, ValueMask)`).
-template<typename T>
-T atomicFetchAdd(Atomic<T>* a, T delta) { return a->fetchAdd(delta); }
+T atomicLoad(const Atomic<T>* a, MemoryOrder order) { return a->load(order); }
 
 template<typename T>
-T atomicFetchSub(Atomic<T>* a, T delta) { return a->fetchSub(delta); }
+void atomicStore(Atomic<T>* a, TypeIdentity<T> value) { a->store(value); }
 
 template<typename T>
-T atomicFetchAnd(Atomic<T>* a, T mask) { return a->fetchAnd(mask); }
+void atomicStore(Atomic<T>* a, TypeIdentity<T> value, MemoryOrder order) { a->store(value, order); }
 
 template<typename T>
-T atomicFetchOr(Atomic<T>* a, T mask) { return a->fetchOr(mask); }
+T atomicExchange(Atomic<T>* a, TypeIdentity<T> value) { return a->exchange(value); }
 
 template<typename T>
-T atomicFetchXor(Atomic<T>* a, T mask) { return a->fetchXor(mask); }
+T atomicExchange(Atomic<T>* a, TypeIdentity<T> value, MemoryOrder order) { return a->exchange(value, order); }
+
+// True when the value was *expected and is now desired; else false, and *expected is the value.
+template<typename T>
+bool atomicCompareExchange(Atomic<T>* a, TypeIdentity<T>* expected, TypeIdentity<T> desired) { return a->compareExchange(*expected, desired); }
+
+template<typename T>
+bool atomicCompareExchange(Atomic<T>* a, TypeIdentity<T>* expected, TypeIdentity<T> desired, MemoryOrder success, MemoryOrder failure)
+{
+  return a->compareExchange(*expected, desired, success, failure);
+}
+
+// Each returns the value before; a pointer moves by delta elements.
+template<typename T>
+T atomicFetchAdd(Atomic<T>* a, TypeIdentity<T> delta) { return a->fetchAdd(delta); }
+
+template<typename T>
+T atomicFetchAdd(Atomic<T>* a, TypeIdentity<T> delta, MemoryOrder order) { return a->fetchAdd(delta, order); }
+
+template<typename T>
+T* atomicFetchAdd(Atomic<T*>* a, i64 delta, MemoryOrder order = MemoryOrder::seq_cst) { return a->fetchAdd(delta, order); }
+
+template<typename T>
+T atomicFetchSub(Atomic<T>* a, TypeIdentity<T> delta) { return a->fetchSub(delta); }
+
+template<typename T>
+T atomicFetchSub(Atomic<T>* a, TypeIdentity<T> delta, MemoryOrder order) { return a->fetchSub(delta, order); }
+
+template<typename T>
+T* atomicFetchSub(Atomic<T*>* a, i64 delta, MemoryOrder order = MemoryOrder::seq_cst) { return a->fetchSub(delta, order); }
+
+template<typename T>
+T atomicFetchAnd(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchAnd(mask); }
+
+template<typename T>
+T atomicFetchAnd(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchAnd(mask, order); }
+
+template<typename T>
+T atomicFetchOr(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchOr(mask); }
+
+template<typename T>
+T atomicFetchOr(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchOr(mask, order); }
+
+template<typename T>
+T atomicFetchXor(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchXor(mask); }
+
+template<typename T>
+T atomicFetchXor(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchXor(mask, order); }

@@ -20,4 +20,14 @@ int aliased(int frame)
   return keys::key(frame) + keys::insert(frame);
 }
 
+int keyed_after(int frame)
+{
+  return KEYED_AFTER(frame, anim::insert(3));
+}
+
+int inserted_and_keyed(int frame)
+{
+  INSERT_AND_RETURN(frame);
+}
+
 }  // namespace lib::ed::object

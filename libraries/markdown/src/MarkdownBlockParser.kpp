@@ -1,5 +1,26 @@
 struct MarkdownBlockParser
 {
+  MarkdownNodes* nodes;
+  MarkdownOptions options;
+  MarkdownNode* document;
+  MarkdownNode* tip;
+  MarkdownNode* oldTip;
+  MarkdownNode* lastMatchedContainer;
+  std::Vector<MarkdownReference> references;
+
+  std::StringView line;
+  i32 lineNumber = 0;
+  i32 offset = 0;
+  i32 column = 0;
+  i32 nextNonspace = 0;
+  i32 nextNonspaceColumn = 0;
+  i32 indent = 0;
+  bool indented = false;
+  bool blank = false;
+  bool partiallyConsumedTab = false;
+  bool allClosed = true;
+  i32 lastLineLength = 0;
+
   MarkdownBlockParser(MarkdownNodes* nodes, const MarkdownOptions& options) : nodes(nodes), options(options)
   {
     this.document = nodes->make(MarkdownType::document);
@@ -760,25 +781,4 @@ struct MarkdownBlockParser
     table->appendChild(row);
     this.fillRow(table, row, MarkdownBlockParser::tableCells(this.line.substr(this.offset)));
   }
-
-  MarkdownNodes* nodes;
-  MarkdownOptions options;
-  MarkdownNode* document;
-  MarkdownNode* tip;
-  MarkdownNode* oldTip;
-  MarkdownNode* lastMatchedContainer;
-  std::Vector<MarkdownReference> references;
-
-  std::StringView line;
-  i32 lineNumber = 0;
-  i32 offset = 0;
-  i32 column = 0;
-  i32 nextNonspace = 0;
-  i32 nextNonspaceColumn = 0;
-  i32 indent = 0;
-  bool indented = false;
-  bool blank = false;
-  bool partiallyConsumedTab = false;
-  bool allClosed = true;
-  i32 lastLineLength = 0;
 };

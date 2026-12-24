@@ -1,0 +1,63 @@
+// spec: [temp.variadic] 10, [over.match.oper] 9: a fold over classes with no operator of their own, that convert to a number, has the type that the built-in operators of its steps give, step by step: `(... * v)` of a class that converts to f64 and an i32 is an f64 (it was typed by its first operand: `(1 * ... * half)` was cut to an i32, silently); clang's output
+struct Cell
+{
+  i32 v = 0;
+
+  constexpr implicit operator i32() const { return this.v; }
+};
+
+struct Half
+{
+  i32 v = 0;
+
+  constexpr implicit operator f64() const { return this.v / 2.0; }
+};
+
+constexpr i32 shown(i32 x) { return x; }
+constexpr i32 shown(bool x) { return 100 + i32(x); }
+constexpr i32 shown(f64 x) { return i32(x * 4) + 200; }
+constexpr i32 shown(Cell x) { return 3000 + x.v; }
+constexpr i32 shown(Half x) { return 4000 + x.v; }
+
+template <typename... T>
+constexpr i32 times(T&&... v) { return shown((... * v)); }
+
+template <typename... T>
+constexpr i32 timesRight(T&&... v) { return shown((v * ...)); }
+
+template <typename... T>
+constexpr i32 minus(T&&... v) { return shown((true - ... - v)); }
+
+template <typename... T>
+constexpr i32 minusRight(T&&... v) { return shown((v - ... - true)); }
+
+template <typename... T>
+constexpr i32 pipes(T&&... v) { return shown((... | v)); }
+
+template <typename... T>
+constexpr i32 shifts(T&&... v) { return shown((... << v)); }
+
+template <typename... T>
+constexpr i32 less(T&&... v) { return shown((... < v)); }
+
+template <typename... T>
+constexpr i32 equal(T&&... v) { return shown((v == ...)); }
+
+template <typename... T>
+constexpr i32 both(T&&... v) { return shown((... && v)); }
+
+template <typename... T>
+constexpr i32 last(T&&... v) { return shown((... , v)); }
+
+i32 main()
+{
+  Cell a{5}, b{3};
+  const Cell c{2};
+  Half h{7};
+  std::println(times(a, b), " ", timesRight(a, b), " ", minus(a, b), " ", minusRight(a, b), " ", pipes(a, b), " ", shifts(b, c));
+  std::println(times(a, h), " ", timesRight(a, h), " ", minus(a, h), " ", minusRight(a, h));
+  std::println(times(h, a), " ", timesRight(h, a), " ", minus(h, a), " ", minusRight(h, a));
+  std::println(times(a, b, c), " ", timesRight(a, b, c), " ", minus(a, b, c), " ", minusRight(a, b, c), " ", pipes(a, b, c));
+  std::println(times(1, b, 2.5), " ", timesRight(true, h, c), " ", minus(1, b, 2.5), " ", minusRight(true, h, c), " ", pipes(true, b, c));
+  std::println(less(a, b), " ", equal(a, b), " ", both(a, b), " ", last(a, b), " ", less(a, b, c), " ", equal(a, b, true), " ", both(a, h, c), " ", last(a, b, h));
+}

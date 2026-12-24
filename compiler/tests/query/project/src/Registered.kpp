@@ -1,0 +1,11 @@
+// A class template with a static data member that an explicit instantiation builds for the type it names.
+template<class T>
+class Registered
+{
+public:
+  static usize at;
+};
+template<class T>
+usize Registered<T>::at = sizeof(T);
+template class Registered<Box>;
+template usize Registered<Parcel>::at;

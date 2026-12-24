@@ -1,0 +1,3 @@
+// The tag Optional's constructor in place takes.
+struct InPlaceTag {};
+const InPlaceTag inPlace;

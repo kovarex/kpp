@@ -1,0 +1,24 @@
+// <algorithm>'s and <numeric>'s less common functions (abseil's, ceres's), in the library's spelling: std::partialSum, ...
+
+i32 main()
+{
+  std::Vector<i32> a = {1, 2, 3, 4}, b(4), c(4);
+  std::partialSum(a.begin(), a.end(), b.begin());
+  if (b[3] != 10) return 1;
+  std::adjacentDifference(b.begin(), b.end(), c.begin());
+  if (c[3] != 4) return 2;
+  std::Vector<i32> d = {1, 2, 9, 4};
+  if (*std::mismatch(a.begin(), a.end(), d.begin()).first != 3) return 3;
+  if (!std::includes(a.begin(), a.end(), b.begin(), b.begin() + 1)) return 4;
+  std::Vector<i32> e(4);
+  std::reverseCopy(a.begin(), a.end(), e.begin());
+  if (e[0] != 4) return 5;
+  if (!std::isPermutation(a.begin(), a.end(), e.begin())) return 6;
+  auto mm = std::minmaxElement(d.begin(), d.end());
+  if (*mm.second != 9) return 7;
+  std::Vector<i32> f;
+  std::uniqueCopy(a.begin(), a.end(), std::backInserter(f));
+  if (f.size() != 4) return 8;
+  if (std::searchN(a.begin(), a.end(), 1, 3) == a.end()) return 9;
+  return 0;
+}

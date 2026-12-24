@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines a_class_whose_export_macro_the_build_predefines_empty_is_a_class.predefines

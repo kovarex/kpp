@@ -23,13 +23,23 @@ namespace codegen
     struct SharedLock
     {
       SharedLock(SpinRecursiveMutex& m, int& depth) : lock(m), depth(depth) { ++depth; }
-      ~SharedLock() { --depth; }
+      ~SharedLock()
+      {
+        if (lock.owns_lock())
+          --depth;
+      }
+      // (let go before its scope ends: a shared helper emitted without the lock, claimSharedHelper)
+      void unlock()
+      {
+        lock.unlock();
+        --depth;
+      }
 
       std::unique_lock<SpinRecursiveMutex> lock;
       int& depth;
     };
     SharedLock sharedLock() { return SharedLock(sh.mutex, sharedDepth); }
-    bool mayPublish() const { return sharedDepth == 1; }
+    bool mayPublish() const { return sharedDepth == 1 && globalsDefining == 0; }
     // A function's definition (addDefinition), counted in result.functions; an incremental build
     // takes the count of the ones it drops off again.
     void addFunction(const std::string& name, const std::string& text, bool ownItself = false)
@@ -47,7 +57,7 @@ namespace codegen
       NameHome(Emitter& e, const std::string& name) : e(e), module(e.currentModule)
       {
         if (e.moduleCount > 1)
-          e.currentModule = e.sh.emissionModule(std::hash<std::string>()(name));
+          e.currentModule = e.sh.homeModule(name);
       }
       NameHome(Emitter& e, unsigned home) : e(e), module(e.currentModule)
       {
@@ -206,11 +216,13 @@ namespace codegen
     std::string& exceptionMessageOffset = sh.exceptionMessageOffset;
     NameKeySet& sharedDeclared = sh.sharedDeclared;
     // The shared lock, and how many times this emitter holds it. An answer computed under it is
-    // published for the other emitters (FinalAnswers) only while it holds the lock once: then it is
-    // in no other computation of its own half done. (Layouts are no such answer: structFor builds
-    // them without this lock and publishes each whole, its vtables included; a layout published
-    // before its vtables were made had another emitter call a virtual function directly.)
+    // published for the other emitters (FinalAnswers) only while it holds the lock once and defines
+    // no global (globalsDefining: a definition runs without the lock): then it is in no other
+    // computation of its own half done. (Layouts are no such answer: structFor builds them without
+    // this lock and publishes each whole, its vtables included; a layout published before its
+    // vtables were made had another emitter call a virtual function directly.)
     int sharedDepth = 0;
+    int globalsDefining = 0;
 
     unsigned currentModule = 0;  // where the function being emitted goes
     bool emittingShared = false; // string constants go to the shared decls
@@ -255,6 +267,7 @@ namespace codegen
     std::deque<NameExpr> comparedNames;
     std::deque<BinaryExpr> comparisons;
     Span<uint32_t> pendingDesignators;                        // of the brace list constructInto is about to consume
+    bool pendingList = false; // constructInto's next arguments are a brace list's elements (its listElements also marks T(x)'s)
     std::unordered_map<Decl*, int64_t> enumeratorValues;
     std::map<std::pair<Decl*, const Ty*>, int64_t> instanceEnumerators; // (an instance's, enumeratorValue)
     std::unordered_map<Decl*, std::string> qualifiedNames; // qualifiedName() per declaration

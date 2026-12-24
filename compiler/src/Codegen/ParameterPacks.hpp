@@ -13,8 +13,8 @@
     // names Args; `auto PrototypeT::*... members` names PrototypeT and the pack invented for the
     // `auto`. An expansion binds each of them to its i-th element together.
     std::vector<Decl*> templatePacksOf(Decl* param);
-    // The function parameter packs an expression names (an init-capture pack's pattern's).
-    std::vector<Decl*> parameterPacksNamedIn(Node* n, int depth = 0);
+    // The function parameter packs, and init-captures', that an init-capture pack's pattern names outside an expansion in it.
+    std::vector<Decl*> parameterPacksNamedIn(Node* pattern);
 
     static void collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth);
 
@@ -96,6 +96,18 @@
     // What the instantiation binds a template parameter pack to (typePackIn found it bound).
     const Ty* boundPack(Decl* pack);
 
+    // The arguments in effect around an expansion for element i of the packs that it expands.
+    static TemplateArgs argsOfElement(const TemplateArgs& around, const std::vector<Decl*>& packs, size_t i, const Node* pattern)
+    {
+      TemplateArgs args = around;
+      if (around.elementPattern)
+        args.patternsAround.push_back({around.elementPattern, around.elementIndex});
+      args.elementPacks = packs;
+      args.elementIndex = uint32_t(i);
+      args.elementPattern = pattern;
+      return args;
+    }
+
     // (reversed: the last element first, for a fold of assignments, whose right operands are evaluated first)
     template<typename F>
     void forEachPackElement(Expr* pattern, Node* at, F&& body, bool reversed = false)
@@ -128,9 +140,8 @@
           unsupported(at, "a pack expansion over parameter packs of different lengths");
       boundPacks(packs, count, at); // (each as long as the parameter pack)
       // A template parameter pack the pattern names beside them (`args * Is`, the index-sequence idiom):
-      // element i of it too, its arguments in effect for the pattern's value. Until 2026-11-09 "a template
-      // parameter whose value is not known here".
-      bool namedBeside = addNamedPacks(pattern, packs, count);
+      // element i of it too. Until 2026-11-09 "a template parameter whose value is not known here".
+      addNamedPacks(pattern, packs, count);
       TemplateArgs original = *currentArgs;
       // Inside another expansion's pattern (`sumAll(args, args...)...`): its element's bindings and
       // typing again when this one is done, for the rest of that pattern.
@@ -147,25 +158,21 @@
         size_t i = reversed ? count - 1 - n : n;
         // The pattern's mentions of the packs name element i; the rest of the body keeps them whole,
         // and so does an expansion inside the pattern (elementPattern).
-        TemplateArgs elementArgs = original;
-        elementArgs.elementPacks = packs;
-        elementArgs.elementIndex = uint32_t(i);
-        elementArgs.elementPattern = pattern;
+        TemplateArgs elementArgs = argsOfElement(original, packs, i, pattern);
         retypeForElement(elementArgs, true, &path);
         elementInEffect = &elementArgs;
         elementPathInEffect = &path;
         for (Decl* p : params)
           locals[p] = packLocals[p][i];
         {
+          // The element's arguments in effect: a constant in the pattern (`g(args * sizeof(Args))...`) is the element's. Until
+          // 2026-12-22 only where the pattern names another pack beside: `sizeof(Args)` of the packs whole was an error, and
+          // in the pattern of an expansion that has its arguments in effect (`f<Is>(args, g(sizeof(Args))...)...`) that one's
+          // element's, silently.
+          ArgsScope scope(*this, &elementArgs);
           Restore typingRestore(elementTyping);
           elementTyping = {&elementArgs, true, &path};
-          if (namedBeside)
-          {
-            ArgsScope scope(*this, &elementArgs);
-            body(i);
-          }
-          else
-            body(i);
+          body(i);
         }
         elementInEffect = outer;
         elementPathInEffect = outerPath;
@@ -204,8 +211,7 @@
       if (!currentArgs)
         unsupported(at, "a pack expansion outside an instantiation");
       TemplateArgs original = *currentArgs;
-      TemplateArgs elementArgs = original;
-      elementArgs.elementIndex = uint32_t(k);
+      TemplateArgs elementArgs = argsOfElement(original, {}, k, nullptr);
       if (typePack)
       {
         // `Leaf<A>(A())...`: the type pack's element k, its arguments in effect (forEachTypePackElement).
@@ -231,11 +237,14 @@
         if (k >= packLocals[p].size())
           unsupported(at, "a pack expansion over parameter packs of different lengths");
       boundPacks(packs, packLocals[params[0]].size(), at); // (each as long as the parameter pack)
+      for (Expr* a : args)
+        addNamedPacks(a, packs, packLocals[params[0]].size());
       elementArgs.elementPacks = packs;
       retypeForElement(elementArgs, true);
       for (Decl* p : params)
         locals[p] = packLocals[p][k];
       {
+        ArgsScope scope(*this, &elementArgs); // (as forEachPackElement's)
         Restore typingRestore(elementTyping);
         elementTyping = {&elementArgs, true, nullptr};
         body();
@@ -272,9 +281,7 @@
         size_t i = reversed ? bound->args.size() - 1 - n : n;
         // The pattern's mentions of the pack name element i; the parameters, the class instance
         // and its members keep the whole pack (`lists` an `Array<Entry, sizeof...(Ts)>&`).
-        TemplateArgs elementArgs = original;
-        elementArgs.elementPacks = {pack};
-        elementArgs.elementIndex = uint32_t(i);
+        TemplateArgs elementArgs = argsOfElement(original, {pack}, i, pattern);
         if (pattern)
           addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
         retypeForElement(elementArgs, true, &path);

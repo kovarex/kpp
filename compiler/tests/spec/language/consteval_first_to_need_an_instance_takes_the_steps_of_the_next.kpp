@@ -1,0 +1,52 @@
+// spec: a constant's evaluation takes the same steps whether it is the first to need what evaluations share or not: the walk of a function template's instance (checked's static assertion), of a constant's initializer (later's template argument) and what tells whether a class's assignment runs code (its requires clauses) evaluate the constants in them each by a budget of a million steps of its own. Each constant below takes 0.9 million steps or less itself, and 1.1 million or more with what the first of its kind needs
+// found by the speed round (2026-12-22): a build description over its budget stopped at one line on one thread and at the next on three; here `first`, `early` and `assigned` were no constants on one thread, though the same expression after `first` and after `assigned` was one
+// kpp: -j 1
+constexpr i32 count(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    ++sum;
+  return sum;
+}
+
+template<typename T>
+constexpr i32 checked(T value)
+{
+  static_assert(count(100000) == 100000);
+  return i32(value);
+}
+
+constexpr i32 first = count(100000) + checked(1);
+constexpr i32 second = count(100000) + checked(1);
+
+template<i32 number>
+struct Constant
+{
+  static constexpr i32 value = number;
+};
+
+constexpr i32 early = 1 + later;
+constexpr i32 later = Constant<count(50000)>::value;
+
+struct Assigned
+{
+  constexpr Assigned(i32 number) : number(number) {}
+  template<typename T> requires (count(45000) == 45000)
+  constexpr Assigned& operator=(T& other) { this.number = other.number + 1; return this; }
+  i32 number;
+};
+
+constexpr i32 assign()
+{
+  Assigned a(1), b(0);
+  b = a;
+  return b.number;
+}
+
+constexpr i32 assigned = count(100000) + assign();
+constexpr i32 again = count(100000) + assign();
+
+i32 main()
+{
+  return first == 100001 && second == first && early == 50001 && assigned == 100002 && again == assigned ? 0 : 1;
+}

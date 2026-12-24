@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -157,35 +158,51 @@ const Ty* TypeTable::intern(const Ty& t)
 
 size_t TypeTable::size() const { return impl->count.load(); }
 
-size_t TypeTable::sizeWithoutUnknown() const
+size_t TypeTable::sizeWithoutUnknown(unsigned threads) const
 {
-  std::unordered_map<const Ty*, bool> memo;
-  auto mentions = [&](auto& self, const Ty* t, int depth) -> bool
+  // The shards counted on several threads, each with its own memo (a type's answer does not depend on which walk
+  // asked first): on one thread the walk of the game's debug build took 0.12 s, every CPU but one idle, after the
+  // resolve of each --verbose build.
+  std::atomic<uint32_t> nextShard{0};
+  std::atomic<size_t> total{0};
+  auto worker = [&]
   {
-    if (!t || depth > 64)
-      return false;
-    if (t->kind == TyKind::Unknown)
-      return true;
-    // (an unnamed class made in no file, the placeholder such an answer leaves as a default argument: `?@0`)
-    if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->name.empty() &&
-        !t->decl->file && t->decl->token == 0)
-      return true;
-    if (auto it = memo.find(t); it != memo.end())
-      return it->second;
-    bool found = self(self, t->inner, depth + 1);
-    for (const Ty* a : t->args)
-      found = found || self(self, a, depth + 1);
-    memo.emplace(t, found);
-    return found;
+    std::unordered_map<const Ty*, bool> memo;
+    auto mentions = [&](auto& self, const Ty* t, int depth) -> bool
+    {
+      if (!t || depth > 64)
+        return false;
+      if (t->kind == TyKind::Unknown)
+        return true;
+      // (an unnamed class made in no file, the placeholder such an answer leaves as a default argument: `?@0`)
+      if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->name.empty() &&
+          !t->decl->file && t->decl->token == 0)
+        return true;
+      if (auto it = memo.find(t); it != memo.end())
+        return it->second;
+      bool found = self(self, t->inner, depth + 1);
+      for (const Ty* a : t->args)
+        found = found || self(self, a, depth + 1);
+      memo.emplace(t, found);
+      return found;
+    };
+    size_t n = 0;
+    for (uint32_t i; (i = nextShard.fetch_add(1, std::memory_order_relaxed)) < Impl::shardCount;)
+    {
+      Impl::Shard& s = impl->shards[i];
+      std::shared_lock lock(s.mutex);
+      for (auto& [hash, t] : s.map)
+        n += !mentions(mentions, t, 0);
+    }
+    total.fetch_add(n, std::memory_order_relaxed);
   };
-  size_t n = 0;
-  for (Impl::Shard& s : impl->shards)
-  {
-    std::shared_lock lock(s.mutex);
-    for (auto& [hash, t] : s.map)
-      n += !mentions(mentions, t, 0);
-  }
-  return n;
+  std::vector<std::thread> pool;
+  for (unsigned t = 1; t < std::min<unsigned>(threads, Impl::shardCount); ++t)
+    pool.emplace_back(worker);
+  worker();
+  for (std::thread& t : pool)
+    t.join();
+  return total.load();
 }
 
 std::vector<const Ty*> TypeTable::classInstances(size_t from)
@@ -341,11 +358,12 @@ const Ty* TypeTable::rref(const Ty* inner)
   return keep(inner->derived.rref, intern(t));
 }
 
-const Ty* TypeTable::array(const Ty* element, uint32_t count)
+const Ty* TypeTable::array(const Ty* element, uint32_t count, bool zeroBound)
 {
   Ty t{TyKind::Array};
   t.inner = element;
   t.count = count;
+  t.value = zeroBound && count == 0 ? 1 : 0;
   return intern(t);
 }
 
@@ -596,7 +614,7 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
   if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
-    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : array(qualified(t->inner, isConst, isVolatile), t->count);
+    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : arrayLike(t, qualified(t->inner, isConst, isVolatile));
   if ((t->isConst || !isConst) && (t->isVolatile || !isVolatile))
     return t; // (as qualified as asked already)
   const bool constAlone = isConst && !isVolatile; // (the one kept on t)
@@ -619,12 +637,12 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
     return t;
   };
   auto bare = [&](const Ty* t) {
-    std::vector<uint32_t> bounds;
+    std::vector<const Ty*> levels;
     for (; t->kind == TyKind::Array && t->inner; t = t->inner)
-      bounds.push_back(t->count);
+      levels.push_back(t);
     t = unqualified(t);
-    for (size_t i = bounds.size(); i-- > 0;)
-      t = array(t, bounds[i]);
+    for (size_t i = levels.size(); i-- > 0;)
+      t = arrayLike(levels[i], t);
     return t;
   };
   bool constAbove = true;
@@ -646,7 +664,7 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
       a = ua->inner;
       b = ub->inner;
     }
-    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && (ua->count == ub->count || ub->count == 0) && !ua->decl && !ub->decl)
+    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && ((ua->count == ub->count && ua->isZeroBound() == ub->isZeroBound()) || ub->isUnboundedArray()) && !ua->decl && !ub->decl)
     {
       a = a->inner;
       b = b->inner;
@@ -801,6 +819,12 @@ namespace
 
 bool TypeTable::isDependent(const Ty* t) const { return dependent(t, nullptr); }
 
+bool TypeTable::isDependentBeside(const Ty* t, Span<Decl*> bound) const
+{
+  BoundParams own{bound, nullptr};
+  return dependent(t, &own);
+}
+
 std::string TypeTable::namespaceName(const Decl* ns, const SymbolTable& symbols)
 {
   auto* n = static_cast<const NamespaceDecl*>(ns);
@@ -903,7 +927,7 @@ std::string TypeTable::sourceName(const Ty* t, const SymbolTable& symbols, std::
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
       {
-        if (a->decl || !a->count)
+        if (a->decl || (!a->count && !a->isZeroBound()))
         {
           why = "an array of no known bound";
           return {};
@@ -1108,7 +1132,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       std::string bounds;
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
-        bounds += "[" + (a->decl ? declName(a->decl) : a->count ? std::to_string(a->count) : std::string()) + "]";
+        bounds += "[" + (a->decl ? declName(a->decl) : a->count || a->isZeroBound() ? std::to_string(a->count) : std::string()) + "]";
       s += toString(a, symbols, qualified) + bounds;
       break;
     }

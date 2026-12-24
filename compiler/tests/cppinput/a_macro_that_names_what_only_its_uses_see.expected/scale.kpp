@@ -1,0 +1,8 @@
+struct UserDef
+{
+  f32 scale;
+  i32 unit;
+};
+extern UserDef U;
+// macro written out at its uses: UI_SCALE
+// macro written out at its uses: UI_UNIT

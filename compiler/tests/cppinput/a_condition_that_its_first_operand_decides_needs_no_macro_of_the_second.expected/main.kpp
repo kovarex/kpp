@@ -1,0 +1,10 @@
+// An operand of an #if's && or || that the one before it decides is not evaluated ([cpp.cond] 11, [expr.log.and] 1): that
+// its function-like macro is one of a header which the including files include first (Eigen's
+// `defined(EIGEN_VECTORIZE_AVX) && EIGEN_CLANG_STRICT_LESS_THAN(8, 0, 0)`) changes nothing. It was "the converter cannot
+// evaluate" such a line.
+
+i32 main()
+{
+  std::print(width(), " ", products(6), "\n");
+  return 0;
+}

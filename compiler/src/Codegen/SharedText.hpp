@@ -12,6 +12,12 @@ struct SharedText
     entries.push_back(s);
     return *this;
   }
+  SharedText& operator+=(std::string&& s)
+  {
+    std::lock_guard lock(*mutex);
+    entries.push_back(std::move(s));
+    return *this;
+  }
   // The text the module is assembled from, the same in every run: the entries sorted (LLVM takes
   // declarations and definitions in any order), each freed once copied.
   void finish()

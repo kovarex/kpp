@@ -12,22 +12,87 @@
   // call repeats unchanged; without it the entries of a namespace are also read once (one variable's
   // declarations, a C function's redeclarations, the C functions, the specialised templates).
   void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly = false);
+  // One name's part of it, but for the scopes the name's entries own, and one scope's, but for its names.
+  void sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly);
+  void sortRelations(Scope* scope);
+  // The same for what an edit's indexing added alone: the names it noted (NotedEntries), and the definitions outside their
+  // classes that it attached. Every other name is as the last sort left it (an entry taken out leaves the others in order).
+  void sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached);
 
   // Entries that open a scope are preferred (definition over forward declaration, primary
   // template over specialisation).
   static Entry pick(const std::vector<Entry>& entries);
 
-  // The private names (design.md 15) of the file a lookup from context is made for: that of the
-  // innermost private scope, class or enum around context, else the thread's (lookupFile: a
-  // namespace's scope is every file's). The file an out-of-line member function is written in, where
-  // locals walk its body (LocalStack::writtenIn).
+  // The private names (design.md 15) of the file a lookup from context is made for: the file locals' code is written in
+  // (LocalStack::writtenIn), else that of the innermost file's view, class or enum around context. A namespace's own scope
+  // is every file's: a lookup from it whose locals name no file sees no file's.
   Scope* privateScopeFor(Scope* context, const LocalStack* locals = nullptr);
+  // That file (privateScopeFor's).
+  const ParsedFile* privateFileFor(Scope* context, const LocalStack* locals = nullptr);
 
-  // Another file than from's that declares symbol private (design.md 15), the first in file order,
-  // for the error of naming it (null: none).
-  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from);
+  // file's private names (design.md 15) that stand before the namespace s: its top-level ones where s is the global
+  // scope (or the scoped library's namespace its top level is in), else those it declares in s's blocks (null: none).
+  static Scope* filePrivateScopeIn(const ParsedFile* file, Scope* s);
+  // file's view of the namespace s (ParsedFile::namespaceViews; of the global scope, or of its library's namespace, its
+  // privateScope), made with its first block of it, or with the first declaration it defines in it from outside (by the
+  // index, one file a thread). viewOf: null where it has none.
+  static Scope* namespaceViewMade(ParsedFile& file, Scope* s);
+  static Scope* viewOf(const ParsedFile& file, Scope* s);
+  // d, defined outside the namespace or class s by a qualified name, is a declaration of s's: its parent is s's owner, and
+  // its file has a view of a namespace (lexicalScopeOf).
+  static void declaredIn(Decl* d, Scope* s);
+  // That view as the scope of file's private names in the namespace s, which the first of them makes it: lookups consult it.
+  Scope* namespacePrivateScopeMade(ParsedFile& file, Scope* s);
+  // own (file's private names in a namespace) made an inline scope of file's private names in the namespace around,
+  // where own's namespace is a named inline one of it (made again by finishIndex, for a namespace another file's block
+  // made inline after).
+  void linkInlinePrivate(ParsedFile& file, Scope* own);
+  // Whether any file declares a private name in a namespace: the lookups consult a file's private names at a namespace
+  // other than the global one only then (set by the index).
+  std::atomic<bool> anyNamespacePrivate{false};
+
+  // Another file than from's that declares symbol private (design.md 15), at the top level, or in the namespace s where
+  // s is given, the first in file order, for the error of naming it (null: none). only: one whose declarations of the
+  // symbol it is true for (the next two's as well).
+  using EntriesTest = std::function<bool(const std::vector<Entry>&)>;
+  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr, const EntriesTest& only = {});
+
+  // The audiences file is in between itself and the program (design.md 15): its package's, made with the packages around
+  // it and its library's (by the index, one file a thread).
+  const Audience* audienceOf(const ParsedFile& file);
+  // The scope of a's names in the namespace s, made with the first of them (by the index).
+  Scope* audienceScopeMade(const Audience* a, Scope* s);
+  // own (a's names in a namespace) made an inline scope of a's names in the namespace around, where own's namespace is a
+  // named inline one of it (linkInlinePrivate's, for an audience; again by finishIndex). A list's are listedNames'.
+  void linkInlineAudience(const Audience* a, Scope* own);
+  // The audience of a declaration's names that is a package's, a library's or a list's (Decl::audience), else null.
+  const Audience* audienceOfDecl(const Decl* d);
+  // Whether any file declares a name of a package or a library: the lookups consult those scopes only then (set by the index).
+  std::atomic<bool> anyAudience{false};
+  // The scopes of the names of the packages and the library file is in (file->audience's chain) in the namespace s, the
+  // narrowest first, each given to each until one returns true (then true): the names a lookup from file finds at s after
+  // its file's private ones and before s's own (design.md 15).
+  template<class Each>
+  bool eachAudienceScopeIn(const ParsedFile* file, const Scope* s, Each&& each)
+  {
+    if (!file || !s || !anyAudience.load(std::memory_order_relaxed))
+      return false;
+    for (const Audience* a = file->audience; a; a = a->wider)
+      if (Scope* own = a->scopeIn(s))
+        if (each(own))
+          return true;
+    return false;
+  }
+  // An audience's (other than one from is in) that declares symbol in the namespace s (the global scope, or a scoped
+  // library's, at the top level), the first by its name, for the error of naming it (null: none).
+  const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s, const EntriesTest& only = {});
+  // What symbol is private to where file's code does not see it, as an error names it: another file (its path), else a
+  // package, a library or a list of functions and classes; in the namespace in, or (null) in those around scope, the
+  // innermost first. Empty: nothing that is declared there (nothing only is true for).
+  std::string hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in, const EntriesTest& only = {});
 
   Scope* lexicalScopeOf(Decl* d);
+  bool implicitSuperOutsideTemplates(const Decl* d);
 
   // The declarations of symbol where a declaration whose lexical scope is lexical has its others (its redeclarations, a
   // template's specializations): lexical's and, when lexical is a file's private names (lexicalScopeOf: a top-level
@@ -46,6 +111,33 @@
 
   // lookupInScope in lexical, and where it finds nothing beyond a file's private names (forEachDeclarationAt).
   bool lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
+
+  // Where a package's, a library's or a list's declaration is (design.md 15): the scope of its audience's names in its
+  // namespace, else null (a declaration of the program or of its file: its lexical scope says where).
+  Scope* audienceHome(const Decl* d);
+  // forEachDeclarationAt for the declarations of symbol where d has its others: d's audience's names first, where it is a
+  // package's or a library's, then those beside its lexical scope.
+  template<class Each>
+  void forEachDeclarationOf(Decl* d, uint32_t symbol, Each&& each)
+  {
+    if (Scope* home = audienceHome(d))
+      if (const std::vector<Entry>* entries = home->find(symbol))
+        for (const Entry& e : *entries)
+          each(e.decl);
+    forEachDeclarationAt(lexicalScopeOf(d), symbol, each);
+  }
+  // A package's or a library's template's specializations (and deduction guides) in another file of its package, or of its
+  // library, are its audience's as it is (design.md 15; those in its own file the parser gave its audience): moved there from
+  // the namespace the index put them in, by finishIndex. One in a package under the template's is an error.
+  void specializationsToTheirAudience();
+  // lookupAt from d's lexical scope, and first in its audience's names where it is a package's or a library's.
+  bool lookupAtDeclaration(Decl* d, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
+
+  // Whether the specialization c is one of the class template primary: of its name, among the declarations primary's name
+  // finds from c. The two may be written in two files, whose views of the namespace around them (lexicalScopeOf) differ
+  // where one has private names (design.md 15). Until 2026-12-21 the views were compared, so that a specialization in a
+  // file with any private name, or a private using-directive, and its template in another were none of each other, silently.
+  bool specializes(ClassDecl* c, Decl* primary);
 
   // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
   // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
@@ -68,9 +160,25 @@
   // headers declare; kept for the run, as mergeOverloads' sets. l itself where it found anything but functions, or
   // that scope declares no other function of the name. A call the private function takes and a global one takes
   // better is the walk's error (Walker::reportPrivateTakenOver).
+  // A package's or a library's functions likewise (design.md 15): those of the audiences wider than the one l found them
+  // in, narrowest first, then the namespace's, each set less what a narrower one declares again. Those private to a list
+  // among l's are beside them all: they hide none.
   std::mutex privateBesideGlobalsMutex;
-  std::map<std::pair<const void*, const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
+  std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
+  // Of each set made: each function's level, 0 the narrowest (l's), each wider audience one more; noLevel, one private to a
+  // list of functions and classes, which is neither narrower nor wider than another.
+  static constexpr uint8_t noLevel = 255;
+  std::unordered_map<const std::vector<Entry>*, std::vector<uint8_t>> privateBesideGlobalsLevels;
   Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
+  // The functions of a set privateBesideGlobals made (joined) of a narrower level than f's (one not in it: the widest's), whose
+  // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set, and no private
+  // function of the file that declares f.
+  std::vector<Entry> narrowerThan(const std::vector<Entry>* joined, const Decl* f);
+  // functions, where they are of several audiences: such a set, or one of withNamespaceUsings' or mergeOverloads' with one's
+  // functions in it; null otherwise. audienceLevels: the level of each of them, noLevel for one that is of no such set (what
+  // the namespace declares beside those its using-declaration names).
+  const std::vector<Entry>* ofSeveralAudiences(const std::vector<Entry>* functions);
+  std::vector<uint8_t> audienceLevels(const std::vector<Entry>* functions);
 
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
@@ -86,6 +194,15 @@
   void breakBaseCycles(const std::unordered_set<Scope*>& scopes);
 
   void ensureUsing(Scope* ns, int depth);
+  // Every namespace's using-directives, resolved before anything else looks a name up (finishIndex, single-threaded): each
+  // directive's name through the directives found so far, in declaration order, and those that name nothing again until
+  // nothing more is found (`using namespace outer; using namespace inner;` with outer::inner).
+  void resolveUsingDirectives(const std::unordered_set<Scope*>& scopes);
+  // The namespaces that s's using-directives nominate (while resolveUsingDirectives runs, those found so far).
+  const std::vector<Scope*>& nominatedBy(Scope* s, int depth);
+  // The namespace that a using-directive's name names from context ([basic.lookup.udir] 1: only namespaces are considered, so
+  // that a data member of the class around, a function or a variable of the name hides none), an alias's too: null, none.
+  Scope* namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth);
 
   void ensureUsingEnums(Scope* cls, int depth);
 
@@ -95,10 +212,19 @@
   // A class scope that several classes share: a class template's, or one nested in it (each instance's members are its own).
   static bool sharedByInstances(const Scope* s);
 
-  // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
-  // parameters, which a member of a base hides ([temp.local] 9).
+  // Looks a symbol up in one scope: its own entries (but for pastOwn), using-enums, bases, then (withTemplateParams) a class
+  // template's parameters, which a member of a base hides ([temp.local] 9).
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
-                     bool withTemplateParams = true);
+                     bool withTemplateParams = true, bool pastOwn = false);
+  // An unqualified name in the class scope s around it: s's own and its bases' that do not depend on its parameters
+  // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
+  // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
+  // all known, as those of the classes around it are.
+  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr);
+  // Whether one of the classes s derives from (but through a base that depends on s's parameters) is an instance whose own
+  // bases its arguments decide, `template<typename T> struct Padded : T` or `struct Via : Traits<T>`: the scopes, where a
+  // class template has one for all of its instances, do not tell which class that is.
+  bool basesVaryByInstance(Scope* s, int depth);
   // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
   // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
   bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)
@@ -127,7 +253,9 @@
   // A lookup the name of a false `when` declaration stopped (design.md 19): nothing found, and why.
   static Lookup absentStop(const Lookup& l);
 
-  Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false);
+  // namespaceOnly: what names no namespace is passed over (namespaceNamed).
+  Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false,
+                           bool namespaceOnly = false);
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function
   // of the name, as C++ does ([basic.lookup.elab]).
   Lookup lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
@@ -143,9 +271,11 @@
 
   // The entity a namespace's using-declaration names (`using Colors::Red;`), else d itself.
   Decl* throughUsing(Decl* d, int depth);
-  // What a using-declaration names, its name looked up where it is written; nothing while that lookup is under way,
-  // where the lookup finds the using-declaration again (`using BaseType::Base;` inheriting a base's constructors
-  // through an alias, whose type names Base, which the using-declaration declares in the class).
+  // What a using-declaration names, its name looked up where it is written: of functions the set a call there has, those a
+  // namespace's using-declarations name (withNamespaceUsings) and those of wider audiences (privateBesideGlobals) in it.
+  // Nothing while that lookup is under way, where the lookup finds the using-declaration again (`using BaseType::Base;`
+  // inheriting a base's constructors through an alias, whose type names Base, which the using-declaration declares in the
+  // class; two namespaces' `using`s of each other's name).
   Lookup usingTarget(const UsingNameDecl* u, int depth);
 
   // One name found twice at one level (a namespace's own declaration and a using-directive's, or
@@ -155,9 +285,13 @@
 
   // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
   // template, `typedef struct Pool<Titem> Pool;` in a class nested in Pool: not yet the alias (C++
-  // declares it after its type), but what the class's bases or the enclosing scopes declare. A
-  // `using` alias or a typedef.
-  Lookup lookupPastAlias(Decl* alias, uint32_t symbol, int depth);
+  // declares it after its type), but what the class's bases or the enclosing scopes declare, or, of a block's alias, the
+  // block before it (locals: the locals where the name was found, the alias among them); and one that the alias's class
+  // qualifies, `using Context = typename Decoder<T>::Context;` in Decoder, what the bases declare. A `using` alias or a
+  // typedef.
+  Lookup lookupPastAlias(Decl* alias, const QualifiedName& name, const LocalStack* locals, int depth);
+  // Whether a lookup of the name that is the type written found the alias whose type it is.
+  static bool isOwnAlias(const Decl* found, const Type* written);
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
   // enumeration's innermost enclosing namespace, the global one too, and those of a class
@@ -236,10 +370,35 @@
   Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
                             InstanceArgs* instances = nullptr);
 
+  // l, the lookup of an unqualified call's name in the code at scope (locals: whose code it is), with the functions of the
+  // name that the namespaces associated with the argument types declare (associatedNamespaces) added, those the code sees
+  // (design.md 15), and the friend functions their classes define (hiddenFriendLookup), whose classes' template arguments go
+  // into friendArgs. instances: where the friends of two instances of one class template are among them, theirs
+  // (InstanceArgs), l's set made for them. privateOnly: where it holds none, the file's private functions that a namespace's
+  // were added beside, for the error of a call a global one takes better (Walker::reportPrivateTakenOver).
+  void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, const LocalStack* locals,
+                                      Subst& friendArgs, InstanceArgs& instances, const std::vector<Entry>** privateOnly);
+
+  // The function that `begin(range)` or `end(range)` (symbol) calls in a range-for of the code at scope, over a class that
+  // has not both as members: one that argument-dependent lookup finds ([stmt.ranged] 1), else, where none of those takes the
+  // range, one the code around the loop sees, which C++ does not look for. The walk, the evaluator and codegen ask it here.
+  // (Until 2026-12-22 it was looked for from the scope of the range's class, so that the loop called the private begin and
+  // end of that class's file, silently: kpp/range_for_calls_the_private_begin_and_end_its_code_sees.)
+  struct RangeFunction
+  {
+    FunctionDecl* function = nullptr;
+    Subst classArgs;                  // a friend's: its class's instance's
+    std::vector<FunctionDecl*> tied;  // those that take the range equally well, where none is better (function null)
+    FunctionDecl* narrower = nullptr; // one of a narrower audience (design.md 15) that takes the range, which function takes better
+  };
+  RangeFunction rangeFunction(uint32_t symbol, const Ty* range, Scope* scope, const LocalStack* locals);
+  // Where it finds none for file's code at scope: what one that takes the range is private to (hiddenBy), for the error.
+  std::string rangeFunctionHiddenBy(uint32_t symbol, const Ty* range, const ParsedFile* file, Scope* scope);
+
   // An unqualified lookup's answer past the locals, the scope chain's (the classes around the name with their bases, the
   // namespaces and what their using-directives nominate, the file's private names), kept by what it depends on: the name,
-  // the context, the file its lookups are made for (lookupFile, which a namespace's private names follow) and the
-  // locals' writtenIn. One name is looked up from one context again and again: in every instance's walk of a template's
+  // the context and the file it is looked up for (privateFileFor), whose view of a namespace is that namespace here. One
+  // name is looked up from one context again and again: in every instance's walk of a template's
   // body, in each type code generation asks for (Unreal's BlankProgram: 161 M lookups past the locals, 80,216 of them
   // different). Computed as if asked from the top (depth 0, a CachedEvaluation) and its reads replayed to each asker
   // (CollectUses), as the evaluator's cached answers are; one that tripped, that a cycle cut through a computation
@@ -250,19 +409,18 @@
   {
     uint32_t symbol;
     bool qualifierOnly;
-    const Scope* context;
+    bool namespaceOnly;
+    Scope* context;
     const ParsedFile* file;
-    const ParsedFile* writtenIn;
     bool operator==(const ChainKey&) const = default;
   };
   struct ChainKeyHash
   {
     size_t operator()(const ChainKey& k) const
     {
-      uint64_t h = (uint64_t(k.symbol) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
+      uint64_t h = (uint64_t(k.symbol) << 2 | uint64_t(k.namespaceOnly) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.context)) * 0xFF51AFD7ED558CCDull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.file)) * 0xC4CEB9FE1A85EC53ull;
-      h = (h ^ reinterpret_cast<uintptr_t>(k.writtenIn)) * 0x9E3779B97F4A7C15ull;
       return size_t(h ^ (h >> 29));
     }
   };
@@ -353,7 +511,7 @@
   KeptShard<ChainAnswer> chainShards[64];
   // Answers are kept from the end of finishIndex.
   std::atomic<bool> answersKept{false};
-  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly);
+  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly);
   // Every kept answer, the scope chains' and the declared types' (an index change).
   void forgetKeptAnswers();
   // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.
@@ -383,17 +541,26 @@
   // __fs::file_size;`): the functions the namespace's using-declarations of the name stand for and
   // its own, as one overload set (kept for the run); l itself when none of its entries is such a
   // using-declaration, or when one of them is no function.
+  // (partOfUsingOverloads: those made while a using-declaration among them was followed, without what that one names)
   std::mutex usingOverloadsMutex;
   std::map<const void*, std::unique_ptr<std::vector<Entry>>> usingOverloads;
+  std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> partOfUsingOverloads;
   Lookup withNamespaceUsings(const Lookup& l, int depth);
+  // A lookup that a namespace's using-declaration answers (`using lib::Limit;`), as the lookup of what it names, through
+  // another namespace's using-declaration too: a constant, a variable template, a concept, a type; functions as
+  // withNamespaceUsings has them. Any other lookup as it is.
+  Lookup throughNamespaceUsing(const Lookup& l, int depth);
 
-  // The using-directives among a body's locals (LocalStack::usingDirective items), innermost first.
+  // The namespaces a body's using-directives nominate (LocalStack::usingDirective items), innermost first.
   bool lookupInLocalUsings(uint32_t symbol, const LocalStack& locals, Lookup& out, int depth);
 
   // Whether two template arguments are the same: the same type, or constants of the same value
   // (`IntegralConstant<bool, isSigned<T>>` folds to a bool true, the specialisation's written
   // `true` is typed by its parameter `T V`: the same argument).
   static bool sameArgument(const Ty* a, const Ty* b);
+  // sameArgument of two arguments for a template's parameter param: an `auto` one's constants are the same only when their
+  // types are too (`Name<Shape::Circle>` is no `Name<Color::Red>`, nor `Name<0>`).
+  bool sameArgumentFor(const Decl* param, const Ty* a, const Ty* b);
 
   // Among a class template's entries, its primary template: the declaration that is no
   // specialisation, its definition when it has one. Null when the program declares none.
@@ -413,8 +580,10 @@
   // (`is_optional<Optional<T>>` of `template<typename T, typename Enable = void>`): the rest are
   // the primary's defaults, read with the arguments before them, as C++ completes it.
   // `enclosing`: a member template's enclosing class's arguments, which a default may name
-  // (`template<typename U, typename W = T>` in Wrapper<T>).
-  void appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing = nullptr);
+  // (`template<typename U, typename W = T>` in Wrapper<T>). It stops at a default that gives no type or constant the
+  // compiler could resolve or evaluate, its parameter then in `undecided` (the checker's error, checkSpecializationTie).
+  void appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing = nullptr,
+                             TemplateParamDecl** undecided = nullptr);
 
   // Deduces partial specialisation c's parameters from the arguments: `<T, T, R...>` against
   // <B, B, C> makes T = B and R = {C}, against <C, A, B> it does not match. A pack expansion
@@ -429,6 +598,12 @@
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
   bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
 
+  // The parameters of partial specialisation c that no argument it writes deduces: each one only in a non-deduced context
+  // (a value it decides, `F<BoolConstant<isInt<T>>>`; a qualified name, `F<typename T::Type>`) or in none. Such a
+  // specialization never matches ([temp.spec.partial.match] 3 makes it ill-formed): the checker's error. Empty when every
+  // parameter is deduced, or when the patterns do not convert (their own errors).
+  std::vector<Decl*> undeducedParams(ClassDecl* c, Decl* primary, int depth);
+
   bool argsDependent(const std::vector<const Ty*>& args);
   // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
   // evaluate) and none is dependent: of a template with specializations, they name no class, never the primary's.
@@ -441,9 +616,12 @@
   // stands for its elements. Null when there is none or an argument is still dependent.
   // tied: when no matching partial specialization is more specialized than every other (C++:
   // ambiguous, [temp.spec.partial.match] 1), those no other is more specialized than; the first
-  // declared of them is still the result, for the checker to report (checkSpecializationTie).
+  // declared of them is still the result, for the checker to report at the name (checkSpecializationTie); asked without
+  // tied, it reports the tie itself, at the first of them.
   const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied = nullptr,
                                 const Subst* enclosing = nullptr);
+  // The partial specializations that tie, as an error names them: `S<T, int32> (a.kpp:3) and S<Box<T>, U> (a.kpp:4)`.
+  std::string tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth);
 
   // A name as written, found from context: what lookupWritten finds, a using-declaration of an
   // enumerator taken for that enumerator (usingEnumerator). elementPacks, elementIndex: the name is in
@@ -452,12 +630,14 @@
   Lookup lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                          const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
 
-  // A lookup in s, and in the global scope (`::helper`) first in the private names of the file the
-  // lookup from context is made for (design.md 15), which hide the global ones there.
+  // A lookup in s, and in the global scope (`::helper`) or a namespace (`N::helper`) first in the private names the file
+  // the lookup from context is made for declares there (design.md 15), which hide the others there.
   bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
 
-  // A class specialization at the top level whose template nothing there declares: an error (one in std is std::X).
+  // A class specialization whose template nothing in its namespace declares: an error (one in std is std::X).
   void reportSpecializationsOfNothing();
+  // The global scope and every namespace in it, each one scope however many blocks open it (not the private names' scopes).
+  std::vector<Scope*> everyNamespace();
 
   Lookup lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);

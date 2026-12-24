@@ -1,0 +1,2 @@
+private i32 weigh(const char*) { return 1000; }
+i32 shopCounts() { return weigh("a") + weigh(3); }

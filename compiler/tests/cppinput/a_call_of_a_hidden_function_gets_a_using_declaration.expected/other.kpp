@@ -1,0 +1,3 @@
+static_assert(base::lib::Parted<base::wide::Four<i32>>);
+namespace base { private i32 others() { return lib::lengthOf(1) + lib::depthOf(1) + widthOf(1); } }
+i32 others() { return base::others(); }

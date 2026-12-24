@@ -1,0 +1,18 @@
+// spec: a member function defined outside its class with no return type is an error that says so: only a constructor has none, and its name is its class's own, whether the class is named by its name, by an alias or by a specialization's
+// error: member_defined_outside_without_a_return_type_is_error.kpp:11: error: Box::get has no return type: only a constructor has none, and its name is its class's
+// error: member_defined_outside_without_a_return_type_is_error.kpp:12: error: Box::set has no return type: only a constructor has none, and its name is its class's
+// error: member_defined_outside_without_a_return_type_is_error.kpp:13: error: Cup::get has no return type: only a constructor has none, and its name is its class's
+struct Box { void get(); void set(); Box(i32 a); i32 a; };
+template<typename T>
+struct Cup { void get(); T a = T(1); };
+using Alias = Box;
+
+Alias::Box(i32 a) : a(a) {}
+Box::get() { this.a = 2; }
+Alias::set() { this.a = 3; }
+template<> Cup<i32>::get() { this.a = 2; }
+
+i32 main()
+{
+  return Box(0).a;
+}

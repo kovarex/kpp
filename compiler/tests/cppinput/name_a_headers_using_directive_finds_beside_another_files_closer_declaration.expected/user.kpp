@@ -1,0 +1,26 @@
+namespace app::parser {
+// declared here, closer than the directive's Word: C++ finds this one
+i32 Word = 7;
+
+i32 use()
+{
+  Cursor cursor;
+  lexit::TokenType type = cursor.type();
+  switch (type) {
+    case lexit::Number:
+      return lexit::kind() * 10 + 2;
+    case Invalid, lexit::Word, Assign:
+      return 0;
+  }
+  return 0;
+}
+
+i32 word() { return Word; }
+i32 identified(const Cursor &cursor) { return cursor.own_id() * 10 + lexit::id; }
+}  // namespace app::parser
+
+namespace app::parser {
+enum class Shape { Number, Word = 6 };
+enum Plain { Invalid2, Assign2 = lexit::Number };
+i32 shape() { return i32(Shape::Word) + i32(Assign2); }
+}  // namespace app::parser

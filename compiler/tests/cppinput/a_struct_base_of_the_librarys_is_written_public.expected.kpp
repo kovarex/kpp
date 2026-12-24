@@ -1,0 +1,45 @@
+// cppinput: a struct that is written as a class keeps its base public where the base's name is written anew, a trait of the library's
+template <class T>
+struct Value
+{
+	T storage;
+	implicit operator const T&() const { return this->storage; }
+};
+template <class T, bool Exclude = false>
+class Const : public std::Conditional<std::isIntegral<T> || std::isEnum<T>, Value<T>, T>
+{
+public:
+	Const() = delete;
+	implicit Const(T t) : super{t} {}
+	i32 read() const { return this->reads; }
+private:
+	i32 reads = 5;
+};
+struct Named { i32 name = 7; };
+class Row : public std::Vector<i32>, public Named
+{
+public:
+	Row() : std::Vector<i32>{1, 2} {}
+	i32 sum() const { return this->hidden; }
+private:
+	i32 hidden = 3;
+};
+template <typename Container, typename Key>
+Container::mapped_type getOr(const Container& map, const Key& key)
+{
+	auto it = map.find(key);
+	return it == map.end() ? Container::mapped_type{} : it->second;
+}
+i32 main()
+{
+	Const<std::Map<std::String, i32>> c{std::Map<std::String, i32>{{"a", 3}}};
+	Const<i32> i{4};
+	Row row;
+	std::Vector<i32>& cells = row;
+	i32 bad = 0;
+	if (getOr(c, "a") != 3 || getOr(c, "b") != 0 || i != 4 || c.read() != 5)
+		bad += 1;
+	if (cells.size() != 2 || row.name != 7 || row.sum() != 3)
+		bad += 2;
+	return bad;
+}

@@ -1,0 +1,36 @@
+// spec: the primary template, its partial and its full specialization each have a nested class of one name, whose members are defined outside: each class gets its own (a static data member of the partial one was the primary's value, silently), with no order of the definitions deciding. Every line is clang's and g++'s output of the C++ twin
+template<typename T> struct Box
+{
+  struct Result { i32 f() const; static i32 count; i32 g() const; };
+  template<typename U> struct Inner { i32 h() const; };
+};
+template<typename T> struct Box<T*>
+{
+  struct Result { i32 f() const; static i32 count; i32 g() const { return 20; } };
+  template<typename U> struct Inner { i32 h() const; };
+  template<typename U> struct Inner<U*> { i32 h() const; };
+};
+template<> struct Box<bool>
+{
+  struct Result { i32 f() const; static i32 count; i32 g() const; };
+  template<typename U> struct Inner { i32 h() const; };
+};
+template<typename T> i32 Box<T>::Result::f() const { return 1; }
+template<typename T> i32 Box<T>::Result::count = 3;
+template<typename T> i32 Box<T>::Result::g() const { return 5; }
+template<typename T> template<typename U> i32 Box<T>::Inner<U>::h() const { return 6; }
+i32 Box<bool>::Result::f() const { return 7; }
+i32 Box<bool>::Result::count = 8;
+i32 Box<bool>::Result::g() const { return 9; }
+template<typename U> i32 Box<bool>::Inner<U>::h() const { return 10; }
+template<typename T> i32 Box<T*>::Result::f() const { return 2; }
+template<typename T> i32 Box<T*>::Result::count = 4;
+template<typename T> template<typename U> i32 Box<T*>::Inner<U>::h() const { return 11; }
+template<typename T> template<typename U> i32 Box<T*>::Inner<U*>::h() const { return 12; }
+i32 main()
+{
+  std::println(Box<i32>::Result().f(), " ", Box<i32>::Result::count, " ", Box<i32>::Result().g(), " ", Box<i32>::Inner<i32>().h());
+  std::println(Box<bool>::Result().f(), " ", Box<bool>::Result::count, " ", Box<bool>::Result().g(), " ", Box<bool>::Inner<i32>().h());
+  std::println(Box<i32*>::Result().f(), " ", Box<i32*>::Result::count, " ", Box<i32*>::Result().g(), " ", Box<i32*>::Inner<i32>().h(), " ", Box<i32*>::Inner<i32*>().h());
+  return 0;
+}

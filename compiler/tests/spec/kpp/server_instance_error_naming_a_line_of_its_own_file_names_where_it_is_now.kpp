@@ -1,0 +1,104 @@
+// spec: a compile server's build after an edit that moves the lines of a file gives a kept error of an instance that names a place in the instance's own file, written `line N` (`no sized takes (int32*): with T = int32, its constraints are not satisfied (line 3)`, the instance not checked again), the place's line now, as a build from scratch does: a function added above the candidate, then comments, then the candidate's own line edited (which makes the build one from scratch). Until 2026-12-14 such a place, not marked as a place in another file is (`sized.kpp:3`), kept its line: the server's build said `(line 3)` where a build from scratch said `(line 8)` (found by the compile server's edit fuzzer, seed 111)
+//--- step: a call that no candidate takes, in an instance
+i32 main()
+{
+  std::println(measure<i32>());
+  return 0;
+}
+// error: its constraints are not satisfied (line 3) (in T = int32)
+//--- file: sized.kpp
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+
+template<typename T>
+i32 measure()
+{
+  T value = 0;
+  return sized(&value);
+}
+//--- step: a function added above the candidate
+i32 main()
+{
+  std::println(measure<i32>());
+  return 0;
+}
+// error: its constraints are not satisfied (line 8) (in T = int32)
+//--- file: sized.kpp
+i32 limit()
+{
+  return 100;
+}
+
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+
+template<typename T>
+i32 measure()
+{
+  T value = 0;
+  return sized(&value);
+}
+//--- step: comments added above it
+i32 main()
+{
+  std::println(measure<i32>());
+  return 0;
+}
+// error: its constraints are not satisfied (line 10) (in T = int32)
+//--- file: sized.kpp
+i32 limit()
+{
+  return 100;
+}
+
+// the size of a large object
+// (the constraint keeps the small ones out)
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+
+template<typename T>
+i32 measure()
+{
+  T value = 0;
+  return sized(&value);
+}
+//--- step: the candidate's line edited
+i32 main()
+{
+  std::println(measure<i32>());
+  return 0;
+}
+// error: its constraints are not satisfied (line 10) (in T = int32)
+//--- file: sized.kpp
+i32 limit()
+{
+  return 100;
+}
+
+// the size of a large object
+// (the constraint keeps the small ones out)
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* object)
+{
+  return sizeof(*object);
+}
+
+template<typename T>
+i32 measure()
+{
+  T value = 0;
+  return sized(&value);
+}

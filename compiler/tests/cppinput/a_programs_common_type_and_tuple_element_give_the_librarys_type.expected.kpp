@@ -1,0 +1,104 @@
+// cppinput: a program's specialization of std::CommonTypeOf or std::TupleElement gives its `type` as the library's own classes
+// do in kpp: as Type, which std::CommonType, `std::CommonType<...>` and a structured binding read. The common types
+// of ceres' Jet ("'std::CommonTypeOf' is not declared") and the tuple elements of nlohmann::json's items ("TupleElement has no
+// member 'Type'"). A tuple_element's number is an i32, as the library's: one for each `size_t N` was for none of them.
+
+namespace ceres
+{
+template<typename T, i32 N> struct Jet
+{
+  T a = T();
+};
+} // namespace ceres
+
+template<typename T, typename U, i32 N>
+struct std::CommonTypeOf<T, ceres::Jet<U, N>> {
+  using Type = ceres::Jet<std::CommonType<T, U>, N>;
+};
+
+template<typename T, i32 N, typename U>
+struct std::CommonTypeOf<ceres::Jet<T, N>, U> {
+  using Type = ceres::Jet<std::CommonType<T, U>, N>;
+};
+
+template<typename T, typename U, i32 N>
+struct std::CommonTypeOf<ceres::Jet<T, N>, ceres::Jet<U, N>> {
+  using Type = ceres::Jet<std::CommonType<T, U>, N>;
+};
+
+struct Meters
+{
+  i32 type = 1; // (a member of the name)
+};
+struct Feet
+{
+};
+template<> struct std::CommonTypeOf<Meters, Feet>
+{
+  typedef Meters Type;
+};
+
+namespace nlohmann
+{
+template<typename It> struct Item
+{
+  It it;
+};
+template<usize N, typename It, std::EnableIf<N == 0, i32> = 0> i32 get(const Item<It> &i) { return i32(*i.it); }
+template<usize N, typename It, std::EnableIf<N == 1, i32> = 0> It get(const Item<It> &i) { return i.it; }
+} // namespace nlohmann
+
+template<typename It>
+class std::TupleSize<::nlohmann::Item<It>> : public std::IntegralConstant<usize, 2>
+{
+};
+
+template<i32 N, typename It>
+class std::TupleElement<N, ::nlohmann::Item<It>>
+{
+public:
+  using Type = decltype(
+                   get<N>(std::declval <
+                          ::nlohmann::Item<It >> ()));
+};
+
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+template<usize N> i32 get(const Point &p) { return N == 0 ? p.x : p.y; }
+template<> struct std::TupleSize<Point> : std::IntegralConstant<usize, 2>
+{
+};
+template<i32 N> struct std::TupleElement<N, Point>
+{
+  typedef i32 Type;
+};
+
+// The comparison is for types whose common type is a Jet.
+template<typename T, typename U> struct IsJet : std::FalseType
+{
+};
+template<typename T, i32 N> struct IsJet<ceres::Jet<T, N>, void> : std::TrueType
+{
+};
+template<typename T, typename U, std::EnableIf<IsJet<std::CommonType<T, U>, void>::value, i32> = 0> i32 compared(const T &, const U &) { return 1; }
+template<typename T, typename U, std::EnableIf<!IsJet<std::CommonType<T, U>, void>::value, i32> = 0> i32 compared(const T &, const U &)
+{
+  return 2;
+}
+
+i32 main()
+{
+  static_assert(std::isSame<std::CommonType<f32, ceres::Jet<f64, 3>>, ceres::Jet<f64, 3>>);
+  static_assert(std::isSame<std::CommonType<const ceres::Jet<f32, 3> &, const ceres::Jet<f64, 3> &>, ceres::Jet<f64, 3>>);
+  static_assert(std::isSame<std::CommonType<Meters &, const Feet>, Meters>);
+  static_assert(std::isSame<std::CommonType<i16, long, i32>, long>);
+  static_assert(std::isSame<std::TupleElementType<1, nlohmann::Item<const char *>>, const char *>);
+  const char text[] = "A";
+  auto [code, at] = nlohmann::Item<const char *>{text};
+  auto [x, y] = Point();
+  const bool jets = compared(ceres::Jet<f64, 2>(), 1.0f) == 1 && compared(2, 1.0f) == 2;
+  return jets && x + y == 3 && code == 65 && at == text && Meters().type == 1 ? 0 : 1;
+}

@@ -1,0 +1,31 @@
+converted: m1 m2 =1 d2 | d1 
+converted: m1 m2 =1 d2 | d1 
+given: m1 m2 m3 c1 v2 =2 d2 d1 d3 b0 | d0 d1 
+given: m1 m2 m3 c1 v2 =2 d2 d1 d3 b0 | d0 d1 
+derived: m1 c1 d1 | d1 
+derived: m1 c1 d1 | d1 
+constructed: m1 m2 d2 d1 =2 m3 m4 c3 d3 d4 | d3 
+constructed: m1 m2 d2 d1 =2 m3 m4 c3 d3 d4 | d3 
+nested: m1 m2 c1 c1 v1 =1 d1 d1 d1 d2 | d0 
+nested: m1 m2 c1 c1 v1 =1 d1 d1 d1 d2 | d0 
+variable: m1 m2 m3 =2 | d3 d2 d1 | 
+variable: m1 m2 m3 =2 | d3 d2 d1 | 
+deduced: m1 m2 c1 =1 | d1 d2 d1 | 
+deduced: m1 m2 c1 =1 | d1 d2 d1 | 
+reference: m1 m2 =2 | d2 d1 | 
+reference: m1 m2 =2 | d2 d1 | 
+members: m1 m2 m3 =3 | d3 d2 d1 | 
+members: m1 m2 m3 =3 | d3 d2 d1 | 
+lists: m1 m2 m3 =3 | d3 d2 d1 | 
+lists: m1 m2 m3 =3 | d3 d2 d1 | 
+beside: m1 m2 m3 =2 | d3 d2 d1 | 
+beside: m1 m2 m3 =2 | d3 d2 d1 | 
+alternative: m1 m2 =2 | d2 d1 | 
+alternative: m1 m2 =2 | d2 d1 | 
+captured: m1 m2 =2 | d2 d1 | 
+captured: m1 m2 =2 | d2 d1 | 
+chosen: m2 =2 | d2 | 
+chosen: m2 =2 | d2 | 
+range: m1 m2 c1 i2 i1 d1 d2 | d1 
+range: m1 m2 c1 i2 i1 d1 d2 | d1 
+110103 53530353 515 42 4455

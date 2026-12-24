@@ -77,18 +77,34 @@ void withUnwindTables(std::string& text, std::string_view attributes);
 // compact unwind cannot, and without a frame record an optimized frame is none it can: that unwind information
 // was DWARF's, an FDE, which ld64.lld dropped from a ThinLTO build's objects, main's among them, whose handlers no
 // exception then reached ("unhandled exception", thread O's macOS release runs, 2026-11-13).
-void forTarget(std::string& text, const Options& options)
+// The attributes forTarget gives every function definition, after its parameter list.
+static std::string targetAttributes(const Options& options)
 {
   bool mac = options.target.mac();
   std::string attributes = mac ? " uwtable(sync)" : " uwtable";
   attributes += options.sanitizeAddress ? " sanitize_address" : options.sanitizeThread ? " sanitize_thread" : "";
   if (mac)
     attributes += options.target.arm64() ? " \"frame-pointer\"=\"non-leaf\"" : " \"frame-pointer\"=\"all\"";
-  withUnwindTables(text, attributes);
+  return attributes;
+}
+
+void forTarget(std::string& text, const Options& options)
+{
+  bool mac = options.target.mac();
+  withUnwindTables(text, targetAttributes(options));
   if (mac)
     text = withoutComdats(text);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)
     text += vptrAccessMetadata;
+}
+
+// The text of a module handed over as pieces, as its target takes it: what the back end reads where kir's module of the
+// pieces is not compiled (backend.cpp's fallbacks) and the report's file of a module it rejects.
+static std::string wholeTextOf(const ModulePieces& pieces, const Options& options)
+{
+  std::string text = pieces.text();
+  forTarget(text, options);
+  return text;
 }
 
 // The attributes go in where each definition's parameter list closes: the text grows by them once, and its parts move
@@ -181,6 +197,9 @@ void reportPassWarnings(const Options& options)
       fprintf(stderr, "%s\n", w.c_str());
   if (options.plainEnumWarnings)
     for (const std::string& w : takePlainEnumWarnings())
+      fprintf(stderr, "%s\n", w.c_str());
+  if (charSignWarningsOn())
+    for (const std::string& w : takeCharSignWarnings())
       fprintf(stderr, "%s\n", w.c_str());
 }
 
@@ -406,6 +425,10 @@ static std::vector<std::string> driverJob(const std::string& clang, const std::s
   return args;
 }
 
+// The driver is asked with a linker option where the objects' lines would be: it passes that on as it is, at the place an
+// object given there goes to.
+static constexpr std::string_view standIn = "kpp-link-objects";
+
 std::string directLinkCommand(const std::string& clang, const std::string& exe, const std::string& objects, const std::string& flags)
 {
   Sha256 key;
@@ -452,9 +475,6 @@ std::string directLinkCommand(const std::string& clang, const std::string& exe, 
     }
   if (command.empty() || placeIn(arguments) == std::string::npos)
   {
-    // The driver is asked with a linker option where the objects' lines would be: it passes that on as it
-    // is, at the place an object given there goes to.
-    static constexpr std::string_view standIn = "kpp-link-objects";
     std::string askPath = exe + ".link.ask.rsp";
     if (!write(askPath, "-Wl," + std::string(standIn) + "\n" + flags))
       return "";
@@ -497,6 +517,60 @@ std::string directLinkCommand(const std::string& clang, const std::string& exe, 
   return command;
 }
 
+std::vector<std::string> askElfLink(const std::string& clang, const std::string& exe, const std::string& flags)
+{
+  std::string askPath = exe + ".link.ask.rsp";
+  FILE* out = fopen(askPath.c_str(), "wb");
+  if (!out)
+    return {};
+  std::string asked = "-Wl," + std::string(standIn) + "\n";
+  // A file (a library) is asked for as a linker option too: the driver refuses one that is not there, and a project's C
+  // libraries are still being built when a build from nothing asks.
+  for (size_t at = 0; at < flags.size();)
+  {
+    const size_t end = std::min(flags.find('\n', at), flags.size() - 1) + 1;
+    if (flags[flags[at] == '"' ? at + 1 : at] != '-')
+      asked += "-Xlinker\n";
+    asked.append(flags, at, end - at);
+    at = end;
+  }
+  bool written = fwrite(asked.data(), 1, asked.size(), out) == asked.size();
+  written = fclose(out) == 0 && written;
+  std::vector<std::string> args = written ? driverJob(clang, askPath) : std::vector<std::string>();
+  std::error_code ec;
+  std::filesystem::remove(askPath, ec);
+  if (args.size() < 2 || std::filesystem::path(args[0]).filename() != "ld.lld" || std::count(args.begin() + 1, args.end(), standIn) != 1)
+    return {};
+  return args;
+}
+
+std::string elfLinkCommand(const std::vector<std::string>& args, const std::string& exe, const std::string& objects)
+{
+  std::string response;
+  for (size_t i = 1; i < args.size(); ++i)
+  {
+    if (args[i] == standIn)
+    {
+      response += objects;
+      continue;
+    }
+    response += '"';
+    for (char c : args[i])
+    {
+      if (c == '"' || c == '\\')
+        response += '\\';
+      response += c;
+    }
+    response += "\"\n";
+  }
+  std::string path = exe + ".link.lld.rsp";
+  FILE* out = fopen(path.c_str(), "wb");
+  if (!out)
+    return "";
+  bool written = fwrite(response.data(), 1, response.size(), out) == response.size();
+  return fclose(out) == 0 && written ? "\"" + args[0] + "\" @\"" + path + "\"" : "";
+}
+
 // A compile server's edit pieces (CodegenOptions::editPieces): the files its builds edited, in the order they were first
 // edited, each of which a debug build in pieces gives an object of its own; at most maxEditPieces (the files edited later
 // stay in their modules' program pieces).
@@ -506,6 +580,46 @@ static std::vector<std::string>& serverEditPieces()
   return paths;
 }
 constexpr size_t maxEditPieces = 64;
+
+// How codegen hands a build's modules to the back end (ModuleForm): as pieces where TPDE compiles them from kir (tpde: a
+// debug build for x86-64 Linux, or Windows where KPP_BACKEND=tpde asks, in a kpp with TPDE, below), whose reader reads
+// them where they are; both under
+// KPP_KIR=check, which compiles each way and compares (backend.cpp); as texts everywhere else (KPP_KIR=off, --emit-asm,
+// which compiles each module's text again, a check that writes nothing).
+static ModuleForm moduleFormFor(const Options& options, bool tpde)
+{
+  const char* kir = getenv("KPP_KIR");
+  std::string_view choice = kir ? kir : "";
+  if (!tpde || choice == "off" || !options.emitAsm.empty() || !options.emitLLVM.empty() || options.check)
+    return ModuleForm::Text;
+  return choice == "check" ? ModuleForm::Both : ModuleForm::Pieces;
+}
+
+// Whether TPDE takes a build of this kind (runCodegen's tpde): KPP_BACKEND's choice (tpde, llvm, clang or none) and the
+// build's target, in a kpp with TPDE and LLVM's back end in this process (inProcess: a debug build that back end takes).
+// Linux x86-64: unless KPP_BACKEND=llvm or clang. Windows x86-64 (windows, windows-gnu): where KPP_BACKEND=tpde asks for
+// it, and kir reads the modules (KPP_KIR=off or check: LLVM's, a note says; tpde-llvm writes no COFF).
+static bool tpdeTakes(const Options& options, std::string_view choice, bool inProcess)
+{
+  if (!tpdeBackend() || !inProcess || choice == "llvm" || choice == "clang" || options.target.arm64())
+    return false;
+  if (options.target.os == Target::Os::Linux)
+    return true;
+  const char* kir = getenv("KPP_KIR");
+  std::string_view kirChoice = kir ? kir : "";
+  return options.target.windows() && choice == "tpde" && kirChoice != "off" && kirChoice != "check";
+}
+
+// Whether TPDE compiles the build's modules (runCodegen's tpde, for a server's rebuild before that is known): KPP_BACKEND's
+// choice and the build's kind, as there.
+static bool tpdeCompiles(const Options& options)
+{
+  const char* backendChoice = getenv("KPP_BACKEND");
+  std::string choice = backendChoice ? backendChoice : "";
+  bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
+                   options.clangFlags.empty() && !options.viaCpp && choice != "clang";
+  return tpdeTakes(options, choice, inProcess);
+}
 
 void runCodegen(Build& build)
 {
@@ -530,12 +644,53 @@ void runCodegen(Build& build)
   unsigned modules = options.modules ? options.modules : unsigned(std::min<size_t>(parsed.size(), perThread * std::max(1u, options.threads)));
   if (!options.emitLLVM.empty())
     modules = 1;
+  auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
+  {
+    for (char& c : path)
+      if (c == '\\')
+        c = '/';
+    return path;
+  };
+  // The link's lines for the program's own flags and libraries (linkFlags).
+  auto linkFlagLines = [&]
+  {
+    std::string lines;
+    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(parsed, symbols, options.target))))
+    {
+      // A library under "C:\Program Files (x86)\..." (the Windows SDK's) stays one argument.
+      std::string one = slashes(flag);
+      lines += (one.find(' ') != std::string::npos ? "\"" + one + "\"" : one) + "\n";
+    }
+    return lines;
+  };
+  // An unoptimized program's link on Linux runs ld.lld directly (askElfLink). clang's driver is asked for ld.lld's arguments
+  // now, on a thread of its own beside codegen and the back end, with the lines the link will have after its objects' (it
+  // goes through clang where they are others then).
+  struct ElfLinkAsk
+  {
+    ~ElfLinkAsk() { wait(); }
+    void wait()
+    {
+      if (thread.joinable())
+        thread.join();
+    }
+    std::thread thread;
+    std::string flags;
+    std::vector<std::string> arguments; // (the thread's, read once it is joined)
+  } elfLinkAsk;
+  if (options.target.os == Target::Os::Linux && std::string_view(host::platformName()) == "linux" && !options.optimize && !options.viaCpp &&
+      !options.check && !options.exe.empty() && modules > 1)
+  {
+    elfLinkAsk.flags = "-o \"" + slashes(options.exe) + "\"\n" + linkFlagLines();
+    elfLinkAsk.thread = std::thread([&elfLinkAsk, clang = platformClangPath(), exe = options.exe] { elfLinkAsk.arguments = askElfLink(clang, exe, elfLinkAsk.flags); });
+  }
   auto start = Clock::now();
   // A compile server's incremental build: codegen's kept session emits again only what changed
   // (rebuildLLVM); it declines (an error, a change to the shared declarations) and the program is
   // generated in full, as when nothing is kept.
   CodegenResult cg;
   bool rebuilt = false;
+  const size_t instancesCheckedBefore = global.instancesChecked(); // (the log's count of a rebuild's)
   global.setCodeGenerated(true);
   build.codegenBehind = false;
   const unsigned pieceModules = codegenOutputModules(modules, options.debug, options.optimize); // (a debug build's modules in two pieces each)
@@ -567,7 +722,8 @@ void runCodegen(Build& build)
         logBuildNote("codegen: " + std::to_string(added.size()) + " file(s) given a program piece of their own, " + std::to_string(edits.size()) + " in all");
     }
     cg = rebuildLLVM(*build.codegen, build.changedBodies, build.movedLines, build.movedPositions, build.replacedBodies, build.addedFunctions, build.removedFunctions,
-                     build.changedLayouts, build.instancesOf, build.changedGlobals, build.droppedClasses, rebuilt, !options.check);
+                     build.changedLayouts, build.instancesOf, build.changedGlobals, build.removedConstants, build.changedEnums, build.droppedClasses, rebuilt,
+                     !options.check, moduleFormFor(options, tpdeCompiles(options)));
     logBuildNote(!rebuilt              ? "codegen: rebuildLLVM declined (" + cg.declined + "), the program generated in full"
                  : cg.failed()        ? "codegen: the session kept across " + std::to_string(cg.errors.size() + cg.hiddenErrors) + " error(s), " +
                                             std::to_string(cg.emittedAgain) + " function(s) emitted again"
@@ -611,6 +767,10 @@ void runCodegen(Build& build)
   // personalities by itself, the others DWARF's FDEs (forTarget; ltoLinkFlags for a ThinLTO link's back end).
   std::string compileFlags = functionSections ? "-ffunction-sections -fdata-sections -ffp-contract=off -fverify-intermediate-code"
                                               : "-ffp-contract=off -fverify-intermediate-code";
+  // (LLVM's reader would run the verifier once more, for debug information of older versions than kpp writes: UpgradeDebugInfo,
+  // as the back end in kpp leaves it out, backend.cpp)
+  if (!xcodeToolchain())
+    compileFlags += " -mllvm -disable-auto-upgrade-debug-info";
   if (options.target.mac())
     compileFlags += " -femit-compact-unwind-non-canonical";
   // An unoptimized module's jumps in their long form at once (-mrelax-all), as the back end in kpp
@@ -638,7 +798,8 @@ void runCodegen(Build& build)
   struct ModuleFailure
   {
     unsigned module;
-    int rc; // clang's exit code; 0: LLVM's back end in this process; -1: kpp's C++ back end (--via-cpp)
+    int rc; // clang's exit code; 0: LLVM's back end in this process; -1: kpp's C++ back end (--via-cpp); -2: --verify-incremental's
+            // check of a module's identity (unchangedObject)
     std::string path, output;
   };
   std::vector<ModuleFailure> moduleFailures;
@@ -666,7 +827,8 @@ void runCodegen(Build& build)
   // TPDE compiles the modules LLVM's back end in this process would for Linux x86-64 (a debug build: backend.cpp,
   // third_party/tpde) in a kpp that has it, LLVM the functions TPDE does not take; KPP_BACKEND=llvm leaves them all to
   // LLVM (the comparison). KPP_BACKEND=tpde asks for TPDE: an error in a kpp without it, and a note in a build TPDE does
-  // not compile. Its objects are not LLVM's, so their hash says which made them.
+  // not compile. For Windows x86-64 TPDE compiles them only where KPP_BACKEND=tpde asks (its functions have no CodeView:
+  // docs/compile-speed.md, "The back end"). Its objects are not LLVM's, so their hash says which made them.
   const bool tpdeAsked = backendChoice && std::string(backendChoice) == "tpde";
   if (tpdeAsked && !tpdeBackend())
   {
@@ -674,18 +836,43 @@ void runCodegen(Build& build)
     codegenExit = 1;
     return;
   }
-  const bool llvmAsked = backendChoice && std::string(backendChoice) == "llvm";
-  const bool tpde = tpdeBackend() && !llvmAsked && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
+  const bool tpde = tpdeTakes(options, backendChoice ? backendChoice : "", inProcess);
   if (tpdeAsked && !tpde)
-    report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux x86-64 without --clang-flags; this one is %s\n",
-           inProcess ? "LLVM's" : "clang's");
+  {
+    const char* kir = getenv("KPP_KIR");
+    if (inProcess && options.target.windows() && !options.target.arm64() && kir && (std::string(kir) == "off" || std::string(kir) == "check"))
+      report("note: KPP_BACKEND=tpde: TPDE compiles a windows build from kir alone; with KPP_KIR=%s this one is LLVM's\n", kir);
+    else
+      report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux or windows x86-64 without --clang-flags; this one is %s\n",
+             inProcess ? "LLVM's" : "clang's");
+  }
   TpdeCounts tpdeCounts;
+  // KPP_TEST_SPLIT_COFF=1 (spec kpp/coff_halves_merged): a Windows target's module that LLVM compiles in this process is
+  // two objects of its functions merged into one (BackendOptions::splitCoff), as TPDE's and LLVM's will be; =whole, the
+  // module prepared so and compiled as one object, the split's comparison. Such an object is not the plain build's, so its
+  // hash says so.
+  const char* splitChoice = getenv("KPP_TEST_SPLIT_COFF");
+  using SplitCoff = BackendOptions::SplitCoff;
+  const SplitCoff splitCoff = !splitChoice || !*splitChoice || !inProcess || !options.target.windows() || tpde ? SplitCoff::Off
+                              : std::string_view(splitChoice) == "whole"                                         ? SplitCoff::Whole
+                                                                                                                  : SplitCoff::Split;
+  // KPP_TEST_FUNCLET_LAYOUT=1 (spec kpp/tpde_windows_funclet_layout): with TPDE on a Windows target, each module's functions
+  // with Windows' exception-handling pads are analyzed as TPDE analyzes a function and checked, before TPDE compiles
+  // (BackendOptions::funcletLayoutCheck). Its notes are no plain build's, so its hash says so.
+  const char* funcletChoice = getenv("KPP_TEST_FUNCLET_LAYOUT");
+  const bool funcletLayoutCheck = tpde && options.target.windows() && funcletChoice && *funcletChoice;
+  // KPP_TEST_UNPLACED_VARIABLES=1 (spec kpp/tpde_debug_info_places_declared_addresses): with TPDE and --debug-info, a warning
+  // names each variable of TPDE's functions its debug information gives no place (BackendOptions::unplacedVariables). Its
+  // warnings are no plain build's, so its hash says so.
+  const char* unplacedChoice = getenv("KPP_TEST_UNPLACED_VARIABLES");
+  const bool unplacedVariables = tpde && unplacedChoice && *unplacedChoice;
   // KPP_TEST_BROKEN_MODULE=K (run_tests' "rejected module"): module K gets a function LLVM's verifier
   // rejects (a use its definition does not dominate), as an IR bug of kpp's would be.
   // KPP_TEST_BROKEN_ASM=K: module K gets an instruction the assembler rejects, which the verifier
   // passes and only the back end finds (LLVM's diagnostics, not its verifier).
   const char* brokenModule = getenv("KPP_TEST_BROKEN_MODULE");
   const char* brokenAsm = getenv("KPP_TEST_BROKEN_ASM");
+  const std::string attributes = textForTarget ? targetAttributes(options) : std::string(); // (forTarget's, which pieces have not)
   // KPP_TEST_STOP_AFTER_OBJECT=1 (linux_host's "an interrupted build" in CI): the process ends at once when a module's new
   // object is written, before its hash file, as a build cut short there (Ctrl+C, a crash, a killed server) ends.
   const char* stopAfterObject = getenv("KPP_TEST_STOP_AFTER_OBJECT");
@@ -713,7 +900,7 @@ void runCodegen(Build& build)
     // --verify-incremental reported the patched kept object "not what its compile gives", 2026-11-21)
     std::error_code cwdError;
     objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
-                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + " in " + std::filesystem::current_path(cwdError).string();
+                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + (splitCoff == SplitCoff::Split ? " split-coff" : splitCoff == SplitCoff::Whole ? " split-coff-whole" : "") + (funcletLayoutCheck ? " funclet-layout-check" : "") + (unplacedVariables ? " unplaced-variables" : "") + " in " + std::filesystem::current_path(cwdError).string();
   }
   std::vector<std::string> objectCacheKeys(outputModules);
   std::atomic<int> sharedHits{0};
@@ -728,16 +915,22 @@ void runCodegen(Build& build)
   }
   std::atomic<int> versionHits{0}, versionsKept{0};
   // keepOld: the object being replaced goes to the versions (not one whose line tables a build patches in place).
-  auto unchangedObject = [&](size_t k, std::string& text, const char* level, std::string& hashText, bool keepOld)
+  // pieces: a module handed over as pieces (its text empty), whose identity stands for its text's hash, with the attributes
+  // forTarget would have written into it (ModulePieces::identity: its definitions' hashes were taken when they were made).
+  auto unchangedObject = [&](size_t k, std::string& text, ModulePieces* pieces, const char* level, std::string& hashText, bool keepOld)
   {
+    std::string& tail = pieces ? pieces->tail : text;
     if (brokenModule && std::to_string(k) == brokenModule)
-      text += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
+      tail += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
     if (brokenAsm && std::to_string(k) == brokenAsm)
-      text += "\nmodule asm \"kpp_no_such_instruction\"\n";
+      tail += "\nmodule asm \"kpp_no_such_instruction\"\n";
     // A module whose text (and optimisation level) did not change keeps its object file. The text is hashed sixteen
     // bytes a step (NameHash): FNV-1a a byte at a time took 1.37 s of CPU over the game's 32 Linux debug modules
     // (1,324 MB, one thread), NameHash 0.32 s (2026-11-29). What follows it is a few bytes: FNV.
-    uint64_t h = NameHash::hash(text.data(), text.size());
+    uint64_t h = pieces ? pieces->identity() : NameHash::hash(text.data(), text.size());
+    if (pieces)
+      for (unsigned char c : attributes)
+        h = (h ^ c) * 1099511628211ull;
     for (const char* c = level; *c; ++c)
       h = (h ^ (unsigned char)*c) * 1099511628211ull;
     for (unsigned char c : options.clangFlags)
@@ -750,14 +943,41 @@ void runCodegen(Build& build)
     if (tpde) // (TPDE is this kpp's own copy, patched with it: another kpp may compile the same text otherwise)
       for (unsigned char c : "tpde " + objectcache::stamp(compilerPath()))
         h = (h ^ c) * 1099511628211ull;
+    if (splitCoff != SplitCoff::Off)
+      for (unsigned char c : std::string_view(splitCoff == SplitCoff::Split ? "split-coff" : "split-coff-whole"))
+        h = (h ^ c) * 1099511628211ull;
+    if (funcletLayoutCheck)
+      for (unsigned char c : std::string_view("funclet-layout-check"))
+        h = (h ^ c) * 1099511628211ull;
+    if (unplacedVariables)
+      for (unsigned char c : std::string_view("unplaced-variables"))
+        h = (h ^ c) * 1099511628211ull;
     hashText = std::to_string(h);
     std::error_code ec;
     std::string hashPath = options.exe + "." + std::to_string(k) + ".hash";
+    // --verify-incremental (a compile server's build checked against one from scratch, which compares their hash files) of
+    // a module handed over as its pieces: its hash file has its text's hash too, written out of the pieces, so that the
+    // check compares the texts, and a module whose identity is the last build's while its text is not fails the build
+    // (its object would have been kept, silently).
+    if (pieces && options.verifyIncremental)
+    {
+      std::string rendered = wholeTextOf(*pieces, options);
+      std::string withText = hashText + " text " + std::to_string(NameHash::hash(rendered.data(), rendered.size()));
+      std::string stored = readWholeFile(hashPath);
+      if (stored != withText && stored.starts_with(hashText + " text "))
+      {
+        ++failures;
+        std::lock_guard lock(moduleFailuresMutex);
+        moduleFailures.push_back({unsigned(k), -2, hashPath, "the object of its last text would have been kept"});
+      }
+      hashText = withText;
+    }
     if (readWholeFile(hashPath) == hashText && std::filesystem::exists(objects[k], ec))
     {
       ++cached;
       return true;
     }
+    build.objectsChanged = true; // (until a link takes them: a build that stops at an error leaves them to the next one's)
     // Its object is replaced now (fetched from the shared cache or compiled): its hash file goes first, and the new one is
     // written once the new object is whole, so that a build cut short in between (Ctrl+C, a crash, a compile server that
     // died) leaves no object under another text's hash. Until 2026-12-02 the old hash stayed beside the new object, and
@@ -803,7 +1023,9 @@ void runCodegen(Build& build)
     // with nothing in them).
     if (!objectCacheDir.empty())
     {
-      objectCacheKeys[k] = objectcache::key(text, std::string(level) + " " + objectCacheFlags + " module " + std::to_string(k), objectCacheCompiler);
+      std::string rendered = pieces ? wholeTextOf(*pieces, options) : std::string(); // (the cache is keyed by the text: KPP_OBJECT_CACHE alone)
+      objectCacheKeys[k] = objectcache::key(pieces ? rendered : text, std::string(level) + " " + objectCacheFlags + " module " + std::to_string(k),
+                                            objectCacheCompiler);
       if (objectcache::fetch(objectCacheDir, objectCacheKeys[k], objects[k]) && writeFile(hashPath, hashText))
       {
         ++cached;
@@ -840,7 +1062,10 @@ void runCodegen(Build& build)
   };
   // Module k compiled by LLVM's back end in this process; its text is written next to the executable
   // only when LLVM rejects it, for the report.
-  auto compileInProcess = [&](size_t k, const std::string& text, const std::string& hashText)
+  // Module k's text, compiled from pieces alone (its text empty), or both (KPP_KIR=check), by LLVM's back end in this process
+  // (backend.cpp: TPDE's from kir where it compiles them); its text, written out of its pieces where it had none, is written
+  // next to the executable only when the back end rejects it, for the report.
+  auto compileInProcess = [&](size_t k, const std::string& text, const std::string& hashText, const ModulePieces* pieces)
   {
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
     std::string object, error;
@@ -850,12 +1075,19 @@ void runCodegen(Build& build)
     backend.functionSections = functionSections;
     backend.tpde = tpde;
     backend.counts = &tpdeCounts;
+    backend.splitCoff = splitCoff;
+    backend.funcletLayoutCheck = funcletLayoutCheck;
+    backend.unplacedVariables = unplacedVariables;
+    backend.pieces = pieces && !pieces->head.empty() ? pieces : nullptr;
+    backend.attributes = attributes;
+    if (backend.pieces)
+      backend.wholeText = [&options, pieces] { return wholeTextOf(*pieces, options); };
     bool compiled = compileModule(text, backend, object, error);
     if (compiled && !writeFile(objects[k], object))
       error = "cannot write " + objects[k];
     if (!compiled || !error.empty())
     {
-      writeFile(llPath, text); // (the text LLVM rejected, for the report)
+      writeFile(llPath, text.empty() && backend.pieces ? wholeTextOf(*pieces, options) : text); // (the text LLVM rejected, for the report)
       moduleFailed(k, 0, llPath, error);
     }
     else
@@ -890,7 +1122,7 @@ void runCodegen(Build& build)
         (options.keepGoing || !global.hasCheckerErrors()))
     {
       backEnd = std::make_unique<BackEndPool>(options.threads, std::max(1u, options.threads / 2)); // (half of them while codegen runs: BackEndPool)
-      stream.piece = [&](unsigned k, std::string&& text)
+      stream.piece = [&](unsigned k, std::string&& text, ModulePieces* pieces)
       {
         if (!handedOver[k])
         {
@@ -901,14 +1133,15 @@ void runCodegen(Build& build)
           found.object = !ec;
         }
         handedOver[k] = 1;
-        size_t weight = text.size(); // (the largest first: BackEndPool)
-        backEnd->push([&, k, text = std::move(text)]() mutable
+        size_t weight = pieces ? pieces->size() : text.size(); // (the largest first: BackEndPool)
+        std::shared_ptr<ModulePieces> kept = pieces ? std::make_shared<ModulePieces>(std::move(*pieces)) : nullptr;
+        backEnd->push([&, k, text = std::move(text), kept]() mutable
         {
           std::string hashText;
-          if (textForTarget)
+          if (textForTarget && !text.empty())
             forTarget(text, options);
-          if (!unchangedObject(k, text, level, hashText, true))
-            compileInProcess(k, text, hashText);
+          if (!unchangedObject(k, text, text.empty() ? kept.get() : nullptr, level, hashText, true))
+            compileInProcess(k, text, hashText, kept.get());
         }, true, weight);
       };
     }
@@ -942,6 +1175,7 @@ void runCodegen(Build& build)
                                   .sanitizeUndefined = options.sanitizeUndefined,
                                   .sanitizeOverflow = options.sanitizeOverflow,
                                   .sanitizeThread = options.sanitizeThread,
+                                  .sanitizeAddress = options.sanitizeAddress,
                                   .coverage = options.coverage,
                                   .debugInfo = options.debugInfo,
                                   .generatedSources = generatedSources,
@@ -949,8 +1183,22 @@ void runCodegen(Build& build)
                                   .optimize = options.optimize != 0, // (resolved to 0 or 1 by now)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
-                                  .foldInstances = !options.noFold && !options.viaCpp}; // (C++'s compiler gets each instance)
+                                  .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
+                                  .form = moduleFormFor(options, tpde)};
     global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
+    // qualifiednameof's alias table, made beside the emission's start, where its first asker made it while the other emitters
+    // that asked waited. Not where the emitters record what each function read (a compile server's: the first asker's).
+    struct AliasNames
+    {
+      std::thread thread;
+      ~AliasNames()
+      {
+        if (thread.joinable())
+          thread.join();
+      }
+    } aliasNames;
+    if (!GlobalScope::recordsDependencies())
+      aliasNames.thread = std::thread([&global] { global.prepareAliasNames(); });
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
     if (backEnd)
@@ -971,10 +1219,12 @@ void runCodegen(Build& build)
   else if (build.moduleBytes.size() != cg.modules.size())
     build.moduleBytes.assign(cg.modules.size(), 0);
   size_t irBytes = cg.ir.size();
+  // (a module handed over as pieces: theirs, the size of its text)
+  auto handedBytes = [&](size_t k) { return k < cg.pieces.size() && !cg.pieces[k].head.empty() ? cg.pieces[k].size() : cg.modules[k].size(); };
   for (size_t k = 0; k < cg.modules.size(); ++k)
   {
     if (cg.changedModules.empty() || cg.changedModules[k])
-      build.moduleBytes[k] = cg.modules[k].size();
+      build.moduleBytes[k] = handedBytes(k);
     irBytes += build.moduleBytes[k];
   }
   report("codegen: %.3f s, %zu functions, %zu structs, %zu bytes of IR in %zu module(s)\n", t, cg.functions, cg.structs, irBytes,
@@ -987,6 +1237,10 @@ void runCodegen(Build& build)
   // could not tell from its own) reads after its cause (2026-11-17, kovarex: "codegen does not support a member
   // access on a non-class object" came before "E has no member 'str'").
   size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked);
+  // (a compile server's rebuild: the class instances it checked, those made since the last build unless an edit could change what
+  // the others' checks say, GlobalScope::forgetInstanceChecks)
+  if (rebuilt)
+    logBuildNote("checks: " + std::to_string(global.instancesChecked() - instancesCheckedBefore) + " class instance(s) checked");
   // A failure in the test runner's own text (`<tests>.kpp`) beside the checker's errors follows from one of them: its
   // __kppEqual given a check's operands that no operator compares, which the checker reported at the check
   // (2026-11-21, kovarex: "the <tests>.kpp is weird").
@@ -998,7 +1252,7 @@ void runCodegen(Build& build)
     codegenExit = 1;
   // A debugValue() the debugger cannot compute is the build's error, in every build and the language
   // server's check (docs/debugging.md, "debugValue").
-  for (const std::string& error : debugValueErrors(global, symbols, cg.debugValueClasses))
+  for (const std::string& error : debugValueErrors(global, symbols, cg.debugValueClasses, options.threads))
   {
     fprintf(stderr, "%s\n", global.withAliasNames(error).c_str());
     codegenExit = 1;
@@ -1168,9 +1422,11 @@ void runCodegen(Build& build)
     for (const std::unique_ptr<ParsedFile>& p : parsed)
       files.push_back(p.get());
     std::vector<std::string> problems;
-    std::string natvis = makeNatvis(files, global, symbols, cg.debugClasses, problems);
+    std::string natvis = makeNatvis(files, global, symbols, cg.debugClasses ? *cg.debugClasses : std::vector<DebugClass>(), problems);
     for (const std::string& problem : problems)
       fprintf(stderr, "warning: natvis: %s\n", problem.c_str());
+    if (readWholeFile(natvisPath(options)) != natvis)
+      build.objectsChanged = true; // (the link takes it as it does an object)
     if (!writeFile(natvisPath(options), natvis))
       fprintf(stderr, "error: cannot write %s\n", natvisPath(options).c_str());
     // The program's own .natvis files, one path a line, for what cannot read them out of the PDB: Visual
@@ -1275,13 +1531,6 @@ void runCodegen(Build& build)
   auto linkLines = [&](const std::string& output = std::string(), bool asmOnly = false)
   {
     LinkLines lines;
-    auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
-    {
-      for (char& c : path)
-        if (c == '\\')
-          c = '/';
-      return path;
-    };
     for (const std::string& o : objects)
     {
       std::error_code ec;
@@ -1323,12 +1572,7 @@ void runCodegen(Build& build)
     for (const std::string& flag : splitFlags(ltoLinkFlags(options)))
       response += flag + "\n";
     placeSanitizerRuntime(options);
-    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(parsed, symbols, options.target))))
-    {
-      // A library under "C:\Program Files (x86)\..." (the Windows SDK's) stays one argument.
-      std::string one = slashes(flag);
-      response += (one.find(' ') != std::string::npos ? "\"" + one + "\"" : one) + "\n";
-    }
+    response += linkFlagLines();
     return lines;
   };
   // An MSVC link that is no LTO's runs link.exe directly (directLinkCommand). Its command is asked for now, on
@@ -1399,20 +1643,35 @@ void runCodegen(Build& build)
       writeFile(objects[k], written);
     }
   };
+  // A module handed over as its pieces lets them go once its object is done, on the thread that did it: they hold the last
+  // reference to most definitions' texts (codegen's own went at assembly), which the build's end would otherwise free one
+  // after another, before the link.
+  struct ReleasePieces
+  {
+    std::vector<ModulePieces>& pieces;
+    size_t k;
+    ~ReleasePieces()
+    {
+      if (k < pieces.size())
+        pieces[k] = ModulePieces();
+    }
+  };
   auto compileEnd = [&](size_t k)
   {
+    ReleasePieces release{cg.pieces, k};
     if (!cg.changedModules.empty() && !cg.changedModules[k])
     {
       ++cached; // not assembled again: its text and object are the last build's (checked before rebuildLLVM ran)
       return;
     }
     std::string hashText;
-    if (textForTarget)
+    ModulePieces* pieces = k < cg.pieces.size() && !cg.pieces[k].head.empty() ? &cg.pieces[k] : nullptr;
+    if (textForTarget && !cg.modules[k].empty())
       forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
     // A text that changed only in its lines (an edit moved them: debug lines, assert lines): the kept object's line tables and
     // assert lines patched, as the edit's line maps say (kovarex, 2026-11-10), its hash file written once it is.
     const bool patchable = k < cg.linesOnlyModules.size() && cg.linesOnlyModules[k] && !build.lineMaps.empty() && options.target.windows() && !options.viaCpp;
-    if (unchangedObject(k, cg.modules[k], level, hashText, !patchable))
+    if (unchangedObject(k, cg.modules[k], cg.modules[k].empty() ? pieces : nullptr, level, hashText, !patchable))
       return;
     if (patchable)
     {
@@ -1431,7 +1690,7 @@ void runCodegen(Build& build)
     }
     if (inProcess)
     {
-      compileInProcess(k, cg.modules[k], hashText);
+      compileInProcess(k, cg.modules[k], hashText, pieces);
       return;
     }
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
@@ -1479,11 +1738,15 @@ void runCodegen(Build& build)
     std::vector<size_t> again;
     for (size_t k = 0; k < cg.modules.size(); ++k)
       if (k < cg.streamed.size() && cg.streamed[k])
+      {
+        if (k < cg.pieces.size())
+          backEnd->push([&, k] { cg.pieces[k] = ModulePieces(); }, false, 0); // (the end's pieces of the one compiled: ReleasePieces)
         continue;
+      }
       else if (handedOver[k])
         again.push_back(k);
       else
-        backEnd->push([&, k] { compileEnd(k); }, false, cg.modules[k].size());
+        backEnd->push([&, k] { compileEnd(k); }, false, handedBytes(k));
     writeNatvis(); // (while they compile)
     if (!again.empty())
     {
@@ -1502,7 +1765,7 @@ void runCodegen(Build& build)
               ++f;
       }
       for (size_t k : again)
-        backEnd->push([&, k] { compileEnd(k); }, false, cg.modules[k].size());
+        backEnd->push([&, k] { compileEnd(k); }, false, handedBytes(k));
     }
     backEnd->wait();
   }
@@ -1548,7 +1811,9 @@ void runCodegen(Build& build)
       said += "\n  " + line;
       ++lines;
     }
-    std::string who = f.rc < 0 ? "module " + std::to_string(f.module) + " was not written as C++ (--via-cpp)"
+    std::string who = f.rc == -2 ? "module " + std::to_string(f.module) + "'s identity is the last build's and its text is not (ModulePieces::identity; "
+                                   "--verify-incremental)"
+                      : f.rc < 0 ? "module " + std::to_string(f.module) + " was not written as C++ (--via-cpp)"
                       : f.rc ? "clang rejected module " + std::to_string(f.module) + " (exit " + std::to_string(f.rc) + ")"
                            : "LLVM's back end rejected module " + std::to_string(f.module);
     fprintf(stderr, "%s: error: %s%s\n", f.path.c_str(), who.c_str(), said.empty() ? " and said nothing" : said.c_str());
@@ -1600,6 +1865,9 @@ void runCodegen(Build& build)
                             : linkAsk.asked && linkAsk.lines.objects == lines.objects && linkAsk.lines.flags == lines.flags
                               ? linkAsk.command
                               : directLinkCommand(clang, options.exe, lines.objects, lines.flags);
+  elfLinkAsk.wait();
+  if (!elfLinkAsk.arguments.empty() && elfLinkAsk.flags == lines.flags)
+    linkCommand = elfLinkCommand(elfLinkAsk.arguments, options.exe, lines.objects);
   if (linkCommand.empty()) // (--toolchain xcode: Xcode's clang, which runs Apple's linker)
     linkCommand = "\"" + platformClangPath() + "\" @\"" + responsePath + "\"";
   std::string link = linkCommand;
@@ -1640,7 +1908,21 @@ void runCodegen(Build& build)
   {
     if (asmFromLink)
       asmLink(asmLinkCommand);
-    deferLinkCommand(options, link);
+    // A program whose objects and link are the last link's (a comment, a type that nothing uses yet) is as that link left it.
+    std::string asked = link + "\n" + lines.objects + lines.flags + environmentBlock();
+    for (const std::string& argument : elfLinkAsk.arguments)
+      asked += argument + "\n";
+    std::error_code ec;
+    auto written = [&] { return std::filesystem::last_write_time(options.exe + ".link.command", ec); };
+    if (build.objectsChanged || build.lastLink != asked || build.lastLinkWritten != written() || options.keepGoing)
+    {
+      deferLinkCommand(options, link);
+      build.objectsChanged = false;
+      build.lastLink = std::move(asked);
+      build.lastLinkWritten = written();
+    }
+    else
+      logBuildNote("the link's objects and arguments are the last link's: none to do");
     report("clang:   %.3f s (%s, %zu modules on %u threads, %d unchanged%s) + link deferred\n", compileTime, level, cg.modules.size(),
            options.threads, cached.load(), during.c_str());
     return;

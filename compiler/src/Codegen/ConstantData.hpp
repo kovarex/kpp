@@ -73,6 +73,9 @@
     // What a reference of static storage initialized by value holds when that is an object of static
     // storage the interpreter can name: its address, as an LLVM constant.
     std::optional<std::string> referenceConstant(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at);
+    // Whether the reference of type t that def is, initialized with value, keeps a temporary of the type it refers to (as
+    // staticReferenceTarget makes one: no object that value names, no base class's part, nothing an operator gives).
+    bool keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at);
     // Why constantData's evaluation gave no value (the interpreter's reason, maybe none): said by
     // the error for a constexpr variable that is no constant.
     std::string notConstantWhy;
@@ -103,6 +106,12 @@
       // catches the throw, the error stays): reported when globalForOnce takes a value, as if it
       // had evaluated it there, else dropped with the values.
       std::vector<std::string> errors;
+      // One of namedPre's, evaluated before another global's lock: what its evaluation noted, kept here, not in the emitter's
+      // lists, and added to them when globalForOnce takes the values, where its evaluation under the lock notes them.
+      bool captured = false;
+      std::vector<const Decl*> inlined, ran;
+      std::vector<const Ty*> layouts, measured;
+      std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     };
     PreEvaluated* preEvaluated = nullptr;
     // globalForOnce takes a pre-evaluated value: the evaluation's errors are its now.
@@ -111,14 +120,29 @@
     // The values globalForOnce computes from v's initializer, computed as it does (its arguments,
     // class, file and declaration context), without the shared lock.
     void preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* classTy, PreEvaluated& pre);
+    // The globals built at startup that a global's value names (its data's addresses, which its constant's text names under
+    // the shared lock: addressConstant, a definition of each not defined yet), evaluated before that lock, as each one's
+    // definition there would evaluate it, and kept for it (namedPre): a definition under the lock evaluated their
+    // initializers there, 42 of the 146 CPU-ms the game's startup globals ran under it. Only those built at startup
+    // (Shared::startupKeys), whose initializers a build evaluates whatever names them, and only an evaluation that reported
+    // nothing, so an evaluation that no definition takes changes nothing.
+    void preEvaluateNamed(const ConstValue& data, Node* at);
+    std::map<std::pair<Decl*, const Ty*>, PreEvaluated> namedPre;
     // Whether a constant of type t is numbers alone (an integer, a floating value, an enumeration,
     // a bool; an array or a class without virtual functions of them; no union): its text names no
     // global, function, vtable or string, and constantText makes it from the value and the layouts
     // alone, the same whether or not the shared lock is held.
     bool pureData(const Ty* t, Node* at, int depth = 0);
 
-    // An emitter's claim on a global it evaluates before the lock (sh.evaluating), given up once the
-    // global is defined (or failed).
+    // An emitter's claim on a global it defines (sh.evaluating: its initializer evaluated, then its definition made, without
+    // the shared lock), given up once the global is defined (or failed).
+    enum class GlobalClaimed
+    {
+      Mine,   // claimed now: this emitter defines it (or finds it defined, by a definition no claim covered)
+      Waited, // another emitter's: defined or failed now, as any later use finds it
+      Held    // being defined, by this emitter (a use inside its own definition) or by one that waits for this one: its name
+    };
+    GlobalClaimed claimGlobal(std::pair<Decl*, const Ty*> key);
     struct GlobalClaim
     {
       GlobalClaim(Shared& sh, std::pair<Decl*, const Ty*> key) : sh(sh), key(key) {}
@@ -136,6 +160,11 @@
     };
 
     std::string globalFor(VariableDecl* v, Node* at, const Ty* classTy = nullptr);
+    // A static member of a class template's instance (classTy) or of an explicit specialization named by the initializer of
+    // a global whose startup function is being emitted (startupReads: emitGlobalConstructor's): noted, so that its startup
+    // function runs first (ctorsText).
+    std::vector<std::string>* startupReads = nullptr;
+    void noteStartupRead(VariableDecl* v, const Ty* classTy, const std::string& name);
 
     // A thread_local global built per thread: its function, called before the use being emitted
     // (it returns at once once this thread has built it). Known for good once the global is defined

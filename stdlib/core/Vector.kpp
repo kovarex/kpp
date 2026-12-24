@@ -12,6 +12,10 @@
 template<typename T>
 class Vector
 {
+  T* items = nullptr;
+  ContainerSize length = 0;
+  ContainerSize allocated = 0; // the capacity: elements that fit in the block
+
 public:
   using iterator = T*;
   using const_iterator = const T*;
@@ -50,7 +54,12 @@ public:
       this.push_back(item);
   }
 
-  Vector(const Vector<T>& other) : Vector() { this.appendCopies(other.items, other.length); }
+  Vector(const Vector<T>& other) : Vector()
+  {
+    if (other.length != 0)
+      this.appendCopies(other.items, other.length);
+  }
+
   // count copies of value.
   Vector(ContainerSize count, const T& value) : Vector() { this.assign(count, value); }
   // Copies of [first, last).
@@ -69,10 +78,12 @@ public:
 
   ~Vector()
   {
-    if constexpr (!isTriviallyDestructible<T>)
-      this.truncate(0);
     if (this.items)
+    {
+      if constexpr (!isTriviallyDestructible<T>)
+        this.truncate(0);
       freeBytes(this.items, alignof(T));
+    }
   }
 
   Vector<T>& operator=(const Vector<T>& other)
@@ -577,7 +588,7 @@ public:
     }
     if constexpr (isBaseOf<ForwardIteratorTag, typename IteratorTraits<InputIt>::iterator_category>)
     {
-      ContainerSize count = checkedSize(distance(first, last), "vector too long");
+      ContainerSize count = checkedSize(std::distance(first, last), "vector too long");
       if constexpr (isPointer<InputIt> && isSame<RemoveConst<RemovePointer<InputIt>>, T>)
         this.insertCopies(index, first, count);
       else
@@ -757,6 +768,9 @@ private:
   // forms of insert share one instance of insertBuilt.
   class Copies
   {
+    const T* value;
+    i64 step;
+
   public:
     Copies(const T* value, i64 step) : value(value), step(step) {}
     const T& operator*() const { return *this.value; }
@@ -766,10 +780,6 @@ private:
       this.value += this.step;
       return this;
     }
-
-  private:
-    const T* value;
-    i64 step;
   };
 
   // A hole the elements after it were relocated up past: unless the hole is filled, the destructor
@@ -777,6 +787,10 @@ private:
   // throw).
   class Hole
   {
+    T* at;
+    ContainerSize count;
+    ContainerSize following;
+
   public:
     Hole(T* at, ContainerSize count, ContainerSize following) : at(at), count(count), following(following) {}
     Hole(const Hole&) = delete;
@@ -789,11 +803,6 @@ private:
     }
 
     void fill() { this.at = nullptr; }
-
-  private:
-    T* at;
-    ContainerSize count;
-    ContainerSize following;
   };
 
   // Inserts count elements before index, built from first, a forward iterator over count values
@@ -1016,10 +1025,6 @@ private:
     for (ContainerSize i = 0; i < count; ++i, ++this.length)
       ::new (this.items + this.length) T(source[i]);
   }
-
-  T* items = nullptr;
-  ContainerSize length = 0;
-  ContainerSize allocated = 0; // the capacity: elements that fit in the block
 };
 
 // A vector's capacity grown to hold needed elements: doubled, at least 4, at most maxContainerSize, so that n appends

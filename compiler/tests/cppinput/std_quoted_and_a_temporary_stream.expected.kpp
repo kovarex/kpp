@@ -1,0 +1,23 @@
+// std::quoted, what a stream writes of a std::Bitset, a std::ErrorCode and a path, and a temporary stream before the
+// operator (Blender's cryptomatte.cc and gpu_shader.cc).
+
+namespace fs = std::filesystem;
+
+private u32 hash_of(const std::String &hex_encoded)
+{
+  u32 hash = 0;
+  std::InStringStream(hex_encoded) >> std::hex >> hash;
+  return hash;
+}
+
+i32 main()
+{
+  const fs::path file = "one.glsl";
+  std::StringStream ss;
+  ss << std::Bitset<4>(5) << " " << std::quoted("a \"b\"") << " " << std::ErrorCode() << " " << file;
+  if (ss.str() != "0101 \"a \\\"b\\\"\" system:0 \"one.glsl\"")
+    return 1;
+  std::String bits, text;
+  ss >> bits >> std::quoted(text);
+  return bits == "0101" && text == "a \"b\"" && hash_of("ff") == 255 ? 0 : 2;
+}

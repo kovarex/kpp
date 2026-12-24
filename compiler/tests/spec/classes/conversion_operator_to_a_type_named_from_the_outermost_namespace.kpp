@@ -1,0 +1,40 @@
+// spec: a conversion function's type may be named from the outermost namespace, `operator ::Count() const`, as in C++
+// found by: toml11's datetime.hpp in Blender (`operator std::time_t() const`, C's ::time_t): until 2026-12-22 "expected declaration (at 'operator')", as `::` was taken for the operator's name
+using Count = i32;
+
+namespace app
+{
+using Count = float; // (another type of the name, which `::Count` does not name)
+
+struct Stamp
+{
+  i64 seconds = 0;
+
+  implicit operator ::Count() const { return ::Count(this.seconds) + 1; }
+};
+
+struct Place
+{
+  i32 value = 4;
+
+  implicit operator ::Count*() { return &this.value; }
+};
+
+struct Later
+{
+  operator ::Count() const;
+};
+
+Later::operator ::Count() const { return 7; }
+}
+
+i32 main()
+{
+  app::Stamp stamp{41};
+  Count whole = stamp;
+  app::Place place;
+  Count* at = place;
+  *at += 1;
+  std::println(whole, " ", place.value, " ", ::Count(app::Later()), " ", stamp.operator ::Count());
+  return 0;
+}

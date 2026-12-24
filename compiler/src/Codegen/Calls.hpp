@@ -36,10 +36,14 @@
     // instantiations. Returns its IR name.
     struct UsedFunction
     {
-      std::string name;
+      std::string other;  // the name, when it is not the key's text (the key's, as it mostly is, is not kept twice)
       bool instantiation; // asked for as an instantiation: each use is a request (noteRequest)
+      bool named;         // other is the name
+      std::string_view name(std::string_view key) const { return named ? std::string_view(this->other) : key; }
     };
-    NameKeyMap<UsedFunction> usedFunctions; // what useFunction answered this emitter (its shared part done)
+    // What useFunction answered this emitter (its shared part done), keyed by a view of functionNames' value: never erased
+    // while this emitter lives.
+    NameViewKeyMap<UsedFunction> usedFunctions;
     // Why f under args (and classTy) is no instantiation a symbol can name: one of its own template
     // parameters, or of the class template it is a member of, is unbound or bound to a type not known
     // or still dependent (`@Bindable::debugChildren<?>(int32)`, undefined at the link). Empty when it is one.
@@ -65,6 +69,9 @@
     // is kpp's, and it may throw kpp's exceptions).
     bool definedInKpp(FunctionDecl* f, const TemplateArgs& args);
 
+    // What C's long double is on a target where it is no double, for the errors of its uses.
+    std::string cLongDoubleHere();
+
     // Whether a call of f can throw to its caller. Not a C function's (it throws no kpp exception), and
     // not a direct call of a function whose definition is `noexcept` (no condition): its own body ends
     // the program where an exception would leave it ([except.spec] 5: emittingNoexcept, as the function
@@ -89,6 +96,11 @@
     // name of the enumerator a value is, through a switch emitted once per enumeration (null for a
     // value that is none), and the enumeration's name.
     Value enumIntrinsic(int which, CallExpr* c);
+    // The function of enumeration e (its declaration en) that enumIntrinsic's name of an enumerator calls, `kpp.enumName.E`:
+    // its IR name, written into the shared text by the first use that claims it (a compile server's build writes it again for
+    // an enumeration whose enumerators an edit changed: rebuildLLVM's changedEnums).
+    std::string enumNameFunction(EnumDecl* en, const Ty* e, Node* at);
+    std::string enumNameFunctionName(EnumDecl* en, const Ty* e); // (its IR name alone)
 
     // The generated `const char* str() const` of a kpp enum: a switch over the enumerators.
     void emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy);
@@ -230,7 +242,7 @@
           continue;
         }
         std::string slot = inlineSlot(key, type);
-        fn += "  store " + type + " " + texts[i].substr(space + 1) + ", ptr " + slot + "\n";
+        append(fn, "  store ", type, " ", texts[i].substr(space + 1), ", ptr ", slot, "\n");
         bind(def->params[i], Local{slot, pt, isRef});
       }
       inlining.insert(def);
@@ -332,12 +344,13 @@
     // converted value, as C++ binds it and as argumentText binds a parameter (`const double& d =
     // count;`, a `const B* const&` given a `C*`): the value's own storage holds another
     // representation, and a double read through an int's address is 4 bytes of garbage.
-    // Whether e names a bit-field (`data.progress` with `uint8_t progress : 4`), to which a reference
-    // binds a temporary holding its value.
-    static bool namesBitField(Expr* e);
-    // The member expression (or member's name) whose bit-field an operand e designates, through
-    // parentheses, an assignment, a prefix ++ or -- and a comma's right operand (built-in ones), as
-    // GlobalScope's designatedBitField finds it; null for any other operand.
+    // Whether e is a bit-field lvalue (`data.progress` with `uint8_t progress : 4`, a structured binding of one, a conditional
+    // with one for an operand, [expr.cond] 5), to which a reference binds a temporary holding its value.
+    bool bindsBitField(Expr* e);
+    // The expression an operand e designates, through parentheses, an assignment, a prefix ++ or -- and a comma's right
+    // operand (built-in ones), as GlobalScope's designatedName finds it: e itself where no such operator stands.
+    static Expr* designated(Expr* e);
+    // The member expression (or member's name) whose bit-field an operand e designates so; null for any other operand.
     static Expr* bitFieldDesignator(Expr* e);
     // The name those operators designate when it is no member's (a structured binding's, which
     // bindingBitfield maps to its field), or null.
@@ -356,8 +369,9 @@
     // 5.1.2), called on value, an object of the class `have`; none when no operator gives one.
     // explicitCast: a direct-initialization's (`int& r(object);`), which takes an explicit `operator int&()` too.
     std::optional<std::string> lvalueByConversion(Expr* value, const Ty* have, const Ty* referenced, Node* at, bool explicitCast = false);
-    // What a conversion operator returns, in terms of the class that declares it.
-    const Ty* conversionReturns(FunctionDecl* op, const Ty* owner);
+    // What a conversion operator returns, in terms of the class that declares it (opArgs: an operator template's own
+    // arguments with the class's, as conversionOperator gives them).
+    const Ty* conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs = nullptr);
 
     // A temporary of class type cls built from a non-class value through a converting
     // constructor, alive until the end of the full expression: what a reference parameter binds to.

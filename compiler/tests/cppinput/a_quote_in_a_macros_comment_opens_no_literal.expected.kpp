@@ -1,0 +1,15 @@
+i32 main()
+{
+  if (strcmp(lib::Made::text(), "use-after-move") != 0)
+    return 1;
+  if (!std::isSame<lib::Made::After, i32> || !std::isSame<lib::Made::Last, i32>)
+    return 2;
+  if (First::f() + Second::f() != 2)
+    return 3;
+  // (a comment in a stringized argument is a space, as C replaces it)
+  if (strcmp("f(1 , 2)", "f(1 , 2)") != 0)
+    return 4;
+  if ((2 + 1) != 3 || ((1) * 10 + (2)) != 12 || ((3) * 10 + (4)) != 34)
+    return 5;
+  return 0;
+}

@@ -1,0 +1,53 @@
+// spec: the static_casts of scalars that C++ makes stay ([expr.static.cast]): a bool of a pointer, of std::nullptr_t and of a pointer to a member, nullptr to a pointer, a pointer to a member and std::nullptr_t, a pointer to a class to one to its base and back, an int* to a void* and back and to a const void*, a pointer to a member of a base to one of a derived class and back, a double to an enumeration and an enumeration to a double, a bool and an int, a pointer to a noexcept function to a plain one; clang's output (beside expressions/static_cast_cpp_refuses_for_scalar_operands_is_error)
+struct A
+{
+  i32 a = 0;
+};
+
+struct D : A
+{
+  i32 d = 0;
+};
+
+struct Holder
+{
+  i32 x = 0;
+};
+
+struct Derived : Holder
+{
+  i32 y = 0;
+};
+
+enum class Mode : i32 { On, Off };
+
+void quiet() noexcept {}
+
+using Fn = void (*)();
+using Null = decltype(nullptr);
+
+i32 main()
+{
+  i32 x = 7;
+  i32* p = &x;
+  i32 Holder::* m = &Holder::x;
+  D d;
+  d.a = 4;
+  A* base = static_cast<A*>(&d);
+  D* back = static_cast<D*>(base);
+  void* v = static_cast<void*>(p);
+  i32* again = static_cast<i32*>(v);
+  const void* cv = static_cast<const void*>(p);
+  i32 Derived::* dm = static_cast<i32 Derived::*>(m);
+  i32 Holder::* hm = static_cast<i32 Holder::*>(dm);
+  Derived derived;
+  derived.x = 9;
+  Fn plain = static_cast<Fn>(&quiet);
+  std::println(static_cast<bool>(p), " ", static_cast<bool>(nullptr), " ", static_cast<bool>(m), " ",
+               static_cast<i32*>(nullptr) == nullptr);
+  std::println(back->a, " ", *again, " ", cv == v, " ", derived.*dm, " ", derived.*hm);
+  std::println(i32(static_cast<Mode>(1.7)), " ", static_cast<f64>(Mode::Off), " ", static_cast<bool>(Mode::On), " ",
+               static_cast<i32>(static_cast<Mode>(1)));
+  std::println(static_cast<Null>(nullptr) == nullptr, " ", plain != nullptr, " ", static_cast<i32 Holder::*>(nullptr) == nullptr);
+  return 0;
+}

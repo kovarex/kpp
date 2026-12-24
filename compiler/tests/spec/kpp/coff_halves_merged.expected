@@ -1,0 +1,13 @@
+make 10
+make 20
+make 32
+make 31
+make 30
+drop 30
+drop 31
+drop 32
+drop 20
+drop 10
+caught deep in level1
+caught again: deep
+16 3 7 42 3

@@ -5,12 +5,25 @@ struct OutputIteratorTag {};
 struct ForwardIteratorTag : InputIteratorTag {};
 struct BidirectionalIteratorTag : ForwardIteratorTag {};
 struct RandomAccessIteratorTag : BidirectionalIteratorTag {};
+struct ContiguousIteratorTag : RandomAccessIteratorTag {};
 
 // The end of a range whose iterator knows itself where the range ends (std::default_sentinel_t): the
 // range's end() returns a DefaultSentinel, and the iterator's `bool operator==(DefaultSentinel) const`
 // says whether it is at the end, which a range-for asks of it.
 struct DefaultSentinel {};
 const DefaultSentinel defaultSentinel;
+
+// The five member types of an iterator, for a class derived from it (std::iterator, deprecated since C++17: a class of
+// today declares them itself).
+template<typename Category, typename T, typename Distance = i64, typename Pointer = T*, typename Reference = T&>
+struct Iterator
+{
+  using iterator_category = Category;
+  using value_type = T;
+  using difference_type = Distance;
+  using pointer = Pointer;
+  using reference = Reference;
+};
 
 // What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
 // class's from its value_type, difference_type and the rest.
@@ -40,6 +53,9 @@ struct IteratorTraits<T*>
 template<typename It>
 class MoveIterator
 {
+protected: // as std::move_iterator's current
+  It current;
+
 public:
   using value_type = typename IteratorTraits<It>::value_type;
   using difference_type = i64;
@@ -101,10 +117,8 @@ public:
   bool operator>(const MoveIterator<It>& other) const { return this.current > other.current; }
   bool operator>=(const MoveIterator<It>& other) const { return this.current >= other.current; }
 
-protected: // as std::move_iterator's current
+protected:
   template<typename U> friend class MoveIterator;
-
-  It current;
 };
 
 template<typename It>
@@ -114,6 +128,9 @@ MoveIterator<It> makeMoveIterator(It it) { return MoveIterator<It>(it); }
 template<typename Container>
 class BackInsertIterator
 {
+protected: // as the standard's container
+  Container* container;
+
 public:
   using container_type = Container;
   using value_type = void;
@@ -139,18 +156,56 @@ public:
   BackInsertIterator<Container>& operator*() { return this; }
   BackInsertIterator<Container>& operator++() { return this; }
   BackInsertIterator<Container> operator++(i32) { return this; }
-
-protected: // as the standard's container
-  Container* container;
 };
 
 template<typename Container>
 BackInsertIterator<Container> backInserter(Container& c) { return BackInsertIterator<Container>(c); }
 
+// FrontInserter: an output iterator that push_front's into a container.
+template<typename Container>
+class FrontInsertIterator
+{
+protected: // as the standard's container
+  Container* container;
+
+public:
+  using container_type = Container;
+  using value_type = void;
+  using difference_type = i64;
+  using pointer = void;
+  using reference = void;
+  using iterator_category = OutputIteratorTag;
+
+  FrontInsertIterator(Container& c) : container(&c) {}
+
+  FrontInsertIterator<Container>& operator=(const typename Container::value_type& value)
+  {
+    this.container->push_front(value);
+    return this;
+  }
+
+  FrontInsertIterator<Container>& operator=(typename Container::value_type&& value)
+  {
+    this.container->push_front(move(value));
+    return this;
+  }
+
+  FrontInsertIterator<Container>& operator*() { return this; }
+  FrontInsertIterator<Container>& operator++() { return this; }
+  FrontInsertIterator<Container> operator++(i32) { return this; }
+};
+
+template<typename Container>
+FrontInsertIterator<Container> frontInserter(Container& c) { return FrontInsertIterator<Container>(c); }
+
 // Inserter: an output iterator that insert's at a position.
 template<typename Container>
 class InsertIterator
 {
+protected: // as the standard's container
+  Container* container;
+  typename Container::iterator position;
+
 public:
   using container_type = Container;
   using value_type = void;
@@ -171,10 +226,6 @@ public:
   InsertIterator<Container>& operator*() { return this; }
   InsertIterator<Container>& operator++() { return this; }
   InsertIterator<Container> operator++(i32) { return this; }
-
-protected: // as the standard's container
-  Container* container;
-  typename Container::iterator position;
 };
 
 template<typename Container>
@@ -184,6 +235,11 @@ InsertIterator<Container> inserter(Container& c, typename Container::iterator po
 // disable_sized_sentinel_for, a program's way to say they do not, is not in the library).
 template<typename S, typename I>
 concept SizedSentinelFor = requires (const I& first, const S& last) { last - first; first - last; };
+
+// An input iterator over characters or what converts to one, other than a pointer to C's: a text's own characters, which a
+// String (C char) and a WString (wchar_t) take as one block.
+template<typename It, typename C>
+concept CharacterIterator = !isConvertible<It, const C*> && requires (It& it) { C(*it); ++it; it != it; };
 
 // The free forms of a container's begin(), end(), size() and the rest (std::begin and friends), for
 // generic code that calls them on any range. Each takes part only for a type that has the member

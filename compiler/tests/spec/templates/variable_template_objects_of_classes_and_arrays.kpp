@@ -1,0 +1,78 @@
+// spec: a variable template that is not const may be a class object or an array, one for each arguments, from a constant initializer; each has the alignment that the template declares, in every form
+// found by Blender's blenlib: `template<typename T> inline AnyTypeInfo info_for_inline = {...}` and `template<typename T> inline TypedBuffer<CPPType> cpp_type_impl{}`, "a variable template built at startup"; the alignas of a variable template of a number was ignored, silently, and an array's was "a value that is not a constant"
+struct Info
+{
+  i32 (*size)();
+  i32 calls = 0;
+};
+
+template<typename T> i32 sizeOf() { return i32(sizeof(T)); }
+
+template<typename T> inline Info infoFor{&sizeOf<T>};
+template<typename T> inline Info counted = {[]() -> i32 { return 11; }, 40};
+
+struct Buffer { alignas(16) u8 bytes[24]; };
+template<typename T> inline Buffer bufferFor{};
+struct Point { i32 x = 3; i32 y = 4; };
+template<typename T> inline Point point;
+
+template<typename T> inline i32 numbers[3] = {1, i32(sizeof(T))};
+template<typename T> inline i64 zeros[2]{};
+template<typename T> constexpr i32 sizes[2] = {i32(sizeof(T)), 2 * i32(sizeof(T))};
+template<typename T> constexpr Point corners[2] = {{1, 2}, {i32(sizeof(T))}};
+template<typename T> constexpr char name[] = "name";
+template<typename T> constexpr const i32 *atSize = &sizes<T>[1];
+template<typename T> constexpr i32 (*sizeFor)() = &sizeOf<T>;
+template<typename T> constexpr const char *text = "text";
+struct Named { const char *name; i32 size; };
+template<typename T> constexpr Named named{"constant", i32(sizeof(T))};
+template<typename T> inline Named renamed{"object", i32(sizeof(T))};
+
+template<typename T> alignas(64) inline i32 counter = 3;
+template<typename T> alignas(64) constexpr i32 limit = 7;
+template<typename T> alignas(128) inline Point aligned{5, 6};
+template<typename T> alignas(sizeof(T) * 8) inline u8 bySize = 1;
+
+template<typename T> void count()
+{
+  ++infoFor<T>.calls;
+  ++point<T>.x;
+  numbers<T>[2] += numbers<T>[1];
+  bufferFor<T>.bytes[23] = u8(sizeof(T));
+  zeros<T>[1]--;
+  ++counter<T>;
+}
+
+template<typename T> i32 misaligned()
+{
+  const i32 *constant = &limit<T>;
+  return i32(usize(&counter<T>) % 64 + usize(constant) % 64 + usize(&aligned<T>) % 128 + usize(&bySize<T>) % (sizeof(T) * 8) + usize(&bufferFor<T>) % 16);
+}
+
+template<typename T> i32 total(const T &values)
+{
+  i32 sum = 0;
+  for (auto value : values)
+    sum += value;
+  return sum;
+}
+
+i32 main()
+{
+  count<i16>();
+  count<i16>();
+  count<i64>();
+  std::println(infoFor<i16>.size(), " ", infoFor<i16>.calls, " ", infoFor<i64>.size(), " ", infoFor<i64>.calls, " ", infoFor<u8>.calls);
+  std::println(counted<i16>.size(), " ", counted<i64>.size(), " ", counted<i64>.calls);
+  std::println(point<i16>.x, " ", point<i64>.x, " ", point<u8>.x, " ", point<u8>.y);
+  std::println(numbers<i16>[2], " ", numbers<i64>[2], " ", numbers<u8>[0], " ", total(numbers<i64>));
+  std::println(bufferFor<i16>.bytes[23], " ", bufferFor<i64>.bytes[23], " ", bufferFor<u8>.bytes[23], " ", zeros<i16>[1], " ", zeros<u8>[1]);
+  std::println(sizes<i16>[1], " ", sizes<i64>[0], " ", total(sizes<i64>), " ", corners<i64>[1].x, " ", corners<i64>[1].y, " ", corners<i16>[0].y);
+  std::println(name<i16>, " ", sizeof(name<i64>), " ", counter<i16>, " ", counter<u8>, " ", aligned<i64>.y);
+  std::println(misaligned<i8>() + misaligned<i16>() + misaligned<i32>() + misaligned<i64>());
+  std::println(*atSize<i16>, " ", *atSize<i64>, " ", sizeFor<i16>(), " ", sizeFor<i64>(), " ", text<i16>);
+  renamed<i64>.name = "other";
+  std::println(named<i16>.name, " ", named<i64>.size, " ", renamed<i16>.name, " ", renamed<i64>.name, " ", renamed<i64>.size);
+  static_assert(sizes<i32>[1] == 8 && corners<i32>[1].x == 4);
+  return 0;
+}

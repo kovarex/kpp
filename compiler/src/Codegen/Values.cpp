@@ -22,7 +22,7 @@ auto codegen::Emitter::conversionOf(const Ty* from, const Ty* to, GlobalScope::C
     FunctionDecl* copied = global.chooseConversion(from, to, kind, false, &copyIn, &copyArgs, false);
     if (copied && (copied != op || copyIn != in))
       unsupported(at, "a conversion of " + types.toString(from, &symbols) + " to bool where a condition (or a direct-initialization) would take " +
-                          qualifiedName(op) + " and a copy-initialization " + qualifiedName(copied) + ", and codegen does not know which this is");
+                          writtenName(op) + " and a copy-initialization " + writtenName(copied) + ", and codegen does not know which this is");
   }
   if (op && !explicitCast && (op->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)
     noteImplicitUse(op->file, op->token, locationOf(at, currentFile, false)); // (a use of the mark, --implicit-uses)
@@ -187,8 +187,8 @@ auto codegen::Emitter::subscriptIndex(IndexExpr* i, Node* at) -> Value
   if (debug && baseTy->count)
   {
     std::string inside = newTemp(), okL = newLabel("index.ok"), failL = newLabel("index.fail");
-    fn += "  " + inside + " = icmp ult i64 " + index.text + ", " + std::to_string(baseTy->count) + "\n";
-    fn += "  br i1 " + inside + ", label %" + okL + ", label %" + failL + "\n";
+    append(fn, "  ", inside, " = icmp ult i64 ", index.text, ", ", decimal(baseTy->count), "\n");
+    append(fn, "  br i1 ", inside, ", label %", okL, ", label %", failL, "\n");
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
     callAssertFailed(line, column, cStringConstant("the enum index is outside the array"));
@@ -275,7 +275,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     {
       const Ty* et = types.unqualified(from);
       std::string slot = newObjectSlot(et, at);
-      fn += "  store " + llType(et, at) + " " + v.text + ", ptr " + slot + "\n";
+      append(fn, "  store ", llType(et, at), " ", v.text, ", ptr ", slot, "\n");
       const Ty* instance = enumInstance(et);
       Value result = callFunction(op, instance ? global.classArgsOf(instance) : TemplateArgs{}, instance, slot, "", {}, at);
       return convert(callRvalue(result, at), to, at);
@@ -358,7 +358,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   {
     bool function = from->inner && from->inner->kind == TyKind::Function;
     std::string tested = function && memberFunctionPointerAdjusts(from, at) ? memberFunctionParts(v.text).first : v.text; // (null: its function is)
-    fn += "  " + result() + " = icmp ne " + (function ? "ptr " + tested + ", null" : memberOffsetType() + " " + tested + ", -1") + "\n";
+    append(fn, "  ", result(), " = icmp ne ", (function ? "ptr " + tested + ", null" : memberOffsetType() + " " + tested + ", -1"), "\n");
     return {r, to};
   }
   // A pointer to a member function of one class as one of another, a base's as a derived class's
@@ -434,17 +434,17 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
                           "inttoptr (i64 " + std::to_string(moved) + " to ptr)", function, -1), to};
     }
     std::string isNull = newTemp(), sum = newTemp(), kept = newTemp();
-    fn += "  " + isNull + " = icmp eq ptr " + function + ", null\n";
-    fn += "  " + sum + " = add i32 " + adjustment + ", " + std::to_string(delta) + "\n";
-    fn += "  " + kept + " = select i1 " + isNull + ", i32 0, i32 " + sum + "\n";
+    append(fn, "  ", isNull, " = icmp eq ptr ", function, ", null\n");
+    append(fn, "  ", sum, " = add i32 ", adjustment, ", ", decimal(delta), "\n");
+    append(fn, "  ", kept, " = select i1 ", isNull, ", i32 0, i32 ", sum, "\n");
     if (toAdjusts)
       return {memberFunctionValue(function, kept), to};
     // To the single model at run time: only a value that needs no adjustment there is one.
     if (declaredNames.claim("@llvm.trap"))
       decls += "declare void @llvm.trap()\n";
     std::string bad = newTemp(), okL = newLabel("pmf.ok"), badL = newLabel("pmf.unrepresentable");
-    fn += "  " + bad + " = icmp ne i32 " + kept + ", 0\n";
-    fn += "  br i1 " + bad + ", label %" + badL + ", label %" + okL + "\n";
+    append(fn, "  ", bad, " = icmp ne i32 ", kept, ", 0\n");
+    append(fn, "  br i1 ", bad, ", label %", badL, ", label %", okL, "\n");
     startBlock(badL);
     fn += "  call void @llvm.trap()\n  unreachable\n";
     blockTerminated = true;
@@ -479,9 +479,9 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       std::string offset = newTemp(), sum = newTemp(), isNull = newTemp();
       std::string it = memberOffsetType();
       fn += "  " + offset + " = ptrtoint ptr " + pathAtNull(path) + " to " + it + "\n";
-      fn += "  " + sum + " = add " + it + " " + v.text + ", " + offset + "\n";
-      fn += "  " + isNull + " = icmp eq " + it + " " + v.text + ", -1\n";
-      fn += "  " + result() + " = select i1 " + isNull + ", " + it + " -1, " + it + " " + sum + "\n";
+      append(fn, "  ", sum, " = add ", it, " ", v.text, ", ", offset, "\n");
+      append(fn, "  ", isNull, " = icmp eq ", it, " ", v.text, ", -1\n");
+      append(fn, "  ", result(), " = select i1 ", isNull, ", ", it, " -1, ", it, " ", sum, "\n");
       return {r, to};
     }
     // The other way (a derived class's member as one of its base, or an unrelated class's) is no
@@ -518,24 +518,24 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // language/integer_literal_converted_where_it_is_used).
     if (std::optional<std::string> literal = convertedIntegerLiteral(v.text, fb, tb, unsignedOf(from)))
       return {*literal, to};
-    fn += "  " + result() + " = " + (fb > tb ? "trunc" : unsignedOf(from) ? "zext" : "sext") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (fb > tb ? "trunc" : unsignedOf(from) ? "zext" : "sext"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Bool && (tk == TyKind::Int || tk == TyKind::Char))
   {
-    fn += "  " + result() + " = zext i1 " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = zext i1 ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if ((fk == TyKind::Int || fk == TyKind::Char) && tk == TyKind::Bool)
   {
-    fn += "  " + result() + " = icmp ne " + fromT + " " + v.text + ", 0\n";
+    append(fn, "  ", result(), " = icmp ne ", fromT, " ", v.text, ", 0\n");
     return {r, to};
   }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Bool)
   {
     if (fk == TyKind::Nullptr && !explicitCast) // ([conv.bool]: only `bool(nullptr)`, a direct initialisation)
       fail(at, "nullptr does not convert to bool without a cast");
-    fn += "  " + result() + " = icmp ne ptr " + v.text + ", null\n";
+    append(fn, "  ", result(), " = icmp ne ptr ", v.text, ", null\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Bool && to->kind == TyKind::Enum)
@@ -545,30 +545,30 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // nonzero is true, until 2026-11-16). A value that truncates to neither 0 nor 1 is undefined.
     if (checksUndefined(at))
       checkFloatToInteger(v.text, from, to, at);
-    fn += "  " + result() + " = fptoui " + fromT + " " + v.text + " to i1\n";
+    append(fn, "  ", result(), " = fptoui ", fromT, " ", v.text, " to i1\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Bool)
   {
-    fn += "  " + result() + " = fcmp une " + fromT + " " + v.text + ", 0.0\n";
+    append(fn, "  ", result(), " = fcmp une ", fromT, " ", v.text, ", 0.0\n");
     return {r, to};
   }
   if (fk == TyKind::Float && (tk == TyKind::Int || tk == TyKind::Char))
   {
     if (checksUndefined(at))
       checkFloatToInteger(v.text, from, to, at);
-    fn += "  " + result() + " = " + (unsignedOf(to) ? "fptoui" : "fptosi") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (unsignedOf(to) ? "fptoui" : "fptosi"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if ((fk == TyKind::Int || fk == TyKind::Char || fk == TyKind::Bool) && tk == TyKind::Float)
   {
     bool u = fk == TyKind::Bool || unsignedOf(from);
-    fn += "  " + result() + " = " + (u ? "uitofp" : "sitofp") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (u ? "uitofp" : "sitofp"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Float)
   {
-    fn += "  " + result() + " = " + (from->bits > to->bits ? "fptrunc" : "fpext") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (from->bits > to->bits ? "fptrunc" : "fpext"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (tk == TyKind::Pointer && (fk == TyKind::Pointer || fk == TyKind::Nullptr || fk == TyKind::Function || fk == TyKind::Array))
@@ -582,6 +582,12 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     if (!explicitCast && !impliedPointerConversion(from, to, at))
       fail(at, "a pointer (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast");
     return {fk == TyKind::Nullptr ? "null" : v.text, to};
+  }
+  if (tk == TyKind::Nullptr && fk == TyKind::Int && v.text == "0") // (a constructor's std::nullptr_t given `(0)`, [conv.ptr] 1)
+  {
+    if (!explicitCast)
+      zeroIsNoPointer(at);
+    return {"null", to};
   }
   if (tk == TyKind::Pointer && fk == TyKind::Int)
   {
@@ -598,10 +604,10 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     if (!unsignedOf(from) && bitsOf(from) < 64)
     {
       value = newTemp();
-      fn += "  " + value + " = sext " + fromT + " " + v.text + " to i64\n";
+      append(fn, "  ", value, " = sext ", fromT, " ", v.text, " to i64\n");
       valueT = "i64";
     }
-    fn += "  " + result() + " = inttoptr " + valueT + " " + value + " to ptr\n";
+    append(fn, "  ", result(), " = inttoptr ", valueT, " ", value, " to ptr\n");
     return {r, to};
   }
   if (tk == TyKind::Pointer && fk == TyKind::Bool)
@@ -613,8 +619,8 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     if (!explicitCast && !(currentFile && currentFile->isImported))
       fail(at, "a bool does not convert to " + types.toString(to, &symbols) + " without a cast");
     std::string wide = newTemp();
-    fn += "  " + wide + " = zext i1 " + v.text + " to i64\n";
-    fn += "  " + result() + " = inttoptr i64 " + wide + " to ptr\n";
+    append(fn, "  ", wide, " = zext i1 ", v.text, " to i64\n");
+    append(fn, "  ", result(), " = inttoptr i64 ", wide, " to ptr\n");
     return {r, to};
   }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Int)
@@ -624,7 +630,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // (void*)0 does ([expr.reinterpret.cast]/4): stb_image's `(size_t)(cond ? NULL : NULL)`.
     if (!explicitCast)
       fail(at, "a pointer (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast");
-    fn += "  " + result() + " = ptrtoint ptr " + (fk == TyKind::Nullptr ? std::string("null") : v.text) + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ptrtoint ptr ", (fk == TyKind::Nullptr ? std::string("null") : v.text), " to ", toT, "\n");
     return {r, to};
   }
   // An SSE vector converts to a vector of its size, by its bits (clang's lax vector conversion, and its cast), to none of
@@ -639,19 +645,19 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) +
                    ", a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, "
                    "_mm256_castps256_ps128 ...)");
-    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = bitcast ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Vector && from->count == 1)
   {
     oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane
-    fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
+    append(fn, "  ", result(), " = extractelement ", fromT, " ", v.text, ", i32 0\n");
     return {r, to};
   }
   if (tk == TyKind::Vector && to->count == 1)
   {
     oneLaneVectorScalar(from, to, at); // MMX's __m64 of a 64-bit integer, its bits
-    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = bitcast ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   auto number = [](TyKind k) { return k == TyKind::Float || k == TyKind::Int || k == TyKind::Char; };
@@ -671,8 +677,9 @@ auto codegen::Emitter::explicitConvert(Value v, const Ty* to, Node* at) -> Value
 {
   const Ty* target = types.stripRef(to);
   const Ty* from = v.ty;
-  bool pointers = from && target && from->kind == TyKind::Pointer && target->kind == TyKind::Pointer && isClass(from->inner) && isClass(target->inner);
-  bool objects = isClass(from) && isClass(target);
+  // (a lambda's closure type is a class too, the base of a class derived from it: `static_cast<Holder<F>*>(f)`)
+  bool pointers = from && target && from->kind == TyKind::Pointer && target->kind == TyKind::Pointer && isAggregate(from->inner) && isAggregate(target->inner);
+  bool objects = isAggregate(from) && isAggregate(target);
   if (pointers || objects)
   {
     const Ty* fromCls = pointers ? from->inner : from;
@@ -700,9 +707,9 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
   // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
   // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
   bool bindsNoTemporary = to->kind == TyKind::LRef && !target->isConst;
-  if (isClass(u))
+  if (isClass(u) || (isLambda(u) && isAggregate(t))) // (a closure and a class derived from it: `(Holder<F>&)f`)
   {
-    if (isClass(t))
+    if (isAggregate(t))
     {
       if (classKey(t) == classKey(u))
         return ReferenceCast::Same;
@@ -732,8 +739,8 @@ auto codegen::Emitter::keepNull(const std::string& original, const std::string& 
   if (adjusted == original)
     return adjusted;
   std::string isNull = newTemp(), r = newTemp();
-  fn += "  " + isNull + " = icmp eq ptr " + original + ", null\n";
-  fn += "  " + r + " = select i1 " + isNull + ", ptr null, ptr " + adjusted + "\n";
+  append(fn, "  ", isNull, " = icmp eq ptr ", original, ", null\n");
+  append(fn, "  ", r, " = select i1 ", isNull, ", ptr null, ptr ", adjusted, "\n");
   return r;
 }
 
@@ -822,23 +829,44 @@ auto codegen::Emitter::derivedAddress(const std::vector<std::pair<std::string, u
 {
   if (path.empty())
     return baseAddr;
+  // Back by the base's offset in bytes, which names no struct type where the layouts on the path have their offsets
+  // (StructInfo::fieldOffsets, as gep).
+  uint64_t back = 0;
+  bool known = true;
+  for (auto& [name, index] : path)
+  {
+    auto layout = layoutByName.find(name);
+    known = known && layout != layoutByName.end() && index < layout->second->fieldOffsets.size();
+    if (known)
+      back += layout->second->fieldOffsets[index];
+  }
+  if (known)
+  {
+    std::string r = newTemp();
+    append(fn, "  ", r, " = getelementptr i8, ptr ", baseAddr, ", i64 ", (back ? "-" + std::to_string(back) : std::string("0")), "\n");
+    return r;
+  }
   std::string offset = "ptr null";
   for (auto& [name, index] : path)
     offset = "ptr getelementptr (" + name + ", " + offset + ", i32 0, i32 " + std::to_string(index) + ")";
   std::string off = newTemp(), neg = newTemp(), r = newTemp();
-  fn += "  " + off + " = ptrtoint " + offset + " to i64\n";
-  fn += "  " + neg + " = sub i64 0, " + off + "\n";
-  fn += "  " + r + " = getelementptr i8, ptr " + baseAddr + ", i64 " + neg + "\n";
+  append(fn, "  ", off, " = ptrtoint ", offset, " to i64\n");
+  append(fn, "  ", neg, " = sub i64 0, ", off, "\n");
+  append(fn, "  ", r, " = getelementptr i8, ptr ", baseAddr, ", i64 ", neg, "\n");
   return r;
 }
 
 auto codegen::Emitter::conditionalObject(Expr* x, const Ty* t, Node* at) -> const Ty*
 {
-  if (!x || !x->ty || !(isLvalueExpression(x) || x->ty->isReference()))
+  if (!x || !x->ty)
     return nullptr;
   const Ty* xt = withCurrentArgs(types.unqualified(types.stripRef(x->ty)));
   const Ty* want = withCurrentArgs(types.unqualified(t));
   if (!xt || !want || types.isDependent(xt))
+    return nullptr;
+  if (conditionalConverts(x, t, at))
+    return xt;
+  if (!(isLvalueExpression(x) || x->ty->isReference() || isXvalueMember(x)))
     return nullptr;
   std::vector<std::pair<std::string, uint32_t>> path;
   if (isClass(xt) && isClass(want))
@@ -846,13 +874,70 @@ auto codegen::Emitter::conditionalObject(Expr* x, const Ty* t, Node* at) -> cons
   return xt == want ? xt : nullptr;
 }
 
+auto codegen::Emitter::conditionalConverts(Expr* x, const Ty* t, Node* at) -> bool
+{
+  const Ty* xt = x && x->ty ? withCurrentArgs(types.unqualified(types.stripRef(x->ty))) : nullptr;
+  const Ty* want = withCurrentArgs(types.unqualified(types.stripRef(t)));
+  if (!xt || !want || !isClass(xt) || types.isDependent(xt) || !want->isKnown() || types.isDependent(want))
+    return false;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return !isClass(want) || (!sameClass(xt, want, at) && !basePath(xt, want, path, at));
+}
+
 auto codegen::Emitter::conditionalAddress(Expr* x, const Ty* xt, const Ty* t, Node* at) -> std::string
 {
+  if (conditionalConverts(x, t, at))
+  {
+    const Ty* referred = types.stripRef(t);
+    const Ty* given = argumentType(x, x->ty, types);
+    const Ty* owner = nullptr;
+    TemplateArgs opArgs;
+    FunctionDecl* op = conversionOf(given->isReference() ? given : types.rref(given), types.unqualified(referred),
+                                    t->kind == TyKind::RRef || referred->isConst ? GlobalScope::ConversionKind::ToType : GlobalScope::ConversionKind::ToLvalue, false, at,
+                                    &owner, &opArgs, ConversionContext::Copy);
+    const Ty* returned = op ? conversionReturns(op, owner, &opArgs) : nullptr;
+    if (!returned || !returned->isReference() || types.unqualified(types.stripRef(returned)) != types.unqualified(referred))
+      unsupported(at, "a conditional's operand of " + types.toString(xt, &symbols) + ", whose conversion gives no " + types.toString(t, &symbols));
+    return callConversion(op, xt, owner, rvalue(x).text, at, &opArgs, true).text;
+  }
+  t = types.stripRef(t);
   std::string addr = lvalue(x);
   std::string part = addr;
   if (isClass(xt) && !sameClass(xt, t, at) && !baseAddress(xt, t, addr, part, at))
     unsupported(at, "a conditional operand of a class derived from the result's, without the base");
   return part;
+}
+
+auto codegen::Emitter::conditionalPlace(ConditionalExpr* c) -> std::optional<std::string>
+{
+  if (!c->then || !c->else_ || !c->ty || !(c->ty->isReference() || isLvalueExpression(c)))
+    return std::nullopt; // (a value, `first ? std::move(a) : b`)
+  const Ty* t = types.stripRef(c->ty);
+  const Ty* thenObject = conditionalObject(c->then, t, c);
+  const Ty* elseObject = thenObject ? conditionalObject(c->else_, t, c) : nullptr;
+  if (!elseObject)
+    return std::nullopt;
+  Value cond = convert(rvalue(c->cond), types.boolType(), c, false, ConversionContext::Direct);
+  coverCondition(c->cond, cond.text);
+  std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
+  append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
+  // (Until 2026-12-22 an operand's temporaries died with it here, as the place of `(first ? make().text : other().text).size`
+  // was asked for: they live to the end of the full-expression.)
+  size_t temps = statementTemps.size();
+  startBlock(tL);
+  std::string a = conditionalAddress(c->then, thenObject, c->ty, c);
+  keepOperandTemps(temps);
+  std::string aEnd = currentBlock;
+  emitBranch(jL);
+  startBlock(eL);
+  std::string b = conditionalAddress(c->else_, elseObject, c->ty, c);
+  keepOperandTemps(temps);
+  std::string bEnd = currentBlock;
+  emitBranch(jL);
+  startBlock(jL);
+  std::string r = newTemp();
+  append(fn, "  ", r, " = phi ptr [ ", a, ", %", aEnd, " ], [ ", b, ", %", bEnd, " ]\n");
+  return r;
 }
 
 auto codegen::Emitter::baseAddress(const Ty* derived, const Ty* base, const std::string& addr, std::string& out, Node* at) -> bool
@@ -919,7 +1004,7 @@ auto codegen::Emitter::load(const std::string& addr, const Ty* ty, Node* at) -> 
   if (ty->kind == TyKind::Array)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
+    append(fn, "  ", r, " = getelementptr inbounds ", llType(ty, at), ", ptr ", addr, ", i64 0, i64 0\n");
     noteElementAlignment(addr, r, ty->inner, at);
     return {r, types.pointer(ty->inner)};
   }
@@ -953,7 +1038,7 @@ auto codegen::Emitter::store(Value v, const std::string& addr, const Ty* ty, Nod
     {
       Value elem = convert(v, ty->inner, at);
       std::string elemAddr = newTemp();
-      fn += "  " + elemAddr + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
+      append(fn, "  ", elemAddr, " = getelementptr inbounds ", llType(ty, at), ", ptr ", addr, ", i64 0, i64 0\n");
       noteElementAlignment(addr, elemAddr, ty->inner, at);
       fn += "  store " + llType(ty->inner, at) + " " + elem.text + ", ptr " + elemAddr + alignedAccess(elemAddr, ty->inner, at) + "\n";
     }
@@ -990,13 +1075,13 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
       else
       {
         self.addr = "%v" + std::to_string(temp++);
-        allocas += "  " + self.addr + " = alloca ptr\n";
+        append(allocas, "  ", self.addr, " = alloca ptr\n");
       }
     }
-    fn += "  store ptr " + self.pendingThis + ", ptr " + self.addr + "\n";
+    append(fn, "  store ptr ", self.pendingThis, ", ptr ", self.addr, "\n");
   }
   std::string r = newTemp();
-  fn += "  " + r + " = load ptr, ptr " + it->second.addr + "\n";
+  append(fn, "  ", r, " = load ptr, ptr ", it->second.addr, "\n");
   return r;
 }
 
@@ -1015,7 +1100,7 @@ auto codegen::Emitter::inlineParameterAddress(const Local& local) -> std::string
   if (local.inlineKey.empty())
     return localAddress(local); // (a parameter of the function's own code that it only reads: its slot holds its value)
   std::string slot = inlineSlot(local.inlineKey, local.inlineType);
-  fn += "  store " + local.inlineType + " " + local.inlineValue + ", ptr " + slot + "\n";
+  append(fn, "  store ", local.inlineType, " ", local.inlineValue, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1029,7 +1114,7 @@ auto codegen::Emitter::resultAddress(const Value& v, Node* at) -> std::string
   if (isClass(v.ty) || isLambda(v.ty) || (v.ty && v.ty->isReference()))
     return v.text;
   std::string slot = newObjectSlot(v.ty, at);
-  fn += "  store " + llType(v.ty, at) + " " + v.text + ", ptr " + slot + "\n";
+  append(fn, "  store ", llType(v.ty, at), " ", v.text, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1047,16 +1132,28 @@ auto codegen::Emitter::variableTemplateConstant(Expr* e, const Ty* t) -> std::op
   // the type the use has; while that is still the template's (`T`), of the type the evaluator gave
   // the value, the declared one for these arguments.
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
-  return scalarConstantOf(foldConst(e), usable(e->ty) ? usable(e->ty) : usable(t));
+  return scalarConstantOf(foldConst(e), usable(e->ty) ? usable(e->ty) : usable(t), e);
 }
 
-auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const Ty* vt) -> std::optional<Value>
+auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const Ty* vt, Node* at) -> std::optional<Value>
 {
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
   std::optional<ConstValue> c = foldAs(std::move(value), vt);
+  // The address of a function or an object (`template<typename T> constexpr i32 (*sizeFor)() = &sizeOf<T>;`), which until
+  // 2026-12-22 was "a variable template whose value is not a constant".
+  if (c && (c->isAddress() || c->isPointer()))
+  {
+    const Ty* pt = vt ? types.unqualified(vt) : usable(c->type);
+    std::optional<std::string> text = pt && pt->kind == TyKind::Pointer ? constantText(*c, pt, at) : std::nullopt;
+    return text ? std::optional<Value>(Value{*text, pt}) : std::nullopt;
+  }
   if (!c || !c->isScalar())
     return std::nullopt;
   const Ty* ct = vt ? vt : usable(c->type);
+  // `template<typename T> constexpr T* none = nullptr;`: a null pointer. Until 2026-12-22 the number 0, which clang refuses
+  // for a pointer, and which is the first member for a pointer to a data member, silently.
+  if (ct && !c->isFloat() && c->i == 0 && (ct->kind == TyKind::Pointer || ct->kind == TyKind::MemberPointer))
+    return scalarZero(ct, at);
   if (c->isFloat() || (ct && ct->kind == TyKind::Float))
   {
     const Ty* ft = ct && ct->kind == TyKind::Float ? ct : types.floatType(64);
@@ -1065,16 +1162,70 @@ auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const T
   return Value{ct && ct->kind == TyKind::Bool ? (c->i ? "true" : "false") : std::to_string(c->i), ct ? ct : types.intType()};
 }
 
+auto codegen::Emitter::variableInstance(NameExpr* n, VariableDecl* v, Node* at) -> VariableInstance
+{
+  const Ty* holder = staticMemberClass(v, n, at, nullptr);
+  return variableInstance(v, variableTemplateArgs(n, v, holder, at), holder);
+}
+
+auto codegen::Emitter::variableInstance(VariableDecl* v, TemplateArgs own, const Ty* holder) -> VariableInstance
+{
+  VariableInstance of;
+  of.own = std::move(own);
+  of.holder = holder;
+  of.source = global.variableTemplateFor(v, of.own, of.holder, of.args);
+  if (!of.source)
+  {
+    of.source = v;
+    of.args = of.own;
+  }
+  ArgsScope scope(*this, &of.args);
+  const Ty* declared = declType(of.source);
+  of.isConst = isConstValue(of.source) && !(declared && declared->isReference());
+  return of;
+}
+
 auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at) -> std::string
 {
+  return variableInstanceObject(v, variableInstance(n, v, at), withCurrentArgs(types.unqualified(types.stripRef(n->ty))), at);
+}
+
+auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> std::string
+{
+  GlobalScope::clearConstantReason();
+  bool isConst = of.isConst;
+  {
+    ArgsScope scope(*this, &of.args);
+    if (const Ty* declared = declType(of.source); declared && declared->isReference())
+    {
+      // (until 2026-12-22 a constexpr one was an object that held a copy: `&second<T> == &numbers[1]` was false of `constexpr
+      // const i32 &second = numbers[1];`, silently)
+      Restore<ParsedFile*> file(currentFile);
+      currentFile = of.source->file;
+      if (std::optional<std::string> target = of.source->init ? referenceConstant(declared, of.source->init, of.source, of.args, at) : std::nullopt)
+      {
+        noteInlined(of.source);
+        return *target;
+      }
+      // (`constexpr const i32 &size = i32(sizeof(T));`: the temporary that it keeps is the object, of the reference's name)
+      if (!of.source->init || !keepsTemporary(declared, of.source->init, of.source, at))
+        unsupported(at, "a variable template that is a reference bound at startup (" + writtenName(v) + ")");
+      isConst = types.stripRef(declared)->isConst;
+    }
+  }
   std::string spelled;
-  for (const auto& pair : variableTemplateArgs(n, v, at).pairs)
-    spelled += (spelled.empty() ? "" : ", ") + irString(pair.second);
+  std::vector<const Ty*> named; // (the types its name holds: Shared::VariableObject)
+  for (const auto& pair : of.own.pairs)
+  {
+    append(spelled, (spelled.empty() ? "" : ", "), irString(pair.second));
+    named.push_back(pair.second);
+  }
   // A member variable template of a class template: an object for each instance of the class too, named by the instance
   // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
-  const Ty* holder = staticMemberClass(v, n, at, nullptr);
-  std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  if (of.holder)
+    named.push_back(of.holder);
+  std::string name = "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
   // Its definition goes to the shared declarations once, with the value its first use folds, which an edit can change with no
   // walk of the code naming it reading what changed (`@"isSmall<Holder>"` of a data member added to Holder): a compile
   // server's build makes it again (rebuildModules), from this record, by the key of the value the fold took (the hooks'
@@ -1082,78 +1233,94 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   std::vector<const void*> key;
   Restore keyRestore(variableKeyTaken);
   variableKeyTaken = &key;
-  auto record = [&](Shared::VariableObject::Kind kind, const Ty* type, const Ty* valueType)
+  // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
+  // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
+  Restore sharedRestore(emittingShared);
+  emittingShared = true;
+  auto define = [&](const Ty* type, const std::string& text, const Ty* valueType)
   {
-    if (!GlobalScope::recordsDependencies())
+    // (as globalForOnce has a static member's: its `alignas`, which until 2026-12-22 a number's ignored, silently, and a const
+    // object that something may write, a destructor or a mutable member's user, no constant data)
+    uint64_t declared = 0;
+    {
+      ArgsScope scope(*this, &of.args);
+      declared = variableAlignment(of.source, of.source, at);
+    }
+    const bool destroyed = needsDestruction(type, at);
+    const bool constant = isConst && !destroyed && !hasMutableMember(type, at);
+    std::string before = name + " = linkonce_odr " + (constant ? "constant " : "global ") + llType(type, at) + " ";
+    std::string after = ", comdat" + alignSuffix(type, declared, at) + "\n";
+    if (!declaredNames.claim(name))
       return;
-    std::lock_guard lock(sh.variableValuesMutex);
-    sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, kind};
+    append(decls, "$", name.substr(1), " = comdat any\n");
+    append(decls, before, text, after);
+    if (valueType && GlobalScope::recordsDependencies())
+    {
+      std::lock_guard lock(sh.variableValuesMutex);
+      sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, named, std::move(before), std::move(after)};
+    }
+    if (destroyed) // (until 2026-12-22 a const one's destructor never ran, silently)
+      emitGlobalConstructor(of.source, name, type, nullptr, at, false, of.source, Shared::GlobalBuild::ExitOnly);
   };
-  if (!isConstValue(v))
+  if (!t || !t->isKnown() || types.isDependent(t))
+    unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
+  // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it first, from a constant
+  // initializer, its value the evaluator's: a class object too (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's
+  // `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`), until 2026-12-01 "a variable
+  // template whose value is not a constant", and an array or a class object of a template that is not const (blenlib's
+  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22. One
+  // built at startup is refused, never left zero.
+  const bool parts = isClass(t) || t->kind == TyKind::Array;
+  std::optional<ConstValue> c;
+  if (of.source->init || isClass(t))
   {
-    // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it
-    // first, from a constant initializer. One built at startup is refused, never left zero.
-    const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty)));
-    if (!t || !t->isKnown() || types.isDependent(t))
-      unsupported(at, "a variable template whose type the checker could not tell (" + qualifiedName(v) + ")");
-    std::optional<Value> value = v->init ? variableTemplateConstant(n, t) : std::nullopt;
-    if ((v->init && !value) || (!v->init && isClass(t)))
-      unsupported(at, "a variable template built at startup (" + qualifiedName(v) + ")");
-    if (declaredNames.claim(name))
-    {
-      decls += "$" + name.substr(1) + " = comdat any\n";
-      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
-      if (value)
-        record(Shared::VariableObject::Kind::Global, t, value->ty);
-    }
-    return name;
+    bool layoutFailed = false;
+    c = global.variableTemplateValueFor(of.source, of.args.pairs, foldHooks(at, layoutFailed));
+    if (!c && layoutFailed)
+      throw Unsupported{}; // (the failed layout reported itself)
   }
-  // A class object (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's `template <uint32 Index> inline
-  // constexpr TGetElementByIndex<Index> GetElementByIndex;`): one constant object for each arguments, its value the
-  // evaluator's, whichever module names it first. Until 2026-12-01 "a variable template whose value is not a constant".
-  if (const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty))); t && isClass(t))
+  std::optional<Value> scalar = parts ? std::nullopt : scalarConstantOf(c, t, at);
+  std::optional<std::string> text;
+  if (scalar)
+    text = scalar->text;
+  else if (parts && c && c->isObject())
+    text = constantText(*c, t, at);
+  else if (!of.source->init && !isClass(t))
+    text = zeroImage(t, at);
+  if (!text && of.isConst)
   {
-    std::optional<ConstValue> c = foldConst(n);
-    std::optional<std::string> text = c && c->isObject() ? constantText(*c, t, at) : std::nullopt;
-    if (!text)
-      unsupported(at, "a variable template whose value is not a constant (" + qualifiedName(v) + ", an object of " + types.toString(t, &symbols) + ")");
-    if (declaredNames.claim(name))
-    {
-      decls += "$" + name.substr(1) + " = comdat any\n";
-      decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
-      record(Shared::VariableObject::Kind::Object, t, t);
-    }
-    return name;
+    std::string what = "a variable template whose value is not a constant (" + writtenName(v) + (parts ? ", an object of " + types.toString(t, &symbols) : "") + ")";
+    if (c)
+      unsupported(at, what);
+    notConstant(at, what);
   }
-  Value value = rvalue(n);
-  if (declaredNames.claim(name))
-  {
-    decls += "$" + name.substr(1) + " = comdat any\n";
-    decls += name + " = linkonce_odr constant " + llType(value.ty, at) + " " + value.text + ", comdat\n";
-    record(Shared::VariableObject::Kind::Scalar, value.ty, value.ty);
-  }
+  if (!text)
+    unsupported(at, "a variable template built at startup (" + writtenName(v) + ")");
+  define(t, *text, scalar ? scalar->ty : c ? t : nullptr);
   return name;
 }
 
-auto codegen::Emitter::variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at)
-  -> std::string
+auto codegen::Emitter::variableObjectLine(const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at) -> std::string
 {
-  if (o.kind == Shared::VariableObject::Kind::Object)
-  {
-    std::optional<std::string> text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
-    if (!text)
-      return {};
-    return name + " = linkonce_odr constant " + llType(o.type, at) + " " + *text + ", comdat" + alignSuffix(o.type, variableAlignment(o.v, o.v, at), at) + "\n";
-  }
-  std::optional<Value> c = scalarConstantOf(value, o.valueType);
-  if (!c)
-    return {};
-  if (o.kind == Shared::VariableObject::Kind::Global)
-    return name + " = linkonce_odr global " + llType(o.type, at) + " " + c->text + ", comdat\n";
-  return name + " = linkonce_odr constant " + llType(c->ty, at) + " " + c->text + ", comdat\n";
+  Restore sharedRestore(emittingShared); // (its literals' definitions, as the object's own)
+  emittingShared = true;
+  std::optional<std::string> text;
+  if (isClass(o.type) || o.type->kind == TyKind::Array)
+    text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
+  else if (std::optional<Value> scalar = scalarConstantOf(value, o.valueType, at))
+    text = scalar->text;
+  return text ? o.before + *text + o.after : std::string();
 }
 
 auto codegen::Emitter::lvalue(Expr* e) -> std::string
+{
+  std::string place = lvalueOf(e);
+  if (boundTemporaries)
+    boundTemporaries->note(e, place);
+  return place;
+}
+
+auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
 {
   if (++recursionDepth > maxExpressionNesting)
   {
@@ -1186,7 +1353,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         if (it->second.isRef)
         {
           std::string r = newTemp();
-          fn += "  " + r + " = load ptr, ptr " + localAddress(it->second) + "\n";
+          append(fn, "  ", r, " = load ptr, ptr ", localAddress(it->second), "\n");
           return r;
         }
         return localAddress(it->second);
@@ -1339,6 +1506,14 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       auto* u = static_cast<UnaryExpr*>(e);
       if (!u->isKeyword && P(u->op) == P::Star)
       {
+        // (a free operator*'s result: what the reference it returns refers to, or a temporary of its value. Until 2026-12-22
+        // `take(*g)`, `*g += 2` and `&*g` were "G has no operator*", which only a value's `*g` called.)
+        if (freeDereference(u))
+        {
+          Value v;
+          if (std::optional<std::string> place = operatorPlace(e, v))
+            return *place;
+        }
         Value p = rvalue(u->operand);
         if (isClass(p.ty))
         {
@@ -1357,7 +1532,9 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       {
         // (the operand once, as rvalue evaluated it: `++f()` bound to a reference calls f once)
         prefixTarget.clear();
-        rvalue(e);
+        Value v;
+        if (std::optional<std::string> place = operatorPlace(e, v))
+          return *place;
         return !prefixTarget.empty() ? prefixTarget : lvalue(u->operand);
       }
       break;
@@ -1382,7 +1559,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       if (base.ty->kind != TyKind::Pointer)
         unsupported(e, "indexing a non-pointer");
       std::string r = newTemp();
-      fn += "  " + r + " = getelementptr inbounds " + llType(base.ty->inner, e) + ", ptr " + base.text + ", i64 " + index.text + "\n";
+      append(fn, "  ", r, " = getelementptr inbounds ", llType(base.ty->inner, e), ", ptr ", base.text, ", i64 ", index.text, "\n");
       noteElementAlignment(base.text, r, base.ty->inner, e);
       return r;
     }
@@ -1415,7 +1592,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       const Ty* from = c->operand && c->operand->ty ? types.unqualified(types.stripRef(c->operand->ty)) : nullptr;
       const Ty* to = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
       if (e->ty && e->ty->isReference() && c->castKind != Kw::dynamic_cast_ &&
-          (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isClass(from) || !isClass(to) ||
+          (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isAggregate(from) || !isAggregate(to) ||
            classKey(from) == classKey(to)))
         return lvalue(c->operand);
       break;
@@ -1439,7 +1616,9 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         return memberPointerAddress(b);
       if (!b->isKeyword && isAssignment(P(b->op)))
       {
-        Value v = rvalue(e);
+        Value v;
+        if (std::optional<std::string> place = operatorPlace(e, v))
+          return *place;
         if (isClass(v.ty))
           return v.text;
         if (assignedAt == b)
@@ -1448,7 +1627,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
           return lvalue(b->lhs); // (evaluating it again changes nothing)
         unsupported(e, "a scalar assignment used as an lvalue whose place was not recorded");
       }
-      if (!b->isKeyword && P(b->op) == P::Comma)
+      if (builtinComma(b))
       {
         rvalue(b->lhs);
         return lvalue(b->rhs);
@@ -1459,33 +1638,12 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     case NodeKind::ConditionalExpr:
     {
       auto* c = static_cast<ConditionalExpr*>(e);
+      if (bindsBitField(c)) // (no address: a write through one, until 2026-12-22, changed the field's neighbours too)
+        unsupported(e, "a conditional of bit-fields as an lvalue, `(first ? a.bits : b.bits) = 1`");
       if (Expr* beside = enterBranchBesideThrow(c))
         return lvalue(beside); // (`(c ? throw x : a) = 1`)
-      const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr;
-      const Ty* thenObject = c->then && t ? conditionalObject(c->then, t, e) : nullptr;
-      const Ty* elseObject = thenObject ? conditionalObject(c->else_, t, e) : nullptr;
-      if (thenObject && elseObject)
-      {
-        // `first ? a : b` with two lvalues is an lvalue: the address of the chosen one.
-        Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
-        std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-        fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
-        size_t temps = statementTemps.size();
-        startBlock(tL);
-        std::string a = conditionalAddress(c->then, thenObject, t, e);
-        destroyTempsFrom(temps);
-        std::string aEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(eL);
-        std::string b = conditionalAddress(c->else_, elseObject, t, e);
-        destroyTempsFrom(temps);
-        std::string bEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(jL);
-        std::string r = newTemp();
-        fn += "  " + r + " = phi ptr [ " + a + ", %" + aEnd + " ], [ " + b + ", %" + bEnd + " ]\n";
-        return r;
-      }
+      if (std::optional<std::string> place = conditionalPlace(c))
+        return *place; // `first ? a : b` with two lvalues is an lvalue: the address of the chosen one.
       break;
     }
     case NodeKind::CallerExpr:
@@ -1504,11 +1662,15 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     default:
       break;
   }
-  Value v = rvalue(e);
+  Value v;
+  if (e->kind != NodeKind::UnaryExpr && e->kind != NodeKind::BinaryExpr)
+    v = rvalue(e);
+  else if (std::optional<std::string> place = operatorPlace(e, v))
+    return *place;
   if (isClass(v.ty) || isLambda(v.ty))
     return v.text; // an object in memory already (a closure too: `auto&& add = [&](int x) {...};`)
   std::string slot = newObjectSlot(v.ty, e);
-  fn += "  store " + llType(v.ty, e) + " " + v.text + ", ptr " + slot + "\n";
+  append(fn, "  store ", llType(v.ty, e), " ", v.text, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1554,6 +1716,10 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // What it adds (its static InitializerList arrays) belongs to it, not to its first user.
   Restore<std::string> ownerRestore(owner);
   owner = fnName;
+  // The static members of class templates' instances it names, whose startup functions run before it (noteStartupRead).
+  std::vector<std::string> reads;
+  Restore<std::vector<std::string>*> readsRestore(startupReads);
+  startupReads = !perThread && build != Shared::GlobalBuild::ExitOnly ? &reads : nullptr;
   // Nor is what it inlines its first user's, nor the layouts it uses: its own, its lambdas' with them (Shared::Definition::
   // inlined, layouts: an edit of one emits it again, rebuildLLVM). Until 2026-12-07 neither was recorded, and a lambda its
   // initializer writes (OpenTTD's SlVehicleEffect::description, `+[] (const void *b, usize) -> const auto * { return
@@ -1584,7 +1750,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // (as an error names it: the global, not its initializer's LLVM name)
   struct ContextNameRestore { ~ContextNameRestore() { name = std::move(saved); } std::string& name; std::string saved; }
     contextRestore{currentContext, currentContext}, requesterContextRestore{currentRequestedByContext, currentRequestedByContext};
-  currentContext = "the initializer of " + (name.size() > 3 && name.compare(0, 2, "@\"") == 0 ? name.substr(2, name.size() - 3) : name);
+  currentContext = "the initializer of " + shownVariable(v, currentClassTy);
   currentRequestedByContext.clear();
   Restore chainRestore(currentChain);
   currentChain.reset();
@@ -1598,29 +1764,29 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       {
         auto lock = sharedLock();
         if (declaredNames.claim(guard))
-          decls += "$" + guard.substr(1) + " = comdat any\n" + guard + " = linkonce_odr thread_local global i1 false, comdat\n";
+          append(decls, "$", guard.substr(1), " = comdat any\n", guard, " = linkonce_odr thread_local global i1 false, comdat\n");
       }
       std::string guardHere = threadLocalAddress(guard);
-      fn += "  %tls.built = load i1, ptr " + guardHere + "\n  br i1 %tls.built, label %tls.done, label %tls.build\ntls.build:\n";
-      fn += "  store i1 true, ptr " + guardHere + "\n";
+      append(fn, "  %tls.built = load i1, ptr ", guardHere, "\n  br i1 %tls.built, label %tls.done, label %tls.build\ntls.build:\n");
+      append(fn, "  store i1 true, ptr ", guardHere, "\n");
       object = threadLocalAddress(name);
     }
     pushScope();
     if (builds && t->isReference() && init)
     {
       // (temporaries of static storage, never destroyed: staticReferenceTarget)
-      fn += "  store ptr " + staticReferenceTarget(v, name, t, init, at, perThread) + ", ptr " + object + "\n";
+      append(fn, "  store ptr ", staticReferenceTarget(v, name, t, init, at, perThread), ", ptr ", object, "\n");
     }
-    else if (builds && init && (isClass(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
+    else if (builds && init && (isAggregate(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
       initializeExtending(object, t, v, init, name, perThread);
     else if (builds && init)
       initializeFrom(object, t, init, at, scalarContext(t, def->bracedInit)); // (`bool g = x;` copies, `bool g{x};` does not)
     else if (builds && isClass(t))
-      defaultConstruct(object, t, at);
+      defaultConstructVariable(object, t, at, name, perThread);
     else if (builds && global.enumWithConstructors(t))
       constructEnum(object, t, {}, at); // `Dir d;` of static storage: a kpp enum's default constructor (kovarex, 2026-11-11)
     else if (builds && t->kind == TyKind::Array)
-      constructArray(object, t, at); // `static Style styles[3];`
+      defaultConstructVariable(object, t, at, name, perThread); // `static Style styles[3];`
     destroyTemps();
     if (perThread)
       registerThreadExits(object, t->isReference() ? types.voidType() : t, at); // destroyed when the thread ends ([basic.stc.thread] 2)
@@ -1631,12 +1797,21 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       fn += "  br label %tls.done\ntls.done:\n";
     fn += "  ret void\n";
     addDefinition(fnName, functionText("define void " + fnName + "() {\nentry:\n"), true); // the global's, not its first user's
+    std::sort(reads.begin(), reads.end());
+    reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
     auto lock = sharedLock();
     if (perThread)
       threadLocalInits[name] = fnName;
     else if (sh.startupFunctions.insert(fnName).second) // (once: a server's build emits it again)
-      startups.push_back(startupAt ? Shared::Startup{startupAt->file, startupAt->token, def->token, fnName}
-                                   : Shared::Startup{def->file ? def->file->index : 0, def->token, 0, fnName, def});
+    {
+      startups.push_back(startupAt ? Shared::Startup{startupAt->file, startupAt->at, def, fnName}
+                                   : Shared::Startup{def->file ? def->file->index : 0, def, nullptr, fnName});
+      startups.back().after = std::move(reads);
+    }
+    else
+      for (Shared::Startup& s : startups)
+        if (s.function == fnName)
+          s.after = reads; // (emitted again: what its initializer names now)
   }
   catch (Unsupported&)
   {
@@ -1663,11 +1838,46 @@ auto codegen::Emitter::ctorsText(unsigned k) -> std::string
     return table;
   std::vector<Shared::Startup> order = startups;
   std::sort(order.begin(), order.end(), [](const Shared::Startup& a, const Shared::Startup& b) {
-    return std::tuple(a.file, a.place(), a.member, std::string_view(a.function)) < std::tuple(b.file, b.place(), b.member, std::string_view(b.function));
+    return std::tuple(a.file, a.place(), a.memberPlace(), std::string_view(a.function)) <
+           std::tuple(b.file, b.place(), b.memberPlace(), std::string_view(b.function));
   });
-  std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
+  // A static member of a class template's instance built at startup runs before the startup functions whose initializers
+  // name it (Startup::after, noteStartupRead), those it names before it, and so on; the rest keep the order above.
+  std::unordered_map<std::string_view, size_t> indexOf;
   for (size_t i = 0; i < order.size(); ++i)
-    s += std::string(i ? ", " : "") + "{ i32, ptr, ptr } { i32 65535, ptr " + order[i].function + ", ptr null }";
+    indexOf.emplace(order[i].function, i);
+  std::vector<uint8_t> placedYet(order.size(), 0);
+  std::vector<size_t> placed;
+  placed.reserve(order.size());
+  auto place = [&](auto& self, size_t i) -> void
+  {
+    if (placedYet[i])
+      return; // (placed, or being placed: of a cycle, A<1>::value naming A<2>'s naming A<1>'s, the one reached first is built last)
+    placedYet[i] = 1;
+    std::vector<size_t> first;
+    for (const std::string& global : order[i].after)
+      if (global.size() > 3 && global.compare(0, 2, "@\"") == 0)
+        if (auto it = indexOf.find("@\"kpp.init." + global.substr(2, global.size() - 3) + "\""); it != indexOf.end())
+          first.push_back(it->second);
+    std::sort(first.begin(), first.end());
+    for (size_t j : first)
+      self(self, j);
+    placed.push_back(i);
+  };
+  for (size_t i = 0; i < order.size(); ++i)
+    place(place, i);
+  // AddressSanitizer's pass writes into every function the list names, which must be the module's own: clang crashed on
+  // those another module defines, which this one declares. The list names one function there, which calls them in order.
+  if (sh.sanitizeAddress && moduleCount > 1)
+  {
+    std::string startup = "define internal void @kpp.startup() {\nentry:\n";
+    for (size_t i : placed)
+      append(startup, "  call void ", order[i].function, "()\n");
+    return table + startup + "  ret void\n}\n@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @kpp.startup, ptr null }]\n";
+  }
+  std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
+  for (size_t i = 0; i < placed.size(); ++i)
+    append(s, std::string(i ? ", " : ""), "{ i32, ptr, ptr } { i32 65535, ptr ", order[placed[i]].function, ", ptr null }");
   return table + s + "]\n";
 }
 
@@ -1743,6 +1953,22 @@ auto codegen::Emitter::memberQualifier(MemberExpr* m, Node* at) -> const Ty*
   TemplateArgs none;
   const Ty* q = global.typeOfAstIn(&written, typingContext(), currentArgs ? *currentArgs : none);
   return q && isClass(types.stripRef(q)) ? canonicalClass(types.unqualified(types.stripRef(q)), at) : nullptr;
+}
+
+auto codegen::Emitter::destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at) -> const Ty*
+{
+  if (m->member.parts.size() < 2)
+    return nullptr;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = m->token;
+  written.name = m->member;
+  written.name.parts.count -= 1;
+  TemplateArgs none;
+  const Ty* q = global.destructorQualifierIn(&written, objectTy, typingContext(), currentArgs ? *currentArgs : none);
+  if (!q || !isClass(q))
+    unsupported(at, "a destructor's name whose qualifier names no class");
+  return canonicalClass(q, at);
 }
 
 auto codegen::Emitter::implicitThisQualifier(NameExpr* n, Node* at) -> const Ty*
@@ -1845,26 +2071,6 @@ auto codegen::Emitter::instantiationIn(const Ty* cls, Decl* owner, Node* at, int
   return nullptr;
 }
 
-namespace
-{
-  // The template parameters a class's instances are made with (the resolver's effectiveParams): a
-  // nested class template's instanceParams, a template's own, or, for a class that is no template,
-  // those of the template it is nested in.
-  Span<Decl*> instanceParamsOf(Decl* cls)
-  {
-    for (Decl* d = cls; d; d = d->parent)
-    {
-      if (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)
-        break;
-      if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
-        return static_cast<ClassDecl*>(d)->instanceParams;
-      if (!d->templateParams.empty())
-        return d->templateParams;
-    }
-    return {};
-  }
-}
-
 auto codegen::Emitter::enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at) -> const Ty*
 {
   if (!cls || !isClass(cls))
@@ -1956,7 +2162,7 @@ auto codegen::Emitter::threadLocalAddress(const std::string& global) -> std::str
   if (declaredNames.claim("@llvm.threadlocal.address.p0"))
     decls += "declare ptr @llvm.threadlocal.address.p0(ptr)\n";
   std::string address = newTemp();
-  fn += "  " + address + " = call ptr @llvm.threadlocal.address.p0(ptr " + global + ")\n";
+  append(fn, "  ", address, " = call ptr @llvm.threadlocal.address.p0(ptr ", global, ")\n");
   return address;
 }
 
@@ -1992,6 +2198,6 @@ auto codegen::Emitter::globalAddress(VariableDecl* v, Node* at, const Ty* classT
   if (!t || !t->isReference())
     return g;
   std::string p = newTemp();
-  fn += "  " + p + " = load ptr, ptr " + g + "\n";
+  append(fn, "  ", p, " = load ptr, ptr ", g, "\n");
   return p;
 }

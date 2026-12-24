@@ -1,7 +1,8 @@
 // Blowfish (Schneier 1993) with bcrypt's expensive key schedule.
 struct Blowfish
 {
- // the four S-boxes, one after another
+  u32 p[18];
+  u32 s[1024]; // the four S-boxes, one after another
 
   Blowfish()
   {
@@ -78,7 +79,4 @@ struct Blowfish
       }
     }
   }
-
-  u32 p[18];
-  u32 s[1024];
 };

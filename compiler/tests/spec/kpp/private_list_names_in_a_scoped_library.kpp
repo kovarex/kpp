@@ -1,0 +1,11 @@
+// spec: a list of functions and classes as an audience in a scoped library's files (design.md 15, 16): it names the library's functions and classes, from the library's files in every package of it, and a program's list names the library's as `zlib::Stream`; `12 7 | 30`
+// factorio: none
+private(relay, zlib::Stream) i32 share() { return 10; }
+i32 relay() { return share() * 3; }
+
+int main()
+{
+  zlib::Stream stream;
+  std::println(zlib::inflate(5), " ", stream.level(), " | ", relay());
+  return 0;
+}

@@ -112,6 +112,9 @@ struct ThreadCall
 // every Thread that started one must call; specified in docs/stdlib/thread.md.
 class Thread
 {
+  void* handle = nullptr;
+  Id threadId;
+
 public:
   // A thread's identity (std::thread::id): the system's id of a thread of execution, or, when
   // default-constructed, no thread's. Equal for the same thread, ordered and hashable (hashOf).
@@ -215,10 +218,6 @@ public:
   // for "not known"; this never does).
   static u32 hardwareConcurrency() { return platform::processorCount(); }
   static u32 hardware_concurrency() { return Thread::hardwareConcurrency(); }
-
-private:
-  void* handle = nullptr;
-  Id threadId;
 };
 
 usize hashOf(Thread::Id id) { return hashOf((u32)id.value); }
@@ -254,6 +253,8 @@ namespace thisThread
 // for itself forever).
 class Mutex
 {
+  platform::Lock lock_;
+
 public:
   Mutex() {}
   Mutex(const Mutex&) = delete;
@@ -266,12 +267,15 @@ public:
 
 private:
   friend class ConditionVariable; // waits on lock_
-  platform::Lock lock_;
 };
 
 // A mutex its owning thread may lock again (std::recursive_mutex); every lock needs its unlock.
 class RecursiveMutex
 {
+  Mutex mutex;
+  Atomic<unsigned long> owner; // the owning thread's id; 0 (never a thread's) when free
+  i32 depth = 0;
+
 public:
   RecursiveMutex() {}
   RecursiveMutex(const RecursiveMutex&) = delete;
@@ -315,16 +319,13 @@ public:
       this.mutex.unlock();
     }
   }
-
-private:
-  Mutex mutex;
-  Atomic<unsigned long> owner; // the owning thread's id; 0 (never a thread's) when free
-  i32 depth = 0;
 };
 
 // A mutex that many readers may hold at once, or one writer (std::shared_mutex).
 class SharedMutex
 {
+  platform::SharedLock lock_;
+
 public:
   SharedMutex() {}
   SharedMutex(const SharedMutex&) = delete;
@@ -340,9 +341,6 @@ public:
   void lock_shared() { this.lockShared(); }
   void unlock_shared() { this.unlockShared(); }
   bool try_lock_shared() { return this.tryLockShared(); }
-
-private:
-  platform::SharedLock lock_;
 };
 
 // How a lock takes its mutex (std::defer_lock, std::try_to_lock, std::adopt_lock): not yet, by a
@@ -358,6 +356,8 @@ const AdoptLock adoptLock;
 template<typename M>
 class LockGuard
 {
+  M& mutex;
+
 public:
   LockGuard(M& mutex) : mutex(mutex) { mutex.lock(); }
   // Takes over a mutex the calling thread has locked.
@@ -365,9 +365,6 @@ public:
   LockGuard(const LockGuard<M>&) = delete;
   LockGuard<M>& operator=(const LockGuard<M>&) = delete;
   ~LockGuard() { this.mutex.unlock(); }
-
-private:
-  M& mutex;
 };
 
 // One mutex of a ScopedLock's, its type erased: what the deadlock-avoiding lock walks over.
@@ -424,6 +421,8 @@ void lockWithoutDeadlock(ScopedLockMutex* mutexes, ContainerSize count)
 template<typename... M>
 class ScopedLock
 {
+  ScopedLockMutex held[sizeof...(M) > 0 ? sizeof...(M) : 1]; // (one unused for no mutex: std::scoped_lock<> holds nothing)
+
 public:
   ScopedLock(M&... mutexes)
   {
@@ -447,8 +446,6 @@ private:
     ContainerSize i = 0;
     ((this.held[i++] = scopedLockMutexOf(mutexes)), ...);
   }
-
-  ScopedLockMutex held[sizeof...(M) > 0 ? sizeof...(M) : 1]; // (one unused for no mutex: std::scoped_lock<> holds nothing)
 };
 
 // `ScopedLock lock(a, b)`: the mutexes' types (std::scoped_lock's deduction guides).
@@ -461,6 +458,8 @@ ScopedLock(AdoptLock, M&...) -> ScopedLock<M...>;
 template<typename M>
 class ScopedLock<M>
 {
+  M& mutex;
+
 public:
   using mutex_type = M;
   ScopedLock(M& mutex) : mutex(mutex) { mutex.lock(); }
@@ -468,14 +467,14 @@ public:
   ScopedLock(const ScopedLock<M>&) = delete;
   ScopedLock<M>& operator=(const ScopedLock<M>&) = delete;
   ~ScopedLock() { this.mutex.unlock(); }
-
-private:
-  M& mutex;
 };
 
 // A flag for callOnce (std::once_flag): not yet called, or called once to the end.
 class OnceFlag
 {
+  Atomic<i32> done;
+  Mutex mutex;
+
 public:
   OnceFlag() {}
   OnceFlag(const OnceFlag&) = delete;
@@ -483,8 +482,6 @@ public:
 
 private:
   template<typename F, typename... Args> friend void callOnce(OnceFlag& flag, F&& f, Args&&... args);
-  Atomic<i32> done;
-  Mutex mutex;
 };
 
 // Calls f(args...) once for a flag (std::call_once): of the calls made with one flag, at once or
@@ -512,6 +509,9 @@ void call_once(OnceFlag& flag, F&& f, Args&&... args) { callOnce(flag, forward<F
 template<typename M>
 class UniqueLock
 {
+  M* mutex_ = nullptr;
+  bool owns = false;
+
 public:
   UniqueLock() {}
   UniqueLock(M& mutex) : mutex_(&mutex), owns(true) { mutex.lock(); }
@@ -598,10 +598,6 @@ public:
     if (this.owns)
       throw SystemError(make_error_code(Errc::resource_deadlock_would_occur), what);
   }
-
-private:
-  M* mutex_ = nullptr;
-  bool owns = false;
 };
 
 // A movable owner of a mutex's shared lock (std::shared_lock): UniqueLock's shape, through the
@@ -609,6 +605,9 @@ private:
 template<typename M>
 class SharedLock
 {
+  M* mutex_ = nullptr;
+  bool owns = false;
+
 public:
   SharedLock() {}
   SharedLock(M& mutex) : mutex_(&mutex), owns(true) { mutex.lockShared(); }
@@ -694,10 +693,6 @@ public:
     if (this.owns)
       throw SystemError(make_error_code(Errc::resource_deadlock_would_occur), what);
   }
-
-private:
-  M* mutex_ = nullptr;
-  bool owns = false;
 };
 
 // Whether a timed wait returned because its time ran out (std::cv_status).
@@ -709,6 +704,8 @@ enum class CvStatus { no_timeout, timeout };
 // timeout when its time has passed on its clock (wait_for: the steady clock).
 class ConditionVariable
 {
+  platform::Condition condition;
+
 public:
   ConditionVariable() {}
   ConditionVariable(const ConditionVariable&) = delete;
@@ -770,9 +767,98 @@ public:
   CvStatus wait_for(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d) { return this.waitFor(lock, d); }
   template<typename Rep, typename Period, typename Predicate>
   bool wait_for(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, move(ready)); }
+};
 
-private:
-  platform::Condition condition;
+// ConditionVariable for a lock of any class with lock() and unlock() (std::condition_variable_any): a UniqueLock or a
+// SharedLock of any mutex, or a mutex itself. A mutex of its own is held from before the lock is unlocked until the thread
+// waits, and by each notify, so that no notify in between is missed; the waits own it with the variable, which may be
+// destroyed once every waiting thread is notified.
+class ConditionVariableAny
+{
+  SharedPtr<Mutex> own;
+  ConditionVariable condition;
+
+public:
+  ConditionVariableAny() : own(makeShared<Mutex>()) {}
+  ConditionVariableAny(const ConditionVariableAny&) = delete;
+  ConditionVariableAny& operator=(const ConditionVariableAny&) = delete;
+
+  void notifyOne()
+  {
+    LockGuard<Mutex> guard(*this.own);
+    this.condition.notifyOne();
+  }
+
+  void notifyAll()
+  {
+    LockGuard<Mutex> guard(*this.own);
+    this.condition.notifyAll();
+  }
+
+  void notify_one() { this.notifyOne(); }
+  void notify_all() { this.notifyAll(); }
+
+  // Unlocks lock and blocks until notified (or woken spuriously), then locks it again.
+  template<typename L>
+  void wait(L& lock)
+  {
+    SharedPtr<Mutex> held = this.own;
+    {
+      UniqueLock<Mutex> inner(*held);
+      lock.unlock();
+      this.condition.wait(inner);
+    }
+    lock.lock(); // (not under held: a notify by a thread that has lock would wait for this one)
+  }
+
+  template<typename L, typename Predicate>
+  void wait(L& lock, Predicate ready)
+  {
+    while (!ready())
+      this.wait(lock);
+  }
+
+  template<typename L, typename Clock, typename Dur>
+  CvStatus waitUntil(L& lock, const TimePoint<Clock, Dur>& t)
+  {
+    SharedPtr<Mutex> held = this.own;
+    CvStatus status;
+    {
+      UniqueLock<Mutex> inner(*held);
+      lock.unlock();
+      status = this.condition.waitUntil(inner, t);
+    }
+    lock.lock();
+    return status;
+  }
+
+  // Waits until ready() or until t has passed; returns ready() at the end.
+  template<typename L, typename Clock, typename Dur, typename Predicate>
+  bool waitUntil(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready)
+  {
+    while (!ready())
+      if (this.waitUntil(lock, t) == CvStatus::timeout)
+        return ready();
+    return true;
+  }
+
+  template<typename L, typename Rep, typename Period>
+  CvStatus waitFor(L& lock, const Duration<Rep, Period>& d) { return this.waitUntil(lock, SteadyClock::now() + d); }
+
+  template<typename L, typename Rep, typename Period, typename Predicate>
+  bool waitFor(L& lock, const Duration<Rep, Period>& d, Predicate ready)
+  {
+    return this.waitUntil(lock, SteadyClock::now() + d, move(ready));
+  }
+
+  template<typename L, typename Clock, typename Dur>
+  CvStatus wait_until(L& lock, const TimePoint<Clock, Dur>& t) { return this.waitUntil(lock, t); }
+  template<typename L, typename Clock, typename Dur, typename Predicate>
+  bool wait_until(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, move(ready)); }
+  template<typename L, typename Rep, typename Period>
+  CvStatus wait_for(L& lock, const Duration<Rep, Period>& d) { return this.waitFor(lock, d); }
+  template<typename L, typename Rep, typename Period, typename Predicate>
+  bool wait_for(L& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, move(ready)); }
 };
 
 // How an atomic operation orders the memory accesses around it (std::memory_order), with C++'s values. An order
@@ -827,11 +913,11 @@ template<> struct AtomicWord<8> { using Type = u64; };
 template<typename T>
 struct Atomic
 {
+  alignas(sizeof(T)) T value;
+
   static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8, "Atomic<T> needs a T of 1, 2, 4 or 8 bytes");
   using Word = typename AtomicWord<sizeof(T)>::Type;
   using value_type = T;
-
-  alignas(sizeof(T)) T value;
 
   Atomic() : value(T()) {}
   implicit Atomic(T initial) : value(initial) {}
@@ -1274,6 +1360,24 @@ struct Atomic
   void notify_all() volatile { atomicNotify(&this.self()); }
 };
 
+// A flag that is set and tested in one step (std::atomic_flag), clear when it is made: `AtomicFlag flag = {};` is
+// ATOMIC_FLAG_INIT's too. Not copied, as its Atomic is not.
+struct AtomicFlag
+{
+  Atomic<bool> value = false;
+
+  bool test(MemoryOrder order = MemoryOrder::seq_cst) const noexcept { return this.value.load(order); }
+  // Sets the flag: whether it was set before.
+  bool testAndSet(MemoryOrder order = MemoryOrder::seq_cst) noexcept { return this.value.exchange(true, order); }
+  bool test_and_set(MemoryOrder order = MemoryOrder::seq_cst) noexcept { return this.testAndSet(order); }
+  void clear(MemoryOrder order = MemoryOrder::seq_cst) noexcept { this.value.store(false, order); }
+  void wait(bool old, MemoryOrder order = MemoryOrder::seq_cst) const { this.value.wait(old, order); }
+  void notifyOne() { this.value.notifyOne(); }
+  void notifyAll() { this.value.notifyAll(); }
+  void notify_one() { this.notifyOne(); }
+  void notify_all() { this.notifyAll(); }
+};
+
 // Atomic operations on a T that lives elsewhere (std::atomic_ref), lock-free only: the T sizes Atomic<T> takes.
 // Atomic<T> is its T's bytes aligned to their size, so an object so aligned is operated on as the Atomic at its
 // address, and an AtomicRef and an Atomic or another AtomicRef there meet in wait and notify. C++ leaves an object
@@ -1281,6 +1385,8 @@ struct Atomic
 template<typename T>
 struct AtomicRef
 {
+  Atomic<T>* target;
+
   static_assert(sizeof(Atomic<T>) == sizeof(T) && alignof(Atomic<T>) == sizeof(T), "Atomic<T> must be exactly T's bytes");
   using value_type = T;
   using difference_type = Conditional<isPointer<T>, i64, T>;
@@ -1441,8 +1547,6 @@ struct AtomicRef
   T operator++(i32) const noexcept { return this.atomic()++; }
   T operator--() const noexcept { return --this.atomic(); }
   T operator--(i32) const noexcept { return this.atomic()--; }
-
-  Atomic<T>* target;
 };
 
 // The lock and condition variable that Atomic::wait sleeps on, one of 64 picked by the Atomic's

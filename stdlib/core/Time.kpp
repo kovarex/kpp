@@ -15,6 +15,9 @@ struct Ratio
   static constexpr i64 den = (D < 0 ? -D : D) / gcd(N, D);
 };
 
+using Atto = Ratio<1, 1000000000000000000>;
+using Femto = Ratio<1, 1000000000000000>;
+using Pico = Ratio<1, 1000000000000>;
 using Nano = Ratio<1, 1000000000>;
 using Micro = Ratio<1, 1000000>;
 using Milli = Ratio<1, 1000>;
@@ -42,8 +45,37 @@ template<typename R1, typename R2>
 constexpr bool ratioEqual = R1::num == R2::num && R1::den == R2::den;
 template<typename R1, typename R2>
 constexpr bool ratioNotEqual = !ratioEqual<R1, R2>;
+
+// Whether a / b < c / d (b and d above 0): the whole parts, then the fractions left, turned over, so that no product is
+// formed, which can be past i64 (3037000500 / 1 and 1 / 3037000500).
+private constexpr bool ratioBefore(i64 a, i64 b, i64 c, i64 d)
+{
+  for (bool before = true;; before = !before)
+  {
+    i64 p = a / b, r = a % b, q = c / d, s = c % d;
+    if (r < 0)
+    {
+      r += b;
+      --p;
+    }
+    if (s < 0)
+    {
+      s += d;
+      --q;
+    }
+    if (p != q)
+      return (p < q) == before;
+    if (r == 0 || s == 0)
+      return before ? r < s : s < r;
+    a = b;
+    b = r;
+    c = d;
+    d = s;
+  }
+}
+
 template<typename R1, typename R2>
-constexpr bool ratioLess = R1::num * R2::den < R2::num * R1::den;
+constexpr bool ratioLess = ratioBefore(R1::num, R1::den, R2::num, R2::den);
 template<typename R1, typename R2>
 constexpr bool ratioLessEqual = !ratioLess<R2, R1>;
 template<typename R1, typename R2>
@@ -56,6 +88,8 @@ constexpr bool ratioGreaterEqual = !ratioLess<R1, R2>;
 template<typename Rep, typename Period = Ratio<1>>
 class Duration
 {
+  Rep ticks;
+
 public:
   using rep = Rep;
   using period = Period;
@@ -176,9 +210,6 @@ public:
   bool operator>(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) > 0; }
   template<typename Rep2, typename Period2>
   bool operator>=(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) >= 0; }
-
-private:
-  Rep ticks;
 };
 
 // d in the duration type of target (which is only read for its type): exact when that is possible,
@@ -313,6 +344,8 @@ strong_ordering compareDurations(const Duration<R1, P1>& a, const Duration<R2, P
 template<typename Clock, typename Dur = typename Clock::duration>
 class TimePoint
 {
+  Dur sinceEpoch;
+
 public:
   using clock = Clock;
   using duration = Dur;
@@ -374,9 +407,6 @@ public:
   bool operator>(const TimePoint<Clock, Dur2>& other) const { return this.sinceEpoch > other.sinceEpoch; }
   template<typename Dur2>
   bool operator>=(const TimePoint<Clock, Dur2>& other) const { return this.sinceEpoch >= other.sinceEpoch; }
-
-private:
-  Dur sinceEpoch;
 };
 
 // A duration plus a time point, as the time point plus the duration.
@@ -449,6 +479,12 @@ constexpr i64 hmsPowerOfTen(i32 n)
 template<typename D>
 class HoursMinutesSeconds
 {
+  bool negative = false;
+  Hours h;
+  Minutes m;
+  Seconds s;
+  precision rest;
+
 public:
   static constexpr i32 fractional_width = hmsFractionalWidth(D::period::den);
   using precision = Duration<typename Conditional<isFloatingPoint<typename D::rep>, typename D::rep, i64>::Type,
@@ -481,13 +517,6 @@ public:
     whole += this.rest;
     return this.negative ? precision(-whole.count()) : whole;
   }
-
-private:
-  bool negative = false;
-  Hours h;
-  Minutes m;
-  Seconds s;
-  precision rest;
 };
 
 // The file system's clock (std::chrono::file_clock), what a file's last write time is in

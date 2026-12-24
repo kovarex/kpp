@@ -60,6 +60,8 @@ A <name>.files directory next to a snippet holds more kpp files of its program, 
 for what only several files show (a name private to its file); they are no snippets themselves.
 A <name>.library.NAME directory is a library of the snippet's program, scoped by NAME (`--library-root
 NAME DIR`, design.md 16), and a <name>.unscoped.NAME directory an unscoped one (`--unscoped-library-root`).
+A <name>.std directory is a standard library of the snippet's own, which it names (`// kpp: --std {here}/<name>.std`), for
+what only the library's own files show (two of them declaring one name).
 A <name>.project directory is a project (a build.kpp and its sources), copied into the snippet's build
 directory: a `// run:` snippet then runs from that copy, for what a command does inside a project.
 
@@ -83,8 +85,8 @@ client then builds in its own process), the server stopped at the end. In a step
 lines are what its program prints (none: nothing), `// error: TEXT` lines what its build must say
 instead (it must fail), `// log: TEXT` lines what lines of the server's log for its build must contain
 (what the build did, where the program cannot tell: its objects taken from an earlier build's). The
-header above the first step applies to all (`kpp:`, `pending:`). Windows
-only (the server is). A step's `//--- file: NAME` lines start further files of its program, written into
+header above the first step applies to all (`kpp:`, `pending:`). Windows' and Linux's own runs build
+it, no other target's. A step's `//--- file: NAME` lines start further files of its program, written into
 a directory beside it (given as a source); each step has all of them, and its expectations come before
 its first file, written into the program's file as empty lines (a step that edits only another file
 leaves that one unchanged). `// stamps: kept` in a step: each of those files it writes takes back the
@@ -95,7 +97,8 @@ them, however late its compile server started.
 `// steps: incremental` in the header: every step after the first must be built from the program the
 server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
 incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
-program (a silent build from scratch is right and slow).
+program (a silent build from scratch is right and slow). With `// kpp: --check` each step is an editor's check
+(kpp --lsp's): a step without `// error:` lines must find no error, and no program runs.
 
 --out DIR and --snippets DIR replace build\\spec and compiler\\tests\\spec (tests\\specfiles.ps1 runs the
 runner itself on a snippet that passes and one that fails).
@@ -108,8 +111,11 @@ lines of its own snippets against them, and its first part also fails on a line 
 
 --release and --debug-info build every snippet with that kpp option too (the release and the
 debug-info configurations), into build\\spec-release or build\\spec-debug-info,
-and write no spec-status.md, which is the debug build's. A snippet that prints its own configuration
-has the release build's output in <name>.release.expected, and a target's release output in
+and write no spec-status.md, which is the debug build's. On a Linux host --debug-info also has
+llvm-dwarfdump --verify read each snippet's objects and program (KPP_DWARFDUMP, else the one beside
+clang's, else llvm-dwarfdump-19 or llvm-dwarfdump; none stops the run): DWARF it does not read fails
+the snippet (TPDE's DWARF, and the object kpp makes of a module's TPDE and LLVM halves). A snippet
+that prints its own configuration has the release build's output in <name>.release.expected, and a target's release output in
 <name>.TARGET.release.expected (<name>.linux.release.expected), which wins over both.
 
 --target linux builds every snippet for Linux x86-64 (docs/design.md, "Targets and hosts") against a
@@ -151,13 +157,16 @@ link command are written, or its link wrote a Mach-O executable; macos-known-fai
 that do not build yet, as freebsd-known-failures.txt does (`build area/name  why`), for both targets.
 Nothing runs (macOS programs run on CI's macOS runners, design.md Q5). Skipped as for FreeBSD.
 """
-import argparse, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
+import argparse, glob, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
 
 # Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every
 # snippet built here, spec.cmd's or not, until program pieces rely on it. With it codegen also checks
 # that a build from scratch has no function made on demand that its texts do not reach, which a compile
 # server's drop of the unreached ones relies on (docs/compile-speed.md, "Codegen's kept session"): it stays on for that.
 os.environ.setdefault("KPP_CHECK_BARRIER", "1")
+# A compile server's check of the pieces it keeps (KPP_CHECK_PIECES, docs/compile-speed.md, "Codegen's kept session"): each
+# kept piece is assembled too, and one whose text changed is said on stderr, which a step's build from scratch does not say.
+os.environ.setdefault("KPP_CHECK_PIECES", "1")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPILER = os.path.dirname(os.path.dirname(HERE))
@@ -209,6 +218,30 @@ def clang():
         if not CLANG_FOUND:
             CLANG_FOUND.append(find_clang())
         return CLANG_FOUND[0]
+# llvm-dwarfdump, for a Linux --debug-info run's check of each build's DWARF (main, dwarf_error).
+DWARFDUMP = None
+def find_dwarfdump():
+    if os.environ.get("KPP_DWARFDUMP"):
+        return os.environ["KPP_DWARFDUMP"]
+    beside = os.path.join(os.path.dirname(os.path.realpath(shutil.which(clang()) or clang())), "llvm-dwarfdump")
+    if os.path.exists(beside):
+        return beside
+    return shutil.which("llvm-dwarfdump-19") or shutil.which("llvm-dwarfdump")
+
+def dwarf_error(exe):
+    """The first error llvm-dwarfdump --verify finds in a build's objects (EXE.N.o) and its program, or None. (An object
+    of a --release build is LLVM's bitcode, for the link's ThinLTO: no DWARF yet, and not read.)"""
+    for path in sorted(glob.glob(glob.escape(exe) + ".*.o")) + [exe]:
+        with open(path, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        r = subprocess.run([DWARFDUMP, "--verify", path], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if r.returncode != 0:
+            lines = (r.stdout + r.stderr).splitlines()
+            first = next((l.strip() for l in lines if l.strip().startswith("error:")), f"exit code {r.returncode}")
+            return f"{os.path.basename(path)}: {first}"
+    return None
+
 # --target: the target the snippets are built for (None: this machine's, Windows), the clang flags
 # for their C sources, and how a program runs (under WSL for linux).
 TARGET = None
@@ -231,6 +264,9 @@ KNOWN_MACOS = os.path.join(HERE, "macos-known-failures.txt")
 KNOWN_MACOS_HOST = os.path.join(HERE, "macos-host-known-failures.txt")
 # --via-cpp (kpp's C++ back end): via-cpp-known-failures.txt, `fails area/name  why`, read the same way.
 KNOWN_VIA_CPP = os.path.join(HERE, "via-cpp-known-failures.txt")
+# A Windows debug build with KPP_BACKEND=tpde (TPDE's functions beside LLVM's, docs/compile-speed.md, "The back end"):
+# tpde-windows-known-failures.txt, read the same way (CI's spec job tpde; windows-gnu's under Wine elsewhere).
+KNOWN_TPDE_WINDOWS = os.path.join(HERE, "tpde-windows-known-failures.txt")
 MACOS_TARGETS = ("macos", "macos-x64")
 # Without KPP_SDK_MACOS a snippet that imports C headers, or has a C source, is skipped: the stand-in
 # has none.
@@ -476,7 +512,7 @@ def build_and_run(path, area, name, work):
     if info["run"] is not None or info["test"] is not None:
         return finish(run_command(path, info, modules + libs, expected_path, result, work))
     if is_steps(path):
-        if TARGET:
+        if TARGET and not (TARGET == "linux" and NATIVE):
             result["status"] = "skip"; return result
         return finish(run_steps(path, info, work, modules + libs, result))
     companions = os.path.splitext(path)[0] + ".files"
@@ -530,6 +566,11 @@ def build_and_run(path, area, name, work):
     if unwanted:
         result["status"] = "FAIL"; result["note"] = f"a warning that should not be: `{unwanted[0]}`"
         return finish(result)
+    if DWARFDUMP:
+        error = dwarf_error(exe)
+        if error:
+            result["status"] = "FAIL"; result["note"] = f"llvm-dwarfdump --verify: {error}"
+            return finish(result)
     if TARGET in MACOS_TARGETS and not NATIVE:
         # Built: its objects and link command (deferred), or a Mach-O executable.
         if not deferred:
@@ -605,8 +646,8 @@ def library_roots(path):
 
 
 def is_companion(directory):
-    """Whether a directory is (in) a snippet's companion: its .files, or one of its libraries."""
-    return any(re.search(r"\.(files|project|library\.\w+|unscoped\.\w+)$", part) for part in os.path.relpath(directory, SNIPPETS).split(os.sep))
+    """Whether a directory is (in) a snippet's companion: its .files, its .std, or one of its libraries."""
+    return any(re.search(r"\.(files|project|std|library\.\w+|unscoped\.\w+)$", part) for part in os.path.relpath(directory, SNIPPETS).split(os.sep))
 
 
 def run_command(path, info, libs, expected_path, result, work):
@@ -646,7 +687,10 @@ def is_steps(path):
 def server_log_since(since, last):
     """The lines a compile server logged since a time (time.time()) for the builds whose last argument is `last` (the
     server's log names a build by it; other snippets' servers log to the same directory at the same time)."""
-    logs = os.path.join(os.environ.get("TEMP", ""), "kpp-server")
+    if HOST_WINDOWS:
+        logs = os.path.join(os.environ.get("TEMP", ""), "kpp-server")
+    else:
+        logs = os.path.join(next((os.environ[v] for v in ("TMPDIR", "TMP", "TEMP", "TEMPDIR") if os.environ.get(v)), "/tmp"), f"kpp-server-{os.getuid()}")
     lines = []
     try:
         names = [n for n in os.listdir(logs) if n.endswith(".log")]
@@ -689,6 +733,8 @@ def run_steps(path, info, work, options, result):
     # alike: a server's log line saying otherwise ("not incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...")
     # fails the step, whatever the program printed (a silent fallback to a build from scratch is right and slow).
     incremental = info.get("steps", "").split()[:1] == ["incremental"]
+    # `// kpp: --check`: each step is an editor's check (kpp --lsp's), which generates code and writes none: no program runs
+    checks = "--check" in arguments
     last_written = set() # (the `//--- file:` files the step before wrote)
     try:
         for i in range(1, len(parts), 2):
@@ -786,6 +832,11 @@ def run_steps(path, info, work, options, result):
                     return result
                 continue
             reported = next((l.strip() for l in output.splitlines() if ": error:" in l), None)
+            if checks:
+                # (an editor's check writes no program: one without errors is the step's answer)
+                if c.returncode != 0 or reported:
+                    result["status"] = "FAIL"; result["note"] = f"{step}: " + (reported or first_complaint(output) or "the check failed"); return result
+                continue
             if c.returncode != 0 or reported or not os.path.exists(exe):
                 result["status"] = "FAIL"; result["note"] = f"{step}: " + (reported or first_complaint(output) or "the build failed"); return result
             try:
@@ -1008,7 +1059,7 @@ def main():
     ap.add_argument("--doc", action="store_true")
     ap.add_argument("--check-doc", action="store_true")
     args = ap.parse_args()
-    global OUT, TARGET, C_TARGET_FLAGS, SNIPPETS, NATIVE
+    global OUT, TARGET, C_TARGET_FLAGS, SNIPPETS, NATIVE, DWARFDUMP
     if args.doc or args.check_doc:
         if args.snippets or args.target or args.filter or args.only or args.shard:
             print("--doc and --check-doc take no other option: docs/spec-status.md is the whole suite's, as Windows' run has it")
@@ -1037,6 +1088,9 @@ def main():
         return 0
     # Windows' own debug run of the suite's snippets: the run docs/spec-status.md is about (below).
     windows_debug = HOST_WINDOWS and not (args.target or args.release or args.debug_info or args.via_cpp or args.snippets)
+    # A Windows debug build whose modules TPDE compiles (KPP_BACKEND=tpde): its known failures (KNOWN_TPDE_WINDOWS).
+    tpde_windows = os.environ.get("KPP_BACKEND") == "tpde" and not (args.release or args.via_cpp) and \
+        ((HOST_WINDOWS and not args.target) or args.target in ("windows", "windows-gnu"))
     # On a Linux host the snippets are built for it and run here: kpp's default target is the host's,
     # linux-arm64 on AArch64 (CI's linux_arm64 job: its `// arch:` skips and .linux-arm64.expected files).
     arm64 = platform.machine().lower() in ("aarch64", "arm64")
@@ -1070,6 +1124,11 @@ def main():
             EXTRA.append(option)
             OUT += option[1:]
             args.no_doc = True
+    if args.debug_info and NATIVE and TARGET in ("linux", "linux-arm64"):
+        DWARFDUMP = find_dwarfdump()
+        if not DWARFDUMP:
+            print("--debug-info on Linux: no llvm-dwarfdump to verify the DWARF (KPP_DWARFDUMP names one)")
+            print("spec: FAILED: no llvm-dwarfdump"); return 2
     if args.target == "windows-gnu":
         # Windows in the GNU dialect (design.md 17): the bundled toolchain's llvm-mingw, named by KPP_CLANG.
         TARGET = args.target
@@ -1180,6 +1239,8 @@ def main():
         stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_MACOS_HOST, bundle=False)
     elif args.via_cpp and not TARGET: # (the list is the Windows run's: its one line is a snippet of that target alone)
         stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_VIA_CPP, bundle=False)
+    elif tpde_windows:
+        stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_TPDE_WINDOWS, bundle=False)
     for r in results:
         tag = {"pass": "ok     ", "built": "built  ", "known": "known  ", "pending": "pending", "FAIL": "FAIL   ", "fixed": "FIXED  "}[r["status"]]
         line = f"{tag} {r['area']}/{r['name']}"
@@ -1188,7 +1249,7 @@ def main():
         print(line)
     counts = {s: sum(1 for r in results if r["status"] == s) for s in ("pass", "built", "known", "pending", "FAIL", "fixed")}
     for entry in stale:
-        print(f"FAIL    {entry}  -- {os.path.basename((KNOWN_MACOS_HOST if NATIVE else KNOWN_MACOS) if TARGET in MACOS_TARGETS else KNOWN_VIA_CPP if args.via_cpp else KNOWN_FREEBSD)} names no such snippet")
+        print(f"FAIL    {entry}  -- {os.path.basename((KNOWN_MACOS_HOST if NATIVE else KNOWN_MACOS) if TARGET in MACOS_TARGETS else KNOWN_VIA_CPP if args.via_cpp else KNOWN_TPDE_WINDOWS if tpde_windows else KNOWN_FREEBSD)} names no such snippet")
     print((f"{counts['built']} built (run.sh runs them on FreeBSD: {os.path.relpath(OUT, ROOT)}), {counts['known']} known not to build, " if TARGET == "freebsd" else
            f"{counts['built']} built for {TARGET} (Mach-O, not run here), {counts['known']} known not to build, " if TARGET in MACOS_TARGETS and not NATIVE else "") + f"{counts['pass']} pass, {counts['pending']} pending, {counts['FAIL']} failing, {counts['fixed']} fixed" +
           (f", {skipped} skipped for {TARGET or 'windows'}" if skipped else "") + f" ({elapsed:.1f} s)")

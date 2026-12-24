@@ -45,7 +45,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   const std::set<std::string>* writtenOut = nullptr, std::set<std::string>* values = nullptr,
   std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
   const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr,
-  std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr)
+  std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr,
+  std::set<std::string>* severalTextsOut = nullptr, std::map<std::string, std::string>* objectTexts = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`;
@@ -118,6 +119,178 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if (!joined.count(k))
           lineAt.push_back(k + 1);
     }
+    // The object-like macros its kept lines define with more than one text, one of them outside a function's body,
+    // which the file's conversion writes out at their uses (FileConverter's objectMacrosOfSeveralTexts), as its
+    // includers do with the text it leaves them; one it #undefs before it defines it has its includes' text before
+    // that. With no parse here, a brace opens a function's body where the code before it, since the last `;`, `{` or
+    // `}`, has a `(` before any class key (`int f(int x)`, `S::S() : a(1)`, `[](int x)`; not `struct alignas(16) S`,
+    // `namespace ccl`, `extern "C"`, `= {`), a template's head aside (`template <class T> T f(T)`); a function's braces
+    // that a macro writes are not seen.
+    std::set<std::string> severalTexts;
+    {
+      auto opensFunction = [](const std::string& h) -> bool
+      {
+        size_t k = 0;
+        auto word = [&](const char* w)
+        {
+          size_t n = strlen(w);
+          return h.compare(k, n, w) == 0 && (k + n >= h.size() || !isIdentChar(h[k + n]));
+        };
+        while (k < h.size())
+        {
+          if (isspace((unsigned char)h[k]))
+            ++k;
+          else if (word("template"))
+          {
+            // (its parameters, to the `>` that closes them, where no parentheses hold it: `template <int N = (1 > 0)>`)
+            k = h.find('<', k);
+            int angles = 0, parentheses = 0;
+            for (; k < h.size(); ++k)
+            {
+              if (h[k] == '(')
+                ++parentheses;
+              else if (h[k] == ')')
+                --parentheses;
+              else if (parentheses == 0 && h[k] == '<')
+                ++angles;
+              else if (parentheses == 0 && h[k] == '>' && --angles == 0)
+                break;
+            }
+            if (k < h.size())
+              ++k;
+          }
+          else if (word("class") || word("struct") || word("union") || word("enum"))
+            return false;
+          else if (h[k] == '(')
+            return true;
+          else if (h[k] == '"' || (h[k] == '\'' && !isDigitSeparator(h, k)))
+          {
+            char quote = h[k++];
+            while (k < h.size() && h[k] != quote)
+              k += h[k] == '\\' ? 2 : 1;
+            ++k;
+          }
+          else if (isIdentChar(h[k]))
+            while (k < h.size() && isIdentChar(h[k]))
+              ++k;
+          else
+            ++k;
+        }
+        return false;
+      };
+      struct Texts
+      {
+        std::string first;
+        bool several = false, outsideFunction = false;
+      };
+      std::map<std::string, Texts> texts;
+      // (and the names it #undefs before it defines them: their includes' text, outside any function's body)
+      std::set<std::string> undefinedFirst;
+      std::vector<bool> inFunction; // for each brace open: whether the code in it is in a function's body
+      std::string head;             // the code since the last `;`, `{` or `}`
+      std::string line;
+      for (size_t pos = 0; pos <= text.size(); ++pos)
+      {
+        if (pos < text.size() && text[pos] != '\n')
+        {
+          line += text[pos];
+          continue;
+        }
+        size_t last = line.find_last_not_of(" \t\r");
+        if (last != std::string::npos && line[last] == '\\')
+        {
+          line.erase(last);
+          line += ' ';
+          continue;
+        }
+        size_t p = line.find_first_not_of(" \t");
+        if (p != std::string::npos && line[p] == '#')
+        {
+          p = line.find_first_not_of(" \t", p + 1);
+          size_t n = p == std::string::npos ? p : line.find_first_not_of(" \t", p + 6), e = n;
+          while (e < line.size() && isIdentChar(line[e]))
+            ++e;
+          if (p != std::string::npos && line.compare(p, 6, "define") == 0 && n != std::string::npos && n > p + 6 && e > n &&
+              (e >= line.size() || line[e] != '('))
+          {
+            std::string body = line.substr(e);
+            size_t a = body.find_first_not_of(" \t\r"), b = body.find_last_not_of(" \t\r");
+            body = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
+            auto [at, added] = texts.emplace(line.substr(n, e - n), Texts{body});
+            bool includes = added && undefinedFirst.count(at->first);
+            at->second.several = at->second.several || includes || at->second.first != body;
+            at->second.outsideFunction =
+              at->second.outsideFunction || includes || inFunction.empty() || !inFunction.back();
+          }
+          else if (p != std::string::npos && line.compare(p, 5, "undef") == 0)
+          {
+            size_t u = line.find_first_not_of(" \t", p + 5), v = u;
+            while (v < line.size() && isIdentChar(line[v]))
+              ++v;
+            if (u != std::string::npos && u > p + 5 && v > u && !texts.count(line.substr(u, v - u)))
+              undefinedFirst.insert(line.substr(u, v - u));
+          }
+        }
+        else
+        {
+          for (size_t k = 0; k < line.size(); ++k)
+          {
+            char c = line[k];
+            if (c == '"' || (c == '\'' && !isDigitSeparator(line, k)))
+            {
+              size_t from = k++;
+              while (k < line.size() && line[k] != c)
+                k += line[k] == '\\' ? 2 : 1;
+              head.append(line, from, std::min(k + 1, line.size()) - from);
+            }
+            else if (c == '{')
+            {
+              inFunction.push_back((!inFunction.empty() && inFunction.back()) || opensFunction(head));
+              head.clear();
+            }
+            else if (c == '}' || c == ';')
+            {
+              if (c == '}' && !inFunction.empty())
+                inFunction.pop_back();
+              head.clear();
+            }
+            else
+              head += c;
+          }
+          head += ' ';
+        }
+        line.clear();
+      }
+      for (const auto& [name, macro] : texts)
+        if (macro.several && macro.outsideFunction)
+          severalTexts.insert(name);
+    }
+    if (severalTextsOut)
+      severalTextsOut->insert(severalTexts.begin(), severalTexts.end());
+    // (and one whose text names one of them, as a value that may vary, with that one's name kept in its text: each use's
+    // text of it is the one that holds there, as FileConverter's varyingNamesAndSeveralTexts has it)
+    std::set<std::string> varyingAndSeveralTexts;
+    const std::set<std::string>* varying = varyingNames;
+    if (!severalTexts.empty())
+    {
+      if (varyingNames)
+        varyingAndSeveralTexts = *varyingNames;
+      varyingAndSeveralTexts.insert(severalTexts.begin(), severalTexts.end());
+      varying = &varyingAndSeveralTexts;
+    }
+    // The file's object-like macros so far, each with its text (stringMacroText), but for those of several texts, and its
+    // function-like ones.
+    std::map<std::string, std::string> fileObjects;
+    const ObjectMacroLookup objectMacro = [&](const std::string& name)
+    {
+      auto o = fileObjects.find(name);
+      return o == fileObjects.end() ? nullptr : &o->second;
+    };
+    const FunctionMacroLookup functionMacro = [&](const std::string& name)
+    {
+      auto m = macros.find(name);
+      return m == macros.end() ? FunctionMacroText{} : FunctionMacroText{&m->second.first, &m->second.second};
+    };
     size_t textLine = 0;
     for (size_t pos = 0; pos < text.size();)
     {
@@ -166,6 +339,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if (n != std::string::npos)
         {
           macros.erase(line.substr(n, e - n));
+          fileObjects.erase(line.substr(n, e - n));
           if (objects)
             objects->erase(line.substr(n, e - n));
           if (values)
@@ -196,6 +370,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           std::string body = line.substr(nameEnd);
           size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+          if (!severalTexts.count(line.substr(p, nameEnd - p)))
+            fileObjects[line.substr(p, nameEnd - p)] = body;
           // A value (`#define UE_INV_SQRT_2 (0.7071f)`, `#define COUNT 4`, `-1`): no type starts with a digit, a
           // parenthesis or an operator, so a declaration given it in parentheses is an object (objectOfMacroArguments).
           if (!body.empty() && (values || definedValues) && (isdigit((unsigned char)body[0]) || strchr("(-+~!'\".", body[0])))
@@ -231,16 +407,11 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // (splicedCallText: Eigen's `#define EIGEN_ALIGN16 EIGEN_ALIGN_TO_BOUNDARY(16)`, `alignas(16)`), written out at
           // its uses as a spliced macro's own, in the file, its includers and the shared headers that get it
           // (readCommonMacros: Eigen's GenericPacketMath.h, which Eigen/Core includes after ConfigureVectorization.h).
-          if (std::optional<std::string> spliced = splicedCallText(body,
-                                                                   [&](const std::string& name) -> FunctionMacroText
-                                                                   {
-                                                                     auto m = macros.find(name);
-                                                                     return m == macros.end() ? FunctionMacroText{}
-                                                                                              : FunctionMacroText{&m->second.first, &m->second.second};
-                                                                   }))
+          if (std::optional<std::string> spliced = splicedCallText(body, functionMacro))
             body = *spliced;
-          // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text.
-          if (objects && objects->count(body))
+          // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text, unless that one has several
+          // texts (severalTexts), whose text at each use is the one that holds there.
+          if (objects && objects->count(body) && !severalTexts.count(body))
             body = objects->at(body);
           // (one of another header's, which this header's includers see too, as the file's names: visibleObjectMacros; and a
           // value that names other names, one of which may be such a macro whose text can be no constant there; definedNames
@@ -270,27 +441,34 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
                                             });
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
-          if (!isStringLiterals(body) && objects && !placeOfUse)
-            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings); !literals.empty())
+          if (!isStringLiterals(body) && objects && !placeOfUse && !namesVaryingValue(body, severalTexts))
+            if (std::string literals = stringMacroText(body, *objects, functionMacro, systemStrings, 0, &objectMacro); !literals.empty())
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
-              objects)
+              objects && !namesVaryingValue(body, severalTexts))
             body = splicedMacroText(body, *objects);
           // One that calls a function (callsFunction) is written out too, one that reads a member or an element
           // (readsMemberOrElement), and one that names a value that may vary (namesVaryingValue).
-          if (objects && !isStringLiterals(body) && (placeOfUse || (functionMacroNames && callsFunction(body, *functionMacroNames))))
+          // (Not one that names a macro of severalTexts: its text as written, where each use's text of that macro is the one
+          // that holds there.)
+          bool spliced = objects && !isStringLiterals(body) && !namesVaryingValue(body, severalTexts);
+          if (spliced && (placeOfUse || (functionMacroNames && callsFunction(body, *functionMacroNames))))
             body = splicedMacroText(body, *objects);
-          else if (objects && !isStringLiterals(body) && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
+          else if (spliced && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.) And one whose
           // text is an operation, whose operands the operators around each use take apart (isOperationBody: Cycles'
-          // `#define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_HAIR`).
+          // `#define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_HAIR`), and one that its kept lines define with more than one
+          // text (severalTexts).
           if (placeOfUse || isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
-              isFallthroughAttribute(body) || isOperationBody(body) ||
+              isFallthroughAttribute(body) || isOperationBody(body) || isVoidValue(body) || severalTexts.count(line.substr(p, nameEnd - p)) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
+              // (and a name, of a namespace or after `::`, whose uses the conversion wrote out before it read the texts:
+              // writeOutNamespaceNameMacros, eevee's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`)
+              (namespaceNameMacroNames.count(line.substr(p, nameEnd - p)) && isPlainName(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
-              (varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
+              (varying && !isStringLiterals(body) && namesVaryingValue(body, *varying)) ||
               // (and one whose text names the macro itself, which C does not replace there: Blender's `#define BM_FACE
               // ((eBMOpSlotSubType_Elem)BM_FACE)`, written out at its uses, where its BM_FACE is the enumerator)
               (!isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{line.substr(p, nameEnd - p)})))
@@ -316,6 +494,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       // in each of its includers; until 2026-12-07 a header's was left out, and its uses stayed calls of nothing declared)
       macros[line.substr(p, nameEnd - p)] = functionMacroDefinition(line.substr(nameEnd + 1, close - nameEnd - 1), line.substr(close + 1));
     }
+    if (objectTexts)
+      *objectTexts = std::move(fileObjects);
   }
   return macros;
 }
@@ -330,11 +510,14 @@ void eraseMacrosOfNothing(std::map<std::string, std::pair<std::vector<std::strin
 
 SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                                          const std::vector<std::filesystem::path>& roots, bool cSources,
-                                         const std::filesystem::path& overridesDir, const std::set<std::string>* braceMacros)
+                                         const std::filesystem::path& overridesDir, const std::set<std::string>* braceMacros,
+                                         const std::set<std::string>* codeBraceMacros)
   : impl(std::make_unique<Impl>())
 {
   if (!cSources && braceMacros)
     impl->braceMacros = *braceMacros;
+  if (!cSources && codeBraceMacros)
+    impl->codeBraceMacros = *codeBraceMacros;
   if (cSources)
   {
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);
@@ -500,6 +683,42 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       impl->cSystem->context = &buildDefines();
       // (their string macros, written out at the conversion's uses as a C library's are: glibc's `"%" PRId64`)
       impl->cSystemStrings = systemStringMacros(*impl->cSystem);
+      // (and their function-like macros of a declared name, whose uses the configuration writes out as it does those of
+      // the program's own (cppBraceMacroNames' declaratorNameMacros): glog's symbolize.cc declares `ElfW(Half) sh_num` and
+      // `ElfW(Ehdr) elf_header;` with link.h's `#define ElfW(type) _ElfW (Elf, __ELF_NATIVE_CLASS, type)`, which pastes
+      // Elf64_Half; until 2026-12-14 their uses stayed, the parse lost at the parameters, "expected ')' after parameters",
+      // and kpp has no such macro)
+      if (braceMacros)
+      {
+        std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>> definitions;
+        auto add = [&](const MacroTable& macros)
+        {
+          for (const auto& [name, entry] : macros)
+          {
+            if (!isFunctionMacroEntry(entry))
+              continue;
+            size_t mark = entry.find(functionMacroMark, 1);
+            std::vector<std::string> parameters;
+            for (size_t at = 1; at < mark;)
+            {
+              size_t comma = std::min(entry.find(',', at), mark);
+              size_t a = entry.find_first_not_of(" \t", at), b = entry.find_last_not_of(" \t", comma - 1);
+              if (a < comma && b != std::string::npos && b >= a)
+                parameters.push_back(entry.substr(a, b - a + 1));
+              at = comma + 1;
+            }
+            definitions[name].insert({std::move(parameters), entry.substr(mark + 1)});
+          }
+        };
+        for (const auto& [header, found] : impl->cSystem->found)
+        {
+          add(found.macros);
+          for (const SystemHeaders::Context& context : found.contexts)
+            add(context.macros);
+        }
+        for (const std::string& name : declaratorNameMacros(definitions, {}))
+          impl->braceMacros.insert(name);
+      }
       // (and its compiler's feature tests, defined in every file, as the build's predefines are)
       if (!impl->cSystem->featureTests.empty())
       {
@@ -816,7 +1035,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   std::set<std::pair<size_t, uint32_t>> cycleErrorAt;
   for (auto& [file, error] : impl->cycleErrors)
     if (cycleErrorAt.insert({file, error.at}).second)
-      impl->results[file]->includerErrors.push_back(std::move(error));
+      impl->addLaterError(file, std::move(error));
   if (cSources)
   {
     std::vector<const std::string*> configured;
@@ -833,12 +1052,56 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   }
   for (size_t i = 0; i < impl->results.size(); ++i)
     if (impl->results[i])
+      impl->blank(i);
+}
+
+std::vector<size_t> SourceConfiguration::writeOutMacrosNotRead(const std::function<std::vector<uint32_t>(size_t, const std::string&)>& errorsIn,
+                                                               const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel)
+{
+  std::vector<std::unique_ptr<Preprocessed>>& results = impl->results;
+  std::vector<char> unread(results.size());
+  parallel(results.size(), [&](size_t i) { unread[i] = results[i] && !errorsIn(i, results[i]->configured).empty(); });
+  // (a file of an include cycle keeps its uses, as in writeOutBraceMacros)
+  for (size_t i : impl->cycledFiles())
+    unread[i] = 0;
+  std::vector<size_t> files, edited;
+  for (size_t i = 0; i < unread.size(); ++i)
+    if (unread[i])
+      files.push_back(i);
+  impl->keptUses = unread;
+  for (size_t i : files)
+    impl->runAgain(i);
+  // (a header of them, with the macros that its includers define before they include it: Eigen's Visitor.h, which includes
+  // nothing and has `if EIGEN_PREDICT_FALSE (done) return;`)
+  std::vector<char> asking(results.size());
+  for (size_t i : files)
+    asking[i] = !results[i]->undefinedMacros.empty();
+  std::set<size_t> includers;
+  for (const auto& site : impl->sites)
+    if (asking[site.header] && impl->runs[site.run].parent == SIZE_MAX)
+      includers.insert(impl->runs[site.run].file);
+  for (size_t i : includers)
+    impl->includesAgain(i);
+  impl->macrosAsIncluded(&asking);
+  impl->keptUses.clear();
+  for (size_t i : files)
+    impl->blank(i);
+  std::vector<std::string> written(files.size());
+  parallel(files.size(), [&](size_t k)
+  {
+    Preprocessed& result = *results[files[k]];
+    written[k] = macrosNotReadWrittenOut(result.configured, impl->texts[files[k]], result.macroUses,
+                                         [&](const std::string& text) { return errorsIn(files[k], text); });
+    result.macroUses = {};
+  });
+  for (size_t k = 0; k < files.size(); ++k)
+    if (!written[k].empty())
     {
-      SystemMacros systemMacros = impl->systemMacros(*impl->results[i]);
-      SystemTypes systemTypes = impl->systemTypesOf(i);
-      blankForParse(*impl->results[i], cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros,
-                    systemTypes.empty() ? nullptr : &systemTypes);
+      impl->preprocessEdited(files[k], std::move(written[k]));
+      impl->blank(files[k]);
+      edited.push_back(files[k]);
     }
+  return edited;
 }
 
 const std::map<std::string, std::string>& SourceConfiguration::cKeywordMacros() const { return impl->cMacros.keyword; }
@@ -846,6 +1109,92 @@ const std::set<std::string>& SourceConfiguration::cStatementMacros() const { ret
 const std::set<std::string>& SourceConfiguration::cFunctionStatementMacros() const { return impl->cMacros.functionStatement; }
 
 SourceConfiguration::~SourceConfiguration() = default;
+
+std::vector<ParsedFile::MacroPlaces>
+SourceConfiguration::macroPlaces(const std::map<std::string, std::vector<MacroDefinitions>, std::less<>>& macros,
+                                 const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const
+{
+  const size_t count = impl->paths.size();
+  auto definedBy = [](const std::vector<MacroDefinitions>& definers, size_t i) -> const MacroDefinitions*
+  {
+    auto own = std::find_if(definers.begin(), definers.end(), [&](const MacroDefinitions& of) { return of.text == i; });
+    return own == definers.end() ? nullptr : &*own;
+  };
+  // (by file, the names that stand where no definition of its own holds)
+  std::vector<std::set<std::string, std::less<>>> names(count);
+  parallel(count, [&](size_t i)
+  {
+    if (macros.empty())
+      return;
+    const std::string code = significantText(configuredText(i)); // (its comments blanked)
+    identifiersIn(code, 0, code.size(), false, [&](const std::string& name, size_t at)
+    {
+      if (auto m = macros.find(name); m != macros.end())
+        if (const MacroDefinitions* own = definedBy(m->second, i); !own || !own->holdsAt(at))
+          names[i].insert(name);
+    });
+  });
+  // (by file, the files that read it, itself among them, as the bits of words: a file and the headers its #include lines
+  // reach, Impl::reaches)
+  std::vector<std::vector<uint64_t>> readers(count, std::vector<uint64_t>(count / 64 + 1));
+  for (size_t i = 0; i < count; ++i)
+  {
+    std::vector<size_t> work = {i};
+    while (!work.empty())
+    {
+      const size_t j = work.back();
+      work.pop_back();
+      if (uint64_t& word = readers[j][i / 64]; !(word >> (i % 64) & 1))
+      {
+        word |= uint64_t(1) << (i % 64);
+        for (const auto& [header, lines] : impl->reaches[j])
+          work.push_back(header);
+      }
+    }
+  }
+  const std::vector<char> units = impl->translationUnits();
+  std::vector<char> included(count, 0);
+  for (const auto& files : impl->reaches)
+    for (const auto& [header, lines] : files)
+      included[header] = 1;
+  std::vector<ParsedFile::MacroPlaces> places(count);
+  parallel(count, [&](size_t i)
+  {
+    auto readBy = [&](size_t j) { return (readers[i][j / 64] >> (j % 64) & 1) != 0; };
+    const bool readOnce = impl->results[i]->pragmaOnce || !impl->results[i]->guard.empty();
+    // (whether a macro of another file is one in this file)
+    auto holdsHere = [&](const MacroDefinitions& of)
+    {
+      if (of.text == i)
+        return false;
+      // (a header that no file includes: what reads it is not known here)
+      const std::string extension = impl->paths[of.text].extension().string();
+      if (units[of.text] && extension != ".cpp" && extension != ".cc")
+        return true;
+      // (in the headers that its #include lines read where it holds)
+      for (const auto& [header, lines] : impl->reaches[of.text])
+        if (readBy(header) && (lines.empty() || std::any_of(lines.begin(), lines.end(), [&](uint32_t line) { return of.holdsAt(line); })))
+          return true;
+      // (and one that a header leaves defined, in what a file that includes the header reads after it: not in a header that
+      // it includes itself before, which C++ has read then)
+      if (!included[of.text] || of.ranges.back().second != SIZE_MAX || (readOnce && readBy(of.text)))
+        return false;
+      for (size_t w = 0; w < readers[i].size(); ++w)
+        if (readers[i][w] & readers[of.text][w])
+          return true;
+      return false;
+    };
+    for (const std::string& name : names[i])
+    {
+      const std::vector<MacroDefinitions>& definers = macros.find(name)->second;
+      if (std::any_of(definers.begin(), definers.end(), holdsHere))
+        continue;
+      const MacroDefinitions* own = definedBy(definers, i);
+      places[i].emplace(name, own ? own->ranges : std::vector<std::pair<size_t, size_t>>());
+    }
+  });
+  return places;
+}
 
 const std::string& SourceConfiguration::configuredText(size_t i) const { return impl->results[i]->configured; }
 

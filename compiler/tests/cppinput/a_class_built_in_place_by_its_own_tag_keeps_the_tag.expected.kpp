@@ -1,0 +1,97 @@
+// A class that takes std::InPlaceType itself, as Blender's BLI_any.hh does (`template<typename T, typename... Args>
+// explicit Any(std::InPlaceType<T> /*tag*/, Args &&...args)`, which `Any(T &&value)` calls with
+// `std::inPlaceType<T>`), keeps its tag: the type in its parameters, and the value in its constructions, in
+// parentheses and braces, through an alias of the class and in a placement new. A variant's construction in place still
+// builds its alternative, one that is a pointer by a cast of its argument.
+
+class Box {
+ public:
+  Box() = delete;
+  template<typename T, typename... Args>
+  Box(std::InPlaceType<T> /*tag*/, Args &&...args)
+      : size_(i32(sizeof(T))), value_(i32(T(std::forward<Args>(args)...)))
+  {
+  }
+
+  template<typename T>
+  implicit Box(T &&value) : Box(std::InPlaceType<T>(), std::forward<T>(value)) { this->converted_ = true; }
+
+  void reset_to_short(i32 value)
+  {
+    this->~Box();
+    new (this) Box(std::InPlaceType<i16>(), value);
+  }
+
+  i32 size_ = 0;
+  i32 value_ = 0;
+  bool converted_ = false;
+};
+
+using BoxAlias = Box;
+
+private Box make_long(i32 value)
+{
+  return Box{std::InPlaceType<i64>(), value};
+}
+
+class Params {
+ public:
+  void add_float(f32 value) { this->values_.emplace_back(f32(value)); }
+  void add_int(i32 value) { this->values_.emplace_back(i32(value)); }
+  void add_pointer(const i32 &value) { this->values_.emplace_back(static_cast<const i32 *>(&value)); }
+  f32 first_float() const { return (this->values_[0])[::IntOrFloatOrConstint::Float]; }
+  i32 second_int() const { return (this->values_[1])[::IntOrFloatOrConstint::Int]; }
+  i32 third_pointed() const { return *(this->values_[2])[::IntOrFloatOrConstint::Constint]; }
+
+ private:
+  std::Vector<IntOrFloatOrConstint> values_;
+};
+
+i32 main()
+{
+  Box a(std::InPlaceType<i16>(), 7);
+  Box b(42);
+  Box c = make_long(9);
+  BoxAlias d(std::InPlaceType<char>(), 65);
+  d.reset_to_short(5);
+  Params params;
+  params.add_float(2.5f);
+  params.add_int(3);
+  static const i32 pointed = 11;
+  params.add_pointer(pointed);
+  std::print(a.size_, " ", a.value_, " ", b.size_, " ", b.value_, " ", i32(b.converted_), " ", c.size_, " ", c.value_, " ", d.size_, " ", d.value_, " ", i32(d.converted_), " ", std::significant(f64(params.first_float()), 6), " ", params.second_int(), " ", params.third_pointed(), "\n");
+  return 0;
+}
+
+union enum IntOrFloatOrConstint
+{
+  { {Int, i32}, {Float, f32}, {Constint, const i32 *} }
+  template<typename Other> requires (std::isSame<Other, IntOrFloatOrConstint>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(IntOrFloatOrConstint))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (std::isSame<a.type, T>) { this->~IntOrFloatOrConstint(); new (this) IntOrFloatOrConstint(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 3;
+  template<i32 I>
+  std::VariantAlternative<I, IntOrFloatOrConstint>& get() & { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, IntOrFloatOrConstint>& get() const& { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, IntOrFloatOrConstint>&& get() && { for constexpr (auto a : alternatives(IntOrFloatOrConstint)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};

@@ -4,6 +4,10 @@
 // of the program using it (and in Filesystem's path).
 class WString
 {
+  wchar_t* chars = nullptr;
+  ContainerSize unitCount = 0;
+  ContainerSize capacity = 0;
+
 public:
   // Not found, or to the end: the largest size, as C++'s npos is the largest size_t, so that a
   // search result compares with sizes as in C++ (`min(s.find(x), s.size())`).
@@ -23,6 +27,15 @@ public:
   implicit WString(const wchar_t* text) { this.append(text, WString::lengthOf(text)); }
   WString(const wchar_t* text, ContainerSize count) { this.append(text, count); }
   WString(const wchar_t* first, const wchar_t* last) { this.append(first, checkedSize(last - first, "string too long")); }
+
+  // What input iterators of any other kind give, each converted to wchar_t: `WString(name.begin(), name.end())` of a String.
+  template<typename It> requires (CharacterIterator<It, wchar_t>)
+  WString(It first, It last) : WString()
+  {
+    for (; first != last; ++first)
+      this.push_back(wchar_t(*first));
+  }
+
   WString(ContainerSize count, wchar_t c) { this.append(count, c); }
   // A copy of a view's units (implicit, as String's of a StringView).
   implicit WString(WStringView text) { this.append(text.data(), text.size()); }
@@ -90,6 +103,7 @@ public:
   ContainerSize size() const noexcept { return this.unitCount; }
   ContainerSize length() const { return this.unitCount; }
   bool empty() const noexcept { return this.unitCount == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
   const wchar_t* c_str() const noexcept { return this.chars ? this.chars : L""; }
   wchar_t* data() noexcept { return this.chars ? this.chars : WString::noChars(); }
   const wchar_t* data() const noexcept { return this.c_str(); }
@@ -397,11 +411,6 @@ public:
     i32 c = this.compare(other);
     return c < 0 ? strong_ordering::less : c > 0 ? strong_ordering::greater : strong_ordering::equal;
   }
-
-private:
-  wchar_t* chars = nullptr;
-  ContainerSize unitCount = 0;
-  ContainerSize capacity = 0;
 };
 
 WString operator+(const wchar_t* left, const WString& right)

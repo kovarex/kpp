@@ -1,0 +1,9 @@
+object: 1 1 1 1 0
+pointer: 1 1 1 0 0
+wrapped: 1 1 1 0
+star: 1 1 1 1 1 0
+arguments: 1 0 1 0
+data: 1 1 1 1 0
+data of none: 0 0 0
+to: true true false
+nothrow: true false true

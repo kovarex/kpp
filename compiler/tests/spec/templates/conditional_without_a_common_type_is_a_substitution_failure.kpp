@@ -1,0 +1,53 @@
+// spec: a conditional whose branches have no common type does not form in a requirement or a template's substitution, as C++'s ([expr.cond] 7, [temp.deduct] 8): `false ? std::declval<A*>() : std::declval<B*>()` of unrelated classes, of an integer and a pointer, a pointer and a bool, nullptr and an integer, a void* and a pointer to a function; so std::CommonType of such types has no Type, and an overload that a decltype of such a conditional enables is not taken
+// unreal: CoreUObject's ObjectPtrTest: TObjectPtr's comparisons are enabled by `decltype(false ? std::declval<T*>() : std::declval<U*>())`; until 2026-12-21 the conditional had the then branch's type, every requirement here held, std::CommonType<A*, B*> was A*, and `compare(&shape, &label, 0)` called the first overload (1), where clang calls the second (2), silently
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+class Label
+{
+public:
+  virtual i32 length() const { return 0; }
+};
+
+class Circle : public Shape
+{
+};
+
+template<typename X, typename Y>
+concept HaveCommonType = requires { typename std::CommonType<X, Y>; };
+
+template<typename X, typename Y>
+constexpr bool conditionalForms = requires { false ? std::declval<X>() : std::declval<Y>(); };
+
+template<typename T, typename U, typename = decltype(false ? std::declval<T*>() : std::declval<U*>())>
+i32 compare(T*, U*, i32) { return 1; }
+
+template<typename T, typename U>
+i32 compare(T*, U*, i64) { return 2; }
+
+static_assert(!conditionalForms<Shape*, Label*>);
+static_assert(conditionalForms<Shape*, Circle*>);
+static_assert(conditionalForms<const Shape*, Circle*>);
+static_assert(conditionalForms<void*, Label*>);
+static_assert(!conditionalForms<void*, void (*)()>);
+static_assert(!conditionalForms<i32, char*>);
+static_assert(!conditionalForms<char*, bool>);
+static_assert(!conditionalForms<decltype(nullptr), i32>);
+static_assert(conditionalForms<decltype(nullptr), i32*>);
+static_assert(conditionalForms<i32, f64>);
+static_assert(!HaveCommonType<Shape*, Label*>);
+static_assert(!HaveCommonType<i32, char*>);
+static_assert(std::isSame<std::CommonType<Shape*, Circle*>, Shape*>);
+static_assert(std::isSame<std::CommonType<const Shape*, Circle*>, const Shape*>);
+
+i32 main()
+{
+  Shape shape;
+  Label label;
+  Circle circle;
+  std::println(compare(&shape, &circle, 0), " ", compare(&shape, &label, 0));
+  return 0;
+}

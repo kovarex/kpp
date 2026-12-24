@@ -1,0 +1,183 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program, front end and codegen alike (docs/compile-speed.md, "What an edit builds again"): an enumerator added that a switch in a file the edit leaves does not name, the switch's own enumerator taken out, and an enumeration of a namespace with methods given enumerators before and after one a method names: the switch is checked again (control reaches its end, and codegen's check names the enumerator it misses), as is what named an enumerator that moved (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed")
+//--- step: the program
+i32 main()
+{
+  std::println(weight(Color::Green), " ", tone::Shade::Dark.isDark(), " ", tone::darkCount());
+  return 0;
+}
+// expect: 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+
+namespace tone
+{
+  enum class Shade : u8
+  {
+    { Light, Dark }
+
+    bool isDark() const { return this == Dark; }
+  };
+}
+//--- file: paint.kpp
+i32 weight(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}
+
+namespace tone
+{
+  i32 darkCount()
+  {
+    i32 n = 0;
+    for (Shade s : Shade::values)
+      n += s.isDark() ? 1 : 0;
+    return n;
+  }
+}
+//--- step: an enumerator the switch does not name, one in a namespace's enumeration with methods
+i32 main()
+{
+  std::println(weight(Color::Green), " ", tone::Shade::Dark.isDark(), " ", tone::darkCount());
+  return 0;
+}
+// error: paint.kpp:10: error: control can reach the end of weight, which returns int32
+// error: paint.kpp:3: error: switch on Color does not handle Blue
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+
+namespace tone
+{
+  enum class Shade : u8
+  {
+    { Light, Dim, Dark, Darker }
+
+    bool isDark() const { return this == Dark || this == Darker; }
+  };
+}
+//--- file: paint.kpp
+i32 weight(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}
+
+namespace tone
+{
+  i32 darkCount()
+  {
+    i32 n = 0;
+    for (Shade s : Shade::values)
+      n += s.isDark() ? 1 : 0;
+    return n;
+  }
+}
+//--- step: the switch's enumerator taken out
+i32 main()
+{
+  std::println(weight(Color::Green), " ", tone::Shade::Dark.isDark(), " ", tone::darkCount());
+  return 0;
+}
+// error: paint.kpp:5: error: 'Color::Red' is not declared
+//--- file: color.kpp
+enum class Color : u8
+{
+  Green,
+  Blue,
+};
+
+namespace tone
+{
+  enum class Shade : u8
+  {
+    { Light, Dim, Dark, Darker }
+
+    bool isDark() const { return this == Dark || this == Darker; }
+  };
+}
+//--- file: paint.kpp
+i32 weight(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}
+
+namespace tone
+{
+  i32 darkCount()
+  {
+    i32 n = 0;
+    for (Shade s : Shade::values)
+      n += s.isDark() ? 1 : 0;
+    return n;
+  }
+}
+//--- step: back to the first
+i32 main()
+{
+  std::println(weight(Color::Green), " ", tone::Shade::Dark.isDark(), " ", tone::darkCount());
+  return 0;
+}
+// expect: 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+
+namespace tone
+{
+  enum class Shade : u8
+  {
+    { Light, Dark }
+
+    bool isDark() const { return this == Dark; }
+  };
+}
+//--- file: paint.kpp
+i32 weight(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}
+
+namespace tone
+{
+  i32 darkCount()
+  {
+    i32 n = 0;
+    for (Shade s : Shade::values)
+      n += s.isDark() ? 1 : 0;
+    return n;
+  }
+}

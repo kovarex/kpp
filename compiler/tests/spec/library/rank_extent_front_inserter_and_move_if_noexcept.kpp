@@ -1,0 +1,81 @@
+// spec: rank<T> and extent<T, I> (std::rank_v, std::extent_v) and their classes Rank and Extent, frontInserter, moveIfNoexcept (a T whose move constructor may throw is copied where it can be), assumeAligned, ContiguousIteratorTag and AddRvalueReference; prints as clang does with std's
+// found by the Blender conversion (2026-12-22): abseil's fixed_array.h (std::extent), json.hpp (std::front_inserter), oneTBB's concurrent_vector.h (std::move_if_noexcept), Eigen's Memory.h (std::assume_aligned) and StlIterators.h (std::contiguous_iterator_tag): "is not declared"
+template <typename Outer, typename Inner = std::RemoveExtent<Outer>, usize N = std::Extent<Outer>::value>
+struct Wrapper
+{
+  Inner array[N];
+};
+
+template <typename T, usize N = 8>
+struct Fixed
+{
+  static_assert(!std::isArray<T> || std::Extent<T>::value > 0, "no bound");
+  static constexpr usize bytes = sizeof(T) * N;
+};
+
+struct MayThrow
+{
+  std::String text;
+  MayThrow() = delete;
+  implicit MayThrow(const char* text) : text(text) {}
+  MayThrow(const MayThrow& other) : text(other.text + "copied") {}
+  MayThrow(MayThrow&& other) noexcept(false) : text(std::move(other.text)) {}
+};
+
+struct OnlyMoves
+{
+  i32 x;
+  OnlyMoves() = delete;
+  implicit OnlyMoves(i32 x) : x(x) {}
+  OnlyMoves(OnlyMoves&& other) noexcept(false) : x(other.x) { other.x = -1; }
+};
+
+template <typename T>
+T* referred(T& value)
+{
+  std::AddPointer<T&> p = &value;
+  return p;
+}
+
+template <typename It>
+struct Span
+{
+  typedef std::Conditional<std::isPointer<It>, std::ContiguousIteratorTag, std::RandomAccessIteratorTag> iterator_category;
+};
+
+i32 main()
+{
+  std::println(i32(std::rank<i32>), " ", i32(std::rank<i32[]>), " ", i32(std::Rank<i32[2][3]>::value), " ", i32(std::rank<i32[][4][5]>));
+  std::println(i32(std::extent<i32>), " ", i32(std::extent<i32[7]>), " ", i32(std::extent<i32[]>), " ", i32(std::Extent<i32[2][3], 1>::value), " ", i32(std::extent<i32[][4], 1>), " ", i32(std::extent<i32[2], 1>));
+  Wrapper<i32[5]> wrapper{};
+  std::println(i32(sizeof(wrapper.array) / sizeof(i32)), " ", i32(Fixed<i32[2]>::bytes));
+
+  std::ForwardList<i32> reversed;
+  i32 from[] = {1, 2, 3};
+  std::transform(from, from + 3, std::frontInserter(reversed), [](i32 x) { return x * 10; });
+  for (i32 x : reversed)
+    std::print(x, " ");
+  std::Deque<std::String> words = {"last"};
+  auto out = std::frontInserter(words);
+  *out++ = "middle";
+  *out++ = std::String("first");
+  for (const std::String& word : words)
+    std::print(word, " ");
+  std::print("\n");
+
+  MayThrow a("a");
+  MayThrow b(std::moveIfNoexcept(a));
+  OnlyMoves c(4);
+  OnlyMoves d(std::moveIfNoexcept(c));
+  std::String e = "moved";
+  std::String f(std::moveIfNoexcept(e));
+  std::println(a.text, " ", b.text, " ", c.x, " ", d.x, " ", i32(e.size()), " ", f);
+
+  alignas(32) i32 aligned[4] = {5, 6, 7, 8};
+  std::println(i32(*std::assumeAligned<32>(aligned)), " ", i32(*referred(aligned[2])));
+  std::println(i32(std::isSame<Span<i32*>::iterator_category, std::ContiguousIteratorTag>), " ",
+               i32(std::isSame<Span<i32>::iterator_category, std::RandomAccessIteratorTag>), " ",
+               i32(std::isBaseOf<std::RandomAccessIteratorTag, std::ContiguousIteratorTag>));
+  std::println(i32(std::isSame<std::AddRvalueReference<i32>, i32&&>));
+  return 0;
+}

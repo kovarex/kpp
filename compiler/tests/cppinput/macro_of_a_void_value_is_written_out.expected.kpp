@@ -1,0 +1,20 @@
+// A macro whose text is a value of type void (`(void)0`, in parentheses or not, `static_cast<void>(0)`) is written out at
+// its uses: no constant is of that type. (OpenImageIO's `#define OIIO_ABORT_IF_DEBUG (void)0`, the last operand of its
+// assertions' comma expression: until 2026-12-22 `const auto OIIO_ABORT_IF_DEBUG = (void)0;`, which is an error.)
+// macro written out at its uses: NOTHING
+// macro written out at its uses: NOTHING_BARE
+// macro written out at its uses: NOTHING_CAST
+private const auto ZERO = (0);
+
+i32 main()
+{
+  i32 failed = ZERO;
+  ((failed == 0) ? ((void)0) : (++failed, (void)0));
+  ((failed == 1) ? ((void)0) : (++failed, (void)0));
+  if (failed == 2)
+    ((void)0);
+  else
+    static_cast<void>(0);
+  failed > 0 ? ((void)0) : (void)0;
+  return failed - 1;
+}

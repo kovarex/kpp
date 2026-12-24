@@ -1,0 +1,14 @@
+class Bank
+{
+public:
+  i32 report(const Account& account) const
+  {
+    Account copy = account;
+    return copy.balance * 10;
+  }
+
+  i32 other(const Account& account) const { return account.total(); }
+};
+
+template <typename T>
+i32 check(const T& account) { return account.balance + i32(u8(Account::Kind::Closed)); }

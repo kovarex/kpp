@@ -1,0 +1,11 @@
+free - 5
+free - 4
+free * 12
+free < true
+member + 7
+member > false
+free & 2
+free & 2
+free | 7
+member ^ 5
+free << 24

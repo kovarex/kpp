@@ -1,0 +1,54 @@
+// spec: a comparison a class inherits takes the object as its base, a conversion, wherever C++ writes or implies one: a friend taking the class itself is better in `a == b`, `a != b`, `a <=> b`, `a < b`, a defaulted == and <=> of a class holding it, and the `begin != end` of a range-for, at compile time alike
+// factorio: Unreal's classes derived from a vector or an array with comparisons of their own as friends
+extern "C" int printf(const char* format, ...);
+struct Base
+{
+  int value;
+  constexpr bool operator==(const Base& other) const { return this.value == other.value; }
+  constexpr std::strong_ordering operator<=>(const Base& other) const { return this.value <=> other.value; }
+};
+// Compared by the last digit, downwards.
+struct Digit : Base
+{
+  friend constexpr bool operator==(const Digit& a, const Digit& b) { return a.value % 10 == b.value % 10; }
+  friend constexpr std::strong_ordering operator<=>(const Digit& a, const Digit& b) { return b.value % 10 <=> a.value % 10; }
+};
+struct Holder
+{
+  Digit digit;
+  constexpr bool operator==(const Holder&) const = default;
+  constexpr std::strong_ordering operator<=>(const Holder&) const = default;
+};
+struct Step
+{
+  int at;
+  int operator*() const { return this.at; }
+  Step& operator++() { this.at += 1; return this; }
+  bool operator==(const Step& other) const { return this.at == other.at; }
+};
+struct Even : Step
+{
+  friend bool operator==(const Even& a, const Even& b) { return a.at / 2 == b.at / 2; }
+};
+struct Range
+{
+  Even begin() const { return Even{{0}}; }
+  Even end() const { return Even{{5}}; }
+};
+constexpr Digit one{{11}}, alsoOne{{21}}, two{{12}};
+constexpr bool equal = one == alsoOne, different = one != alsoOne, less = one < two;
+constexpr bool ordered = (one <=> two) > 0;
+constexpr bool held = Holder{one} == Holder{alsoOne};
+
+int main()
+{
+  Digit a = one, b = alsoOne, c = two;
+  Holder x{a}, y{b}, z{c};
+  printf("%d %d %d %d %d\n", int(equal), int(different), int(less), int(ordered), int(held));
+  printf("%d %d %d %d %d %d\n", int(a == b), int(a != b), int(a < c), int((a <=> c) > 0), int(x == y), int(x < z));
+  int steps = 0;
+  for (int at : Range())
+    steps += 1 + at * 0;
+  printf("%d\n", steps);
+  return 0;
+}

@@ -1,0 +1,323 @@
+// Anonymous std::Variant types whose alternatives are written alike but name other types where each is written:
+// `std::Variant<Item, char>` in namespace geo, which declares an Item of its own, and in the global namespace are two
+// types, two unions, and so are `std::Variant<Thing, char>` under `using namespace one;` and under `using namespace
+// two;`. Written as geo's from outside (`std::Variant<geo::Item, char>`) it is geo's again, as a member of those
+// alternatives in geo is, and an alias of geo's; and a class's own name is the class (`Box *` in Box and outside it).
+// They were one union, the first use's alternatives, without an error: the global variant's default value was a
+// geo::Item (2, not 1), a global variant's of an alias's spelling in geo (`std::Variant<Item, int>`) too, and two's
+// variant's was one's Thing (5, not 6).
+
+struct Item {
+  i32 v = 1;
+};
+
+namespace geo {
+struct Item {
+  i32 v = 2;
+};
+
+ItemOrChar first_value;
+
+struct Holder {
+  ItemOrChar held;
+};
+
+union enum ItemOrNumber
+{
+  { {Item, ::geo::Item}, {Int, i32} }
+  template<typename Other> requires (std::isSame<Other, ItemOrNumber>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ItemOrNumber))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (std::isSame<a.type, T>) { this->~ItemOrNumber(); new (this) ItemOrNumber(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrNumber>& get() & { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ItemOrNumber>& get() const& { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrNumber>&& get() && { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+private i32 first_body()
+{
+  ItemOrChar z;
+  return (z)[::ItemOrChar::Item].v;
+}
+
+i32 read(const ItemOrChar &value) { return (value)[::ItemOrChar::Item].v; }
+}  // namespace geo
+
+ItemOrCharVariant second_value;
+ItemOrInt second_number;
+
+struct Holder2 {
+  ItemOrCharVariant held;
+};
+
+private i32 second_body()
+{
+  ItemOrCharVariant z;
+  return (z)[::ItemOrCharVariant::Item].v;
+}
+
+private i32 read_global(const ItemOrCharVariant &value) { return (value)[::ItemOrCharVariant::Item].v; }
+private i32 read_geo(const ItemOrChar &value) { return geo::read(value); }
+private i32 read_alias(const ::geo::ItemOrNumber &value) { return (value)[::geo::ItemOrNumber::Item].v; }
+
+struct Box {
+  i32 size = 4;
+  static i32 size_of(const BoxOrInt &value) { return (value)[::BoxOrInt::Box]->size; }
+};
+
+private i32 box_size(BoxOrInt value) { return Box::size_of(value); }
+
+namespace one {
+struct Thing {
+  i32 v = 5;
+};
+}  // namespace one
+
+namespace two {
+struct Thing {
+  i32 v = 6;
+};
+}  // namespace two
+
+namespace user1 {
+private i32 first_thing()
+{
+  ThingOrChar z;
+  return (z)[::ThingOrChar::Thing].v;
+}
+}  // namespace user1
+
+namespace user2 {
+ThingOrCharVariant second_thing;
+}  // namespace user2
+
+i32 main()
+{
+  geo::Holder holder;
+  Holder2 holder2;
+  geo::ItemOrNumber number;
+  Box box;
+  std::print(i32((geo::first_value)[::ItemOrChar::Item].v), " ", i32((second_value)[::ItemOrCharVariant::Item].v), " ", geo::first_body(), " ", second_body(), " ", geo::read(holder.held), " ", read_global(holder2.held), "\n");
+  std::print(read_geo(geo::first_value), " ", read_geo(holder.held), " ", read_alias(number), " ", i32((second_number)[::ItemOrInt::Item].v), " ", box_size(&box), "\n");
+  std::print(user1::first_thing(), " ", i32((user2::second_thing)[::ThingOrCharVariant::Thing].v), "\n");
+  return 0;
+}
+
+union enum ItemOrChar
+{
+  { {Item, ::geo::Item}, {Char, char} }
+  template<typename Other> requires (std::isSame<Other, ItemOrChar>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ItemOrChar))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (std::isSame<a.type, T>) { this->~ItemOrChar(); new (this) ItemOrChar(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrChar>& get() & { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ItemOrChar>& get() const& { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrChar>&& get() && { for constexpr (auto a : alternatives(ItemOrChar)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+union enum ItemOrCharVariant
+{
+  { {Item, ::Item}, {Char, char} }
+  template<typename Other> requires (std::isSame<Other, ItemOrCharVariant>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ItemOrCharVariant))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (std::isSame<a.type, T>) { this->~ItemOrCharVariant(); new (this) ItemOrCharVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrCharVariant>& get() & { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ItemOrCharVariant>& get() const& { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrCharVariant>&& get() && { for constexpr (auto a : alternatives(ItemOrCharVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+union enum ItemOrInt
+{
+  { {Item, ::Item}, {Int, i32} }
+  template<typename Other> requires (std::isSame<Other, ItemOrInt>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ItemOrInt))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (std::isSame<a.type, T>) { this->~ItemOrInt(); new (this) ItemOrInt(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrInt>& get() & { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ItemOrInt>& get() const& { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ItemOrInt>&& get() && { for constexpr (auto a : alternatives(ItemOrInt)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+union enum BoxOrInt
+{
+  { {Box, ::Box::Box *}, {Int, i32} }
+  template<typename Other> requires (std::isSame<Other, BoxOrInt>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(BoxOrInt))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (std::isSame<a.type, T>) { this->~BoxOrInt(); new (this) BoxOrInt(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, BoxOrInt>& get() & { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, BoxOrInt>& get() const& { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, BoxOrInt>&& get() && { for constexpr (auto a : alternatives(BoxOrInt)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+union enum ThingOrChar
+{
+  { {Thing, one::Thing}, {Char, char} }
+  template<typename Other> requires (std::isSame<Other, ThingOrChar>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ThingOrChar))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (std::isSame<a.type, T>) { this->~ThingOrChar(); new (this) ThingOrChar(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ThingOrChar>& get() & { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ThingOrChar>& get() const& { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ThingOrChar>&& get() && { for constexpr (auto a : alternatives(ThingOrChar)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+union enum ThingOrCharVariant
+{
+  { {Thing, two::Thing}, {Char, char} }
+  template<typename Other> requires (std::isSame<Other, ThingOrCharVariant>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ThingOrCharVariant))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (std::isSame<a.type, T>) { this->~ThingOrCharVariant(); new (this) ThingOrCharVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, ThingOrCharVariant>& get() & { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ThingOrCharVariant>& get() const& { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ThingOrCharVariant>&& get() && { for constexpr (auto a : alternatives(ThingOrCharVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};

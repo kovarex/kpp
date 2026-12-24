@@ -1,0 +1,24 @@
+// spec: a function's name is a template argument for a parameter that is a reference to a function, `template<i32 (&F)()>` ([temp.param] 6, [temp.arg.nontype]): a program's, a class's static one, of a function template, a class template, after a type parameter that is the reference's type, as a default argument; each function an instance of its own
+i32 make() { return 3; }
+i32 twice(i32 v) { return v * 2; }
+i32 thrice(i32 v) { return v * 3; }
+struct Maker { static i32 make() { return 4; } };
+template<i32 (&F)()> i32 call()
+{
+  static i32 calls = 0;
+  return F() * 10 + ++calls;
+}
+template<i32 (&F)(i32)> struct Call { static i32 run(i32 v) { return F(v) + F(1); } };
+template<typename T, T F> i32 any() { return F(); }
+template<typename T, i32 (&F)() = T::make> i32 defaulted() { return F(); }
+
+i32 main()
+{
+  i32 first = call<make>();
+  i32 second = call<Maker::make>();
+  i32 third = call<make>();
+  std::println(first, " ", second, " ", third);
+  std::println(Call<twice>::run(5), " ", Call<thrice>::run(5));
+  std::println(any<i32 (&)(), make>(), " ", any<i32 (*)(), &Maker::make>(), " ", defaulted<Maker>());
+  return 0;
+}

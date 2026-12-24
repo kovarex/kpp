@@ -1,0 +1,3 @@
+// (each file that includes this header includes version.h first)
+inline i32 width() { return 1; }
+inline i32 products(i32 count) { return count * width(); }

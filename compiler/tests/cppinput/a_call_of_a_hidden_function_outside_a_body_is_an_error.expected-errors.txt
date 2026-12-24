@@ -1,0 +1,4 @@
+# A bare call in a constructor's initializer that C++ binds to a global function or to one that the argument finds, where
+# kpp finds another file's function of a nearer namespace too: neither a qualified name nor a using-declaration can say so.
+text.h:14: error: this call of lengthOf is, in C++, of the global one or of one that an argument finds: kpp finds lib::lengthOf too, which no file that this one's translation unit reads declares.
+text.h:20: error: this call of depthOf is, in C++, of the global one or of one that an argument finds: kpp finds lib::depthOf too, which no file that this one's translation unit reads declares.

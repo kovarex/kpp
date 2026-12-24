@@ -1,0 +1,33 @@
+// spec: a brace initialization narrowing offsetof to a type that cannot hold it is an error, as C++'s ([dcl.init.list] 3.9): the offset is a constant (of the class's layout as the code generator makes it) that does not fit u8, in an out-of-line static member's initializer of its class's own type, a namespace's table and a member of an anonymous union
+// error: out_of_line_static_member_offset_that_does_not_fit_is_error.kpp:32: error: a brace initialization narrows 300 (uint64) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: out_of_line_static_member_offset_that_does_not_fit_is_error.kpp:33: error: a brace initialization narrows 300 (uint64) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+struct Big
+{
+  u8 header[300];
+  i32 last = 0;
+};
+
+struct Params
+{
+  const char* name;
+  u8 offset;
+};
+
+struct Statics
+{
+  struct Big
+  {
+    u8 header[300];
+
+    union
+    {
+      i32 asInt;
+      f32 asFloat;
+    };
+  };
+
+  static const Params last;
+};
+
+const Params Statics::last = {"last", offsetof(Big, asFloat)};
+const Params table[] = {{"last", offsetof(::Big, last)}};

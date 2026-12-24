@@ -1,0 +1,56 @@
+// spec: a function private to a list of functions and classes hides no other of its name, and none hides it (design.md 15): the list's code has them all as one overload set, bare, qualified, through an argument's namespace, as a function's address, beside the program's, the file's and another list's; other code has the others alone; `21 33 9 | 189.25 77 | 1 2 3 4 | 12 20`
+// factorio: none
+namespace shapes
+{
+  struct Circle { i32 r = 2; };
+  struct Square { i32 a = 3; };
+
+  private(total, Report) i32 area(const Circle& circle) { return 3 * circle.r * circle.r; }
+  i32 area(const Square& square) { return square.a * square.a; }
+
+  i32 total() { return area(Circle{}) + area(Square{}); }
+}
+
+class Report
+{
+public:
+  i32 run() const { return area(shapes::Circle{}) + shapes::area(shapes::Circle{}) + area(shapes::Square{}); }
+};
+
+namespace game
+{
+  private(run) i32 twice(i32 x) { return x * 2; }
+  private(run) f64 twice(f64 x) { return x * 2 + 0.25; }
+  i32 twice(const char*) { return 77; }
+  private(run) template <typename T> T same(T x) { return x; }
+
+  f64 run()
+  {
+    i32 (*f)(i32) = &twice;
+    f64 (*g)(f64) = twice;
+    auto h = &same<i32>;
+    return f(1) + g(2.0) + h(100) + twice("x") + twice(3);
+  }
+}
+
+i32 kind(i32) { return 1; }
+private i32 kind(const Report&) { return 2; }
+private(all) i32 kind(const char*) { return 3; }
+private(all, some) i32 kind(bool) { return 4; }
+i32 all() { std::print(kind(0), " ", kind(Report()), " ", kind("x"), " ", kind(true)); return 0; }
+i32 some() { return kind(1) + kind(Report()) * 2 + kind(false) + 3; }
+
+// (a call that a listed function takes less well than another: the other's)
+struct Base {};
+struct Derived : Base {};
+private(pick) i32 weigh(const Base&) { return 1; }
+i32 weigh(const Derived&) { return 20; }
+i32 pick() { return weigh(Derived()); }
+
+int main()
+{
+  std::print(shapes::total(), " ", Report().run(), " ", area(shapes::Square{}), " | ", game::run(), " ", game::twice("y"), " | ");
+  all();
+  std::println(" | ", some(), " ", pick());
+  return 0;
+}

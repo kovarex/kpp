@@ -1,0 +1,59 @@
+// std's is_swappable and its kin, rank, extent, front_inserter, move_if_noexcept, assume_aligned, contiguous_iterator_tag
+// and add_pointer are the library's (Blender's libraries, 2026-12-22: "is not declared").
+
+template <typename Outer, usize N = std::Extent<Outer>::value>
+struct Wrapper
+{
+  std::RemoveExtent<Outer> array[N];
+};
+
+template <typename T>
+struct Table
+{
+  static constexpr bool noexcept_swap = std::isNothrowSwappable<T> && std::isNothrowSwappableWith<T&, T&>;
+  static constexpr bool swaps = std::isSwappable<T> && std::isSwappableWith<T&, T&>;
+};
+
+struct Fixed
+{
+  Fixed() = default;
+  Fixed(const Fixed&) = delete;
+  Fixed& operator=(const Fixed&) = delete;
+};
+
+template <typename It>
+struct Span
+{
+  typedef std::Conditional<std::isPointer<It>, std::ContiguousIteratorTag, std::RandomAccessIteratorTag> iterator_category;
+};
+
+template <typename T>
+i32 referred(T& value)
+{
+  std::AddPointer<T&> p = std::assumeAligned<alignof(T)>(&value);
+  std::AddPointer<T> q = p;
+  return *q;
+}
+
+template <typename Container>
+void put(std::FrontInsertIterator<Container> out, i32 x) { *out++ = x; }
+
+i32 main()
+{
+  std::print(i32(std::rank<i32[2][3]>), " ", i32(std::Rank<i32>::value), " ", i32(std::extent<i32[2][3], 1>), "\n");
+  std::print(i32(Table<i32>::noexcept_swap), " ", i32(Table<i32>::swaps), " ", i32(Table<Fixed>::noexcept_swap), " ", i32(Table<Fixed>::swaps), "\n");
+  std::print(i32(std::isSwappable<Fixed>), " ", i32(std::isNothrowSwappable<i32*>), " ", i32(std::isSwappableWith<i32&, i32&>), "\n");
+  Wrapper<i32[5]> wrapper{};
+  std::print(i32(sizeof(wrapper.array) / sizeof(i32)), "\n");
+  std::Deque<i32> numbers = {3};
+  put(std::frontInserter(numbers), 2);
+  *std::frontInserter(numbers) = 1;
+  for (i32 x : numbers)
+    std::print(x, " ");
+  std::print("\n");
+  i32 five = 5;
+  i32 copy = std::moveIfNoexcept(five);
+  std::print(copy, " ", referred(five), "\n");
+  std::print(i32(std::isSame<Span<i32*>::iterator_category, std::ContiguousIteratorTag>), "\n");
+  return 0;
+}

@@ -1,0 +1,36 @@
+// spec: a unary plus on a lambda without captures is, in a constant too, the pointer to its function: in a constexpr object, a class template's static constexpr member and a variable template's object, under each instance's arguments
+// found by Blender's blenlib: Any's table of functions for each type, `info_for_inline<T>`; until 2026-12-22 such a constant was none, "no constant the compiler could evaluate"
+struct Handler
+{
+  i32 (*size)();
+  i32 (*scaled)(i32);
+};
+
+constexpr Handler plain{+[]() -> i32 { return 5; }, +[](i32 value) -> i32 { return value * 3; }};
+
+template<typename T> struct Holder
+{
+  static constexpr i32 (*size)() = +[]() -> i32 { return i32(sizeof(T)); };
+  static constexpr Handler handler{This::size, +[](i32 value) -> i32 { return value * i32(sizeof(T)); }};
+};
+
+template<typename T> constexpr i32 (*sizeFor)() = +[]() -> i32 { return i32(sizeof(T)) * 10; };
+template<typename T> constexpr Handler handlerFor{sizeof(T) > 4 ? nullptr : +[]() -> i32 { return i32(sizeof(T)); }, +[](i32 value) -> i32 { return value + i32(sizeof(T)); }};
+
+constexpr i32 called = (+[](i32 value) -> i32 { return value + 1; })(41);
+
+template<typename T> void show(std::StringView name)
+{
+  const Handler &handler = handlerFor<T>;
+  std::println(name, ": ", Holder<T>::size(), " ", Holder<T>::handler.size(), " ", Holder<T>::handler.scaled(7), " ", sizeFor<T>(), " ", handler.size ? handler.size() : -1, " ", handler.scaled(100));
+}
+
+i32 main()
+{
+  std::println(plain.size(), " ", plain.scaled(7), " ", called);
+  show<i16>("i16");
+  show<i64>("i64");
+  static constexpr Handler local{+[]() -> i32 { return 8; }, +[](i32 value) -> i32 { return -value; }};
+  std::println(local.size(), " ", local.scaled(9));
+  return 0;
+}

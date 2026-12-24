@@ -31,6 +31,19 @@ namespace
     }
     return tags;
   }
+
+  // A listed file's path under the root it was listed from (collectFiles).
+  std::string pathUnder(const std::filesystem::path& path, const std::filesystem::path& root)
+  {
+#ifndef _WIN32 // (the text after the root's: the listing appends to it)
+    const std::string& text = path.native();
+    const std::string& start = root.native();
+    const size_t at = start.size() + (start.ends_with('/') ? 0 : 1);
+    if (!start.empty() && text.size() > at && text.starts_with(start) && text[at - 1] == '/')
+      return text.substr(at);
+#endif
+    return path.lexically_relative(root).generic_string();
+  }
 }
 
 int compile(int argc, char** argv)
@@ -102,6 +115,8 @@ int compile(int argc, char** argv)
       options.thisReferenceWarnings = true;
     else if (arg == "--plain-enum-warnings")
       options.plainEnumWarnings = true;
+    else if (arg == "--char-sign-warnings")
+      options.charSignWarnings = true;
     else if (arg == "--no-implicit-fallthrough")
       ; // the default since the flip (design.md "No implicit fallthrough"): accepted until scripts drop it
     else if (arg == "--struct-rule")
@@ -411,13 +426,16 @@ int compile(int argc, char** argv)
   std::vector<std::filesystem::path> paths;
   std::vector<FileStamp> stamps; // (paths[i]'s)
   std::vector<int> pathLibrary;  // (paths[i]'s: the index of its options.libraryRoots entry, -1 for the program's)
-  // (paths[i]'s: its name under its root, which names its lambdas' closures (lambdaTags): the path
-  // under the root after "std/" for the standard library's, "<library>/" for a library's and the
-  // root directory's own name for the program's; a file given alone, its file name)
-  std::vector<std::string> pathNames;
-  // (paths[i]'s code package, for --packages: its root's directory and the directory under it, design.md
-  // "Code packages"; a library's root is named as the library is)
-  std::vector<PackageOf> pathPackages;
+  // A root as it is listed: its directory in full, its name in its files' code packages (a library's: as the library is
+  // named) and what its files' names begin with (those that name their lambdas' closures, lambdaTags).
+  struct ListedRoot
+  {
+    std::filesystem::path root, directory;
+    std::string name, prefix;
+    bool alone; // (a file given alone)
+  };
+  std::vector<ListedRoot> listedRoots;
+  std::vector<uint32_t> pathRoot; // (paths[i]'s: the index of its listedRoots entry)
   // A compile server's listings are kept and watched (collectFilesWatched; thread A reviewed it,
   // 2026-11-05), except with KPP_NO_WATCH=1 and in --verify-incremental's build from scratch, which list.
   bool watched = servingBuild() && !replayDisabled() && !getenv("KPP_NO_WATCH");
@@ -427,29 +445,17 @@ int compile(int argc, char** argv)
     auto found = watched ? collectFilesWatched(root, options.extensions, stamps, watchNote, watchMissed) : collectFiles(root, options.extensions, &stamps);
     std::error_code ec;
     bool alone = std::filesystem::is_regular_file(root, ec);
-    {
-      std::filesystem::path dir = std::filesystem::absolute(alone ? root.parent_path() : root, ec).lexically_normal();
-      if (!dir.has_filename()) // (`src\`)
-        dir = dir.parent_path();
-      std::string rootName = library >= 0 && !options.libraryRoots[size_t(library)].name.empty() ? options.libraryRoots[size_t(library)].name
-                                                                                                 : dir.filename().generic_string();
-      for (const std::filesystem::path& p : found)
-      {
-        std::filesystem::path under = std::filesystem::absolute(p, ec).lexically_normal().parent_path().lexically_relative(dir);
-        pathPackages.push_back({dir, rootName, under == "." ? std::string() : under.generic_string()});
-      }
-    }
+    std::filesystem::path dir = std::filesystem::absolute(alone ? root.parent_path() : root, ec).lexically_normal();
+    if (!dir.has_filename()) // (`src\`)
+      dir = dir.parent_path();
+    std::string rootName = library >= 0 && !options.libraryRoots[size_t(library)].name.empty() ? options.libraryRoots[size_t(library)].name
+                                                                                               : dir.filename().generic_string();
     if (prefix.empty() && !alone)
-    {
-      std::filesystem::path dir = std::filesystem::absolute(root, ec).lexically_normal();
-      if (!dir.has_filename()) // (`src\`)
-        dir = dir.parent_path();
       prefix = dir.filename().generic_string() + "/";
-    }
-    for (const std::filesystem::path& p : found)
-      pathNames.push_back(prefix + (alone ? p.filename() : p.lexically_relative(root)).generic_string());
-    paths.insert(paths.end(), found.begin(), found.end());
+    paths.insert(paths.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
     pathLibrary.resize(paths.size(), library);
+    pathRoot.resize(paths.size(), uint32_t(listedRoots.size()));
+    listedRoots.push_back({root, dir, rootName, prefix, alone});
   };
   // A path given that names no file or directory: an error naming it, not a failure of the listing.
   {
@@ -481,36 +487,53 @@ int compile(int argc, char** argv)
     return 1;
   }
   // --exclude: files under the roots that are not part of this program (another program's main).
-  for (const std::string& excluded : options.excluded)
+  if (!options.excluded.empty())
   {
     std::error_code ec;
-    std::filesystem::path file = std::filesystem::absolute(excluded, ec).lexically_normal();
-    // (a file before the one left out stays where it is: libstdc++ and libc++ empty a std::string moved onto itself,
-    // which left every such file without its name, so that its lambdas and private entities were named by its
-    // position and --packages printed it in no package, on Linux, macOS and FreeBSD)
+    struct Excluded
+    {
+      std::filesystem::path file, name;
+      bool found = false;
+    };
+    std::vector<Excluded> excluded;
+    for (const std::string& given : options.excluded)
+    {
+      std::filesystem::path file = std::filesystem::absolute(given, ec).lexically_normal();
+      excluded.push_back({file, file.filename()});
+    }
+    // (in one pass, which moves each file before its place once, and with the paths in full only of the files of an excluded
+    // one's name: a project leaves a file out for each library it uses, of thousands under the sources)
+    auto isExcluded = [&](const std::filesystem::path& path)
+    {
+      bool is = false;
+      for (Excluded& e : excluded)
+        if (path.native().ends_with(e.name.native()) && std::filesystem::absolute(path, ec).lexically_normal() == e.file)
+          is = e.found = true;
+      return is;
+    };
     size_t kept = 0;
     for (size_t i = 0; i < paths.size(); ++i)
-      if (std::filesystem::absolute(paths[i], ec).lexically_normal() != file)
+      if (!isExcluded(paths[i]))
       {
+        // (a file before the first one left out stays where it is: libstdc++ and libc++ empty a std::string moved onto itself)
         if (kept != i)
         {
-          paths[kept] = std::move(paths[i]);
+          paths[kept].swap(paths[i]); // (a path moved onto another costs ten times as much: libstdc++ takes the emptied one's parts again)
           pathLibrary[kept] = pathLibrary[i];
-          pathNames[kept] = std::move(pathNames[i]);
-          pathPackages[kept] = std::move(pathPackages[i]);
+          pathRoot[kept] = pathRoot[i];
           stamps[kept] = stamps[i];
         }
         ++kept;
       }
-    if (kept == paths.size())
-    {
-      fprintf(stderr, "error: --exclude %s names no file under the sources\n", excluded.c_str());
-      return 1;
-    }
+    for (size_t k = 0; k < excluded.size(); ++k)
+      if (!excluded[k].found)
+      {
+        fprintf(stderr, "error: --exclude %s names no file under the sources\n", options.excluded[k].c_str());
+        return 1;
+      }
     paths.resize(kept);
     pathLibrary.resize(kept);
-    pathNames.resize(kept);
-    pathPackages.resize(kept);
+    pathRoot.resize(kept);
     stamps.resize(kept);
   }
   // A compile server's builds run one at a time up to the point each keeps what it made, so that a
@@ -520,11 +543,10 @@ int compile(int argc, char** argv)
   if (servingBuild())
     keptLock.lock();
   auto build = std::make_unique<Build>();
-  build->files.resize(paths.size());
   build->fileLibrary = pathLibrary;
   std::vector<SourceFile>& files = build->files;
   files.reserve(paths.size() + 3); // the configuration, the test runner and the imported C headers
-  std::atomic<uint64_t> totalBytes{0};
+  files.resize(paths.size());
   auto hashOf = [](std::string_view bytes)
   {
     uint64_t h = 1469598103934665603ull;
@@ -537,8 +559,12 @@ int compile(int argc, char** argv)
   // stamp). An overlaid file's stamp is none, so that it is read once the overlay is gone, and so is
   // the stamp of a file written just before the listing (stampSettled): a write after the read, in the
   // same tick of the file system's clock and of the same size, would leave it as it is.
-  // (--verify-incremental's build from scratch reads every file.)
-  const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && keptBuild ? keptBuild.get() : nullptr;
+  // (--verify-incremental's build from scratch reads every file.) Such a text is copied for a build in full alone
+  // (takeKeptTexts): an incremental one takes none, and the game's are 48 MB in 4,600 files.
+  const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && !options.packages && keptBuild ? keptBuild.get() : nullptr;
+  // The kept build beside a build of a text with errors that it cannot follow (below), and its lastImportStamps.
+  std::unique_ptr<Build> beforeError;
+  std::string beforeErrorImports;
   std::vector<uint64_t> hashes(paths.size());
   build->textsKept.assign(paths.size(), 0);
   parallelFor(paths.size(), options.threads, [&](size_t i)
@@ -549,7 +575,6 @@ int compile(int argc, char** argv)
       stamps[i] = FileStamp{};
     if (last && !overlaid && stamps[i].time && i < last->stamps.size() && last->stamps[i] == stamps[i] && last->files[i].path == paths[i])
     {
-      files[i].text = last->files[i].text;
       hashes[i] = last->textHashes[i];
       build->textsKept[i] = 1;
     }
@@ -562,8 +587,15 @@ int compile(int argc, char** argv)
     }
     if (!stampSettled(stamps[i], listedAt))
       stamps[i] = FileStamp{};
-    totalBytes += files[i].text.size();
   });
+  auto takeKeptTexts = [&]
+  {
+    parallelFor(paths.size(), options.threads, [&](size_t i)
+    {
+      if (build->textsKept[i])
+        files[i].text = last->files[i].text;
+    });
+  };
   build->stamps = stamps;
   build->textHashes = hashes;
   {
@@ -872,13 +904,16 @@ int compile(int argc, char** argv)
     // config:: constants declared in source with their defaults (config.cpp), read before any file is
     // parsed: the parser's declaration-scope if constexpr, when and requires read their values.
     std::map<std::string, ConfigDeclared> declared;
-    if (!configDeclarations(files, paths.size(), build->fileLibrary, options, declared))
+    if (last)
+      for (const auto& [file, found] : last->configFound)
+        if (file < paths.size() && build->textsKept[file])
+          build->configFound.insert({file, found});
+    if (!configDeclarations(files, paths.size(), build->textsKept, build->fileLibrary, options, build->configFound, declared))
       return 1;
     SourceFile config;
     config.path = "<config>";
     config.text = configSource(options.configValues, declared);
     build->configDeclared = declared;
-    totalBytes += config.text.size();
     files.push_back(std::move(config));
     // --coverage: its runtime is one more source file (coverage.hpp).
     if (options.coverage)
@@ -886,7 +921,6 @@ int compile(int argc, char** argv)
       SourceFile runtime;
       runtime.path = coverageRuntimePath;
       runtime.text = coverageRuntimeSource(options.coverageFile);
-      totalBytes += runtime.text.size();
       files.push_back(std::move(runtime));
     }
     // --tests: the runner is one more source file (tests.hpp).
@@ -895,24 +929,16 @@ int compile(int argc, char** argv)
       SourceFile runner;
       runner.path = testRunnerPath;
       runner.text = testRunnerSource();
-      totalBytes += runner.text.size();
       files.push_back(std::move(runner));
       for (auto [path, text] : {std::pair(testRunnerWindowsPath, testRunnerWindowsSource()), std::pair(testRunnerPosixPath, testRunnerPosixSource())})
       {
         SourceFile platform;
         platform.path = path;
         platform.text = std::move(text);
-        totalBytes += platform.text.size();
         files.push_back(std::move(platform));
       }
     }
   }
-  // What names each file's lambdas' closures: its name under its root (the files the driver adds,
-  // their own: "<config>").
-  pathNames.resize(files.size());
-  for (size_t i = paths.size(); i < files.size(); ++i)
-    pathNames[i] = files[i].path.generic_string();
-  build->lambdaTags = lambdaTags(pathNames);
   // A compile server's build whose every input is as the previous one's (docs/compile-speed.md,
   // "What an edit builds again"): the previous build's output again.
   if (servingBuild() && options.convertDir.empty() && !options.packages) // (--packages prints what the front end read: a build of its own)
@@ -989,14 +1015,26 @@ int compile(int argc, char** argv)
     // that changed.
     if (keptBuild && !replayDisabled() && options.repeat == 1 && !options.dumpTokens && options.parse && !options.packages) // (--verify-incremental's build is from scratch)
     {
-      bool keptChanged = false;
-      if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged))
+      bool keptChanged = false, textBroken = false;
+      if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged, textBroken))
       {
         keptBuild->stamps = std::move(build->stamps); // (its texts are this build's now)
         keptBuild->textHashes = std::move(build->textHashes);
+        keptBuild->configFound = std::move(build->configFound);
         return codegenExit;
       }
+      // A text with an error outside its functions' bodies (a brace never closed, a string without its end): this build stops
+      // before codegen and writes nothing, and the text of the next one, whole again, is a small edit of the build before this
+      // one, which stays the kept one. (Not an editor's check: its queries read what it checked last.)
+      if (textBroken && keptLock.owns_lock() && generatesCode(options) && !options.check)
+      {
+        logBuildNote("the program of the build before these errors stays the kept one");
+        beforeError = std::move(keptBuild);
+        beforeErrorImports = lastImportStamps;
+      }
     }
+    if (last)
+      takeKeptTexts();
     // A build from scratch has no use for the kept build (its texts are copied above): freed now, on a thread of its own as
     // a build's predecessor always was, not held until this build is kept. Held, a server had two whole programs at once,
     // its codegen sessions with them: 28.6 GB after a build of the game's tests, 58.8 GB after the next one that was not
@@ -1006,6 +1044,25 @@ int compile(int argc, char** argv)
       std::thread([old = std::move(keptBuild)]() mutable { old.reset(); }).detach();
     lastImportStamps.clear(); // this build's, if it imports any
   }
+  // What names each file's lambdas' closures: the path under the root after "std/" for the standard library's, "<library>/"
+  // for a library's and the root directory's own name for the program's; a file given alone by its file name, and the files
+  // the driver adds by their own ("<config>"). And each file's code package: its root's directory and the directory under it
+  // (design.md "Code packages").
+  {
+    std::vector<std::string> names(files.size());
+    build->packages.resize(paths.size());
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      const ListedRoot& root = listedRoots[pathRoot[i]];
+      std::string under = root.alone ? paths[i].filename().generic_string() : pathUnder(paths[i], root.root);
+      size_t slash = under.rfind('/');
+      build->packages[i] = {root.directory, root.name, slash == std::string::npos ? std::string() : under.substr(0, slash)};
+      names[i] = root.prefix + under;
+    }
+    for (size_t i = paths.size(); i < files.size(); ++i)
+      names[i] = files[i].path.generic_string();
+    build->lambdaTags = lambdaTags(names);
+  }
   // Converting, the front end lexes the C++ sources with the #if branches the converter drops
   // blanked, so that its rewrites reach the branches that are written out (offsets are unchanged:
   // tokens still index files[i].text).
@@ -1014,6 +1071,7 @@ int compile(int argc, char** argv)
   if (!options.convertDir.empty())
   {
     std::set<std::string> braceMacros; // (C++: those the configuration writes out, cppBraceMacroNames)
+    std::set<std::string> codeBraceMacros; // (and those of them it writes out in code alone)
     {
       // (the hand edits of the C++ the conversion reads: overrides\source-edits.txt)
       std::vector<std::filesystem::path> editPaths;
@@ -1060,20 +1118,23 @@ int compile(int argc, char** argv)
         writeOutCFunctionMacros(editTexts);
         writeOutCStatementMacros(editTexts);
       }
-      // (C++: the macros that open and close namespaces written out, so that the parse reads the namespaces: Blender's
-      // AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; those that are a namespace's name, glog's and
-      // gflags' MUTEX_NAMESPACE, as each text reads them; those that are a statement's heads, Blender's LOOP_POINTS;
-      // and the macros of specifier words, which the parse takes for macros whatever their case: Cycles' ccl_device)
+      // (C++: clang's nullability qualifiers erased, which say nothing kpp keeps, VMA's `#define VMA_NULLABLE
+      // _Nullable`; the macros that open and close namespaces written out, so that the parse reads the namespaces:
+      // Blender's AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; those that are a namespace's name,
+      // glog's and gflags' MUTEX_NAMESPACE, as each text reads them; those that are a statement's heads, Blender's
+      // LOOP_POINTS; and the macros of specifier words, which the parse takes for macros whatever their case: Cycles'
+      // ccl_device)
       else
       {
+        for (std::string* text : editTexts)
+          eraseNullabilityQualifiers(*text);
         writeOutNamespaceMacros(editTexts);
         writeOutNamespaceNameMacros(editTexts, editPaths);
         writeOutStatementHeadMacros(editTexts);
         // (and the headers that every #include of them reads inside one namespace written inside it: glog's
         // log_severity.h, which logging.h includes inside `namespace google {`)
         writeHeadersInTheirIncludersNamespace(editPaths, editTexts);
-        options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros);
-        braceMacros = cppBraceMacroNames(editTexts);
+        braceMacros = cppBraceMacroNames(editTexts, &codeBraceMacros);
       }
     }
     std::vector<std::filesystem::path> cppPaths;
@@ -1088,13 +1149,60 @@ int compile(int argc, char** argv)
       }
     configuration = std::make_unique<SourceConfiguration>(cppPaths, cppTexts,
                                                           std::vector<std::filesystem::path>(options.roots.begin(), options.roots.end()),
-                                                          options.cSources, options.overridesDir, &braceMacros);
+                                                          options.cSources, options.overridesDir, &braceMacros, &codeBraceMacros);
     // (and the texts in which it wrote such macros out: the conversion reads them as the configuration read them)
     for (size_t k = 0; k < cppFiles.size(); ++k)
     {
       if (const std::string* edited = configuration->editedText(k))
         files[cppFiles[k]].text = *edited;
       configured[cppFiles[k]] = configuration->configuredText(k);
+    }
+    // (C++: the macros of specifier words, which the parse takes for macros whatever their case, Cycles' ccl_device, from
+    // the definitions of the texts the parse reads: a definition in a branch the configuration drops is none of them.
+    // ThorVG's `#define TVG_API __global`, Sun's compiler's, kept `struct TVG_API Paint {` from being a class: the parse
+    // read a variable Paint of the type `struct TVG_API`, its body an initializer. And the build's predefined macros,
+    // whose own #define a header's `#ifndef` drops: gflags.h's GFLAGS_DLL_DECL, an empty -D flag of Blender's build.)
+    if (!options.cSources)
+    {
+      const auto parallel = [&](size_t count, const std::function<void(size_t)>& body) { parallelFor(count, options.threads, body); };
+      auto findMacros = [&]
+      {
+        std::string predefined = convertPredefinedMacroText();
+        std::vector<std::string*> parsedTexts = {&predefined};
+        for (size_t i : cppFiles)
+          parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
+        std::map<std::string, std::vector<MacroDefinitions>, std::less<>> definers;
+        options.specializationMacros.clear();
+        options.nothingFunctionMacros.clear();
+        options.valueMacros.clear();
+        options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros,
+                                                         &options.valueMacros, &definers);
+        // (but where no file that C++ reads there has defined one it is a name like any other; the build's own, of the first
+        // text, are macros everywhere)
+        std::erase_if(definers, [](const auto& macro) { return macro.second.front().text == 0; });
+        for (auto& [name, texts] : definers)
+          for (MacroDefinitions& of : texts)
+            --of.text;
+        std::vector<ParsedFile::MacroPlaces> places = configuration->macroPlaces(definers, parallel);
+        options.macroPlaces.clear();
+        for (size_t k = 0; k < places.size(); ++k)
+          if (!places[k].empty())
+            options.macroPlaces.emplace(cppFiles[k], std::move(places[k]));
+      };
+      findMacros();
+      // (then the program's macros written out in the statements that the parse cannot read with them, which moves the text
+      // after them)
+      SymbolTable symbols;
+      const std::vector<size_t> edited =
+        configuration->writeOutMacrosNotRead([&](size_t k, const std::string& text) { return cppParseErrors(cppFiles[k], text, symbols, options); },
+                                             parallel);
+      for (size_t k : edited)
+      {
+        files[cppFiles[k]].text = *configuration->editedText(k);
+        configured[cppFiles[k]] = configuration->configuredText(k);
+      }
+      if (!edited.empty())
+        findMacros();
     }
     options.configuration = configuration.get();
   }
@@ -1127,6 +1235,8 @@ int compile(int argc, char** argv)
         if (configuration)
           cStatementMacroEnds(results[i].tokens, text, configuration->cStatementMacros(), configuration->cFunctionStatementMacros());
       }
+      else if (configuration)
+        cppKeywordsAsNames(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols);
       stats[i].bytes = files[i].text.size();
       stats[i].tokens = results[i].tokens.size();
       stats[i].lines = results[i].lineCount;
@@ -1160,8 +1270,6 @@ int compile(int argc, char** argv)
       {
         build->options = options;
         build->keepable = options.repeat == 1 && options.convertDir.empty() && !options.dumpTokens && !options.packages;
-        if (options.packages)
-          build->packages = pathPackages;
         runParse(*build);
       }
       if (options.dumpTokens)
@@ -1179,7 +1287,13 @@ int compile(int argc, char** argv)
   if (keptLock.owns_lock() && !replayDisabled())
   {
     previous = std::move(keptBuild);
-    if (build->keepable && build->global && !replayDisabled())
+    if (beforeError && build->parseErrors)
+    {
+      keptBuild = std::move(beforeError);
+      lastImportStamps = std::move(beforeErrorImports);
+      previous = std::move(build);
+    }
+    else if (build->keepable && build->global && !replayDisabled())
       keptBuild = std::move(build);
     keptLock.unlock();
   }

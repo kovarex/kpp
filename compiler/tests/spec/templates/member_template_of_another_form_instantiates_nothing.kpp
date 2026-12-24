@@ -1,0 +1,50 @@
+// spec: a member template, a constructor template and a member class template's partial specialization whose pattern has another form than the arguments put nothing into it: no Opt<Big> is named, whose static_assert would fail ([temp.deduct.type] 8)
+// until 2026-12-21 the assertion of an instance the program never names was an error
+template<typename T>
+struct Opt
+{
+  static_assert(sizeof(T) == 1, "only a small type");
+  T* p;
+};
+
+struct Big { i32 a; i32 b; };
+
+struct Taker
+{
+  i32 taken = 0;
+  Taker() {}
+  template<typename T>
+  Taker([[maybe_unused]] const T& a, [[maybe_unused]] const T& b) : taken(1) {}
+  template<typename T>
+  Taker([[maybe_unused]] const Opt<T>& a, [[maybe_unused]] const T& b) : taken(2) {}
+
+  template<typename T>
+  i32 take([[maybe_unused]] T a, [[maybe_unused]] T b) const { return 1; }
+  template<typename T>
+  i32 take([[maybe_unused]] const Opt<T>& a, [[maybe_unused]] T* b) const { return 2; }
+};
+
+template<typename O>
+struct Outer
+{
+  template<typename A, typename B>
+  struct In { static constexpr i32 value = 1; };
+  template<typename T>
+  struct In<Opt<T>, T*> { static constexpr i32 value = 2; };
+  template<typename T>
+  struct In<T*, Opt<T>> { static constexpr i32 value = 3; };
+};
+
+i32 main()
+{
+  Big big{1, 2};
+  u8 small = 1;
+  Opt<u8> o{&small};
+  Taker taker;
+  std::println(taker.take(&big, &big), " ", taker.take(o, &small));
+  Taker fromBig(big, big);
+  Taker fromOpt(o, small);
+  std::println(fromBig.taken, " ", fromOpt.taken);
+  std::println(Outer<i32>::In<Big*, Big*>::value, " ", Outer<i32>::In<Opt<u8>, u8*>::value, " ", Outer<i32>::In<u8*, Opt<u8>>::value);
+  return 0;
+}

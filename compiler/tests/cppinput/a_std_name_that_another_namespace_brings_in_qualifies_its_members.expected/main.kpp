@@ -1,0 +1,13 @@
+// cppinput: a std name that a header's using-declaration brings into another namespace, qualified with that namespace
+// and naming a member of the library's class: abseil's `using std::strong_ordering;` and its
+// `absl::strong_ordering::less` are kpp's std::strong_ordering::less (until 2026-12-22 the type alone was converted,
+// `absl::strong_ordering`, and one that went on left as written, a name nothing declares).
+
+constexpr std::weak_ordering order(i32 a) { return a < 0 ? std::weak_ordering::less : std::weak_ordering::greater; }
+
+i32 main()
+{
+  std::String s = "x";
+  absl::Half one{1}, two{2};
+  return absl::compare(one, two) == std::strong_ordering::less && order(-1) == std::weak_ordering::less && s.find('y') == std::String::npos ? 0 : 1;
+}

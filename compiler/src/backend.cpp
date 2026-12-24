@@ -14,22 +14,24 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 
 #else
 
+#include "coffmerge.hpp"
 #include "irreader.hpp"
 #ifdef KPP_WITH_TPDE
 #include "Kir/Kir.hpp"
+#include "Kir/KirCodeView.hpp"
 #include "Kir/KirDwarf.hpp"
 #include "Kir/KirNames.hpp"
 #include "elfmerge.hpp"
 #include "tpdedwarf.hpp"
 #include "tpde-kir/KirCompiler.hpp"
 #include "tpde-llvm/LLVMCompiler.hpp"
-#include <unordered_set>
 #endif
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
@@ -51,6 +53,8 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +63,8 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 bool inProcessBackend() { return true; }
@@ -86,7 +92,10 @@ namespace
   {
     if (compiling)
     {
-      std::ofstream(compiling->options->path, std::ios::binary).write(compiling->ir.data(), std::streamsize(compiling->ir.size()));
+      // (a module handed over as pieces: their text, BackendOptions::wholeText)
+      std::string written = compiling->ir.empty() && compiling->options->wholeText ? compiling->options->wholeText() : std::string();
+      std::string_view text = compiling->ir.empty() ? std::string_view(written) : compiling->ir;
+      std::ofstream(compiling->options->path, std::ios::binary).write(text.data(), std::streamsize(text.size()));
       fprintf(stderr, "%s: error: LLVM's back end failed on module %u, which ends kpp: %s\n", compiling->options->path.c_str(),
               compiling->options->module, reason);
     }
@@ -387,24 +396,27 @@ namespace
 
   // LLVM's object of module (the whole module, or with KPP_BACKEND=tpde the functions TPDE does not take): clang's -O0
   // pipeline and its code generator, kpp's passes among it (ObjectPasses).
+  // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
+  void runO0Pipeline(llvm::Module& module, llvm::TargetMachine& machine)
+  {
+    llvm::LoopAnalysisManager loops;
+    llvm::FunctionAnalysisManager functions;
+    llvm::CGSCCAnalysisManager cgscc;
+    llvm::ModuleAnalysisManager modules;
+    llvm::PassBuilder builder(&machine);
+    builder.registerModuleAnalyses(modules);
+    builder.registerCGSCCAnalyses(cgscc);
+    builder.registerFunctionAnalyses(functions);
+    builder.registerLoopAnalyses(loops);
+    builder.crossRegisterProxies(loops, functions, cgscc, modules);
+    llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
+    pipeline.run(module, modules);
+  }
+
   bool emitWithLLVM(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
                     std::string& object, std::string& error)
   {
-    // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
-    {
-      llvm::LoopAnalysisManager loops;
-      llvm::FunctionAnalysisManager functions;
-      llvm::CGSCCAnalysisManager cgscc;
-      llvm::ModuleAnalysisManager modules;
-      llvm::PassBuilder builder(&machine);
-      builder.registerModuleAnalyses(modules);
-      builder.registerCGSCCAnalyses(cgscc);
-      builder.registerFunctionAnalyses(functions);
-      builder.registerLoopAnalyses(loops);
-      builder.crossRegisterProxies(loops, functions, cgscc, modules);
-      llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
-      pipeline.run(module, modules);
-    }
+    runO0Pipeline(module, machine);
     llvm::SmallVector<char, 0> buffer;
     llvm::raw_svector_ostream out(buffer);
     llvm::legacy::PassManager codegen;
@@ -526,6 +538,146 @@ namespace
     return true;
   }
 
+  // The module with only the bodies of the functions in kept and the aliases of those (the other object of the module has
+  // them undefined): the rest of what it defines declared. Without withData (LLVM's half beside TPDE's, whose object has
+  // them) its global variables are declared too, and it has none of its appending variables (the constructor and
+  // destructor lists, llvm.used) and no debug information of its variables; withData (KPP_TEST_SPLIT_COFF's first half)
+  // keeps them, and the aliases of the variables. A value of local linkage declared so stays dso_local: the reference
+  // finds it in the same object. For a COFF target any value declared so is dso_local: its definition is in the same
+  // object, and is reached as the whole module would reach it (not through MinGW's .refptr, as a variable another image
+  // may define).
+  void keepOnly(llvm::Module& module, const std::unordered_set<const llvm::Function*>& kept, bool withData = false)
+  {
+    const bool coff = llvm::Triple(module.getTargetTriple()).isOSBinFormatCOFF();
+    for (llvm::Function& function : module)
+      if (!function.isDeclaration() && !kept.count(&function))
+      {
+        bool local = function.hasLocalLinkage() || coff;
+        function.deleteBody();
+        function.setComdat(nullptr);
+        if (local)
+          function.setDSOLocal(true);
+      }
+    if (!withData)
+    {
+      for (llvm::GlobalVariable& global : llvm::make_early_inc_range(module.globals()))
+      {
+        if (global.hasAppendingLinkage())
+        {
+          global.eraseFromParent();
+          continue;
+        }
+        if (global.isDeclaration())
+          continue;
+        bool local = global.hasLocalLinkage() || coff;
+        global.setInitializer(nullptr);
+        global.setLinkage(llvm::GlobalValue::ExternalLinkage);
+        global.setComdat(nullptr);
+        if (local)
+          global.setDSOLocal(true);
+      }
+      // (TPDE's object describes the module's global variables and the types the unit keeps: LLVM's, the functions alone)
+      for (llvm::GlobalVariable& global : module.globals())
+        global.eraseMetadata(llvm::LLVMContext::MD_dbg);
+      if (llvm::NamedMDNode* units = module.getNamedMetadata("llvm.dbg.cu"))
+        for (llvm::MDNode* node : units->operands())
+          if (auto* unit = llvm::dyn_cast<llvm::DICompileUnit>(node))
+          {
+            llvm::MDTuple* none = llvm::MDTuple::get(module.getContext(), {});
+            unit->replaceGlobalVariables(none);
+            unit->replaceRetainedTypes(none);
+            unit->replaceEnumTypes(none);
+          }
+    }
+    for (llvm::GlobalAlias& alias : llvm::make_early_inc_range(module.aliases()))
+    {
+      const llvm::GlobalObject* aliasee = alias.getAliaseeObject();
+      if (const auto* function = llvm::dyn_cast_or_null<llvm::Function>(aliasee); function && kept.count(function))
+        continue;
+      if (withData && llvm::isa_and_nonnull<llvm::GlobalVariable>(aliasee))
+        continue;
+      bool local = alias.hasLocalLinkage() || coff;
+      llvm::GlobalValue* declaration;
+      if (auto* type = llvm::dyn_cast<llvm::FunctionType>(alias.getValueType()))
+        declaration = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage, alias.getAddressSpace(), "", &module);
+      else
+        declaration = new llvm::GlobalVariable(module, alias.getValueType(), false, llvm::GlobalValue::ExternalLinkage, nullptr, "", nullptr,
+                                               alias.getThreadLocalMode(), alias.getAddressSpace());
+      declaration->takeName(&alias);
+      alias.replaceAllUsesWith(declaration);
+      alias.eraseFromParent();
+      if (local)
+        declaration->setDSOLocal(true);
+    }
+  }
+
+  // KPP_TEST_SPLIT_COFF (BackendOptions::splitCoff): the module's object for a COFF target made as TPDE's will be, two
+  // objects merged (coffmerge.cpp), both of them LLVM's here. The module is always-inlined first, whole, so that each half
+  // has its functions' code as one object would (and no half drops a function inlined into its callers that the other
+  // half calls). Every other function definition is the second half's (a COMDAT's with the first of it; one of a COMDAT a
+  // variable has too, the first's), and the second has the rest declared (keepOnly, as LLVM's beside TPDE's); the first
+  // has the module's variables, its own functions and the rest declared, and the debug information of its variables and
+  // the types the unit keeps, as TPDE's object will have (with --debug-info both halves have CodeView, made one). A value
+  // of private linkage is made internal, and an unnamed one named: each object then names it in its symbol table, where
+  // the other's reference to it finds it (coffmerge's localNames). Two halves that do not merge are
+  // written beside the module's path (.first.o, .second.o). whole (KPP_TEST_SPLIT_COFF=whole): the module so prepared is
+  // one object, the split's to be compared with.
+  bool emitSplit(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
+                 const std::string& path, bool whole, std::string& object, std::string& error)
+  {
+    runO0Pipeline(module, machine);
+    for (llvm::Function& function : module)
+      function.removeFnAttr(llvm::Attribute::AlwaysInline);
+    std::vector<std::string> localNames;
+    std::unordered_set<const llvm::Comdat*> ofVariables;
+    for (llvm::GlobalValue& value : module.global_values())
+    {
+      if (value.hasPrivateLinkage())
+        value.setLinkage(llvm::GlobalValue::InternalLinkage);
+      if (!value.hasName() && !value.isDeclaration())
+        value.setName("kpp.split.unnamed");
+      if (value.hasLocalLinkage())
+        localNames.push_back(value.getName().str());
+      if (llvm::isa<llvm::GlobalVariable>(value) && value.getComdat())
+        ofVariables.insert(value.getComdat());
+    }
+    std::unordered_set<const llvm::Function*> halves[2];
+    std::unordered_map<const llvm::Comdat*, bool> comdats;
+    bool toSecond = false;
+    for (llvm::Function& function : module)
+    {
+      if (function.isDeclaration())
+        continue;
+      bool second = toSecond;
+      if (const llvm::Comdat* comdat = function.getComdat())
+        second = !ofVariables.count(comdat) && comdats.emplace(comdat, toSecond).first->second;
+      toSecond = !toSecond;
+      halves[second].insert(&function);
+    }
+    if (whole || halves[0].empty() || halves[1].empty())
+      return emitWithLLVM(module, machine, triple, diagnostics, object, error);
+    llvm::ValueToValueMapTy map;
+    std::unique_ptr<llvm::Module> first = llvm::CloneModule(module, map);
+    std::unordered_set<const llvm::Function*> firstKept;
+    for (const llvm::Function* function : halves[0])
+      firstKept.insert(llvm::cast<llvm::Function>(map[function]));
+    keepOnly(*first, firstKept, true);
+    keepOnly(module, halves[1]);
+    std::string objects[2];
+    if (!emitWithLLVM(*first, machine, triple, diagnostics, objects[0], error) ||
+        !emitWithLLVM(module, machine, triple, diagnostics, objects[1], error))
+      return false;
+    std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
+    if (!mergeCoffObjects(objects[0], objects[1], names, object, error))
+    {
+      std::ofstream(path + ".first.o", std::ios::binary).write(objects[0].data(), std::streamsize(objects[0].size()));
+      std::ofstream(path + ".second.o", std::ios::binary).write(objects[1].data(), std::streamsize(objects[1].size()));
+      error = "KPP_TEST_SPLIT_COFF: the module's two objects do not merge (" + path + ".first.o, " + path + ".second.o): " + error;
+      return false;
+    }
+    return true;
+  }
+
 #ifdef KPP_WITH_TPDE
   // KPP_BACKEND=tpde: TPDE (third_party/tpde), a back end of one pass over the IR, compiles the module's functions and
   // LLVM the few TPDE does not take; the two objects are merged into one (elfmerge.cpp).
@@ -576,7 +728,11 @@ namespace
   //   TPDE places it at 1 (a std::mutex so placed made futex fail).
   // - a private value internal: each half's object then names it in its symbol table (LLVM names no private one), where
   //   the other half's reference to it finds it (elfmerge's localNames).
-  bool prepareForTpde(llvm::Module& module, std::string& error)
+  // - with ownConstants (an ELF object without a section for each function and variable), a constant that every module using
+  //   it has its own copy of, and that nothing asks the address of (linkonce_odr and unnamed_addr: a string literal),
+  //   internal: the linker would look its name up in every object that has it, a fifth of a debug build's definitions, and
+  //   drop none of the copies, which are in no section of their own.
+  bool prepareForTpde(llvm::Module& module, bool ownConstants, std::string& error)
   {
     std::vector<llvm::GlobalValue*> labelled;
     for (llvm::GlobalValue& value : module.global_values())
@@ -606,69 +762,14 @@ namespace
     for (llvm::GlobalValue& value : module.global_values())
       if (value.hasPrivateLinkage())
         value.setLinkage(llvm::GlobalValue::InternalLinkage);
-    return true;
-  }
-
-  // The module with only the bodies of the functions in llvmHalf and the aliases of those (TPDE's object has them
-  // undefined): the rest of what it defines declared (TPDE's object has it), and none of its appending variables (the
-  // constructor and destructor lists, llvm.used: TPDE's object has them). A value of local linkage declared so stays
-  // dso_local: the reference finds it in the same object.
-  void keepOnly(llvm::Module& module, const std::unordered_set<const llvm::Function*>& llvmHalf)
-  {
-    for (llvm::Function& function : module)
-      if (!function.isDeclaration() && !llvmHalf.count(&function))
-      {
-        bool local = function.hasLocalLinkage();
-        function.deleteBody();
-        function.setComdat(nullptr);
-        if (local)
-          function.setDSOLocal(true);
-      }
-    for (llvm::GlobalVariable& global : llvm::make_early_inc_range(module.globals()))
-    {
-      if (global.hasAppendingLinkage())
-      {
-        global.eraseFromParent();
-        continue;
-      }
-      if (global.isDeclaration())
-        continue;
-      bool local = global.hasLocalLinkage();
-      global.setInitializer(nullptr);
-      global.setLinkage(llvm::GlobalValue::ExternalLinkage);
-      global.setComdat(nullptr);
-      if (local)
-        global.setDSOLocal(true);
-    }
-    // (TPDE's object describes the module's global variables and the types the unit keeps: LLVM's, the functions alone)
-    for (llvm::GlobalVariable& global : module.globals())
-      global.eraseMetadata(llvm::LLVMContext::MD_dbg);
-    if (llvm::NamedMDNode* units = module.getNamedMetadata("llvm.dbg.cu"))
-      for (llvm::MDNode* node : units->operands())
-        if (auto* unit = llvm::dyn_cast<llvm::DICompileUnit>(node))
+    if (ownConstants)
+      for (llvm::GlobalVariable& global : module.globals())
+        if (global.isConstant() && global.hasLinkOnceODRLinkage() && global.hasGlobalUnnamedAddr() && !global.isDeclaration())
         {
-          llvm::MDTuple* none = llvm::MDTuple::get(module.getContext(), {});
-          unit->replaceGlobalVariables(none);
-          unit->replaceRetainedTypes(none);
-          unit->replaceEnumTypes(none);
+          global.setLinkage(llvm::GlobalValue::InternalLinkage);
+          global.setComdat(nullptr);
         }
-    for (llvm::GlobalAlias& alias : llvm::make_early_inc_range(module.aliases()))
-    {
-      if (const auto* function = llvm::dyn_cast_or_null<llvm::Function>(alias.getAliaseeObject()); function && llvmHalf.count(function))
-        continue;
-      bool local = alias.hasLocalLinkage();
-      llvm::GlobalValue* declaration;
-      if (auto* type = llvm::dyn_cast<llvm::FunctionType>(alias.getValueType()))
-        declaration = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage, alias.getAddressSpace(), "", &module);
-      else
-        declaration = new llvm::GlobalVariable(module, alias.getValueType(), false, llvm::GlobalValue::ExternalLinkage, nullptr, "", nullptr,
-                                               alias.getThreadLocalMode(), alias.getAddressSpace());
-      declaration->takeName(&alias);
-      alias.replaceAllUsesWith(declaration);
-      alias.eraseFromParent();
-      if (local)
-        declaration->setDSOLocal(true);
-    }
+    return true;
   }
 
   // Module's object (an x86-64 ELF target's): TPDE's, with LLVM's of the functions TPDE does not take (withLLVM: LLVM's
@@ -679,7 +780,7 @@ namespace
                        const std::function<bool(llvm::Module&, std::string&, std::string&)>& withLLVM, std::string& object,
                        std::string& error)
   {
-    if (!prepareForTpde(module, error))
+    if (!prepareForTpde(module, !options.functionSections, error))
       return false;
     std::vector<std::string> localNames;
     for (llvm::GlobalValue& value : module.global_values())
@@ -767,9 +868,96 @@ namespace
   // copy of tpde-llvm over kir, compiles to the object tpde-llvm makes of LLVM's module, byte for byte. The steps are
   // those above, over kir's module: LLVM reads the text only where it compiles some of the module's functions.
 
-  // beyondTpde, of kir's function.
-  bool beyondTpde(const kir::Function& function)
+  // Whether constant `value` is a thread-local global or names one (through constant expressions).
+  bool namesThreadLocal(const kir::Value* value)
   {
+    if (const auto* global = llvm::dyn_cast<kir::GlobalValue>(value))
+      return global->isThreadLocal();
+    if (const auto* withOperands = llvm::dyn_cast<kir::ConstantWithOperands>(value))
+      for (const kir::Constant* operand : withOperands->operands())
+        if (namesThreadLocal(operand))
+          return true;
+    return false;
+  }
+
+  // Whether a Windows function's exception handling is what TPDE's funclets do not take and kpp's code has (tpde-kir's
+  // KirAdaptor::analyze_funclets refuses it too, and more, but only once TPDE compiles the module, which a refusal makes
+  // it do again without the function): a landingpad; a dynamic or over-aligned alloca beside Windows' pads (the unwinder
+  // gives a funclet and a catch the frame's rsp); a cleanup whose blocks loop (an array's elements destroyed one by one).
+  bool windowsPadsBeyondTpde(const kir::Function& function)
+  {
+    bool pads = false;
+    for (const kir::BasicBlock& block : function)
+      if (const kir::Instruction* pad = block.getFirstNonPHI())
+        switch (pad->getOpcode())
+        {
+          case kir::Instruction::LandingPad:
+            return true;
+          case kir::Instruction::CleanupPad:
+          case kir::Instruction::CatchSwitch:
+          case kir::Instruction::CatchPad:
+            pads = true;
+            break;
+          default:
+            break;
+        }
+    if (!pads)
+      return false;
+    for (const kir::BasicBlock& block : function)
+      for (const kir::Instruction& instruction : block)
+        if (const auto* alloca = llvm::dyn_cast<kir::AllocaInst>(&instruction);
+            alloca && (!alloca->isStaticAlloca() || alloca->getAlign().value() > 16))
+          return true;
+    // (a depth-first walk of each cleanup's blocks by their normal edges: 1 on the path, 2 done)
+    std::vector<uint8_t> state(function.blockCount, 0);
+    std::vector<std::pair<const kir::BasicBlock*, unsigned>> path;
+    for (const kir::BasicBlock& entry : function)
+    {
+      const kir::Instruction* pad = entry.getFirstNonPHI();
+      if (!pad || pad->getOpcode() != kir::Instruction::CleanupPad || state[entry.getNumber()] != 0)
+        continue;
+      path.emplace_back(&entry, 0);
+      state[entry.getNumber()] = 1;
+      while (!path.empty())
+      {
+        auto& [block, next] = path.back();
+        if (next == block->successorCount())
+        {
+          state[block->getNumber()] = 2;
+          path.pop_back();
+          continue;
+        }
+        const kir::BasicBlock* successor = block->successor(next++);
+        if (successor->isEHPad())
+          continue;
+        if (state[successor->getNumber()] == 1)
+          return true;
+        if (state[successor->getNumber()] == 0)
+        {
+          state[successor->getNumber()] = 1;
+          path.emplace_back(successor, 0);
+        }
+      }
+    }
+    return false;
+  }
+
+  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no thread-local access,
+  // third_party/tpde/README.md) also:
+  // - one whose exception handling TPDE does not take (windowsPadsBeyondTpde); TPDE takes catchswitches and their
+  //   catchpads (a try's catch, the catchswitch of a noexcept function that may throw, target.hpp's seh()) and
+  //   cleanuppads (funclets: a local's destructor run while an exception passes), writing their scope table;
+  // - one that reaches a thread-local variable (llvm.threadlocal.address, or the variable named otherwise);
+  // - one that is dllexport, or a weak definition outside a comdat (a C header's inline function), of which TPDE writes
+  //   no COFF.
+  bool beyondTpde(const kir::Function& function, bool coff)
+  {
+    if (coff && function.dllStorage == kir::GlobalValue::DLLExportStorageClass)
+      return true;
+    if (coff && function.isWeakForLinker() && !function.getComdat())
+      return true;
+    if (coff && function.hasPersonalityFn() && windowsPadsBeyondTpde(function))
+      return true;
     for (unsigned i = 0; i < function.argCount; ++i)
       if (function.args[i].getType()->isVectorTy())
         return true;
@@ -781,11 +969,13 @@ namespace
         if (instruction.getType()->isVectorTy())
           return true;
         for (const kir::Value* operand : instruction.operands())
-          if (operand->getType()->isVectorTy())
+          if (operand->getType()->isVectorTy() || (coff && namesThreadLocal(operand)))
             return true;
         const auto* call = llvm::dyn_cast<kir::CallBase>(&instruction);
         if (!call)
           continue;
+        if (coff && call->getIntrinsicID() == kir::Intrinsic::threadlocal_address)
+          return true;
         if (call->hasFnAttr(kir::Attribute::ReturnsTwice))
           return true;
         if (const auto* inlineAsm = llvm::dyn_cast<kir::InlineAsm>(call->getCalledOperand()))
@@ -847,7 +1037,7 @@ namespace
   }
 
   // prepareForTpde, of kir's module.
-  bool prepareForTpde(kir::Module& module, std::string& error)
+  bool prepareForTpde(kir::Module& module, bool ownConstants, std::string& error)
   {
     std::vector<kir::GlobalValue*> labelled; // (in LLVM's order of a module's values: functions, variables, aliases)
     auto collect = [&](const auto& values)
@@ -901,18 +1091,50 @@ namespace
     internal(module.functions);
     internal(module.globalVariables);
     internal(module.aliases);
+    if (ownConstants)
+      for (kir::GlobalVariable* global : module.globalVariables)
+        if (global->isConstant() && global->hasLinkOnceODRLinkage() && global->hasGlobalUnnamedAddr() && !global->isDeclaration())
+        {
+          global->setLinkage(kir::GlobalValue::InternalLinkage);
+          global->comdat = nullptr;
+          global->dsoLocal = true;
+        }
     return true;
   }
 
-  // compileWithTpde, of kir's module of text ir: where TPDE leaves functions to LLVM, LLVM compiles them from its own
-  // reading of the part of the text they need (kir::sliceFor; readWithLLVM, which verifies it), the module where TPDE
-  // fails on it from the whole text. Where LLVM's reader or verifier rejects a slice (a mistake of the slice's, unless
-  // the whole text is rejected too), the whole text is LLVM's, which a warning says (strict: an error).
-  bool compileFromKir(kir::Module& module, std::string_view ir, const BackendOptions& options, bool strict, std::string& object,
+  // A module's whole text where the back end needs it: the text it was given, or its pieces' (BackendOptions::wholeText),
+  // written out the first time it is asked for.
+  struct WholeText
+  {
+    std::string_view given;
+    const BackendOptions& options;
+    std::string made;
+    bool asked = false;
+
+    std::string_view get()
+    {
+      if (!given.empty() || !options.wholeText)
+        return given;
+      if (!asked)
+      {
+        made = options.wholeText();
+        asked = true;
+      }
+      return made;
+    }
+  };
+
+  // compileWithTpde, of kir's module of text ir (or of its pieces): where TPDE leaves functions to LLVM, LLVM compiles them
+  // from its own reading of the part of the text they need (kir::sliceFor, of the pieces as of the text; readWithLLVM,
+  // which verifies it), the module where TPDE fails on it from the whole text. Where LLVM's reader or verifier rejects a
+  // slice (a mistake of the slice's, unless the whole text is rejected too), the whole text is LLVM's, which a warning says
+  // (strict: an error).
+  bool compileFromKir(kir::Module& module, WholeText& ir, const BackendOptions& options, bool strict, std::string& object,
                       std::string& error)
   {
     llvm::Triple triple(module.getTargetTriple());
-    if (triple.getArch() != llvm::Triple::x86_64 || !triple.isOSBinFormatELF())
+    const bool coff = triple.isOSBinFormatCOFF();
+    if (triple.getArch() != llvm::Triple::x86_64 || !(triple.isOSBinFormatELF() || coff))
     {
       error = "TPDE compiles no " + triple.str() + " from kir";
       return false;
@@ -931,15 +1153,30 @@ namespace
       if (!function->isDeclaration())
       {
         ++functions;
-        if (beyondTpde(*function))
+        if (beyondTpde(*function, coff))
           llvmHalf.push_back(function);
       }
     std::string slice, unsliced;
     if (!llvmHalf.empty() && !kir::sliceFor(module, std::vector<const kir::Function*>(llvmHalf.begin(), llvmHalf.end()), slice, unsliced))
       slice.clear();
-    const size_t sliced = llvmHalf.size();
-    if (!prepareForTpde(module, error))
+    size_t sliced = llvmHalf.size();
+    const bool ownConstants = !coff && !options.functionSections;
+    if (!prepareForTpde(module, ownConstants, error))
       return false;
+    if (options.funcletLayoutCheck && coff)
+    {
+      tpde_kir::KirCompiler::FuncletLayoutCheck check = tpde_kir::KirCompiler::check_funclet_layout(module);
+      std::string refused;
+      for (const auto& [name, why] : check.refused)
+        refused += "; refused " + name + ": " + why;
+      fprintf(stderr, "%s: note: funclet layout: %u functions, %u funclets, %zu refused%s\n", options.path.c_str(), check.functions,
+              check.funclets, check.refused.size(), refused.c_str());
+      if (!check.broken.empty())
+      {
+        error = "the funclet layout of " + check.broken[0].first + " breaks a rule: " + check.broken[0].second;
+        return false;
+      }
+    }
     std::vector<std::string_view> localNames;
     auto local = [&](const auto& values)
     {
@@ -950,9 +1187,14 @@ namespace
     local(module.functions);
     local(module.globalVariables);
     local(module.aliases);
-    thread_local std::unique_ptr<tpde_kir::KirCompiler> compiler;
+    using KirTarget = tpde_kir::KirCompiler::Target;
+    const KirTarget target = !coff                                ? KirTarget::x86_64_linux
+                             : triple.isWindowsGNUEnvironment() ? KirTarget::x86_64_windows_gnu
+                                                                : KirTarget::x86_64_windows_msvc;
+    thread_local std::unique_ptr<tpde_kir::KirCompiler> compilers[3]; // (by target)
+    std::unique_ptr<tpde_kir::KirCompiler>& compiler = compilers[int(target)];
     if (!compiler)
-      compiler = tpde_kir::KirCompiler::create();
+      compiler = tpde_kir::KirCompiler::create(target);
     // (LLVM's functions are declarations in TPDE's object: available_externally, which TPDE compiles none of)
     std::vector<uint8_t> tpdeObject;
     size_t declared = 0;
@@ -960,11 +1202,25 @@ namespace
     {
       for (; declared < llvmHalf.size(); ++declared)
         llvmHalf[declared]->setLinkage(kir::GlobalValue::AvailableExternallyLinkage);
-      std::unique_ptr<tpde_kir::DebugWriter> debug = kirDebugWriter(module); // (TPDE writes no DWARF of its own)
+      // (its functions' debug information: kir's, DWARF in ELF, CodeView in COFF)
+      std::vector<std::string> unplaced;
+      std::vector<std::string>* unplacedOut = options.unplacedVariables ? &unplaced : nullptr;
+      std::unique_ptr<tpde_kir::DebugWriter> debug =
+        coff ? kirCodeViewWriter(module, unplacedOut) : kirDebugWriter(module, unplacedOut);
       compiler->debug_writer = debug.get();
       compiler->function_sections = options.functionSections;
-      bool compiled = compiler->compile_to_elf(module, tpdeObject);
+      bool compiled = compiler->compile_to_object(module, tpdeObject);
       compiler->debug_writer = nullptr;
+      if (compiled)
+        for (const std::string& variable : unplaced)
+          fprintf(stderr, "%s: warning: TPDE's debug information places variable %s nowhere\n", options.path.c_str(),
+                  variable.c_str());
+      if (!compiler->internal_error.empty())
+      {
+        // (TPDE's check of what it wrote failed: an error, never a function left to LLVM in silence)
+        error = "internal error: " + compiler->internal_error;
+        return false;
+      }
       if (compiled)
         break;
       size_t before = llvmHalf.size();
@@ -980,7 +1236,7 @@ namespace
           options.counts->llvmFunctions += functions;
         }
         LLVMModule read;
-        if (!readWithLLVM(ir, options, read, error) || !prepareForTpde(*read.module, error))
+        if (!readWithLLVM(ir.get(), options, read, error) || !prepareForTpde(*read.module, ownConstants, error))
           return false;
         return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
       }
@@ -997,13 +1253,35 @@ namespace
       object.assign(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
       return true;
     }
-    // (a function TPDE failed on is not in the slice)
+    // (a function TPDE failed on is not in the slice: of a module read from its pieces, the slice of all of LLVM's, of its
+    // pieces read again as they were, so that its whole text is never written for them)
+    if (llvmHalf.size() != sliced && options.pieces)
+    {
+      std::string unread, why;
+      slice.clear();
+      if (std::unique_ptr<kir::Module> again = kir::readModule(*options.pieces, options.attributes, unread))
+      {
+        std::vector<const kir::Function*> all;
+        for (const kir::Function* function : llvmHalf)
+        {
+          const kir::Function* same = again->getFunction(function->name);
+          if (!same)
+            same = again->getFunction("\1" + std::string(function->name)); // (prepareForTpde took its label's mark off)
+          if (same)
+            all.push_back(same);
+        }
+        if (all.size() == llvmHalf.size() && kir::sliceFor(*again, all, slice, why))
+          sliced = llvmHalf.size();
+        else
+          slice.clear();
+      }
+    }
     std::unique_ptr<LLVMModule> read = std::make_unique<LLVMModule>();
     if (!slice.empty() && llvmHalf.size() == sliced && !readWithLLVM(slice, options, *read, error))
     {
       std::string sliceError = error;
       read = std::make_unique<LLVMModule>();
-      if (!readWithLLVM(ir, options, *read, error))
+      if (!readWithLLVM(ir.get(), options, *read, error))
         return false;
       if (strict)
       {
@@ -1013,9 +1291,9 @@ namespace
       fprintf(stderr, "%s: warning: LLVM's reading of the slice of module %u that kir made failed (%s); LLVM read the whole text\n",
               options.path.c_str(), options.module, sliceError.c_str());
     }
-    else if (!read->module && !readWithLLVM(ir, options, *read, error))
+    else if (!read->module && !readWithLLVM(ir.get(), options, *read, error))
       return false;
-    if (!prepareForTpde(*read->module, error))
+    if (!prepareForTpde(*read->module, ownConstants, error))
       return false;
     std::unordered_set<const llvm::Function*> half;
     for (const kir::Function* function : llvmHalf)
@@ -1029,11 +1307,24 @@ namespace
       half.insert(same);
     }
     keepOnly(*read->module, half);
+    // (on Windows, where half of a module's functions may be LLVM's, an alwaysinline function of LLVM's that LLVM's
+    // always-inliner inlines into all its callers in LLVM's half would be deleted from its object, and TPDE's half may call
+    // it: one that could be deleted so is kept, llvm.compiler.used, which writes nothing into a COFF object)
+    if (coff)
+    {
+      std::vector<llvm::GlobalValue*> kept;
+      for (llvm::Function& function : *read->module)
+        if (half.count(&function) && function.hasFnAttribute(llvm::Attribute::AlwaysInline) && function.isDiscardableIfUnused())
+          kept.push_back(&function);
+      if (!kept.empty())
+        llvm::appendToCompilerUsed(*read->module, kept);
+    }
     std::string llvmObject;
     if (!emitWithLLVM(*read->module, *read->machine, read->triple, read->diagnostics, llvmObject, error))
       return false;
     std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
-    if (!mergeElfObjects(std::string_view(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size()), llvmObject, names, object, error))
+    std::string_view tpdeHalf(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
+    if (coff ? !mergeCoffObjects(tpdeHalf, llvmObject, names, object, error) : !mergeElfObjects(tpdeHalf, llvmObject, names, object, error))
     {
       error = "TPDE's and LLVM's objects of the module do not merge: " + error;
       return false;
@@ -1042,15 +1333,30 @@ namespace
   }
 #endif
 
-  // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde),
-  // otherwise LLVM's.
-  bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
+  // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde) for an
+  // ELF target, LLVM's for a COFF one (TPDE takes a COFF target's module from kir alone: where kir's reader does not read it,
+  // LLVM compiles it whole, counted so; byLLVM set), otherwise LLVM's (with KPP_TEST_SPLIT_COFF, two of LLVM's merged:
+  // emitSplit).
+  bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error,
+                       bool* byLLVM = nullptr)
   {
     LLVMModule read;
     if (!readWithLLVM(ir, options, read, error))
       return false;
 #ifdef KPP_WITH_TPDE
-    if (options.tpde)
+    if (options.tpde && read.triple.isOSBinFormatCOFF())
+    {
+      if (byLLVM)
+        *byLLVM = true;
+      if (options.counts)
+      {
+        options.counts->wholeModules += 1;
+        for (const llvm::Function& function : *read.module)
+          if (!function.isDeclaration())
+            options.counts->llvmFunctions += 1;
+      }
+    }
+    else if (options.tpde)
     {
       auto withLLVM = [&](llvm::Module& half, std::string& halfObject, std::string& halfError)
       {
@@ -1059,6 +1365,9 @@ namespace
       return compileWithTpde(*read.module, read.triple, options, withLLVM, object, error);
     }
 #endif
+    if (options.splitCoff != BackendOptions::SplitCoff::Off && read.triple.isOSBinFormatCOFF())
+      return emitSplit(*read.module, *read.machine, read.triple, read.diagnostics, options.path, options.splitCoff == BackendOptions::SplitCoff::Whole,
+                       object, error);
     return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
   }
 }
@@ -1073,10 +1382,13 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     ~Done() { compiling = nullptr; }
   } done;
 #ifdef KPP_WITH_TPDE
-  // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the text (compileFromKir); "off", from LLVM's
-  // (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the module's
-  // path then, as .kir.o and .llvm.o) or where kir's reader does not read the text. A text kir's reader does not read
-  // (KirReader.cpp: what kpp's code generation writes) is LLVM's to compile, which a warning says.
+  // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the module's pieces (options.pieces, its text
+  // empty: the driver hands them over, ModulePieces.hpp) or of its text (compileFromKir); "off", from LLVM's module of the
+  // text (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the
+  // module's path then, as .kir.o and .llvm.o) or where kir's reader does not read the text; and with the module's pieces,
+  // from kir's module of them too, the module failing where its object is not the text's (.pieces.o and .kir.o) or where
+  // kir's reader does not read them. A module kir's reader does not read (KirReader.cpp: what kpp's code generation
+  // writes) is LLVM's to compile from its text, which a warning says.
   if (options.tpde)
   {
     const char* choice = std::getenv("KPP_KIR");
@@ -1090,17 +1402,59 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     if (kir != "off")
     {
       std::string unread;
+      WholeText whole{ir, options};
+      // (the module's pieces alone, read where they are: ModulePieces.hpp)
+      if (ir.empty() && options.pieces)
+      {
+        std::unique_ptr<kir::Module> module = kir::readModule(*options.pieces, options.attributes, unread);
+        if (module)
+          return compileFromKir(*module, whole, options, false, object, error);
+        bool byLLVM = false;
+        if (!compileFromLLVM(whole.get(), options, object, error, &byLLVM))
+          return false;
+        fprintf(stderr, "%s: warning: kir's reader does not read module %u's pieces (%s); %s\n", options.path.c_str(), options.module,
+                unread.c_str(), byLLVM ? "LLVM compiled it" : "TPDE compiled it from LLVM's module");
+        return true;
+      }
       std::unique_ptr<kir::Module> module = kir::readModule(ir, unread);
       if (module && kir.empty())
-        return compileFromKir(*module, ir, options, false, object, error);
+        return compileFromKir(*module, whole, options, false, object, error);
       if (module)
       {
         std::string kirObject;
-        if (!compileFromKir(*module, ir, options, true, kirObject, error))
+        if (!compileFromKir(*module, whole, options, true, kirObject, error))
           return false;
         module.reset();
         BackendOptions alone = options; // (counted once)
         alone.counts = nullptr;
+        // (the module's pieces, where the driver has them: kir's module of them gives the object of its text, ModulePieces.hpp)
+        if (options.pieces)
+        {
+          std::unique_ptr<kir::Module> fromPieces = kir::readModule(*options.pieces, options.attributes, unread);
+          if (!fromPieces)
+          {
+            error = "KPP_KIR=check: kir's reader does not read the module's pieces, which it reads in their text: " + unread;
+            return false;
+          }
+          std::string piecesObject;
+          if (!compileFromKir(*fromPieces, whole, alone, true, piecesObject, error))
+          {
+            error = "KPP_KIR=check: of the module's pieces: " + error;
+            return false;
+          }
+          if (piecesObject != kirObject)
+          {
+            size_t at = 0;
+            while (at < piecesObject.size() && at < kirObject.size() && piecesObject[at] == kirObject[at])
+              at++;
+            std::ofstream(options.path + ".kir.o", std::ios::binary).write(kirObject.data(), std::streamsize(kirObject.size()));
+            std::ofstream(options.path + ".pieces.o", std::ios::binary).write(piecesObject.data(), std::streamsize(piecesObject.size()));
+            error = "KPP_KIR=check: TPDE's object of the module from kir's module of its pieces (" + std::to_string(piecesObject.size()) +
+                    " bytes) is not its object from kir's module of its text (" + std::to_string(kirObject.size()) + " bytes), from byte " +
+                    std::to_string(at) + " on: " + options.path + ".pieces.o, " + options.path + ".kir.o";
+            return false;
+          }
+        }
         if (!compileFromLLVM(ir, alone, object, error))
           return false;
         if (object == kirObject)
@@ -1115,19 +1469,22 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
                 options.path + ".kir.o, " + options.path + ".llvm.o";
         return false;
       }
-      if (!compileFromLLVM(ir, options, object, error))
+      bool byLLVM = false;
+      if (!compileFromLLVM(ir, options, object, error, &byLLVM))
         return false;
       if (kir == "check")
       {
         error = "KPP_KIR=check: kir's reader does not read the module, which LLVM's does: " + unread;
         return false;
       }
-      fprintf(stderr, "%s: warning: kir's reader does not read module %u (%s); TPDE compiled it from LLVM's module\n",
-              options.path.c_str(), options.module, unread.c_str());
+      fprintf(stderr, "%s: warning: kir's reader does not read module %u (%s); %s\n", options.path.c_str(), options.module, unread.c_str(),
+              byLLVM ? "LLVM compiled it" : "TPDE compiled it from LLVM's module");
       return true;
     }
   }
 #endif
+  if (ir.empty() && options.wholeText)
+    return compileFromLLVM(options.wholeText(), options, object, error);
   return compileFromLLVM(ir, options, object, error);
 }
 

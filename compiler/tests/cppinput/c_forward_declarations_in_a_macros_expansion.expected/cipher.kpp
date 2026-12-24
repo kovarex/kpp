@@ -1,0 +1,45 @@
+// macro written out at its uses: CIPHER_H
+
+typedef struct cipher_st
+{
+  const char *name;
+  int bits;
+  struct cipher_st *next;
+} CIPHER;
+
+struct list_st_cipher
+{
+  CIPHER *head;
+  int count;
+};
+
+/* (these stay: one that says what its definition does not, and one that no file defines) */
+__attribute__((noreturn)) void cipher_aes_fail(void);
+int cipher_in_hardware(const CIPHER *cipher);
+
+/* (its own, of a name main.c has one of too) */
+private struct list_st_item
+{
+  CIPHER *head;
+  int count;
+};
+
+private void list_item_push(struct list_st_item *list, CIPHER *item) { item->next = list->head; list->head = item; list->count++; }
+private void list_cipher_push(struct list_st_cipher *list, CIPHER *item) { item->next = list->head; list->head = item; list->count++; }
+
+/* (as e_aes.c's BLOCK_CIPHER_generic_pack, whose text is the uses of the macro that defines them) */
+
+private CIPHER aes_128 = {"aes", 128, nullptr};
+CIPHER *cipher_aes_128(void) { return &aes_128; }
+private CIPHER aes_256 = {"aes", 256, nullptr};
+CIPHER *cipher_aes_256(void) { return &aes_256; }
+void cipher_aes_fail(void) { exit(3); }
+
+extern "C" int cipher_registered(void)
+{
+  struct list_st_item own = {nullptr, 0};
+  struct list_st_cipher ciphers = {nullptr, 0};
+  list_item_push(&own, cipher_aes_128());
+  list_cipher_push(&ciphers, cipher_aes_256());
+  return own.count + ciphers.count;
+}

@@ -1,0 +1,25 @@
+// spec: the audiences design.md 15 plans beside the file's, the package's, the library's and a list's of functions and classes are errors until they are built, each naming what to write instead: private(namespace), and an operator and a using-directive of a package, a library or a list
+// factorio: none
+// error: private_audience_not_built_yet_is_error.kpp:13: error: private(namespace) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:15: error: an operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:16: error: an operator of a package or a library is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:17: error: an operator of a list of functions and classes is not built yet: write private for an operator of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:22: error: a using-directive of a package or a library is not built yet: write private for one of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:23: error: a using-directive of a package or a library is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:24: error: a using-directive of a list of functions and classes is not built yet: write private for one of its file, or nothing for the program's (design.md 15)
+class Belt {};
+namespace logistics
+{
+  private(namespace) i32 swingTicks(i32 angle) { return angle; }
+}
+private(package) bool operator==(const Belt&, const Belt&) { return true; }
+private(library) i32 operator+(const Belt&, i32 x) { return x; }
+private(main, Belt) i32 operator-(const Belt&, i32 x) { return x; }
+namespace stats
+{
+  i32 count = 1;
+}
+private(package) using namespace stats;
+private(library) using namespace stats;
+private(Belt) using namespace stats;
+int main() { return 0; }

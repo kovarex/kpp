@@ -1249,6 +1249,8 @@ void build(Project& project)
     # (and how busy other work kept the machine during each build, H 2026-11-12: a round's line ends
     # with it, the heading has the most of them, a row above 10% is marked *)
     if ($output -notmatch 'other work during the builds at most \d+% of the machine') { Fail "kpp measure: no `"other work during the builds at most N% of the machine`"`n$output" }
+    # (the whole build deletes the C libraries of its platform's directory, build\clib on Windows: build\clib-linux on Linux)
+    if ($output -notmatch 'whole build: build\\debug and build\\clib deleted too') { Fail "kpp measure: no `"whole build: build\debug and build\clib deleted too`"`n$output" }
     foreach ($row in 'Edit of one function', 'Edit of one function, undone', 'Clean build of hello, libraries already built',
                      'Whole build of hello.exe, every library included', 'Whole build of again.exe, every library included')
     {
@@ -1331,6 +1333,8 @@ if (Run 'paths')
 # b.c defines a macro first and own\d.c has a pre.h of its own beside it, so both compile as they are.
 # The objects are those of the build without it (the COFF header's time stamp aside); an edit of the
 # header builds it again and recompiles what uses it; a header in no include directory is an error.
+# And its prefix header (CLibrary::prefixHeader), which a.c and c.cpp are compiled after without naming it; b.c, which
+# defines a macro first, and own\, which withoutPrefixHeader names, are not.
 if (Run 'pch')
 {
   $pch = Join-Path $work 'pch'
@@ -1375,6 +1379,24 @@ if (Run 'pch')
     Set-Content 'build.kpp' (& $describe "  pre.precompiledHeader(`"missing.h`");`n")
     $output = (Kpp @('release', '--no-server')) -join "`n"
     if ($code -eq 0 -or $output -notmatch 'the C library pre: its precompiled header missing\.h is in none of its include directories') { Fail "a header in no include directory: exit $code`n$output" }
+    Set-Content 'inc\fix.h' "#include `"pre.h`"`n#define FIXED 5"
+    Set-Content 'pre\a.c' "#include <string.h>`nint a_value(void) { return FIXED; }"
+    Set-Content 'pre\b.c' "#define FIXED 1`n#include `"pre.h`"`nint b_value(void) { return VALUE * FIXED; }"
+    Set-Content 'pre\own\d.c' "#include `"pre.h`"`n#ifdef FIXED`n#error the prefix header`n#endif`nint d_value(void) { return VALUE; }"
+    $prefix = "  pre.prefixHeader(`"fix.h`");`n  pre.withoutPrefixHeader(`"pre/own`");`n"
+    Set-Content 'build.kpp' (& $describe $prefix)
+    $output = @(Kpp @('release', '--no-server', '--run'))
+    if ($code -ne 0 -or $output[-1] -ne '5 8 8 100') { Fail "with a prefix header: exit $code, '$($output[-1])'`n$($output -join "`n")" }
+    Set-Content 'inc\fix.h' "#include `"pre.h`"`n#define FIXED 6"
+    $output = @(Kpp @('release', '--no-server', '--run'))
+    if ($code -ne 0 -or $output[-1] -ne '6 8 8 100') { Fail "the prefix header edited: exit $code, '$($output[-1])', not 6 8 8 100`n$($output -join "`n")" }
+    if (($output -join "`n") -notmatch 'pre: compiling 2 of 4 ') { Fail "the prefix header edited, and not the two files that use it compiled:`n$($output -join "`n")" }
+    Set-Content 'build.kpp' (& $describe ($prefix + "  pre.precompiledHeader(`"pre.h`");`n"))
+    $output = (Kpp @('release', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch 'the C library pre has the precompiled header pre\.h and the prefix header fix\.h') { Fail "both headers: exit $code`n$output" }
+    Set-Content 'build.kpp' (& $describe "  pre.prefixHeader(`"fix.h`");`n  pre.withoutPrefixHeader(`"pre/none.c`");`n")
+    $output = (Kpp @('release', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch "the C library pre: withoutPrefixHeader's pre/none\.c does not exist") { Fail "a file that is not there: exit $code`n$output" }
   }
   finally { Pop-Location }
 }
@@ -2578,10 +2600,12 @@ if (Run 'licenses')
 # (its _WIN32 group by config::platform), a literal 0 for a pointer written nullptr and two unused parameters kept by
 # the passes, build.kpp's converter set to this kpp's version; tally's C test, upstream's test/tally_test.c, converted
 # with it into tests/converted/ (convert/tests/), a 0 written nullptr and a parameter kept there too, and the port's
-# tests passing, one of them calling the converted test; --check finding src/ and tests/converted/ the recipe's output
-# byte for byte, and not after an edit of either; a port whose tests are converted refused without the library's
-# sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names qualified, its
-# port found beside it or given with --use, and refused without it.
+# tests passing, one of them calling the converted test and one a function that calls the port's own kpp code (own/, a
+# further root(), which the passes and the checks build with src/); --check finding src/ and tests/converted/ the
+# recipe's output byte for byte, and not after an edit of either; a port whose tests are converted refused without the
+# library's sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names
+# qualified, its port, own/ too, found beside it or given with --use, and refused without it; check-merge.py, which
+# convert.py runs for each platform, finding a merged text that is Linux's own conversion there and not Windows'.
 # The passes build for this host's own target. Written to run on Linux too (pwsh project.ps1 -KppExe
 # compiler/build/kpp -Section ports).
 if (Run 'ports')
@@ -2680,9 +2704,21 @@ int tally_test_mean(int a, int b)
   return tally_mean(&t);
 }
 '@
+  $tallyEdits = @'
+@ libraries/tally/tally.c: the mean is rounded by the port's own kpp code, own/Rounding.kpp
+- int tally_mean(const tally* t)
+- {
+-   return t->count == 0 ? 0 : t->sum / t->count;
++ int tally_rounded(int sum, int count);
++ int tally_mean(const tally* t)
++ {
++   return t->count == 0 ? 0 : tally_rounded(t->sum, t->count);
+'@
   $tally = WritePort 'tally' @{ 'tally.h' = $tallyH; 'tally.c' = $tallyC; 'test/tally_test.c' = $tallyTestC } `
-    @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n"; 'sources.txt' = "tally.c`ntally.h`n"; 'tests/sources.txt' = "test/tally_test.c`n" } "  l.test(`"tests`");`n"
+    @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n"; 'sources.txt' = "tally.c`ntally.h`n"; 'tests/sources.txt' = "test/tally_test.c`n"; 'source-edits.txt' = $tallyEdits } `
+    "  l.root(`"own`");`n  l.test(`"tests`");`n"
   WriteText (Join-Path (Join-Path $tally 'include') 'tally.h') $tallyH
+  WriteText (Join-Path (Join-Path $tally 'own') 'Rounding.kpp') "i32 tally_rounded(i32 sum, i32 count) { return (sum + count / 2) / count; }`n"
   WriteText (Join-Path (Join-Path $tally 'tests') 'TallyTests.kpp') @'
 test tallyCounts
 {
@@ -2697,6 +2733,11 @@ test tallyCounts
 test tallysCTest
 {
   check(tally_test_mean(4, 6) == 5);
+}
+
+test tallysMeanIsRounded
+{
+  check(tally_test_mean(4, 5) == 5);
 }
 '@
   $version = ((Kpp @('--version')) -join "`n") -replace '(?s)^kpp (\S+?),.*$', '$1'
@@ -2717,7 +2758,7 @@ test tallysCTest
   try
   {
     $tested = (Kpp @('--test', '--no-server')) -join "`n"
-    if ($code -ne 0 -or $tested -notmatch '2 tests, 0 failed') { Fail "the converted tally's tests: exit $code`n$tested" }
+    if ($code -ne 0 -or $tested -notmatch '3 tests, 0 failed') { Fail "the converted tally's tests: exit $code`n$tested" }
   }
   finally { Pop-Location }
   $output = Convert @($tally, '--check')
@@ -2753,6 +2794,16 @@ test tallysCTest
   if ($code -ne 1 -or $output -notmatch 'uses tally, whose port is not at .*: give it with --use tally=DIR') { Fail "convert.py without the port a recipe uses: exit $code`n$output" }
   $output = Convert @($score, '--check', '--use', "tally=$elsewhere")
   if ($code -ne 0 -or $output -notmatch 'score: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --use: exit $code`n$output" }
+  $merged = Join-Path $root 'merged'
+  $alone = Join-Path $root 'alone'
+  WriteText (Join-Path $merged 'which.kpp') "when (config::platform == Platform::Linux) private int two = 2;`nint which(int a)`n{`n  if constexpr (config::platform == Platform::Windows)`n    if (a)`n      return 1;`n    else`n      return 0;`n  if constexpr (config::platform == Platform::Linux)`n  {`n    return two + a;`n  }`n}`n"
+  WriteText (Join-Path $alone 'which.kpp') "private int two = 2;`nint which(int a)`n{`n  /*kpp:if which.c:3*/return two + a;/*kpp:endif which.c:3*/`n}`n"
+  foreach ($platform in 'Linux', 'Windows')
+  {
+    $output = (& $python -I (Join-Path (Split-Path $convert) 'check-merge.py') $merged $alone $platform 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne [int]($platform -eq 'Windows') -or ($platform -eq 'Windows' -and $output -notmatch "^error: which\.kpp: line 2 ``int which .*, where Windows's own conversion has line 1 ``private int two"))
+    { Fail "check-merge.py of Linux's own conversion as $platform's: exit $LASTEXITCODE`n$output" }
+  }
 }
 
 # A --no-server build's own compile reads its arguments from a file: as a command line they were refused by cmd over

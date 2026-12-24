@@ -1,0 +1,38 @@
+// spec: in a debug build with --debug-info by TPDE (linux x86-64, a kpp built with LLVM: CI's linux_backends debug-info) a module of TPDE's functions and LLVM's (one with vector values: SSE's __m128i) is one object with one DWARF section of each name, each half's units, lines, strings, addresses and names joined as a link joins them, which `llvm-dwarfdump --verify` reads without an error in the object and in the program (the spec's --debug-info run on Linux verifies every snippet's) (`12 6 3`)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+struct Crate
+{
+  i32 items = 0;
+  i32 capacity = 0;
+};
+
+i32 crateCount = 3;
+
+// TPDE's, with a parameter, a local and a lexical block of its own
+i32 spaceLeft(Crate crate)
+{
+  i32 left = crate.capacity - crate.items;
+  if (left < 0)
+  {
+    i32 over = -left;
+    return -over;
+  }
+  return left;
+}
+
+// LLVM's, its own parameter and local beside TPDE's in the same module
+i32 widened(Crate crate)
+{
+  __m128i sum = _mm_add_epi32(_mm_set1_epi32(crate.items), _mm_set1_epi32(spaceLeft(crate)));
+  i32 total = _mm_cvtsi128_si32(sum);
+  return total + 2;
+}
+
+i32 main()
+{
+  Crate crate(4, 10);
+  std::println(widened(crate), " ", spaceLeft(crate), " ", crateCount);
+  return 0;
+}

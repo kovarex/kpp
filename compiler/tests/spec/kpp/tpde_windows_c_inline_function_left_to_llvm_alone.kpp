@@ -1,0 +1,12 @@
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) leaves to LLVM a C header's inline function alone (a weak definition outside a comdat, of which TPDE writes no COFF) and compiles the rest of its module: no module goes to LLVM whole (`42`)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (windows.h's inline HandleToULong)
+// no-warning: as a whole
+extern "C" import "windows.h";
+
+i32 main()
+{
+  std::println(HandleToULong(ULongToHandle(42)));
+  return 0;
+}

@@ -1,0 +1,45 @@
+// cppinput: a struct that a macro's text defines is a class in kpp by the rule of any struct (design.md "struct and
+// class"): with a virtual function of its own, with a base that has one, found by its name from the use's namespaces
+// outwards, and with a private member. `public:` comes first and a base written without an access is public. Blender's
+// depsgraph defines a struct for each of its components so. One of a plain base stays a struct.
+namespace graph
+{
+class Node
+{
+public:
+  virtual ~Node() {}
+  virtual i32 cost() const { return 1; }
+};
+struct Plain
+{
+  i32 weight = 5;
+};
+
+namespace nodes
+{
+class PoseNode : public Node { public: static i32 count() { return 2; } i32 size = 3; };
+class ShadingNode : public Node { public: i32 cost() const override { return 7; /* a struct's virtual function */ } };
+}
+class TransformNode : public Node { public: i32 cost() const override { return 20; /* a struct's virtual function */ } };
+struct LightPlain : Plain { const char* text = "struct virtual"; };
+class FrameCounter { public: i32 next() { return ++at; } private: i32 at = 0; };
+
+i32 cost(const Node& node) { return node.cost(); }
+}
+
+i32 main()
+{
+  graph::nodes::PoseNode pose;
+  graph::nodes::ShadingNode shading;
+  graph::TransformNode transform;
+  if (graph::cost(pose) + graph::cost(shading) + graph::cost(transform) != 28)
+    return 1;
+  if (pose.size + graph::nodes::PoseNode::count() != 5)
+    return 2;
+  graph::LightPlain light;
+  if (light.weight != 5 || light.text[7] != 'v')
+    return 3;
+  graph::FrameCounter counter;
+  counter.next();
+  return counter.next() == 2 ? 0 : 4;
+}

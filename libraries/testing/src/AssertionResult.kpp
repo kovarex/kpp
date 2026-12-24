@@ -1,0 +1,22 @@
+// What a function that GoogleTest's checks call returns: whether it passed, and its message.
+class AssertionResult
+{
+  bool passed;
+  std::String message;
+
+public:
+  AssertionResult(bool passed) : passed(passed) {}
+  operator bool() const { return this.passed; }
+
+  template<typename T>
+  AssertionResult& operator<<(const T& part)
+  {
+    this.message << std::toString(part);
+    return this;
+  }
+
+  const char* failure_message() const { return this.message.c_str(); }
+};
+
+AssertionResult AssertionSuccess() { return AssertionResult(true); }
+AssertionResult AssertionFailure() { return AssertionResult(false); }

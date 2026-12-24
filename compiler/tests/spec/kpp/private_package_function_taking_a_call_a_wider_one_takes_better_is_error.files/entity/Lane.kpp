@@ -1,0 +1,3 @@
+private(package) i32 size(i32 x) { return x; }
+private i32 size(i64 x) { return i32(x) * 2; }
+i32 beltSize() { return size(3); }

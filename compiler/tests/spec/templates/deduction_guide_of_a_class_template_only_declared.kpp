@@ -1,0 +1,41 @@
+// spec: a class template whose primary is only declared has its arguments deduced by its deduction guides, whatever specializations define it ([over.match.class.deduct] 1): `Box(1, 2.5)` is a Box<i32, f64>, an instance of a partial specialization, `Box empty;` the explicit one of no arguments (until 2026-12-22 the first specialization written stood for the primary, "2 values for Box, which has no members")
+// found by: std::Tuple of no elements, whose primary is declared alone
+template<typename... T>
+struct Box;
+template<>
+struct Box<> { i32 n = 0; };
+template<typename H, typename... T>
+struct Box<H, T...>
+{
+  H h;
+  i32 n;
+
+  Box(H h, T... t) : h(h), n(sizeof...(t)) {}
+};
+template<typename... T>
+Box(T...) -> Box<T...>;
+
+template<typename A>
+struct One;
+template<typename A>
+struct One<A*>
+{
+  A* a;
+  One(A* a) : a(a) {}
+};
+template<typename A>
+One(A) -> One<A>;
+
+i32 main()
+{
+  auto b = Box(1, 2.5);
+  std::println(b.h, " ", b.n, " ", std::isSame<decltype(b), Box<i32, f64>>);
+  i32 x = 4;
+  auto one = One(&x);
+  std::println(*one.a, " ", std::isSame<decltype(one), One<i32*>>);
+  Box c(3, 4, 5);
+  std::println(c.h, " ", c.n);
+  Box empty;
+  std::println(empty.n, " ", Box().n, " ", Box{}.n);
+  return 0;
+}

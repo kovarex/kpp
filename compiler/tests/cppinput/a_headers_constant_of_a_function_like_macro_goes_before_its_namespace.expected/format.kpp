@@ -1,0 +1,14 @@
+// (OpenImageIO's dds_pvt.h: codes of four characters, made by a function-like macro)
+const auto FOURCC_DXT1 = ('D' | 'X' << 8 | 'T' << 16 | '1' << 24);
+const auto FOURCC_QUOTES = ('\'' | '"' << 8 | '\\' << 16 | '1' << 24);
+const auto FOURCC_SIZE8 = ('S' | 'Z' << 8 | '0' << 16 | '8' << 24);
+namespace pack {
+constexpr i32 version = 3;
+const auto FOURCC_VERSION = (100 * version + 1);
+
+struct Header
+{
+  i32 code = FOURCC_DXT1;
+  i32 kind = FOURCC_VERSION;
+};
+}

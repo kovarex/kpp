@@ -1,7 +1,7 @@
 // spec: an algorithm over a whole range given a temporary container gives Dangling for its iterator, as std::ranges gives std::ranges::dangling, so that reading through it is an error: find's result, lowerBound's, and copy's `in`; a Span or a Vector named by a variable gives the iterator (library/algorithms_over_a_whole_range); clang++ and g++ reject the three
-// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:11: error: codegen does not support std::ranges::Dangling has no operator* yet (in found())
-// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:17: error: codegen does not support std::ranges::Dangling has no operator* yet (in bound())
-// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:24: error: codegen does not support std::ranges::Dangling has no operator* yet (in copied())
+// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:11: error: no operator* takes std::ranges::Dangling
+// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:17: error: no operator* takes std::ranges::Dangling
+// error: iterator_into_a_temporary_container_is_dangling_is_error.kpp:24: error: no operator* takes std::ranges::Dangling
 // found 2026-12-02 beside the algorithms' range forms: find of a temporary container did not bind (its range was `R&`), and the other algorithms had no range form
 std::Vector<i32> numbers() { return std::Vector<i32>{1, 2, 3}; }
 

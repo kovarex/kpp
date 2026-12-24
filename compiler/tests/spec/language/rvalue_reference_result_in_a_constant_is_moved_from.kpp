@@ -1,0 +1,86 @@
+// spec: in a constant what a function, a member function or an operator returning a `Text&&` gives, and a member of a moved object (`std::move(line).text`), is the object itself, which what is made from it moves and empties, as at run time ([basic.lval] 1.2, [expr.ref] 6.2)
+// factorio: none; until 2026-12-22 a member function's and an operator's left the object as it was at compile time alone, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+  constexpr Text(Text&& other) : length(other.length) { other.length = 0; }
+
+  constexpr Text& operator=(Text&& other)
+  {
+    this.length = other.length;
+    other.length = 0;
+    return this;
+  }
+
+  i32 length = 0;
+};
+
+struct Line
+{
+  constexpr Text&& take() { return std::move(this.text); }
+  constexpr Text&& operator~() { return std::move(this.text); }
+  constexpr Text&& operator[](i32) { return std::move(this.text); }
+  constexpr Text&& operator+(i32) { return std::move(this.text); }
+
+  Text text{5};
+};
+
+constexpr Text&& pass(Text&& text) { return std::move(text); }
+constexpr i32 lengthOf(Text text) { return text.length; }
+constexpr void raise(Text&& text) { text.length += 2; }
+
+constexpr i32 made(i32 way)
+{
+  Line line;
+  Text text = way == 0 ? line.take() : way == 1 ? ~line : way == 2 ? line[0] : way == 3 ? line + 1 : pass(std::move(line.text));
+  return text.length * 1000 + line.text.length;
+}
+
+constexpr i32 given(i32 way)
+{
+  Line line;
+  i32 length = way == 0   ? lengthOf(line.take())
+               : way == 1 ? lengthOf(~line)
+               : way == 2 ? lengthOf(line[0])
+                          : lengthOf(std::move(line).text);
+  return length * 1000 + line.text.length;
+}
+
+constexpr i32 changed(i32 way)
+{
+  Line line;
+  if (way == 0)
+    raise(line.take());
+  else if (way == 1)
+    raise(~line);
+  else if (way == 2)
+    raise(line[0]);
+  else
+    raise(std::move(line).text);
+  return line.text.length;
+}
+
+constexpr i32 member()
+{
+  Line line;
+  Text text = std::move(line).text;
+  Text other(1);
+  other = Line().take();
+  return text.length * 1000 + line.text.length * 100 + other.length;
+}
+
+constexpr i32 MADE[5] = {made(0), made(1), made(2), made(3), made(4)};
+constexpr i32 GIVEN[4] = {given(0), given(1), given(2), given(3)};
+constexpr i32 CHANGED[4] = {changed(0), changed(1), changed(2), changed(3)};
+constexpr i32 MEMBER = member();
+
+i32 main()
+{
+  for (i32 way = 0; way < 5; ++way)
+    std::println(MADE[way], " ", made(way));
+  for (i32 way = 0; way < 4; ++way)
+    std::println(GIVEN[way], " ", given(way), " ", CHANGED[way], " ", changed(way));
+  std::println(MEMBER, " ", member());
+  return 0;
+}

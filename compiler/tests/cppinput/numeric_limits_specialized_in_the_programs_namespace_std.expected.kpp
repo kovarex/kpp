@@ -1,0 +1,43 @@
+// cppinput: the program's own namespace std holding a specialization of numeric_limits for its own type (Imath's
+// half.h: `namespace std { template <> class numeric_limits<half> {...}; }`): a specialization of the library's
+// Limits, written outside the block (kpp's std is the library's, which a program does not add to), and the names its
+// body finds in std bare, float_round_style and round_to_nearest, float_denorm_style and denorm_present, the
+// library's FloatRoundStyle and FloatDenormStyle; a template reads the program's values through it.
+
+namespace geometry
+{
+struct Half
+{
+	u16 bits;
+	Half() = delete;
+	implicit constexpr Half(u16 value) : bits(value) {}
+};
+}
+
+template <> class std::Limits<geometry::Half>
+{
+public:
+	static const bool is_specialized = true;
+	static constexpr geometry::Half max() noexcept { return geometry::Half(0x7bff); }
+	static constexpr i32 digits = 11;
+	static constexpr bool is_signed = true;
+	static constexpr std::FloatDenormStyle has_denorm = std::FloatDenormStyle::denorm_present;
+	static constexpr bool traps = true;
+	static constexpr std::FloatRoundStyle round_style = std::FloatRoundStyle::round_to_nearest;
+};
+
+private template <class T>
+i32 digitsOf() { return std::Limits<T>::digits; }
+
+i32 main()
+{
+	i32 failures = 0;
+	if (!std::Limits<geometry::Half>::is_specialized || std::Limits<geometry::Half>::max().bits != 0x7bff) ++failures;
+	if (digitsOf<geometry::Half>() != 11 || digitsOf<f32>() != 24) ++failures;
+	if (std::Limits<geometry::Half>::round_style != std::FloatRoundStyle::round_to_nearest) ++failures;
+	if (std::Limits<geometry::Half>::has_denorm != std::FloatDenormStyle::denorm_present || !std::Limits<geometry::Half>::traps) ++failures;
+	if (std::Limits<f64>::round_style != std::FloatRoundStyle::round_to_nearest || std::Limits<i32>::round_style != std::FloatRoundStyle::round_toward_zero) ++failures;
+	if (std::Limits<f32>::has_denorm != std::FloatDenormStyle::denorm_present || std::Limits<u32>::has_denorm != std::FloatDenormStyle::denorm_absent) ++failures;
+	if (std::Limits<f64>::has_denorm_loss) ++failures;
+	return failures;
+}

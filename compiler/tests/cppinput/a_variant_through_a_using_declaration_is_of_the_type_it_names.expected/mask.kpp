@@ -1,0 +1,21 @@
+// A namespace's type that a using-declaration in the namespace around it names, as Blender's BLI_index_mask.hh has
+// IndexMaskSegment.
+
+namespace blender {
+struct Range {
+  i32 v = 1;
+};
+
+namespace index_mask {
+struct Segment {
+  i32 v = 7;
+};
+
+inline RangeOrSegment make()
+{
+  return Segment{};
+}
+}  // namespace index_mask
+
+using index_mask::Segment;
+}  // namespace blender

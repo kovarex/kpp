@@ -1,0 +1,103 @@
+// spec: a compile server's build after an edit that is the first to give a class's member function code of its own is what a build from scratch gives, with --debug-info: until then its callers inlined it, so that no debug information named the class, and the edit's build defines it in its home module, a class template's instance and a plain class alike (docs/debugging.md, "Variables and types")
+// found by the compile server's snippets run with --debug-info on Linux (2026-12-22, kpp/server_edit_of_function_bodies_walks_those_functions_alone): the class had its type line in the shared declarations already, main's, and only a new one, or a definition dropped before, had the build define the classes it named: `this` of the function had a declaration for its class and no debug information defined it
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program, which inlines both member functions
+template <typename T>
+struct Box
+{
+  T held;
+
+  T doubled() const
+  {
+    return this.held + this.held;
+  }
+};
+
+class Point
+{
+public:
+  i32 sum() const
+  {
+    return this.x + this.y;
+  }
+
+private:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+int main()
+{
+  std::println(Box<i32>{3}.doubled(), " ", Point().sum());
+  return 0;
+}
+// expect: 6 3
+//--- step: the class template's has a body that is no longer inlined
+template <typename T>
+struct Box
+{
+  T held;
+
+  T doubled() const
+  {
+    T result = this.held;
+    result += this.held + 1;
+    return result;
+  }
+};
+
+class Point
+{
+public:
+  i32 sum() const
+  {
+    return this.x + this.y;
+  }
+
+private:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+int main()
+{
+  std::println(Box<i32>{3}.doubled(), " ", Point().sum());
+  return 0;
+}
+// expect: 7 3
+//--- step: the plain class's too
+template <typename T>
+struct Box
+{
+  T held;
+
+  T doubled() const
+  {
+    T result = this.held;
+    result += this.held + 1;
+    return result;
+  }
+};
+
+class Point
+{
+public:
+  i32 sum() const
+  {
+    i32 result = this.x;
+    result += this.y * 2;
+    return result;
+  }
+
+private:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+int main()
+{
+  std::println(Box<i32>{3}.doubled(), " ", Point().sum());
+  return 0;
+}
+// expect: 7 5

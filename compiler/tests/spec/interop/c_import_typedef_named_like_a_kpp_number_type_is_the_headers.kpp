@@ -1,0 +1,12 @@
+// spec: an imported header's own typedef named like a kpp number type and of another width (`typedef unsigned long long u32;`) is what the header's declarations mean by it, whichever kpp code asks for them first: a struct's layout, a function's result and parameters, an inline function's body; kpp code's u32 is kpp's
+// found reading the lookups (2026-12-21): whether a name was read as an imported header's was the asking file's, so Reading was kpp's u32 and i16, 8 bytes where C's is 16, and reading_top() returned 1, silently
+// factorio: none
+extern "C" import "c_import_typedef_named_like_a_kpp_number_type_is_the_headers.h";
+
+i32 main()
+{
+  Reading readings[2] = { reading_made(0x100000000, 70000), reading_made(5, 2) };
+  std::println(sizeof(Reading), " ", sizeof(Reading) == usize(reading_size()), " ", readings[0].value, " ", readings[0].step);
+  std::println(reading_total(readings, 2), " ", reading_top(), " ", sizeof(reading_top()), " ", sizeof(u32), " ", sizeof(i16));
+  return 0;
+}

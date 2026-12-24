@@ -20,7 +20,8 @@ enum class TyKind : uint8_t
   Pointer, // inner
   LRef,    // inner
   RRef,    // inner
-  Array,   // inner, count (0 = unknown bound)
+  Array,   // inner, count (0 = unknown bound, unless value = 1: a bound of 0 written, `T[0]`, the GNU extension clang takes, a
+           // type of its own beside `T[]`: TypeTable::array's zeroBound)
   Function,// inner = result, args = parameters, variadic; count: bit 0 C's calling convention, bit 1 noexcept,
            // bits 2 to 5 a member function's qualifiers (TypeTable::function);
            // decl = the bool template parameter N of `noexcept(N)`, a pattern (TypeTable::function)
@@ -59,6 +60,9 @@ struct Ty
   bool isObjectValue() const { return kind == TyKind::Value && count == 1; }     // TypeTable::objectValue
   // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null.
   const Ty* functionInstance() const { return kind == TyKind::Value && count == 2 && !args.empty() ? args[0] : nullptr; }
+  bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
+  // An array whose bound is not known: `T[]` (not `T[0]`, nor `T[N]` with N a parameter).
+  bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl; }
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
 
   TyKind kind;
@@ -97,3 +101,10 @@ struct Ty
   };
   mutable Derived derived;
 };
+
+// Whether v is one of first ... last, values of the integer type t (`case first ... last:`) as the compiler holds them, in
+// 64 bits: an unsigned 64-bit type's from 2^63 on are negative there. (A null t: a signed one's.)
+inline bool inValueRange(const Ty* t, int64_t first, int64_t last, int64_t v)
+{
+  return t && t->isUnsigned ? uint64_t(first) <= uint64_t(v) && uint64_t(v) <= uint64_t(last) : first <= v && v <= last;
+}

@@ -1,29 +1,64 @@
 // GlobalScope's own methods (resolver.hpp), over GlobalScope::Impl (GlobalScopeImpl.hpp): a translation unit of its
 // own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
+#include "Parallel.hpp"
+
+namespace
+{
+  std::mutex programNumbersMutex;
+  bool programNumbersTaken[std::size(instanceAskers)] = {};
+}
+
+void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part)
+{
+  InstanceAskers* index = instanceAskers[program].load(std::memory_order_acquire);
+  if (!index)
+    return;
+  for (const auto& [kind, what] : part.uses)
+    if (kind == USE_Instance || kind == USE_ClassInstance)
+      index->note(unit, kind, what);
+}
 
 GlobalScope::GlobalScope(SymbolTable& symbols) : impl(new Impl(symbols))
 {
   impl->outer = this;
+  // A number no other GlobalScope alive has (Dependencies::program); 0, none, when 255 are (whatever needs the index of
+  // instances' askers then makes it anew, for itself: indexAskers).
+  std::lock_guard numbers(programNumbersMutex);
+  for (uint32_t n = 1; n < std::size(instanceAskers) && !impl->program; ++n)
+    if (!programNumbersTaken[n])
+    {
+      programNumbersTaken[n] = true;
+      impl->program = uint8_t(n);
+    }
   std::lock_guard lock(membersOutsideMutex);
   membersOutsideSink = &impl->membersReadOutside;
+  enumsLaidOutSink = &impl->enumsReadByLayouts;
 }
 
 GlobalScope::~GlobalScope()
 {
   Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (another GlobalScope's records may get these addresses)
+  if (impl->program)
+  {
+    instanceAskers[impl->program].store(nullptr, std::memory_order_release);
+    std::lock_guard numbers(programNumbersMutex);
+    programNumbersTaken[impl->program] = false;
+  }
   {
     std::lock_guard lock(membersOutsideMutex);
     if (membersOutsideSink == &impl->membersReadOutside)
       membersOutsideSink = nullptr;
+    if (enumsLaidOutSink == &impl->enumsReadByLayouts)
+      enumsLaidOutSink = nullptr;
   }
   delete impl;
 }
 
 void GlobalScope::indexFile(ParsedFile& file)
 {
-  // A file's private names (design.md 15) are a scope of their own, which the lookups made for the
-  // file reach before the global one (privateScopeFor); every other declaration is global.
+  // A file's private names (design.md 15) are a scope of their own, the file's view of the global scope, which the
+  // lookups made for the file reach first (ParsedFile::privateScope); every other declaration is global.
   // A scoped library's file (design.md 16) is as if its top level were in a namespace of the
   // library's name, which its top-level declarations get for their parent: the library's names are
   // NAME::name to everyone else, and bare inside it.
@@ -76,17 +111,33 @@ void GlobalScope::indexFile(ParsedFile& file)
       impl->programNamespaces.insert(impl->programNamespaces.end(), blocks.begin(), blocks.end());
     }
   }
-  file.privateScope = nullptr;
+  file.namespaceViews.clear();
+  file.namespacePrivateScopes.clear();
+  file.privateScope = new Scope(ScopeKind::Namespace, top, nullptr, 1);
+  file.privateScope->privateTo = &file;
+  if (file.libraryNamespace)
+    file.libraryNamespace->view = file.privateScope;
+  if (std::any_of(file.decls.begin(), file.decls.end(), [](const Decl* d) { return d->filePrivate; }))
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->privateScopes.push_back({&file, file.privateScope});
+  }
+  // Its package's and its library's names (design.md 15) are the scopes of those audiences' names, which their files' lookups
+  // see after their own private ones.
+  file.audience = impl->audienceOf(file);
+  for (ParsedFile::AudienceList& list : file.audienceLists)
+    list.audience = nullptr; // (a file indexed again, by another program)
   for (Decl* d : file.decls)
-    if (d->filePrivate && !file.privateScope)
-    {
-      file.privateScope = new Scope(ScopeKind::Namespace, top, nullptr, 8);
-      file.privateScope->privateTo = &file;
-      std::lock_guard lock(impl->deferredMutex);
-      impl->privateScopes.push_back({&file, file.privateScope});
-    }
-  for (Decl* d : file.decls)
-    impl->indexDecl(d, d->filePrivate ? file.privateScope : top);
+    impl->indexDecl(d, d->filePrivate ? file.privateScope : d->audience ? impl->audienceScopeMade(impl->audienceMade(d, top), top) : top);
+  if (!file.audienceLists.empty())
+  {
+    // (a list on a class's label hides no name: no scope)
+    for (size_t i = 0; i < file.audienceLists.size(); ++i)
+      if (const Decl* in = file.audienceLists[i].in; in && in->kind == NodeKind::ClassDecl)
+        impl->listAudienceMade(file, uint16_t(i + 1), nullptr);
+    std::lock_guard lock(impl->deferredMutex);
+    impl->listFiles.push_back(&file);
+  }
   if (!file.absentDecls.empty())
   {
     // The namespace-scope declarations a false `when` dropped (design.md 19): names lookups stop at.
@@ -117,6 +168,11 @@ void GlobalScope::indexFile(ParsedFile& file)
   {
     std::lock_guard lock(impl->deferredMutex);
     impl->elaboratedFiles.push_back(&file);
+  }
+  if (!file.tagNames.empty())
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->importedTags.insert(file.tagNames.begin(), file.tagNames.end());
   }
 }
 
@@ -155,6 +211,27 @@ static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& 
   return i == c->templateParams.size();
 }
 
+// Whether class c, defined outside the partial specialization it is a member of (`template <typename A> class
+// Evaluator<Block<A>, Sparse>::Iterator { ... }`), has the specialization's header and none of its own: its parameters, in
+// order, of the same names and kinds (outer: effectiveParams of the specialization). Such a class is each instance's
+// member class, as one written inside the specialization is (headerIsEnclosingTemplates, the primary's).
+static bool headerIsSpecializations(const ClassDecl* c, Span<Decl*> outer)
+{
+  if (c->templateParams.empty() || outer.size() != c->templateParams.size())
+    return false;
+  for (size_t i = 0; i < outer.size(); ++i)
+  {
+    if (!c->templateParams[i] || !outer[i] || c->templateParams[i]->kind != NodeKind::TemplateParamDecl ||
+        outer[i]->kind != NodeKind::TemplateParamDecl)
+      return false;
+    auto* own = static_cast<const TemplateParamDecl*>(c->templateParams[i]);
+    auto* theirs = static_cast<const TemplateParamDecl*>(outer[i]);
+    if (own->name != theirs->name || own->isType != theirs->isType || own->isPack != theirs->isPack)
+      return false;
+  }
+  return true;
+}
+
 void GlobalScope::finishIndex()
 {
   // The index phase appended to these from several threads: in declaration order, what follows
@@ -163,6 +240,24 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredQualified.begin(), impl->deferredQualified.end(), byDecl);
   std::stable_sort(impl->deferredFunctions.begin(), impl->deferredFunctions.end(), byDecl);
   std::stable_sort(impl->deferredVariables.begin(), impl->deferredVariables.end(), byDecl);
+  impl->noteListedNames();
+  if (impl->anyAudience.load(std::memory_order_relaxed))
+    impl->specializationsToTheirAudience();
+  // The entries in declaration order before the qualified definitions below are looked up, as a lookup takes a name's
+  // first entry (with several threads indexing, the first to arrive; a qualified class defined in a class template's
+  // partial specialization went to that one: a name in its body found that entry's member in one run and nothing in the
+  // next, kpp's check of Blender's conversion, Eigen's SparseBlock).
+  {
+    std::unordered_set<Scope*> ordered;
+    impl->sortEntries(&impl->root, ordered, true);
+    for (auto& [file, own] : impl->privateScopes)
+      impl->sortEntries(own, ordered, true);
+    for (auto& [file, own] : impl->namespacePrivateScopes)
+      impl->sortEntries(own, ordered, true);
+    for (auto& [audience, own] : impl->audienceScopes)
+      impl->sortEntries(own, ordered, true);
+    impl->resolveUsingDirectives(ordered);
+  }
   // `struct A::B { ... }`: resolve A, then index B inside it. Repeat for nested chains.
   for (int round = 0; round < 4 && !impl->deferredQualified.empty(); ++round)
   {
@@ -170,16 +265,56 @@ void GlobalScope::finishIndex()
     pending.swap(impl->deferredQualified);
     for (auto& [d, context] : pending)
     {
-      FileOfLookups ofFile(d->file);
+      const LocalStack ofDefinition(d);
       const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name
                                                                  : static_cast<EnumDecl*>(d)->name;
       QualifiedName qualifier = name;
       qualifier.parts.count -= 1;
-      Lookup l = impl->lookupQualified(qualifier, context, nullptr, 0);
+      Lookup l = impl->lookupQualified(qualifier, context, &ofDefinition, 0);
       if (!l.scope)
       {
         impl->deferredQualified.push_back({d, context});
         continue;
+      }
+      // A member class of a partial specialization (`template <typename A> class Evaluator<Block<A>, Sparse>::Iterator`,
+      // Eigen's unary_evaluator<Block<...>, IteratorBased>::OuterVectorInnerIterator): the specialization the qualifier's
+      // arguments write, as an out-of-line member function's (attachOutOfLine). The name alone finds the template's first
+      // entry with a scope, another specialization.
+      bool ofPartial = false;
+      if (d->kind == NodeKind::ClassDecl && !d->templateParams.empty() && !(d->flags & DF_Specialization) && l.overloads &&
+          qualifier.last().hasTemplateArgs)
+      {
+        bool tied = false;
+        if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, d, &tied))
+        {
+          l.scope = partial;
+          ofPartial = true;
+        }
+        else if (tied)
+        {
+          impl->reportTiedSpecializations(d, name);
+          continue;
+        }
+        else if (l.scope->owner && l.scope->owner->kind == NodeKind::ClassDecl && (l.scope->owner->flags & DF_Specialization) &&
+                 !l.scope->owner->templateParams.empty())
+        {
+          // Its arguments match no partial specialization: the primary's member, when they are the primary's parameters.
+          Decl* primary = Impl::primaryOf(*l.overloads);
+          auto* c = static_cast<ClassDecl*>(d);
+          if (primary && primary->ownScope &&
+              headerIsEnclosingTemplates(c, qualifier, primary->ownScope, Impl::effectiveParams(primary)))
+            l.scope = primary->ownScope;
+          else
+          {
+            if (d->file && !d->file->isLibrary && !d->file->isImported)
+              impl->reportCheckerError(d->file, d->token,
+                                       "the definition of " + std::string(impl->symbols.name(name.last().symbol)) +
+                                           " names no partial specialization of " +
+                                           std::string(impl->symbols.name(qualifier.last().symbol)) +
+                                           " whose parameters and arguments are its own");
+            continue;
+          }
+        }
       }
       // Re-index as a simple name inside the found scope.
       QualifiedName simple;
@@ -191,10 +326,11 @@ void GlobalScope::finishIndex()
         static_cast<EnumDecl*>(d)->name = simple;
       // Declared where it is found: `class First::Resolver` is First's (its names and its members' are
       // First::Resolver's, a second class's Resolver another), as written inside First.
-      if (l.scope->owner)
-        d->parent = l.scope->owner;
+      Impl::declaredIn(d, l.scope);
+      Span<Decl*> outer = l.scope->owner ? Impl::effectiveParams(l.scope->owner) : Span<Decl*>{};
       if (d->kind == NodeKind::ClassDecl && l.scope->owner &&
-          headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, Impl::effectiveParams(l.scope->owner)))
+          (ofPartial ? headerIsSpecializations(static_cast<ClassDecl*>(d), outer)
+                     : headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, outer)))
       {
         d->templateParams = {};
         d->isTemplate = false;
@@ -210,7 +346,7 @@ void GlobalScope::finishIndex()
   {
     if (!d->file || d->file->isLibrary || d->file->isImported)
       continue;
-    FileOfLookups ofFile(d->file);
+    const LocalStack ofDefinition(d);
     const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
     std::string written = name.global ? "::" : "";
     for (uint32_t k = 0; k < name.parts.size(); ++k)
@@ -221,7 +357,7 @@ void GlobalScope::finishIndex()
     {
       prefix.parts.count = k;
       spelled += (k > 1 ? "::" : "") + std::string(name.parts[k - 1].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k - 1].symbol) : "");
-      if (!impl->lookupQualified(prefix, context, nullptr, 0).scope)
+      if (!impl->lookupQualified(prefix, context, &ofDefinition, 0).scope)
       {
         impl->reportCheckerError(d->file, d->token, "'" + spelled + "' is not declared (a definition of " + written + " names it as its scope)");
         break;
@@ -240,14 +376,49 @@ void GlobalScope::finishIndex()
   // 16, UINT8_MAX>;`, whose NewGRFClass<AirportSpec, AirportClassID> newgrf_airport.cpp's `template <> void
   // AirportClass::InsertDefaults()` specializes, failed its static_assert of std::isBaseOf<NewGRFSpecBase<Tindex>, Tspec>).
   std::sort(impl->privateScopes.begin(), impl->privateScopes.end(), [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  // (an inline namespace's private names, whose namespace another file's block made inline after the index made them:
+  // linked now; then a file's in the order its index made them)
+  for (size_t i = 0; i < impl->namespacePrivateScopes.size(); ++i)
+  {
+    auto [file, own] = impl->namespacePrivateScopes[i];
+    impl->linkInlinePrivate(const_cast<ParsedFile&>(*file), own);
+  }
+  std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
+                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  // (an audience's names in an inline namespace likewise; then the audiences' scopes by audience, then by namespace)
+  for (size_t i = 0; i < impl->audienceScopes.size(); ++i)
+  {
+    auto [audience, own] = impl->audienceScopes[i];
+    impl->linkInlineAudience(audience, own);
+  }
+  auto placeOf = [](const Scope* s)
+  {
+    const Decl* o = s->parent ? s->parent->owner : nullptr;
+    return std::make_tuple(o ? 1 : 0, o && o->file ? o->file->index : 0u, o ? o->token : 0u);
+  };
+  auto orderOf = [&](const std::pair<const Audience*, Scope*>& a)
+  {
+    const Audience& audience = *a.first; // (packages, libraries, then the lists of each file)
+    return std::make_tuple(audience.listIn ? 2 + audience.listIn->index : uint32_t(audience.library), uint32_t(audience.list), std::string_view(audience.name),
+                           std::string_view(audience.root), placeOf(a.second));
+  };
+  std::sort(impl->audienceScopes.begin(), impl->audienceScopes.end(), [&](const auto& a, const auto& b) { return orderOf(a) < orderOf(b); });
   {
     std::unordered_set<Scope*> ordered;
     impl->sortEntries(&impl->root, ordered, true);
     for (auto& [file, own] : impl->privateScopes)
       impl->sortEntries(own, ordered, true);
+    for (auto& [file, own] : impl->namespacePrivateScopes)
+      impl->sortEntries(own, ordered, true);
+    for (auto& [audience, own] : impl->audienceScopes)
+      impl->sortEntries(own, ordered, true);
   }
   impl->collectTemplateParamNames(&impl->root);
   for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [audience, own] : impl->audienceScopes)
     impl->collectTemplateParamNames(own);
   for (auto& [f, context] : impl->deferredFunctions)
     for (Decl* p : f->templateParams)
@@ -257,28 +428,48 @@ void GlobalScope::finishIndex()
       impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
-  impl->attachOutOfLine(attached);
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
+  // `const Style Widget::style(base, Mode::Plain);`: a static data member's definition when base and Mode::Plain are
+  // variables (its arguments looked up in the class first, [basic.lookup.unqual]).
+  std::stable_sort(impl->memberObjectCandidates.begin(), impl->memberObjectCandidates.end(), byDecl);
+  for (auto& [f, context] : impl->memberObjectCandidates)
+  {
+    const LocalStack ofDefinition(f);
+    QualifiedName qualifier = f->name;
+    qualifier.parts.count -= 1;
+    Lookup l = impl->lookupQualified(qualifier, context, &ofDefinition, 0);
+    if (VariableDecl* v = impl->objectFromFunctionDeclaration(f, context, l.scope && l.scope->kind == ScopeKind::Class ? l.scope : nullptr))
+      impl->deferredVariables.push_back({v, context});
+  }
+  if (!impl->memberObjectCandidates.empty())
+    std::stable_sort(impl->deferredVariables.begin(), impl->deferredVariables.end(), byDecl);
+  impl->memberObjectCandidates.clear();
   // Attach out-of-line static data member definitions to the declarations in their classes.
   std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
+  std::vector<std::pair<VariableDecl*, Scope*>> ownerlessVariables;
+  std::vector<std::pair<VariableDecl*, Decl*>> undeclaredMembers; // of a class or an enum that declares no variable of the name
   for (auto& [v, context] : impl->deferredVariables)
   {
     if (!v->templateParams.empty())
       templateVariables.emplace_back(v, context);
-    FileOfLookups ofFile(v->file);
     QualifiedName qualifier = v->name;
     qualifier.parts.count -= 1;
-    LocalStack params;
+    LocalStack params(v);
     for (Decl* p : v->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = impl->lookupQualified(qualifier, context, &params, 0);
-    if (l.scope && l.scope->kind == ScopeKind::Class)
+    // `int Flag<true>::counter = 100;`, `template<class T> int Box<T*>::made = 20;`: the specialisation's member, or that of a
+    // class nested in it, never the primary's (its initializer reads that one's members too: declContextFor, the walk)
+    if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
-      if (Scope* special = impl->fullSpecializationScope(qualifier, context, &params, v->file, v->token))
-        l.scope = impl->specializationMembers[v] = special; // `int Flag<true>::counter = 100;`: the specialisation's member
-      else if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, v->templateParams, v->file))
-        l.scope = impl->specializationMembers[v] = partial; // `template<class T> int Box<T*>::made = 20;`: the partial
-                                                            // specialisation's, never the primary's (its initializer
-                                                            // reads that one's members too: declContextFor, the walk)
+      bool tied = false;
+      if (Scope* special = impl->specializationScope(qualifier, l, context, &params, v, v->file, v->token, &tied))
+        l.scope = impl->specializationMembers[v] = special;
+      else if (Scope* partial = l.scope ? impl->partialSpecializationMembers(v, v->name, l.scope) : nullptr)
+        l.scope = impl->specializationMembers[v] = partial;
+      if (tied)
+        impl->reportTiedSpecializations(v, v->name);
     }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
@@ -296,6 +487,7 @@ void GlobalScope::finishIndex()
       }
       if (l.scope->kind == ScopeKind::Class)
         impl->noteOutOfLineParams(v, l.scope);
+      bool declared = false;
       if (const std::vector<Entry>* entries = l.scope->find(v->name.last().symbol))
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
@@ -304,8 +496,11 @@ void GlobalScope::finishIndex()
               impl->variableSpecializations[e.decl].push_back(v);
             else
               impl->variableDefinitions[e.decl] = v;
+            declared = true;
             break;
           }
+      if (!declared)
+        undeclaredMembers.emplace_back(v, l.scope->owner);
     }
     else if (l.scope && l.scope->kind == ScopeKind::Namespace)
     {
@@ -314,12 +509,14 @@ void GlobalScope::finishIndex()
       simple.parts.data = v->name.parts.data + (v->name.parts.size() - 1);
       simple.parts.count = 1;
       v->name = simple;
-      if (l.scope->owner)
-        v->parent = l.scope->owner;
+      Impl::declaredIn(v, l.scope);
       impl->indexDecl(v, l.scope);
     }
+    else if (!l.scope)
+      ownerlessVariables.emplace_back(v, context);
   }
   impl->deferredVariables.clear();
+  impl->resolveAudienceLists();
   impl->reportSpecializationsOfNothing();
   std::unordered_set<Scope*> seen;
   impl->sortEntries(&impl->root, seen);
@@ -329,11 +526,19 @@ void GlobalScope::finishIndex()
             [](const NamespaceDecl* a, const NamespaceDecl* b) { return std::make_pair(a->file->index, a->token) < std::make_pair(b->file->index, b->token); });
   for (auto& [file, own] : impl->privateScopes)
     impl->sortEntries(own, seen);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->sortEntries(own, seen);
+  for (auto& [audience, own] : impl->audienceScopes)
+    impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
   // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
   // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
   // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
   for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [audience, own] : impl->audienceScopes)
     impl->collectTemplateParamNames(own);
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
@@ -345,6 +550,8 @@ void GlobalScope::finishIndex()
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
     impl->ensureUsingEnums(s, 0);
+  if (!impl->listedUsingEnums.empty())
+    impl->noteListedNames();
   impl->scopesWithUsingEnums.clear();
   // `using namespace X;` in namespaces likewise: resolved lazily, a lookup on another thread while
   // they were being resolved went on without them (a name found in one run and not the next).
@@ -365,7 +572,6 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->elaboratedFiles.begin(), impl->elaboratedFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->elaboratedFiles)
   {
-    FileOfLookups ofFile(file);
     Impl::TokenScope tokenScope(file->tokens, file->text);
     for (ParsedFile::ElaboratedName& e : file->elaboratedNames)
       impl->declareElaborated(*file, e);
@@ -377,11 +583,29 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredGuides.begin(), impl->deferredGuides.end(), byDecl);
   for (auto& [g, context] : impl->deferredGuides)
   {
-    FileOfLookups ofFile(g->file);
-    Lookup l = impl->lookupQualified(g->name, context, nullptr, 0);
+    if (!g->target)
+      continue; // (the parser's error)
+    const LocalStack ofGuide(g);
+    Lookup l = impl->lookupQualified(g->name, context, &ofGuide, 0);
     Decl* cls = l.overloads ? Impl::primaryOf(*l.overloads) : l.decl;
-    if (!cls || cls->kind != NodeKind::ClassDecl || cls->templateParams.empty() || !g->target)
+    const std::string name(impl->symbols.name(g->name.last().symbol));
+    if (!cls || cls->kind != NodeKind::ClassDecl || cls->templateParams.empty())
+    {
+      // Errors in C++ too ([temp.deduct.guide] 3): until 2026-12-22 a guide of no class template, another file's private one
+      // (design.md 15) among them, and one that gives another class were dropped, silently.
+      const bool declared = l.found != Found::No;
+      std::string hidden = declared ? std::string() : impl->hiddenBy(g->name.last().symbol, g->file, context, nullptr);
+      impl->reportCheckerError(g->file, g->token,
+                               "'" + name + "' is " + (declared ? "no class template" : hidden.empty() ? "not declared" : "private to " + hidden) +
+                                 " (a deduction guide names its class template)");
       continue;
+    }
+    const QualifiedName* gives = g->target->kind == NodeKind::NamedType ? &static_cast<NamedType*>(g->target)->name : nullptr;
+    if (!gives || gives->empty() || gives->last().symbol != g->name.last().symbol || !gives->last().hasTemplateArgs)
+    {
+      impl->reportCheckerError(g->file, g->token, "a deduction guide of '" + name + "' gives an instance of it: '" + name + "(...) -> " + name + "<...>;'");
+      continue;
+    }
     auto f = std::make_unique<FunctionDecl>();
     f->kind = NodeKind::FunctionDecl;
     f->token = g->token;
@@ -408,25 +632,20 @@ void GlobalScope::finishIndex()
     f->trailingReturn = g->target;
     f->requiresClause = g->requiresClause; // `template<class U> requires Small<U> G(U) -> G<char>;`
     impl->guidesOf[cls].push_back(f.get());
+    impl->guideClasses[g] = impl->guideClasses[f.get()] = cls;
     impl->guideFunctions.push_back(std::move(f));
   }
   impl->deferredGuides.clear();
   // `constexpr Pair<int, Mode> five(a, m);`: an object when a and m are variables.
   std::stable_sort(impl->objectCandidates.begin(), impl->objectCandidates.end(), byDecl);
   for (auto& [f, context] : impl->objectCandidates)
-  {
-    FileOfLookups ofFile(f->file);
     impl->objectFromFunctionDeclaration(f, context);
-  }
   impl->objectCandidates.clear();
   // `(HANDLE) -1`: a cast when HANDLE is a type (every type name is known now, no walk has begun).
   std::stable_sort(impl->castFiles.begin(), impl->castFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->castFiles)
-  {
-    FileOfLookups ofFile(file);
     for (auto& [b, where] : file->castCandidates)
-      impl->castFromBinary(b, where);
-  }
+      impl->castFromBinary(*file, b, where);
   impl->castFiles.clear();
   // `[]<u32 N>`: a lambda's constant parameter of a named type, as a function template's (classifyLambdaTemplateParams).
   std::stable_sort(impl->lambdaFiles.begin(), impl->lambdaFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
@@ -446,7 +665,12 @@ void GlobalScope::finishIndex()
       for (size_t i = 0; i < ct->args.size(); ++i)
         same = same && impl->types.unqualified(ct->args[i]) == impl->types.unqualified(et->args[i]);
       if (same)
+      {
         e->flags |= DF_ExternC;
+        // (its type, kept above, is a C function's now: one that takes or returns a class by value passes it as C does. Until
+        // 2026-12-22 the kept one stayed, so that the two were an overload set, ambiguous in every call and in `&name`)
+        e->cachedType.store(nullptr, std::memory_order_release);
+      }
     }
   }
   impl->externCRedeclarations.clear();
@@ -455,9 +679,31 @@ void GlobalScope::finishIndex()
   // overloads a call chooses between.
   impl->checkCFunctionTypes();
   // An out-of-line member definition that matches no declaration of its class is an error, as in
-  // C++: never a definition silently dropped (its calls would fail only at link time).
+  // C++: never a definition silently dropped (its calls would fail only at link time). So is one of no class at all: until
+  // 2026-12-22 `void Missing::f() {...}` was a function that nothing could name, silently, and `i32 Known::missing = 3;` a variable.
+  for (auto& [f, context] : ownerless)
+    impl->reportNoOwner(f, f->name, context);
+  for (auto& [v, context] : ownerlessVariables)
+    impl->reportNoOwner(v, v->name, context);
+  for (auto& [v, cls] : undeclaredMembers)
+    impl->reportCheckerError(v->file, v->token,
+                             "the out-of-line definition of " + writtenName(cls) + "::" + std::string(impl->symbols.name(v->name.last().symbol)) +
+                               " matches no declaration in " + writtenName(cls));
   for (FunctionDecl* f : attached)
   {
+    // `Box::get() { ... }`, a member with no type before it, is a constructor's definition, whose name is its class's own
+    // (`Alias::Box() { ... }` where an alias names the class): any other function lacks its return type.
+    if ((f->flags & DF_Constructor) && f->name.parts.size() > 1 && f->name.last().symbol != f->name.parts[f->name.parts.size() - 2].symbol)
+      if (Decl* cls = impl->owningClassOf(f); cls && (cls->kind == NodeKind::ClassDecl || cls->kind == NodeKind::EnumDecl))
+      {
+        const QualifiedName& own = cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->name : static_cast<EnumDecl*>(cls)->name;
+        if (own.empty() || own.last().symbol != f->name.last().symbol)
+        {
+          Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+          impl->reportCheckerError(f->file, f->token, writtenName(f) + " has no return type: only a constructor has none, and its name is its class's");
+          continue;
+        }
+      }
     if (Impl::isMemberSpecialization(f) || f->name.last().hasTemplateArgs || ((f->flags & DF_Specialization) && f->templateParams.empty()))
       continue; // `template<> R Button<RecipeID>::f()`, `template<> T* Pool::get()`: matched by their arguments
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
@@ -475,18 +721,21 @@ void GlobalScope::finishIndex()
       for (Decl* m : cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members)
         if (!declared && m->kind == NodeKind::FunctionDecl && m != f && (m->flags & special) == (f->flags & special) &&
             !static_cast<FunctionDecl*>(m)->body)
-          declared = (f->flags & DF_Destructor) ||
-                     impl->typeAs(f, static_cast<FunctionDecl*>(m)) == impl->matchedType(static_cast<FunctionDecl*>(m));
-    if (!declared)
+          declared = ((f->flags & DF_Destructor) ||
+                      impl->typeAs(f, static_cast<FunctionDecl*>(m)) == impl->matchedType(static_cast<FunctionDecl*>(m))) &&
+                     impl->definesDeclaration(f, static_cast<FunctionDecl*>(m), cls);
+    // (one whose constraint is none of its class's specializations', attached to the primary template: said already,
+    // reportTiedSpecializations)
+    auto ofThis = [&](const auto& error) { return error.first.file == f->file && error.first.token == f->token; };
+    if (!declared && std::none_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), ofThis))
       impl->reportCheckerError(f->file, f->token,
-                               "the out-of-line definition of " + qualifiedName(f) + " matches no declaration in " + qualifiedName(cls));
+                               "the out-of-line definition of " + writtenName(f) + " matches no declaration in " + writtenName(cls));
   }
   for (FunctionDecl* f : attached)
     settleDefaulted(f);
   std::stable_sort(impl->splitDefaultFiles.begin(), impl->splitDefaultFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->splitDefaultFiles)
   {
-    FileOfLookups ofFile(file);
     Impl::TokenScope tokenScope(file->tokens, file->text);
     for (FunctionDecl* f : file->splitDefaults)
       mergeDefaultArguments(f);
@@ -561,12 +810,12 @@ void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
         add(m);
   }
   else if (f->name.parts.size() == 1)
-    impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, add);
+    impl->forEachDeclarationOf(f, symbol, add);
   // (As in C++ ([dcl.fct.default] 4): an instance's defaults are its declaration's, in terms of that
   // declaration's template parameters.)
   if (declarations.size() > 1 && (!f->templateParams.empty() || isTemplateContext(f)))
   {
-    impl->reportCheckerError(f->file, f->token, "a redeclaration of the template " + qualifiedName(f) +
+    impl->reportCheckerError(f->file, f->token, "a redeclaration of the template " + writtenName(f) +
                                                     " adds a default argument: give them all on its first declaration");
     return;
   }
@@ -624,7 +873,7 @@ std::optional<GlobalScope::ClassBytes> GlobalScope::classBytes(const Ty* t)
   std::shared_ptr<const Impl::ByteLayout> l = impl->byteLayoutOf(t, 0);
   if (!l)
     return std::nullopt;
-  return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases};
+  return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases, l->anonymous};
 }
 
 bool GlobalScope::layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes)
@@ -682,10 +931,36 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   // game's again, 0.15 s).
   from = std::max(from, impl->instanceChecksStanding.load());
   std::vector<const Ty*> instances = impl->types.classInstances(from);
+  // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
+  // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked. Nor is
+  // an instance an edit dropped (Impl::droppedClassTypes) and none made again: until 2026-12-19 an edit that checked every instance
+  // again checked the old closure's `Box<__lambda_1a806dfe_0>` beside the new one's, and the static_assert the old one's check
+  // left to the layouts was taken for the new one's, of the same name: a new closure of 16 bytes built, SILENTLY, where a build
+  // from scratch fails (kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances).
+  std::unordered_set<const Decl*> takenOut;
+  std::unordered_set<const Ty*> dropped; // (those dropped and not made again: a build from scratch never makes them)
+  {
+    std::lock_guard lock(impl->takenOutMutex);
+    takenOut = impl->takenOut;
+    dropped = impl->droppedClassTypes;
+  }
+  std::erase_if(dropped, [&](const Ty* t) { return hasClassInstance(t); });
+  auto madeOfTakenOut = [&](auto& self, const Ty* t, int depth) -> bool
+  {
+    if (!t || depth > 64)
+      return false;
+    if ((t->decl && takenOut.count(t->decl)) || self(self, t->inner, depth + 1))
+      return true;
+    for (const Ty* a : t->args)
+      if (self(self, a, depth + 1))
+        return true;
+    return false;
+  };
   auto checkOne = [&](const Ty* cls)
   {
     if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || cls->isConst || cls->isVolatile || !cls->isKnown() ||
-        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls))
+        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)) ||
+        dropped.count(cls))
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
@@ -720,6 +995,15 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
                                      impl->finalOverrideMessage(static_cast<FunctionDecl*>(m), closed, finalBase, c->file, impl->types.toString(cls, &impl->symbols)));
             continue;
           }
+          // (an override returns what the function it overrides returns, or a covariant pointer or reference, as Walker::checkOverride
+          // says of a class's own)
+          if (m->flags & (DF_Override | DF_Final))
+            if (std::string error = impl->overrideResultError(static_cast<FunctionDecl*>(m), cls, key, c->file, impl->types.toString(cls, &impl->symbols));
+                !error.empty())
+            {
+              impl->reportCheckerError(c->file, m->token, error);
+              continue;
+            }
           if ((m->flags & DF_Destructor) && !(m->flags & DF_Override))
             continue; // (a destructor need not say it, Q5, but one that does overrides)
           bool says = (m->flags & (DF_Override | DF_Final)) != 0;
@@ -747,39 +1031,61 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
       for (Decl* m : membersRead(c))
         if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->underlying && !static_cast<EnumDecl*>(m)->isClass)
           impl->checkInstanceEnumerators(static_cast<EnumDecl*>(m), cls, impl->types.toString(cls, &impl->symbols));
+    // Its using-declarations of its bases' members, under its arguments (`using T::value;`, `using Base<T>::value;`).
+    if (c->file && !c->file->isImported &&
+        std::any_of(membersRead(c).begin(), membersRead(c).end(),
+                    [](Decl* m) { return m->kind == NodeKind::UsingNameDecl && Impl::Walker::namesBaseMember(static_cast<UsingNameDecl*>(m)); }))
+      impl->checkInstanceUsingDeclarations(cls, c);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);
-    LocalStack params;
+    LocalStack params(c);
     for (Decl* p : Impl::effectiveParams(c))
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
                           c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    checkingInstanceAsserts = true;
+    checkedInstance = cls;
     for (Decl* m : membersRead(c))
       if (m->kind == NodeKind::StaticAssertDecl)
         impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->types.toString(cls, &impl->symbols));
+    checkingInstanceAsserts = false;
+    checkedInstance = nullptr;
   };
   // On every thread (the code generator's levels are done when it runs: 87,252 instances in the game, 1.7 s on
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
   // layoutStaticAsserts puts in a fixed order, so nothing depends on which thread took which instance.
   unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, instances.size() / 256)));
-  std::atomic<size_t> next{0};
-  auto worker = [&]
-  {
-    for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < instances.size();)
-      checkOne(instances[i]);
-  };
-  std::vector<std::thread> pool;
-  for (unsigned t = 1; t < threads; ++t)
-    pool.emplace_back(worker);
-  worker();
-  for (std::thread& t : pool)
-    t.join();
+  parallelFor(instances.size(), threads, [&](size_t i) { checkOne(instances[i]); });
   impl->instanceChecksStanding = from + instances.size();
+  impl->instancesChecked += instances.size();
   return from + instances.size();
 }
 
-void GlobalScope::forgetInstanceChecks() { impl->instanceChecksStanding = 0; }
+size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.load(); }
+
+void GlobalScope::forgetInstanceChecksOf(const std::vector<const Ty*>& dropped)
+{
+  std::unordered_set<const Ty*> gone;
+  for (const Ty* t : dropped)
+    if (!hasClassInstance(t)) // (one made again since, the same type, keeps what its check left)
+      gone.insert(t);
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::erase_if(impl->layoutAsserts, [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && gone.count(a.instanceTy) != 0; });
+}
+
+void GlobalScope::forgetInstanceChecks()
+{
+  impl->instanceChecksStanding = 0;
+  // So are the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the checks
+  // leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code
+  // generator took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the
+  // old class, SILENTLY: `Box<Small>` built, its assert of 8 bytes at most passed, after a base of 16 bytes was added to
+  // Small, where a build from scratch fails (found by the edit fuzzer, seed 159, library/atomic_ref, as a missing error:
+  // kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::erase_if(impl->layoutAsserts, [](const Impl::LayoutAssert& a) { return a.ofInstanceCheck; });
+}
 
 std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
 {
@@ -912,18 +1218,22 @@ bool GlobalScope::hasCheckerErrors()
   return !impl->checkerErrorSet.empty();
 }
 
-void GlobalScope::functionEmitted(const FunctionDecl* f)
+bool GlobalScope::hasCheckerErrorsCodegenFails()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  impl->emittedFunctions.insert(f);
-  impl->constCountedStale = true;
+  return std::any_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), [](const auto& entry) { return !entry.first.unused; });
+}
+
+void GlobalScope::functionEmitted(const FunctionDecl* f)
+{
+  if (impl->emittedFunctions.insert(f)) // (its shard's lock alone: Impl::EmittedSet)
+    impl->constCountedChanged();
 }
 
 void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
 {
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  impl->usedDefaults.insert(p);
-  impl->constCountedStale = true;
+  if (impl->usedDefaults.insert(p))
+    impl->constCountedChanged();
 }
 
 void GlobalScope::forgetEmitted()
@@ -977,6 +1287,10 @@ void GlobalScope::setMsvcAbi(bool msvc) { impl->msvcAbi = msvc; }
 
 void GlobalScope::setWindowsTarget(bool windows) { impl->windowsTarget = windows; }
 
+void GlobalScope::setCLongDoubleWider(bool wider) { impl->cLongDoubleWider = wider; }
+
+Decl* GlobalScope::cLongDoubleMember(ClassDecl* c) { return impl->cLongDoubleMember(c); }
+
 GlobalScope::FrontLayouts GlobalScope::takeFrontLayouts()
 {
   FrontLayouts out;
@@ -1023,10 +1337,9 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
 
 bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner)
 {
+  if (impl->checkerErrorBetween(file, from, to))
+    return true;
   std::lock_guard lock(impl->checkerErrorsMutex);
-  for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.file == file && e.token >= from && e.token <= to)
-      return true;
   for (auto it = impl->everyAlternativeErrors.lower_bound({file, from}); it != impl->everyAlternativeErrors.end() && it->first == file && it->second <= to; ++it)
     return true;
   // (owner's own, which its emission reports: an instance's copy's, and those of the elements of a `for constexpr` in it,
@@ -1042,10 +1355,12 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
 
 bool GlobalScope::undeclaredReported(const std::string& name)
 {
-  std::string said = "'" + name + "' is not declared";
+  // (private to other code, design.md 15: until 2026-12-22 `void reset(State& state) { state.x = 0; }` of another file's
+  // private State was two errors, the second "'x' of ? is no data member")
+  std::string undeclared = "'" + name + "' is not declared", hidden = "'" + name + "' is private to ";
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.message.size() >= said.size() && e.message.compare(e.message.size() - said.size(), said.size(), said) == 0)
+    if (e.message.ends_with(undeclared) || e.message.starts_with(hidden))
       return true;
   return false;
 }
@@ -1118,9 +1433,8 @@ void GlobalScope::resolveAll(size_t count, unsigned threads, const std::function
 
 void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens, std::string_view text, ResolveStats& stats)
 {
-  Impl::Walker walker(*impl, stats, tokens, text);
+  Impl::Walker walker(*impl, stats, LocalStack(&file), tokens, text);
   walker.file = &file;
-  FileOfLookups walkedFile(&file);
   if (file.libraryNamespace && file.libraryNamespace->ownScope)
     walker.scope = file.libraryNamespace->ownScope; // a scoped library's top level (design.md 16)
   if (impl->structRuleErrors)
@@ -1129,10 +1443,6 @@ void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens
   walker.walkDecls(file.decls);
   for (Decl* a : file.absentDecls) // (a false `when`'s dropped declarations: their condition's names resolve too)
     walker.walkWhenCondition(a);
-  // `template struct Registry<int>;`: every member of the instance, used or not ([temp.explicit] 10),
-  // where other instances check the members used (Walker::demandMember).
-  for (auto& [cls, token] : explicitInstantiationsOf(file))
-    walker.instantiateClass(cls, true);
 }
 
 TypeTable& GlobalScope::types() { return impl->types; }
@@ -1156,6 +1466,12 @@ FunctionDecl* GlobalScope::findFreeOperator(uint32_t punctuator, const Ty* lhs, 
 FunctionDecl* GlobalScope::findFreeFunction(std::string_view name, const std::vector<const Ty*>& argTypes, Decl* context)
 {
   return findFree(impl->symbols.intern(name), argTypes, context);
+}
+
+FunctionDecl* GlobalScope::rangeFunction(std::string_view name, const Ty* range, Decl* context)
+{
+  const LocalStack code(context); // (whose code the loop is in, design.md 15)
+  return impl->rangeFunction(impl->symbols.intern(name), range, impl->lexicalScopeOf(context), &code).function;
 }
 
 FunctionDecl* GlobalScope::libraryFunction(std::string_view name)
@@ -1213,8 +1529,9 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
   size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
   places.push_back(impl->lexicalScopeOf(context));
   // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
-  // privateScopeFor: an out-of-line member's file, not its class's).
+  // privateScopeFor: an out-of-line member's file, not its class's): they alone (operatorFunction).
   Scope* own = context && context->file ? context->file->privateScope : nullptr;
+  const size_t ownPlace = places.size();
   if (own)
     places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
@@ -1234,7 +1551,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     allInstances.entry.resize(all.size(), -1);
   };
   for (size_t i = 0; i < places.size(); ++i)
-    for (Scope* s = places[i]; s; s = s->parent)
+    for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
     {
       if (s->kind == ScopeKind::Class)
         continue; // members are not free operators, and do not hide them
@@ -1308,23 +1625,64 @@ bool GlobalScope::builtinOperands(uint32_t op, const Ty* l, const Ty* r, const T
   return impl->builtinOperands(P(op), l, r, lc, rc, ambiguousOut);
 }
 
-std::vector<std::pair<const Ty*, uint32_t>> GlobalScope::explicitInstantiationsOf(ParsedFile& file)
+void GlobalScope::noteConvertedDivisions() { impl->convertedDivisionNotes = true; }
+
+std::vector<std::pair<Expr*, std::string>> GlobalScope::convertedDivisionsOf(const ParsedFile& file)
 {
-  std::vector<std::pair<const Ty*, uint32_t>> out;
-  for (auto& [named, where] : file.explicitInstantiations)
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::vector<std::pair<Expr*, std::string>> out;
+  for (auto& [at, type] : impl->convertedDivisions)
+    if (at.first == &file && !type.empty())
+      out.push_back({at.second, type});
+  std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.first->token < b.first->token; });
+  return out;
+}
+
+std::vector<GlobalScope::ExplicitInstantiation> GlobalScope::explicitInstantiationsOf(const ParsedFile& file)
+{
+  std::vector<ExplicitInstantiation> out;
+  auto collect = [&](auto& self, Span<Decl*> decls) -> void
   {
-    // Written at namespace scope: the name looked up from that namespace (the file's top level
-    // when it is in none).
-    Impl::DeclContext dc;
-    dc.scope = where && where->ownScope ? where->ownScope : where ? impl->lexicalScopeOf(where) : &impl->root;
-    Impl::TokenScope tokenScope(file.tokens, file.text);
-    Impl::TypeContext ctx{dc.scope, &dc.params, nullptr, file.tokens, file.text};
-    const Ty* t = impl->convertType(named, ctx, 0);
-    t = t ? impl->types.unqualified(t) : nullptr;
-    if (t && t->kind == TyKind::Class && t->decl && !t->args.empty() && !impl->types.isDependent(t))
-      out.push_back({t, named->token});
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<NamespaceDecl*>(d)->decls);
+      else if (d->kind == NodeKind::ExplicitInstantiationDecl && static_cast<ExplicitInstantiationDecl*>(d)->type)
+      {
+        LocalStack locals(d);
+        Impl::TokenScope tokenScope(file.tokens, file.text);
+        if (ExplicitInstantiation e = impl->instantiatedBy(static_cast<ExplicitInstantiationDecl*>(d), impl->contextOf(d, locals, nullptr)); e.cls)
+          out.push_back(e);
+      }
+  };
+  collect(collect, file.decls);
+  return out;
+}
+
+std::vector<std::pair<VariableDecl*, const Ty*>> GlobalScope::specializedStaticMembers()
+{
+  std::vector<std::pair<VariableDecl*, VariableDecl*>> written; // (the specialization, the member)
+  for (const auto& [member, specializations] : impl->variableSpecializations)
+    for (VariableDecl* v : specializations)
+      written.push_back({v, static_cast<VariableDecl*>(member)});
+  std::sort(written.begin(), written.end(), [](const auto& a, const auto& b)
+            { return std::make_pair(a.first->file->index, a.first->token) < std::make_pair(b.first->file->index, b.first->token); });
+  std::vector<std::pair<VariableDecl*, const Ty*>> out;
+  for (const auto& [v, member] : written)
+  {
+    Impl::TokenScope tokenScope(v->file->tokens, v->file->text);
+    if (const Ty* cls = impl->specializedClassOf(v, v->name); cls && !v->file->isImported)
+      out.push_back({member, cls});
   }
   return out;
+}
+
+ClassDecl* GlobalScope::nestedClassOf(const ClassDecl* cls, Decl* m)
+{
+  if (m->kind != NodeKind::ClassDecl || !m->templateParams.empty() || (m->flags & DF_Specialization) || static_cast<ClassDecl*>(m)->isClosure)
+    return nullptr;
+  Decl* def = definitionOf(m);
+  auto* c = def && def->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(def) : nullptr;
+  return c && c->isDefinition && c->parent == cls ? c : nullptr;
 }
 
 void GlobalScope::traceLine(const std::string& fileSuffix, uint32_t line)
@@ -1438,6 +1796,33 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       t = impl->declaredTypeOf(m, nullptr, 0);
     return t && t->isKnown() && !Impl::mentionsUnknown(t) ? t : nullptr;
   };
+  // Whether two alias templates are one that is declared again ([temp.alias], as C++ takes it in one file too: Unreal's
+  // `template<typename ShaderType> using TShaderRef = ...;` in four headers): parameters of the same kinds by position and
+  // the same type, b's parameters read as a's. One with a default argument, a constraint or a parameter that is itself a
+  // template is not compared: two templates.
+  auto sameAliasTemplate = [&](const Decl* a, const Decl* b)
+  {
+    if (a->kind != NodeKind::UsingAliasDecl || b->kind != NodeKind::UsingAliasDecl || a->templateParams.empty() ||
+        a->templateParams.size() != b->templateParams.size())
+      return false;
+    Subst s;
+    for (size_t i = 0; i < a->templateParams.size(); ++i)
+    {
+      auto* pa = static_cast<TemplateParamDecl*>(a->templateParams[i]);
+      auto* pb = static_cast<TemplateParamDecl*>(b->templateParams[i]);
+      if (pa->isType != pb->isType || pa->isPack != pb->isPack || pa->defaultArg || pb->defaultArg || !pa->innerParams.empty() ||
+          !pb->innerParams.empty() || (pa->isType && (pa->valueType || pb->valueType)))
+        return false;
+      const Ty* constant = pa->isType ? nullptr : impl->constantParamType(pa, nullptr, nullptr, 0);
+      if (!pa->isType && (!constant || !constant->isKnown() || constant != impl->constantParamType(pb, nullptr, nullptr, 0)))
+        return false;
+      s.pairs.push_back({pb, impl->types.param(pa)});
+    }
+    const Ty* ta = impl->declaredTypeOf(const_cast<Decl*>(a), nullptr, 0);
+    const Ty* tb = impl->declaredTypeOf(const_cast<Decl*>(b), nullptr, 0);
+    return ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb) &&
+           impl->substitute(tb, s) == ta;
+  };
   // A constant's declaration spelled token by token, when it reads no name but its own (literals,
   // keywords, punctuation: nothing in it means something else in another file), or nothing.
   auto constantSpelling = [&](const Decl* d)
@@ -1478,7 +1863,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     return std::vector<std::string>{};
   };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
-  // one type, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
+  // one type, one alias template, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
   // from a macro of the game's and one of Lua's; in C++ each file had its own, of the same value). A
   // using-declaration is what it names: `using Gpu::Vec4;` beside `using Vec4 = Gpu::Vec4;` is one name, and
   // `using Gpu::count;` beside a function count one overload set; one that names nothing is an error of its own.
@@ -1491,6 +1876,8 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     if (a->kind == NodeKind::FunctionDecl && b->kind == NodeKind::FunctionDecl)
       return true;
     if (const Ty* ta = typeNamed(a); ta && ta == typeNamed(b))
+      return true;
+    if (sameAliasTemplate(a, b))
       return true;
     std::vector<std::string> sa = constantSpelling(a);
     return !sa.empty() && sa == constantSpelling(b);
@@ -1537,17 +1924,15 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       }
   // The global namespace and every namespace in it (each one scope however many blocks open it):
   // a namespace's members are names of the program as the global ones are.
-  std::vector<Scope*> namespaces{&root};
-  std::unordered_set<Scope*> listed{&root};
-  for (size_t n = 0; n < namespaces.size(); ++n)
-    for (uint32_t i = 0; i < namespaces[n]->shardCount; ++i)
-      for (const auto& [symbol, entries] : namespaces[n]->shards[i].map)
-        for (const Entry& e : entries)
-          if (e.scope && e.scope->kind == ScopeKind::Namespace && e.scope->parent == namespaces[n] && listed.insert(e.scope).second)
-            namespaces.push_back(e.scope);
+  std::vector<Scope*> namespaces = impl->everyNamespace();
   // Each file's private names (design.md 15), among themselves: they hide the global ones and never
   // meet another file's.
   for (auto& [file, own] : impl->privateScopes)
+    namespaces.push_back(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
+    namespaces.push_back(own);
+  // Each package's and library's (design.md 15), likewise: two files' of one package clash, two packages' never meet.
+  for (auto& [audience, own] : impl->audienceScopes)
     namespaces.push_back(own);
   for (Scope* scope : namespaces)
     for (uint32_t i = 0; i < scope->shardCount; ++i)
@@ -1578,6 +1963,24 @@ std::vector<std::string> GlobalScope::topLevelClashes()
         std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
                   { return std::make_tuple(a->file->library.empty(), std::string_view(a->file->path), a->token) <
                            std::make_tuple(b->file->library.empty(), std::string_view(b->file->path), b->token); });
+        // Two of the standard library's own that are two entities (`const InPlaceTag inPlace;` in Optional.kpp and a
+        // second inPlace in another of its files): each file's uses took the first indexed, silently, since a clash was
+        // looked for only where the program declares the name. The second, in source order, is the error, as the program's.
+        std::vector<const Decl*> ofLibrary;
+        for (const Entry& e : entries)
+          if (e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl) && !again(e.decl))
+            ofLibrary.push_back(e.decl);
+        std::sort(ofLibrary.begin(), ofLibrary.end(), [](const Decl* a, const Decl* b)
+                  { return std::make_tuple(std::string_view(a->file->path), a->token) < std::make_tuple(std::string_view(b->file->path), b->token); });
+        for (size_t k = 1; k < ofLibrary.size(); ++k)
+          for (size_t j = 0; j < k; ++j)
+            if (!together(ofLibrary[j], ofLibrary[k]))
+            {
+              out.push_back(whereIs(ofLibrary[k]) + ": error: '" + std::string(impl->symbols.name(symbol)) +
+                            "' is declared here and at " + whereIs(ofLibrary[j]) +
+                            ", both in the standard library; top-level names are global, rename one of them");
+              break;
+            }
         // The imported C headers' (`extern "C" import`) of the name, which every file sees as the
         // program's own are.
         std::vector<const Decl*> imported;
@@ -1631,6 +2034,79 @@ std::vector<std::string> GlobalScope::topLevelClashes()
             }
         }
       }
+  // Every declaration of one entity says private alike (design.md 15): a file's private declaration and its declaration
+  // without private of one function (the same parameters), class, enumeration or variable, in the same namespace, are one
+  // entity in C++ (`int f(); static int f() {...}` is its error), and in kpp a name of its file and the program's at once.
+  // Until 2026-12-20 such declarations linked together: `i32 mf();` and `private i32 mf() {...}` in one file, another
+  // file's call of mf ran the private body, silently.
+  auto oneEntity = [&](Decl* a, Decl* b)
+  {
+    if (a->kind != b->kind || ((a->flags | b->flags) & (DF_Specialization | DF_Friend)) || a->isTemplate != b->isTemplate)
+      return false;
+    switch (a->kind)
+    {
+      case NodeKind::FunctionDecl:
+        return impl->sameFunction(static_cast<FunctionDecl*>(a), static_cast<FunctionDecl*>(b), true);
+      case NodeKind::ClassDecl: case NodeKind::EnumDecl: return true;
+      case NodeKind::VariableDecl: return !((a->flags | b->flags) & DF_Typedef);
+      default: return false;
+    }
+  };
+  // So with a package's or a library's (design.md 15): its declaration and one of a wider audience (or none) in a file of
+  // its audience are one entity, which has one audience.
+  auto audienceWord = [](const Decl* d)
+  {
+    std::string written = audienceWritten(d);
+    return written.empty() ? std::string("without private") : written;
+  };
+  std::vector<std::pair<Scope*, std::vector<Scope*>>> narrowAndWider; // (a scope of narrower names, the wider ones beside it)
+  for (const auto* scopes : {&impl->privateScopes, &impl->namespacePrivateScopes})
+    for (const auto& [file, own] : *scopes)
+      if (own->parent)
+      {
+        std::vector<Scope*> wider;
+        impl->eachAudienceScopeIn(file, own->parent, [&](Scope* theirs) { return wider.push_back(theirs), false; });
+        wider.push_back(own->parent);
+        narrowAndWider.push_back({own, std::move(wider)});
+      }
+  for (const auto& [audience, own] : impl->audienceScopes)
+    if (own->parent && !audience->listIn) // (a list hides nothing, and nothing hides its names: listClashes)
+    {
+      std::vector<Scope*> wider;
+      for (const Audience* a = audience->wider; a; a = a->wider)
+        if (Scope* theirs = a->scopeIn(own->parent))
+          wider.push_back(theirs);
+      wider.push_back(own->parent);
+      narrowAndWider.push_back({own, std::move(wider)});
+    }
+  auto within = [](const Scope* own, const Decl* d)
+  {
+    return own->privateTo ? d->file == own->privateTo : d->file && own->audience->holds(d->file->audience);
+  };
+  for (const auto& [own, wider] : narrowAndWider)
+    for (uint32_t i = 0; i < own->shardCount; ++i)
+      for (const auto& [symbol, entries] : own->shards[i].map)
+        for (Scope* level : wider)
+          if (const std::vector<Entry>* around = level->find(symbol))
+            for (const Entry& p : entries)
+              for (const Entry& g : *around)
+                if (p.decl && g.decl && within(own, p.decl) && within(own, g.decl) && (p.decl->filePrivate || p.decl->audience) &&
+                    (p.decl->filePrivate != g.decl->filePrivate || p.decl->audience != g.decl->audience) && oneEntity(p.decl, g.decl))
+                {
+                  bool privateLater = std::make_pair(p.decl->file->index, p.decl->token) > std::make_pair(g.decl->file->index, g.decl->token);
+                  const Decl* later = privateLater ? p.decl : g.decl;
+                  const Decl* earlier = privateLater ? g.decl : p.decl;
+                  bool fileAlone = !p.decl->audience && !g.decl->audience;
+                  out.push_back(whereIs(later) + ": error: '" + std::string(impl->symbols.name(symbol)) + "' is declared " +
+                                audienceWord(later) + " here and " + audienceWord(earlier) + " at " + whereIs(earlier) +
+                                (fileAlone ? ": its declarations are one entity, a name of its file or the program's: write private on "
+                                             "each of them, or on none (design.md 15)"
+                                           : ": in the files of its audience a name has one audience, which the other declaration's "
+                                             "would hide or be hidden by: write the same private(...) on each declaration, or rename one "
+                                             "(design.md 15)"));
+                  break;
+                }
+  impl->listClashes(out, [&](Decl* a, Decl* b) { return oneEntity(a, b) || (claimsTopLevelName(a) && claimsTopLevelName(b) && !together(a, b)); });
   std::sort(out.begin(), out.end());
   return out;
 }
@@ -1642,6 +2118,7 @@ FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, cons
 }
 
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }
+const Ty* GlobalScope::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object) { return impl->bindingType(v, symbol, object, nullptr); }
 
 std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
 {
@@ -1667,6 +2144,7 @@ std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const
 
 thread_local const std::vector<Token>* GlobalScope::Impl::fallbackTokens = nullptr;
 thread_local bool GlobalScope::Impl::exactLayoutOnly = false;
+thread_local bool GlobalScope::Impl::constRequired = false;
 thread_local bool GlobalScope::Impl::argumentsByTypeAllowed = false;
 thread_local GlobalScope::Impl::ArgumentsByType GlobalScope::Impl::lastArgumentsByType;
 thread_local bool GlobalScope::Impl::layoutNeeded = false;
@@ -1676,6 +2154,7 @@ thread_local int GlobalScope::Impl::deepestCalls = 0;
 thread_local int GlobalScope::Impl::deepestLevels = 0;
 thread_local int GlobalScope::Impl::cachedLevels = 0;
 thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
+thread_local uint64_t GlobalScope::Impl::outermostTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
@@ -1688,6 +2167,7 @@ thread_local uint64_t GlobalScope::Impl::layoutReads = 0;
 thread_local uint64_t GlobalScope::Impl::variablesTold = 0;
 thread_local uint64_t GlobalScope::Impl::failedStatements = 0;
 thread_local std::vector<GlobalScope::Impl::ValueInProgress> GlobalScope::Impl::valuesInProgress;
+thread_local uint64_t GlobalScope::Impl::valueCycles = 0;
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;
@@ -1724,21 +2204,24 @@ TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArg
   auto* v = static_cast<VariableDecl*>(def);
   QualifiedName qualifier = v->name;
   qualifier.parts.count -= 1;
-  LocalStack params;
+  LocalStack params(v);
   for (Decl* p : v->templateParams)
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
   Lookup l = impl->lookupQualified(qualifier, impl->lexicalScopeOf(v), &params, 0);
   Decl* cls = l.scope && l.scope->kind == ScopeKind::Class ? l.scope->owner : nullptr;
   // (`template<class T> int Box<T*>::size = sizeof(T);`: the partial specialisation's parameters,
   // which its instances' arguments name: T is Box<double*>'s double)
-  if (cls)
-    if (Scope* partial = impl->partialSpecializationScope(qualifier, l, impl->lexicalScopeOf(v), v->templateParams, v->file))
-      cls = partial->owner;
-  if (!cls || cls->templateParams.size() > v->templateParams.size())
+  if (!l.scope || cls)
+    if (Scope* special = impl->specializationScope(qualifier, l, impl->lexicalScopeOf(v), &params, v, v->file, v->token))
+      cls = special->owner;
+  // (those of the class templates around a nested class too, the outermost's first: `template<class T> usize
+  // Box<T>::Result::size = sizeof(T);`, until 2026-12-22 "codegen does not support this sizeof yet")
+  Span<Decl*> classParams = cls ? Impl::effectiveParams(cls) : Span<Decl*>{};
+  if (!cls || classParams.size() > v->templateParams.size())
     return out;
-  for (size_t i = 0; i < cls->templateParams.size(); ++i)
+  for (size_t i = 0; i < classParams.size(); ++i)
     for (auto& [p, t] : classArgs.pairs)
-      if (p == cls->templateParams[i])
+      if (p == classParams[i])
       {
         out.pairs.push_back({v->templateParams[i], t});
         break;
@@ -1747,6 +2230,7 @@ TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArg
 }
 
 Decl* GlobalScope::initializerListDecl() { return impl->initializerListDecl(); }
+Decl* GlobalScope::braceListDecl() { return impl->braceListDecl(); }
 const Ty* GlobalScope::textType() { return impl->textType(); }
 int GlobalScope::intrinsicOf(const FunctionDecl* f) { return impl->intrinsicOf(f); }
 GlobalScope::CallIntrinsic GlobalScope::callIntrinsicOf(const FunctionDecl* f) { return impl->callIntrinsicOf(f); }
@@ -1780,7 +2264,10 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
   // instantiation (`template<> const char* Button<RecipeID>::tooltip()`), when there is one.
   // (A member of a class nested in one, `template<> int Outer<int>::Inner::f()`, too: the
   // nested class has the enclosing template's parameters.)
-  Decl* cls = d && d->kind == NodeKind::FunctionDecl && !classArgs.empty() ? owningClass(d) : nullptr;
+  Decl* cls = d && d->kind == NodeKind::FunctionDecl && d->templateParams.empty() && !Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) &&
+                      !classArgs.empty()
+                  ? owningClass(d)
+                  : nullptr;
   if (cls && cls->ownScope && !Impl::effectiveParams(cls).empty())
   {
     auto* f = static_cast<FunctionDecl*>(d);
@@ -1855,10 +2342,36 @@ Decl* GlobalScope::definitionOf(Decl* d)
     auto* f = static_cast<FunctionDecl*>(d);
     if (f->body)
       return f;
+    // (an explicit specialization of a function template, `template<> i32 Kind::get<void>() { ... }`, defines neither the
+    // template nor a function of its name: definitionOf with the arguments finds it. Until 2026-12-22 one written before the
+    // template's own definition was taken for it, so that every instance ran the specialization, silently.)
+    const bool specialization = Impl::isFunctionSpecialization(f);
     Decl* cls = owningClass(f);
     if (cls && cls->ownScope)
     {
       uint32_t symbol = impl->functionSymbol(f->name);
+      // The declaration alone of a member's specialization for one instance, which nothing indexes (`template<>
+      // Registry<Tag>::Registry(i32 more);`, or `TagRegistry::Registry` through an alias): the definition of that specialization,
+      // itself where the program has none, never the template's own, which was taken for it until 2026-12-22.
+      if ((f->flags & DF_Specialization) && f->templateParams.empty() && f->name.parts.size() > 1 && !f->name.last().hasTemplateArgs &&
+          !Impl::effectiveParams(cls).empty())
+      {
+        Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+        if (const Ty* instance = impl->specializedClassOf(f); instance && !instance->args.empty())
+        {
+          const Subst args = impl->substFor(instance);
+          const Ty* type = impl->declaredTypeOf(f, &args, 0);
+          for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
+          {
+            if (!candidate->body || !Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol)
+              continue;
+            Impl::TokenScope candidateTokens(candidate->file ? candidate->file->tokens : nullptr, candidate->file ? candidate->file->text : std::string_view());
+            if (impl->specializedClassOf(candidate) == instance && impl->declaredTypeOf(candidate, &args, 0) == type)
+              return candidate;
+          }
+          return f;
+        }
+      }
       const Ty* ft = impl->matchedType(f);
       // A declaration returning `auto` against a definition whose type has its return deduced:
       // the parameters and the method's constness decide.
@@ -1868,7 +2381,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
           return false; // (`int Box::out() &` and `int Box::out() &&`: two functions, as with const and volatile)
         const Ty* ct = impl->typeAs(candidate, f);
         if (ct == ft)
-          return true;
+          return impl->definesDeclaration(candidate, f, cls);
         if (!ft || !ct || ft->kind != TyKind::Function || ct->kind != TyKind::Function || !impl->containsAuto(ft->inner) ||
             ct->args.size() != ft->args.size() || ct->variadic != ft->variadic)
           return false;
@@ -1878,7 +2391,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
         return true;
       };
       for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
-        if (impl->functionSymbol(candidate->name) == symbol && !Impl::isMemberSpecialization(candidate) && matches(candidate))
+        if (impl->functionSymbol(candidate->name) == symbol && !Impl::isMemberSpecialization(candidate) &&
+            Impl::isFunctionSpecialization(candidate) == specialization && matches(candidate))
         {
           // `static` and `virtual` are written on the declaration only; the definition is emitted
           // (with or without `this`) by what the declaration says.
@@ -1901,15 +2415,27 @@ Decl* GlobalScope::definitionOf(Decl* d)
       // A free function declared and defined separately: find the entry with a body.
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
-      Decl* definition = nullptr;
-      impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, [&](Decl* d)
+      std::vector<FunctionDecl*> bodies;
+      impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
-        if (!definition && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
-            impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
-          definition = d;
+        if ((bodies.empty() || !f->templateParams.empty()) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
+            Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) == specialization && impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
+          bodies.push_back(static_cast<FunctionDecl*>(d));
       });
-      if (definition)
-        return definition;
+      if (bodies.size() == 1 && impl->definesDeclaration(bodies[0], f, nullptr))
+        return bodies[0];
+      // (several of its type: the one that writes what f does, definesDeclaration)
+      if (bodies.size() > 1)
+        for (bool qualified : {true, false})
+        {
+          std::string written = impl->writtenDifference(f, nullptr, ft, qualified);
+          std::vector<FunctionDecl*> alike;
+          for (FunctionDecl* body : bodies)
+            if (impl->writtenDifference(body, nullptr, ft, qualified) == written)
+              alike.push_back(body);
+          if (alike.size() == 1 || (qualified && !alike.empty()))
+            return alike[0];
+        }
     }
     return f;
   }
@@ -1924,6 +2450,12 @@ std::string GlobalScope::draftName(const Decl* d)
 }
 
 std::string GlobalScope::qualifiedName(Decl* d)
+{
+  // (a member defined out of line, `int Packer::add(int)`, is its class's: private when it is)
+  return filePrivatePrefix(owningClass(d) ? owningClass(d) : d) + writtenName(d);
+}
+
+std::string GlobalScope::writtenName(Decl* d)
 {
   auto own = [&](Decl* x) -> std::string
   {
@@ -1982,8 +2514,7 @@ std::string GlobalScope::qualifiedName(Decl* d)
         parts.push_back(n);
     }
   }
-  // (a member defined out of line, `int Packer::add(int)`, is its class's: private when it is)
-  std::string result = filePrivatePrefix(owningClass(d) ? owningClass(d) : d);
+  std::string result;
   for (size_t i = parts.size(); i-- > 0;)
     result += parts[i] + "::";
   return result + own(d);
@@ -2049,7 +2580,7 @@ std::vector<std::string> GlobalScope::implicitUses(const std::vector<ParsedFile*
       uint64_t asked = it == records.end() ? 0 : it->second.asked;
       size_t uses = it == records.end() ? 0 : it->second.places.size();
       std::string line = sourceLocation(file->path, starts.line((*file->tokens)[f->token].offset)) + "	" +
-                         ((f->flags & DF_Constructor) ? "constructor" : "conversion") + "	" + qualifiedName(f) + "	uses " + std::to_string(uses) +
+                         ((f->flags & DF_Constructor) ? "constructor" : "conversion") + "	" + writtenName(f) + "	uses " + std::to_string(uses) +
                          "	asked " + std::to_string(asked) + (f->explicitCondition ? "	conditional" : "");
       out.push_back(line);
       if (it != records.end())
@@ -2128,7 +2659,7 @@ namespace
 bool GlobalScope::freeOperatorBeatsMember(FunctionDecl* f, const TemplateArgs& freeArgs, FunctionDecl* member, const TemplateArgs& memberArgs,
                                           const Ty* lhs, const Ty* rhs)
 {
-  return impl->freeOperatorBeatsMember(f, toSubst(freeArgs), member, toSubst(memberArgs), lhs, rhs, 2);
+  return impl->freeOperatorBeatsMember(f, toSubst(freeArgs), member, toSubst(memberArgs), lhs, rhs, rhs ? 2 : 1);
 }
 
 bool GlobalScope::implicitAssignmentBeats(FunctionDecl* member, const TemplateArgs& memberArgs, const Ty* lhs, const Ty* rhs)
@@ -2149,6 +2680,21 @@ std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& 
   Subst s = toSubst(args);
   impl->packsNamedIn(written, s, packs);
   return packs;
+}
+
+ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args,
+                               uint32_t index)
+  : lambda(lambda), index(index), around(elementClosures)
+{
+  for (const auto& [param, type] : args)
+    if (type && type->kind == TyKind::Pack && index < type->args.size() && std::find(packs.begin(), packs.end(), param) != packs.end())
+      this->packs.push_back({param, type});
+  elementClosures = this;
+}
+
+ElementClosure::~ElementClosure()
+{
+  elementClosures = around;
 }
 
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
@@ -2228,12 +2774,15 @@ std::optional<ConstValue> GlobalScope::evaluateEnumerator(Decl* enumerator, cons
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
   Subst s = impl->substFor(enumType);
-  Impl::TypeContext ctx{impl->lexicalScopeOf(enumerator->parent), nullptr, nullptr, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  const LocalStack ofEnumeration(enumerator->parent);
+  Impl::TypeContext ctx{impl->lexicalScopeOf(enumerator->parent), &ofEnumeration, nullptr, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   return impl->constValueOfDecl(enumerator, ctx, 0, s.empty() ? nullptr : &s);
 }
 
-std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args,
-                                                           const ConstHooks& hooks)
+// What use gives of the context of the expression e, written in context (its tokens file's) under args, as typeOfAstIn makes it
+// for a type written there, with the code generator's hooks lent.
+template<typename Impl, typename Use>
+static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args, const ConstHooks& hooks, const Use& use)
 {
   struct Lent
   {
@@ -2242,22 +2791,7 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
 
     const ConstHooks* saved = Impl::constHooks();
   };
-  if (!e)
-  {
-    // `constexpr P p;`, a global no initializer initializes: default-initialized, as a local is (a
-    // user-provided default constructor run, members from their defaults); one nothing sets is
-    // unset, which static storage holds as zero (constantText). Thread B's init-order bug: built
-    // at startup, p read zero in a dynamic initializer that ran first.
-    if (!t)
-      return std::nullopt;
-    if (!file)
-      file = context ? context->file : nullptr;
-    Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
-    Lent lent(hooks);
-    return impl->constEmpty(t, false, 0);
-  }
-  // The context as typeOfAstIn makes it for a type written there.
-  Impl::DeclContext dc;
+  typename Impl::DeclContext dc;
   impl->declContextFor(context, dc);
   if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
@@ -2291,15 +2825,57 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
       }
     impl->collectLambdaBodyAliases(context, e->token, dc.params);
   }
-  Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
-  Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  typename Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
+  typename Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   if (!args.elementPacks.empty())
   {
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
   Lent lent(hooks);
-  return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0);
+  return use(ctx);
+}
+
+std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                                                           const ConstHooks& hooks)
+{
+  struct Lent
+  {
+    explicit Lent(const ConstHooks& h) { Impl::constHooks() = &h; }
+    ~Lent() { Impl::constHooks() = saved; }
+
+    const ConstHooks* saved = Impl::constHooks();
+  };
+  if (!e)
+  {
+    // `constexpr P p;`, a global no initializer initializes: default-initialized, as a local is (a
+    // user-provided default constructor run, members from their defaults); one nothing sets is
+    // unset, which static storage holds as zero (constantText). Thread B's init-order bug: built
+    // at startup, p read zero in a dynamic initializer that ran first.
+    if (!t)
+      return std::nullopt;
+    if (!file)
+      file = context ? context->file : nullptr;
+    Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
+    Lent lent(hooks);
+    return impl->constEmpty(t, false, 0);
+  }
+  return inExpressionContext(impl, e, file, context, args, hooks,
+                             [&](const auto& ctx) { return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0); });
+}
+
+bool GlobalScope::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* owner, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                                       const ConstHooks& hooks, TemplateArgs& own)
+{
+  Subst chosen, bound, classes;
+  if (owner)
+    classes = impl->substFor(owner);
+  bool known = inExpressionContext(impl, n, file, context, args, hooks, [&](const auto& ctx)
+  { return impl->variableTemplateSource(v, n->name.last(), ctx, 0, false, chosen, nullptr, &bound, owner ? &classes : nullptr) != nullptr; });
+  own.pairs.clear();
+  for (const Subst::Pair& p : bound.pairs)
+    own.pairs.push_back({p.param, p.type});
+  return known;
 }
 
 std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args,
@@ -2318,7 +2894,7 @@ std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* so
   ParsedFile* file = source->file;
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
-  return impl->variableInstanceValue(source, std::move(s));
+  return impl->variableInstanceValue(source, std::move(s), true);
 }
 
 std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args)
@@ -2339,6 +2915,16 @@ std::optional<bool> GlobalScope::keptTraitValue(std::string_view name, const std
   return impl->keptTraitValue(name, args);
 }
 
+bool GlobalScope::constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t)
+{
+  if (((v->flags | def->flags) & DF_Constexpr) != 0)
+    return true;
+  // `static const int size = A * B;` in its class: an integral (or enumeration) member's initializer there is a
+  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup.
+  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static);
+  return inClass && t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool || t->kind == TyKind::Enum);
+}
+
 std::string GlobalScope::constantReason()
 {
   return Impl::constWhy();
@@ -2349,14 +2935,14 @@ void GlobalScope::clearConstantReason()
   Impl::constWhy().clear();
 }
 
-std::optional<std::string> GlobalScope::runBuild(std::string_view configuration, std::string& error)
+std::optional<std::string> GlobalScope::runBuild(std::string_view configuration, std::string& error, unsigned threads)
 {
-  return impl->runBuild(configuration, error);
+  return impl->runBuild(configuration, error, threads);
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
-                                       const TemplateArgs* earlier)
+template<typename Use>
+auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
@@ -2400,13 +2986,37 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
-  Subst before = earlier ? toSubst(*earlier) : Subst{};
-  return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
+  return use(ctx);
+}
+
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
+                                       const TemplateArgs* earlier, const Ty* destroyed)
+{
+  return withTypeContextOf(t, context, args, inClass, [&](const Impl::TypeContext& ctx) -> const Ty*
+  {
+    if (destroyed)
+      return impl->memberQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
+    Subst before = earlier ? toSubst(*earlier) : Subst{};
+    return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
+  });
+}
+
+bool GlobalScope::forConstexprElementsIn(ForConstexprStmt* loop, FunctionDecl* function, const TemplateArgs& args, const Ty* held,
+                                         std::vector<const Ty*>& out)
+{
+  if (held)
+    return impl->reflectedElementsOf(held, Impl::ReflectionList::Alternatives, out, 0);
+  return withTypeContextOf(loop->list, function, args, true, [&](const Impl::TypeContext& ctx) { return impl->constForConstexprElements(loop, ctx, out, 0); });
 }
 
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
 {
   return inTypeContextOf(t, nullptr, false, context, args);
+}
+
+const Ty* GlobalScope::destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args)
+{
+  return inTypeContextOf(qualifier, nullptr, false, context, args, true, nullptr, object);
 }
 
 const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)
@@ -2434,7 +3044,7 @@ Decl* GlobalScope::primaryTemplateOf(ClassDecl* spec)
   if (!spec || spec->name.empty() || spec->name.last().symbol == UINT32_MAX)
     return nullptr;
   Lookup l;
-  if (!impl->lookupAt(impl->lexicalScopeOf(spec), spec->name.last().symbol, l, 0) || !l.overloads)
+  if (!impl->lookupAtDeclaration(spec, spec->name.last().symbol, l, 0) || !l.overloads)
     return nullptr;
   return Impl::primaryOf(*l.overloads);
 }
@@ -2530,6 +3140,8 @@ EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)
   return impl->enumWithConstructors(t);
 }
 
+bool GlobalScope::closureHasCaptures(const Ty* t) { return impl->closureWithCaptures(t) != nullptr; }
+
 FunctionDecl* GlobalScope::chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, TemplateArgs* opArgs,
                                             bool contextualBool)
 {
@@ -2572,8 +3184,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     return nullptr;
   Subst subst = impl.bodySubst(f, toSubst(args));
   ResolveStats scratch;
-  Impl::Walker w(impl, scratch, *f->file->tokens, f->file->text);
-  FileOfLookups walkedFile(f->file);
+  Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
   w.retypingElements = retypingElements;
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
@@ -2582,11 +3193,14 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     w.elementPacks = &args.elementPacks;
     w.elementIndex = args.elementIndex;
     w.elementPattern = args.elementPattern;
+    w.patternsAround = &args.patternsAround;
+    w.elementClosure = elementClosures;
   }
   for (Decl* p = f; p; p = p->parent)
     for (Decl* tp : p->templateParams)
       w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   pushLoopVariables(w.locals, subst);
+  impl.pushEnclosingLocals(f, w.locals); // (a member function of a class a function's body declares)
   // The qualifier of an out-of-line definition (`ScrollBar<Policy>::ScrollBar`) is looked up
   // from the definition's own namespace, where the class is visible.
   w.scope = impl.lexicalScopeOf(f);
@@ -2804,6 +3418,8 @@ bool GlobalScope::converts(const Ty* from, const Ty* to)
   return from && to && impl->conversionRank(from, to) < Impl::NotViable;
 }
 
+std::optional<bool> GlobalScope::aggregateClass(const Ty* t) { return impl->aggregateClass(t); }
+
 bool GlobalScope::isExplicit(FunctionDecl* f, const TemplateArgs& args)
 {
   Subst s = toSubst(args);
@@ -2825,6 +3441,16 @@ bool GlobalScope::constructsWithoutThrowing(const Ty* t, bool move)
 std::optional<bool> GlobalScope::destructorMayThrow(const Ty* t)
 {
   return impl->destructorMayThrow(t);
+}
+
+GlobalScope::LambdaNames GlobalScope::closureNames(LambdaExpr* l, const Ty* closure)
+{
+  return impl->closureNames(l, closure);
+}
+
+GlobalScope::LambdaNames GlobalScope::namesOfLambda(LambdaExpr* l)
+{
+  return impl->namesOfLambda(l);
 }
 
 void GlobalScope::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
@@ -2867,13 +3493,11 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     pushLoopVariables(w.locals, subst);
+    impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
     w.scope = impl.lexicalScopeOf(v);
     if (v->name.parts.size() > 1)
     {
-      // (and its own file's private names, as the walk of its declaration has them: `template<typename T> const i32
-      // Box<T>::value = helper();` in a file of its own took the class's file's private helper, silently, until 2026-12-02)
       w.scope = w.semanticScopeFor(v, v->name);
-      w.locals.writtenIn = v->file;
     }
     w.activeSubst = &subst;
     if (Decl* cls = Impl::enclosingClassDecl(w.scope))
@@ -2908,8 +3532,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       copier.keepClosures = closuresKept;
       Expr* copy = copier.expression(source);
       ResolveStats scratch;
-      Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
-      FileOfLookups walkedFile(v->file);
+      Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
       setUp(w);
       if (closuresKept)
         impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
@@ -2932,7 +3555,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
         const Ty* self = nullptr;
         if (Decl* cls = Impl::enclosingClassDecl(w.scope); cls && cls->kind == NodeKind::ClassDecl)
           self = impl.substitute(impl.selfType(cls), subst);
-        impl.checkAccessIn(v, self, copy);
+        impl.checkAccessIn(v, w.namingClasses, self, copy);
       }
     }
     markBuilt(checked->state);
@@ -2957,8 +3580,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   Expr* copy = copier.expression(v->init);
   record->init = copy;
   ResolveStats scratch;
-  Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
-  FileOfLookups walkedFile(v->file);
+  Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
   setUp(w);
   w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
   impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
@@ -2976,29 +3598,18 @@ std::optional<bool> GlobalScope::requirementsHold(RequiresExpr* r, Decl* owner, 
   return impl->requirementsHold(r, owner, s);
 }
 
-VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, TemplateArgs& specArgs)
+VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, const Ty* owner, TemplateArgs& sourceArgs)
 {
-  specArgs = args;
-  std::vector<const Ty*> given;
-  for (Decl* p : primary->templateParams)
-  {
-    if (static_cast<TemplateParamDecl*>(p)->isPack)
-      return primary; // specialisations over a pack are not matched (none in the library or the game)
-    const Ty* t = nullptr;
-    for (auto& [d, ty] : args.pairs)
-      if (d == p)
-        t = ty;
-    given.push_back(t);
-  }
+  ConstTarget target;
+  target.decl = primary;
+  target.owner = owner;
+  target.args = args.pairs;
   Subst s;
-  VariableDecl* v = impl->variableSpecialization(primary, given, s);
-  if (v && v != primary)
-  {
-    specArgs.pairs.clear();
-    for (const Subst::Pair& p : s.pairs)
-      specArgs.pairs.push_back({p.param, p.type});
-  }
-  return v;
+  VariableDecl* source = impl->constVariableInstance(target, s);
+  sourceArgs.pairs.clear();
+  for (const Subst::Pair& p : s.pairs)
+    sourceArgs.pairs.push_back({p.param, p.type});
+  return source;
 }
 
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
@@ -3008,12 +3619,8 @@ const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& ow
   const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, &copy);
   if (body)
     *body = copy;
-  if (copy) // (code generation emits it: its errors count, instanceLambdaErrors)
-  {
-    std::lock_guard lock(impl->checkerErrorsMutex);
-    impl->emittedLambdas.insert(copy);
-    impl->constCountedStale = true;
-  }
+  if (copy && impl->emittedLambdas.insert(copy)) // (code generation emits it: its errors count, instanceLambdaErrors)
+    impl->constCountedChanged();
   if (fullArgs)
   {
     fullArgs->pairs.clear();
@@ -3043,7 +3650,7 @@ void GlobalScope::retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const Te
 size_t GlobalScope::scopeCount() const { return impl->scopes.load(); }
 size_t GlobalScope::entryCount() const { return impl->entries.load(); }
 size_t GlobalScope::typeCount() const { return impl->types.size(); }
-size_t GlobalScope::typeCountWithoutUnknown() const { return impl->types.sizeWithoutUnknown(); }
+size_t GlobalScope::typeCountWithoutUnknown(unsigned threads) const { return impl->types.sizeWithoutUnknown(threads); }
 
 void GlobalScope::recordDependencies(bool on) { recordingDependencies = on; }
 
@@ -3068,15 +3675,31 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
   impl.fieldChecksWereOn = unusedFieldChecksOn();
   if (!unusedFieldChecksOn())
     return;
-  // What the walk units named, by class (Walker::recordFieldNames).
-  std::unordered_map<const Decl*, std::unordered_set<uint32_t>> named;
-  for (Impl::FieldNamesShard& shard : impl.fieldNames)
+  // What the walk units named (Walker::recordFieldNames), each class's names in one of the parts, sorted.
+  using FieldName = std::pair<const Decl*, uint32_t>;
+  constexpr size_t parts = std::extent_v<decltype(impl.fieldNames)>;
+  const unsigned threads = files.size() < 256 ? 1 : std::max(1u, std::thread::hardware_concurrency()); // (a small program is read sooner than threads start)
+  auto partOf = [](const Decl* cls) { return (reinterpret_cast<uintptr_t>(cls) >> 6) % parts; };
+  std::vector<std::vector<FieldName>> byShard[parts], named(parts);
+  parallelFor(parts, threads, [&](size_t s)
   {
-    std::lock_guard lock(shard.mutex);
-    for (const auto& [unit, list] : shard.map)
-      for (const auto& [cls, symbol] : list)
-        named[cls].insert(symbol);
-  }
+    byShard[s].resize(parts);
+    std::lock_guard lock(impl.fieldNames[s].mutex);
+    for (const auto& [unit, list] : impl.fieldNames[s].map)
+      for (const FieldName& name : list)
+        byShard[s][partOf(name.first)].push_back(name);
+  });
+  parallelFor(parts, threads, [&](size_t p)
+  {
+    for (std::vector<std::vector<FieldName>>& shard : byShard)
+      named[p].insert(named[p].end(), shard[p].begin(), shard[p].end());
+    std::sort(named[p].begin(), named[p].end());
+  });
+  auto isNamed = [&](const ClassDecl* c, uint32_t symbol)
+  {
+    const std::vector<FieldName>& names = named[partOf(c)];
+    return std::binary_search(names.begin(), names.end(), FieldName(c, symbol));
+  };
   // What another configuration's code spells, which the parser dropped for this one (a false `when` at namespace or class
   // scope, a declaration-scope `if constexpr` branch not taken: ParsedFile::droppedTokens), by file: a field that code
   // in its class's files names is used there, by its spelling (`when (config::steam) void Window::notify() { this.taskBar...
@@ -3116,8 +3739,8 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
     if (t->kind != TyKind::Class)
       return true;
     ClassDecl* def = impl.classDefinition(t);
-    if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true))
-      return false;
+    if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true) || impl.polymorphicClass(t) != std::optional<bool>(false))
+      return false; // (a polymorphic class's construction sets its vtable)
     for (Decl* m : membersRead(def))
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !defaultedWhereDeclared(static_cast<FunctionDecl*>(m)))
         return false;
@@ -3130,7 +3753,9 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
         return false;
     return true;
   };
-  auto check = [&](ClassDecl* c)
+  // The private fields of c that nothing names, to be reported unless their types' objects do something of their own.
+  using Unnamed = std::vector<std::pair<ClassDecl*, VariableDecl*>>;
+  auto unnamedOf = [&](ClassDecl* c, Unnamed& out)
   {
     if (!c->isDefinition || c->isClosure || c->isTypedUnion || c->keyword == Kw::union_ || c->name.empty() || !c->file || c->file->isImported)
       return;
@@ -3146,17 +3771,40 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
                                    op == P::Spaceship)
             return;
     }
-    auto found = named.find(c);
     for (Decl* m : c->members)
     {
+      // (one under a label with an audience, `private(package):`, is that audience's code's too, in any of its files, as
+      // a friend's: design.md 15)
       if (!m || m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Extern)) || (m->attributes & ATTR_MaybeUnused) ||
-          !(m->access == Access::Private || (m->access == Access::Default && c->keyword == Kw::class_)))
+          !(m->access == Access::Private || (m->access == Access::Default && c->keyword == Kw::class_)) || m->labelAudience)
         continue;
       auto* v = static_cast<VariableDecl*>(m);
       if (v->name.parts.size() != 1 || v->name.parts[0].symbol == UINT32_MAX || v->when)
         continue;
-      if ((found != named.end() && found->second.count(v->name.parts[0].symbol)) || spelledInFilesOf(c, v->name.parts[0].symbol))
-        continue;
+      if (!isNamed(c, v->name.parts[0].symbol) && !spelledInFilesOf(c, v->name.parts[0].symbol))
+        out.push_back({c, v});
+    }
+  };
+  auto visit = [&](auto& self, Span<Decl*> decls, Unnamed& out) -> void
+  {
+    for (Decl* d : decls)
+      if (d && d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<NamespaceDecl*>(d)->decls, out);
+      else if (d && d->kind == NodeKind::ClassDecl)
+      {
+        self(self, static_cast<ClassDecl*>(d)->members, out);
+        unnamedOf(static_cast<ClassDecl*>(d), out);
+      }
+  };
+  std::vector<Unnamed> unnamed(files.size());
+  parallelFor(files.size(), threads, [&](size_t i)
+  {
+    if (files[i] && !files[i]->isImported)
+      visit(visit, files[i]->decls, unnamed[i]);
+  });
+  for (const Unnamed& ofFile : unnamed)
+    for (const auto& [c, v] : ofFile)
+    {
       const Ty* t = impl.declaredTypeOf(v, nullptr, 0);
       if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || impl.containsAuto(t) || !plain(t, 0))
         continue;
@@ -3164,23 +3812,9 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
       impl.reportCheckerError(v->file ? v->file : c->file, v->token,
                               "the private field " + std::string(impl.symbols.name(v->name.parts[0].symbol)) + " of " +
                                   std::string(impl.symbols.name(c->name.last().symbol)) +
-                                  " is never used: remove it, or keep it with [[maybe_unused]]");
+                                  " is never used: remove it, or keep it with [[maybe_unused]]",
+                              true);
     }
-  };
-  std::function<void(Span<Decl*>)> visit = [&](Span<Decl*> decls)
-  {
-    for (Decl* d : decls)
-      if (d && d->kind == NodeKind::NamespaceDecl)
-        visit(static_cast<NamespaceDecl*>(d)->decls);
-      else if (d && d->kind == NodeKind::ClassDecl)
-      {
-        visit(static_cast<ClassDecl*>(d)->members);
-        check(static_cast<ClassDecl*>(d));
-      }
-  };
-  for (const std::unique_ptr<ParsedFile>& f : files)
-    if (f && !f->isImported)
-      visit(f->decls);
 }
 
 void GlobalScope::resolveDone()
@@ -3196,6 +3830,7 @@ void GlobalScope::beginRewalk()
   {
     std::lock_guard lock(membersOutsideMutex);
     membersOutsideSink = &impl->membersReadOutside;
+    enumsLaidOutSink = &impl->enumsReadByLayouts; // (another GlobalScope's, a build from scratch beside it, may have taken it)
   }
   {
     // (what the last build's constants took: a type it named may be gone, and another at its address)
@@ -3209,11 +3844,12 @@ void GlobalScope::beginRewalk()
     impl->rewalkClasses.clear();
   }
   impl->rewalkTouchedLate = false;
+  impl->rewalkCopiesStale = false;
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-bool GlobalScope::endRewalk()
+bool GlobalScope::endRewalk(std::string& why)
 {
   {
     std::lock_guard lock(membersOutsideMutex);
@@ -3221,7 +3857,11 @@ bool GlobalScope::endRewalk()
       membersOutsideSink = nullptr;
   }
   impl->rewalking = false;
-  return !impl->rewalkTouchedLate;
+  if (impl->rewalkCopiesStale)
+    why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)";
+  else if (impl->rewalkTouchedLate)
+    why = "the new code instantiates what the old did not (or what only codegen had)";
+  return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale;
 }
 
 namespace
@@ -3229,6 +3869,20 @@ namespace
   // The walk unit's declaration, from its key in Impl::declDependencies (its address and the
   // unit's kind in the low bits a declaration's alignment leaves free).
   const Decl* walkUnitDecl(uintptr_t key) { return reinterpret_cast<const Decl*>(key & ~uintptr_t(7)); }
+
+  // What the walks decided of an `if constexpr` (IfStmt::constexprKnown, constexprSeen), and of those in the copies of a
+  // `for constexpr`'s body for its elements: undecided, as a build from scratch parses them.
+  void forgetConstexprDecision(Node* n)
+  {
+    if (n->kind == NodeKind::IfStmt)
+    {
+      static_cast<IfStmt*>(n)->constexprKnown = -1;
+      static_cast<IfStmt*>(n)->constexprSeen = 0;
+    }
+    else if (n->kind == NodeKind::ForConstexprStmt)
+      for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
+        forEachNode(copy, forgetConstexprDecision);
+  }
 }
 
 void GlobalScope::forgetWalks(const ParsedFile& file)
@@ -3266,8 +3920,13 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
   // arguments from its initializer): kept, the walk again took them for the answer instead of
   // deducing them from what they read now (a return type edited: `Boxed b(unitDepth())` kept
   // Boxed<int>, its initializer Boxed<long long>).
+  // So are the branches it took of each `if constexpr`, which codegen and the flow checks read: a condition the walk no longer
+  // evaluates kept the old walk's. (Until 2026-12-15 a constant that a function's `if constexpr` read, taken out, left the
+  // function the branch it took, where a build from scratch has codegen evaluate the condition, which says it is no
+  // constant: kpp/server_if_constexpr_reading_a_name_taken_out_is_decided_again; found by the edit fuzzer, seed 159.)
   forEachNode(file.decls, [](Node* n)
   {
+    forgetConstexprDecision(n);
     if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
       forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
       {
@@ -3275,6 +3934,84 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
           static_cast<VariableDecl*>(m)->cachedType.store(nullptr, std::memory_order_release);
       });
   });
+}
+
+bool GlobalScope::walksAlone(const FunctionDecl* f)
+{
+  // (not one whose walk types its signature, a deduced `auto` return: what its callers read of it is its file's to give)
+  if (Impl::Walker::signatureFromWalk(const_cast<FunctionDecl*>(f)))
+    return false;
+  Impl::WalkContextShard& shard = impl->walkContextShard(f);
+  std::lock_guard lock(shard.mutex);
+  return shard.map.count(f) != 0;
+}
+
+void GlobalScope::forgetWalk(const FunctionDecl* f)
+{
+  impl->forgetDeclaredAnswers(); // (one may hold what the walk forgotten here gave)
+  std::unordered_set<const void*> units;
+  {
+    uintptr_t key = reinterpret_cast<uintptr_t>(f) + Impl::UNIT_Walk;
+    Impl::DeclDependencyShard& shard = impl->declDependencies[(key >> 6) % std::size(impl->declDependencies)];
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.map.find(key); it != shard.map.end())
+    {
+      std::unique_ptr<Dependencies>& deps = it->second;
+      std::lock_guard l(deps->mutex);
+      deps->putBackRewrites(); // (its walk finds it as written: Walker::noteRewrite)
+      deps->list = DependencyList{};
+      deps->tidied = true;
+      units.insert(deps.get());
+    }
+  }
+  impl->forgetErrorsOf(units);
+  impl->forgetElementErrors({f});
+  // (what the old walk decided of its `if constexpr`s and cached on its locals, as forgetWalks forgets a file's)
+  forEachNode(const_cast<FunctionDecl*>(f), [](Node* n)
+  {
+    forgetConstexprDecision(n);
+    if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
+      forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
+      {
+        if (m->kind == NodeKind::VariableDecl)
+          static_cast<VariableDecl*>(m)->cachedType.store(nullptr, std::memory_order_release);
+      });
+  });
+}
+
+std::vector<const void*> GlobalScope::instancesWalkUses(const FunctionDecl* f)
+{
+  std::vector<const void*> out;
+  uintptr_t key = reinterpret_cast<uintptr_t>(f) + Impl::UNIT_Walk;
+  Impl::DeclDependencyShard& shard = impl->declDependencies[(key >> 6) % std::size(impl->declDependencies)];
+  std::lock_guard lock(shard.mutex);
+  if (auto it = shard.map.find(key); it != shard.map.end())
+  {
+    std::lock_guard l(it->second->mutex);
+    for (auto& [kind, what] : it->second->list.uses)
+      if (kind == USE_Instance || kind == USE_ClassInstance)
+        out.push_back(what);
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+void GlobalScope::resolveFunction(FunctionDecl* f, ResolveStats& stats)
+{
+  Impl::WalkContext context;
+  {
+    Impl::WalkContextShard& shard = impl->walkContextShard(f);
+    std::lock_guard lock(shard.mutex);
+    context = shard.map.at(f);
+  }
+  const ParsedFile* file = f->file;
+  Impl::Walker walker(*impl, stats, std::move(context.locals), *file->tokens, file->text);
+  walker.file = file;
+  walker.scope = context.scope;
+  walker.thisType = context.thisType;
+  walker.walkingQueued = true; // (walked here, not queued as a task)
+  walker.walkDecl(f);
 }
 
 std::vector<const void*> GlobalScope::instancesWalksUse(const ParsedFile& file)
@@ -3384,26 +4121,24 @@ namespace
   template<typename F>
   void forEachParallel(size_t count, F&& f)
   {
-    unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), count));
-    std::atomic<size_t> next{0};
-    auto worker = [&]
-    {
-      for (size_t i; (i = next.fetch_add(1)) < count;)
-        f(i);
-    };
-    std::vector<std::thread> pool;
-    for (unsigned t = 1; t < threads; ++t)
-      pool.emplace_back(worker);
-    worker();
-    for (std::thread& t : pool)
-      t.join();
+    parallelFor(count, std::max(1u, std::thread::hardware_concurrency()), f);
   }
 
   NameReaders nameReaders(const std::vector<GlobalScope::ChangedName>& changed, const std::vector<const Scope*>& relationScopes, bool byClassOnly = false)
   {
     NameReaders out;
-    std::unordered_map<const Scope*, std::vector<const Scope*>> derived; // a class scope -> the classes naming it as a base
+    std::vector<std::pair<const Scope*, const Scope*>> derived; // each base a class scope names, and the scope
     bool derivedKnown = false;
+    size_t asked = 0; // (a small edit asks of a few classes, the pairs gone through for each: sorted once it is many)
+    auto forEachDerived = [&](const Scope* base, auto&& f)
+    {
+      if (++asked == 64)
+        std::sort(derived.begin(), derived.end());
+      auto it = asked < 64 ? derived.begin() : std::lower_bound(derived.begin(), derived.end(), std::pair<const Scope*, const Scope*>{base, nullptr});
+      for (; it != derived.end() && (asked < 64 || it->first == base); ++it)
+        if (it->first == base)
+          f(it->second);
+    };
     for (const GlobalScope::ChangedName& c : changed)
     {
       if (!byClassOnly || !c.memberOnly)
@@ -3417,7 +4152,7 @@ namespace
           for (const Scope* s : relationScopes)
             if (s->baseState.load(std::memory_order_acquire) == 2)
               for (const Scope* b : s->baseScopes)
-                derived[b].push_back(s);
+                derived.push_back({b, s});
           derivedKnown = true;
         }
         std::vector<const Scope*> pending{static_cast<const Scope*>(c.classScope)};
@@ -3429,8 +4164,7 @@ namespace
           if (!seen.insert(s).second)
             continue;
           out.members.insert(memberName(s->id, c.symbol));
-          if (auto it = derived.find(s); it != derived.end())
-            pending.insert(pending.end(), it->second.begin(), it->second.end());
+          forEachDerived(s, [&](const Scope* d) { pending.push_back(d); });
         }
       }
     }
@@ -3487,6 +4221,47 @@ void GlobalScope::forEachInstanceCopy(const std::function<void(Node* copy, const
   }
 }
 
+void GlobalScope::forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit)
+{
+  for (Impl::InstanceShard& shard : impl->instanceShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+    {
+      if (!record->body && !record->lambda)
+        continue;
+      // (the key: the declaration, the type of `this`, then each parameter with its argument: claimInstance)
+      FunctionInstance instance;
+      instance.body = record->body;
+      instance.lambda = record->lambda;
+      instance.source = record->recheck && record->recheck->source ? record->recheck->source : record->of;
+      if (key.size() >= 16)
+        memcpy(&instance.thisType, key.data() + 8, 8);
+      for (size_t at = 16; at + 16 <= key.size(); at += 16)
+      {
+        std::pair<Decl*, const Ty*> pair;
+        memcpy(&pair.first, key.data() + at, 8);
+        memcpy(&pair.second, key.data() + at + 8, 8);
+        instance.args.pairs.push_back(pair);
+      }
+      visit(instance);
+    }
+  }
+}
+
+void GlobalScope::forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const
+{
+  for (const ParsedFile::AudienceList& list : file.audienceLists)
+    if (const Audience* a = list.audience)
+    {
+      // (lists of the same names in one namespace are one audience, each in its own order)
+      const std::vector<ParsedFile::AudienceList::Name>& looked = a->listIn->audienceLists[a->list - 1].names;
+      for (const ParsedFile::AudienceList::Name& n : list.names)
+        if (auto it = std::find_if(looked.begin(), looked.end(), [&](const auto& l) { return l.text == n.text; }); it != looked.end())
+          visit(n.name, n.token, a->named[it - looked.begin()]);
+    }
+}
+
 void GlobalScope::forEachInstanceRoot(const std::function<void(Node* copy, const ParsedFile& file, const ParsedFile* rootFile, uint32_t rootToken)>& visit)
 {
   for (Impl::InstanceShard& shard : impl->instanceShards)
@@ -3503,6 +4278,8 @@ void GlobalScope::forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile
   std::lock_guard lock(impl->instanceStatsMutex);
   for (Impl::InstanceContribution& c : impl->instanceContributions)
   {
+    if (!c.places)
+      continue;
     for (auto& [symbol, where] : c.stats->unresolvedFirst)
       if (where.file == fileIndex)
         visit(where.token);
@@ -3534,7 +4311,7 @@ bool GlobalScope::instanceStatsPlaceLost(const ResolveStats& total)
     return true;
   std::lock_guard lock(impl->instanceStatsMutex);
   for (const Impl::InstanceContribution& c : impl->instanceContributions)
-    if (lost(*c.stats))
+    if (c.places && lost(*c.stats))
       return true;
   return false;
 }
@@ -3608,8 +4385,8 @@ void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<
 
 void GlobalScope::moveMessagePlaces(const std::string& path, const std::function<bool(size_t& line, size_t& column)>& place)
 {
-  // A mark of the file: `\1PATH:LINE\3`, or `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns), each moved; false when one has no
-  // place now (the message keeps it).
+  // A mark of the file: `\1PATH:LINE\3`, `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns) or `\1PATH:LINE\4\3` (a place in the
+  // message's own file, written `line N`: sourceLine), each moved; false when one has no place now (the message keeps it).
   const std::string prefix = '\1' + path + ':';
   auto rewrite = [&](std::string& message)
   {
@@ -3629,6 +4406,9 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       if (close == std::string::npos)
         break;
       std::string_view mark(message.data() + start, close - start);
+      bool lineAlone = !mark.empty() && mark.back() == '\4';
+      if (lineAlone)
+        mark.remove_suffix(1);
       size_t columnAt = mark.find('\2');
       size_t line = 0, column = 0;
       bool hasColumn = columnAt != std::string_view::npos;
@@ -3643,6 +4423,8 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       out += std::to_string(line);
       if (hasColumn)
         out += '\2' + std::to_string(column);
+      if (lineAlone)
+        out += '\4';
       from = close;
     }
     if (from > 0)
@@ -3726,11 +4508,20 @@ bool GlobalScope::checkerPlaceLost()
 
 ResolveStats GlobalScope::instanceStatsAtResolveEnd()
 {
+  // (each thread adds up a part of them: what is added gives the same in any order)
   std::lock_guard lock(impl->instanceStatsMutex);
+  const std::vector<Impl::InstanceContribution>& list = impl->instanceContributions;
+  const size_t chunk = 4096;
+  std::vector<ResolveStats> parts((list.size() + chunk - 1) / chunk);
+  forEachParallel(parts.size(), [&](size_t p)
+  {
+    for (size_t n = p * chunk; n < std::min(list.size(), (p + 1) * chunk); ++n)
+      if (!list[n].late)
+        parts[p].add(*list[n].stats);
+  });
   ResolveStats total;
-  for (const Impl::InstanceContribution& c : impl->instanceContributions)
-    if (!c.late)
-      total.add(*c.stats);
+  for (const ResolveStats& part : parts)
+    total.add(part);
   return total;
 }
 
@@ -3773,35 +4564,29 @@ std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<Funct
 bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
 {
   std::unordered_set<const Decl*> of(variables.begin(), variables.end());
-  std::unordered_set<const void*> drop;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
+  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
+  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
   {
+    Impl::InstanceShard& shard = impl->instanceShards[i];
     std::lock_guard lock(shard.mutex);
     for (auto& [key, record] : shard.map)
       if (record->of && of.count(record->of))
-      {
-        if (record->state.load() != 2)
-          return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(record->of)), false;
-        drop.insert(record.get());
-      }
-  }
+        found[i].push_back(record.get());
+  });
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (const Impl::InstanceRecord* r : ofShard)
+      if (r->state.load() != 2)
+        return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(r->of)), false;
+  std::unordered_set<const void*> drop, units;
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (Impl::InstanceRecord* r : ofShard)
+    {
+      drop.insert(r);
+      units.insert(&r->deps);
+      impl->takeOutInstance(r);
+    }
   if (drop.empty())
     return true;
-  std::unordered_set<const void*> units;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.map.begin(); it != shard.map.end();)
-      if (drop.count(it->second.get()))
-      {
-        units.insert(&it->second->deps);
-        impl->droppedInstances.push_back(std::move(it->second));
-        it = shard.map.erase(it);
-        Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-      }
-      else
-        ++it;
-  }
   {
     std::lock_guard lock(impl->instanceStatsMutex);
     auto& list = impl->instanceContributions;
@@ -3838,7 +4623,7 @@ namespace
 
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
                                      std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses,
-                                     std::vector<const void*>* unasked)
+                                     std::vector<const void*>* unasked, const std::unordered_set<const Decl*>& removed)
 {
   // The classes and enumerations of the old copies of the instances checked again or taken out go with them (localTypesOfCopy).
   // Until 2026-12-13 the polymorphic local class of a function template's instances, checked again as they read a class that a
@@ -3850,6 +4635,12 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       localTypesOfCopy(impl->types, r->body, r->lambda, *droppedClasses);
   };
   std::unordered_set<const void*> changed(sources.begin(), sources.end());
+  // (an instance of a function template taken out: its record's template, or the declaration it was copied from)
+  auto ofRemoved = [&](const Impl::InstanceRecord* r)
+  {
+    return !removed.empty() && (removed.count(r->of) || (r->recheck && removed.count(r->recheck->source)));
+  };
+  std::vector<const void*> askedByRemoved; // what the instances of removed templates asked for (unasked, below)
   std::vector<Impl::InstanceRecord*> stale;
   // An instance codegen made (late) is taken out of the table instead of checked again, with the
   // instances codegen made whose checks used it: codegen asks for them again and they are made anew
@@ -3857,34 +4648,51 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // the copy of a plain function the evaluator ran for codegen (a constant a global's initializer
   // or a body folds): until 2026-11-02 such a copy made every edit of the function a build from
   // scratch (the game's MapPosition::operator+, the wide edit: 1.9 s -> 20 to 60 s).
-  std::unordered_set<const Impl::InstanceRecord*> drop;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-      if ((record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
+  std::unordered_set<Impl::InstanceRecord*> drop;
+  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
+  if (!changed.empty() || !removed.empty()) // (else the readers alone, below: no instance is of a changed function)
+    forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+    {
+      Impl::InstanceShard& shard = impl->instanceShards[i];
+      std::lock_guard lock(shard.mutex);
+      for (auto& [key, record] : shard.map)
+        if (ofRemoved(record.get()) || (record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
+          found[i].push_back(record.get());
+    });
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (Impl::InstanceRecord* record : ofShard)
+    {
+      if (ofRemoved(record))
       {
-        if (record->state.load() != 2)
-          return why = "an instance of a changed function not finished" +
-                       (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
-                                   : std::string()),
-                 false;
-        if (record->late)
-          drop.insert(record.get());
-        else if (!record->recheck)
-          return why = "an instance of a changed function with no record of how it was checked" +
-                       (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
-                 false;
-        else
-          stale.push_back(record.get());
+        drop.insert(record);
+        std::lock_guard l(record->deps.mutex);
+        for (auto& [kind, what] : record->deps.list.uses)
+          if (kind == USE_Instance || kind == USE_ClassInstance)
+            askedByRemoved.push_back(what);
+        continue;
       }
-  }
+      if (record->state.load() != 2)
+        return why = "an instance of a changed function not finished" +
+                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
+                                 : std::string()),
+               false;
+      if (record->late)
+        drop.insert(record);
+      else if (!record->recheck)
+        return why = "an instance of a changed function with no record of how it was checked" +
+                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
+               false;
+      else
+        stale.push_back(record);
+    }
   // The instances whose recorded reads met the change (invalidateReaders), checked again from their
   // templates' bodies as they are; a late one dropped, as above.
   size_t unrecorded = 0, unfinished = 0;
   for (const void* r : readers)
   {
     auto* record = static_cast<Impl::InstanceRecord*>(const_cast<void*>(r));
+    if (ofRemoved(record))
+      continue; // (taken out with its template, above or by an earlier call)
     if (record->state.load() != 2)
       ++unfinished;
     else if (record->late)
@@ -3902,50 +4710,22 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   {
     // The late instances whose checks used a dropped one, transitively (only late ones can: an
     // instance of the resolve that used a late one would be late itself).
-    std::unordered_map<const void*, std::vector<Impl::InstanceRecord*>> users;
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        if (record->late)
-        {
-          std::lock_guard l(record->deps.mutex);
-          for (auto& [kind, what] : record->deps.list.uses)
-            if (kind == USE_Instance)
-              users[what].push_back(record.get());
-        }
-    }
-    std::vector<const Impl::InstanceRecord*> pending(drop.begin(), drop.end());
+    impl->indexAskers();
+    std::vector<Impl::InstanceRecord*> pending(drop.begin(), drop.end());
     while (!pending.empty())
     {
-      const Impl::InstanceRecord* r = pending.back();
+      Impl::InstanceRecord* r = pending.back();
       pending.pop_back();
-      if (auto it = users.find(r); it != users.end())
-        for (Impl::InstanceRecord* u : it->second)
-          if (drop.insert(u).second)
-            pending.push_back(u);
+      for (Impl::InstanceRecord* u : impl->functionInstancesAsking(r))
+        if (u->late && drop.insert(u).second)
+          pending.push_back(u);
     }
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto it = shard.map.begin(); it != shard.map.end();)
-        if (drop.count(it->second.get()))
-        {
-          impl->droppedInstances.push_back(std::move(it->second));
-          it = shard.map.erase(it);
-          Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-          if (dropped)
-            ++*dropped;
-        }
-        else
-          ++it;
-    }
-    {
-      std::lock_guard lock(impl->instanceStatsMutex);
-      auto& list = impl->instanceContributions;
-      list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(static_cast<const Impl::InstanceRecord*>(c.owner)); }),
-                 list.end());
-    }
+    if (!impl->program)
+      impl->forgetAskers();
+    for (Impl::InstanceRecord* r : drop)
+      impl->takeOutInstance(r);
+    if (dropped)
+      *dropped += drop.size();
     for (const Impl::InstanceRecord* r : drop)
       oldCopyTypes(r);
     // (and the static_asserts their copies failed, which count once the copy is emitted: the new
@@ -3967,6 +4747,14 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   }
   std::sort(stale.begin(), stale.end());
   stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
+  if (!drop.empty() || !stale.empty())
+  {
+    // Their statistics go (those checked again add their new ones).
+    std::unordered_set<const void*> old(drop.begin(), drop.end());
+    old.insert(stale.begin(), stale.end());
+    std::lock_guard lock(impl->instanceStatsMutex);
+    std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return old.count(c.owner) != 0; });
+  }
   if (instancesOf)
   {
     // (the dropped records are kept in droppedInstances: their pointers still hold)
@@ -3991,7 +4779,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   }
   impl->rechecking = true;
   Restore<bool> done(impl->rechecking, false);
-  std::unordered_set<const void*> requestedBefore; // the instances the old checks asked for
+  std::unordered_set<const void*> requestedBefore(askedByRemoved.begin(), askedByRemoved.end()); // the instances the old checks asked for
   for (Impl::InstanceRecord* r : stale)
   {
     oldCopyTypes(r);
@@ -4002,12 +4790,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
           requestedBefore.insert(what);
     }
     {
-      // Its old statistics go; what it reads is recorded anew.
-      std::lock_guard lock(impl->instanceStatsMutex);
-      auto& list = impl->instanceContributions;
-      list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return c.owner == r; }), list.end());
-    }
-    {
+      // (what it reads is recorded anew)
       std::lock_guard lock(r->deps.mutex);
       r->deps.putBackRewrites();
       r->deps.list = DependencyList{};
@@ -4049,9 +4832,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       ResolveStats mine;
       mine.fileIndex = rc.fileIndex;
       mine.collectWhy = rc.collectWhy;
-      Impl::Walker member(*impl, mine, *rc.file->tokens, rc.file->text);
+      Impl::Walker member(*impl, mine, LocalStack(rc.source), *rc.file->tokens, rc.file->text);
       member.file = rc.file;
-      FileOfLookups walkedFile(rc.file);
       member.scope = rc.scope;
       member.thisType = rc.thisType;
       member.activeSubst = &rc.subst;
@@ -4061,6 +4843,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       member.rootFile = rc.rootFile;
       member.rootToken = rc.rootToken;
       member.locals.items = rc.locals;
+      member.locals.classFrames = rc.classFrames;
       member.returnFrames.push_back(nullptr);
       member.walkDecl(copy);
       const Ty* deduced = member.returnFrames.back();
@@ -4102,9 +4885,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       if (!f || !f->tokens)
         return why = "an instance of a changed template without its file", false;
       ResolveStats scratch;
-      Impl::Walker w(*impl, scratch, *f->tokens, f->text);
+      Impl::Walker w(*impl, scratch, LocalStack(task.def), *f->tokens, f->text);
       w.file = f;
-      FileOfLookups walkedFile(f);
       w.runFunctionInstance(r, task); // (the record keeps a new Recheck, the same)
     }
     // What the body's first return gives is read by the instance's callers only when the function's return type is
@@ -4123,34 +4905,21 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // more_is_incremental).
   if (!requestedBefore.empty())
   {
-    auto drop = [&](Dependencies& d)
+    // Those of them that an instance checked again asks for again (most of them), and of the others those that another unit does.
+    for (Impl::InstanceRecord* r : stale)
     {
-      std::lock_guard lock(d.mutex);
-      for (auto& [kind, what] : d.list.uses)
+      std::lock_guard lock(r->deps.mutex);
+      for (auto& [kind, what] : r->deps.list.uses)
         requestedBefore.erase(what);
-    };
-    for (Impl::DeclDependencyShard& shard : impl->declDependencies)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, deps] : shard.map)
-        drop(*deps);
+      if (requestedBefore.empty())
+        break;
     }
+    if (!requestedBefore.empty())
     {
-      std::lock_guard lock(impl->typeDependenciesMutex);
-      for (auto& deps : impl->typeDependencies)
-        drop(*deps);
-    }
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        drop(record->deps);
-    }
-    for (Impl::InstShard& shard : impl->instShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, inst] : shard.classes)
-        drop(inst->deps);
+      impl->indexAskers();
+      std::erase_if(requestedBefore, [&](const void* what) { return impl->askedByAny(what); });
+      if (!impl->program)
+        impl->forgetAskers();
     }
     if (!requestedBefore.empty() && !unasked)
       return why = "an instance an old template body asked for that nothing asks for now", false;
@@ -4233,6 +5002,12 @@ std::string GlobalScope::aliasNameOf(const Ty* t)
   return it == impl->aliasNames.end() ? std::string() : it->second;
 }
 
+void GlobalScope::prepareAliasNames()
+{
+  std::lock_guard lock(impl->aliasNamesMutex);
+  makeAliasNames();
+}
+
 std::string GlobalScope::withAliasNames(const std::string& message)
 {
   if (message.find('<') == std::string::npos)
@@ -4285,12 +5060,13 @@ std::string GlobalScope::withAliasNames(const std::string& message)
 
 void GlobalScope::makeAliasNames()
 {
-  // (again once an edit indexed declarations anew, or forgot an alias's declared type: a constant's edit makes `using Label =
-  // Limited<MAXIMUM>;` name another instance. Until 2026-12-13 only the first: the table kept the instance the alias had named,
-  // so that a compile server's qualifiednameof wrote its alias for the old instance, which it names no more, and for the new
-  // instance the template's spelling, as the messages printed it, where a build from scratch writes the alias for the new one)
+  // (again once an edit indexed a class with aliases or took one out, or forgot an alias's declared type: a constant's edit
+  // makes `using Label = Limited<MAXIMUM>;` name another instance. Until 2026-12-13 only the first: the table kept the
+  // instance the alias had named, so that a compile server's qualifiednameof wrote its alias for the old instance, which it
+  // names no more, and for the new instance the template's spelling, as the messages printed it, where a build from scratch
+  // writes the alias for the new one)
   const uint64_t typesForgotten = impl->aliasTypesForgotten.load(std::memory_order_relaxed);
-  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->indexVersion || impl->aliasNamesTypes != typesForgotten)
+  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->aliasesVersion || impl->aliasNamesTypes != typesForgotten)
   {
     impl->messageAliasesMade = false;
     // Every namespace's and class's entries, from the global scope down (classes that are no template's), with each alias
@@ -4358,7 +5134,7 @@ void GlobalScope::makeAliasNames()
     for (auto& [aliased, closest] : found)
       impl->aliasNames[aliased] = closest.second.size() == 1 ? *closest.second.begin() : std::string();
     impl->aliasNamesMade = true;
-    impl->aliasNamesVersion = impl->indexVersion;
+    impl->aliasNamesVersion = impl->aliasesVersion;
     impl->aliasNamesTypes = typesForgotten;
   }
 }
@@ -4384,6 +5160,10 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
     // seen through it)
     Scope* scope =
       f->filePrivate && f->file && f->file->privateScope && !f->parent ? f->file->privateScope : containerScope(f->parent, impl->root);
+    // (one private in a namespace: its file's private scope there, design.md 15)
+    if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace)
+      if (Scope* own = Impl::filePrivateScopeIn(f->file, scope))
+        scope = own;
     Scope::Shard& shard = scope->shardFor(symbol);
     std::lock_guard lock(shard.mutex);
     if (auto it = shard.map.find(symbol); it != shard.map.end())
@@ -4424,9 +5204,81 @@ void GlobalScope::unindexMember(VariableDecl* v)
   impl->forgetUnitsOf(v); // (its initializer's walk)
 }
 
+void GlobalScope::unindexEnumerator(EnumDecl* e, EnumeratorDecl* en)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  if (Scope* own = e->ownScope)
+  {
+    Scope::Shard& shard = own->shardFor(en->name);
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.map.find(en->name); it != shard.map.end())
+    {
+      size_t before = it->second.size();
+      it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& x) { return x.decl == en; }), it->second.end());
+      impl->entries -= before - it->second.size();
+      if (it->second.empty())
+        shard.map.erase(it);
+    }
+  }
+  impl->forgetUnitsOf(en); // (its declared type's record)
+}
+
+void GlobalScope::indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl*>& added)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  if (!e->ownScope)
+    return;
+  for (EnumeratorDecl* en : added)
+  {
+    e->ownScope->add(en->name, en, nullptr); // (as indexDecl indexes an enumeration's: an enum class's stay in its scope)
+    ++impl->entries;
+  }
+  std::unordered_set<Scope*> seen;
+  impl->sortEntries(e->ownScope, seen); // in declaration order, as finishIndex leaves them
+  impl->forgetMergedOverloads();
+}
+
+void GlobalScope::forgetEnumerators(EnumDecl* e)
+{
+  // Their values, kept by the enumeration's type for the GlobalScope's life (keptEnumerators), and each thread's copy of them.
+  {
+    std::lock_guard lock(impl->enumeratorTablesMutex);
+    impl->enumeratorTables.erase(impl->types.enumType(e));
+  }
+  impl->cacheOwner.store(Impl::nextCacheOwner(), std::memory_order_relaxed);
+  // E::values, an array of count elements: its declared type made again (what read it is found as a changed declaration's type
+  // is: invalidateReaders).
+  for (Decl* m : e->members)
+    if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues)
+    {
+      m->cachedType.store(nullptr, std::memory_order_release);
+      if (Dependencies* deps = m->typeDependencies.load(std::memory_order_acquire))
+      {
+        {
+          std::lock_guard l(deps->mutex);
+          deps->putBackRewrites();
+          deps->list = DependencyList{};
+        }
+        impl->forgetErrorsOf({deps});
+      }
+    }
+}
+
+// Whether c, or a class in it, declares an alias (makeAliasNames).
+static bool declaresAlias(const ClassDecl* c)
+{
+  return std::any_of(c->members.begin(), c->members.end(), [](const Decl* m)
+  {
+    return m && (m->kind == NodeKind::UsingAliasDecl || (m->kind == NodeKind::ClassDecl && declaresAlias(static_cast<const ClassDecl*>(m))));
+  });
+}
+
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
+  impl->aliasesVersion += declaresAlias(c);
   {
     std::lock_guard lock(impl->takenOutMutex);
     forEachNode(c, [&](Node* n)
@@ -4537,6 +5389,28 @@ bool GlobalScope::declaredOnlyBy(const Decl* container, uint32_t symbol, const s
 
 bool GlobalScope::namedByElaborated(uint32_t symbol) const { return impl->elaboratedSymbols.count(symbol) != 0; }
 
+bool GlobalScope::audienceListsStand()
+{
+  auto within = [](const std::vector<Audience::Place>& a, const std::vector<Audience::Place>& b)
+  {
+    return std::all_of(a.begin(), a.end(), [&](const Audience::Place& x)
+                       { return std::any_of(b.begin(), b.end(), [&](const Audience::Place& y) { return Impl::samePlace(x, y); }); });
+  };
+  for (const auto& audience : impl->listAudiences)
+  {
+    Audience again;
+    again.listIn = audience->listIn;
+    again.list = audience->list;
+    again.named.resize(audience->named.size());
+    again.found.resize(audience->found.size());
+    impl->resolveAudienceList(again, false);
+    if (again.found != audience->found || !within(again.listed, audience->listed) || !within(audience->listed, again.listed))
+      return false;
+    audience->named = std::move(again.named); // (the declarations of the names now)
+  }
+  return true;
+}
+
 std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const Decl*>& decls)
 {
   std::vector<const void*> out;
@@ -4567,31 +5441,82 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
 bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
 {
   ++impl->indexVersion;
+  impl->aliasesVersion += std::any_of(added.begin(), added.end(), declaresAlias);
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
   for (ClassDecl* c : added)
     impl->classifyLambdasIn(c); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   std::vector<FunctionDecl*> attached;
-  impl->attachOutOfLine(attached);
-  bool whole = attached.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
+  bool whole = attached.empty() && ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen); // in declaration order, as finishIndex leaves them
+  impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
   return whole;
+}
+
+bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)
+{
+  out.clear();
+  owner = nullptr;
+  Decl* cls = f ? impl->owningClassOf(f) : nullptr;
+  const Ty* self = cls && cls->kind == NodeKind::ClassDecl ? impl->selfType(cls) : nullptr;
+  if (!self || !self->isKnown() || impl->types.isDependent(self))
+    return why = "an override outside a known class", false;
+  owner = static_cast<ClassDecl*>(cls);
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  if (!impl->collectOverridden(self, impl->overrideKey(f, self), out))
+    return why = "an override of a class whose bases are not known here", false;
+  if (out.empty())
+    return why = "an override that overrides no virtual function", false;
+  for (FunctionDecl* o : out)
+  {
+    if (o->flags & DF_Pure)
+      return why = "an override of a pure function (whether its class is abstract changes with it)", false;
+    if (isTemplateContext(o))
+      return why = "an override of a template's function", false;
+  }
+  return true;
+}
+
+bool GlobalScope::virtualIntroduced(FunctionDecl* f, const std::unordered_set<const Decl*>& edited, ClassDecl*& owner,
+                                     std::string& why)
+{
+  owner = nullptr;
+  Decl* cls = f ? impl->owningClassOf(f) : nullptr;
+  const Ty* self = cls && cls->kind == NodeKind::ClassDecl ? impl->selfType(cls) : nullptr;
+  if (!self || !self->isKnown() || impl->types.isDependent(self))
+    return why = "a virtual function outside a known class", false;
+  owner = static_cast<ClassDecl*>(cls);
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  std::vector<FunctionDecl*> overridden;
+  if (!impl->collectOverridden(self, impl->overrideKey(f, self), overridden))
+    return why = "a virtual function of a class whose bases are not known here", false;
+  if (!overridden.empty())
+    return why = "a virtual function that overrides a base's without saying so", false;
+  if (impl->polymorphicBaseOf(owner, 0, false))
+    return true;
+  for (Decl* m : owner->members)
+    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) && !edited.count(m))
+      return true;
+  return why = "a class's first virtual function or its last (whether the class is polymorphic changes)", false;
 }
 
 void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
 {
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (VariableDecl* v : added)
     impl->indexDecl(v, containerScope(v->parent, impl->root));
   for (VariableDecl* v : added)
     impl->classifyLambdasIn(v); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen);
+  impl->sortAdded(names, {});
   impl->forgetMergedOverloads();
 }
 
@@ -4605,43 +5530,55 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
 {
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  std::vector<Scope*> privateOnes; // (the files' private scopes they went into, sorted below as finishIndex sorts them)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (FunctionDecl* f : added)
   {
     Scope* scope = containerScope(f->parent, impl->root);
-    // A file's private function (design.md 15) is in its file's private scope, which the file's first private name makes,
-    // as indexFile makes it (the file's view of the global scope: what read the name is walked again from it).
+    // A file's private function (design.md 15) is in its file's private scope, listed with the file's first private name, as
+    // indexFile lists it (the file's view of the global scope: what read the name is walked again from it).
     if (f->filePrivate && f->file && !f->parent)
     {
       ParsedFile& file = *f->file;
-      if (!file.privateScope)
+      if (std::none_of(impl->privateScopes.begin(), impl->privateScopes.end(), [&](const auto& listed) { return listed.first == &file; }))
       {
-        file.privateScope = new Scope(ScopeKind::Namespace, &impl->root, nullptr, 8);
-        file.privateScope->privateTo = &file;
         impl->privateScopes.push_back({&file, file.privateScope});
         std::sort(impl->privateScopes.begin(), impl->privateScopes.end(),
                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
       }
       scope = file.privateScope;
-      privateOnes.push_back(scope);
+    }
+    else if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace &&
+             scope != &impl->root)
+    {
+      // (one in a namespace: its file's private scope there, which its file's first private name there makes)
+      scope = impl->namespacePrivateScopeMade(*f->file, scope);
+      std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
+                       [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
     }
     impl->indexDecl(f, scope);
   }
+  // A function template's parameters, as finishIndex tells a parsed file's once every name is indexed: `template<Kind K>` a
+  // constant of the type Kind, or a type constrained by the concept Kind (classifyTemplateParam), with their names.
+  for (FunctionDecl* f : added)
+    for (Decl* p : f->templateParams)
+    {
+      impl->templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(f), f->templateParams);
+    }
   std::vector<FunctionDecl*> attached;
-  impl->attachOutOfLine(attached);
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
   for (FunctionDecl* f : added)
     impl->classifyLambdasIn(f); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
-  bool whole = impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
+  bool whole = ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
   for (FunctionDecl* f : attached)
   {
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
     whole = whole && impl->declarationOfDefinition(f);
   }
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen); // in declaration order, as finishIndex leaves them
-  for (Scope* own : privateOnes)
-    impl->sortEntries(own, seen);
+  impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->cFunctions.clear();
   impl->forgetMergedOverloads();
   return whole;
@@ -4741,9 +5678,16 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         return true;
     return false;
   };
+  {
+    std::lock_guard lock(membersOutsideMutex);
+    for (const Decl* c : classes)
+      if (c->kind == NodeKind::EnumDecl && impl->enumsReadByLayouts.count(c))
+        return fail("a class's layout read a changed enumeration's enumerators (its count: layouts are kept as they were made)");
+  }
   for (const Decl* c : classes)
     if (membersReadOutsideUnits(c))
-      return fail("a changed class's member list was read outside any recorded unit");
+      return fail(c->kind == NodeKind::EnumDecl ? "a changed enumeration's enumerators were read outside any recorded unit"
+                                                : "a changed class's member list was read outside any recorded unit");
   // The declared types that read them, and what read those: one pass for the direct readers, then
   // (only when there are some to follow) one for who reads what, followed from them.
   {
@@ -4776,7 +5720,16 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                 failed[c] = "a declared type ran a changed body or read a changed constant (an array bound, a constant template argument)";
             }
             else if (kind == USE_ClassMembers && lists.count(what))
-              failed[c] = "a declared type read a changed class's member list";
+            {
+              // An edited enumeration's enumerators read (its count: `std::Array<i32, Color::count>`): followed where a
+              // changed name's would be (a function's declared type), as a changed constant's value is.
+              if (static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl && typeChangeFollowed(owner))
+                reads = true;
+              else
+                failed[c] = static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl
+                              ? "a declared type read a changed enumeration's enumerators (its count: a layout may change)"
+                              : "a declared type read a changed class's member list";
+            }
           if (reads)
             direct[c].push_back({owner, deps});
         }
@@ -5069,11 +6022,11 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
     if (d->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(d)->name != UINT32_MAX)
     {
       if (d->parent && (d->parent->kind == NodeKind::ClassDecl || d->parent->kind == NodeKind::NamespaceDecl))
-        name = qualifiedName(d->parent) + "::";
+        name = writtenName(d->parent) + "::";
       name += impl->symbols.name(static_cast<const UsingAliasDecl*>(d)->name);
     }
     else
-      name = qualifiedName(const_cast<Decl*>(d));
+      name = writtenName(const_cast<Decl*>(d));
     return Impl::locationOf(d->file, d->token) + ": the walk of " + name;
   };
   // (the one named of several is the first in the program's order, whichever order the units or the threads come in)
@@ -5195,241 +6148,464 @@ bool GlobalScope::hasClassInstance(const Ty* classTy) const
   return shard.classes.count(classTy) != 0;
 }
 
+namespace
+{
+  // Whether t is a lambda's closure type (one an edit's replaced body takes out with its lambda).
+  bool isClosureType(const Ty* t)
+  {
+    return t->kind == TyKind::Lambda && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->lambda;
+  }
+}
+
+// What instances name (GlobalScope::Impl::indexAskers): a generic lambda's call operator its closure, a member function its class
+// instance, and the closures its arguments, its `this` and its closure's type name (once its check has started, recheck:
+// noteInstanceChecked). One for each thread, with its own answers of which types name a closure.
+struct GlobalScope::Impl::InstanceNames
+{
+  bool namesClosure(const Ty* t)
+  {
+    if (!t)
+      return false;
+    if (auto known = named.find(t); known != named.end())
+      return known->second;
+    named[t] = false;
+    bool found = isClosureType(t) || namesClosure(t->inner);
+    for (const Ty* a : t->args)
+      found = found || namesClosure(a);
+    return named[t] = found;
+  }
+
+  void closuresOf(const Ty* t, std::vector<const Decl*>& out)
+  {
+    if (!namesClosure(t))
+      return;
+    std::vector<const Ty*> pending{t};
+    std::unordered_set<const Ty*> seen;
+    while (!pending.empty())
+    {
+      const Ty* u = pending.back();
+      pending.pop_back();
+      if (!namesClosure(u) || !seen.insert(u).second)
+        continue;
+      if (isClosureType(u))
+        out.push_back(u->decl);
+      pending.push_back(u->inner);
+      for (const Ty* a : u->args)
+        pending.push_back(a);
+    }
+  }
+
+  void of(const void* instance, uint8_t kind, TypeTable& types)
+  {
+    std::vector<const Decl*> found;
+    if (kind == USE_ClassInstance)
+      closuresOf(static_cast<const Instantiation*>(instance)->classTy, found);
+    else
+    {
+      const InstanceRecord* r = static_cast<const InstanceRecord*>(instance);
+      if (r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda)
+        found.push_back(r->of);
+      if (const InstanceRecord::Recheck* c = r->recheck.get())
+      {
+        closuresOf(c->thisType, found);
+        closuresOf(c->lambdaTy, found);
+        for (const Subst::Pair& p : c->subst.pairs)
+          closuresOf(p.type, found);
+        if (c->task)
+          for (const Subst::Pair& p : c->task->full.pairs)
+            closuresOf(p.type, found);
+        if (c->member && c->thisType && c->thisType->kind == TyKind::Pointer)
+          members.push_back({types.unqualified(c->thisType->inner), instance});
+      }
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    for (const Decl* c : found)
+      closures.push_back({c, instance});
+  }
+
+  std::unordered_map<const Ty*, bool> named;
+  std::vector<std::pair<const Decl*, const void*>> closures; // (a lambda's class, an instance made for its closure)
+  std::vector<std::pair<const Ty*, const void*>> members;    // (a class instance, an instance of a member function of it)
+};
+
+// The index of who asks for each instance (InstanceAskers), made at the first call that needs it from every root's and live
+// instance's requests, with every live instance and what each names (closureUsers, memberUsers); after that, what the instances
+// made or checked since name (madeSinceNoted: an instance's check sets what its arguments are, Walker's noteInstanceChecked).
+// Without a number of its own (255 GlobalScopes alive) a program makes it anew in each call (forgetAskers after it).
+void GlobalScope::Impl::indexAskers()
+{
+  auto take = [&](InstanceNames& names)
+  {
+    for (auto& [c, instance] : names.closures)
+    {
+      closureUsers[c].push_back(instance);
+      closuresByFile[c->file].insert(c);
+    }
+    for (auto& [t, instance] : names.members)
+      memberUsers[t].push_back(instance);
+  };
+  if (askers)
+  {
+    std::lock_guard lock(liveMutex);
+    std::vector<const void*> made = std::move(madeSinceNoted);
+    madeSinceNoted.clear();
+    std::sort(made.begin(), made.end());
+    made.erase(std::unique(made.begin(), made.end()), made.end());
+    InstanceNames names;
+    for (const void* instance : made)
+      if (auto it = live.find(instance); it != live.end())
+        names.of(instance, it->second.kind, types);
+    take(names);
+    return;
+  }
+  auto index = std::make_unique<InstanceAskers>();
+  {
+    std::lock_guard lock(liveMutex);
+    size_t count = 0;
+    for (InstanceShard& shard : instanceShards)
+      count += shard.map.size();
+    for (InstShard& shard : instShards)
+      count += shard.classes.size();
+    live.reserve(count);
+    liveByUnit.reserve(count);
+    for (InstanceShard& shard : instanceShards)
+    {
+      std::lock_guard l(shard.mutex);
+      for (auto& [key, r] : shard.map)
+      {
+        live[r.get()] = LiveInstance{USE_Instance, &r->deps};
+        liveByUnit[&r->deps] = r.get();
+      }
+    }
+    for (InstShard& shard : instShards)
+    {
+      std::lock_guard l(shard.mutex);
+      for (auto& [classTy, inst] : shard.classes)
+      {
+        live[inst.get()] = LiveInstance{USE_ClassInstance, &inst->deps};
+        liveByUnit[&inst->deps] = inst.get();
+      }
+    }
+    std::vector<std::pair<const void*, uint8_t>> all;
+    all.reserve(live.size());
+    for (auto& [instance, l] : live)
+      all.push_back({instance, l.kind});
+    const size_t chunk = 16384, chunks = (all.size() + chunk - 1) / chunk;
+    std::vector<InstanceNames> parts(chunks);
+    forEachParallel(chunks, [&](size_t c)
+    {
+      for (size_t n = c * chunk; n < std::min(all.size(), (c + 1) * chunk); ++n)
+        parts[c].of(all[n].first, all[n].second, types);
+    });
+    for (InstanceNames& part : parts)
+      take(part);
+  }
+  // Every root's requests and every live instance's, by the target's shard of the index (each thread its own shards).
+  std::vector<Dependencies*> units;
+  for (DeclDependencyShard& shard : declDependencies)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, deps] : shard.map)
+      units.push_back(deps.get());
+  }
+  {
+    std::lock_guard lock(typeDependenciesMutex);
+    for (auto& deps : typeDependencies)
+      units.push_back(deps.get());
+  }
+  for (auto& [instance, l] : live)
+    units.push_back(l.deps);
+  // (each chunk of units sorts its requests by the index's shard, and each shard takes its parts in the chunks' order)
+  const size_t chunk = 8192, chunks = (units.size() + chunk - 1) / chunk;
+  struct Request
+  {
+    const void* target;
+    Dependencies* unit;
+    uint8_t kind;
+  };
+  std::vector<std::vector<std::vector<Request>>> parts(chunks);
+  forEachParallel(chunks, [&](size_t c)
+  {
+    std::vector<std::vector<Request>>& mine = parts[c];
+    mine.resize(std::size(index->shards));
+    for (size_t n = c * chunk; n < std::min(units.size(), (c + 1) * chunk); ++n)
+    {
+      Dependencies* unit = units[n];
+      std::lock_guard l(unit->mutex);
+      for (auto& [kind, what] : unit->list.uses)
+        if (kind == USE_Instance || kind == USE_ClassInstance)
+          mine[&index->shardOf(what) - index->shards].push_back(Request{what, unit, kind});
+    }
+  });
+  forEachParallel(std::size(index->shards), [&](size_t s)
+  {
+    InstanceAskers::Shard& shard = index->shards[s];
+    for (std::vector<std::vector<Request>>& part : parts)
+      for (const Request& r : part[s])
+      {
+        InstanceAskers::Askers& a = shard.map[r.target];
+        a.kind = r.kind;
+        if (a.units.empty() || a.units.back() != r.unit)
+          a.units.push_back(r.unit);
+      }
+  });
+  askers = std::move(index);
+  if (program)
+    instanceAskers[program].store(askers.get(), std::memory_order_release);
+}
+
+void GlobalScope::Impl::forgetAskers()
+{
+  askers.reset();
+  std::lock_guard lock(liveMutex);
+  live.clear();
+  liveByUnit.clear();
+  madeSinceNoted.clear();
+  closureUsers.clear();
+  closuresByFile.clear();
+  memberUsers.clear();
+  forgottenUnits.clear();
+}
+
+// The function instances in the table that ask for instance now (InstanceAskers).
+auto GlobalScope::Impl::functionInstancesAsking(const void* instance) -> std::vector<InstanceRecord*>
+{
+  std::vector<InstanceRecord*> asking;
+  InstanceAskers::Shard& shard = askers->shardOf(instance);
+  std::lock_guard lock(shard.mutex);
+  if (auto it = shard.map.find(instance); it != shard.map.end())
+    for (Dependencies* unit : it->second.units)
+      if (auto owner = liveByUnit.find(unit); owner != liveByUnit.end() && live.at(owner->second).kind == USE_Instance && unit->asksFor(it->second.kind, instance))
+        asking.push_back(static_cast<InstanceRecord*>(const_cast<void*>(owner->second)));
+  return asking;
+}
+
+// Whether a root or an instance in the tables, whatever asks for that one, asks for instance now (InstanceAskers).
+bool GlobalScope::Impl::askedByAny(const void* instance)
+{
+  InstanceAskers::Shard& shard = askers->shardOf(instance);
+  std::lock_guard lock(shard.mutex);
+  auto it = shard.map.find(instance);
+  return it != shard.map.end() && std::any_of(it->second.units.begin(), it->second.units.end(), [&](Dependencies* unit)
+  {
+    return (unit->root || liveByUnit.count(unit)) && unit->asksFor(it->second.kind, instance);
+  });
+}
+
+// Whether a root (a walk, a declared type) asks for instance, itself or through live instances that ask for one another: its askers
+// followed back (InstanceAskers), each as it asks now. known: the answers found, also for the instances the search went through
+// when it found no root (none of them leads to one).
+bool GlobalScope::Impl::askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known)
+{
+  if (auto it = known.find(instance); it != known.end())
+    return it->second;
+  std::vector<const void*> visited{instance};
+  std::unordered_set<const void*> seen{instance};
+  bool reached = false;
+  for (size_t next = 0; next < visited.size() && !reached; ++next)
+  {
+    const void* target = visited[next];
+    if (auto it = known.find(target); it != known.end())
+    {
+      reached = it->second;
+      continue;
+    }
+    InstanceAskers::Shard& shard = askers->shardOf(target);
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(target);
+    if (it == shard.map.end())
+      continue;
+    InstanceAskers::Askers& a = it->second;
+    // Each asker as it asks now: one that no longer asks for it (a walk done again, a record taken) goes, once all are looked at.
+    std::vector<Dependencies*> still;
+    for (Dependencies* unit : a.units)
+    {
+      ++askersLookedAt;
+      if (!unit->asksFor(a.kind, target))
+        continue;
+      if (unit->root)
+      {
+        reached = true;
+        break;
+      }
+      still.push_back(unit);
+      if (auto owner = liveByUnit.find(unit); owner != liveByUnit.end() && seen.insert(owner->second).second)
+        visited.push_back(owner->second);
+    }
+    if (!reached)
+    {
+      std::sort(still.begin(), still.end());
+      still.erase(std::unique(still.begin(), still.end()), still.end());
+      a.units = std::move(still);
+      a.pruned = uint32_t(a.units.size());
+    }
+  }
+  if (reached)
+    known[instance] = true;
+  else
+    for (const void* v : visited)
+      known[v] = false;
+  return reached;
+}
+
 void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
-                                      InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                                      bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                                       std::vector<const Ty*>& droppedClasses)
 {
-  // The instances the old walks asked for that no one asks for now, and what only they asked for: a
-  // build from scratch never makes them. One pass over every unit's recorded uses (in parallel, by
-  // shard) gives the roots (every walk, the files' new ones too, and the declarations' typing) and what
-  // each instance asked for; an instance is used when a root reaches it. (All the files at once: what one
-  // file's old walks asked for that another's asks for now stays, what neither asks for goes, as one file
-  // after another would leave it.)
+  // The instances the old walks asked for that no one asks for now, and what only they asked for: a build from scratch never
+  // makes them. The candidates are those and what they asked for, through the live instances; each is used when a root (a walk,
+  // the files' new ones too, or a declaration's typing) asks for it, itself or through live instances: its askers are followed
+  // back (askedFromARoot, the index of instances' askers), not every unit's requests forward from every root (all the files at
+  // once: what one file's old walks asked for that another's asks for now stays, what neither asks for goes, as one file after
+  // another would leave it).
   auto isInstance = [](uint8_t kind) { return kind == USE_Instance || kind == USE_ClassInstance; };
+  impl->askersLookedAt = 0;
+  impl->instancesTakenOut = 0;
   // (A declaration's typing whose declaration its file no longer has, a local of a body replaced by
   // its edit, is no root: what it asked for is the old body's.)
   std::unordered_set<const ParsedFile*> walkedFiles(files.begin(), files.end());
   std::unordered_set<const Node*> current;
   for (const ParsedFile* file : walkedFiles)
     forEachNode(file->decls, [&](Node* n) { current.insert(n); });
-  std::vector<std::vector<const void*>> rootParts(std::size(impl->declDependencies) + 1);
   std::vector<const void*> staleUses = instances; // the old walks' requests, and those of the declarations they made
   if (!walkedFiles.empty())
   {
     std::lock_guard lock(impl->typeDependenciesMutex);
-    for (auto& [owner, deps] : impl->typeDependencyOwners)
-      if (walkedFiles.count(owner->file) && !current.count(owner))
-      {
-        std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
-          if (isInstance(kind))
-            staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
-        deps->putBackRewrites();
-        deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
-        deps->tidied = true;
-      }
+    for (const ParsedFile* file : walkedFiles)
+      if (auto places = impl->typeOwnersByFile.find(file); places != impl->typeOwnersByFile.end())
+        for (size_t place : places->second)
+          if (auto& [owner, deps] = impl->typeDependencyOwners[place]; !current.count(owner))
+          {
+            std::lock_guard l(deps->mutex);
+            for (auto& [kind, what] : deps->list.uses)
+              if (isInstance(kind))
+                staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
+            deps->putBackRewrites();
+            deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
+            deps->tidied = true;
+          }
   }
-  if (staleUses.empty())
+  // (The instances of a closure the edit took out are looked for below also when no old request is gone: codegen alone made
+  // the instance of a generic lambda converted to a pointer to function. Until 2026-12-14 it stayed when the old walks' requests
+  // were all asked for again, its copy holding the tokens of the version before, and the next edit of its file was a build from
+  // scratch, "a kept node's token has no place in the new version".)
+  if (staleUses.empty() && !closuresGone)
     return; // nothing the old walks or their declarations asked for is gone (and no pass over every unit's uses: kovarex, 2026-11-18)
+  impl->indexAskers();
+  std::unordered_set<const void*> unused;
+  if (!staleUses.empty())
   {
-    // (the stale ones' lists are empty now: what is left are the roots)
-    std::lock_guard lock(impl->typeDependenciesMutex);
-    for (auto& [owner, deps] : impl->typeDependencyOwners)
-    {
-      std::lock_guard l(deps->mutex);
-      for (auto& [kind, what] : deps->list.uses)
-        if (isInstance(kind))
-          rootParts.back().push_back(what);
-    }
-  }
-  forEachParallel(std::size(impl->declDependencies), [&](size_t s)
-  {
-    Impl::DeclDependencyShard& shard = impl->declDependencies[s];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, deps] : shard.map)
-    {
-      std::lock_guard l(deps->mutex);
-      for (auto& [kind, what] : deps->list.uses)
-        if (isInstance(kind))
-          rootParts[s].push_back(what);
-    }
-  });
-  using Edges = std::vector<std::pair<const void*, std::vector<const void*>>>;
-  std::vector<Edges> edgeParts(std::size(impl->instanceShards) + std::size(impl->instShards));
-  forEachParallel(edgeParts.size(), [&](size_t s)
-  {
-    auto add = [&](const void* owner, Dependencies& d)
-    {
-      std::lock_guard l(d.mutex);
-      std::vector<const void*> asked;
-      for (auto& [kind, what] : d.list.uses)
-        if (isInstance(kind))
-          asked.push_back(what);
-      if (!asked.empty())
-        edgeParts[s].push_back({owner, std::move(asked)});
-    };
-    if (s < std::size(impl->instanceShards))
-    {
-      Impl::InstanceShard& shard = impl->instanceShards[s];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        add(record.get(), record->deps);
-    }
-    else
-    {
-      Impl::InstShard& shard = impl->instShards[s - std::size(impl->instanceShards)];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [classTy, inst] : shard.classes)
-        add(inst.get(), inst->deps);
-    }
-  });
-  std::unordered_map<const void*, const std::vector<const void*>*> asks;
-  for (const Edges& part : edgeParts)
-    for (const auto& [owner, asked] : part)
-      asks[owner] = &asked;
-  auto spread = [&](std::vector<const void*> pending, std::unordered_set<const void*>& into)
-  {
-    for (const void* p : pending)
-      into.insert(p);
+    std::unordered_set<const void*> candidates;
+    std::vector<const void*> pending;
+    for (const void* p : staleUses)
+      if (candidates.insert(p).second)
+        pending.push_back(p);
     while (!pending.empty())
     {
       const void* p = pending.back();
       pending.pop_back();
-      if (auto it = asks.find(p); it != asks.end())
-        for (const void* q : *it->second)
-          if (into.insert(q).second)
-            pending.push_back(q);
+      auto it = impl->live.find(p);
+      if (it == impl->live.end())
+        continue; // (one taken out of the tables asks for nothing)
+      Dependencies& d = *it->second.deps;
+      std::lock_guard l(d.mutex);
+      for (auto& [kind, what] : d.list.uses)
+        if (isInstance(kind) && candidates.insert(what).second)
+          pending.push_back(what);
     }
-  };
-  std::unordered_set<const void*> reached, candidates;
-  for (const std::vector<const void*>& part : rootParts)
-    spread(part, reached);
-  spread(staleUses, candidates);
-  std::unordered_set<const void*> unused;
-  for (const void* p : candidates)
-    if (!reached.count(p))
-      unused.insert(p);
+    std::unordered_map<const void*, bool> known;
+    for (const void* p : candidates)
+      if (!impl->askedFromARoot(p, known))
+        unused.insert(p);
+  }
   // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
   // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request).
-  std::unordered_map<const Ty*, bool> goneIn;
-  std::function<bool(const Ty*)> gone = [&](const Ty* t)
-  {
-    if (!t || walkedFiles.empty())
-      return false;
-    if (auto known = goneIn.find(t); known != goneIn.end())
-      return known->second;
-    goneIn[t] = false;
-    bool found = t->kind == TyKind::Lambda && t->decl && walkedFiles.count(t->decl->file) &&
-                 t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->lambda &&
-                 !current.count(static_cast<const ClassDecl*>(t->decl)->lambda);
-    found = found || gone(t->inner);
-    for (const Ty* a : t->args)
-      found = found || gone(a);
-    return goneIn[t] = found;
-  };
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, r] : shard.map)
-    {
-      bool forGone = r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
-                     walkedFiles.count(r->of->file) && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
-      if (!forGone && r->recheck)
+  for (const ParsedFile* file : walkedFiles)
+    if (auto it = impl->closuresByFile.find(file); it != impl->closuresByFile.end())
+      for (auto c = it->second.begin(); c != it->second.end();)
       {
-        forGone = gone(r->recheck->thisType) || gone(r->recheck->lambdaTy);
-        for (const Subst::Pair& p : r->recheck->subst.pairs)
-          forGone = forGone || gone(p.type);
-        if (r->recheck->task)
-          for (const Subst::Pair& p : r->recheck->task->full.pairs)
-            forGone = forGone || gone(p.type);
+        if (current.count(static_cast<const ClassDecl*>(*c)->lambda))
+        {
+          ++c;
+          continue;
+        }
+        if (auto users = impl->closureUsers.find(*c); users != impl->closureUsers.end())
+        {
+          for (const void* instance : users->second)
+            if (impl->live.count(instance))
+              unused.insert(instance);
+          impl->closureUsers.erase(users);
+        }
+        c = it->second.erase(c);
       }
-      if (forGone)
-        unused.insert(r.get());
-    }
-  }
-  for (Impl::InstShard& shard : impl->instShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [classTy, inst] : shard.classes)
-      if (gone(classTy))
-        unused.insert(inst.get());
-  }
   // A class instance's members' bodies go with it (they are not among its recorded requests).
-  std::unordered_set<const Ty*> droppedClassTypes;
-  for (Impl::InstShard& shard : impl->instShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [classTy, inst] : shard.classes)
-      if (unused.count(inst.get()))
-        droppedClassTypes.insert(classTy);
-  }
-  if (!droppedClassTypes.empty())
-    for (Impl::InstanceShard& shard : impl->instanceShards)
+  std::vector<const Ty*> droppedClassTypes;
+  for (const void* p : unused)
+    if (auto it = impl->live.find(p); it != impl->live.end() && it->second.kind == USE_ClassInstance)
+      droppedClassTypes.push_back(static_cast<const Impl::Instantiation*>(p)->classTy);
+  for (const Ty* t : droppedClassTypes)
+    if (auto users = impl->memberUsers.find(t); users != impl->memberUsers.end())
     {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, r] : shard.map)
-        if (r->recheck && r->recheck->member && r->recheck->thisType && r->recheck->thisType->kind == TyKind::Pointer &&
-            droppedClassTypes.count(impl->types.unqualified(r->recheck->thisType->inner)))
-          unused.insert(r.get());
+      for (const void* instance : users->second)
+        if (impl->live.count(instance))
+          unused.insert(instance);
+      impl->memberUsers.erase(users);
+    }
+  std::vector<Impl::InstanceRecord*> unusedFunctions;
+  std::vector<Impl::Instantiation*> unusedClasses;
+  for (const void* p : unused)
+    if (auto it = impl->live.find(p); it != impl->live.end())
+    {
+      if (it->second.kind == USE_Instance)
+        unusedFunctions.push_back(static_cast<Impl::InstanceRecord*>(const_cast<void*>(p)));
+      else
+        unusedClasses.push_back(static_cast<Impl::Instantiation*>(const_cast<void*>(p)));
     }
   // Out of the tables (kept: their addresses stay theirs), with their statistics and errors; the
   // report's counts lose what each added (not codegen's own, which the report never counted).
   std::unordered_set<const void*> drop;
   const size_t instancesBefore = impl->droppedInstances.size(), classesBefore = impl->droppedClasses.size();
-  for (Impl::InstanceShard& shard : impl->instanceShards)
+  impl->instancesTakenOut = unusedFunctions.size() + unusedClasses.size();
+  for (Impl::InstanceRecord* r : unusedFunctions)
   {
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.map.begin(); it != shard.map.end();)
-      if (unused.count(it->second.get()))
-      {
-        Impl::InstanceRecord* r = it->second.get();
-        if (!r->late)
-        {
-          dropped.bodies += (r->counted & 1) != 0;
-          dropped.functions += (r->counted & 2) != 0;
-        }
-        if (r->of)
-          templates.push_back(r->of);
-        if (r->recheck && r->recheck->source)
-          templates.push_back(r->recheck->source);
-        // The classes and enumerations its body declares go with it (localTypesOfCopy): the instance asked for again is a new
-        // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
-        // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
-        // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
-        localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
-        drop.insert(r);
-        impl->droppedInstances.push_back(std::move(it->second));
-        it = shard.map.erase(it);
-        Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-      }
-      else
-        ++it;
+    if (!r->late)
+    {
+      dropped.bodies += (r->counted & 1) != 0;
+      dropped.functions += (r->counted & 2) != 0;
+    }
+    if (r->of)
+      templates.push_back(r->of);
+    if (r->recheck && r->recheck->source)
+      templates.push_back(r->recheck->source);
+    // The classes and enumerations its body declares go with it (localTypesOfCopy): the instance asked for again is a new
+    // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
+    // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
+    // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
+    localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
+    drop.insert(r);
+    impl->takeOutInstance(r);
   }
-  for (Impl::InstShard& shard : impl->instShards)
+  for (Impl::Instantiation* c : unusedClasses)
   {
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.classes.begin(); it != shard.classes.end();)
-      if (unused.count(it->second.get()))
-      {
-        Impl::Instantiation* c = it->second.get();
-        if (!c->late && c->counted)
-          ++dropped.classes;
-        if (c->classTy && c->classTy->decl)
-          templates.push_back(c->classTy->decl);
-        if (c->classTy)
-          droppedClasses.push_back(c->classTy);
-        drop.insert(c);
-        impl->droppedClasses.push_back(std::move(it->second));
-        it = shard.classes.erase(it);
-      }
-      else
-        ++it;
+    if (!c->late && c->counted)
+      ++dropped.classes;
+    if (c->classTy && c->classTy->decl)
+      templates.push_back(c->classTy->decl);
+    if (c->classTy)
+    {
+      droppedClasses.push_back(c->classTy);
+      std::lock_guard taken(impl->takenOutMutex);
+      impl->droppedClassTypes.insert(c->classTy);
+    }
+    drop.insert(c);
+    impl->takeOutClass(c);
   }
+  if (!drop.empty())
   {
     std::lock_guard lock(impl->instanceStatsMutex);
-    auto& list = impl->instanceContributions;
-    list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; }), list.end());
+    std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; });
   }
   // (this call's are the last ones in the dropped lists, which keep every edit's)
   std::unordered_set<const void*> units;
@@ -5453,7 +6629,11 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       impl->instanceLambdaErrors.erase(r->lambda);
     impl->forgetConstRuns(r->body, r->lambda);
   }
+  if (!impl->program)
+    impl->forgetAskers();
 }
+
+std::pair<size_t, size_t> GlobalScope::lastDrop() const { return {impl->instancesTakenOut, impl->askersLookedAt}; }
 
 GlobalScope::DependencyStats GlobalScope::dependencyStats()
 {
@@ -5528,6 +6708,7 @@ std::vector<std::string> GlobalScope::accessReport(const std::vector<ParsedFile*
   {
     std::lock_guard lock(impl->accessMutex);
     out.insert(out.end(), impl->accessFriendUses.begin(), impl->accessFriendUses.end());
+    out.insert(out.end(), impl->accessAudienceUses.begin(), impl->accessAudienceUses.end());
     for (const auto& [message, v] : impl->accessViolations)
     {
       out.push_back(message);
@@ -5545,7 +6726,8 @@ std::vector<std::string> GlobalScope::accessReport(const std::vector<ParsedFile*
     summary = "access: " + std::to_string(impl->accessViolations.size()) + " uses of private or protected members their code may not name (" +
               list(byGroup) + "; " + std::to_string(impl->accessViolations.size() - protectedUses) + " private, " + std::to_string(protectedUses) +
               " protected; " + list(byKind) + "), " + std::to_string(impl->accessFriendUses.size()) + " more that " +
-              std::to_string(impl->accessFriendsUsed.size()) + " of the " + std::to_string(counts.friends) + " friend declarations allow\n";
+              std::to_string(impl->accessFriendsUsed.size()) + " of the " + std::to_string(counts.friends) + " friend declarations allow, " +
+              std::to_string(impl->accessAudienceUses.size()) + " more that the audiences of class labels allow\n";
   }
   for (const auto& [group, n] : counts.byGroup)
     summary += "structs (" + group + "): " + std::to_string(n[0]) + " structs and " + std::to_string(n[1]) + " classes; " +

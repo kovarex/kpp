@@ -1,0 +1,44 @@
+// A source file's unnamed namespace that holds a using-directive loses its braces as any other: the directive goes, the
+// names it finds are written qualified, and its declarations are the file's own, `private` (another file has a Side, a
+// limit and an Own of its own). The code after it, in the namespace around it, finds the directive's names too, in a later
+// block of that namespace as well ([namespace.unnamed] 1, [namespace.udir] 4), and so it does after an inline namespace's.
+// OpenImageIO's formatspec.cpp says `namespace { using namespace pugi; ... }`, Blender's libocio_gpu_shader_binder.cc
+// `using namespace OCIO_NAMESPACE;`: until 2026-12-22 the names after it stayed bare, 16 errors of kpp's check, and the
+// namespace kept its braces, its names the program's; at a file's top level its declarations were `private` in it, a
+// parse error.
+
+private i32 Side(const shapes::Square& s) { return s.side; }
+private const i32 limit = 4;
+private struct Own
+{
+  i32 x = 1;
+};
+
+i32 Outside(shapes::Square s) { return Side(s) + shapes::Twice(s.side); }
+
+namespace app {
+private colors::Color Mixed(colors::Color a, colors::Color b)
+{
+  std::Vector<i32> parts = {i32(a), i32(b)};
+  return colors::Blend(a, colors::Color(parts[1]));
+}
+
+colors::Color Both() { return Mixed(colors::Red, colors::Blue); }
+}
+
+namespace app {
+inline namespace v2 {
+}
+
+i32 After(const std::String& text)
+{
+  colors::Color c = colors::Red;
+  return i32(colors::Blend(c, c)) + shapes::Twice(i32(text.size()));
+}
+}
+
+i32 main()
+{
+  Own own;
+  return Outside(shapes::Square()) == 9 && limit + own.x == 5 && app::Both() == colors::Color(3) && app::After("abc") == 7 && OthersSide() == 70 ? 0 : 1;
+}

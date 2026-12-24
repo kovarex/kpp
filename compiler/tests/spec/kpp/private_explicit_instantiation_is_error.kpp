@@ -1,0 +1,13 @@
+// spec: `private` is for a declaration that declares a name (design.md 15), and an explicit instantiation declares none: the word on one is an error, of a class's as of a static data member's and with a list as without
+// factorio: none
+// error: private_explicit_instantiation_is_error.kpp:9: error: private is for a declaration that declares a name, and an explicit instantiation declares none (design.md 15)
+// error: private_explicit_instantiation_is_error.kpp:10: error: private is for a declaration that declares a name, and an explicit instantiation declares none (design.md 15)
+// error: private_explicit_instantiation_is_error.kpp:11: error: private is for a declaration that declares a name, and an explicit instantiation declares none (design.md 15)
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = 3;
+template <typename T> i32 twice(T x) { return i32(x) * 2; }
+private template struct Registry<i32>;
+private(main) template i32 Registry<i64>::loaded;
+private template i32 twice<i32>(i32 x);
+
+i32 main() { return Registry<i32>::loaded; }

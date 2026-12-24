@@ -223,8 +223,13 @@ inline std::string withStyleEmptyLinesOnce(const std::string& text)
       char ch = code[i][j];
       if (ch == '{')
       {
+        // (a block in code, an initializer's row, has no empty lines around it to put right: its head is not read)
+        if (!opens.empty() && !opens.back().declarations)
+        {
+          opens.push_back({i, false, i, false});
+          continue;
+        }
         size_t head = headOf(lines, code, i, j);
-        bool enclosingDeclarations = opens.empty() || opens.back().declarations;
         std::string headCode, headText;
         for (size_t k = head; k <= i; ++k)
           headCode += (k > head ? " " : "") + code[k], headText += (k > head ? " " : "") + lines[k];
@@ -262,7 +267,7 @@ inline std::string withStyleEmptyLinesOnce(const std::string& text)
           for (size_t c = 0; c < (k == i ? j : code[k].size()); ++c)
             parens += code[k][c] == '(' ? 1 : code[k][c] == ')' ? -1 : 0;
         bool definition = parens <= 0 && (own || trimmed(std::string_view(code[i]).substr(0, j)).empty());
-        opens.push_back({i, enclosingDeclarations && own, head, definition});
+        opens.push_back({i, own, head, definition});
       }
       else if (ch == '}' && !opens.empty())
       {
@@ -382,8 +387,22 @@ inline std::string withSlipsSpelledOut(const std::string& text)
       std::string_view above = trimmed(code[previousCode]);
       if (above.substr(0, 1) == "}")
         above = trimmed(above.substr(1));
-      bool header = (word(above, 0, "if") || (word(above, 0, "else") && word(trimmed(above.substr(4)), 0, "if"))) && endsWith(above, ")") &&
-                    above.find("constexpr") == std::string_view::npos;
+      // (the line is the head whole: its last `)` closes the condition. `if (enabled) write(1,` over lines that macros
+      // left empty ends with `)` too, and its `;` ends the call)
+      std::string_view head = word(above, 0, "else") ? trimmed(above.substr(4)) : above;
+      bool header = false;
+      if (word(head, 0, "if") && trimmed(head.substr(2)).substr(0, 1) == "(")
+      {
+        int depth = 0;
+        for (size_t k = head.find('('); k < head.size(); ++k)
+          if (head[k] == '(')
+            ++depth;
+          else if (head[k] == ')' && --depth == 0)
+          {
+            header = k + 1 == head.size();
+            break;
+          }
+      }
       if (header || above == "else")
       {
         size_t at = code[i].find(';');
@@ -471,7 +490,8 @@ inline std::string withOneLiners(const std::string& input)
     return false;
   };
   // Whether line i's `;` alone is an empty statement or declaration: the code above it ends with `;` or `{`, or
-  // with a `}` whose `{` opens no class, struct, union or enum, no initializer (`= {`) and no lambda (`= [...]`).
+  // with a `}` whose `{` opens no class, struct, union or enum, no initializer (`= {`), no lambda (`= [...]`) and no
+  // braces of an expression (`= Text{}`, Unreal's MetasoundMathNodes.cpp, whose `;` two lines below went until 2026-12-22).
   auto emptyStatement = [&](size_t i)
   {
     size_t p = i;
@@ -496,8 +516,17 @@ inline std::string withOneLiners(const std::string& input)
           for (size_t m = head; m <= k; ++m)
             headCode += (m > head ? " " : "") + (m == k ? code[m].substr(0, j) : code[m]);
           std::string_view h = trimmed(headCode);
+          // (a type's name before the braces, where a block's `{` follows a `)`, a namespace's name, a result's type or
+          // one of these words)
+          size_t word = h.size();
+          while (word > 0 && isIdentChar(h[word - 1]))
+            --word;
+          std::string_view last = h.substr(word);
+          bool typeName = (!last.empty() || endsWith(h, ">")) && last != "else" && last != "do" && last != "try" && last != "const" &&
+                          last != "volatile" && last != "noexcept" && last != "override" && last != "final" && last != "mutable" &&
+                          !hasWord(h, "namespace") && !hasWord(h, "requires") && h.find(") ->") == std::string_view::npos;
           return !(hasWord(h, "class") || hasWord(h, "struct") || hasWord(h, "union") || hasWord(h, "enum") || endsWith(h, "=") ||
-                   endsWith(h, "return") || h.find("= [") != std::string_view::npos || h.find("=[") != std::string_view::npos);
+                   typeName || h.find("= [") != std::string_view::npos || h.find("=[") != std::string_view::npos);
         }
     return false;
   };
@@ -542,7 +571,13 @@ inline std::string withOneLiners(const std::string& input)
       for (size_t j = 0; j < code[i].size(); ++j)
         if (code[i][j] == '{')
         {
-          bool enclosingCode = !stack.empty() && stack.back();
+          // (what a block of code holds is code, whatever its head: an initializer's rows, each of whose heads goes back to
+          // the initializer's start, took a minute in Blender's eevee_lut.cc, a table of 4.5 MB)
+          if (!stack.empty() && stack.back())
+          {
+            stack.push_back(true);
+            continue;
+          }
           size_t head = headOf(lines, code, i, j);
           std::string headCode;
           for (size_t k = head; k <= i; ++k)
@@ -551,7 +586,7 @@ inline std::string withOneLiners(const std::string& input)
           bool declarations = hasWord(h, "class") || hasWord(h, "struct") || hasWord(h, "union") || hasWord(h, "enum") ||
                               hasWord(h, "namespace") || hasWord(h, "extern") || h.empty() || startsWithKeyword(h, {"if"});
           // (an `if constexpr` block at declaration scope holds declarations; one in a body, code)
-          stack.push_back(enclosingCode || !declarations);
+          stack.push_back(!declarations);
         }
         else if (code[i][j] == '}' && !stack.empty())
           stack.pop_back();

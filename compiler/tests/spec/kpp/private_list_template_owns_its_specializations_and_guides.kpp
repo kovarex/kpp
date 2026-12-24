@@ -1,0 +1,121 @@
+// spec: a template private to a list of functions and classes (design.md 15) has its file's unmarked specializations, partial ones and deduction guides, and a listed template's code is of the audience in each of its instances, whichever file makes them, in its specializations, what one alone declares too, and in its guides; `16 | 97 | 106 103 6 3.75 | 11 11 22 12 23 13 24 | 16 36 4 | 10 4 104`
+// factorio: none
+struct Kind { i32 k = 1; };
+
+// (a template private to a list, its guides)
+private(sizes) template <class T> struct Box
+{
+  Box(T value) : value(value) {}
+
+  T value;
+};
+Box(i32) -> Box<i64>;
+Box(Kind) -> Box<Kind>;
+private(Crate, sizes) template <class T> struct Crate
+{
+  Crate(T value) : value(value) {}
+
+  T value;
+};
+Crate(i32) -> Crate<i64>;
+
+i32 sizes()
+{
+  Box box(3);
+  Crate crate(4);
+  return i32(sizeof(box) + sizeof(crate));
+}
+
+// (its specializations)
+private(traits) template <typename T> struct Traits { static i32 size() { return 1; } };
+template <> struct Traits<i32> { static i32 size() { return 32; } };
+template <typename T> struct Traits<T*> { static i32 size() { return 64; } };
+
+i32 traits() { return Traits<i32>::size() + Traits<f32>::size() + Traits<u8*>::size(); }
+
+// (names for a class template and a function template)
+private(Scaled, triple) template <typename T> T scale(T x) { return x + x; }
+private(Scaled, triple) const i32 OFFSET = 100;
+
+// (names for what its specializations alone declare, defined out of them)
+private(Query) const i32 START = 11;
+template <typename T> struct Query { static i32 plain() { return START; } };
+template <typename T>
+struct Query<T*>
+{
+  static i32 first;
+
+  i32 value() const;
+};
+template <typename T> i32 Query<T*>::first = START;
+template <typename T> i32 Query<T*>::value() const { return START + This::first; }
+template <>
+struct Query<u8>
+{
+  struct Result
+  {
+    static i32 first;
+
+    i32 value() const;
+  };
+};
+i32 Query<u8>::Result::first = START + 1;
+i32 Query<u8>::Result::value() const { return START + This::first; }
+template <typename T>
+struct Query<T&>
+{
+  struct Result
+  {
+    static i32 first;
+
+    i32 value() const;
+  };
+};
+template <typename T> i32 Query<T&>::Result::first = START + 2;
+template <typename T> i32 Query<T&>::Result::value() const { return START + This::first; }
+
+// (names for a class template's guides: a parameter's type, a constraint, a constant parameter's type, the class it gives)
+private(Held, Deduced) enum class Mode : u8 { Narrow, Wide };
+private(Deduced) template <typename T> concept Small = sizeof(T) <= 4;
+private(Deduced, main) struct Tag { i64 pad = 0; };
+template <typename T, Mode M = Mode::Narrow> struct Held { T value = {}; };
+template <typename T, typename U = i8>
+struct Deduced
+{
+  Deduced(T value) : value(value) {}
+  static Held<i32, Mode::Wide> wide() { return {}; }
+
+  T value;
+  U other = {};
+};
+template <Small U> Deduced(U*) -> Deduced<Tag*, U>;
+Deduced(f64) -> Deduced<f64, Tag>;
+template <Mode M> Deduced(Held<i32, M>) -> Deduced<Held<i32, M>, std::Array<i32, M == Mode::Wide ? 8 : 1>>;
+
+private(Counted, make) template <typename T> concept Word = sizeof(T) <= 4;
+private(Counted) template <typename T> struct Default { static T value() { return T(7); } };
+private(Counted, make) struct Exact {};
+template <Word T, typename D = Default<T>>
+struct Counted
+{
+  Counted(T v, Exact) : v(v) {}
+  Counted(T v) : v(v + D::value()) {}
+
+  T v;
+};
+
+int main()
+{
+  std::print(sizes(), " | ", traits(), " | ");
+  printInstances();
+  std::print(Query<i32>::plain(), " ", Query<i32*>::first, " ", Query<i8*>().value(), " ");
+  std::print(Query<u8>::Result::first, " ", Query<u8>::Result().value(), " ");
+  std::print(Query<i32&>::Result::first, " ", Query<i8&>::Result().value(), " | ");
+  Deduced first(2.5);
+  Deduced second(Deduced<i32>::wide());
+  Deduced third(i16(3));
+  std::print(sizeof(first), " ", sizeof(second), " ", sizeof(third), " | ");
+  Counted counted(3);
+  std::println(counted.v, " ", make(4), " ", make(4.5));
+  return 0;
+}

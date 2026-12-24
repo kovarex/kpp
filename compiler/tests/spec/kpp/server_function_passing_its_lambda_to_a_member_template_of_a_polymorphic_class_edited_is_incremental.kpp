@@ -1,0 +1,104 @@
+// spec: a compile server's builds after an edit of a function that passes its lambda to a member function template of a polymorphic class (a test's `scenario.updateUntil([&]() { ... })`) are built from the kept program, codegen too: the instance made for the old lambda's closure goes and the new one is made, as for any other class's member template, since no vtable names a member function template (issue #523: every edit of such a test of the game's generated the whole program, about 2.5 s on 32 threads, in each check the language server ran while one typed)
+// steps: incremental
+//--- step: the program
+class Scenario
+{
+public:
+  virtual ~Scenario() {}
+  virtual void tick() { this.ticks += 1; }
+
+  template<typename F>
+  i32 updateUntil(F done)
+  {
+    while (!done())
+      this.tick();
+    return this.ticks;
+  }
+
+  i32 ticks = 0;
+};
+
+i32 main()
+{
+  Scenario scenario;
+  std::println(scenario.updateUntil([&]() { return scenario.ticks == 3; }));
+  return 0;
+}
+// expect: 3
+//--- step: the lambda's body edited
+class Scenario
+{
+public:
+  virtual ~Scenario() {}
+  virtual void tick() { this.ticks += 1; }
+
+  template<typename F>
+  i32 updateUntil(F done)
+  {
+    while (!done())
+      this.tick();
+    return this.ticks;
+  }
+
+  i32 ticks = 0;
+};
+
+i32 main()
+{
+  Scenario scenario;
+  std::println(scenario.updateUntil([&]() { return scenario.ticks == 5; }));
+  return 0;
+}
+// expect: 5
+//--- step: a line added to the function, before the call
+class Scenario
+{
+public:
+  virtual ~Scenario() {}
+  virtual void tick() { this.ticks += 1; }
+
+  template<typename F>
+  i32 updateUntil(F done)
+  {
+    while (!done())
+      this.tick();
+    return this.ticks;
+  }
+
+  i32 ticks = 0;
+};
+
+i32 main()
+{
+  Scenario scenario;
+  scenario.tick();
+  std::println(scenario.updateUntil([&]() { return scenario.ticks == 5; }));
+  return 0;
+}
+// expect: 5
+//--- step: a second lambda passed to it
+class Scenario
+{
+public:
+  virtual ~Scenario() {}
+  virtual void tick() { this.ticks += 1; }
+
+  template<typename F>
+  i32 updateUntil(F done)
+  {
+    while (!done())
+      this.tick();
+    return this.ticks;
+  }
+
+  i32 ticks = 0;
+};
+
+i32 main()
+{
+  Scenario scenario;
+  scenario.tick();
+  std::println(scenario.updateUntil([&]() { return scenario.ticks == 5; }), " ", scenario.updateUntil([&]() { return scenario.ticks >= 7; }));
+  return 0;
+}
+// expect: 5 7

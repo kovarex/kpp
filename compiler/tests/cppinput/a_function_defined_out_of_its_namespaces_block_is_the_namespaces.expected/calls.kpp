@@ -1,0 +1,7 @@
+namespace outer
+{
+// The global one: no file that this one reads declares outer's or inner's.
+i32 calls() { return ::matchOf(1); }
+template <class T> i32 called(const T& value) { using ::matchOf; return matchOf(value); }
+i32 dependent() { return called(2); }
+}

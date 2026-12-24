@@ -1,0 +1,47 @@
+// spec: a std::Function takes only a callable whose result converts to its own: of overloads that take Functions of other results, the call picks the one the lambda's, generic lambda's, function's or function object's result converts to, and isConvertible and isInvocableR say so; a Function of void takes any result ([func.wrap.func.con], Lvalue-Callable)
+// found 2026-12-20 converting OpenColorIO for Blender: GradingPrimaryOpGPU.cpp's AddUniform overloads take a std::function<double()> and a std::function<const Float3&()>, "is ambiguous"
+struct Three
+{
+  f32 v[3] = {1, 2, 3};
+};
+
+struct Curve
+{
+  Three three;
+  bool bypass = true;
+
+  const Three& getThree() const { return this.three; }
+  bool getBypass() const { return this.bypass; }
+};
+
+struct Gives
+{
+  Three operator()() const { return Three{{7, 8, 9}}; }
+};
+
+void add(const std::Function<double()>& getter) { std::println("double ", getter()); }
+void add(const std::Function<const Three&()>& getter) { std::println("three ", getter().v[1]); }
+void run(const std::Function<void()>& action) { action(); }
+double half() { return 0.5; }
+
+auto anything = [](auto&&...) -> decltype(auto) { return true; };
+static_assert(std::isInvocableR<bool, decltype(anything)>);
+static_assert(!std::isInvocableR<Three, decltype(anything), i32>);
+static_assert(std::isConvertible<decltype(anything), std::Function<bool(i32)>>);
+static_assert(!std::isConvertible<decltype(anything), std::Function<Three()>>);
+static_assert(!std::isConvertible<Gives, std::Function<bool()>>);
+static_assert(std::isConvertible<Gives, std::Function<Three()>>);
+static_assert(std::isConvertible<Gives, std::Function<void()>>);
+
+i32 main()
+{
+  Curve curve;
+  add([]() { return 2; });
+  add([&curve]() -> const Three& { return curve.three; });
+  add(half);
+  add([bound0 = &Curve::getThree, bound1 = &curve](auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1); });
+  add([bound0 = &Curve::getBypass, bound1 = &curve](auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1); });
+  run([]() { return Three(); });
+  run(anything);
+  return 0;
+}

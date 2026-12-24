@@ -1,0 +1,21 @@
+// spec: an override that returns another type than the function it overrides is an error, as in C++ ([class.virtual] 8), unless both return a pointer or a reference to a class and the override's class derives from the other's (covariant: classes/covariant_override_*). It was not: a call through the base read the override's result as the base's type, silently (an override returning i64 for an i32 one: 5000000001 read as 705032705)
+// error: override_returning_another_type_is_error.kpp:12: error: id returns int64 and overrides Base::id, which returns int32 (line 6): an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the class that one does
+class Base
+{
+public:
+  virtual i32 id() = 0;
+};
+
+class Derived : public Base
+{
+public:
+  i64 id() override { return 5000000001; }
+};
+
+int main()
+{
+  Derived d;
+  Base& b = d;
+  std::println(b.id(), " ", d.id());
+  return 0;
+}

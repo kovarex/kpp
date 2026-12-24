@@ -9,7 +9,7 @@ struct EnumPropertyItem {
   const char *identifier;
 };
 
-const EnumPropertyItem rotate_method_items[] = {
+private const EnumPropertyItem rotate_method_items[] = {
     {0, "ANY"},
     {1, "CARDINAL"},
 
@@ -17,7 +17,7 @@ const EnumPropertyItem rotate_method_items[] = {
     {3, "AXIS_ALIGNED_X"},
     {0, nullptr},
 };
-const auto ROTATE_METHOD_AXIS_ALIGNED_OFFSET = 2;
+private const auto ROTATE_METHOD_AXIS_ALIGNED_OFFSET = 2;
 
 const EnumPropertyItem *aligned_items() { return rotate_method_items + ROTATE_METHOD_AXIS_ALIGNED_OFFSET; }
 

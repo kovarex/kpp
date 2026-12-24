@@ -1,0 +1,3 @@
+#define __cplusplus 202002L
+#define TOOL_CORE_DEFAULT 7
+#define TOOL_SCALE 0.5

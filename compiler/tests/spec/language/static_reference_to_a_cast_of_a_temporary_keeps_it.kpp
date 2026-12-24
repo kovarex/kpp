@@ -1,0 +1,45 @@
+// spec: a reference of static storage bound to a cast to a reference of an object that the expression makes keeps that object to the program's end, as one bound to the object itself does: a global, a static local, one bound to its base part or through a C cast
+// factorio: none; until 2026-12-22 the object ended with the initializer and the reference referred to a destroyed one, silently
+struct Text
+{
+  Text(i32 length) : length(length) {}
+
+  ~Text()
+  {
+    std::println("destroyed ", this.length);
+    this.length = -1;
+  }
+
+  i32 length = 0;
+};
+
+struct Title : Text
+{
+  Title(i32 length) : Text(length), note(length + 100) {}
+
+  Text note;
+};
+
+Text makeText(i32 length) { return Text(length); }
+Title makeTitle(i32 length) { return Title(length); }
+
+const Text& global = static_cast<const Text&>(makeText(1));
+const Text& globalPart = static_cast<const Text&>(makeTitle(2));
+
+void read()
+{
+  static const Text& kept = static_cast<const Text&>(makeText(3));
+  static const Text& part = static_cast<const Text&>(makeTitle(4));
+  static Text&& old = (Text&&)makeText(5);
+  std::println(kept.length, " ", part.length, " ", old.length);
+  ++old.length;
+}
+
+i32 main()
+{
+  std::println("main");
+  std::println(global.length, " ", globalPart.length);
+  read();
+  read();
+  return 0;
+}

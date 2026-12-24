@@ -1,0 +1,8 @@
+// spec: a name `private(library)` declares is not found outside its library (design.md 15): a scoped library's, written `zlib::name` in the program, and the program's, in an unscoped library's file, are errors that name the library
+// factorio: none
+// error: private_library_name_from_another_library_is_error.kpp:7: error: 'zlib::Window' is private to library zlib
+// error: private_library_name_from_another_library_is_error.kpp:8: error: 'zlib::inner' is private to library zlib
+// error: U.kpp:1: error: 'programOnly' is private to the program's files
+private(library) i32 programOnly() { return 9; }
+zlib::Window window;
+int main() { return zlib::inner() + dspApi(); }

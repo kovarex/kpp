@@ -187,6 +187,27 @@ bool errorsInBodies(const ParsedFile& parsed, const std::vector<Body>& bodies)
   return true;
 }
 
+// Whether the lists of functions and classes that audiences are in a file's two versions (ParsedFile::audienceLists, design.md
+// 15) are the same, in order: its declarations, those kept and those the new parse adds, name them by their numbers. One on a
+// label of a class in a function's body goes with that body, which only a build from scratch follows.
+bool sameAudienceLists(const ParsedFile& old, const ParsedFile& now)
+{
+  auto inBody = [](const ParsedFile::AudienceList& list)
+  {
+    for (const Decl* d = list.in; d; d = d->parent)
+      if (d->kind == NodeKind::FunctionDecl)
+        return true;
+    return false;
+  };
+  auto same = [&](const ParsedFile::AudienceList& a, const ParsedFile::AudienceList& b)
+  {
+    return a.written() == b.written() && !inBody(a) && !inBody(b);
+  };
+  return std::equal(old.audienceLists.begin(), old.audienceLists.end(), now.audienceLists.begin(), now.audienceLists.end(), same);
+}
+
+const char* const listsChanged = "the lists of functions and classes that audiences are changed (private(Inserter::update, Belt), design.md 15)";
+
 bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::string& why)
 {
   const ParsedFile& old = *kept.parsed[i];
@@ -202,6 +223,9 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
   out.parsed->path = old.path;
   out.parsed->index = old.index;
   out.parsed->lambdaTag = old.lambdaTag;
+  out.parsed->package = old.package;
+  out.parsed->packageRoot = old.packageRoot;
+  out.parsed->audience = old.audience;
   out.parsed->isLibrary = old.isLibrary;
   out.parsed->thisReference = old.thisReference;
   out.parsed->library = old.library;
@@ -209,6 +233,8 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
   parseFile(out.tokens, out.text, *kept.symbols, *out.parsed, dialectOfPath(out.parsed->path), &kept.options.configValues);
   if (out.lexed.errorCount)
     return why = "the new text has lexical errors", false;
+  if (!sameAudienceLists(old, *out.parsed))
+    return why = listsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   if (!collectBodies(old.decls, oldTokens, false, out.oldBodies))
@@ -350,8 +376,8 @@ void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::
         out.push_back({static_cast<FunctionDecl*>(d), container, templated});
         break;
       case NodeKind::VariableDecl:
-        if (members && container && container->kind == NodeKind::ClassDecl)
-          members->push_back({static_cast<VariableDecl*>(d), static_cast<ClassDecl*>(container), inTemplate});
+        if (members && (!container || container->kind == NodeKind::ClassDecl || container->kind == NodeKind::NamespaceDecl))
+          members->push_back({static_cast<VariableDecl*>(d), container, templated});
         break;
       default:
         break;
@@ -430,6 +456,71 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     setNumber(d, it->second.number);
     return true;
   };
+  // The instances' copies of the file's nodes, and which are of what the edit replaced or took out (old): not the new
+  // version's, their tokens are not mapped. A template's instance whose body is copied anew (staleSources), one of a declaration
+  // taken out (skip), and a generic lambda's call operator whose closure is a node of a replaced body or of a declaration taken
+  // out, or of an old copy (a generic lambda in a function template's instance, or in a generic lambda): its record goes once
+  // nothing asks for it (dropUnusedInstances; the new version's lambda is another closure, with records of its own). Until
+  // 2026-12-14 such a lambda's copy was mapped as a kept node: an edit inside a generic lambda (`x * 2` -> `x * 3`), or a
+  // function holding one taken out, was "a kept node's token has no place in the new version", a build from scratch, and a
+  // function holding one whose result type changed was "a lambda or a local type was renumbered" (the old closure took the name
+  // of the new function's), codegen in full. And a copy of a declaration an old copy holds: a class declared in a function's
+  // body is the copy's own class (localTypesOfCopy), so the copy of its data member's default initializer that constant
+  // evaluation of the copy read (Walker's constInitializerOf), or a copy of its member function's body the evaluator ran, is of
+  // the old copy's member. Until 2026-12-14 those were mapped as kept nodes: an edit of the initializer (`i32 n = 0;` -> `= 1;`
+  // in a constexpr function's local class) was "a kept node's token has no place in the new version" (the edit fuzzer, seed 131).
+  std::vector<std::pair<Node*, const Decl*>> copies;
+  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source) { copies.push_back({copy, source}); });
+  std::vector<bool> old(copies.size(), false);
+  {
+    auto closureOf = [](Node* copy) -> Decl*
+    {
+      return copy->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(copy)->closure : nullptr;
+    };
+    std::vector<size_t> found;
+    for (size_t c = 0; c < copies.size(); ++c)
+    {
+      auto [copy, source] = copies[c];
+      if (Decl* closure = closureOf(copy); closure && skip.count(closure))
+        kept.closureInstancesGone = true;
+      else if (!staleSources.count(source) && !(source && skip.count(const_cast<Decl*>(source))))
+        continue;
+      old[c] = true;
+      found.push_back(c);
+    }
+    // (then the copies of what the old copies hold, until no more are found: a lambda's whose closure is theirs, one whose
+    // source is a declaration of theirs)
+    std::unordered_set<const Node*> inOld;
+    while (!found.empty())
+    {
+      bool left = false;
+      for (size_t c = 0; c < copies.size() && !left; ++c)
+        left = !old[c];
+      if (!left)
+        break;
+      for (size_t c : found)
+        forEachNode(copies[c].first, [&](Node* n)
+        {
+          if (Decl* closure = closureOf(n))
+            inOld.insert(closure);
+          else if (n->kind >= NodeKind::NamespaceDecl && n->kind <= NodeKind::ImportDecl)
+            inOld.insert(n);
+        });
+      found.clear();
+      for (size_t c = 0; c < copies.size(); ++c)
+      {
+        if (old[c])
+          continue;
+        auto [copy, source] = copies[c];
+        if (Decl* closure = closureOf(copy); closure && inOld.count(closure))
+          kept.closureInstancesGone = true;
+        else if (!(source && inOld.count(source)))
+          continue;
+        old[c] = true;
+        found.push_back(c);
+      }
+    }
+  }
   bool renumbered = false;
   auto followNumbers = [&](Node* n, std::unordered_map<uint32_t, uint32_t>& occurrences)
   {
@@ -449,13 +540,12 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
         followNumbers(n, occurrences);
     });
   }
-  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source)
-  {
-    if (staleSources.count(source))
-      return;
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    forEachNode(copy, [&](Node* n) { followNumbers(n, occurrences); });
-  });
+  for (size_t c = 0; c < copies.size(); ++c)
+    if (!old[c])
+    {
+      std::unordered_map<uint32_t, uint32_t> occurrences;
+      forEachNode(copies[c].first, [&](Node* n) { followNumbers(n, occurrences); });
+    }
   if (renamed)
     return why = "an anonymous class or enumeration was renumbered (its name is its number in the file)", false;
   if (renumbered)
@@ -580,13 +670,12 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       for (Decl* m : static_cast<ClassDecl*>(n)->absentMembers)
         forEachNode(m, remap);
   });
-  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source)
-  {
-    if (staleSources.count(source))
-      return;
-    forEachNode(copy, remap);
-    forEachNode(copy, remapHidden);
-  });
+  for (size_t c = 0; c < copies.size(); ++c)
+    if (!old[c])
+    {
+      forEachNode(copies[c].first, remap);
+      forEachNode(copies[c].first, remapHidden);
+    }
   // A kept closure's parent is the declaration its lambda is written in, and once its function is emitted from a private copy
   // (privateInstance, whose copy keeps the closures: InstanceCopier::keepClosures), that copy's, which no walk of the file
   // reaches. Its tokens move with the file's too: the next copy finds the declaration it copies at the place of the parent
@@ -646,6 +735,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       return moved != 0;
     });
   }
+  for (ParsedFile::AudienceList& list : file.audienceLists)
+    for (ParsedFile::AudienceList::Name& n : list.names)
+      if (n.token < map.size() && map[n.token] != UINT32_MAX)
+        n.token = map[n.token];
   // A class an elaborated type specifier of the file declared (`class Cache* getCache();`, declareElaborated) is no node of its
   // declarations: it is at its specifier's place, which moved with them.
   for (ParsedFile::ElaboratedName& e : file.elaboratedNames)
@@ -848,10 +941,45 @@ bool isConcept(const Decl* d)
 bool plainDataMember(const DeclaredMember& d)
 {
   VariableDecl* v = d.v;
-  ClassDecl* c = d.container;
+  if (!d.container || d.container->kind != NodeKind::ClassDecl)
+    return false;
+  ClassDecl* c = static_cast<ClassDecl*>(d.container);
   return !(d.templated || c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda ||
            !c->isDefinition || c->name.empty() || (v->flags & (DF_Static | DF_Typedef | DF_Friend)) || v->name.parts.size() != 1 ||
            !v->structuredBindings.empty());
+}
+
+bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
+{
+  VariableDecl* v = d.v;
+  if (!d.container || d.container->kind != NodeKind::ClassDecl)
+    return false;
+  ClassDecl* c = static_cast<ClassDecl*>(d.container);
+  if (d.templated || c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || !c->isDefinition ||
+      c->name.empty() || (v->flags & (DF_Static | DF_Constexpr)) != (DF_Static | DF_Constexpr) ||
+      (v->flags & (DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_Inline)) || v->name.parts.size() != 1 || !v->structuredBindings.empty() ||
+      v->when || v->builtin || v->parent != c)
+    return false;
+  for (const DeclaredMember* other : same)
+    if (other != &d && other->v->token == v->token)
+      return false;
+  uint32_t open = initializerStart(v, tokens, false);
+  return open != UINT32_MAX && initializerEligible(v, open, tokens, false);
+}
+
+bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
+{
+  VariableDecl* v = d.v;
+  if ((d.container && d.container->kind != NodeKind::NamespaceDecl) || d.templated || v->isTemplate || !v->templateParams.empty() ||
+      v->parent != d.container || !(v->flags & DF_Constexpr) ||
+      (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC | DF_Inline)) || v->name.parts.size() != 1 ||
+      !v->structuredBindings.empty() || v->when || v->builtin || v->filePrivate || v->audience || v->tupleBinding)
+    return false;
+  for (const DeclaredMember* other : same)
+    if (other != &d && other->v->token == v->token)
+      return false;
+  uint32_t open = initializerStart(v, tokens, false);
+  return open != UINT32_MAX && initializerEligible(v, open, tokens, false);
 }
 
 // A declaration's first token with the attributes written before it (`[[nodiscard]] int f()`, a test's registration
@@ -865,6 +993,24 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
     if (start >= 1 && tokens[start - 1].is(Kw::private_))
     {
       --start;
+      more = true;
+      continue;
+    }
+    // (`private(package)`, `private(Inserter::update, Belt::operator())`: design.md 15)
+    if (start >= 4 && tokens[start - 1].is(P::RParen))
+    {
+      uint32_t open = start - 1, depth = 1;
+      while (open > 0 && depth > 0)
+      {
+        --open;
+        if (tokens[open].is(P::RParen))
+          ++depth;
+        else if (tokens[open].is(P::LParen))
+          --depth;
+      }
+      if (open == 0 || !tokens[open - 1].is(Kw::private_))
+        break;
+      start = open - 1;
       more = true;
       continue;
     }
@@ -887,16 +1033,31 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
   return start;
 }
 
-bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens)
+// A function's first token: withAttributes', or the `template` of its own template header (`template <typename T> T twice(T x)`,
+// whose node's token is its result type's), with what withAttributes takes before that.
+uint32_t declarationStart(const std::vector<Token>& tokens, const FunctionDecl* f)
 {
-  FunctionDecl* f = d.f;
-  const uint32_t excluded = DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
-                            DF_Consteval | DF_Specialization | DF_ExternC;
-  if (d.templated || f->isTemplate || !f->templateParams.empty() || (f->flags & excluded) || f->name.empty() || f->name.last().special ||
-      !f->objectArgs.empty())
+  uint32_t start = withAttributes(tokens, f->token);
+  if (f->templateParams.empty() || !f->templateParams[0])
+    return start;
+  uint32_t first = f->templateParams[0]->token;
+  if (first < 2 || first > start || first > tokens.size() || !tokens[first - 1].is(P::Less) || !tokens[first - 2].is(Kw::template_))
+    return start;
+  return withAttributes(tokens, first - 2);
+}
+
+// What a plain function and a plain function template are: none of the kinds whose readers need not name it (the flags but
+// those allowed), a name of its own, no `auto` or `decltype` from its first token to its body (a type its body gives), and no
+// class or enumeration declared in its body (a lambda's closure is none).
+bool plainShape(const FunctionDecl* f, const std::vector<Token>& tokens, uint32_t from, uint32_t allowed)
+{
+  const uint32_t excluded = (DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
+                             DF_Consteval | DF_Specialization | DF_ExternC) &
+                            ~allowed;
+  if ((f->flags & excluded) || f->name.empty() || f->name.last().special || !f->objectArgs.empty())
     return false;
   uint32_t end = f->body ? f->body->token : f->endToken;
-  for (uint32_t k = f->token; k < end && k < tokens.size(); ++k)
+  for (uint32_t k = from; k < end && k < tokens.size(); ++k)
     if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_))
       return false;
   bool localType = false;
@@ -908,6 +1069,39 @@ bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens)
   return !localType;
 }
 
+bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed)
+{
+  const FunctionDecl* f = d.f;
+  return !d.templated && !f->isTemplate && f->templateParams.empty() && plainShape(f, tokens, f->token, allowed);
+}
+
+bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens)
+{
+  const FunctionDecl* f = d.f;
+  return (!d.container || d.container->kind == NodeKind::NamespaceDecl) && !f->templateParams.empty() && f->name.parts.size() == 1 &&
+         !f->name.last().hasTemplateArgs && f->body && plainShape(f, tokens, declarationStart(tokens, f), 0);
+}
+
+bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
+{
+  const FunctionDecl* f = d.f;
+  if (f->flags & (DF_Pure | DF_Final | DF_Destructor | DF_Static))
+    return false;
+  // A definition outside its class (`i32 Mid::value() const { ... }`) has its declaration's `virtual` once attached (an added
+  // one has none yet: it is a plain function): one taken out goes as a plain function's does, and as an override taken out
+  // (incrementalBuild: its declaration overrides, or the build is one from scratch).
+  if (f->name.parts.size() > 1 && (!d.container || d.container->kind != NodeKind::ClassDecl))
+    return (f->flags & DF_Virtual) && !(f->flags & DF_Override) && plainFunction(d, tokens, DF_Virtual);
+  if (!(f->flags & (DF_Override | DF_Virtual)) || !d.container || d.container->kind != NodeKind::ClassDecl ||
+      f->parent != d.container || f->name.parts.size() != 1)
+    return false;
+  const ClassDecl* c = static_cast<const ClassDecl*>(d.container);
+  if (c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || c->isClosure || !c->isDefinition ||
+      c->name.empty())
+    return false;
+  return plainFunction(d, tokens, DF_Virtual | DF_Override);
+}
+
 void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClass>& out)
 {
   for (Decl* d : decls)
@@ -917,11 +1111,12 @@ void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClas
       out.push_back({static_cast<ClassDecl*>(d), container});
 }
 
-bool plainClass(const ClassDecl* c, const std::vector<Token>& tokens)
+bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens)
 {
-  if (!c->isDefinition || c->name.parts.size() != 1 || c->name.last().special || c->name.last().hasTemplateArgs || c->isTemplate ||
+  const ClassDecl* c = d.c;
+  if (!c->isDefinition || c->parent != d.container || c->name.parts.size() != 1 || c->name.last().special || c->name.last().hasTemplateArgs || c->isTemplate ||
       !c->templateParams.empty() || !c->instanceParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->isClosure || c->lambda ||
-      c->filePrivate || !c->flagBits.empty() || !c->absentMembers.empty() || c->when || c->builtin ||
+      c->filePrivate || c->audience || !c->flagBits.empty() || !c->absentMembers.empty() || c->when || c->builtin ||
       (c->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || (c->attributes & (ATTR_Deprecated | ATTR_ForeignVtable)))
     return false;
   // (`class X { ... };` alone: no declarator after it, `struct { ... } x;`, which declares an object too)
@@ -1060,6 +1255,132 @@ void alignToDeclarations(const std::vector<Token>& a, std::string_view ta, const
   }
 }
 
+// An enumeration whose enumerators an edit may change, kept whole (graftFunctions takes the changed ones out and puts the new
+// ones in): an enum class of kpp source in a namespace (or at the top level), not a template's, an explicit type, private to its
+// file, under a `when` or local, each enumerator written as one (no macro's).
+bool plainEnum(const EnumDecl* e)
+{
+  if (!e->isKpp || !e->isClass || !e->isDefinition || e->isExplicitType || (e->parent && e->parent->kind != NodeKind::NamespaceDecl) ||
+      e->name.parts.size() != 1 || e->name.last().hasTemplateArgs || e->isTemplate || !e->templateParams.empty() || e->number != UINT32_MAX ||
+      e->when || e->filePrivate || e->audience || e->builtin || (e->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || e->enumerators.empty())
+    return false;
+  for (const Decl* d : e->enumerators)
+    if (!d || d->kind != NodeKind::EnumeratorDecl || d->when)
+      return false;
+  return true;
+}
+
+// An enumerator's tokens: its attributes, its name and its value, to the `,`, `}` or `;` after them (one past its last).
+std::pair<uint32_t, uint32_t> enumeratorSpan(const EnumeratorDecl* en, const std::vector<Token>& tokens)
+{
+  uint32_t k = en->token + 1;
+  for (int depth = 0; k < tokens.size(); ++k)
+    if (tokens[k].is(P::LParen) || tokens[k].is(P::LBracket) || tokens[k].is(P::LBrace))
+      ++depth;
+    else if (tokens[k].is(P::RParen) || tokens[k].is(P::RBracket) || tokens[k].is(P::RBrace))
+    {
+      if (depth == 0)
+        break;
+      --depth;
+    }
+    else if (depth == 0 && (tokens[k].is(P::Comma) || tokens[k].is(P::Semi)))
+      break;
+  return {withAttributes(tokens, en->token), k};
+}
+
+// A namespace's, a class's or an enumeration's end (its `}`, and a class's `;`) that the diff kept at another place, or at none,
+// where its head (its first token to its `{`) is kept at a new container's of its kind: kept at that container's end instead,
+// where the places stay in order. An old token the diff kept there (a function's `}`) then has none. A function added at a
+// namespace's end, beside functions added after the namespace, has a `}` of its own beside the namespace's, and the diff kept the
+// namespace's at the last added function's (one run added between the two, the new namespace's `}` in it); taken out again, the
+// namespace's `}` was one of the run taken out, and the last function's kept at the namespace's. Until 2026-12-15 either left a
+// `}` with no place: "a change outside whole functions", a build from scratch.
+void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b, const std::vector<Decl*>& oldContainers,
+                       const std::vector<Decl*>& newContainers, std::vector<uint32_t>& map)
+{
+  const uint32_t none = UINT32_MAX;
+  struct Braces
+  {
+    uint32_t open = UINT32_MAX, close = UINT32_MAX, end = UINT32_MAX; // its `{`, its `}`, one past its end (a class's `;`)
+  };
+  auto bracesOf = [](const Decl* c, const std::vector<Token>& tokens)
+  {
+    Braces braces;
+    if (c->endToken == 0 || c->endToken > tokens.size() || !tokens[c->endToken - 1].is(P::RBrace))
+      return braces;
+    int depth = 0;
+    for (uint32_t k = c->token; k + 1 < c->endToken && braces.open == UINT32_MAX; ++k)
+      if (tokens[k].is(P::LParen) || tokens[k].is(P::LBracket))
+        ++depth;
+      else if (tokens[k].is(P::RParen) || tokens[k].is(P::RBracket))
+        --depth;
+      else if (depth == 0 && tokens[k].is(P::LBrace))
+        braces.open = k;
+    if (braces.open == UINT32_MAX)
+      return braces;
+    braces.close = c->endToken - 1;
+    braces.end = c->endToken < tokens.size() && tokens[c->endToken].is(P::Semi) ? c->endToken + 1 : c->endToken;
+    return braces;
+  };
+  auto kept = [](const Decl* c)
+  {
+    return c->kind == NodeKind::NamespaceDecl || c->kind == NodeKind::ClassDecl || c->kind == NodeKind::EnumDecl;
+  };
+  std::unordered_map<uint32_t, const Decl*> newAt; // a new container's first token -> it
+  for (const Decl* c : newContainers)
+    if (kept(c))
+      newAt[c->token] = c;
+  std::vector<uint32_t> from(b.size(), none); // a new token -> the old token kept there
+  for (uint32_t k = 0; k < map.size(); ++k)
+    if (map[k] != none)
+      from[map[k]] = k;
+  // (the inner ones first: an outer container's end then has the inner one's at its place before it)
+  for (auto c = oldContainers.rbegin(); c != oldContainers.rend(); ++c)
+  {
+    if (!kept(*c) || (*c)->token >= map.size() || map[(*c)->token] == none)
+      continue;
+    auto it = newAt.find(map[(*c)->token]);
+    if (it == newAt.end() || it->second->kind != (*c)->kind)
+      continue;
+    Braces was = bracesOf(*c, a), now = bracesOf(it->second, b);
+    if (was.open == none || now.open == none || was.end > map.size() || was.open - (*c)->token != now.open - it->second->token ||
+        was.end - was.close != now.end - now.close)
+      continue;
+    bool head = true, there = true;
+    for (uint32_t k = (*c)->token; head && k <= was.open; ++k)
+      head = map[k] == map[(*c)->token] + (k - (*c)->token);
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+      there = there && map[was.close + k] == now.close + k;
+    if (!head || there)
+      continue;
+    std::vector<std::pair<uint32_t, uint32_t>> taken; // (an old token kept at the new end, its place)
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+      if (uint32_t s = from[now.close + k]; s != none && s != was.close + k)
+      {
+        taken.push_back({s, map[s]});
+        map[s] = none;
+      }
+    uint32_t before = was.close, after = was.end;
+    while (before > 0 && map[before - 1] == none)
+      --before;
+    while (after < map.size() && map[after] == none)
+      ++after;
+    if ((before > 0 && map[before - 1] >= now.close) || (after < map.size() && map[after] < now.end))
+    {
+      for (auto [s, place] : taken)
+        map[s] = place;
+      continue;
+    }
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+    {
+      if (map[was.close + k] != none)
+        from[map[was.close + k]] = none;
+      map[was.close + k] = now.close + k;
+      from[now.close + k] = was.close + k;
+    }
+  }
+}
+
 bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out, std::string& why)
 {
   const ParsedFile& old = *kept.parsed[i];
@@ -1075,6 +1396,9 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   out.parsed->path = old.path;
   out.parsed->index = old.index;
   out.parsed->lambdaTag = old.lambdaTag;
+  out.parsed->package = old.package;
+  out.parsed->packageRoot = old.packageRoot;
+  out.parsed->audience = old.audience;
   out.parsed->isLibrary = old.isLibrary;
   out.parsed->thisReference = old.thisReference;
   out.parsed->library = old.library;
@@ -1082,6 +1406,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   parseFile(out.tokens, out.text, *kept.symbols, *out.parsed, dialectOfPath(out.parsed->path), &kept.options.configValues);
   if (!out.parsed->diagnostics.empty() || out.lexed.errorCount)
     return why = "the new text has errors", false;
+  if (!sameAudienceLists(old, *out.parsed))
+    return why = listsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   std::vector<DeclaredFunction> oldFunctions, newFunctions;
@@ -1105,7 +1431,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         bounds[end] = true;
     };
     for (const DeclaredFunction& d : functions)
-      mark(withAttributes(tokens, d.f->token), d.f->endToken);
+      mark(declarationStart(tokens, d.f), d.f->endToken);
     for (const DeclaredMember& d : members)
       mark(d.v->token, memberEnd(d.v, tokens));
     for (const Decl* c : containers)
@@ -1114,6 +1440,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   };
   alignToDeclarations(oldTokens, oldText, out.tokens, out.text, boundsOf(oldTokens, oldFunctions, oldContainers, oldMembers),
                       boundsOf(out.tokens, newFunctions, newContainers, newMembers), out.map);
+  keepContainerEnds(oldTokens, out.tokens, oldContainers, newContainers, out.map);
   std::vector<bool> oldCovered(oldTokens.size(), false), newCovered(out.tokens.size(), false);
   // Classes of namespaces added or removed whole (plainClass): a fixture test's, which the parser declares beside the test's
   // function (parseTest), or one written. A kept class is one whose head (its first token, its attributes included, to its `{`)
@@ -1193,10 +1520,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         newCovered[k] = true;
     }
   for (const DeclaredClass* d : removedClasses)
-    if (!plainClass(d->c, oldTokens))
+    if (!plainClass(*d, oldTokens))
       return why = "a removed or changed class that only a whole index takes (a template, a union, a nested type, a friend, a static or deprecated member, a member defined elsewhere)", false;
   for (const DeclaredClass* d : addedClasses)
-    if (!plainClass(d->c, out.tokens))
+    if (!plainClass(*d, out.tokens))
       return why = "an added or changed class that only a whole index takes (a template, a union, a nested type, a friend, a static or deprecated member, a member defined elsewhere)", false;
   // (their members come and go with them)
   std::unordered_set<const Decl*> wholeClasses;
@@ -1207,6 +1534,93 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   std::erase_if(newFunctions, [&](const DeclaredFunction& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(oldMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(newMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
+  // Enumerations whose enumerators the edit changed (plainEnum, with its head, to its `{`, and its `}` kept at a new one's): kept
+  // whole. Its enumerators are kept as far as each is at a new one's place, side by side, with its name and value, so that
+  // each value is as it was; those after are taken out and the new ones after them put in (graftFunctions). The members the
+  // parser generates (str(), fromStr(), isValid() ...: Decl::builtin), which span the enumeration from its first token to its
+  // `}`, are kept with it: they are made of the enumerators, and what reads them is walked again (incrementalBuild). (Until
+  // 2026-12-15 an enumerator added, taken out or given another value took the generated members out and added them, "an
+  // enumeration changed", a build from scratch.)
+  std::unordered_map<const Decl*, const Decl*> keptEnums; // an old enumeration -> the new one it is kept as
+  {
+    auto braceOf = [](const Decl* d, const std::vector<Token>& tokens)
+    {
+      for (uint32_t k = d->token; k < d->endToken && k < tokens.size(); ++k)
+        if (tokens[k].is(P::LBrace))
+          return k;
+      return UINT32_MAX;
+    };
+    std::unordered_map<uint32_t, EnumDecl*> newEnumAt; // a new enumeration's first token -> it
+    for (Decl* c : newContainers)
+      if (c->kind == NodeKind::EnumDecl)
+        newEnumAt[c->token] = static_cast<EnumDecl*>(c);
+    for (Decl* c : oldContainers)
+    {
+      if (c->kind != NodeKind::EnumDecl || c->token >= out.map.size() || out.map[c->token] == UINT32_MAX)
+        continue;
+      auto it = newEnumAt.find(out.map[c->token]);
+      auto* e = static_cast<EnumDecl*>(c);
+      if (it == newEnumAt.end() || !plainEnum(e) || !plainEnum(it->second))
+        continue;
+      EnumDecl* now = it->second;
+      uint32_t open = braceOf(e, oldTokens), newOpen = braceOf(now, out.tokens);
+      if (open == UINT32_MAX || newOpen == UINT32_MAX || open - e->token != newOpen - now->token || !contiguous(e->token, open + 1) ||
+          e->endToken == 0 || now->endToken == 0 || e->endToken > out.map.size() || out.map[e->endToken - 1] != now->endToken - 1)
+        continue;
+      std::vector<std::pair<uint32_t, uint32_t>> was, is;
+      for (const Decl* d : e->enumerators)
+        was.push_back(enumeratorSpan(static_cast<const EnumeratorDecl*>(d), oldTokens));
+      for (const Decl* d : now->enumerators)
+        is.push_back(enumeratorSpan(static_cast<const EnumeratorDecl*>(d), out.tokens));
+      // (not one whose value names an enumerator after it, `A = C, B, C = 5`: kept, its value would stay as an edit of the
+      // ones after it leaves it)
+      auto namesLater = [](const EnumDecl* x, const std::vector<std::pair<uint32_t, uint32_t>>& spans, const std::vector<Token>& tokens)
+      {
+        std::unordered_map<uint32_t, size_t> at; // an enumerator's name -> its place
+        for (size_t k = 0; k < x->enumerators.size(); ++k)
+          at.emplace(static_cast<const EnumeratorDecl*>(x->enumerators[k])->name, k);
+        for (size_t k = 0; k < spans.size(); ++k)
+          for (uint32_t t = spans[k].first; t < spans[k].second && t < tokens.size(); ++t)
+            if (tokens[t].getKind() == TokenKind::Identifier && t != x->enumerators[k]->token)
+              if (auto it = at.find(tokens[t].id); it != at.end() && it->second >= k)
+                return true;
+        return false;
+      };
+      if (namesLater(e, was, oldTokens) || namesLater(now, is, out.tokens))
+        continue;
+      keptEnums[e] = now;
+      size_t same = 0;
+      while (same < was.size() && same < is.size() && was[same].second - was[same].first == is[same].second - is[same].first &&
+             contiguous(was[same].first, was[same].second) && out.map[was[same].first] == is[same].first)
+        ++same;
+      // (the `,` after each, which the enumerators added or taken out leave or bring: `Red, Green` -> `Red, Green, Blue`)
+      for (auto [from, to] : was)
+        if (to < oldTokens.size() && oldTokens[to].is(P::Comma))
+          oldCovered[to] = true;
+      for (auto [from, to] : is)
+        if (to < out.tokens.size() && out.tokens[to].is(P::Comma))
+          newCovered[to] = true;
+      if (same == was.size() && same == is.size())
+        continue;
+      FunctionChange::EnumEdit edit{e, same, {}, {}};
+      for (size_t k = same; k < was.size(); ++k)
+      {
+        edit.removed.push_back(static_cast<EnumeratorDecl*>(e->enumerators[k]));
+        for (uint32_t t = was[k].first; t < was[k].second; ++t)
+          oldCovered[t] = true;
+      }
+      for (size_t k = same; k < is.size(); ++k)
+      {
+        edit.added.push_back(static_cast<EnumeratorDecl*>(now->enumerators[k]));
+        for (uint32_t t = is[k].first; t < is[k].second; ++t)
+          newCovered[t] = true;
+      }
+      out.enumEdits.push_back(std::move(edit));
+    }
+  }
+  std::unordered_set<const Decl*> keptNewEnums;
+  for (auto [from, to] : keptEnums)
+    keptNewEnums.insert(to);
   // A kept function whose tokens all have places, side by side, at a new function's: the same. Several functions the parser
   // declares share their tokens: an enumeration's generated members (str(), fromStr(), isValid() ...: Decl::builtin) all span
   // it from its first token, and the operator== a defaulted operator<=> implies is at the <=>'s place. So a kept function is
@@ -1218,7 +1632,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   // is not the same: its name moves between the program's index and its file's private scope, so it is taken out and added.
   auto sameDeclaration = [](const FunctionDecl* a, const FunctionDecl* b)
   {
-    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->name.parts.size() != b->name.parts.size())
+    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->audience != b->audience || a->audienceList != b->audienceList ||
+        a->name.parts.size() != b->name.parts.size())
       return false;
     if (a->name.empty())
       return true;
@@ -1228,12 +1643,14 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   };
   std::unordered_map<uint32_t, std::vector<const DeclaredFunction*>> newByToken; // a first token -> the new functions there
   for (const DeclaredFunction& d : newFunctions)
-    newByToken[d.f->token].push_back(&d);
+    newByToken[declarationStart(out.tokens, d.f)].push_back(&d);
   std::unordered_set<const FunctionDecl*> pairedNew;
   std::vector<const DeclaredFunction*> removed;
   for (const DeclaredFunction& d : oldFunctions)
   {
-    uint32_t s = d.f->token, e = d.f->endToken;
+    if (d.f->builtin && keptEnums.count(d.container))
+      continue; // (kept with its enumeration)
+    uint32_t s = declarationStart(oldTokens, d.f), e = d.f->endToken;
     bool same = e > s && e <= out.map.size() && out.map[s] != UINT32_MAX;
     for (uint32_t k = s; same && k < e; ++k)
       same = out.map[k] == out.map[s] + (k - s);
@@ -1249,15 +1666,15 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       continue;
     }
     removed.push_back(&d);
-    for (uint32_t k = withAttributes(oldTokens, s); k < e && k < oldCovered.size(); ++k)
+    for (uint32_t k = s; k < e && k < oldCovered.size(); ++k)
       oldCovered[k] = true;
   }
   std::vector<const DeclaredFunction*> added;
   for (const DeclaredFunction& d : newFunctions)
-    if (!pairedNew.count(d.f))
+    if (!pairedNew.count(d.f) && !(d.f->builtin && keptNewEnums.count(d.container)))
     {
       added.push_back(&d);
-      for (uint32_t k = withAttributes(out.tokens, d.f->token); k < d.f->endToken && k < newCovered.size(); ++k)
+      for (uint32_t k = declarationStart(out.tokens, d.f); k < d.f->endToken && k < newCovered.size(); ++k)
         newCovered[k] = true;
     }
   // Data members likewise (a class's layout edit), a declaration at a time: its declarators all
@@ -1306,8 +1723,9 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (uint32_t k = s; k < m.end && k < newCovered.size(); ++k)
         newCovered[k] = true;
     }
-  if (removed.empty() && added.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() && addedClasses.empty())
-    return why = "no function, data member or class changed", false;
+  if (removed.empty() && added.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() && addedClasses.empty() &&
+      out.enumEdits.empty())
+    return why = "no function, data member, class or enumerator changed", false;
   // Everything else the same: every token gone is a removed function's, every new one an added one's.
   std::vector<bool> reached(out.tokens.size(), false);
   for (size_t k = 0; k < out.map.size(); ++k)
@@ -1319,11 +1737,15 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!reached[k] && !newCovered[k])
       return why = "a change outside whole functions and data members", false;
   for (const DeclaredMember* d : removedMembers)
-    if (!plainDataMember(*d))
-      return why = "a removed or changed data member of a template, a union, or static, an alias", false;
+    if (!plainDataMember(*d) && !plainStaticConstant(*d, oldTokens, removedMembers) && !plainConstant(*d, oldTokens, removedMembers))
+      return why = "a removed or changed variable: a data member of a template or a union, a static one or one of a namespace (not a constexpr "
+                   "one), an alias",
+             false;
   for (const DeclaredMember* d : addedMembers)
-    if (!plainDataMember(*d))
-      return why = "an added or changed data member of a template, a union, or static, an alias", false;
+    if (!plainDataMember(*d) && !plainStaticConstant(*d, out.tokens, addedMembers) && !plainConstant(*d, out.tokens, addedMembers))
+      return why = "an added or changed variable: a data member of a template or a union, a static one or one of a namespace (not a constexpr "
+                   "one), an alias",
+             false;
   // An enumeration's generated members (str(), fromStr(), isValid() ...: Decl::builtin) span it, from `enum` to its `}`: one
   // removed or added is its own text edited, its underlying type or an enumerator's value, which a size, a static_assert or
   // a conversion reads through the type, not by a name (kovarex, 2026-11-21: the game's saveEnum<SelectionMode> kept the
@@ -1333,11 +1755,11 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if (d->f->builtin)
         return why = "an enumeration changed (its underlying type, an enumerator or a member)", false;
   for (const DeclaredFunction* d : removed)
-    if (!plainFunction(*d, oldTokens))
-      return why = "a removed or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
+    if (!plainFunction(*d, oldTokens) && !plainOverride(*d, oldTokens) && !plainFunctionTemplate(*d, oldTokens))
+      return why = "a removed or changed function others may read without its name (a member template, virtual, special, constexpr, a friend)", false;
   for (const DeclaredFunction* d : added)
-    if (!plainFunction(*d, out.tokens))
-      return why = "an added or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
+    if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens) && !plainFunctionTemplate(*d, out.tokens))
+      return why = "an added or changed function others may read without its name (a member template, virtual, special, constexpr, a friend)", false;
   // A declaration taken out while its out-of-line definition stays: a build from scratch reports it.
   for (const DeclaredFunction* d : removed)
     if (!d->f->body && d->container && d->container->kind == NodeKind::ClassDecl && d->container->ownScope)
@@ -1380,6 +1802,11 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
           (was.close != UINT32_MAX && (was.close >= out.map.size() || out.map[was.close] != now.close)))
         return why = "a kept class's head and its end are two new classes' places", false;
     }
+  // (a list on a label of a class added or taken out, its names looked up from that class)
+  for (size_t k = 0; k < old.audienceLists.size(); ++k)
+    if (const Decl *was = old.audienceLists[k].in, *now = out.parsed->audienceLists[k].in; was || now)
+      if (auto it = now ? keptContainerAt.find(now->token) : keptContainerAt.end(); it == keptContainerAt.end() || it->second != was)
+        return why = listsChanged, false;
   for (const DeclaredFunction* d : added)
   {
     Decl* keptContainer = nullptr;
@@ -1423,17 +1850,56 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (const DeclaredFunction* d : *list)
         if (!d->container)
           return why = "an added or removed function is a top-level one of a scoped library", false;
+  // A package's or a library's function (design.md 15), or one of a list of functions and classes, is in the scope of its
+  // audience's names, which other files' code looks through too: a whole index takes it, as any audience added, taken out or
+  // changed.
+  for (const auto* list : {&added, &removed})
+    for (const DeclaredFunction* d : *list)
+      for (const Decl* p = d->f; p; p = p->parent)
+        if (p->audience)
+          return why = "an added or removed function is a package's, a library's or a list's of functions and classes (private(package), "
+                       "private(library), private(Inserter::update))",
+                 false;
   for (const DeclaredFunction* d : removed)
     out.removed.push_back({d->f, d->container});
   for (const DeclaredMember* d : addedMembers)
   {
+    // (a constant of a namespace: its kept namespace, or the top level; plainConstant)
+    if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
+    {
+      Decl* keptContainer = nullptr;
+      if (d->container)
+      {
+        auto it = keptContainerAt.find(d->container->token);
+        if (it == keptContainerAt.end() || it->second->kind != NodeKind::NamespaceDecl)
+          return why = "an added constant's namespace is new", false;
+        keptContainer = it->second;
+      }
+      else if (out.parsed->libraryScope != UINT32_MAX)
+        return why = "an added or removed constant is a top-level one of a scoped library", false;
+      if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
+        return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
+      out.addedConstants.push_back({d->v, keptContainer});
+      continue;
+    }
     auto it = keptContainerAt.find(d->container->token);
     if (it == keptContainerAt.end() || it->second->kind != NodeKind::ClassDecl)
       return why = "an added data member's class is new", false;
     out.addedMembers.push_back({d->v, static_cast<ClassDecl*>(it->second)});
   }
   for (const DeclaredMember* d : removedMembers)
-    out.removedMembers.push_back({d->v, d->container});
+  {
+    if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
+    {
+      if (!d->container && out.parsed->libraryScope != UINT32_MAX)
+        return why = "an added or removed constant is a top-level one of a scoped library", false;
+      if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
+        return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
+      out.removedConstants.push_back({d->v, d->container});
+      continue;
+    }
+    out.removedMembers.push_back({d->v, static_cast<ClassDecl*>(d->container)});
+  }
   for (auto& [b, where] : out.parsed->castCandidates)
     for (const DeclaredMember* d : addedMembers)
       if (where == d->v)
@@ -1486,15 +1952,55 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   return true;
 }
 
+// Which of a class's members the parser makes once it has read the others, which a parse puts after them, whatever their tokens:
+// 1 the operator== a defaulted <=> declares (Parser::implicitEquality, its tokens the <=>'s), 2 the alias super (implicitSuper,
+// its token its base's); 0 any other.
+static int madeAfterMembers(const ClassDecl* cls, const std::vector<Decl*>& members, const Decl* m)
+{
+  if (m->kind == NodeKind::UsingAliasDecl && !cls->bases.empty() && static_cast<const UsingAliasDecl*>(m)->type == cls->bases[0].type)
+    return 2;
+  auto isOperator = [](const Decl* d, P op)
+  {
+    if (d->kind != NodeKind::FunctionDecl)
+      return false;
+    const QualifiedName& name = static_cast<const FunctionDecl*>(d)->name;
+    return name.parts.size() == 1 && name.last().special == 2 && P(name.last().opToken) == op;
+  };
+  if (!isOperator(m, P::EqEq) || !(m->flags & DF_Default))
+    return 0;
+  for (const Decl* d : members)
+    if (d != m && d->token == m->token && isOperator(d, P::Spaceship))
+      return 1;
+  return 0;
+}
+
 Span<Decl*> withFunctions(Span<Decl*> list, const std::unordered_set<const Decl*>& removed, const std::vector<Decl*>& added,
-                          Arena& arena)
+                          Arena& arena, const ClassDecl* cls)
 {
   std::vector<Decl*> out;
   for (Decl* d : list)
     if (!removed.count(d))
       out.push_back(d);
   out.insert(out.end(), added.begin(), added.end());
-  std::stable_sort(out.begin(), out.end(), [](const Decl* a, const Decl* b) { return a->token < b->token; });
+  // (Until 2026-12-14 by their tokens alone: a member grafted into a class with a base put its super first, which a parse puts
+  // last, and the class's member functions' places moved by one; the definitions the server kept named their declarations by
+  // their old places (Emitter::debugMethod), and a Windows build's debug definition of the class left one out: spec
+  // kpp/server_member_function_added_to_a_derived_class_keeps_the_class_s_debug_methods.)
+  std::unordered_map<const Decl*, int> last;
+  if (cls)
+    for (const Decl* d : out)
+      if (int rank = madeAfterMembers(cls, out, d))
+        last[d] = rank;
+  auto rankOf = [&](const Decl* d)
+  {
+    auto it = last.find(d);
+    return it == last.end() ? 0 : it->second;
+  };
+  std::stable_sort(out.begin(), out.end(), [&](const Decl* a, const Decl* b)
+  {
+    int ra = rankOf(a), rb = rankOf(b);
+    return ra != rb ? ra < rb : a->token < b->token;
+  });
   Span<Decl*> span;
   span.count = uint32_t(out.size());
   span.data = static_cast<Decl**>(arena.allocate(sizeof(Decl*) * std::max<size_t>(1, out.size()), alignof(Decl*)));
@@ -1521,12 +2027,24 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     global.unindexMember(v);
     forEachNode(v, [&](Node* n) { dropped.insert(n); });
   }
+  for (auto& [v, container] : c.removedConstants)
+  {
+    removed.insert(v);
+    global.unindexMember(v); // (its namespace's scope: a namespace's variable is in it as a class's member is in its class's)
+    forEachNode(v, [&](Node* n) { dropped.insert(n); });
+  }
   for (auto& [cls, container] : c.removedClasses)
   {
     removed.insert(cls);
     global.unindexClass(cls);
     forEachNode(cls, [&](Node* n) { dropped.insert(n); });
   }
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    for (EnumeratorDecl* en : edit.removed)
+    {
+      global.unindexEnumerator(edit.enumeration, en);
+      forEachNode(en, [&](Node* n) { dropped.insert(n); });
+    }
   if (!remapKeptFile(kept, file, c.map, dropped, {}, *c.parsed, why))
     return false;
   // The added functions: the kept file's, members of the kept declarations.
@@ -1557,6 +2075,13 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     into[container].push_back(v);
     addedMembers.push_back(v);
   }
+  for (auto& [v, container] : c.addedConstants)
+  {
+    ownNodes(v);
+    v->parent = container;
+    into[container].push_back(v);
+    addedMembers.push_back(v); // (indexMembers puts it in its namespace's scope)
+  }
   std::vector<ClassDecl*> addedClasses;
   for (auto& [cls, container] : c.addedClasses)
   {
@@ -1565,10 +2090,27 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     into[container].push_back(cls);
     addedClasses.push_back(cls);
   }
+  // An edited enumeration's enumerators: the ones it keeps, then the new parse's after them.
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+  {
+    EnumDecl* e = edit.enumeration;
+    std::vector<Decl*> enumerators(e->enumerators.begin(), e->enumerators.begin() + edit.kept);
+    for (EnumeratorDecl* en : edit.added)
+    {
+      ownNodes(en);
+      en->parent = e;
+      enumerators.push_back(en);
+    }
+    e->enumerators.count = uint32_t(enumerators.size());
+    e->enumerators.data = static_cast<Decl**>(file.arena.allocate(sizeof(Decl*) * std::max<size_t>(1, enumerators.size()), alignof(Decl*)));
+    std::copy(enumerators.begin(), enumerators.end(), e->enumerators.data);
+  }
   std::unordered_set<Decl*> touched;
   for (auto& [f, container] : c.removed)
     touched.insert(container);
   for (auto& [v, container] : c.removedMembers)
+    touched.insert(container);
+  for (auto& [v, container] : c.removedConstants)
     touched.insert(container);
   for (auto& [cls, container] : c.removedClasses)
     touched.insert(container);
@@ -1582,7 +2124,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     else if (container->kind == NodeKind::NamespaceDecl)
       static_cast<NamespaceDecl*>(container)->decls = withFunctions(static_cast<NamespaceDecl*>(container)->decls, removed, in, file.arena);
     else if (container->kind == NodeKind::ClassDecl)
-      static_cast<ClassDecl*>(container)->members = withFunctions(static_cast<ClassDecl*>(container)->members, removed, in, file.arena);
+      static_cast<ClassDecl*>(container)->members = withFunctions(static_cast<ClassDecl*>(container)->members, removed, in, file.arena,
+                                                                  static_cast<ClassDecl*>(container));
     else if (container->kind == NodeKind::EnumDecl)
       static_cast<EnumDecl*>(container)->members = withFunctions(static_cast<EnumDecl*>(container)->members, removed, in, file.arena);
   }
@@ -1610,6 +2153,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     if (where.file == i)
       return why = "an instance's statistic names a place in the file", false;
   global.indexMembers(addedMembers);
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    global.indexEnumerators(edit.enumeration, edit.added);
   if (!addedClasses.empty() && !global.indexClasses(addedClasses))
     return why = "an added class needs the whole index (an out-of-line definition to attach, an object declaration)", false;
   if (!global.indexFunctions(added))
@@ -1617,11 +2162,46 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   return true;
 }
 
+// Whether what keeps a changed file from being followed is that its new text (as bodiesOnly parsed it) has errors, where the
+// kept text has none but in its functions' bodies: the build of it stops before codegen.
+static bool brokenNow(const Build& kept, const ChangedFile& c)
+{
+  if (!c.parsed || c.parsed->diagnostics.empty())
+    return false;
+  const ParsedFile& old = *kept.parsed[c.index];
+  if (old.diagnostics.empty())
+    return true;
+  std::vector<Body> bodies;
+  if (!collectBodies(old.decls, kept.lexed[c.index].tokens, false, bodies))
+    return false;
+  std::sort(bodies.begin(), bodies.end(), [](const Body& a, const Body& b) { return a.open < b.open; });
+  return errorsInBodies(old, bodies);
+}
+
+// Why codegen's kept session cannot go on from module k's object: "" when the object is there as the last build left it.
+static std::string objectGone(const Build& kept, size_t k)
+{
+  std::error_code ec;
+  std::string base = kept.options.exe + "." + std::to_string(k);
+  // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
+  // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
+  if ((k >= kept.firstEditPiece && kept.moduleBytes[k] == 0) || kept.options.check)
+    return "";
+  if (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec))
+    return "module " + std::to_string(k) + "'s object is missing";
+  // Written since by another build of the same outputs (another server: Visual Studio's and a
+  // terminal's): its objects hold that build's program, never this one's (2026-11-04: a build
+  // after the other server's linked the other's code, silently).
+  if (!leftAsKept(base + ".o") || !leftAsKept(base + ".hash"))
+    return "module " + std::to_string(k) + "'s object was written by another build";
+  return "";
+}
+
 bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::vector<uint8_t>& textsKept, double collectTime, bool headersSame,
-                      bool& keptChanged)
+                      bool& keptChanged, bool& textBroken)
 {
   using Clock = std::chrono::steady_clock;
-  keptChanged = false;
+  keptChanged = textBroken = false;
   std::string why;
   if (!kept.keepable)
     return false;
@@ -1670,6 +2250,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       changed.emplace_back();
       if (bodiesOnly(kept, i, files[i].text, changed.back(), why))
         continue;
+      textBroken = brokenNow(kept, changed.back());
+      // (Another build's objects are seen now or never: the build of this text leaves none of its own, and what is there after
+      // it is taken for what this server's builds left.)
+      for (size_t k = 0; textBroken && k < kept.moduleBytes.size(); ++k)
+        textBroken = objectGone(kept, k).empty();
       changed.pop_back();
       std::string bodiesWhy = why;
       functionEdits.emplace_back();
@@ -1698,8 +2283,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedReplaced = kept.replacedBodies;
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
-    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.changedLayouts.empty() ||
-                    !kept.instancesOf.empty() || kept.positionalCodegenInFull;
+    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedConstants.empty() ||
+                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() || kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
   kept.movedLines.clear();
@@ -1712,8 +2297,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.changedLayouts.clear();
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
+  kept.removedConstants.clear();
+  kept.changedEnums.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
+  kept.closureInstancesGone = false;
   bool codegenCanFollow = true; // what changed is functions' code only (rebuildLLVM's input)
   std::string codegenInFullBecause; // the first reason it is not (the server's log names it)
   size_t codegenInFullOthers = 0;   // and how many more there are
@@ -1729,10 +2317,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     // (a using-declaration at a file's top level has no parent: until 2026-12-12 the server crashed naming it)
     std::string what = d->kind == NodeKind::StaticAssertDecl ? std::string("a static_assert")
+                       : d->kind == NodeKind::ExplicitInstantiationDecl ? std::string("an explicit instantiation")
                        : d->kind == NodeKind::UsingNameDecl && !d->parent ? std::string("a using-declaration")
-                       : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->qualifiedName(d->parent)
-                       : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->qualifiedName(const_cast<Decl*>(d))
-                                                            : "the walk of " + kept.global->qualifiedName(const_cast<Decl*>(d));
+                       : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->writtenName(d->parent)
+                       : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->writtenName(const_cast<Decl*>(d))
+                                                            : "the walk of " + kept.global->writtenName(const_cast<Decl*>(d));
     return what + " (" + (d->file ? kept.files[d->file->index].path.filename().string() : std::string("?")) + ")";
   };
   std::vector<FunctionDecl*> templateBodies; // changed bodies of templates: their instances are checked again
@@ -1793,6 +2382,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   std::set<size_t> rewalk;
   for (const ChangedFile& c : changed)
     rewalk.insert(c.index);
+  std::set<size_t> wholeFiles; // (those of them walked whole whatever changed in them: a declaration's edit, a read change)
   std::vector<GlobalScope::ChangedName> names;
   std::vector<const Decl*> gone;
   std::vector<const void*> readingInstances; // instances that read a changed name, type or body: checked again
@@ -1824,9 +2414,79 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // for, the instances to take out when nothing asks for them now (the instance a removed fixture test's function asked for,
   // __kppRunFixture<its class>, which until 2026-11-27 stayed in the server's index, counted in its report).
   std::map<size_t, std::vector<const void*>> removedUses;
+  // An override taken out or added (plainOverride): its class's tables change, which its layout made again makes anew in
+  // codegen, with the tables of every class holding it (one derived from it), and so does what the evaluator dispatched to the
+  // functions it overrides, or to it: those are found as an edited body's runs are (constantBodies), and codegen emits them
+  // again, with what inlined or folded them and the constants that ran them (overriddenBodies, taken as changed bodies once
+  // the edited names' readers are found: a call through a table reads no body). (Until 2026-12-14 any override added or
+  // taken out was a build from scratch: the game's Inserter given an override of updateConnections, 31 s, now 3.4 s.)
+  std::vector<FunctionDecl*> overriddenBodies;
+  std::unordered_set<const Decl*> editedFunctions; // (a class polymorphic by these alone: virtualIntroduced)
+  // The enumerations whose enumerators an edit changed (plainEnum), with the classes whose member lists changed: what read their
+  // lists by position is found (USE_ClassMembers, enumeratorsRead).
+  std::vector<const Decl*> memberLists;
+  std::unordered_set<const Decl*> editedEnums; // (those enumerations: their own walks are what codegen makes again, changedEnums)
+  std::vector<FunctionDecl*> editedEnumMethods; // (their methods, emitted again as overriddenBodies are: their bodies are as they were)
+  for (FunctionChange& c : functionEdits)
+  {
+    for (auto& [f, container] : c.removed)
+      editedFunctions.insert(f);
+    for (auto& [f, container] : c.added)
+      editedFunctions.insert(f);
+  }
+  auto followOverride = [&](FunctionDecl* f, bool takenOut)
+  {
+    // A virtual function its class introduces (`virtual`, no `override`) in a class polymorphic before the edit and after
+    // it: a slot of its own among the class's, which moves the slots after it, in the class's table and in the table of
+    // every class derived from it; their layouts, made again with the class's, make their tables anew, and the calls through
+    // them are emitted again with the layouts they used. What it overrides is nothing (else it is an error, a build from
+    // scratch's to report); one taken out, what the evaluator ran of it goes as an edited body's runs do.
+    if ((f->flags & DF_Virtual) && !(f->flags & DF_Override) && f->name.parts.size() == 1)
+    {
+      ClassDecl* owner = nullptr;
+      if (!global.virtualIntroduced(f, editedFunctions, owner, why))
+        return false;
+      kept.changedLayouts.push_back(owner);
+      if (takenOut && std::find(constantBodies.begin(), constantBodies.end(), f) == constantBodies.end())
+        constantBodies.push_back(f);
+      return true;
+    }
+    // (a definition outside its class taken out: plainOverride; one added is a plain function, its declaration the override)
+    if (!(f->flags & DF_Override) && !(takenOut && (f->flags & DF_Virtual) && f->name.parts.size() > 1))
+      return true;
+    std::vector<FunctionDecl*> overridden;
+    ClassDecl* owner = nullptr;
+    if (!global.overriddenFunctions(f, owner, overridden, why))
+      return false;
+    kept.changedLayouts.push_back(owner);
+    if (takenOut)
+      overridden.push_back(f);
+    for (FunctionDecl* o : overridden)
+    {
+      if (std::find(constantBodies.begin(), constantBodies.end(), o) == constantBodies.end())
+        constantBodies.push_back(o);
+      Decl* def = o == f ? nullptr : global.definitionOf(o);
+      if (def && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+        overriddenBodies.push_back(static_cast<FunctionDecl*>(def));
+    }
+    return true;
+  };
+  // Each reads the classes as the edit leaves them, whichever file holds a base: a function taken out before any file is
+  // grafted (its class and its bases as they were), one added once every file is (an override of a virtual function the edit
+  // adds in another file). (Until 2026-12-15 each file's were followed at its own graft: a virtual function added to a base
+  // and its override in a derived class's file grafted before the base's was "an override that overrides no virtual
+  // function", a build from scratch, and so was one taken out with its override where the base's file came first.)
+  for (FunctionChange& c : functionEdits)
+    for (auto& [f, container] : c.removed)
+      if (!followOverride(f, true))
+      {
+        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
+        return false;
+      }
   for (FunctionChange& c : functionEdits)
   {
     rewalk.insert(c.index);
+    wholeFiles.insert(c.index);
     std::vector<const Decl*> taken;
     for (auto& [f, container] : c.removed)
     {
@@ -1839,12 +2499,28 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       kept.addedFunctions.push_back(f);
     // A data member removed or changed: its name in its class, its declared type, its class's
     // member list (read by position) are what readers read.
+    // (a static constant, plainStaticConstant: in no layout; --debug-info's type of its class lists it, made again with a
+    // changed layout's)
+    // (a static constant's value, which codegen's evaluations read where no walk named it: through a template's instance,
+    // `B::size` of `Total<Yes, No>`, removedConstants)
     for (auto& [v, cls] : c.removedMembers)
     {
       names.push_back(global.changedNameOf(v));
       gone.push_back(v);
-      kept.changedLayouts.push_back(cls);
+      if (!(v->flags & DF_Static) || kept.options.debugInfo)
+        kept.changedLayouts.push_back(cls);
+      if (v->flags & DF_Static)
+        kept.removedConstants.push_back(v);
       taken.push_back(v);
+    }
+    // A constant of a namespace taken out: its name is what readers read (plainConstant: what the evaluator read of it, it
+    // read by its name), its value what codegen's evaluations read.
+    for (auto& [v, container] : c.removedConstants)
+    {
+      names.push_back(global.changedNameOf(v));
+      gone.push_back(v);
+      taken.push_back(v);
+      kept.removedConstants.push_back(v);
     }
     // A class taken out whole: its name and its declared type are what readers read (what names a member reached the class
     // first, or is an instance made for it, dropped when nothing asks for it); its member functions go as removed ones, its
@@ -1866,11 +2542,38 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       for (Decl* m : cls->members)
         if (m->kind == NodeKind::FunctionDecl)
           kept.addedFunctions.push_back(static_cast<FunctionDecl*>(m));
+    // An enumeration's enumerators edited (plainEnum: the enumeration kept, the enumerators after those kept as they were
+    // taken out, the new ones put in after them): the ones taken out and put in are what readers named, its list what read
+    // it by position (a switch that names them all, count, isValid() and enumerators(E) evaluated: enumeratorsRead), and
+    // E::values' declared type, `E[count]`, what read that. Codegen runs in full: the switches on it, its generated members
+    // (str(), fromStr() ...) and its debug type are made of its enumerators.
+    for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+      for (EnumeratorDecl* en : edit.removed)
+      {
+        names.push_back(GlobalScope::ChangedName{en->name, nullptr});
+        gone.push_back(en);
+        taken.push_back(en);
+      }
     if (!taken.empty())
     {
       std::vector<const void*> uses = global.instancesUsedBy(taken);
       std::vector<const void*>& into = removedUses[c.index];
       into.insert(into.end(), uses.begin(), uses.end());
+    }
+    // The copies of a taken-out variable's initializer that constant evaluation read (a data member's default initializer that
+    // a constant's aggregate initialization ran: Walker's constInitializerOf) go with it, as an edited initializer's do: nothing
+    // asks for them again (a member added in its place is another declaration), and they hold the tokens of the version they
+    // were made from. Until 2026-12-14 they stayed: a data member whose type an edit changed (taken out and added again), then
+    // taken out by the next edit, had the first version's copy mapped as a kept node, and that build was one from scratch ("a
+    // kept node's token has no place in the new version"; the edit fuzzer, seed 131).
+    std::vector<const Decl*> takenVariables;
+    for (const Decl* d : taken)
+      if (d->kind == NodeKind::VariableDecl)
+        takenVariables.push_back(d);
+    if (!takenVariables.empty() && !global.takeOutInitializerCopies(takenVariables, why))
+    {
+      logBuildNote("not incremental: " + why);
+      return false;
     }
     if (!graftFunctions(kept, c, why))
     {
@@ -1883,13 +2586,44 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (auto& [v, cls] : c.addedMembers)
     {
       names.push_back(global.changedNameOf(v));
-      kept.changedLayouts.push_back(cls);
+      if (!(v->flags & DF_Static) || kept.options.debugInfo)
+        kept.changedLayouts.push_back(cls);
     }
+    for (auto& [v, container] : c.addedConstants)
+      names.push_back(global.changedNameOf(v));
     for (auto& [cls, container] : c.addedClasses)
       names.push_back(global.changedNameOf(cls));
+    for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    {
+      for (EnumeratorDecl* en : edit.added)
+        names.push_back(GlobalScope::ChangedName{en->name, nullptr});
+      memberLists.push_back(edit.enumeration);
+      editedEnums.insert(edit.enumeration);
+      global.forgetEnumerators(edit.enumeration);
+      // E::values, whose declared type is `E[count]`, and E::count when the edit changes it: a function's read of it is no read
+      // of the list (the walk does not evaluate it), which codegen folds to the number, so its readers are found as its
+      // declared type's and emitted again. Until 2026-12-18 they were not: `i32 sum() { return i32(Color::count); }` in a file the
+      // edit left kept the old number, silently (kpp/server_enumerator_count_read_by_a_function_of_another_file_is_emitted_again).
+      const bool countChanged = edit.added.size() != edit.removed.size();
+      for (Decl* m : edit.enumeration->members)
+        if (m->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues ||
+                                                  (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumCount && countChanged)))
+          gone.push_back(m);
+      // What codegen generated for it holds its enumerators: made again (rebuildLLVM), what read its list or its enumerators
+      // emitted again with the readers the walks find (below).
+      kept.changedEnums.push_back(edit.enumeration);
+    }
   }
+  for (FunctionChange& c : functionEdits)
+    for (auto& [f, container] : c.added)
+      if (!followOverride(f, false))
+      {
+        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
+        return false;
+      }
   std::sort(kept.changedLayouts.begin(), kept.changedLayouts.end());
   kept.changedLayouts.erase(std::unique(kept.changedLayouts.begin(), kept.changedLayouts.end()), kept.changedLayouts.end());
+  memberLists.insert(memberLists.end(), kept.changedLayouts.begin(), kept.changedLayouts.end());
   // Codegen takes changed layouts (rebuildLLVM lays them out again, or declines); it runs in full
   // for a lambda or a local type renumbered (remapKeptFile).
   if (kept.positionalCodegenInFull)
@@ -1996,8 +2730,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // Whether f's checked default arguments are the constants they were, once its walk is done again: it decided the same in
   // each, the literal's parameter is of an arithmetic or pointer type, the enumerator's of an arithmetic or enumeration type,
   // and the enumerator's enumeration has values written as literals, or following on, up to it (a value computed by code
-  // changes with an edit of that code's body; an edit of the enumeration is no incremental build). Its callers that leave it
-  // out hold the value, converted to the parameter's type: a new type of the parameter is a new name of f (namesStand).
+  // changes with an edit of that code's body; an edit of its enumerators up to it takes it out and puts a new one in, which
+  // the walk decides). Its callers that leave it out hold the value, converted to the parameter's type: a new type of the
+  // parameter is a new name of f (namesStand).
   auto defaultsStand = [&](FunctionDecl* f, const std::vector<std::vector<const void*>>& before)
   {
     auto strip = [](const Expr* e) -> const Expr*
@@ -2052,9 +2787,15 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   std::vector<std::pair<FunctionDecl*, std::vector<std::vector<const void*>>>> checkedAfterWalks;
   if (!names.empty() || !constantBodies.empty())
   {
+    if (!global.audienceListsStand())
+    {
+      logBuildNote("not incremental: a function or a class that a list of an audience names was added or taken out (private(Inserter::update, "
+                   "Belt), design.md 15)");
+      return false;
+    }
     std::vector<const ParsedFile*> readers;
     std::vector<const Decl*> readingWalks;
-    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, kept.changedLayouts,
+    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, memberLists,
                                   &retyped))
     {
       logBuildNote("not incremental: " + why);
@@ -2063,7 +2804,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     decisions = global.decisionsOf(readingWalks, readingInstances);
     for (const ParsedFile* p : readers)
       if (p && !p->isImported)
+      {
         rewalk.insert(p->index);
+        wholeFiles.insert(p->index);
+      }
     // Their functions' code changes with what they read (a call bound to a new overload); a
     // global's initializer that read one is no function codegen can emit again on its own.
     std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
@@ -2078,6 +2822,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
       if (removedSet.count(d))
         continue;
+      // An edited enumeration's own walk, of its enumerators' values and its methods: what codegen makes of the values is made
+      // again (changedEnums), and its methods are emitted again (editedEnumMethods), as they may compare with an enumerator whose value the edit
+      // changed (`this == North` after an enumerator inserted before North). Until 2026-12-18 they were not, silently (the edit
+      // fuzzer, seed 306: kpp/server_enumerator_read_by_a_method_of_its_enumeration_is_emitted_again).
+      if (editedEnums.count(d))
+      {
+        for (Decl* m : static_cast<const EnumDecl*>(d)->members)
+          if (m->kind == NodeKind::FunctionDecl && !m->builtin && static_cast<FunctionDecl*>(m)->body)
+            editedEnumMethods.push_back(static_cast<FunctionDecl*>(m));
+        continue;
+      }
       if (f && f->body)
         kept.changedBodies.push_back(f);
       else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
@@ -2110,8 +2865,39 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     if (kept.options.convertDir.empty())
       kept.clashes = global.topLevelClashes();
   }
+  // No declaration added or taken out: the names declared twice are the ones they were, each at the line where its
+  // declarations are now (a comment added in a struct or a function's body above them moves them). (Until 2026-12-14 they
+  // were reported at the lines they had: kpp/server_name_declared_twice_is_reported_at_its_lines_after_an_edit_moves_them.)
+  else if (kept.options.convertDir.empty() && !kept.clashes.empty())
+    kept.clashes = global.topLevelClashes();
   // Walked again: what they read recorded anew, and nothing instantiated that a resolve from
   // scratch would count differently.
+  // A file whose changes are function bodies alone, and nothing else read a change in it, walks those functions alone, each
+  // from where its file's walk started it (its scope, its class, the template parameters around it: GlobalScope::walksAlone),
+  // not every function of the file: an edit of one test of the game's TestInserter.kpp (2,872 lines, 100 tests) walks one.
+  // The file's statistics stay the older walk's, which only the report prints: a quiet server (an editor's, a query's; a
+  // server builds one set of arguments) prints none, and one that prints them walks the file whole.
+  std::vector<FunctionDecl*> alone;
+  std::vector<size_t> aloneFiles;
+  if (quietOutput && !getenv("KPP_DUMP_FILESTATS"))
+    for (const ChangedFile& c : changed)
+    {
+      if (wholeFiles.count(c.index))
+        continue;
+      std::vector<FunctionDecl*> functions;
+      bool eachAlone = true;
+      for (size_t k : c.changed)
+      {
+        const Body& b = c.oldBodies[k];
+        eachAlone = eachAlone && !b.v && b.f && global.walksAlone(b.f);
+        functions.push_back(b.f);
+      }
+      if (!eachAlone)
+        continue;
+      rewalk.erase(c.index);
+      aloneFiles.push_back(c.index);
+      alone.insert(alone.end(), functions.begin(), functions.end());
+    }
   std::vector<size_t> walked(rewalk.begin(), rewalk.end());
   // A walk takes back the errors its units reported (forgetWalks) and reports what it finds; one
   // reported outside any unit (the index's) it cannot, and a file with one is not walked again here.
@@ -2133,6 +2919,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     global.forgetWalks(*kept.parsed[walked[n]]);
   }
+  std::vector<std::vector<const void*>> aloneBefore(alone.size());
+  for (size_t n = 0; n < alone.size(); ++n)
+  {
+    aloneBefore[n] = global.instancesWalkUses(alone[n]);
+    global.forgetWalk(alone[n]);
+  }
   // A reading walk's declaration typed by that walk (decltype, auto): its type before, compared
   // with what the walk gives now (changed, what read it is out of date: from scratch).
   std::vector<const Ty*> typesBefore = global.forgetTypesFromWalks(typedByWalk);
@@ -2144,9 +2936,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
   std::vector<const Decl*> instancesOfBodies, instancesOfReaders;
   std::vector<const void*> unasked; // what the old checks asked for and no unit asks for now (taken out after the walks)
-  bool rechecked = templateBodies.empty() ||
+  // The function templates the edit took out (plainFunctionTemplate; one whose declaration changed is taken out and added): their
+  // instances go, none checked again (what asked for one walks again, as it read the template's name, and asks for an instance of
+  // what it finds now), and what they asked for goes once nothing asks for it (unasked).
+  std::unordered_set<const Decl*> removedTemplates;
+  for (FunctionChange& c : functionEdits)
+    for (auto& [f, container] : c.removed)
+      if (!f->templateParams.empty())
+        removedTemplates.insert(f);
+  bool rechecked = (templateBodies.empty() && removedTemplates.empty()) ||
                    global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies,
-                                             &kept.droppedClasses, &unasked);
+                                             &kept.droppedClasses, &unasked, removedTemplates);
   // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
   // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
   // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
@@ -2155,15 +2955,25 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // (kpp/server_class_moved_below_a_function_a_static_assert_runs).
   rechecked = rechecked && (readingInstances.empty() ||
                             global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
-                                                      &kept.droppedClasses, &unasked));
+                                                      &kept.droppedClasses, &unasked, removedTemplates));
+  // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
+  // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
+  // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)
   for (size_t index : walked)
   {
-    ResolveStats s;
+    ResolveStats& s = kept.stats[index];
+    s = ResolveStats{};
     s.fileIndex = uint32_t(index);
     s.collectWhy = kept.options.showWhy > 0;
-    global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, s);
-    kept.stats[index] = std::move(s);
   }
+  std::vector<ResolveStats> aloneStats(alone.size()); // (printed by no one: the file's stay the older walk's)
+  global.resolveAll(walked.size() + alone.size(), kept.options.threads, [&](size_t n)
+  {
+    if (n >= walked.size())
+      return global.resolveFunction(alone[n - walked.size()], aloneStats[n - walked.size()]);
+    size_t index = walked[n];
+    global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, kept.stats[index]);
+  });
   auto inFileOrder = [](const Decl* a, const Decl* b)
   {
     uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;
@@ -2184,7 +2994,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   bool typesSame = true;
   for (size_t n = 0; n < typedByWalk.size(); ++n)
     typesSame = typesSame && global.typeOfDecl(const_cast<Decl*>(typedByWalk[n])) == typesBefore[n];
-  bool walkedSame = global.endRewalk();
+  std::string rewalkWhy;
+  bool walkedSame = global.endRewalk(rewalkWhy);
   // A walk's or an instance check's decision made anew that a declared type or the evaluator's run read without a lookup of
   // its own (GlobalScope::Decisions): what read it may hold the old one's answer.
   std::string decidedWhy;
@@ -2197,7 +3008,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   if ((!templateBodies.empty() || !readingInstances.empty()) && rechecked)
     kept.instanceStats = global.instanceStatsAtResolveEnd();
   if (!walkedSame)
-    why = "the new code instantiates what the old did not (or what only codegen had)";
+    why = rewalkWhy;
   // What the old walks asked for and no one asks for now (an old lambda's closure in a template's
   // instance): taken out, as a build from scratch never makes it; the instances the rewalk made
   // counted in. The report's counts and the instances' statistics follow.
@@ -2221,9 +3032,27 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
     unasked = std::move(left);
   }
+  for (size_t n = 0; same && n < alone.size(); ++n)
+  {
+    std::vector<const void*> after = global.instancesWalkUses(alone[n]), left;
+    std::set_difference(aloneBefore[n].begin(), aloneBefore[n].end(), after.begin(), after.end(), std::back_inserter(staleUses));
+    std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
+    unasked = std::move(left);
+  }
+  for (size_t n = 0; same && n < aloneFiles.size(); ++n)
+    walkedFiles.push_back(kept.parsed[aloneFiles[n]].get()); // (the typing of its functions' locals: those of an old body go)
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
   if (same)
-    global.dropUnusedInstances(staleUses, walkedFiles, droppedCounts, droppedTemplates, kept.droppedClasses);
+  {
+    global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
+                               kept.droppedClasses);
+    // (what it took out and the askers it followed back to find what is still asked for: a few for an edit of one
+    // function, where until 2026-12-19 every unit's requests were followed from every walk, 0.5 to 0.65 s of an edit of a
+    // game test on 4 threads)
+    if (auto [taken, askers] = global.lastDrop(); taken || askers)
+      logBuildNote("incremental: " + std::to_string(taken) + " instance(s) no one asks for taken out, " + std::to_string(askers) +
+                   " asker(s) looked at");
+  }
   GlobalScope::InstantiationStats made = global.rewalkCounts();
   if (same && (made.classes || made.functions || made.bodies || !droppedTemplates.empty()))
   {
@@ -2281,15 +3110,26 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // The class instances' static_asserts and overrides checked by the builds before (GlobalScope::checkInstanceStaticAsserts) keep
   // their answers unless the edit could change them: a declaration changed, added or removed, a name read anew, a body the
   // evaluator may have run (a constexpr one, a template's, one with a copy in an instance record), a layout, an instance checked
-  // again or dropped, a declaration typed by its walk. A plain function's body edit changes none: the instances made since are
-  // checked alone (kovarex, 2026-11-18: every language-server check checked all of the game's again, 0.15 s).
+  // again, a declaration typed by its walk. A plain function's body edit changes none: the instances made since are checked
+  // alone (kovarex, 2026-11-18: every language-server check checked all of the game's again, 0.15 s). Nor do the instances
+  // that no walk asks for now (dropUnusedInstances: those made for a closure of the edited body, `updateUntil<lambda>` of a
+  // game test's edit, every one): a check reads the declarations of its instance's class and what they name, none of which
+  // a dropped instance changes; the class instances that the edit's walks made anew (of its new closures) are new types, made
+  // since, and are checked, though their names are the old ones' (`Box<__lambda_1a806dfe_0>`). Until 2026-12-19 a dropped
+  // instance checked every instance again: 0.22 s of each check after an edit of a game test's body on 4 cores (TestInserter.kpp's).
   const bool declarationsSame = functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
-                                readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && droppedTemplates.empty() &&
-                                typedByWalk.empty() && kept.instancesOf.empty();
+                                readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && typedByWalk.empty() &&
+                                kept.instancesOf.empty();
   if (!declarationsSame)
     global.forgetInstanceChecks();
-  // So does the unused-field report, unless a walk named other fields, or it reported one (GlobalScope::unusedFieldsStand).
-  if (!declarationsSame || !global.unusedFieldsStand())
+  // (or else what the checks of the class instances it dropped left to the code generator's layouts: an instance of the new
+  // closure, a type of its own of the same name, `Box<__lambda_1a806dfe_0>`, has its own, which layoutStaticAsserts would take
+  // for the old one's)
+  else if (!kept.droppedClasses.empty())
+    global.forgetInstanceChecksOf(kept.droppedClasses);
+  // So does the unused-field report, unless a walk named other fields, or it reported one (GlobalScope::unusedFieldsStand), or the
+  // edit dropped an instance (whose copy of a body named fields).
+  if (!declarationsSame || !droppedTemplates.empty() || !global.unusedFieldsStand())
     global.reportUnusedFields(kept.parsed); // (the walked files' units named the fields anew, the others' as before)
   kept.resolveTime = seconds(Clock::now() - start);
   // The reports a build from scratch prints. The lexer's counts come from lexing every file again
@@ -2327,6 +3167,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     codegenExit = 1;
   }
   logBuildNote("incremental: " + std::to_string(changed.size() + functionEdits.size()) + " file(s) changed (" + std::to_string(functionEdits.size()) + " with whole functions), " + std::to_string(walked.size()) + " file(s) walked again" +
+               (alone.empty() ? std::string() : ", " + std::to_string(alone.size()) + " function(s) walked again without their files") +
                (readingInstances.empty() ? std::string() : ", " + std::to_string(readingInstances.size()) + " instance(s) that read a change checked again") +
                (droppedInstances ? " (" + std::to_string(droppedInstances) + " made by codegen dropped, to be made anew)" : std::string()) +
                (kept.changedLayouts.empty() ? std::string() : ", " + std::to_string(kept.changedLayouts.size()) + " class layout(s) changed"));
@@ -2441,6 +3282,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       if (!global.hasClassInstance(t))
         kept.droppedClasses.push_back(t);
   }
+  {
+    // (not one taken out by this edit too: an override of an override taken out with it)
+    std::unordered_set<const FunctionDecl*> removed(kept.removedFunctions.begin(), kept.removedFunctions.end());
+    for (FunctionDecl* f : overriddenBodies)
+      if (!removed.count(f))
+        kept.changedBodies.push_back(f);
+    for (FunctionDecl* f : editedEnumMethods)
+      if (!removed.count(f))
+        kept.changedBodies.push_back(f);
+  }
   std::sort(kept.changedBodies.begin(), kept.changedBodies.end());
   kept.changedBodies.erase(std::unique(kept.changedBodies.begin(), kept.changedBodies.end()), kept.changedBodies.end());
   // An added function is emitted as added, never as a changed one too (its walk may read an edited
@@ -2450,21 +3301,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::erase_if(kept.changedBodies, [&](FunctionDecl* f) { return added.count(f) != 0; });
   }
   for (size_t k = 0; codegenCanFollow && k < kept.moduleBytes.size(); ++k)
-  {
-    std::error_code ec;
-    std::string base = kept.options.exe + "." + std::to_string(k);
-    // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
-    // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
-    if (k >= kept.firstEditPiece && kept.moduleBytes[k] == 0)
-      continue;
-    if (!kept.options.check && (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec)))
-      inFull("module " + std::to_string(k) + "'s object is missing");
-    // Written since by another build of the same outputs (another server: Visual Studio's and a
-    // terminal's): its objects hold that build's program, never this one's (2026-11-04: a build
-    // after the other server's linked the other's code, silently).
-    else if (!kept.options.check && (!leftAsKept(base + ".o") || !leftAsKept(base + ".hash")))
-      inFull("module " + std::to_string(k) + "'s object was written by another build");
-  }
+    if (std::string gone = objectGone(kept, k); !gone.empty())
+      inFull(std::move(gone));
   kept.rebuildCodegen = codegenCanFollow && kept.codegen && (!kept.options.exe.empty() || kept.options.check);
   kept.editedFiles.clear();
   for (const ChangedFile& c : changed)

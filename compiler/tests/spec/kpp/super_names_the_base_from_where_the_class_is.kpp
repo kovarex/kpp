@@ -1,0 +1,41 @@
+// spec: `super` names the first base as the base clause does, from where the class is ([class.derived] 2), never one of the class's own members or of its bases' (design.md 23f): in `struct Derived : Base { struct Base {}; }` super is the outer Base (it was the member, silently), and a base named like a member two other bases reach (abseil's `struct minute_tag : second_tag, cctz::detail::minute_tag`) is no ambiguity; a class template's super, whose base names the template's parameters, still finds them (`Over<B> : B`)
+struct Base
+{
+  int v = 1;
+  static int tag() { return 10; }
+};
+struct Derived : Base
+{
+  struct Base
+  {
+    int v = 2;
+  };
+
+  int get() const { return super().v + super::tag(); }
+};
+template<typename B>
+struct Over : B
+{
+  int twice() const { return super::tag() * 2; }
+};
+struct Second {};
+struct Minute : Second {};
+namespace inner
+{
+  struct Second : ::Second
+  {
+    int s = 5;
+  };
+  struct Minute : Second, ::Minute
+  {
+    int get() const { return super().s; }
+  };
+}
+int main()
+{
+  Derived d;
+  Over<Base> h;
+  inner::Minute m;
+  std::println(d.get(), " ", h.twice(), " ", m.get());
+  return 0;
+}

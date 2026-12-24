@@ -1,0 +1,74 @@
+// spec: `c += 5`, `++c` and `c = 3` in a constant are what the class's operator function returns, also where that is a value of its own and no reference to c (they were c); clang's output
+struct Counter
+{
+  i32 x = 0;
+
+  constexpr i32 operator+=(i32 n)
+  {
+    this.x += n;
+    return 7;
+  }
+
+  constexpr Counter operator++()
+  {
+    ++this.x;
+    return Counter{50};
+  }
+
+  constexpr i32 operator=(i32 n)
+  {
+    this.x = n;
+    return 9;
+  }
+};
+struct Plain
+{
+  i32 x = 0;
+};
+constexpr i32 operator-=(Plain& p, i32 n)
+{
+  p.x -= n;
+  return 11;
+}
+constexpr Plain operator--(Plain& p)
+{
+  --p.x;
+  return Plain{60};
+}
+struct Seen
+{
+  i32 added = 0;
+  i32 stepped = 0;
+  i32 assigned = 0;
+  i32 left = 0;
+};
+constexpr Seen ofMembers()
+{
+  Counter c;
+  Seen seen;
+  seen.added = (c += 5);
+  seen.stepped = (++c).x;
+  seen.assigned = (c = c.x * 2);
+  seen.left = c.x;
+  return seen;
+}
+constexpr Seen ofFree()
+{
+  Plain p{20};
+  Seen seen;
+  seen.added = (p -= 4);
+  seen.stepped = (--p).x;
+  seen.left = p.x;
+  return seen;
+}
+constexpr Seen members = ofMembers();
+constexpr Seen freeOnes = ofFree();
+void show(const Seen& seen) { std::println(seen.added, " ", seen.stepped, " ", seen.assigned, " ", seen.left); }
+i32 main()
+{
+  show(members);
+  show(freeOnes);
+  show(ofMembers());
+  show(ofFree());
+  return 0;
+}

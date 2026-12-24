@@ -1,0 +1,58 @@
+// spec: a statement that begins with `typename T::Ref` and a parenthesis is an expression, a functional cast, as `T(x);` is (design.md 22): `typename T::Ref(to.data(), n) = from;`, `typename T::Ref(f(x));`, `typename T::Ref();`, `typename T::Ref(name);`, `typename T::Ref{x};`; only a pointer's declarator in it declares, `typename T::Ref (*name)(i32) = f;`, `typename T::Ref (*name) = &x;` (until 2026-12-22 all but one followed by a `.` or `->` were declarations, "expected ';' after declaration")
+// found by: Blender's conversion, ceres's schur_eliminator_impl.h (`typename EigenTypes<kRowBlockSize>::VectorRef(sj.data(), row.block.size) = ...;`)
+template<i32 N>
+struct Types
+{
+  struct Ref
+  {
+    i32* at;
+    i32 n;
+
+    Ref() : at(nullptr), n(0) { std::println("empty"); }
+    implicit Ref(i32* at) : at(at), n(N) { std::println("of ", N); }
+    Ref(i32* at, i32 n) : at(at), n(n) {}
+    Ref& operator=(const Ref& other)
+    {
+      for (i32 i = 0; i < this.n; ++i)
+        this.at[i] = other.at[i];
+      return this;
+    }
+  };
+};
+
+struct Holder
+{
+  i32 values[3] = {1, 2, 3};
+  i32 size = 3;
+
+  i32* data() { return this.values; }
+};
+
+i32* first(Holder& h) { return h.values; }
+
+template<i32 N>
+void copy(Holder& to, Holder& from)
+{
+  typename Types<N>::Ref(to.data(), to.size) =
+    typename Types<N>::Ref(from.data(), from.size);
+  typename Types<N>::Ref(first(to));
+  typename Types<N>::Ref();
+  typename Types<N>::Ref{to.data()};
+  i32* data = to.data();
+  typename Types<N>::Ref(data);
+  typename Types<N>::Ref named(to.data() + 1, 1);
+  typename Types<N>::Ref (*pointer) = &named;
+  typename Types<N>::Ref (*make)(i32*) = [](i32* at) { return typename Types<N>::Ref(at, 1); };
+  pointer->at[0] += 10;
+  make(to.data()).at[0] += 100;
+}
+
+i32 main()
+{
+  Holder a, b;
+  b.values[0] = 7;
+  b.values[2] = 9;
+  copy<2>(a, b);
+  std::println(a.values[0], " ", a.values[1], " ", a.values[2]);
+  return 0;
+}

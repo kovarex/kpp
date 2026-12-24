@@ -1,0 +1,34 @@
+// spec: isInvocable, isInvocableR and isNothrowInvocable of a pointer to a member take for its object, as std::invoke does ([func.require] 1), one of the member's class or of a derived one, what a ReferenceWrapper refers to, and what `*` of anything else gives: a pointer, a UniquePtr, a SharedPtr, an Optional, an iterator of a member or a free operator*; a data member takes no further argument (until 2026-12-22 a member function's was false for all of them but a pointer, silently, and a data member's was no constant)
+// found by: Blender's conversion, the noexcept traits' own test (isNothrowInvocable of a member function and a ReferenceWrapper)
+struct Call
+{
+  void silent() const noexcept {}
+  i32 twice(i32 x) { return x * 2; }
+  i32 value = 0;
+};
+struct Derived : Call {};
+class Hidden : private Call {};
+struct Iterator { Call& operator*() const; };
+struct Free { i32 x = 0; };
+Derived& operator*(const Free& f);
+struct NoStar { i32 x = 0; };
+
+template<typename F, typename... A>
+i32 is() { return i32(std::isInvocable<F, A...>); }
+
+i32 main()
+{
+  using Silent = decltype(&Call::silent);
+  using Twice = decltype(&Call::twice);
+  using Value = decltype(&Call::value);
+  std::println("object: ", is<Silent, Call>(), " ", is<Silent, Call&>(), " ", is<Silent, const Call&>(), " ", is<Silent, Derived&>(), " ", is<Silent, Hidden&>());
+  std::println("pointer: ", is<Silent, Call*>(), " ", is<Silent, const Call*>(), " ", is<Silent, Derived*>(), " ", is<Silent, Hidden*>(), " ", is<Silent, i32*>());
+  std::println("wrapped: ", is<Silent, std::ReferenceWrapper<Call>>(), " ", is<Silent, std::ReferenceWrapper<Derived>>(), " ", is<Silent, std::ReferenceWrapper<const Call>&>(), " ", is<Silent, std::ReferenceWrapper<i32>>());
+  std::println("star: ", is<Silent, std::UniquePtr<Call>>(), " ", is<Silent, std::SharedPtr<Derived>&>(), " ", is<Silent, std::Optional<Call>&>(), " ", is<Silent, Iterator>(), " ", is<Silent, Free>(), " ", is<Silent, NoStar>());
+  std::println("arguments: ", is<Twice, Call&, i32>(), " ", is<Twice, Call&>(), " ", is<Twice, std::ReferenceWrapper<Call>, i32>(), " ", is<Twice, std::SharedPtr<Call>, const char*>());
+  std::println("data: ", is<Value, Call&>(), " ", is<Value, const Call*>(), " ", is<Value, std::ReferenceWrapper<Call>>(), " ", is<Value, std::UniquePtr<Derived>>(), " ", is<Value, Call&, i32>());
+  std::println("data of none: ", is<Value, NoStar&>(), " ", is<Value, i32>(), " ", is<Value>());
+  std::println("to: ", std::isInvocableR<i64, Value, Call&>, " ", std::isInvocableR<void, Value, Call&>, " ", std::isInvocableR<const char*, Value, Call&>);
+  std::println("nothrow: ", std::isNothrowInvocable<Silent, std::ReferenceWrapper<Call>>, " ", std::isNothrowInvocable<Twice, std::ReferenceWrapper<Call>, i32>, " ", std::isNothrowInvocable<Value, std::ReferenceWrapper<Call>>);
+  return 0;
+}

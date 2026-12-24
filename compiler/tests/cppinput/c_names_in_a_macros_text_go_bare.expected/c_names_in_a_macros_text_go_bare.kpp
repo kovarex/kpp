@@ -1,0 +1,16 @@
+// C's functions named with `std::` in a macro's text are written bare, as a file's own uses of them are: kpp has C's
+// library without a namespace. (OpenImageIO's dassert.h, `fprintf(stderr, ...)` in each assertion: until 2026-12-22
+// the uses kept `fprintf`, which is not declared.)
+
+i32 main()
+{
+  char text[32];
+  i32 three = 3;
+  ((snprintf(text, sizeof(text), "%s = %d", "three", three) == 9) ? 0 : (fprintf(stderr, "%s:%d: '%s' is false\n", "check.h", 10, "WRITE_TO(text, three) == 9"), ::exit(1), 1));
+  (((strcmp(text, "three = 3") == 0)) ? 0 : (fprintf(stderr, "%s:%d: '%s' is false\n", "check.h", 11, "SAME(text, \"three = 3\")"), ::exit(1), 1));
+  ((i32(std::strlen(text)) == 9) ? 0 : (fprintf(stderr, "%s:%d: '%s' is false\n", "check.h", 12, "LENGTH(text) == 9"), ::exit(1), 1));
+  ((std::sqrt(4.0) == 2.0) ? 0 : (fprintf(stderr, "%s:%d: '%s' is false\n", "check.h", 13, "ROOT(4.0) == 2.0"), ::exit(1), 1));
+  ::strcpy(text, "bare");
+  ((strcmp(text, "bare") == 0) ? 0 : (fprintf(stderr, "%s:%d: '%s' is false\n", "check.h", 15, "std::strcmp(text, \"bare\") == 0"), ::exit(1), 1));
+  return 0;
+}

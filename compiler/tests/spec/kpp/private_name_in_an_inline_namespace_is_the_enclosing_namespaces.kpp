@@ -1,0 +1,17 @@
+// spec: a file's private names in a named inline namespace are the enclosing namespace's too, for that file, as the inline namespace's other names are (design.md 15): each of two files keeps its own function in an inline namespace of its own, which a function of the enclosing namespace calls bare and main qualified by the enclosing namespace (`12 30 2`)
+// factorio: none; Blender keeps a source file's statics in `inline namespace clay_cc { ... }` inside blender::ed::sculpt_paint::brushes, whose do_clay_brush, outside it, calls them
+namespace brushes
+{
+  inline namespace clay_cc
+  {
+    private i32 calc(i32 x) { return 2 * x; }
+  }
+
+  i32 clay(i32 x) { return calc(x); }
+}
+
+int main()
+{
+  std::println(brushes::clay(6), " ", brushes::scrape(10), " ", brushes::calc(1));
+  return 0;
+}

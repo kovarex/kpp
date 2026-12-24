@@ -1,0 +1,74 @@
+// The standard streams over C's stdin, stdout and stderr (std::cin, cout, cerr and clog), always in step with printf
+// and the rest of stdio. cin and cerr are tied to cout, which is flushed before each of their inputs and outputs;
+// cerr has unitbuf, so it is flushed after each output.
+
+// An OutStream over stdout (1) or stderr (2).
+class StandardOutStream : public OutStream
+{
+  i32 which = 1;
+
+public:
+  StandardOutStream(i32 which, bool unitBuffered, OutStream* tied) : which(which)
+  {
+    if (unitBuffered)
+      this.setf(Ios::unitbuf);
+    this.tie(tied);
+  }
+
+  void writeBytes(const char* data, ContainerSize count) override
+  {
+    if ((ContainerSize)fwrite(data, 1, count, this.file()) != count)
+    {
+      clearerr(this.file());
+      this.setstate(Ios::badbit);
+    }
+  }
+
+  bool flushBytes() override { return fflush(this.file()) == 0; }
+
+private:
+  FILE* file() { return this.which == 1 ? stdout : stderr; }
+};
+
+// An InStream over stdin. unget steps back over the byte last read once (ungetc), and the end clears C's end flag, so
+// that a read after it asks again.
+class StandardInStream : public InStream
+{
+  i32 last = -1;
+
+public:
+  StandardInStream(OutStream* tied) { this.tie(tied); }
+
+  i32 nextByte() override
+  {
+    i32 c = fgetc(stdin);
+    if (c == -1)
+      clearerr(stdin);
+    this.last = c;
+    return c;
+  }
+
+  i32 peekByte() override
+  {
+    i32 c = fgetc(stdin);
+    if (c == -1)
+    {
+      clearerr(stdin);
+      return -1;
+    }
+    ungetc(c, stdin);
+    return c;
+  }
+
+  bool ungetByte(i32 c) override
+  {
+    i32 back = c == -1 ? this.last : c;
+    this.last = -1;
+    return back != -1 && ungetc(back, stdin) != -1;
+  }
+};
+
+StandardOutStream cout{1, false, nullptr};
+StandardOutStream cerr{2, true, &cout};
+StandardOutStream clog{2, false, &cout};
+StandardInStream cin{&cout};

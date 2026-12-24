@@ -5,6 +5,7 @@
 class Bound
 {
 public:
+  Bound() = delete;
   Bound(i32 InType, i32 InValue) : Type(InType), Value(InValue) {}
   bool IsOpen() const { return this->Type == 0; }
   bool operator==(const Bound& Other) const { return ((this->Type == Other.Type) && (this->IsOpen() || (this->Value == Other.Value))); }

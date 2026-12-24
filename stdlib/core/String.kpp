@@ -11,8 +11,22 @@
 // member (the mark in smallChars while the heap fields are alive) is undefined behaviour in a
 // constant evaluation. The `if consteval` branches below are that path; the program holds none of
 // them, so its String is the same code and size as without them (design.md "isConstantEvaluated").
+// They call no small function of String's (isLarge, size): the evaluator runs each call it meets, and
+// running a build.kpp is mostly copying and appending texts.
 class String
 {
+  union
+  {
+    struct
+    {
+      char* heapChars;
+      ContainerSize heapLength;
+      ContainerSize heapCapacity; // characters that fit, not counting the terminating zero
+    };
+
+    char smallChars[String::objectBytes]; // [markIndex] is the length of a small string, or largeMark
+  };
+
 public:
   // The object's bytes: the heap fields (a pointer and two sizes) and, after them, the mark byte.
   static const i32 objectBytes = 32;
@@ -22,6 +36,8 @@ public:
 
   using iterator = char*;
   using const_iterator = const char*;
+  using reverse_iterator = ReverseIterator<char*>;
+  using const_reverse_iterator = ReverseIterator<const char*>;
   using value_type = char;
   using size_type = ContainerSize;
   using difference_type = i64;
@@ -31,10 +47,19 @@ public:
   using const_pointer = const char*;
 
   String() noexcept { this.becomeEmpty(); }
-  implicit String(const char* text) { this.initialize(text, checkedSize(strlen(text), "string too long")); }
+  implicit String(const char* text) { this.initialize(text, strlen(text)); }
   implicit String(StringView text) { this.initialize(text.data(), text.size()); }
   String(const char* text, ContainerSize count) { this.initialize(text, count); }
   String(const char* first, const char* last) { this.initialize(first, checkedSize(last - first, "string too long")); }
+
+  // What input iterators of any other kind give, each converted to char: `String(bytes.begin(), bytes.end())` of a
+  // Vector<u8>, `String(text.rbegin(), text.rend())`.
+  template<typename It> requires (CharacterIterator<It, char>)
+  String(It first, It last) : String()
+  {
+    for (; first != last; ++first)
+      this.push_back(char(*first));
+  }
 
   String(ContainerSize count, char c)
   {
@@ -76,6 +101,11 @@ public:
 
   ~String()
   {
+    if consteval
+    {
+      free(this.heapChars);
+      return;
+    }
     if (this.isLarge())
       free(this.heapChars);
   }
@@ -106,6 +136,9 @@ public:
     return this;
   }
 
+  // One char as the whole text (std::string's operator=(char)): `name = text[i];`.
+  String& operator=(char c) { return this.assign(1, c); }
+
   // Not found, or to the end: the largest size, as C++'s npos is the largest size_t, so that a
   // search result compares with sizes as in C++ (`min(s.find(x), s.size())`).
   static const ContainerSize npos = ContainerSize(-1);
@@ -119,16 +152,41 @@ public:
     return (u8)this.smallChars[String::markIndex] == String::largeMark;
   }
 
-  ContainerSize size() const noexcept { return this.isLarge() ? this.heapLength : ContainerSize((u8)this.smallChars[String::markIndex]); }
+  ContainerSize size() const noexcept
+  {
+    if consteval
+    {
+      return this.heapLength;
+    }
+    return this.isLarge() ? this.heapLength : ContainerSize((u8)this.smallChars[String::markIndex]);
+  }
+
   ContainerSize length() const noexcept { return this.size(); }
   // Characters that fit without allocating.
   ContainerSize capacity() const noexcept { return this.isLarge() ? this.heapCapacity : String::smallCapacity; }
   bool empty() const noexcept { return this.size() == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
   const char* c_str() const noexcept { return this.data(); }
   // Its text, appended (design.md 14: the conversion every type has).
   void appendTo(String& out) const { out.append(this.data(), this.size()); }
-  char* data() noexcept { return this.isLarge() ? this.heapChars : this.smallChars; }
-  const char* data() const noexcept { return this.isLarge() ? this.heapChars : this.smallChars; }
+
+  char* data() noexcept
+  {
+    if consteval
+    {
+      return this.heapChars;
+    }
+    return this.isLarge() ? this.heapChars : this.smallChars;
+  }
+
+  const char* data() const noexcept
+  {
+    if consteval
+    {
+      return this.heapChars;
+    }
+    return this.isLarge() ? this.heapChars : this.smallChars;
+  }
 
   // A reference, as std::string's: `&s[i]` of a const String; s[s.size()] is the terminator, as C++'s.
   const char& operator[](ContainerSize index) const
@@ -241,6 +299,12 @@ public:
   template<typename I> requires (isIntegral<I>)
   String& erase(I index) { return this.erase(index, This::npos); }
 
+  String& erase()
+  {
+    this.clear();
+    return this;
+  }
+
   // The range [first, last) of this string's characters (begin()/end() and what find functions
   // return); returns where the character after them is now.
   char* erase(char* first, char* last)
@@ -281,13 +345,22 @@ public:
     return this.insertUnaliased(index, text, count);
   }
 
-  String& insert(ContainerSize index, const char* text) { return this.insert(index, text, checkedSize(strlen(text), "string too long")); }
+  String& insert(ContainerSize index, const char* text) { return this.insert(index, text, strlen(text)); }
 
   // Inserts [first, last) before the character position points at.
   char* insert(char* position, const char* first, const char* last)
   {
     ContainerSize index = ContainerSize(position - this.data());
     this.insert(index, first, checkedSize(last - first, "string too long"));
+    return this.data() + index;
+  }
+
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  char* insert(char* position, It first, It last)
+  {
+    ContainerSize index = ContainerSize(position - this.data());
+    this.insert(index, String(first, last));
     return this.data() + index;
   }
 
@@ -321,7 +394,7 @@ public:
   // The text may be part of this string (std::string::replace): it is the text as it was before the call.
   String& replace(ContainerSize index, ContainerSize count, const char* text)
   {
-    return this.replace(index, count, text, checkedSize(strlen(text), "string too long"));
+    return this.replace(index, count, text, strlen(text));
   }
 
   String& replace(ContainerSize index, ContainerSize count, const String& text) { return this.replace(index, count, text.data(), text.size()); }
@@ -460,6 +533,8 @@ public:
   ContainerSize rfind(const char* needle) const { return this.rfind(needle, This::npos); }
   ContainerSize rfind(const String& needle, ContainerSize from) const { return this.rfindBytes(needle.data(), needle.size(), from); }
   ContainerSize rfind(const String& needle) const { return this.rfindBytes(needle.data(), needle.size(), This::npos); }
+  // With the count bytes at needle (std's rfind(s, pos, n)).
+  ContainerSize rfind(const char* needle, ContainerSize from, ContainerSize count) const { return this.rfindBytes(needle, count, from); }
 
   // The last byte at or before `from` (the whole string without it) that is in set, or npos.
   ContainerSize find_last_of(const char* set, ContainerSize from = This::npos) const
@@ -471,7 +546,10 @@ public:
     return This::npos;
   }
 
-  ContainerSize find_last_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_of(set.c_str(), from); }
+  // (a String's set is all its bytes, a zero byte among them too)
+  ContainerSize find_last_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_of(set.data(), from, set.size()); }
+  // With the set of the count bytes at set, as the other three below (std's find_last_of(s, pos, n)).
+  ContainerSize find_last_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_last_of(set, from, count); }
   ContainerSize find_last_of(char c, ContainerSize from = This::npos) const { return this.rfind(c, from); }
 
   // Up to count bytes from pos into dest; the number copied. OutOfRange when pos > size().
@@ -553,9 +631,12 @@ public:
   }
 
   ContainerSize find_first_of(StringView set) const { return this.find_first_of(set, 0); }
-  ContainerSize find_first_of(const String& set) const { return this.find_first_of(set.c_str()); }
-  ContainerSize find_first_not_of(const String& set, ContainerSize from = 0) const { return this.find_first_not_of(set.c_str(), from); }
-  ContainerSize find_last_not_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_not_of(set.c_str(), from); }
+  ContainerSize find_first_of(const String& set) const { return this.find_first_of(set.data(), 0, set.size()); }
+  ContainerSize find_first_not_of(const String& set, ContainerSize from = 0) const { return this.find_first_not_of(set.data(), from, set.size()); }
+  ContainerSize find_last_not_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_not_of(set.data(), from, set.size()); }
+  ContainerSize find_first_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_first_of(set, from, count); }
+  ContainerSize find_first_not_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_first_not_of(set, from, count); }
+  ContainerSize find_last_not_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_last_not_of(set, from, count); }
 
   ContainerSize find_first_of(const char* set) const
   {
@@ -628,7 +709,12 @@ public:
   bool ends_with(StringView suffix) const { return StringView(this).endsWith(suffix); }
   bool ends_with(char c) const { return !this.empty() && this.back() == c; }
 
-  bool operator==(const String& other) const noexcept
+  // A String compares with a String (or an object of a class derived from String) as it is, as C++'s comparisons of a
+  // basic_string, function templates that deduce it, do: no user-defined conversion to a String makes ==, < or <=> a
+  // candidate, so a class that converts to a String compares by its own operators (Blender's `name == ref` by its
+  // operator==(StringRef, StringRef), which a member taking `const String&` made ambiguous), a StringView by StringView's.
+  template<typename S>
+  bool operator==(const S& other) const noexcept requires(isBaseOf<String, S>)
   {
     ContainerSize length = this.size();
     return length == other.size() && memcmp(this.data(), other.data(), length) == 0;
@@ -640,7 +726,8 @@ public:
     return strlen(other) == (usize)length && memcmp(this.data(), other, length) == 0;
   }
 
-  bool operator<(const String& other) const
+  template<typename S>
+  bool operator<(const S& other) const requires(isBaseOf<String, S>)
   {
     ContainerSize length = this.size(), otherLength = other.size();
     i32 c = memcmp(this.data(), other.data(), length < otherLength ? length : otherLength);
@@ -648,7 +735,12 @@ public:
   }
 
   // Byte-wise as <: gives >, <= and >= with a String or a const char* (and `"x" < s` below).
-  strong_ordering operator<=>(const String& other) const { return strong_ordering(This::signOf(this.compare(other))); }
+  template<typename S>
+  strong_ordering operator<=>(const S& other) const requires(isBaseOf<String, S>)
+  {
+    return strong_ordering(This::signOf(this.compare(other)));
+  }
+
   strong_ordering operator<=>(const char* other) const { return strong_ordering(This::signOf(this.compare(other))); }
   static i8 signOf(i32 compared) { return compared < 0 ? -1 : compared > 0 ? 1 : 0; }
 
@@ -708,7 +800,10 @@ public:
   // The other forms of std::string's assign: the bytes of [first, last) (TCPSocket's
   // `result.assign(buffer, buffer + received)`), a C string, another String, count copies of c.
   String& assign(const char* first, const char* last) { return this.assign(first, checkedSize(last - first, "string too long")); }
-  String& assign(const char* text) { return this.assign(text, checkedSize(strlen(text), "string too long")); }
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  String& assign(It first, It last) { return this = String(first, last); }
+  String& assign(const char* text) { return this.assign(text, strlen(text)); }
   String& assign(const String& other) { return this.assign(other.data(), other.size()); }
 
   // Up to count bytes of other from index; OutOfRange when index > other.size().
@@ -734,6 +829,19 @@ public:
   {
     if (count == 0)
       return this;
+    if consteval
+    {
+      ContainerSize before = this.heapLength;
+      if (count > this.heapCapacity - before)
+      {
+        this.appendGrowing(bytes, count);
+        return this;
+      }
+      memcpy(this.heapChars + before, bytes, count);
+      this.heapLength = before + count;
+      this.heapChars[before + count] = 0;
+      return this;
+    }
     ContainerSize length = this.size();
     if (count > this.capacity() - length) // (length + count could wrap)
     {
@@ -745,9 +853,12 @@ public:
     return this;
   }
 
-  String& append(const char* text) { return this.append(text, checkedSize(strlen(text), "string too long")); }
+  String& append(const char* text) { return this.append(text, strlen(text)); }
   // The bytes of [first, last) (cxxopts' `s.append(begin, end)`).
   String& append(const char* first, const char* last) { return this.append(first, checkedSize(last - first, "string too long")); }
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  String& append(It first, It last) { return this.append(String(first, last)); }
   String& append(const String& other) { return this.append(other.data(), other.size()); }
 
   // Appends count copies of c.
@@ -775,6 +886,19 @@ public:
 
   String& append(char c)
   {
+    if consteval
+    {
+      ContainerSize length = this.heapLength;
+      if (length == this.heapCapacity)
+      {
+        this.appendGrowing(&c, 1);
+        return this;
+      }
+      this.heapChars[length] = c;
+      this.heapChars[length + 1] = 0;
+      this.heapLength = length + 1;
+      return this;
+    }
     if (this.isLarge())
     {
       ContainerSize length = this.heapLength;
@@ -855,7 +979,10 @@ private:
   {
     if consteval
     {
-      this.initialize("", 0); // a heap block holding the terminator
+      this.heapChars = (char*)malloc(1); // a heap block holding the terminator
+      this.heapChars[0] = 0;
+      this.heapLength = 0;
+      this.heapCapacity = 0;
       return;
     }
     this.smallChars[0] = 0;
@@ -962,6 +1089,21 @@ private:
   // is released only after they are copied.
   [[noinline]] void appendGrowing(const char* bytes, ContainerSize count)
   {
+    if consteval
+    {
+      ContainerSize before = this.heapLength, after = before + count, room = 2 * this.heapCapacity;
+      if (room < after)
+        room = after;
+      char* larger = (char*)malloc(room + 1);
+      memcpy(larger, this.heapChars, before);
+      memcpy(larger + before, bytes, count);
+      larger[after] = 0;
+      free(this.heapChars);
+      this.heapChars = larger;
+      this.heapLength = after;
+      this.heapCapacity = room;
+      return;
+    }
     ContainerSize length = this.size(), capacity = this.capacity();
     ContainerSize newLength = sizeSum(length, count, "string too long");
     ContainerSize newCapacity = grownCapacity(capacity, newLength, 0, "string too long");
@@ -971,18 +1113,6 @@ private:
     block[newLength] = 0;
     this.adopt(block, newLength, newCapacity);
   }
-
-  union
-  {
-    struct
-    {
-      char* heapChars;
-      ContainerSize heapLength;
-      ContainerSize heapCapacity; // characters that fit, not counting the terminating zero
-    };
-
-    char smallChars[String::objectBytes]; // [markIndex] is the length of a small string, or largeMark
-  };
 };
 
 // A const char* on the left of an ordering comparison with a String (`"b" < name`), byte-wise as
@@ -994,7 +1124,7 @@ bool operator>=(const char* left, const String& right) { return right.compare(le
 
 String operator+(const char* left, const String& right)
 {
-  ContainerSize leftLength = checkedSize(strlen(left), "string too long");
+  ContainerSize leftLength = strlen(left);
   String result;
   result.reserve(sizeSum(leftLength, right.size(), "string too long"));
   result.append(left, leftLength);

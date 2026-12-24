@@ -6,7 +6,9 @@
 #include "codegen.hpp"
 #include "resolver.hpp"
 #include "TypeTable.hpp"
+#include "Parallel.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -3285,16 +3287,19 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
 {
   // The library's class definitions at namespace scope, by name.
   // A specialization's instance is named by its arguments in the PDB (`Vector<bool>`, docs/debugging.md
-  // "Names"): a wildcard rule matches it and reads its primary template's members, so one of a class
-  // with a rule is a problem.
+  // "Names"): a wildcard rule matches it, so a specialization of a class with a rule has the members the
+  // rule reads, as UniquePtr's for a deleter with state has, or is a problem.
   std::map<std::string, std::pair<const ClassDecl*, const ParsedFile*>> library;
-  std::set<std::string> specialized;
+  std::map<std::string, std::vector<const ClassDecl*>> specializations;
   std::function<void(Span<Decl*>, const ParsedFile*)> collect = [&](Span<Decl*> decls, const ParsedFile* file)
   {
     for (const Decl* d : decls)
       if (d->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(d)->name.parts.empty() &&
           static_cast<const ClassDecl*>(d)->name.parts[static_cast<const ClassDecl*>(d)->name.parts.size() - 1].hasTemplateArgs)
-        specialized.insert(nameOf(static_cast<const ClassDecl*>(d)->name, symbols));
+      {
+        if (static_cast<const ClassDecl*>(d)->isDefinition)
+          specializations[nameOf(static_cast<const ClassDecl*>(d)->name, symbols)].push_back(static_cast<const ClassDecl*>(d));
+      }
       else if (d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->isDefinition)
         library.emplace(nameOf(static_cast<const ClassDecl*>(d)->name, symbols), std::make_pair(static_cast<const ClassDecl*>(d), file));
       else if (d->kind == NodeKind::NamespaceDecl)
@@ -3459,7 +3464,7 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
     {{"ForwardList"}, {"beforeHead"}, "", {{"ForwardLinks", {"next"}}, {"ForwardNode", {"value"}}}},
     {{"RbTree"}, {"header", "count"}, "", {{"RbNodeBase", {"parent", "left", "right"}}, {"RbNode", {"entry"}}}},
     // Element i is at position start + i of the map's space: block (start + i) / blockSize() at
-    // that offset. `block` is Deque::blockSize() (checked below), sizeof(T) taken as sizeof(**map).
+    // that offset. `block` is Deque::blockSize(), 1 << blockShift() (checked below), sizeof(T) taken as sizeof(**map).
     {{"Deque"}, {"map", "start", "length"},
      "  <Type Name=\"Deque&lt;*&gt;\">\n"
      "    <DisplayString>{{ length={length} }}</DisplayString>\n"
@@ -3471,19 +3476,20 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
      "    </Expand>\n"
      "  </Type>\n"},
   };
-  // The Deque rule's `block` is this blockSize: elements per block, about 512 bytes' worth, a power
+  // The Deque rule's `block` is the size this blockShift gives: elements per block, about 512 bytes' worth, a power
   // of two, at least 16.
   if (auto d = library.find("Deque"); d != library.end())
   {
     const ParsedFile* file = d->second.second;
     std::string found;
     for (const Decl* m : d->second.first->members)
-      if (m->kind == NodeKind::FunctionDecl && nameOf(static_cast<const FunctionDecl*>(m)->name, symbols) == "blockSize" && file->tokens)
+      if (m->kind == NodeKind::FunctionDecl && nameOf(static_cast<const FunctionDecl*>(m)->name, symbols) == "blockShift" && file->tokens)
         found = tokenText(m, *file->tokens, file->text);
-    const std::string expected = "static i32 blockSize ( ) { i32 size = 16 ; while ( ( usize ) size * 2 * sizeof ( T ) <= 512 ) size *= 2 ; return size ; }";
+    const std::string expected = "static i32 blockShift ( ) { return sizeof ( T ) > 16 ? 4 : sizeof ( T ) > 8 ? 5 : sizeof ( T ) > 4 ? 6 : "
+                                 "sizeof ( T ) > 2 ? 7 : sizeof ( T ) > 1 ? 8 : 9 ; }";
     if (found != expected)
     {
-      problems.push_back("Deque's blockSize is not the one its rule computes (" + found + "): the Deque rule is left out");
+      problems.push_back("Deque's blockShift is not the one its rule computes (" + found + "): the Deque rule is left out");
       broken.insert("Deque");
     }
   }
@@ -3499,8 +3505,14 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
     std::vector<std::pair<std::string, std::vector<std::string>>> checked;
     for (const std::string& cls : r.classes)
     {
-      if (specialized.count(cls))
-        problems.push_back("the library specializes " + cls + ", whose rule names only its primary template: add a rule for the specialization");
+      for (const ClassDecl* s : specializations[cls])
+      {
+        std::set<std::string> members;
+        dataMembers(s, symbols, members);
+        for (const std::string& m : r.members)
+          if (!members.count(m))
+            problems.push_back("a specialization of the library's " + cls + " has no data member " + m + ", which its rule reads: add a rule for the specialization");
+      }
       checked.emplace_back(cls, r.members);
     }
     checked.insert(checked.end(), r.reads.begin(), r.reads.end());
@@ -3743,17 +3755,23 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
   return out;
 }
 
-std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes)
+std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes,
+                                          unsigned threads)
 {
-  std::vector<std::string> errors;
-  for (const DebugClass& d : classes)
+  // Each class's (its debugValue's, its debugItems'), then each error once.
+  std::vector<std::array<std::string, 2>> found(classes.size());
+  parallelFor(classes.size(), threads, [&](size_t i)
   {
-    std::string rule, error;
-    if (!debugValueRule(global, symbols, d, rule, error) && !error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
-      errors.push_back(error);
-    error.clear();
-    if (!itemsRule(global, symbols, d, rule, error) && !error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
-      errors.push_back(error);
-  }
+    std::string rule;
+    if (debugValueRule(global, symbols, classes[i], rule, found[i][0]))
+      found[i][0].clear();
+    if (itemsRule(global, symbols, classes[i], rule, found[i][1]))
+      found[i][1].clear();
+  });
+  std::vector<std::string> errors;
+  for (std::array<std::string, 2>& two : found)
+    for (std::string& error : two)
+      if (!error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
+        errors.push_back(std::move(error));
   return errors;
 }

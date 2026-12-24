@@ -1,0 +1,170 @@
+// A std::Variant member of a class declared in a function's body is a union declared in the class, named through it
+// where the body names it (`AddResult::New_dataVariant::Array`, also in the class's own functions), and an
+// alternative's type that the class, or a class around it, declares is written through that class (`AddResult::Single`,
+// `Outer::Inner::Kind`); one that a class of the body is stays as written (Leaf), one of a namespace is qualified
+// (Single in Inner, the global one). Blender's geometry_fields.cc has `struct AddResult { struct Single {...}; struct
+// Array {...}; std::Variant<Single, Array> new_data; }` in a function's body: its union was written `{Single,
+// ::Single}, {Array, ::blender::Array}` and the body's uses `New_dataVariant::Array`, "'New_dataVariant' is not
+// declared"; where only the class's own functions read it, the union held the global Single without an error (c.value()
+// 100 where C++ has 0).
+
+struct Single {
+  i32 v = 100;
+};
+struct Leaf {
+  i32 z = 300;
+};
+
+namespace geo {
+struct Array {
+  i32 w = 200;
+};
+
+i32 run()
+{
+  struct AddResult {
+    i32 index;
+    struct Single {
+      i32 v;
+    };
+    struct Array {
+      i32 w;
+    };
+    union enum New_dataVariant
+    {
+      { {Single, AddResult::Single}, {Array, AddResult::Array} }
+      template<typename Other> requires (std::isSame<Other, New_dataVariant>)
+      bool operator==(const Other& other) const
+      {
+        for constexpr (auto a : alternatives(New_dataVariant))
+          if (*this == a.tag)
+            return other == a.tag && (*this)[a] == other[a];
+        return false;
+      }
+      template<typename T>
+      T& get() { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+      template<typename T>
+      const T& get() const { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+      template<typename T>
+      bool holds() const { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+      template<typename T>
+      T* getIf() { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+      template<typename T>
+      const T* getIf() const { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+      template<typename T, typename... Args>
+      T& emplace(Args&&... args) { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (std::isSame<a.type, T>) { this->~New_dataVariant(); new (this) New_dataVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+      usize index() const { return usize(this->tag()); }
+      static constexpr i32 size = 2;
+      template<i32 I>
+      std::VariantAlternative<I, New_dataVariant>& get() & { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+      template<i32 I>
+      const std::VariantAlternative<I, New_dataVariant>& get() const& { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+      template<i32 I>
+      std::VariantAlternative<I, New_dataVariant>&& get() && { for constexpr (auto a : alternatives(New_dataVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+    };
+    New_dataVariant new_data;
+
+    i32 value() const
+    {
+      if (((this->new_data) == AddResult::New_dataVariant::Single))
+        return (this->new_data)[AddResult::New_dataVariant::Single].v;
+      return (this->new_data)[AddResult::New_dataVariant::Array].w;
+    }
+  };
+  struct Outer {
+    struct Inner {
+      enum Kind { Third = 7, Fourth = 8 };
+      union enum XVariant
+      {
+        { {Kind, Outer::Inner::Kind}, {Single, ::Single} }
+        template<typename Other> requires (std::isSame<Other, XVariant>)
+        bool operator==(const Other& other) const
+        {
+          for constexpr (auto a : alternatives(XVariant))
+            if (*this == a.tag)
+              return other == a.tag && (*this)[a] == other[a];
+          return false;
+        }
+        template<typename T>
+        T& get() { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+        template<typename T>
+        const T& get() const { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+        template<typename T>
+        bool holds() const { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+        template<typename T>
+        T* getIf() { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+        template<typename T>
+        const T* getIf() const { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+        template<typename T, typename... Args>
+        T& emplace(Args&&... args) { for constexpr (auto a : alternatives(XVariant)) if constexpr (std::isSame<a.type, T>) { this->~XVariant(); new (this) XVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+        usize index() const { return usize(this->tag()); }
+        static constexpr i32 size = 2;
+        template<i32 I>
+        std::VariantAlternative<I, XVariant>& get() & { for constexpr (auto a : alternatives(XVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+        template<i32 I>
+        const std::VariantAlternative<I, XVariant>& get() const& { for constexpr (auto a : alternatives(XVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+        template<i32 I>
+        std::VariantAlternative<I, XVariant>&& get() && { for constexpr (auto a : alternatives(XVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+      };
+      XVariant x;
+    };
+  };
+  struct Leaf {
+    i32 z;
+  };
+  struct Holder {
+    union enum HVariant
+    {
+      { {Leaf, Leaf}, {Int, i32} }
+      template<typename Other> requires (std::isSame<Other, HVariant>)
+      bool operator==(const Other& other) const
+      {
+        for constexpr (auto a : alternatives(HVariant))
+          if (*this == a.tag)
+            return other == a.tag && (*this)[a] == other[a];
+        return false;
+      }
+      template<typename T>
+      T& get() { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+      template<typename T>
+      const T& get() const { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+      template<typename T>
+      bool holds() const { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+      template<typename T>
+      T* getIf() { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+      template<typename T>
+      const T* getIf() const { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+      template<typename T, typename... Args>
+      T& emplace(Args&&... args) { for constexpr (auto a : alternatives(HVariant)) if constexpr (std::isSame<a.type, T>) { this->~HVariant(); new (this) HVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+      usize index() const { return usize(this->tag()); }
+      static constexpr i32 size = 2;
+      template<i32 I>
+      std::VariantAlternative<I, HVariant>& get() & { for constexpr (auto a : alternatives(HVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+      template<i32 I>
+      const std::VariantAlternative<I, HVariant>& get() const& { for constexpr (auto a : alternatives(HVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+      template<i32 I>
+      std::VariantAlternative<I, HVariant>&& get() && { for constexpr (auto a : alternatives(HVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+    };
+    HVariant h;
+  };
+  AddResult a{3, AddResult::Single{5}};
+  AddResult b{4, AddResult::Array{7}};
+  AddResult c{5};
+  i32 got = 0;
+  if (auto *p = (*(&b.new_data) == AddResult::New_dataVariant::Array ? &(*(&b.new_data))[AddResult::New_dataVariant::Array] : nullptr))
+    got = p->w;
+  Outer::Inner in;
+  in.x = Outer::Inner::Fourth;
+  Outer::Inner global;
+  global.x = Single{};
+  Holder holder;
+  i32 leaf = (holder.h)[Holder::HVariant::Leaf].z;
+  holder.h = 9;
+  std::print(i32(b.new_data.index()), " ", i32(a.new_data.index()), " ", got, " ", i32((a.new_data)[AddResult::New_dataVariant::Single].v), " ", i32((c.new_data)[AddResult::New_dataVariant::Single].v), " ", i32(a.value() + b.value() * 10), " ", c.value(), " ", i32((in.x)[Outer::Inner::XVariant::Kind]), " ", i32((global.x)[Outer::Inner::XVariant::Single].v), " ", leaf, " ", i32((holder.h)[Holder::HVariant::Int]), "\n");
+  return i32(b.new_data.index()) + got + (a.new_data)[AddResult::New_dataVariant::Single].v * 10 +
+         (c.new_data)[AddResult::New_dataVariant::Single].v * 100 + c.value() * 100 +
+         i32((in.x)[Outer::Inner::XVariant::Kind]) * 1000 + leaf + (global.x)[Outer::Inner::XVariant::Single].v * 10000;
+}
+}  // namespace geo
+
+i32 main() { return geo::run() == 1 + 7 + 50 + 0 + 8000 + 0 + 1000000 ? 0 : 1; }

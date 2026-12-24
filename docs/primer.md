@@ -75,13 +75,12 @@ bool same = a == Position{1, 2}; // and has ==, unless a member is a pointer or 
 
 class Account
 {
+  i64 balance = 0;
+
 public:
   Account(i64 balance) : balance(balance) {}
 
   static i32 opened = 0;        // a static member is initialized where it is declared
-
-private:
-  i64 balance = 0;
 };
 Account empty;                  // a class keeps its default constructor beside its other constructors
 
@@ -185,7 +184,7 @@ suite Counting                  // its helper functions are seen by its tests on
 - A function whose body fits on its line is a one-liner (`i32 getX() const { return this.x; }`), and
   one-liners follow one another with no empty line between them. A function written over several lines has
   an empty line before and after it. Never two empty lines, none after `{` or before `}`.
-- Member functions are written in the class; data members come last. Each class, enum and helper namespace
+- Member functions are written in the class; data members come first. Each class, enum and helper namespace
   has a file of its own, named after it.
 - Return early instead of nesting; no `else` after a `return`. `if (pointer)`, `if (!items.empty())`. Where a
   null pointer only skips a call or a read, `?->` says it, not an `if`.
@@ -210,11 +209,15 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | only the lines of a long function that match a regular expression, with lines around them; a range of lines | `kpp query body Map::update --match "wagons?" [--context 2]`, `--lines 820-860` |
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
+| every function that runs it, named there or not: a destructor, a constructor, a conversion, an override | `kpp query callers Inserter::~Inserter --runs` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
 | the tests that run it, and the test runner's arguments for just those; those a change reaches | `kpp query tests Inserter::setHandPosition`, `kpp query tests --changed master` |
 | the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |
 | what a function can write: the fields and globals it and everything it calls change, by class; which function writes each | `kpp query effects Inserter::update [--reads] [--depth 1] [--functions]` |
 | what a function calls; how one function reaches another | `kpp query callees Inserter::update [--depth 2]`, `kpp query path Inserter::update Inserter::moveHandTo` |
+| everything it can run, given what is known of the state and its object (effects, callees and path take these too) | `kpp query reach Lab::update --as Lab --assume "CausalGroups::running != nullptr" [--effects]` |
+| what owns the objects of a class, up to what nothing owns | `kpp query owners FluidSegment` |
+| the functions and classes changed since a revision | `kpp query changed --since master` |
 | the types and chosen overloads on a line, or an expression's type | `kpp query type src/Entity/Inserter.kpp:120 [hand.position()]` |
 | a class's size, offsets and padding | `kpp query layout Inserter` |
 | its code at another revision (a branch, without a checkout), or what changed in it since | `kpp query body Inserter::update --rev master`, `--diff master` (`--rev`: also members, outline, find) |

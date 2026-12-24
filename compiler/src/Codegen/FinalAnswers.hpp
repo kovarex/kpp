@@ -14,7 +14,9 @@ struct FinalAnswers
     SpinMutex mutex;
     std::unordered_map<K, V, Hash> answers;
   };
-  Shard& shardOf(const K& k) { return shards[(Hash()(k) >> 58) % std::size(shards)]; } // (by the top bits, as NameSet's)
+  // By the top bits of the hash mixed (a map inside buckets by the low ones): libstdc++'s hash of a pointer is the pointer, whose
+  // top bits are the same for every one, so unmixed every answer of a type went to one shard and one lock.
+  Shard& shardOf(const K& k) { return shards[((uint64_t(Hash()(k)) * 0x9E3779B97F4A7C15ull) >> 58) % std::size(shards)]; }
   bool find(const K& k, V& v)
   {
     Shard& s = shardOf(k);

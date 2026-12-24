@@ -1,0 +1,36 @@
+// spec: noexcept(object(x)), noexcept(object[i]) and noexcept(object->f()) ask the operator function the call makes: a const object's const one, an rvalue's `&&` one
+// found by: std::is_nothrow_invocable in abseil's any_invocable.h (Blender): until 2026-12-22 the one of a plain lvalue was asked, so `noexcept(f(1))` of a const f gave the other function's answer without a word
+struct Table
+{
+  i32 value = 1;
+
+  i32 operator()(i32 x) { return x; }
+  i32 operator()(i32 x) const noexcept { return x; }
+  i32 operator[](i32 x) noexcept { return x; }
+  i32 operator[](i32 x) const { return x; }
+  Table* operator->() { return &this; }
+  const Table* operator->() const noexcept { return &this; }
+  i32 get() const noexcept { return this.value; }
+};
+
+struct Once
+{
+  i32 operator()() & { return 1; }
+  i32 operator()() && noexcept { return 2; }
+};
+
+template<typename F>
+constexpr bool quiet() { return noexcept(std::declval<F>()(1)); }
+
+i32 main()
+{
+  Table table;
+  const Table fixed;
+  std::println(noexcept(table(1)), " ", noexcept(fixed(1)));
+  std::println(noexcept(table[1]), " ", noexcept(fixed[1]));
+  std::println(noexcept(table->get()), " ", noexcept(fixed->get()));
+  std::println(quiet<Table&>(), " ", quiet<const Table&>(), " ", quiet<Table>(), " ", quiet<const Table>());
+  Once once;
+  std::println(noexcept(once()), " ", noexcept(Once()()), " ", noexcept(std::move(once)()));
+  return 0;
+}

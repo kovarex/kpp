@@ -1,0 +1,43 @@
+// spec: the namespace that a nested definition of three names makes for its second one (`namespace outer::util::inner`, before any `namespace outer::util`) is in the first: a class, a function and a variable of it defined outside it (`struct outer::util::Point`) are other ones than those of another namespace of its name, `util`, for overloads, a template's instances, typeid and std::Any; clang prints the same
+// found by the Lyra thread (2026-12-22): it was in what the whole definition is in, so outer::util::Point had the name of a class util::Point: the instances of a template for the two were one, silently (sizeOf<util::Point>() returned that of outer::util::Point), std::anyCast<util::Point> took an outer::util::Point, and two overloads were an "invalid redefinition of function 'f(const util::Point&)'"
+namespace outer::util::inner
+{
+i32 hidden = 1;
+}
+struct outer::util::Point
+{
+  i32 x = 2;
+};
+
+namespace util
+{
+struct Point
+{
+  i32 y = 3;
+  i32 z = 4;
+};
+}
+
+i32 f(const outer::util::Point& p) { return p.x; }
+i32 f(const util::Point& p) { return p.z; }
+
+template<typename T> i32 sizeOf()
+{
+  static i32 calls = 0;
+  ++calls;
+  return i32(sizeof(T)) * 100 + calls;
+}
+
+i32 main()
+{
+  outer::util::Point p;
+  util::Point q;
+  std::println(f(p), " ", f(q));
+  const i32 first = sizeOf<outer::util::Point>();
+  const i32 second = sizeOf<util::Point>();
+  std::println(first, " ", second);
+  std::println(typeid(outer::util::Point) == typeid(util::Point));
+  const std::Any any = p;
+  std::println(std::anyCast<util::Point>(&any) == nullptr, " ", std::anyCast<outer::util::Point>(&any)->x);
+  return outer::util::inner::hidden - 1;
+}

@@ -1,0 +1,20 @@
+// spec: a member function named in parentheses is called as without them ([expr.prim.paren]): `(box.min)()` is `box.min()`, as C++ headers write it so that a macro named min does not replace it
+// found in Eigen's headers in Unreal's Lyra: "'min' of Array<int32> is a member function, not a value: call it"
+extern "C" i32 printf(const char* format, ...);
+
+struct Box
+{
+  i32 min() const { return this.low; }
+  i32 max(i32 scale) const { return this.high * scale; }
+  template<typename T> T sum(T other) const { return T(this.low + this.high) + other; }
+
+  i32 low, high;
+};
+
+int main()
+{
+  Box box{3, 5};
+  Box* at = &box;
+  printf("%d %d %d %d\n", (box.min)(), (at->max)(2), (box.sum)(i32(1)), ((box.min))());
+  return 0;
+}

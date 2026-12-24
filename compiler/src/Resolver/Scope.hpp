@@ -4,6 +4,80 @@
 
 inline std::atomic<uint32_t> nextScopeId{0};
 
+struct Scope;
+
+// While one is alive, each entry its thread adds to a scope is noted in `to`, the scope and the name: what a compile server's
+// edit indexes, whose names alone are put in order again (GlobalScope::Impl::sortAdded).
+struct NotedEntries
+{
+  explicit NotedEntries(std::vector<std::pair<Scope*, uint32_t>>* to) : before(now) { now = to; }
+  ~NotedEntries() { now = before; }
+  NotedEntries(const NotedEntries&) = delete;
+
+  static inline thread_local std::vector<std::pair<Scope*, uint32_t>>* now = nullptr; // (null: none is noted)
+  std::vector<std::pair<Scope*, uint32_t>>* before;
+};
+
+// An audience other than a file and the program (design.md 15): a code package, the files of its directory and of the
+// directories under it; a library, its files (the program's are one); or a list of functions and classes, whose code it is
+// in whichever files. Made by the resolver's index, one for each package of a file, each library and each list a file writes
+// in one namespace, and never freed while the program is (a compile server keeps them as it keeps the program's scopes).
+struct Audience
+{
+  // A function or a class a list names, or the one some code is of (codePlaceOf): the scope its outermost declaration is in, a
+  // namespace's or that of a narrower audience's names there (Scope::privateTo, Scope::audience), and its names from there
+  // down, `Inserter`, `update`. Every overload of a function has one, and so has a template with its specializations.
+  struct Place
+  {
+    const Scope* home = nullptr;
+    std::vector<NamePart> path;
+  };
+
+  bool library = false;
+  const ParsedFile* listIn = nullptr; // a list's: the file it is written in (null: a package or a library), and its number
+  uint16_t list = 0;                  //   there (ParsedFile::audienceLists, from 1)
+  std::string name;                // a package's path from its root (`src/entity`), a library's name ("": the program's files)
+                                   //   or a list as a message names it (`Inserter::update and Belt`)
+  std::string root;                // a package's root directory: two roots of one name are two packages
+  const Audience* wider = nullptr; // the package around a package, a top-level package's library; a library's none
+  // Its names in each namespace (each at most one file declares a name there for: made by the index under its lock): the
+  // namespace's scope, and the scope of the names, whose parent is the namespace's.
+  std::vector<std::pair<Scope*, Scope*>> scopes;
+
+  // A list's functions and classes, once finishIndex has looked its names up (resolveAudienceList); by name, the declarations
+  // it found (every overload of a function) and whether it is one it has found; and whether it is at it.
+  std::vector<Place> listed;
+  std::vector<std::vector<Decl*>> named;
+  std::vector<bool> found;
+  // Why a name of a class's label's list, by its number, names no function and no class: errors of the class's walk, as those
+  // of its other names, so that a class the program does not have (a false `when`'s, one in discarded code) has none.
+  std::vector<std::pair<size_t, std::string>> wrong;
+  bool lookingUp = false;
+
+  // As an error names it: `package src/entity`, `library zlib`, `the program's files`, `Inserter::update and Belt`.
+  std::string shown() const
+  {
+    if (listIn)
+      return name;
+    return library ? (name.empty() ? std::string("the program's files") : "library " + name) : "package " + name;
+  }
+  // Its names in the namespace s (null: none).
+  Scope* scopeIn(const Scope* s) const
+  {
+    for (const auto& [ns, own] : scopes)
+      if (ns == s)
+        return own;
+    return nullptr;
+  }
+  bool holds(const Audience* narrower) const
+  {
+    for (const Audience* a = narrower; a; a = a->wider)
+      if (a == this)
+        return true;
+    return false;
+  }
+};
+
 struct Scope
 {
   // Symbol table, sharded for the heavily shared namespace scopes.
@@ -32,6 +106,8 @@ struct Scope
     Shard& shard = shardFor(symbol);
     std::lock_guard lock(shard.mutex);
     shard.map[symbol].push_back({decl, scope});
+    if (NotedEntries::now)
+      NotedEntries::now->push_back({this, symbol});
   }
 
   // Read-only lookup for phase 2.
@@ -74,6 +150,8 @@ struct Scope
     ns->name = symbol;
     ns->owner = makeOwner(ns);
     entries.push_back({ns->owner, ns});
+    if (NotedEntries::now)
+      NotedEntries::now->push_back({this, symbol});
     return ns;
   }
   Scope* getOrCreateNamespace(uint32_t symbol, Decl* owner)
@@ -86,6 +164,7 @@ struct Scope
   Decl* owner; // Null for the global namespace; one of possibly several NamespaceDecls otherwise.
   uint32_t name = UINT32_MAX;
   const ParsedFile* privateTo = nullptr; // a file's private names (design.md 15): that file
+  const Audience* audience = nullptr;    // a package's or a library's names in a namespace (design.md 15): that audience
   bool library = false; // a scoped library's names, the namespace of its name (design.md 16)
   uint32_t id = nextScopeId.fetch_add(1, std::memory_order_relaxed); // what a lookup in it is recorded with (memberName)
   std::unique_ptr<Shard[]> shards;

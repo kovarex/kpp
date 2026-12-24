@@ -98,6 +98,18 @@ public:
   bool has_error() const { return error; }
 };
 
+/// kpp: a compiled function's frame, for debug information: the prologue's
+/// size, whether it sets up a frame pointer, the frame's size from the return
+/// address down (the callee-saved registers included) and that part, and
+/// whether the function allocates on the stack at run time.
+struct DebugFrame {
+  u32 prologue_size = 0;
+  bool has_frame = false;
+  u32 frame_size = 0;
+  u32 saved_size = 0;
+  bool dynamic_alloca = false;
+};
+
 /// The base class for the compiler.
 /// It implements the main platform independent compilation logic and houses the
 /// analyzer
@@ -157,6 +169,11 @@ struct CompilerBase {
     // TODO(ts): think about which data structure we want here
     std::unordered_map<u32, std::vector<i32>> dynamic_free_lists{};
   } stack = {};
+
+  /// kpp: Windows' funclets (Analyzer's funclet_region_begin): once their
+  /// region begins, the callee-saved registers the parent clobbered (a
+  /// funclet must clobber no other: it returns to the unwinder's handler).
+  typename RegisterFile::RegBitSet funclet_callee_saved_clobbers = 0;
 
   typename Analyzer<Adaptor>::BlockIndex cur_block_idx;
 
@@ -589,6 +606,29 @@ public:
 
   bool try_force_fixed_assignment(IRValueRef) const { return false; }
 
+  /// kpp: a funclet's code begins (Windows' funclets, Analyzer's
+  /// funclet_region_begin): its number, 1.. in layout order. Called before its
+  /// first block's label is placed, with no value in a register.
+  void funclet_begin(u32) {}
+
+  /// kpp: values reach a funclet in their stack slots alone, and a funclet
+  /// keeps the callee-saved registers as it found them (it is called by the
+  /// unwinder's handler, with registers that are not the parent's):
+  /// - (a) a value used in a funclet or defined in one has no fixed assignment
+  ///   (one lives in a callee-saved register, never spilled; init_assignment);
+  /// - (b) no funclet value takes a slot freed by a value of the parent's: one
+  ///   last used at a catch target, compiled before the funclets, is still
+  ///   live while a funclet runs, and one last used in a funclet is still live
+  ///   in the funclets compiled before it that run after it (a cleanupret's
+  ///   next cleanup); funclets share their own values' slots, which are dead
+  ///   when another funclet runs (free_assignment);
+  /// - (c) from the first funclet on no callee-saved register is allocated, and
+  ///   at the end the function's clobbered callee-saved registers must be
+  ///   those the parent clobbered (compile_func).
+  /// Each funclet begins with no value in a register: those the code before it
+  /// left in one are in their slots (an invoke spilled them).
+  void begin_funclet(u32 funclet);
+
   bool hook_post_func_sym_init() { return true; }
 
   void analysis_start() {}
@@ -602,6 +642,9 @@ public:
   void debug_static_alloca(IRValueRef, i32) {}
 
   void debug_epilogue(u32) {}
+
+  /// kpp: and, told before debug_function_done, its frame (DebugFrame).
+  void debug_frame(const DebugFrame &) {}
 
   void debug_function_done(u32, SecRef, u32, u32, u32) {}
 
@@ -982,6 +1025,10 @@ void CompilerBase<Adaptor, Derived, Config>::init_assignment(
       try_fixed = assignments.cur_fixed_assignment_count[ap.bank().id()] <
                   Derived::NUM_FIXED_ASSIGNMENTS[ap.bank().id()];
     }
+    // kpp: rule (a) of begin_funclet
+    if (liveness.last >= analyzer.funclet_region_begin) [[unlikely]] {
+      try_fixed = false;
+    }
 
     if (try_fixed) {
       // check if there is a fixed register available
@@ -1060,7 +1107,13 @@ void CompilerBase<Adaptor, Derived, Config>::free_assignment(
   bool has_stack = Config::FRAME_INDEXING_NEGATIVE ? assignment->frame_off < 0
                                                    : assignment->frame_off != 0;
   if (!is_var_ref && has_stack) {
-    free_stack_slot(assignment->frame_off, assignment->size());
+    // kpp: rule (b) of begin_funclet: a parent's value's slot is not reused
+    // in the funclets.
+    if (cur_block_idx < analyzer.funclet_region_begin ||
+        analyzer.liveness_info(local_idx).first >=
+            analyzer.funclet_region_begin) [[likely]] {
+      free_stack_slot(assignment->frame_off, assignment->size());
+    }
   }
 
   assignments.allocator.deallocate(assignment);
@@ -2413,6 +2466,13 @@ bool CompilerBase<Adaptor, Derived, Config>::compile_func(const IRFuncRef func,
   }
   // Finish prologue, storing relevant data from the argument cc_assigner.
   derived()->prologue_end(cc_assigner);
+  if (cc_assigner->has_error()) [[unlikely]] {
+    // kpp: an argument the convention passes in a way not implemented (Win64:
+    // a copy's pointer).
+    TPDE_LOG_ERR("unsupported argument passing");
+    assignments.value_ptrs.clear();
+    return false;
+  }
 
   this->register_file.allocatable |= cc_info->arg_regs;
 
@@ -2444,10 +2504,18 @@ bool CompilerBase<Adaptor, Derived, Config>::compile_func(const IRFuncRef func,
     derived()->alloca_fixed(size, align, vr);
   }
 
+  funclet_callee_saved_clobbers = 0;
   for (u32 i = 0; i < analyzer.block_layout.size(); ++i) {
     const auto block_ref = analyzer.block_layout[i];
     TPDE_LOG_TRACE(
         "Compiling block {} ({})", i, adaptor->block_fmt_ref(block_ref));
+    // kpp: Windows' funclets, each after the parent's code
+    if (i >= u32(analyzer.funclet_region_begin) &&
+        (i == u32(analyzer.funclet_region_begin) ||
+         analyzer.block_funclet(BlockIndex(i)) !=
+             analyzer.block_funclet(BlockIndex(i - 1)))) [[unlikely]] {
+      begin_funclet(analyzer.block_funclet(BlockIndex(i)));
+    }
     if (!derived()->compile_block(block_ref, i)) [[unlikely]] {
       TPDE_LOG_ERR("Failed to compile block {} ({})",
                    i,
@@ -2470,10 +2538,48 @@ bool CompilerBase<Adaptor, Derived, Config>::compile_func(const IRFuncRef func,
   assert(std::ranges::none_of(assignments.value_ptrs, std::identity{}) &&
          "found non-freed ValueAssignment, maybe missing ref-count?");
 
+  // kpp: rule (c) of begin_funclet
+  if (analyzer.funclets_in_layout != 0 &&
+      (register_file.clobbered & cc_info->callee_saved_regs) !=
+          funclet_callee_saved_clobbers) [[unlikely]] {
+    TPDE_FATAL("a funclet clobbered a callee-saved register");
+  }
+
   derived()->finish_func(func_idx);
   this->text_writer.finish_func();
 
   return true;
+}
+
+template <IRAdaptor Adaptor, typename Derived, CompilerConfig Config>
+void CompilerBase<Adaptor, Derived, Config>::begin_funclet(u32 funclet) {
+  // (the code before ended in a terminator: what it left in registers is in
+  // its slot, unmodified, or the IR let a funclet see a value no invoke
+  // spilled, which the adaptor refuses)
+  for (auto reg_id : register_file.used_regs()) {
+    const Reg reg{reg_id};
+    const ValLocalIdx local_idx = register_file.reg_local_idx(reg);
+    if (local_idx == INVALID_VAL_LOCAL_IDX || register_file.is_fixed(reg)) {
+      TPDE_FATAL("a register held into a funclet");
+    }
+    AssignmentPartRef ap{val_assignment(local_idx), register_file.reg_part(reg)};
+    if (ap.modified() && !ap.variable_ref()) {
+      TPDE_FATAL("a value modified in a register reaches a funclet");
+    }
+    free_reg(reg);
+  }
+
+  if (funclet == 1) {
+    // (the first funclet: rules (b) and (c))
+    for (auto &e : stack.fixed_free_lists) {
+      e.clear();
+    }
+    stack.dynamic_free_lists.clear();
+    funclet_callee_saved_clobbers =
+        register_file.clobbered & cc_info->callee_saved_regs;
+    register_file.allocatable &= ~cc_info->callee_saved_regs;
+  }
+  derived()->funclet_begin(funclet);
 }
 
 template <IRAdaptor Adaptor, typename Derived, CompilerConfig Config>

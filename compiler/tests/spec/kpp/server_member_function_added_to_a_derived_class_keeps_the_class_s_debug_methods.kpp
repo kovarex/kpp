@@ -1,0 +1,77 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives with --debug-info too, and incremental (docs/compile-speed.md, "The compile server"): a member function added to a class with a base, after the class's other member functions, or taken out of it, keeps the class's members in the order a parse of the new text gives, its built-in alias super last (design.md 23f), so that each member function the class's debug definition lists (a Windows build's, which a debugger's watch calls) is the one its definition names, the kept ones' too
+// found making an override added or taken out incremental (2026-12-14, the Windows run of kpp/server_call_through_a_base_reaches_an_override_added_to_or_taken_out_of_a_class with --debug-info): the server put the grafted class's super first, where a parse puts it last, so its member functions' places moved by one; the definitions it kept named their declarations by their old places (Emitter::debugMethod), and the server's Windows build left area out of Box's debug definition, so that a debugger's watch could not call it (--verify-incremental: "what it wrote differs")
+// kpp: --debug-info
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Box box;
+  std::println(box.area(), " ", box.perimeter(), " ", box.sides);
+  return 0;
+}
+// expect: 10 14 3
+//--- file: box.kpp
+class Shape
+{
+public:
+  i32 sides = 3;
+};
+
+class Box : public Shape
+{
+public:
+  i32 area() const { return this.width * this.height; }
+  i32 perimeter() const { return 2 * (this.width + this.height); }
+
+  i32 width = 2;
+  i32 height = 5;
+};
+//--- step: a member function added to the derived class
+i32 main()
+{
+  Box box;
+  std::println(box.area(), " ", box.perimeter(), " ", box.sides, " ", box.halfPerimeter());
+  return 0;
+}
+// expect: 10 14 3 7
+//--- file: box.kpp
+class Shape
+{
+public:
+  i32 sides = 3;
+};
+
+class Box : public Shape
+{
+public:
+  i32 area() const { return this.width * this.height; }
+  i32 perimeter() const { return 2 * (this.width + this.height); }
+  i32 halfPerimeter() const { return this.width + this.height; }
+
+  i32 width = 2;
+  i32 height = 5;
+};
+//--- step: the member function taken out
+i32 main()
+{
+  Box box;
+  std::println(box.area(), " ", box.perimeter(), " ", box.sides);
+  return 0;
+}
+// expect: 10 14 3
+//--- file: box.kpp
+class Shape
+{
+public:
+  i32 sides = 3;
+};
+
+class Box : public Shape
+{
+public:
+  i32 area() const { return this.width * this.height; }
+  i32 perimeter() const { return 2 * (this.width + this.height); }
+
+  i32 width = 2;
+  i32 height = 5;
+};

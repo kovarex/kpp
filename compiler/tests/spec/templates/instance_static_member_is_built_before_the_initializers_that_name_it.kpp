@@ -1,0 +1,43 @@
+// spec: a static member of a class template's instance built at startup is built before the globals whose initializers name it, as clang and gcc build them (C++ leaves their order unspecified, [basic.start.dynamic] 1): `static i32 value = compute(N) + Sum<N - 1>::value;` gives Sum<100>::value 5050; so is the member of an explicit specialization that ends such a recursion with a value built at startup (Count<0>), and an instance's member that a global names before its template in the file (Late<5>)
+// found probing the order of startup functions (2026-12-14): they ran in the order of their names, Sum<100> before Sum<99> (Sum<100>::value 100, Sum<12>::value 33), Count<0> at its place in the file, after the instances that read it, and early before Late<5>::value, silently
+i32 base = 1000;
+
+i32 compute(i32 x) { return x; }
+
+template<i32 N>
+struct Sum
+{
+  static i32 value = compute(N) + Sum<N - 1>::value;
+};
+
+template<>
+struct Sum<0>
+{
+  static i32 value = 0;
+};
+
+template<i32 N>
+struct Count
+{
+  static i32 value = compute(N) + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = base;
+};
+
+i32 early = compute(1) + Late<5>::value;
+
+template<i32 N>
+struct Late
+{
+  static i32 value = compute(N) + base - 1000;
+};
+
+i32 main()
+{
+  std::println(Sum<100>::value, " ", Sum<12>::value, " ", Sum<9>::value, " ", Count<3>::value, " ", early);
+  return 0;
+}

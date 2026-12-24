@@ -48,7 +48,7 @@ auto codegen::Emitter::alternativeAddress(ClassDecl* c, const Ty* t, const std::
   if (!boxedAlternative(c, t, index, at))
     return slot;
   std::string p = newTemp(); // (a boxed alternative: the address its storage holds)
-  fn += "  " + p + " = load ptr, ptr " + slot + "\n";
+  append(fn, "  ", p, " = load ptr, ptr ", slot, "\n");
   return p;
 }
 
@@ -75,15 +75,15 @@ auto codegen::Emitter::boxesAlternative(ClassDecl* u, const TemplateArgs& args, 
     ConstContextScope context(*this, u);
     ParsedFile* saved = currentFile;
     currentFile = u->file ? u->file : currentFile;
-    limit = evalConst(u->inlineLimit);
+    limit = requiredInteger(u->inlineLimit);
     currentFile = saved;
   }
   if (!limit || *limit <= 0)
-    fail(at, "inline(N) of the typed union " + qualifiedName(u) + " is no constant positive number of bytes");
+    fail(at, "inline(N) of the typed union " + writtenName(u) + " is no constant positive number of bytes");
   if (sizeOf(altTy, at) <= uint64_t(*limit))
     return false;
   if (alignOf(altTy, at) > 16)
-    unsupported(at, "an alternative of the typed union " + qualifiedName(u) + " kept on the heap and aligned to more than 16 bytes");
+    unsupported(at, "an alternative of the typed union " + writtenName(u) + " kept on the heap and aligned to more than 16 bytes");
   return true;
 }
 
@@ -114,7 +114,7 @@ auto codegen::Emitter::placeForAlternative(ClassDecl* c, const Ty* t, const std:
   std::string p = newTemp();
   emitCall(p + " = ", "ptr @malloc(i64 " + std::to_string(std::max<uint64_t>(sizeOf(altTy, at), 1)) + ")", false);
   checkAllocation(p, at);
-  fn += "  store ptr " + p + ", ptr " + slot + "\n";
+  append(fn, "  store ptr ", p, ", ptr ", slot, "\n");
   Object allocation{p, altTy};
   allocation.unwindOnly = true;
   allocation.freeMemory = true;
@@ -156,21 +156,21 @@ auto codegen::Emitter::buildAlternativeFrom(ClassDecl* c, const Ty* t, const std
   }
   std::string toSlot = alternativeSlot(c, t, dst, index, at), fromSlot = alternativeSlot(c, t, src, index, at);
   std::string from = newTemp();
-  fn += "  " + from + " = load ptr, ptr " + fromSlot + "\n";
+  append(fn, "  ", from, " = load ptr, ptr ", fromSlot, "\n");
   if (move)
   {
     // The allocation changes hands; the source holds none (reading it stops on the check).
-    fn += "  store ptr " + from + ", ptr " + toSlot + "\n";
-    fn += "  store ptr null, ptr " + fromSlot + "\n";
+    append(fn, "  store ptr ", from, ", ptr ", toSlot, "\n");
+    append(fn, "  store ptr null, ptr ", fromSlot, "\n");
     return;
   }
   // A copy: a new allocation of the value, none of a source that holds none (moved from).
   std::string none = newTemp(), copyL = newLabel("boxed.copy"), noneL = newLabel("boxed.none"), doneL = newLabel("boxed.copied");
-  fn += "  " + none + " = icmp eq ptr " + from + ", null\n";
-  fn += "  br i1 " + none + ", label %" + noneL + ", label %" + copyL + "\n";
+  append(fn, "  ", none, " = icmp eq ptr ", from, ", null\n");
+  append(fn, "  br i1 ", none, ", label %", noneL, ", label %", copyL, "\n");
   blockTerminated = true;
   startBlock(noneL);
-  fn += "  store ptr null, ptr " + toSlot + "\n";
+  append(fn, "  store ptr null, ptr ", toSlot, "\n");
   emitBranch(doneL);
   startBlock(copyL);
   std::string to = placeForAlternative(c, t, dst, index, at);
@@ -185,8 +185,8 @@ auto codegen::Emitter::destroyBoxed(ClassDecl* c, const Ty* t, const std::string
   // A boxed alternative: its value destroyed and its allocation freed, none for one moved from.
   const Ty* altTy = alternativeType(c, t, index, at);
   std::string p = alternativeAddress(c, t, obj, index, at), some = newTemp(), freeL = newLabel("boxed.free"), doneL = newLabel("boxed.freed");
-  fn += "  " + some + " = icmp ne ptr " + p + ", null\n";
-  fn += "  br i1 " + some + ", label %" + freeL + ", label %" + doneL + "\n";
+  append(fn, "  ", some, " = icmp ne ptr ", p, ", null\n");
+  append(fn, "  br i1 ", some, ", label %", freeL, ", label %", doneL, "\n");
   blockTerminated = true;
   startBlock(freeL);
   if (needsDestruction(altTy, at))
@@ -206,10 +206,10 @@ auto codegen::Emitter::alternativeForValue(ClassDecl* c, const Ty* t, const Ty* 
       found.push_back(i);
   auto name = [&](size_t i) { return sym(static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[i])->name); };
   if (found.empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has no alternative of type " + types.toString(v, &symbols));
+    fail(at, "the typed union " + writtenName(c) + " has no alternative of type " + types.toString(v, &symbols));
   if (found.size() > 1)
-    fail(at, "a " + types.toString(v, &symbols) + " is ambiguous for the typed union " + qualifiedName(c) + ": its alternatives " +
-                 name(found[0]) + " and " + name(found[1]) + " both have that type (name one: " + qualifiedName(c) + "(" + qualifiedName(c) +
+    fail(at, "a " + types.toString(v, &symbols) + " is ambiguous for the typed union " + writtenName(c) + ": its alternatives " +
+                 name(found[0]) + " and " + name(found[1]) + " both have that type (name one: " + writtenName(c) + "(" + writtenName(c) +
                  "::" + name(found[0]) + ", value), or u[" + name(found[0]) + "] = value)");
   return found[0];
 }
@@ -271,9 +271,9 @@ auto codegen::Emitter::alternativeLvalue(ClassDecl* c, Value base, IndexExpr* i,
   {
     std::string tag = loadTag(c, base.ty, base.text, at);
     std::string same = newTemp();
-    fn += "  " + same + " = icmp eq " + llType(tagType(c), at) + " " + tag + ", " + std::to_string(index) + "\n";
+    append(fn, "  ", same, " = icmp eq ", llType(tagType(c), at), " ", tag, ", ", decimal(index), "\n");
     std::string okL = newLabel("alt.ok"), failL = newLabel("alt.fail");
-    fn += "  br i1 " + same + ", label %" + okL + ", label %" + failL + "\n";
+    append(fn, "  br i1 ", same, ", label %", okL, ", label %", failL, "\n");
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
     callAssertFailed(line, column, cStringConstant("the typed union holds another alternative"));
@@ -285,8 +285,8 @@ auto codegen::Emitter::alternativeLvalue(ClassDecl* c, Value base, IndexExpr* i,
   {
     // A boxed alternative moved from holds no allocation: reading it stops here, never at null.
     std::string none = newTemp(), okL = newLabel("boxed.ok"), failL = newLabel("boxed.fail");
-    fn += "  " + none + " = icmp eq ptr " + addr + ", null\n";
-    fn += "  br i1 " + none + ", label %" + failL + ", label %" + okL + "\n";
+    append(fn, "  ", none, " = icmp eq ptr ", addr, ", null\n");
+    append(fn, "  br i1 ", none, ", label %", failL, ", label %", okL, "\n");
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
     callAssertFailed(line, column, cStringConstant("the typed union's alternative was moved from"));
@@ -298,7 +298,7 @@ auto codegen::Emitter::alternativeLvalue(ClassDecl* c, Value base, IndexExpr* i,
 
 auto codegen::Emitter::setTag(ClassDecl* c, const Ty* t, const std::string& obj, size_t index, Node* at) -> void
 {
-  fn += "  store " + llType(tagType(c), at) + " " + std::to_string(index) + ", ptr " + tagAddress(c, t, obj, at) + "\n";
+  append(fn, "  store ", llType(tagType(c), at), " ", decimal(index), ", ptr ", tagAddress(c, t, obj, at), "\n");
 }
 
 auto codegen::Emitter::constructAlternative(ClassDecl* c, const Ty* t, const std::string& obj, size_t index, Expr* init, Node* at) -> void
@@ -310,6 +310,7 @@ auto codegen::Emitter::constructAlternative(ClassDecl* c, const Ty* t, const std
   setTag(c, t, obj, c->alternatives.size(), at);
   const Ty* altTy = alternativeType(c, t, index, at);
   std::string addr = placeForAlternative(c, t, obj, index, at);
+  partOf(addr, obj);
   if (init)
     initializeFrom(addr, altTy, init, at);
   else if (isClass(altTy))
@@ -354,10 +355,9 @@ auto codegen::Emitter::alternativeDestructorHelper(ClassDecl* c, const Ty* t, No
 {
   t = types.stripRef(t);
   std::string name = "@kpp.dtor.alt." + structFor(t, at).name.substr(8);
-  auto lock = sharedLock(); // held while the helper is emitted: one emitter writes it (as destructorThunk)
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   const Ty* savedHelperFor = alternativeHelperFor;
@@ -377,6 +377,7 @@ auto codegen::Emitter::alternativeDestructorHelper(ClassDecl* c, const Ty* t, No
     for (size_t i = 0; i < c->alternatives.size() && !mayThrow; ++i)
       mayThrow = destructionMayThrow(alternativeType(c, t, i, at), at);
     noexceptDestructorHelper = !mayThrow;
+    startBody();
     destroyAlternative(c, t, "%o", at);
     fn += "  ret void\n";
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %o) comdat " + (usesEH ? "personality ptr " + personality() + " " : std::string()) +
@@ -469,13 +470,13 @@ auto codegen::Emitter::assignTypedUnion(ClassDecl* c, const Ty* t, const std::st
   // had destroyed (until 2026-11-06: a String's freed text).
   std::string same = newTemp(), assignL = newLabel("union.assign"), heldL = newLabel("union.same"), otherL = newLabel("union.other"),
               doneL = newLabel("union.assigned");
-  fn += "  " + same + " = icmp eq ptr " + dst + ", " + src + "\n";
-  fn += "  br i1 " + same + ", label %" + doneL + ", label %" + assignL + "\n";
+  append(fn, "  ", same, " = icmp eq ptr ", dst, ", ", src, "\n");
+  append(fn, "  br i1 ", same, ", label %", doneL, ", label %", assignL, "\n");
   startBlock(assignL);
   assignOwnMembers(c, t, dst, src, move, at); // (its own members first, in layout order)
   std::string sameTag = newTemp(), toTag = loadTag(c, t, dst, at), fromTag = loadTag(c, t, src, at);
-  fn += "  " + sameTag + " = icmp eq " + llType(tagType(c), at) + " " + toTag + ", " + fromTag + "\n";
-  fn += "  br i1 " + sameTag + ", label %" + heldL + ", label %" + otherL + "\n";
+  append(fn, "  ", sameTag, " = icmp eq ", llType(tagType(c), at), " ", toTag, ", ", fromTag, "\n");
+  append(fn, "  br i1 ", sameTag, ", label %", heldL, ", label %", otherL, "\n");
   startBlock(heldL);
   assignHeldAlternative(c, t, dst, src, move, at);
   emitBranch(doneL);
@@ -500,10 +501,9 @@ auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at)
 {
   std::string name = std::string(assign ? (move ? "@kpp.moveassign." : "@kpp.assign.") : (move ? "@kpp.move." : "@kpp.copy.")) +
                      structFor(t, at).name.substr(8);
-  auto lock = sharedLock(); // held while the helper is emitted: one emitter writes it
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   funcletOverride.clear();
@@ -512,6 +512,7 @@ auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at)
   try
   {
     ClassDecl* c = classDef(t->decl, at);
+    startBody();
     if (assign && c->isTypedUnion)
       assignTypedUnion(c, t, "%dst", "%src", move, at);
     else if (assign)
@@ -687,7 +688,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
   if ((ownClass || list) && !movableByConstructor(altTy, at))
   {
     auto* name = static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[index]);
-    std::string u = qualifiedName(c), alternative = sym(name->name);
+    std::string u = writtenName(c), alternative = sym(name->name);
     fail(at, "the alternative " + alternative + " of the typed union " + u + " cannot be assigned: " + types.toString(altTy, &symbols) +
                  " has no copy or move constructor, and the value comes first (build it in place: the union's destructor, then new (&u) " + u + "(" + u +
                  "::" + alternative + ", ...))");
@@ -703,8 +704,8 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
       return;
     }
     std::string same = newTemp();
-    fn += "  " + same + " = icmp eq " + llType(tagType(c), at) + " " + loadTag(c, t, obj, at) + ", " + std::to_string(index) + "\n";
-    fn += "  br i1 " + same + ", label %" + assignL + ", label %" + otherL + "\n";
+    append(fn, "  ", same, " = icmp eq ", llType(tagType(c), at), " ", loadTag(c, t, obj, at), ", ", decimal(index), "\n");
+    append(fn, "  br i1 ", same, ", label %", assignL, ", label %", otherL, "\n");
     blockTerminated = true;
   };
   // Each branch's temporaries end with it: the other did not make them.
@@ -801,7 +802,7 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   if (isClass(altTy) && !movableByConstructor(altTy, at))
   {
     auto* name = static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[index]);
-    std::string u = qualifiedName(c), alternative = sym(name->name);
+    std::string u = writtenName(c), alternative = sym(name->name);
     fail(at, "the alternative " + alternative + " of the typed union " + u + " cannot be assigned: " + types.toString(altTy, &symbols) +
                  " has no copy or move constructor, and the value comes first (build it in place: the union's destructor, then new (&u) " + u + "(" + u +
                  "::" + alternative + ", ...))");
@@ -821,11 +822,11 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   };
   std::string held = newTemp(), p = newTemp(), some = newTemp(), both = newTemp();
   std::string assignL = newLabel("boxed.assign"), otherL = newLabel("boxed.other"), doneL = newLabel("boxed.done");
-  fn += "  " + held + " = icmp eq " + llType(tagType(c), at) + " " + loadTag(c, t, obj, at) + ", " + std::to_string(index) + "\n";
-  fn += "  " + p + " = load ptr, ptr " + alternativeSlot(c, t, obj, index, at) + "\n";
-  fn += "  " + some + " = icmp ne ptr " + p + ", null\n";
-  fn += "  " + both + " = and i1 " + held + ", " + some + "\n";
-  fn += "  br i1 " + both + ", label %" + assignL + ", label %" + otherL + "\n";
+  append(fn, "  ", held, " = icmp eq ", llType(tagType(c), at), " ", loadTag(c, t, obj, at), ", ", decimal(index), "\n");
+  append(fn, "  ", p, " = load ptr, ptr ", alternativeSlot(c, t, obj, index, at), "\n");
+  append(fn, "  ", some, " = icmp ne ptr ", p, ", null\n");
+  append(fn, "  ", both, " = and i1 ", held, ", ", some, "\n");
+  append(fn, "  br i1 ", both, ", label %", assignL, ", label %", otherL, "\n");
   blockTerminated = true;
   startBlock(assignL);
   if (alternativeAssignable(altTy, at))
@@ -890,8 +891,8 @@ auto codegen::Emitter::assignHeldAlternative(ClassDecl* c, const Ty* t, const st
       // and a copy of src's comes (none for src moved from).
       std::string toSlot = alternativeSlot(c, t, dst, i, at), fromSlot = alternativeSlot(c, t, src, i, at);
       std::string to = newTemp(), from = newTemp();
-      fn += "  " + to + " = load ptr, ptr " + toSlot + "\n";
-      fn += "  " + from + " = load ptr, ptr " + fromSlot + "\n";
+      append(fn, "  ", to, " = load ptr, ptr ", toSlot, "\n");
+      append(fn, "  ", from, " = load ptr, ptr ", fromSlot, "\n");
       if (move)
       {
         destroyBoxed(c, t, dst, i, at);
@@ -900,10 +901,10 @@ auto codegen::Emitter::assignHeldAlternative(ClassDecl* c, const Ty* t, const st
       }
       std::string toSome = newTemp(), fromSome = newTemp(), both = newTemp(), assignL = newLabel("boxed.assign"), replaceL = newLabel("boxed.replace"),
                   doneL = newLabel("boxed.assigned");
-      fn += "  " + toSome + " = icmp ne ptr " + to + ", null\n";
-      fn += "  " + fromSome + " = icmp ne ptr " + from + ", null\n";
-      fn += "  " + both + " = and i1 " + toSome + ", " + fromSome + "\n";
-      fn += "  br i1 " + both + ", label %" + assignL + ", label %" + replaceL + "\n";
+      append(fn, "  ", toSome, " = icmp ne ptr ", to, ", null\n");
+      append(fn, "  ", fromSome, " = icmp ne ptr ", from, ", null\n");
+      append(fn, "  ", both, " = and i1 ", toSome, ", ", fromSome, "\n");
+      append(fn, "  br i1 ", both, ", label %", assignL, ", label %", replaceL, "\n");
       blockTerminated = true;
       startBlock(assignL);
       if (isClass(altTy))
@@ -1040,32 +1041,32 @@ auto codegen::Emitter::typedUnionKey(ClassDecl* c, const std::string& obj, const
   Value tag = convert(Value{loadTag(c, t, obj, at), tagType(c), false}, underlying, at, true);
   std::string tagType64 = newTemp(), value = newTemp(), wide = newTemp(), shifted = newTemp(), key = newTemp(), held = newTemp(), plusOne = newTemp();
   std::string tagLL = llType(underlying, at);
-  fn += "  " + tagType64 + " = zext " + tagLL + " " + tag.text + " to i64\n";
+  append(fn, "  ", tagType64, " = zext ", tagLL, " ", tag.text, " to i64\n");
   fn += "  " + value + " = load i" + std::to_string(width) + ", ptr " + alternativeSlot(c, t, obj, *stored, at) + "\n";
-  fn += "  " + wide + " = zext i" + std::to_string(width) + " " + value + " to i64\n";
+  append(fn, "  ", wide, " = zext i", decimal(width), " ", value, " to i64\n");
   std::string payload = wide;
   for (size_t k = 0; k < c->alternatives.size(); ++k)
     if (widths[k] && widths[k] < width)
     {
       std::string isIt = newTemp(), own = newTemp(), chosen = newTemp();
-      fn += "  " + isIt + " = icmp eq i64 " + tagType64 + ", " + std::to_string(tags[k]) + "\n";
-      fn += "  " + own + " = and i64 " + payload + ", " + std::to_string((uint64_t(1) << widths[k]) - 1) + "\n";
-      fn += "  " + chosen + " = select i1 " + isIt + ", i64 " + own + ", i64 " + payload + "\n";
+      append(fn, "  ", isIt, " = icmp eq i64 ", tagType64, ", ", decimal(tags[k]), "\n");
+      append(fn, "  ", own, " = and i64 ", payload, ", ", decimal((uint64_t(1) << widths[k]) - 1), "\n");
+      append(fn, "  ", chosen, " = select i1 ", isIt, ", i64 ", own, ", i64 ", payload, "\n");
       payload = chosen;
     }
   for (size_t k : voids)
   {
     std::string isVoid = newTemp(), cleared = newTemp();
-    fn += "  " + isVoid + " = icmp eq i64 " + tagType64 + ", " + std::to_string(tags[k]) + "\n";
-    fn += "  " + cleared + " = select i1 " + isVoid + ", i64 0, i64 " + payload + "\n";
+    append(fn, "  ", isVoid, " = icmp eq i64 ", tagType64, ", ", decimal(tags[k]), "\n");
+    append(fn, "  ", cleared, " = select i1 ", isVoid, ", i64 0, i64 ", payload, "\n");
     payload = cleared;
   }
-  fn += "  " + plusOne + " = add i64 " + tagType64 + ", 1\n";
-  fn += "  " + shifted + " = shl i64 " + plusOne + ", " + std::to_string(width) + "\n";
-  fn += "  " + key + " = or i64 " + shifted + ", " + payload + "\n";
+  append(fn, "  ", plusOne, " = add i64 ", tagType64, ", 1\n");
+  append(fn, "  ", shifted, " = shl i64 ", plusOne, ", ", decimal(width), "\n");
+  append(fn, "  ", key, " = or i64 ", shifted, ", ", payload, "\n");
   std::string valueless = newTemp();
-  fn += "  " + valueless + " = icmp eq i64 " + tagType64 + ", " + std::to_string(c->alternatives.size()) + "\n";
-  fn += "  " + held + " = select i1 " + valueless + ", i64 0, i64 " + key + "\n";
+  append(fn, "  ", valueless, " = icmp eq i64 ", tagType64, ", ", decimal(c->alternatives.size()), "\n");
+  append(fn, "  ", held, " = select i1 ", valueless, ", i64 0, i64 ", key, "\n");
   return Value{held, types.intType(64, true), false};
 }
 
@@ -1074,31 +1075,31 @@ auto codegen::Emitter::typedUnionEqual(ClassDecl* c, const std::string& a, const
   // (std::variant's comparison is of the alternative alone; a union with members of its own would compare
   // without them, a silent wrong answer: its own operator decides, design.md 8.5.)
   if (!ownMembers(c, t, at).empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5)");
+    fail(at, "the typed union " + writtenName(c) + " has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5)");
   if (std::optional<Value> ka = typedUnionKey(c, a, t, false, at))
   {
     std::optional<Value> kb = typedUnionKey(c, b, t, false, at);
     std::string same = newTemp();
-    fn += "  " + same + " = icmp eq i64 " + ka->text + ", " + kb->text + "\n";
+    append(fn, "  ", same, " = icmp eq i64 ", ka->text, ", ", kb->text, "\n");
     return {same, types.boolType(), false};
   }
   const Ty* underlying = enumUnderlying(c->tagEnum);
   Value ta = convert(Value{loadTag(c, t, a, at), tagType(c), false}, underlying, at, true); // (the tag's own: an enum class's too)
   Value tb = convert(Value{loadTag(c, t, b, at), tagType(c), false}, underlying, at, true); // (the tag's own: an enum class's too)
   std::string slot = "%equal" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i1\n";
-  fn += "  store i1 false, ptr " + slot + "\n";
+  append(allocas, "  ", slot, " = alloca i1\n");
+  append(fn, "  store i1 false, ptr ", slot, "\n");
   std::string same = newTemp(), held = newLabel("unionequal.held"), done = newLabel("unionequal.done");
-  fn += "  " + same + " = icmp eq " + llType(underlying, at) + " " + ta.text + ", " + tb.text + "\n";
-  fn += "  br i1 " + same + ", label %" + held + ", label %" + done + "\n";
+  append(fn, "  ", same, " = icmp eq ", llType(underlying, at), " ", ta.text, ", ", tb.text, "\n");
+  append(fn, "  br i1 ", same, ", label %", held, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(held);
-  fn += "  store i1 true, ptr " + slot + "\n"; // (two valueless unions are equal, as std::variant's)
+  append(fn, "  store i1 true, ptr ", slot, "\n"); // (two valueless unions are equal, as std::variant's)
   forEachHeldAlternative(c, ta, done, at, [&](size_t k) {
     if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
       return; // (no value: the same void alternative is equal, design.md 8.5)
     Value e = partsEqual(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), at);
-    fn += "  store i1 " + e.text + ", ptr " + slot + "\n";
+    append(fn, "  store i1 ", e.text, ", ptr ", slot, "\n");
   });
   startBlock(done);
   return load(slot, types.boolType(), at);
@@ -1109,47 +1110,47 @@ auto codegen::Emitter::typedUnionOrder(ClassDecl* c, const std::string& a, const
   // (std::variant's comparison is of the alternative alone; a union with members of its own would compare
   // without them, a silent wrong answer: its own operator decides, design.md 8.5.)
   if (!ownMembers(c, t, at).empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has data members of its own, which the built-in <=> would leave out: declare its operator<=> (design.md 8.5)");
+    fail(at, "the typed union " + writtenName(c) + " has data members of its own, which the built-in <=> would leave out: declare its operator<=> (design.md 8.5)");
   if (std::optional<Value> ka = typedUnionKey(c, a, t, true, at))
   {
     std::optional<Value> kb = typedUnionKey(c, b, t, true, at);
     std::string less = newTemp(), greater = newTemp(), sign = newTemp(), order = newTemp();
-    fn += "  " + less + " = icmp ult i64 " + ka->text + ", " + kb->text + "\n";
-    fn += "  " + greater + " = icmp ugt i64 " + ka->text + ", " + kb->text + "\n";
-    fn += "  " + sign + " = select i1 " + greater + ", i8 1, i8 0\n";
-    fn += "  " + order + " = select i1 " + less + ", i8 -1, i8 " + sign + "\n";
+    append(fn, "  ", less, " = icmp ult i64 ", ka->text, ", ", kb->text, "\n");
+    append(fn, "  ", greater, " = icmp ugt i64 ", ka->text, ", ", kb->text, "\n");
+    append(fn, "  ", sign, " = select i1 ", greater, ", i8 1, i8 0\n");
+    append(fn, "  ", order, " = select i1 ", less, ", i8 -1, i8 ", sign, "\n");
     return {order, types.intType(8), false};
   }
   const Ty* underlying = enumUnderlying(c->tagEnum);
   Value ta = convert(Value{loadTag(c, t, a, at), tagType(c), false}, underlying, at, true); // (the tag's own: an enum class's too)
   Value tb = convert(Value{loadTag(c, t, b, at), tagType(c), false}, underlying, at, true); // (the tag's own: an enum class's too)
   std::string slot = "%order" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i8\n";
+  append(allocas, "  ", slot, " = alloca i8\n");
   std::string type = llType(underlying, at);
   std::string less = newTemp(), byTag = newTemp(), same = newTemp();
   // A valueless union (the tag Tag::count, constructAlternative) is less than any other, as
   // std::variant's valueless_by_exception; else the alternatives' order.
   std::string none = std::to_string(c->alternatives.size()), aNone = newTemp(), bNone = newTemp(), bSome = newTemp(), tagLess = newTemp(),
               someLess = newTemp();
-  fn += "  " + aNone + " = icmp eq " + type + " " + ta.text + ", " + none + "\n";
-  fn += "  " + bNone + " = icmp eq " + type + " " + tb.text + ", " + none + "\n";
-  fn += "  " + bSome + " = xor i1 " + bNone + ", true\n";
-  fn += "  " + tagLess + " = icmp ult " + type + " " + ta.text + ", " + tb.text + "\n";
-  fn += "  " + someLess + " = select i1 " + bNone + ", i1 false, i1 " + tagLess + "\n";
-  fn += "  " + less + " = select i1 " + aNone + ", i1 " + bSome + ", i1 " + someLess + "\n";
-  fn += "  " + byTag + " = select i1 " + less + ", i8 -1, i8 1\n";
-  fn += "  store i8 " + byTag + ", ptr " + slot + "\n";
+  append(fn, "  ", aNone, " = icmp eq ", type, " ", ta.text, ", ", none, "\n");
+  append(fn, "  ", bNone, " = icmp eq ", type, " ", tb.text, ", ", none, "\n");
+  append(fn, "  ", bSome, " = xor i1 ", bNone, ", true\n");
+  append(fn, "  ", tagLess, " = icmp ult ", type, " ", ta.text, ", ", tb.text, "\n");
+  append(fn, "  ", someLess, " = select i1 ", bNone, ", i1 false, i1 ", tagLess, "\n");
+  append(fn, "  ", less, " = select i1 ", aNone, ", i1 ", bSome, ", i1 ", someLess, "\n");
+  append(fn, "  ", byTag, " = select i1 ", less, ", i8 -1, i8 1\n");
+  append(fn, "  store i8 ", byTag, ", ptr ", slot, "\n");
   std::string held = newLabel("unionorder.held"), done = newLabel("unionorder.done");
-  fn += "  " + same + " = icmp eq " + type + " " + ta.text + ", " + tb.text + "\n";
-  fn += "  br i1 " + same + ", label %" + held + ", label %" + done + "\n";
+  append(fn, "  ", same, " = icmp eq ", type, " ", ta.text, ", ", tb.text, "\n");
+  append(fn, "  br i1 ", same, ", label %", held, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(held);
-  fn += "  store i8 0, ptr " + slot + "\n";
+  append(fn, "  store i8 0, ptr ", slot, "\n");
   forEachHeldAlternative(c, ta, done, at, [&](size_t k) {
     if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
       return; // (no value: the same void alternative is equivalent, design.md 8.5)
     Value o = orderOfParts(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), at);
-    fn += "  store i8 " + o.text + ", ptr " + slot + "\n";
+    append(fn, "  store i8 ", o.text, ", ptr ", slot, "\n");
   });
   startBlock(done);
   return load(slot, types.intType(8), at);
@@ -1167,6 +1168,6 @@ auto codegen::Emitter::compareTag(BinaryExpr* b, bool negate) -> Value
   Value given = rvalue(tagExpr);
   Value other = convert(given, underlying, b, isTagOf(c, given.ty)); // (`u == U::Tag::Count` of a `union enum class`: its own tag)
   std::string r = newTemp();
-  fn += "  " + r + " = icmp " + (negate ? "ne " : "eq ") + llType(underlying, b) + " " + tag.text + ", " + other.text + "\n";
+  append(fn, "  ", r, " = icmp ", (negate ? "ne " : "eq "), llType(underlying, b), " ", tag.text, ", ", other.text, "\n");
   return {r, types.boolType(), false};
 }

@@ -1,0 +1,45 @@
+// spec: a constructor defined outside its class may name the class through an alias, `Alias::Box(i32 value) : ... { ... }`, also as a specialization of a class template's constructor, `template<> TagRegistry::Registry()` with `using TagRegistry = Registry<Tag>;`, declared first or not (C++ [class.qual]: the name after `::` is the class's own); other instances keep the template's
+// found 2026-12-22 converting Unreal's MassEntity: MassBitSetRegistry.cpp's `template<> FFragmentBitRegistry::TBitTypeRegistry() : ...` was "the declaration declares nothing"
+struct Box
+{
+  Box(i32 value);
+  Box();
+  i32 value;
+};
+using Alias = Box;
+Alias::Box(i32 value) : value(value) {}
+Alias::Box() { this.value = 11; }
+
+struct Fragment { static i32 kind() { return 7; } };
+struct Tag { static i32 kind() { return 9; } };
+
+template<typename T>
+struct Registry
+{
+  Registry() : kind(0) {}
+  Registry(i32 more);
+  i32 kind;
+};
+template<typename T> Registry<T>::Registry(i32 more) : kind(more) {}
+
+using FragmentRegistry = Registry<Fragment>;
+using TagRegistry = Registry<Tag>;
+template<> FragmentRegistry::Registry();
+template<> TagRegistry::Registry() : kind(Tag::kind()) {}
+template<> TagRegistry::Registry(i32 more) : kind(more * 100) {}
+template<>
+FragmentRegistry::Registry()
+  : kind(Fragment::kind())
+{
+}
+
+i32 main()
+{
+  FragmentRegistry a;
+  Registry<Tag> b;
+  Registry<i32> c;
+  TagRegistry d = TagRegistry(3);
+  FragmentRegistry e = FragmentRegistry(3);
+  std::println(Box(4).value, " ", Box().value, " ", a.kind, " ", b.kind, " ", c.kind, " ", d.kind, " ", e.kind);
+  return 0;
+}

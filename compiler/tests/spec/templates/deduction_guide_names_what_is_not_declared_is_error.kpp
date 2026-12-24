@@ -1,0 +1,49 @@
+// spec: a deduction guide's names are looked up as those of a function's declaration ([basic.lookup.unqual]): what is not declared among its parameters, its constraints, its template parameters or the arguments of the class it gives is an error
+// factorio: none; no error until 2026-12-22: such a guide was no candidate, and the constructors alone deduced
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:21: error: 'Unknown' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:22: error: 'Missing' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:23: error: 'Nothing' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:24: error: 'LIMIT' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:26: error: 'Tiny' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:28: error: 'Word' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:30: error: 'Count' is not declared
+// error: deduction_guide_names_what_is_not_declared_is_error.kpp:42: error: 'Absent' is not declared
+template <typename T>
+concept Small = sizeof(T) <= 4;
+
+template <typename T>
+struct Box
+{
+  Box(T value) : value(value) {}
+
+  T value;
+};
+Box(Unknown) -> Box<i32>; // error
+Box(const Missing*, i32) -> Box<i32>; // error
+Box(i32, i32, i32) -> Box<Nothing>; // error
+Box(i32, i32, i32 n = LIMIT) -> Box<i32>; // error
+template <typename T>
+  requires Small<T> && Tiny<T> // error
+Box(T, i32, f32) -> Box<T>;
+template <Word T> // error
+Box(T, f32, f32) -> Box<T>;
+template <typename T, Count N> // error
+Box(T, f32 (&)[N]) -> Box<T>;
+
+template <typename T>
+struct Outer
+{
+  template <typename U>
+  struct Inner
+  {
+    U value;
+  };
+  template <typename V>
+  Inner(const T*, V, Absent) -> Inner<T>; // error
+};
+
+int main()
+{
+  Box box(3);
+  return box.value + i32(sizeof(Outer<i32>)) - 4;
+}

@@ -216,10 +216,12 @@ namespace projects
   // configuration, so the name `matrix` is not used), and prints the description. Through the
   // compile server unless --no-server, so that the standard library is not checked again for every
   // build.
-  std::vector<std::string> describeArguments(const fs::path& root, const Request& request, const fs::path& cache)
+  std::vector<std::string> describeArguments(const fs::path& root, const Request& request, const fs::path& cache, unsigned threads)
   {
     fs::path self = compilerPath();
     std::vector<std::string> args = {self.string(), "--quiet", "--run-build", "matrix"};
+    if (threads)
+      args.insert(args.end(), {"-j", std::to_string(threads)});
     if (request.msvc)
       args.push_back("--msvc-diagnostics");
     for (size_t i = 0; i + 1 < request.passed.size(); ++i) // (its server stays as long as the builds' do)
@@ -260,7 +262,7 @@ namespace projects
     static const char* const allowed[] = {
       "-j", "--ext", "--errors", "--unresolved", "--why", "--why-at", "--access-warnings", "--return-copy-warnings",
       "--zero-null-warnings", "--indentation-warnings", "--unused-checks", "--slip-checks", "--unused-field-checks", "--this-warnings", "--this-pointer",
-      "--this-reference-warnings", "--this-reference", "--plain-enum-warnings", "--explicit-by-default", "--no-implicit-fallthrough",
+      "--this-reference-warnings", "--this-reference", "--plain-enum-warnings", "--char-sign-warnings", "--explicit-by-default", "--no-implicit-fallthrough",
       "--struct-rule", "--c-type-warnings", "--quiet", "--msvc-diagnostics", "--diagnostic-columns", "--check", "--incremental-link",
       "--subsystem", "--defer-link", "--toolchain", "--debug-info", "--optimize", "--no-optimize", "--target", "--keep-going",
       "--stub-missing", "--no-inline", "--no-fold", "--sanitize", "--lto", "--lto-partitions", "--opt-level", "--codegen-threads", "--keep-symbol",
@@ -303,36 +305,44 @@ namespace projects
                        [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '.' || c == '+' || c == '-'; });
   }
 
-  std::string describeCommand(const fs::path& root, const Request& request, const fs::path& cache)
+  // The libraries a build.kpp's text names, as far as text tells: each identifier in quotes, a use() of which would be
+  // the library of that name (describeUsesAhead looks whether there is one).
+  static std::vector<Use> usesNamed(const std::string& text)
   {
-    std::vector<std::string> args = describeArguments(root, request, cache);
-    if (request.server)
-      args.insert(args.begin() + 1, "--server");
-    std::string command;
-    for (const std::string& a : args)
-      command += (command.empty() ? "" : " ") + quoteArg(a);
-    return command;
+    std::vector<Use> uses;
+    std::set<std::string> seen;
+    for (size_t at = text.find('"'); at != std::string::npos; at = text.find('"', at + 1))
+    {
+      size_t end = at + 1;
+      while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '_'))
+        ++end;
+      if (end == at + 1 || end == text.size() || text[end] != '"' || isdigit((unsigned char)text[at + 1]))
+        continue;
+      if (Use use; seen.insert(use.name = text.substr(at + 1, end - at - 1)).second)
+        uses.push_back(use);
+    }
+    return uses;
   }
 
-  // build.kpp's description, every cell (describeCommand). Kept in build\kpp\describe.txt with a key
+  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level);
+
+  // build.kpp's description, every cell (describeArguments). Kept in build\kpp\describe.txt with a key
   // of everything it depends on, so that a build after no change of them compiles nothing. False,
   // with the errors printed, when it has an error line or names a target and a configuration alike.
   // The cache (describe.txt, its key, settings.kpp, the config:: declarations) is in cache, else in
   // root's build\kpp: a used library's is in the using project's build\kpp\uses\NAME (resolveUses),
   // never in the library's directory, which may be read-only (an installed kpp's libraries).
-  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache)
+  // build.kpp's description in its cache (descriptionCache: describe.txt, its key, settings.kpp) made again when the
+  // key of what it depends on changed (describeArguments, threads its -j). With quietly, nothing is said: a description
+  // that fails or says anything on stderr (an error, a warning) is not kept, and false is returned, so that describe()
+  // makes it again and says it in its place (describeUsesAhead).
+  bool freshDescription(const fs::path& root, const Request& request, const fs::path& cache, bool quietly, unsigned threads = 0)
   {
     fs::path self = compilerPath();
     fs::path library = defaultStdlib(self).parent_path() / "projectlib";
     fs::path directory = descriptionCache(root, cache);
     std::error_code ec;
     std::string buildKpp = readText(root / "build.kpp");
-    // The project's minimumKpp, as build.kpp's text gives it, before anything is compiled (a used library's,
-    // described with a cache of its own, resolveUses checks naming the library).
-    if (cache.empty())
-      for (const std::string& minimum : literalMinimums(buildKpp))
-        if (!kppNewEnough(minimum, (root / "build.kpp").string(), "this project"))
-          return false;
     std::string source = settingsSource(root, request);
     uint64_t key = hashText(1469598103934665603ull, source);
     key = hashText(key, buildKpp);
@@ -342,21 +352,53 @@ namespace projects
                             std::to_string(int64_t(fs::last_write_time(self, ec).time_since_epoch().count())));
     std::string keyText = std::to_string(key);
     fs::path described = directory / "describe.txt";
-    if (readText(directory / "describe.key") != keyText || !fs::exists(described, ec))
+    if (readText(directory / "describe.key") == keyText && fs::exists(described, ec))
+      return true;
+    std::string what = "the description of " + (root / "build.kpp").string();
+    if (!writeText(directory / "settings.kpp", source, what.c_str()))
+      return false;
+    std::vector<std::string> command = describeArguments(root, request, cache, threads);
+    if (request.server)
+      command.insert(command.begin() + 1, "--server");
+    std::string text;
+    fs::path said = directory / "describe.said"; // (what a quiet description said on stderr, removed after)
+    // (a project's own takes longer than any library's: those its text names are described beside it)
+    std::vector<Use> named;
+    std::thread beside;
+    if (cache.empty() && !(named = usesNamed(buildKpp)).empty())
+      beside = std::thread([&] { describeUsesAhead(root, request, {{root, &named}}); });
+    bool made = host::readUntilDone(command, quietly ? said : fs::path(), text) == 0 && text.find("configuration ") != std::string::npos;
+    if (beside.joinable())
+      beside.join();
+    if (quietly)
     {
-      std::string what = "the description of " + (root / "build.kpp").string();
-      if (!writeText(directory / "settings.kpp", source, what.c_str()))
-        return false;
-      std::string text;
-      if (runAndRead(describeCommand(root, request, cache), text) != 0 || text.find("configuration ") == std::string::npos)
-      {
-        fprintf(stderr, "%s: error: build.kpp did not describe the build (above)\n", (root / "build.kpp").string().c_str());
-        return false;
-      }
-      // describe.txt first, its key last: a key is never kept beside a description it is not the key of.
-      if (!writeText(described, text, what.c_str()) || !writeText(directory / "describe.key", keyText, what.c_str()))
+      made = made && fs::file_size(said, ec) == 0 && !ec;
+      fs::remove(said, ec);
+      if (!made)
         return false;
     }
+    if (!made)
+    {
+      fprintf(stderr, "%s: error: build.kpp did not describe the build (above)\n", (root / "build.kpp").string().c_str());
+      return false;
+    }
+    // describe.txt first, its key last: a key is never kept beside a description it is not the key of.
+    return writeText(described, text, what.c_str()) && writeText(directory / "describe.key", keyText, what.c_str());
+  }
+
+  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache)
+  {
+    fs::path directory = descriptionCache(root, cache);
+    std::error_code ec;
+    // The project's minimumKpp, as build.kpp's text gives it, before anything is compiled (a used library's,
+    // described with a cache of its own, resolveUses checks naming the library).
+    if (cache.empty())
+      for (const std::string& minimum : literalMinimums(readText(root / "build.kpp")))
+        if (!kppNewEnough(minimum, (root / "build.kpp").string(), "this project"))
+          return false;
+    if (!freshDescription(root, request, cache, false))
+      return false;
+    fs::path described = directory / "describe.txt";
     out = parse(readText(described));
     std::string file = (root / "build.kpp").string();
     if (cache.empty() && !kppNewEnough(out.minimumKpp, file, "this project"))
@@ -915,11 +957,86 @@ namespace projects
     std::erase_if(found, [&](const Found& f) { return f.name != self && !kept.count(f.name); });
   }
 
+  // The descriptions of the libraries that uses reach, made at once before resolveUses asks for each in turn, each in
+  // a kpp process of its own (the game's 14 took 0.51 s one after another), the machine's threads shared out among
+  // them. A level at a time, given the first (each user's directory with its uses): the libraries it uses, then those
+  // they use. Only where resolveUses looks first (a use's local() path, the project's libraries/NAME, a
+  // sibling in a libraries directory, kpp's own); a library of the registry, one whose build.kpp asks for a later
+  // kpp, and a description that fails or says anything are left to resolveUses, which describes them as before and
+  // says what they say. A guess that resolveUses does not take costs time, never an answer: a description is
+  // kept with the key of all it depends on.
+  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level)
+  {
+    Request serverless = request; // (as resolveUses describes them)
+    serverless.server = false;
+    std::error_code ec;
+    auto hasBuild = [&](const fs::path& directory) { return fs::is_regular_file(directory / "build.kpp", ec); };
+    std::set<std::string> seen;
+    std::vector<std::unique_ptr<Description>> kept; // (the uses of the next level point into them)
+    while (!level.empty())
+    {
+      std::vector<std::pair<fs::path, std::string>> jobs; // (a library's directory, its name)
+      for (const auto& [by, uses] : level)
+        for (const Use& use : *uses)
+        {
+          fs::path directory = use.path.empty() ? project / "libraries" / use.name : rooted(by, use.path);
+          if (use.path.empty() && !hasBuild(directory) && by.parent_path().filename() == "libraries")
+            directory = by.parent_path() / use.name;
+          if (use.path.empty() && !hasBuild(directory))
+            directory = defaultLibraries(compilerPath()) / use.name;
+          if (!hasBuild(directory))
+            continue;
+          directory = fs::absolute(directory, ec).lexically_normal();
+          if (!seen.insert(use.name).second) // (one cache per name: a name in two directories, an error, is resolveUses')
+            continue;
+          bool newEnough = true;
+          std::string own = ::kppVersion();
+          std::vector<unsigned long> have, need;
+          for (const std::string& minimum : literalMinimums(readText(directory / "build.kpp")))
+            newEnough = newEnough && versionNumbers(own.substr(0, own.find('+')), have) && versionNumbers(minimum, need) &&
+                        !(have < need);
+          if (newEnough)
+            jobs.push_back({directory, use.name});
+        }
+      std::vector<uint8_t> made(jobs.size(), 0);
+      // (a small build.kpp's description gains nothing from more threads than two: the game's 14 at once took 0.20 s with
+      // the machine's 32 each, 0.13 s with two)
+      const unsigned machine = std::max(1u, std::thread::hardware_concurrency()), threads = std::max(2u, machine / std::max(1u, unsigned(jobs.size())));
+      std::atomic<size_t> next{0};
+      auto worker = [&]
+      {
+        for (size_t i = next.fetch_add(1); i < jobs.size(); i = next.fetch_add(1))
+          made[i] = freshDescription(jobs[i].first, serverless, project / "build" / "kpp" / "uses" / jobs[i].second, true, threads);
+      };
+      std::vector<std::thread> others;
+      for (size_t t = 1; t < std::min<size_t>(jobs.size(), machine); ++t)
+        others.emplace_back(worker);
+      worker();
+      for (std::thread& t : others)
+        t.join();
+      level.clear();
+      for (size_t i = 0; i < jobs.size(); ++i)
+        if (made[i])
+        {
+          fs::path described = project / "build" / "kpp" / "uses" / jobs[i].second / "describe.txt";
+          kept.push_back(std::make_unique<Description>(parse(readText(described))));
+          for (const KppLibrary& l : kept.back()->libraries)
+            level.push_back({jobs[i].first, &l.uses});
+        }
+    }
+  }
+
   // Every executable's and library's uses (resolveUses), the libraries kept with it, and every
   // cell's library options (applyOptions); a library's are applied when its tests are built
   // (libraryProgram). A cell has the libraries its platform's builds use (keepUsedFor).
   bool resolveUses(const fs::path& root, const Request& request, Description& d)
   {
+    std::vector<std::pair<fs::path, const std::vector<Use>*>> users;
+    for (const Program& p : d.programs)
+      users.push_back({root, &p.uses});
+    for (const KppLibrary& l : d.libraries)
+      users.push_back({root, &l.uses});
+    describeUsesAhead(root, request, users);
     // The registry's libraries (Registry.cpp): a use() that needs a later release of a library chosen earlier
     // starts the resolution again, with that minimum (minimal version selection), until nothing changes.
     Registry registry(root, request);

@@ -1,0 +1,28 @@
+// spec: a constant that C++ requires is evaluated as one whoever asks for its value, so that a signed overflow in it is an error with its reason, never the wrapped value the emitted code's arithmetic has: a constexpr variable template's value, a static constexpr member read inside an expression, a member array's bound, a case's value (design.md "Two modes"; C++ [expr.const] 5.7, [dcl.constexpr] 6)
+// found reading why programs of the comparison with C++ that name std::ratioLess began to work (2026-12-22): `ratioLess<Ratio<3037000500, 1>, Ratio<1, 3037000500>>` was true, of a wrapped product, and `squared<999999999999>` 2003762205206896641, silently
+// error: a variable template whose value is not a constant (squared): signed overflow in int64 (multiplication)
+// error: the constexpr variable value of Product<4000000000000000000, 3> is no constant the compiler could evaluate: signed overflow in int64 (multiplication)
+// error: a case label that is not a constant: signed overflow in int64 (multiplication)
+template<i64 N>
+constexpr i64 squared = N * N;
+template<i64 A, i64 B>
+struct Product
+{
+  static constexpr i64 value = A * B;
+};
+template<i64 N>
+i64 matches(i64 x)
+{
+  switch (x)
+  {
+    case N * N: return 1;
+    default: return 2;
+  }
+}
+i64 one() { return squared<999999999999>; }
+i64 two() { return Product<4000000000000000000ll, 3>::value + 1; }
+int main()
+{
+  std::println(one(), two(), matches<9999999999>(5));
+  return 0;
+}

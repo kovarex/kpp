@@ -1,0 +1,49 @@
+// cppinput: a statement that begins with `typename T::Ref` and a parenthesis is an expression where the parentheses
+// hold no declarator, as ceres's `typename EigenTypes<kRowBlockSize>::VectorRef(sj.data(), row.block.size) = ...;`
+// (until 2026-12-22 a declaration, a parse error), and a declaration of the name in them otherwise, as C++ reads it.
+
+template <i32 N>
+struct Types
+{
+  struct Ref
+  {
+    i32* at = nullptr;
+    i32 n = 0;
+
+    Ref() {}
+    Ref(i32* first, i32 count) : at(first), n(count) {}
+    Ref& operator=(const Ref& other)
+    {
+      for (i32 i = 0; i < this->n; ++i)
+        this->at[i] = other.at[i];
+      return *this;
+    }
+  };
+};
+
+struct Holder
+{
+  i32 values[3] = {1, 2, 3};
+  i32 size = 3;
+  i32* data() { return this->values; }
+};
+
+template <i32 N>
+void copy(Holder& to, Holder& from)
+{
+  typename Types<N>::Ref(to.data(), to.size) =
+      typename Types<N>::Ref(from.data(), from.size);
+  typename Types<N>::Ref named;
+  named.at = to.data() + 1;
+  named.at[0] += 10;
+}
+
+i32 main()
+{
+  Holder a, b;
+  b.values[0] = 7;
+  b.values[2] = 9;
+  copy<2>(a, b);
+  std::print(a.values[0], " ", a.values[1], " ", a.values[2], "\n");
+  return a.values[1] == 12 ? 0 : 1;
+}

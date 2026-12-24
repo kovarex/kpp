@@ -5,6 +5,9 @@
 template<typename T> requires isFloatingPoint<T>
 class Complex
 {
+  T re = T();
+  T im = T();
+
 public:
   using value_type = T;
 
@@ -101,10 +104,6 @@ public:
 
   // As C++'s operator<< writes it: "(re,im)".
   void appendTo(String& out) const { out << "(" << this.re << "," << this.im << ")"; }
-
-private:
-  T re = T();
-  T im = T();
 };
 
 // The product as C computes it (C11 Annex G.5.1): its four products apart, no fused multiply-add, and where both parts

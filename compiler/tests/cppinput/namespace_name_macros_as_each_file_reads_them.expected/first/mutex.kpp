@@ -11,4 +11,4 @@ public:
 };
 }  // namespace MUTEX_NAMESPACE
 
-using namespace first_mutex_namespace;
+private using namespace first_mutex_namespace;

@@ -1,0 +1,3 @@
+i32 outer::widthOf(i32 value) { return value + 50; }
+namespace outer { namespace inner { i32 widthHere() { return outer::widthOf(2); } } }
+i32 fromThird() { return outer::inner::widthHere(); }

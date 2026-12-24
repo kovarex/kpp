@@ -1,0 +1,26 @@
+// spec: a lambda in the pattern of an expansion inside another one's is a closure for each element of both ([temp.variadic] 5): a function template called with it is an instance for each, its static variable its own, and one closure of the outer element's beside those of the inner one is no other's. Every line is clang's and g++'s output of the C++ twin
+template<i32... Is> struct Seq {};
+template<typename F> i32 number(F f)
+{
+  static i32 calls = 0;
+  ++calls;
+  return f() * 10 + calls;
+}
+template<typename... Ts, i32... Is> i32 statics(Seq<Is...>, Ts... values)
+{
+  i32 total = 0;
+  ((total = total * 3 + Is * (number([&values] { return i32(values); }) + ...)), ...);
+  return total;
+}
+template<typename F, typename... Fs> i32 callAll(F f, Fs... fs) { return f() + ((fs() * 10) + ... + 0); }
+template<typename... Ts> i32 beside(Ts... values)
+{
+  return (callAll([&values] { return i32(values); }, [&values] { return i32(values) * 2 + 1; }...) + ...);
+}
+i32 main()
+{
+  i32 first = statics(Seq<1, 2, 3>{}, 1, true, 5.5);
+  i32 second = statics(Seq<1, 2, 3>{}, 1, true, 5.5);
+  std::println(first, " ", second, " ", beside(1, true, 5.5));
+  return 0;
+}

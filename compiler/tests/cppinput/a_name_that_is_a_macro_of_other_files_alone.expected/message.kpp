@@ -1,0 +1,5 @@
+private i32 count = 0;
+
+void debug(const char *text) { count += text[0] == 'a'; }
+
+i32 messages() { return count; }

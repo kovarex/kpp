@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -134,21 +135,82 @@ namespace host
 
   // A process run to its end: program with its arguments (no shell between; Windows quotes them as
   // CommandLineToArgvW reads them back), in directory ("": this one's). Its stdout and stderr:
-  // appended to appendTo when given (and no stdin, or the file inputFrom as its stdin), else this process's
-  // (its stdin too), passed through seen too (each piece as it comes; k 0 stdout, 1 stderr) when given. The
-  // exit code; -1, with why set, when it could not be started.
+  // appended to appendTo when given (emptied first when emptied; and no stdin, or the file inputFrom as its
+  // stdin), else this process's (its stdin too), passed through seen too (each piece as it comes; k 0 stdout,
+  // 1 stderr) when given. The exit code; -1, with why set, when it could not be started.
   struct Run
   {
     std::filesystem::path directory;
     std::filesystem::path appendTo;
+    bool emptied = false;
     std::filesystem::path inputFrom;
     std::function<void(int k, const char* data, size_t size)> seen;
     PriorityGroup* group = nullptr; // (Windows: started in the group's job, which what it starts joins too)
   };
   int run(const std::string& program, const std::vector<std::string>& arguments, const Run& how, std::string& why);
   // A command line run as run runs a program: on Windows CreateProcess reads it (its first word the
-  // program, no cmd.exe between), on POSIX /bin/sh -c.
+  // program, no cmd.exe between), on POSIX /bin/sh does, or no shell where it would only split the line into words.
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why);
+
+  // A build's own compile process (a project build's under --no-server): program with its arguments, waited for
+  // until it says it is done, not until it ends. The compile ends with _exit, without freeing what it built, and the
+  // kernel's taking back of that memory (many GB for the game) held the project build's link after it on one CPU,
+  // with nothing else running. The child says done through a pipe (KPP_DONE_FD) just before it ends: its exit code,
+  // returned at once, the process reaped beside what comes next. A child that ends without saying it: its exit code,
+  // as run gives it. Windows: run's (its processes end as before).
+  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why);
+  // The same of a kpp process whose output is read (a build.kpp's description): command, the program and its arguments,
+  // its stdout into out, its stderr into the file errorsTo when given, else this process's. Its exit code; -1 when it
+  // could not be started. Windows: read and waited for to its end.
+  int readUntilDone(const std::vector<std::string>& command, const std::filesystem::path& errorsTo, std::string& out);
+  // A program started before its arguments are known, so that it has loaded itself by then: `PROGRAM FIRST... @/dev/fd/N`, whose
+  // response file is a pipe (a linker beside the build whose objects it links). The end of one that finish gave no
+  // arguments ends the program. Windows: none is started.
+  class EarlyProgram
+  {
+  public:
+    EarlyProgram() = default;
+    EarlyProgram(const EarlyProgram&) = delete;
+    EarlyProgram& operator=(const EarlyProgram&) = delete;
+    ~EarlyProgram();
+    void start(const std::string& program, const std::vector<std::string>& first);
+    // Whether program was started and waits.
+    bool waits(const std::string& program) const { return process_ != -1 && program == program_; }
+    // The response file's text for it: runs it to its end, its exit code.
+    int finish(const std::string& response);
+
+  private:
+    std::string program_;
+    intptr_t process_ = -1;
+    [[maybe_unused]] int arguments_ = -1; // (the pipe's end to write to)
+  };
+  // A program loaded once and copied for each of its runs (docs/build.md, "How a project builds"): clang spends as long on
+  // loading itself and its libraries as on a small file. The program is started with library (librarySource(), compiled) in
+  // LD_PRELOAD, which takes the place of its main and calls it in a copy of the process (fork) for each run. On Linux alone:
+  // elsewhere, and with a program that does not come to it (one linked statically, a script), run takes nothing.
+  class LoadedProgram
+  {
+  public:
+    LoadedProgram(const std::string& program, const std::filesystem::path& library);
+    LoadedProgram(const LoadedProgram&) = delete;
+    LoadedProgram& operator=(const LoadedProgram&) = delete;
+    ~LoadedProgram(); // (no run is under way)
+    // Waits until the program is loaded or known not to be: whether it is.
+    bool waitUntilLoaded();
+    // commandLine as runCommandLine runs it, its messages in how.appendTo, emptied first: its exit code; -1 when no copy ran it
+    // to its end (none does before the program is loaded).
+    int run(const std::string& commandLine, const Run& how);
+    // The library's C source; "" on a host that has none.
+    static const char* librarySource();
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+  };
+  // The child's side: takeDoneChannel at its start (the pipe kept from the processes it starts), sayDone(code) once
+  // everything it writes is closed, right before it ends (its stdout and stderr let go too). Nothing without a channel.
+  void takeDoneChannel();
+  void sayDone(int code);
 
   // fn on Ctrl+C (and on a closed console window on Windows), before the process ends.
   void onInterrupt(void (*fn)());

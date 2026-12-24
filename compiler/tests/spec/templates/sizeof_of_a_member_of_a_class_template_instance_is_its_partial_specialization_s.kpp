@@ -1,0 +1,33 @@
+// spec: `sizeof(Holder<T>::Value)` in a class template's own text, read for an instance (a data member's array bound, a static_assert), is the size of the Value of the class those arguments pick: the partial specialization's i64 for an array, the primary's i32 for the rest (clang prints the same)
+// found by the edit fuzzer's finding of seed 117 (2026-12-14): it was the primary's Value, to which the walk of the class template's own text had bound the name: Buf<int32[4], 8> was laid out in 4 bytes where C++ has 8, and its static_assert failed, as `(4 == 8)`
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+  static constexpr i64 Value = 1;
+};
+
+template<typename T, u64 Expected>
+struct Buf
+{
+  static_assert(sizeof(Holder<T>::Value) == Expected);
+  u8 data[sizeof(Holder<T>::Value)];
+};
+
+template<typename T>
+u64 width()
+{
+  return sizeof(Holder<T>::Value);
+}
+
+i32 main()
+{
+  Buf<i32[4], 8> b;
+  std::println(sizeof(b), " ", sizeof(Buf<i32, 4>), " ", width<i32[4]>(), " ", width<i32>());
+  return 0;
+}
