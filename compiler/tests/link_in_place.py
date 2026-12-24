@@ -6,7 +6,8 @@
 #   of it than its place holds, functions, instances, classes and globals that come and go, literals, exceptions;
 # - what takes a full link gets one: a function of a library that the executable did not use yet, more code than there is room
 #   for, an executable that runs or that has another name (a hard link), which both stay as they are;
-# - another server goes on from the last one's executable.
+# - another server goes on from the last one's executable;
+# - an object of more sections than ELF's header can count is linked as any other.
 # usage: python3 compiler/tests/link_in_place.py [KPP]   (an x86-64 Linux host; KPP: compiler/build/kpp without one)
 import os
 import subprocess
@@ -62,6 +63,14 @@ WAITING = """i32 main()
   std::println(number(10));
   return 0;
 }
+"""
+STEPS = """using Step = i32 (*)(i32);
+
+private i32 one(i32 x) { return x + 1; }
+
+private i32 two(i32 x) { return x + 2; }
+
+const Step steps[] = {one, two};
 """
 
 
@@ -201,6 +210,12 @@ i32 shapes()"""))
             stop()
             build('another server', ['12', '12'], None)
             build('its first edit', ['13', '13'], True, ('number.kpp', 'r + 2', 'r + 3'))
+
+            # An object of more than 65,279 sections, which ELF counts elsewhere: its private functions, whose addresses a table in another
+            # object has, are named as that one names them.
+            texts['steps.kpp'] = STEPS
+            texts['many.kpp'] = ''.join('i32 many%d(i32 y) { return y + %d; }\n' % (n, n) for n in range(35000))
+            build('an object of many sections', ['14', '14'], False, ('number.kpp', 'r + 3', 'steps[1](r) + 2'))
         finally:
             stop()
     for failure in failures:

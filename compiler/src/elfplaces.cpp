@@ -623,7 +623,7 @@ void nameElfSymbolsWhole(std::string& object)
   if (object.size() < sizeof header || memcmp(object.data(), "\x7f" "ELF\2\1", 6) != 0)
     return;
   memcpy(&header, object.data(), sizeof header);
-  if (!readArray(object, header.sectionHeaders, header.sectionCount, sections))
+  if (!readSections(object, header, sections))
     return;
   for (const SectionHeader& section : sections)
     if (section.type == SHT_SYMTAB && section.link < sections.size())

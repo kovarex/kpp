@@ -120,6 +120,13 @@ namespace elf
     return true;
   }
 
+  // An object's section headers. One of SHN_LORESERVE sections or more has their number in the first one: its header says 0.
+  inline bool readSections(std::string_view bytes, const Header& header, std::vector<SectionHeader>& sections)
+  {
+    return readArray(bytes, header.sectionHeaders, 1, sections) &&
+           readArray(bytes, header.sectionHeaders, header.sectionCount ? header.sectionCount : sections[0].size, sections);
+  }
+
   inline bool read(std::string_view bytes, Input& in, const std::string& which, std::string& error)
   {
     in.bytes = bytes;
@@ -128,13 +135,12 @@ namespace elf
     memcpy(&in.header, bytes.data(), sizeof(Header));
     if (in.header.ident[4] != 2 || in.header.ident[5] != 1 || in.header.type != 1)
       return error = which + " is not a 64-bit little-endian relocatable object", false;
-    std::vector<SectionHeader> first;
-    if (!readArray(bytes, in.header.sectionHeaders, 1, first))
+    if (!readSections(bytes, in.header, in.sections))
       return error = which + "'s section headers are outside it", false;
-    uint64_t count = in.header.sectionCount ? in.header.sectionCount : first[0].size;
-    if (!readArray(bytes, in.header.sectionHeaders, count, in.sections))
-      return error = which + "'s section headers are outside it", false;
-    in.sectionNames = in.header.sectionNames == SHN_XINDEX ? first[0].link : in.header.sectionNames;
+    const uint64_t count = in.sections.size();
+    if (count == 0)
+      return error = which + " has no sections", false;
+    in.sectionNames = in.header.sectionNames == SHN_XINDEX ? in.sections[0].link : in.header.sectionNames;
     if (in.sectionNames >= count)
       return error = which + " has no section names", false;
     in.relocationsOf.assign(size_t(count), 0);
