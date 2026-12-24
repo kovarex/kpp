@@ -55,11 +55,8 @@ compiler-rt sources and Go's master branch.
 
 | Function in windows.cpp | Step |
 |---|---|
-| `JavaHeapBlock`: a report's heap block; prints a note and goes on, so that step 4's reports work | 5 |
 | `WriteMemoryProfile`, `called_from_lib` suppressions, `ignore_noninstrumented_modules` | 7 |
 
-- For step 5: `OnUserAlloc` and `OnUserFree` (`tsan_mman.cpp`) record a block in any heap, and `JavaHeapBlock` is where a
-  report asks for a block outside TSan's allocator: LLVM's code needs no change for either.
 - For step 7: LLVM's `InstallDeadlySignalHandlers` does nothing on Windows, so a crash prints no TSan stack.
 - For step 8: LLVM's interface functions are dllexport, so an instrumented executable has 243 exports. msvc was not tried.
 
@@ -132,9 +129,27 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - **A race is not reported when the earlier access has left its thread's history**: a loop that waits by polling an
   `Atomic` pushes it out within a millisecond (a snippet missed 37% of its races so). Snippets access after the wait.
 - `detect_deadlocks` is already on, LLVM's default (step 7, item 5).
-- For step 5: false reports without the heap are seen in a program that starts 128 threads at once from 8 others (2 or 3 each
-  run, all at heap addresses). `sanitize_thread_synchronized_is_clean` had none in 80 runs.
 - For step 7: names in stacks are wrong or missing (`_sanitizer_get_module_and_offset_for_pc` stands for any function).
+
+## The heap (step 5)
+
+- `compiler/tsan/heap.cpp`; LLVM's code needed no change. Wrapped: `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`,
+  `_aligned_realloc`, `_aligned_free`, `strdup`, `_strdup`, `_wcsdup`: all that kpp's code generator, the standard library
+  and KPP-Factorio's sources call by name of the C library's heap.
+- `realloc` always moves. In place, or in the C library's own move, the old block could be another thread's before the
+  runtime marks it freed.
+- LLVM marks only a freed block's first 1 KB, so a later use further in is not reported as one.
+- **Finding a report's block: the search back through the meta shadow**, limited to the address's own reservation
+  (`VirtualQuery`'s AllocationBase) and to committed pages. It took 9 to 23 microseconds per report (5
+  lookups, three of them 1.6 MB into a reservation, in a program with 3 million blocks), and allocations pay nothing for
+  it. The sorted map was neither built nor measured: every allocation would update it.
+- Time of a `malloc` and `free` pair, one thread, 1,000 blocks held (plain and wrapped): 16 bytes 55 and 165 ns, 256 bytes 97 and
+  300 ns, 4 KB 1.2 and 3.5 us, 64 KB 3 and 20 us. 1 GB takes 1.5 to 10 ms; its shadow, 2 GB, is committed at once.
+- **For step 9: a false report that is left.** C code's `malloc` can get the address of a block kpp code freed, and kpp code
+  using it is reported as "heap-use-after-free" (seen in a C test). Memory of the system's functions (`LocalAlloc`,
+  `getaddrinfo`) should do the same (not tried).
+  An idea, not tried: hold freed blocks back for a while, and clear their shadow just before the system gets them.
+  Wrapping `malloc` for the program's C files (`-Wl,--wrap`, or compiling them with the renaming) covers those alone.
 
 ## kpp makes it easier than C++
 

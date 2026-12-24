@@ -1,0 +1,23 @@
+// spec: under `--sanitize thread` a race on an element of a heap block is reported, a block of megabytes that a thread writes far from its beginning too
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 66
+std::Atomic<bool> done;
+
+void work(i32* block)
+{
+  block[900000] = 1;
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  i32* block = new i32[1000000];
+  std::Thread thread(work, block);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  block[900000] = 2;
+  thread.join();
+  delete[] block;
+  return 0;
+}

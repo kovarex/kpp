@@ -1,0 +1,98 @@
+// spec: under `--sanitize thread` a heap block one thread frees and another gets is that one's from then on, whatever the first did with it, and a block handed over under a Mutex, written, grown and freed by the next thread, is no race: no report, for blocks of new, new of an aligned type, a Vector, a String and one of megabytes
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+struct alignas(64) Aligned
+{
+  i32 values[40];
+};
+
+struct Parcel
+{
+  Aligned* aligned = nullptr;
+  std::Vector<i32> numbers;
+  std::String text;
+};
+
+std::Mutex mutex;
+std::Vector<Parcel*> parcels;
+i64 sum = 0;
+
+// Nothing orders two threads here but the heap that gives one the other's blocks.
+void churn(i32 seed)
+{
+  for (i32 i = 0; i < 400; ++i)
+  {
+    i32* block = new i32[usize(1 + (i * 7 + seed) % 300)];
+    block[0] = i;
+    Aligned* aligned = new Aligned();
+    aligned->values[i % 40] = i;
+    release_assert(block[0] == aligned->values[i % 40]);
+    delete aligned;
+    delete[] block;
+  }
+  for (i32 i = 0; i < 4; ++i)
+  {
+    std::Vector<i32> large(500000, seed);
+    release_assert(large[usize(i) * 100000] == seed);
+  }
+}
+
+void produce()
+{
+  for (i32 i = 0; i < 200; ++i)
+  {
+    Parcel* parcel = new Parcel();
+    parcel->aligned = new Aligned();
+    parcel->aligned->values[1] = i;
+    parcel->numbers.push_back(i);
+    parcel->text << "a text too long to lie in the string itself, number " << i;
+    std::LockGuard<std::Mutex> lock(mutex);
+    parcels.push_back(parcel);
+  }
+}
+
+void consume()
+{
+  for (i32 taken = 0; taken < 200;)
+  {
+    Parcel* parcel = nullptr;
+    {
+      std::LockGuard<std::Mutex> lock(mutex);
+      if (!parcels.empty())
+      {
+        parcel = parcels.back();
+        parcels.pop_back();
+      }
+    }
+    if (!parcel)
+    {
+      std::thisThread::yield();
+      continue;
+    }
+    ++taken;
+    for (i32 i = 0; i < 20; ++i)
+      parcel->numbers.push_back(i);
+    parcel->text << " and more";
+    {
+      std::LockGuard<std::Mutex> lock(mutex);
+      sum += parcel->numbers[0] - parcel->aligned->values[1] + i64(parcel->text.size() > 50);
+    }
+    delete parcel->aligned;
+    delete parcel;
+  }
+}
+
+int main()
+{
+  std::Vector<std::Thread> threads;
+  for (i32 i = 0; i < 4; ++i)
+    threads.push_back(std::Thread(churn, i));
+  for (i32 i = 0; i < 2; ++i)
+  {
+    threads.push_back(std::Thread(produce));
+    threads.push_back(std::Thread(consume));
+  }
+  for (std::Thread& thread : threads)
+    thread.join();
+  return sum == 400 ? 0 : 1;
+}

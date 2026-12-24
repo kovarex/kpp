@@ -20,21 +20,34 @@ INSTRUMENT = ['--target=x86_64-w64-windows-gnu', '-O1', '-Wall', '-Werror', '-Xc
 LIBRARIES = ['-lpsapi', '-ldbghelp']
 
 SPEC = build.HERE.parent / 'tests' / 'spec' / 'kpp'
-SNIPPETS = '''atomic_wait_is_clean condition_timeout_is_clean condition_timeout_orders_nothing data_race_is_reported
-detached_is_clean detached_race_is_reported lock_order_of_ended_locks_is_clean shared_mutex_is_clean
-shared_mutex_writes_of_readers_are_reported thread_locals_are_clean windows_pool_thread_is_clean
-windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
+SNIPPETS = '''atomic_wait_is_clean blocks_between_threads_are_clean condition_timeout_is_clean
+condition_timeout_orders_nothing data_race_is_reported detached_is_clean detached_race_is_reported
+lock_order_of_ended_locks_is_clean race_in_a_heap_block_is_reported shared_mutex_is_clean
+shared_mutex_writes_of_readers_are_reported synchronized_is_clean thread_locals_are_clean use_of_a_freed_block_is_reported
+windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
+# What a report says beside its being one.
+MESSAGES = {'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
+            'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
+# Where the address of its race is in the heap block the report names.
+OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}
 
 failures = 0
 
 
-def run(name, command, code, expected, environment=None):
+def offset_in_block(errors):
+    """Where the first report's address is in the heap block it names."""
+    address = re.search(r' of size \d+ at 0x(\w+) by ', errors)
+    block = re.search(r'Location is heap block of size \d+ at 0x(\w+) ', errors)
+    return int(address[1], 16) - int(block[1], 16) if address and block else None
+
+
+def run(name, command, code, expected, environment=None, offset=None):
     """expected: the whole of the standard output; each text of a list has to be somewhere in the error output."""
     global failures
     output, messages = expected if isinstance(expected, tuple) else (expected, [])
     done = subprocess.run(command, capture_output=True, text=True, timeout=300, env={**os.environ, **(environment or {})})
     right = done.returncode == code and done.stdout == output and all(text in done.stderr for text in messages)
-    if not messages and done.stderr:
+    if not messages and done.stderr or offset is not None and offset_in_block(done.stderr) != offset:
         right = False
     if not right:
         failures += 1
@@ -76,12 +89,24 @@ def main():
     run('a wait that timed out', [handles, 'race'], 66, ('258 77\n', ['WARNING: ThreadSanitizer: data race']))
     run('flushes by the background thread', [handles, 'long'], 0, ('1 1\n42 42 5\n43\n7\n0 1\n1 1\n', ['periodic memory flush']),
         {'TSAN_OPTIONS': 'flush_memory_ms=1:verbosity=1:atexit_sleep_ms=0'})
+
+    heap = compile('heap.c', INSTRUMENT)
+    run('the heap', [heap], 0, '0 9 7\n1 1\n0 5\na copy wide\n42 1 1\ndone\n')
+    run('a block freed while in use', [heap, 'free'], 66,
+        ('', ['WARNING: ThreadSanitizer: data race', 'kpp_tsan_free', 'Location is heap block of size 100 at ']), offset=0)
+    run('a block that moved', [heap, 'moved'], 66,
+        ('', ['WARNING: ThreadSanitizer: heap-use-after-free', 'kpp_tsan_realloc']))
+    run('a block among many', [heap, 'inside'], 66, ('', ['Location is heap block of size 48 at ', 'kpp_tsan_malloc']),
+        offset=20)
     kpp_programs = [(TESTS / 'single_thread.kpp', 7, '20000 item 777 199990000 999998000001 1000\n'),
                     (TESTS / 'reports_while_threads_end.kpp', 66, ('400\n', ['WARNING: ThreadSanitizer: data race']))]
     for name in SNIPPETS.split():
         source = SPEC / f'sanitize_thread_{name}.kpp'
         code = re.search(r'^// exit: (\d+)$', source.read_text(encoding='utf-8'), re.MULTILINE)
-        kpp_programs.append((source, 66, ('', ['WARNING: ThreadSanitizer: data race'])) if code else (source, 0, ''))
+        output = source.with_suffix('.expected')
+        output = output.read_text(encoding='utf-8') if output.exists() else ''
+        message = MESSAGES.get(name, 'WARNING: ThreadSanitizer: data race')
+        kpp_programs.append((source, 66, (output, [message])) if code else (source, 0, output))
     for source, code, expected in kpp_programs:
         for mode in ([], ['--release']):
             name = f'{source.stem} {mode[0] if mode else "--debug"}'
@@ -92,7 +117,8 @@ def main():
                            env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
-                passed = sum(pool.map(lambda _: run(name, [program], code, expected, {'TSAN_OPTIONS': 'atexit_sleep_ms=0'}),
+                passed = sum(pool.map(lambda _: run(name, [program], code, expected, {'TSAN_OPTIONS': 'atexit_sleep_ms=0'},
+                                                    OFFSETS.get(source.stem.removeprefix('sanitize_thread_'))),
                                       range(arguments.starts)))
             print(f'{name}: {passed} of {arguments.starts} starts are right', flush=True)
     print(f'{failures} FAILED' if failures else 'ALL PASSED')

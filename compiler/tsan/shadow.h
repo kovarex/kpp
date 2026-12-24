@@ -7,6 +7,9 @@ namespace __tsan
 // committed is when it is first touched, by an exception a debugger may stop at.
 void commitShadowOf(uptr address, uptr size);
 
+// The first committed part of the shadow's or the meta shadow's [at, end), if any.
+bool nextCommitted(uptr at, uptr end, uptr* from, uptr* to);
+
 // What a run missed (accesses outside the layout), and with TSAN_OPTIONS=verbosity=1 what its shadow took.
 void printShadowSummary();
 }

@@ -2,7 +2,7 @@
 // target: windows (Linux's runtime intercepts the functions itself)
 // kpp: --sanitize thread
 // env: KPP_TSAN_WINDOWS=none
-// env: KPP_TEST_TSAN_WRAP=twice,malloc
+// env: KPP_TEST_TSAN_WRAP=twice
 extern "C" i32 twice(i32 value);
 extern "C" i32 reads;
 extern "C" i32 writes;

@@ -29,7 +29,7 @@ void InitializePlatform() {}
 
 void WriteMemoryProfile(char*, uptr, u64) { notWritten("the memory profile (TSAN_OPTIONS=profile_memory)"); }
 
-// The program keeps the system's heap.
+// The program keeps the system's heap (heap.cpp).
 void ReplaceSystemMalloc() {}
 
 static void finalize()
@@ -68,13 +68,6 @@ void InitializeLibIgnore()
 
 // Asked only for a range LLVM's GetThreadStackAndTls gives, which gives none on Windows (threads.cpp does).
 void ImitateTlsWrite(ThreadState*, uptr, uptr) { notWritten("ImitateTlsWrite"); }
-
-// A report asks here for a heap block that is not in the runtime's own allocator, which no block of the program is in.
-MBlock* JavaHeapBlock(uptr, uptr*)
-{
-  Printf("ThreadSanitizer: heap blocks are not looked up on Windows yet: this report does not say if its address is in one\n");
-  return nullptr;
-}
 
 // Only a POSIX signal handler leaves something pending, or a state for a thread's end to free.
 void ProcessPendingSignalsImpl(ThreadState*) { notWritten("a pending signal"); }

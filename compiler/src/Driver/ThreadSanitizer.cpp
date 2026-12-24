@@ -8,6 +8,8 @@ namespace driver
 static const std::vector<std::string_view> wrappedFunctions = {
   // compiler/tsan/threads.cpp
   "CreateThread", "WaitForSingleObject",
+  // compiler/tsan/heap.cpp
+  "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup", "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
   // compiler/tsan/locks.cpp
   "AcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockExclusive", "ReleaseSRWLockShared", "SleepConditionVariableSRW",
   "TryAcquireSRWLockExclusive", "TryAcquireSRWLockShared",

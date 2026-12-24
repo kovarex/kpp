@@ -114,16 +114,29 @@ void InitializeShadowMemory()
   commitShadowOf(stackBegin, stackEnd - stackBegin);
 }
 
+bool nextCommitted(uptr at, uptr end, uptr* from, uptr* to)
+{
+  MEMORY_BASIC_INFORMATION region;
+  for (uptr next; at < end; at = next)
+  {
+    CHECK(VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region)));
+    next = reinterpret_cast<uptr>(region.BaseAddress) + region.RegionSize;
+    if (region.State != MEM_COMMIT)
+      continue;
+    *from = at;
+    *to = Min(next, end);
+    return true;
+  }
+  return false;
+}
+
 template<typename Visit>
 static void forEachCommitted(uptr begin, uptr end, Visit visit)
 {
-  MEMORY_BASIC_INFORMATION region;
-  for (uptr at = begin; at < end; at = reinterpret_cast<uptr>(region.BaseAddress) + region.RegionSize)
-  {
-    CHECK(VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region)));
-    if (region.State == MEM_COMMIT)
-      visit(region.BaseAddress, region.RegionSize);
-  }
+  uptr from;
+  uptr to;
+  for (uptr at = begin; nextCommitted(at, end, &from, &to); at = to)
+    visit(from, to);
 }
 
 // Decommitting zeroes without touching, which a memset does to every page. Other threads go on meanwhile: one that
@@ -140,10 +153,7 @@ void ZeroShadowRange(uptr begin, uptr end)
 
 void ResetShadowMemory()
 {
-  forEachCommitted(ShadowBeg(), ShadowEnd(), [](void* begin, uptr size)
-  {
-    ZeroShadowRange(reinterpret_cast<uptr>(begin), reinterpret_cast<uptr>(begin) + size);
-  });
+  forEachCommitted(ShadowBeg(), ShadowEnd(), ZeroShadowRange);
 }
 
 void CountAccessOutsideLayout(uptr address)
@@ -161,8 +171,8 @@ void printShadowSummary()
     return;
   uptr shadow = 0;
   uptr meta = 0;
-  forEachCommitted(ShadowBeg(), ShadowEnd(), [&](void*, uptr size) { shadow += size; });
-  forEachCommitted(MetaShadowBeg(), MetaShadowEnd(), [&](void*, uptr size) { meta += size; });
+  forEachCommitted(ShadowBeg(), ShadowEnd(), [&](uptr from, uptr to) { shadow += to - from; });
+  forEachCommitted(MetaShadowBeg(), MetaShadowEnd(), [&](uptr from, uptr to) { meta += to - from; });
   Printf("ThreadSanitizer: committed %zu KB of shadow and %zu KB of meta shadow, %llu times on touch\n", shadow >> 10, meta >> 10,
          atomic_load_relaxed(&commitsOnTouch));
 }

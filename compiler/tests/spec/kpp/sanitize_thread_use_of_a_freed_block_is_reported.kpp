@@ -1,0 +1,23 @@
+// spec: under `--sanitize thread` a thread that reads a heap block another thread freed, with nothing ordering the two (a relaxed Atomic orders nothing), is reported, although nothing has the block again
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 66
+std::Atomic<bool> done;
+
+void work(i32* block)
+{
+  delete[] block;
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  i32* block = new i32[25];
+  block[20] = 1;
+  std::Thread thread(work, block);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  i32 seen = block[20];
+  thread.join();
+  return seen == 1 ? 0 : 1;
+}

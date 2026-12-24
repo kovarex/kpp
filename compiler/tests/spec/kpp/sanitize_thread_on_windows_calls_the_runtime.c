@@ -79,9 +79,6 @@ void __tsan_atomic_signal_fence(int order) { (void)order; }
 int twice(int value) { return 2 * value; }
 int kpp_tsan_twice(int value) { ++wrappedCalls; return twice(value); }
 
-void* malloc(u64 size);
-void* kpp_tsan_malloc(u64 size) { ++wrappedAllocations; return malloc(size); }
-
 __declspec(dllimport) void RaiseException(unsigned long code, unsigned long flags, unsigned long count, const u64* arguments);
 void kpp_tsan_RaiseException(unsigned long code, unsigned long flags, unsigned long count, const u64* arguments)
 {
@@ -111,3 +108,23 @@ void* kpp_tsan_CreateThread(void* attributes, u64 stackSize, void* start, void* 
 }
 __declspec(dllimport) u32 WaitForSingleObject(void* handle, u32 milliseconds);
 u32 kpp_tsan_WaitForSingleObject(void* handle, u32 milliseconds) { return WaitForSingleObject(handle, milliseconds); }
+
+void* malloc(u64 size);
+void* kpp_tsan_malloc(u64 size) { ++wrappedAllocations; return malloc(size); }
+void* calloc(u64 count, u64 size);
+void* kpp_tsan_calloc(u64 count, u64 size) { return calloc(count, size); }
+void* realloc(void* block, u64 size);
+void* kpp_tsan_realloc(void* block, u64 size) { return realloc(block, size); }
+void free(void* block);
+void kpp_tsan_free(void* block) { free(block); }
+void* _aligned_malloc(u64 size, u64 alignment);
+void* kpp_tsan__aligned_malloc(u64 size, u64 alignment) { return _aligned_malloc(size, alignment); }
+void* _aligned_realloc(void* block, u64 size, u64 alignment);
+void* kpp_tsan__aligned_realloc(void* block, u64 size, u64 alignment) { return _aligned_realloc(block, size, alignment); }
+void _aligned_free(void* block);
+void kpp_tsan__aligned_free(void* block) { _aligned_free(block); }
+char* _strdup(const char* text);
+char* kpp_tsan__strdup(const char* text) { return _strdup(text); }
+char* kpp_tsan_strdup(const char* text) { return _strdup(text); }
+u16* _wcsdup(const u16* text);
+u16* kpp_tsan__wcsdup(const u16* text) { return _wcsdup(text); }
