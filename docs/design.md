@@ -4157,8 +4157,9 @@ notes of the uses that friends allow, with counts. A conversion's resolve of the
 
 **Hidden friends, as C++ has them.** A friend function defined in its class is a function of the class's namespace
 that no ordinary lookup finds: only argument-dependent lookup, through an argument of the class, of a class deriving
-from it, of an instance with it as a template argument, of an enumeration or a class nested in it (C++'s associated
-classes: a nested `enum class Flags`'s `Flags operator|`). It takes no object (the compiler treats it as a static
+from it, of an instance with it as a template argument, of an enumeration or a class that is its member (C++'s
+associated classes: a nested `enum class Flags`'s `Flags operator|`), and of none further in: `Outer::Middle::Inner` has
+nothing to do with Outer's friends, nor `Table<Key>::Iter` with Key's. It takes no object (the compiler treats it as a static
 member: its body names the class's private and static members and member types). Names and operators alike, unary
 ones included; the candidates join the namespaces' functions of the name in one overload set. A class template's
 friend is its instance's, one function per instance, and so is the friend of a class nested in one; the friends of
@@ -4693,9 +4694,11 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   "tools::twice is defined in namespace shapes, which is not around tools".
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions of
   its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost enclosing
-  namespace of each argument's class or enumeration (through pointers, references, arrays, functions and pointers to
-  members), with the one around it where it is an inline one, of its bases and of a class instance's type arguments, the
-  global namespace included, and the hidden friends of the associated classes ("struct and class"). What a
+  namespace of each argument's class, enumeration or lambda (through pointers, references, arrays, functions and pointers
+  to members), with the one around it where it is an inline one, of its bases and of the types and templates among a class
+  instance's own arguments, those that an explicit or a partial specialization stands for too, the global namespace
+  included, and the hidden friends of the associated classes ("struct and class"). A base's arguments and those of the
+  class around bring none. What a
   using-declaration of such a namespace names is its own; what a using-directive there nominates is not, nor what a
   namespace around it declares. A file's `private` functions join, as ordinary lookup has them (section 15), for a class
   private to the file too. The functions found both ways are one overload set. It does not apply when ordinary lookup

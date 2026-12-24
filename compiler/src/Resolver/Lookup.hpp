@@ -322,12 +322,18 @@
   // Whether a lookup of the name that is the type written found the alias whose type it is.
   static bool isOwnAlias(const Decl* found, const Type* written);
 
-  // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
-  // enumeration's innermost enclosing namespace, the global one too (around a private class's names, and around an inline
-  // one, the next), and those of a class instance's type arguments. unnamed: the unnamed namespaces (not inline) among them, which kpp has
-  // in the namespace around each (Indexer), for keepArgumentDependent.
-  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr,
-                            std::vector<const NamespaceDecl*>* unnamed = nullptr);
+  // The classes, enumerations and lambdas associated with an argument of type t ([basic.lookup.argdep] 3), each once: its own,
+  // the class that it is a member of, its bases, direct and indirect, and those associated with the types among its own
+  // template arguments (a template among them: itself, and the class that it is a member of); those of the types of a
+  // function's parameters and result, and of a pointer to a member's class and member. Not what is around the class around
+  // it or around a base, nor what these are given: `Table<Key>::Iter` has nothing to do with Key.
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out);
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth);
+  // The namespaces argument-dependent lookup searches for an argument of type t: the innermost one around each class,
+  // enumeration and lambda associated with it, the global one too (around a private class's names, and around an inline one,
+  // the next). unnamed: the unnamed namespaces (not inline) among them, which kpp has in the namespace around each (Indexer),
+  // for keepArgumentDependent.
+  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed = nullptr);
   // l, which argument-dependent lookup found in a namespace, without the functions of an unnamed namespace in it (not
   // inline) that is none of `unnamed`, the arguments' (associatedNamespaces): an unnamed namespace's names are the
   // namespace around it's by a using-directive ([namespace.unnamed] 1), which argument-dependent lookup does not
@@ -341,7 +347,7 @@
 
   // The friend functions defined in a class (hidden friends: static members to the compiler, the
   // parser's DF_Static) named symbol, which no lookup finds but argument-dependent lookup through an
-  // argument of the class (or of one deriving from it, or of an instance with it as an argument).
+  // argument that the class is associated with (associatedTypes).
   // Kept per class definition and symbol; a compile server's build that changed the index makes
   // them again (forgetMergedOverloads).
   std::mutex hiddenFriendsMutex;
@@ -350,14 +356,13 @@
   const std::vector<Entry>* hiddenFriendsOf(ClassDecl* def, uint32_t symbol);
 
   // The hidden friends named symbol that argument-dependent lookup finds through an argument of
-  // type t (its class, the class's bases, the classes of an instance's arguments), each set with
-  // its class's template arguments.
+  // type t, those of the classes associated with it, each set with its class's template arguments.
   struct HiddenFriends
   {
     const std::vector<Entry>* entries;
     const Ty* cls;
   };
-  void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr);
+  void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out);
 
   // The class arguments an overload set's candidates differ in: the functions two instances of one class template bring
   // into one set (`using Base<i16>::width; using Base<i64>::width;`, `using Base<Ts>::size...;` over Base<i32> and

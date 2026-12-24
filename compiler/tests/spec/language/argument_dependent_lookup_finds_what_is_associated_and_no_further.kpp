@@ -1,0 +1,221 @@
+// spec: argument-dependent lookup finds the functions of what C++ associates with an argument's type ([basic.lookup.argdep] 3): its class, the class that it is a member of, its bases, and the types among its own template arguments, an explicit or a partial specialization's too, and a lambda's namespace; not those of a class further out, of a base of the class around, of what a base is given or the class around
+// found by asking what kpp finds for 40 types where clang finds it: until 2026-12-24 the classes around at any depth, their bases and arguments and those of a base were asked too, so that `found(Outer::Middle::Inner{}, 1)` called Outer's hidden friend, silently, and the arguments of `template<> struct Pick<Key>` were not
+extern "C" i32 printf(const char* format, ...);
+
+namespace keys // (1: a hidden friend)
+{
+struct Key
+{
+  i32 at;
+  template<typename V> friend constexpr i32 found(const V&, i32) { return 1; }
+  template<typename V> friend constexpr i32 operator%(const V&, i32) { return 1; }
+};
+inline Key one{1};
+}
+
+namespace around
+{
+struct Base
+{
+  template<typename V> friend constexpr i32 found(const V&, i32) { return 1; }
+  template<typename V> friend constexpr i32 operator%(const V&, i32) { return 1; }
+};
+struct Outer
+{
+  struct Inner
+  {
+    i32 at;
+  };
+  struct Middle
+  {
+    struct Inner
+    {
+      i32 at;
+    };
+    enum class Kind : i32
+    {
+      One = 1
+    };
+  };
+  enum class Kind : i32
+  {
+    One = 1
+  };
+  template<typename T>
+  struct Box
+  {
+    T held;
+  };
+  template<typename V> friend constexpr i32 found(const V&, u8) { return 3; }
+};
+struct OfBase : Base
+{
+  struct Inner
+  {
+    i32 at;
+  };
+  enum class Kind : i32
+  {
+    One = 1
+  };
+};
+}
+
+namespace spaces // (2: a function of the namespace)
+{
+struct Key
+{
+  i32 at;
+};
+template<typename V> constexpr i32 found(const V&, i32) { return 2; }
+template<typename V> constexpr i32 operator%(const V&, i32) { return 2; }
+inline auto call = [](i32 n) { return n + 1; };
+inline auto local()
+{
+  struct Local
+  {
+    i32 at;
+  };
+  return Local{1};
+}
+template<typename T>
+struct Box
+{
+  T held;
+};
+}
+
+namespace other
+{
+template<typename T>
+struct Table
+{
+  i32 at;
+  struct Iter
+  {
+    i32 at;
+  };
+  enum class Kind : i32
+  {
+    One = 1
+  };
+  template<typename U>
+  struct Iterator
+  {
+    i32 at;
+  };
+};
+template<typename T>
+struct Pick
+{
+  i32 at;
+};
+template<>
+struct Pick<keys::Key>
+{
+  i32 at;
+};
+template<>
+struct Pick<spaces::Key>
+{
+  i32 at;
+};
+template<typename T>
+struct Pick<T*>
+{
+  i32 at;
+};
+template<typename... Ts>
+struct List
+{
+};
+template<i32... Is>
+struct Seq
+{
+};
+template<typename E, typename F>
+struct Pair
+{
+  i32 at;
+};
+template<typename... Es, i32... Is>
+struct Pair<List<Es...>, Seq<Is...>>
+{
+  i32 at;
+  struct Iter
+  {
+    i32 at;
+  };
+};
+template<template<typename> class C>
+struct Applied
+{
+  i32 at;
+};
+template<typename K>
+struct OfTable : Table<K>
+{
+};
+struct OfKey : keys::Key
+{
+};
+struct OfOfKey : OfKey
+{
+};
+struct OfTableOfKey : Table<keys::Key>
+{
+};
+struct OfTableOfSpace : Table<spaces::Key>
+{
+};
+struct OfInner : around::Outer::Inner
+{
+};
+}
+
+namespace mine
+{
+template<typename V> constexpr i32 found(const V&, i64) { return 0; }
+template<typename V> constexpr i32 operator%(const V&, i64) { return 0; }
+
+template<typename V>
+i32 asked(const V& v)
+{
+  constexpr i32 constant = i32(sizeof(char[found(V(), 1) + 1])) - 1;
+  const i32 run = found(v, 1), op = v % 1;
+  return run == op && run == constant ? run : 900 + run * 100 + op * 10 + constant;
+}
+
+template<typename K>
+void with(const char* name)
+{
+  printf("%s: %d", name, asked(K{}));
+  printf(" table %d %d", asked(other::Table<K>{}), asked(other::Table<other::Table<K>>{}));
+  printf(" member %d %d %d", asked(typename other::Table<K>::Iter{}), asked(other::Table<K>::Kind::One), asked(typename other::Table<K>::template Iterator<i32>{}));
+  printf(" its own %d", asked(typename other::Table<i32>::template Iterator<K>{}));
+  printf(" specialized %d %d", asked(other::Pick<K>{}), asked(other::Pick<K*>{}));
+  printf(" packs %d %d", asked(other::Pair<other::List<i32, K>, other::Seq<1, 2>>{}), asked(typename other::Pair<other::List<i32, K>, other::Seq<1, 2>>::Iter{}));
+  printf(" base's %d\n", asked(other::OfTable<K>{}));
+}
+
+i32 all()
+{
+  with<keys::Key>("friend");
+  with<spaces::Key>("space");
+  with<i32>("none");
+  printf("derived %d %d, of a base given it %d %d\n", asked(other::OfKey{}), asked(other::OfOfKey{}), asked(other::OfTableOfKey{}), asked(other::OfTableOfSpace{}));
+  printf("in a class whose base has it %d %d\n", asked(around::OfBase::Inner{}), asked(around::OfBase::Kind::One));
+  const u8 one = 1;
+  printf("member %d %d, further in %d %d, derived from a member %d\n", found(around::Outer::Inner{}, one), found(around::Outer::Kind::One, one),
+         found(around::Outer::Middle::Inner{}, one), found(around::Outer::Middle::Kind::One, one), found(other::OfInner{}, one));
+  printf("given templates %d %d\n", asked(other::Applied<spaces::Box>{}), found(other::Applied<around::Outer::Box>{}, one));
+  printf("lambda %d %d, local class %d\n", found(spaces::call, 1), found(other::Table<decltype(spaces::call)>{}, 1), asked(spaces::local()));
+  printf("pointer %d, to member %d\n", found(&keys::one, 1), found(&keys::Key::at, 1));
+  return 0;
+}
+}
+
+i32 main()
+{
+  return mine::all();
+}

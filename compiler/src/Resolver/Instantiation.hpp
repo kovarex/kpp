@@ -34,6 +34,12 @@
   static bool argumentPerParameter(Decl* d);
   // The class around t, a class or an enumeration declared in a class: the instance of it that t's arguments name.
   const Ty* enclosingInstance(const Ty* t, int depth);
+  // The template arguments that the class type t is written with, a pack's elements among them: `Pick<Key>`'s Key, where the
+  // class is an explicit or a partial specialization too; none of a class that is no template, `Table<Key>::Iter`.
+  std::vector<const Ty*> ownArguments(const Ty* t, int depth);
+  // t, or where it is an explicit or a partial specialization's instance the primary template's with the arguments that its
+  // specialization stands for.
+  const Ty* primaryInstance(const Ty* t, int depth);
 
   // The template parameters of the class that declares d, its member (effectiveParams): none of a namespace's declaration or a
   // lambda's call operator, whose code is the pattern's.
