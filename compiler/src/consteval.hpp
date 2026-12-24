@@ -46,9 +46,26 @@ struct ConstTarget
 
 #include "ConstValue.hpp"
 
-// The bytes a narrow string literal token stands for (escapes, raw strings, u8), its prefix
-// and quotes left out; false for a wide one (L, u, U) or one it cannot read.
+// The bytes a narrow string literal token stands for (escapes, raw strings, u8), its prefix, its
+// quotes and a suffix after them (`"text"sv`) left out; false for a wide one (L, u, U) or one it cannot read.
 bool decodeNarrowString(std::string_view spelling, std::string& out);
+
+// The code units of the string literal whose adjacent tokens begin at one, without its terminating zero: the one reader of
+// the checker, the compile-time evaluator and the code generator.
+struct StringLiteralUnits
+{
+  size_t size() const { return this->unit->bits == 8 ? this->narrow.size() : this->wide.size(); }
+
+  const Ty* unit = nullptr;   // char, char8_t, char16_t, char32_t or wchar_t
+  std::string narrow;         // the units of 8 bits
+  std::vector<uint32_t> wide; // those of 16 or 32
+};
+// Its units' type: by the prefix of whichever of its tokens has one (`"%" L"d"` is wide, [lex.string]).
+const Ty* stringLiteralUnit(TypeTable& types, std::string_view text, const std::vector<Token>& tokens, uint32_t first);
+// nullopt for a literal that cannot be read, why then the escape that is none (no digits, `\N{...}`) or is more than one of
+// its characters holds.
+std::optional<StringLiteralUnits> stringLiteralUnits(TypeTable& types, std::string_view text, const std::vector<Token>& tokens, uint32_t first,
+                                                     std::string* why = nullptr);
 
 enum class ConstMode : uint8_t
 {

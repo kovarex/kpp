@@ -351,181 +351,37 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   return it == enumeratorValues.end() ? 0 : it->second;
 }
 
-auto codegen::Emitter::decodeString(std::string_view s, bool wide) -> std::string
+auto codegen::Emitter::literalUnits(LiteralExpr* l) -> StringLiteralUnits
 {
-  size_t q = s.find_first_of("\"'");
-  if (q == std::string_view::npos)
-    return {};
-  char quote = s[q];
-  bool raw = q > 0 && s[q - 1] == 'R';
-  std::string out;
-  auto utf8 = [&](uint32_t cp)
-  {
-    if (cp < 0x80)
-      out += char(cp);
-    else if (cp < 0x800)
-    {
-      out += char(0xC0 | (cp >> 6));
-      out += char(0x80 | (cp & 0x3F));
-    }
-    else if (cp < 0x10000)
-    {
-      out += char(0xE0 | (cp >> 12));
-      out += char(0x80 | ((cp >> 6) & 0x3F));
-      out += char(0x80 | (cp & 0x3F));
-    }
-    else
-    {
-      out += char(0xF0 | (cp >> 18));
-      out += char(0x80 | ((cp >> 12) & 0x3F));
-      out += char(0x80 | ((cp >> 6) & 0x3F));
-      out += char(0x80 | (cp & 0x3F));
-    }
-  };
-  auto unit = [&](uint32_t v)
-  {
-    if (wide)
-      utf8(v);
-    else
-      out += char(v);
-  };
-  auto hexValue = [](char c) { return uint32_t(isdigit((unsigned char)c) ? c - '0' : tolower((unsigned char)c) - 'a' + 10); };
-  if (raw)
-  {
-    size_t open = s.find('(', q);
-    size_t close = s.rfind(')');
-    if (open != std::string_view::npos && close != std::string_view::npos && close > open)
-      appendRawStringBody(out, s.substr(open + 1, close - open - 1));
-    return out;
-  }
-  for (size_t i = q + 1; i < s.size() && s[i] != quote; ++i)
-  {
-    char c = s[i];
-    if (c != '\\')
-    {
-      out += c;
-      continue;
-    }
-    if (++i >= s.size())
-      break;
-    char e = s[i];
-    switch (e)
-    {
-      case 'n': out += '\n'; break;
-      case 't': out += '\t'; break;
-      case 'r': out += '\r'; break;
-      case 'a': out += '\a'; break;
-      case 'b': out += '\b'; break;
-      case 'f': out += '\f'; break;
-      case 'v': out += '\v'; break;
-      case 'x':
-      {
-        uint32_t v = 0;
-        while (i + 1 < s.size() && isxdigit((unsigned char)s[i + 1]))
-          v = v * 16 + hexValue(s[++i]);
-        unit(v);
-        break;
-      }
-      case 'u':
-      case 'U':
-      {
-        uint32_t v = 0;
-        for (int digits = e == 'u' ? 4 : 8; digits > 0 && i + 1 < s.size() && isxdigit((unsigned char)s[i + 1]); --digits)
-          v = v * 16 + hexValue(s[++i]);
-        utf8(v);
-        break;
-      }
-      default:
-        if (e >= '0' && e <= '7')
-        {
-          uint32_t v = uint32_t(e - '0');
-          for (int digits = 2; digits > 0 && i + 1 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '7'; --digits)
-            v = v * 8 + uint32_t(s[++i] - '0');
-          unit(v);
-        }
-        else
-          out += e;
-        break;
-    }
-  }
-  return out;
+  const ParsedFile* f = literalFile(l);
+  std::string why;
+  std::optional<StringLiteralUnits> units = ::stringLiteralUnits(types, f->text, *f->tokens, l->token, &why);
+  if (!units)
+    fail(l, "a string literal: " + why); // (the checker said so before: Walker::typeOfLiteral)
+  return std::move(*units);
 }
 
 auto codegen::Emitter::stringConstant(LiteralExpr* l) -> std::string
 {
-  std::string spliced;
-  std::string_view first = literalSpelling(l, l->token, spliced);
   // (L"..." is in the target's wchar_t: UTF-16 on Windows, UTF-32 elsewhere)
-  bool wideL = first.starts_with("L");
-  bool wide16 = (wideL && types.wcharBits() == 16) || (first.starts_with("u") && !first.starts_with("u8"));
-  bool wide32 = first.starts_with("U") || (wideL && types.wcharBits() == 32);
-  std::string bytes;
-  const std::vector<Token>& toks = *literalFile(l)->tokens;
-  for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String; ++i)
-    bytes += decodeString(literalSpelling(l, uint32_t(i), spliced), wide16 || wide32);
-  if (wide16 || wide32)
-    return wideStringConstant(bytes, wide16 ? 16 : 32);
-  return cStringConstant(bytes);
+  StringLiteralUnits units = literalUnits(l);
+  return units.unit->bits == 8 ? cStringConstant(std::move(units.narrow)) : wideStringConstant(units.wide, units.unit->bits);
 }
 
 auto codegen::Emitter::stringLiteralUnits(LiteralExpr* l, uint32_t& unitBytes) -> size_t
 {
-  std::string spliced;
-  std::string_view first = literalSpelling(l, l->token, spliced);
-  bool wideL = first.starts_with("L");
-  bool wide16 = (wideL && types.wcharBits() == 16) || (first.starts_with("u") && !first.starts_with("u8"));
-  unitBytes = wide16 ? 2 : first.starts_with("U") || wideL ? 4 : 1;
-  std::string bytes;
-  const std::vector<Token>& toks = *literalFile(l)->tokens;
-  for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String; ++i)
-    bytes += decodeString(literalSpelling(l, uint32_t(i), spliced), unitBytes != 1);
-  if (unitBytes == 1)
-    return bytes.size();
-  size_t units = 0;
-  for (size_t i = 0; i < bytes.size();)
-  {
-    unsigned char c = bytes[i];
-    size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
-    units += unitBytes == 2 && n == 4 ? 2 : 1; // a surrogate pair in UTF-16
-    i += n;
-  }
-  return units;
+  const StringLiteralUnits units = literalUnits(l);
+  unitBytes = units.unit->bits / 8;
+  return units.size();
 }
 
-auto codegen::Emitter::wideStringConstant(const std::string& utf8, int bits) -> std::string
+auto codegen::Emitter::wideStringConstant(const std::vector<uint32_t>& units, int bits) -> std::string
 {
-  std::vector<uint32_t> points;
-  for (size_t i = 0; i < utf8.size();)
-  {
-    unsigned char c = utf8[i];
-    uint32_t cp;
-    size_t n;
-    if (c < 0x80) { cp = c; n = 1; }
-    else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; }
-    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
-    else { cp = c & 0x07; n = 4; }
-    for (size_t k = 1; k < n && i + k < utf8.size(); ++k)
-      cp = (cp << 6) | (utf8[i + k] & 0x3F);
-    points.push_back(cp);
-    i += n;
-  }
-  std::vector<uint32_t> units;
-  for (uint32_t cp : points)
-  {
-    if (bits == 16 && cp >= 0x10000)
-    {
-      cp -= 0x10000;
-      units.push_back(0xD800 + (cp >> 10));
-      units.push_back(0xDC00 + (cp & 0x3FF));
-    }
-    else
-      units.push_back(cp);
-  }
-  units.push_back(0);
   std::string unit = bits == 16 ? "i16" : "i32", elements;
-  for (size_t i = 0; i < units.size(); ++i)
-    append(elements, std::string(i ? ", " : ""), unit, " ", decimal(units[i]));
-  std::string contents = "[" + std::to_string(units.size()) + " x " + unit + "] [" + elements + "]";
+  for (uint32_t u : units)
+    append(elements, unit, " ", decimal(u), ", ");
+  append(elements, unit, " 0");
+  std::string contents = "[" + std::to_string(units.size() + 1) + " x " + unit + "] [" + elements + "]";
   auto [name, isNew] = constantName("@.wstr.", contents);
   if (isNew)
     (emittingShared ? decls : moduleDecls[currentModule]) += literalDefinition(name, contents);

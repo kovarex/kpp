@@ -75,12 +75,8 @@
     int64_t enumeratorNamed(EnumeratorDecl* en, Expr* e);
     int64_t enumeratorValue(EnumeratorDecl* en, const Ty* type = nullptr); // type: the enumeration it is read as, an instance's
 
-    // A string literal's bytes with its escapes decoded, UTF-8 as the source is: a universal character
-    // name (`é`, `\U0001F600`) is its code point's UTF-8; an octal escape (up to three digits,
-    // `\101`) or a hex one is one byte in a narrow literal and one code unit in a wide one (its UTF-8
-    // here, which wideStringConstant decodes back). `L"T"` was the five units u0054 and `"\101"`
-    // the three characters 101.
-    static std::string decodeString(std::string_view s, bool wide = false);
+    // A string literal's code units, its adjacent tokens joined (consteval.hpp); an error for one that cannot be read.
+    StringLiteralUnits literalUnits(LiteralExpr* l);
 
     std::string stringConstant(LiteralExpr* l);
 
@@ -88,8 +84,8 @@
     // stringConstant makes them, and their size: chars, or UTF-16/32 units for L"..", u"..", U"..".
     size_t stringLiteralUnits(LiteralExpr* l, uint32_t& unitBytes);
 
-    // `L"text"` / `U"text"`: the UTF-8 bytes decoded and re-encoded as UTF-16 or UTF-32 code units.
-    std::string wideStringConstant(const std::string& utf8, int bits);
+    // The constant of a wide literal's code units, of 16 or 32 bits each, and its terminating zero.
+    std::string wideStringConstant(const std::vector<uint32_t>& units, int bits);
 
     // A string literal is one object in the whole program, whichever module names it (as C++'s
     // literal pooling makes it, and as a constexpr pointer to one must be: a module that folds the

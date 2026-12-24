@@ -2797,8 +2797,7 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
       for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String; ++i)
       {
         std::string_view spelling = literalSpelling(l, uint32_t(i), spliced);
-        narrow = narrow && (spelling.starts_with("\"") || spelling.starts_with("R\""));
-        bytes += decodeString(spelling);
+        narrow = narrow && (spelling.starts_with("\"") || spelling.starts_with("R\"")) && decodeNarrowString(spelling, bytes);
       }
       if (narrow)
         bits = nanBuiltinBits(bytes, width);

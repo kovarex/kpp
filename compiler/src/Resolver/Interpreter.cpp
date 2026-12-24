@@ -1751,48 +1751,14 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       if (!t && operand && operand->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(operand)->literalKind == TokenKind::String &&
           s->sizeofKind != Kw::alignof_)
       {
-        // `sizeof("\033Lua")`: the literal is an array of its characters and the terminating null
-        // (typed as a pointer to them elsewhere), so the array's size, not a pointer's.
-        // A wide one (L"", u"", U""): its code units and the null, each of its element's size
-        // (until 2026-11-06 constString, which reads narrow text only, failed, and sizeof(L"ab")
-        // was a pointer's 8 where it is 6 on Windows).
+        // `sizeof("\033Lua")`: the literal is an array of its code units and the terminating null (typed as a pointer to them
+        // elsewhere), so the array's size, not a pointer's.
         auto* literal = static_cast<LiteralExpr*>(operand);
-        const std::vector<Token>* toks = literal->file && literal->file->tokens ? literal->file->tokens : ctx.tokens;
-        std::string_view text = literal->file && literal->file->tokens ? literal->file->text : ctx.text;
-        if (toks && literal->token < toks->size())
-        {
-          std::string spliced;
-          std::string_view first = tokenSpelling(text, (*toks)[literal->token], spliced);
-          bool wideL = first.starts_with("L"), wide16 = first.starts_with("u") && !first.starts_with("u8"), wide32 = first.starts_with("U");
-          if (wideL || wide16 || wide32)
-          {
-            int unitBytes = wide16 ? 2 : wide32 ? 4 : int(types.wcharBits() / 8);
-            std::string bytes;
-            for (size_t i = literal->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
-            {
-              std::string pieceSpliced;
-              std::string_view piece = tokenSpelling(text, (*toks)[i], pieceSpliced);
-              size_t quote = piece.find('"'), close = piece.rfind('"'); // (`L"text"s`: the units the quotes hold)
-              if (quote == std::string_view::npos || close == quote || !decodeNarrowString(piece.substr(quote, close + 1 - quote), bytes))
-                return std::nullopt; // (no constant: never the pointer's size)
-            }
-            int64_t units = 0;
-            for (size_t i = 0; i < bytes.size();)
-            {
-              unsigned char c = bytes[i];
-              size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
-              units += unitBytes == 2 && n == 4 ? 2 : 1; // (a surrogate pair in UTF-16)
-              i += n;
-            }
-            return ConstValue::integer((units + 1) * unitBytes, types.sizeType());
-          }
-        }
-        std::optional<ConstValue> chars = constString(literal, ctx);
-        const Ty* element = operand->ty ? types.stripRef(operand->ty) : nullptr;
-        element = element && (element->kind == TyKind::Pointer || element->kind == TyKind::Array) ? element->inner : nullptr;
-        std::optional<int64_t> each = element ? constSizeOf(types.unqualified(element), depth + 1) : std::optional<int64_t>(1);
-        if (chars && chars->parts && each)
-          return ConstValue::integer(int64_t(chars->parts->size()) * *each, types.sizeType());
+        const ParsedFile* in = literal->file && literal->file->tokens ? literal->file : nullptr;
+        const std::vector<Token>* toks = in ? in->tokens : ctx.tokens ? ctx.tokens : fallbackTokens;
+        const std::string_view text = in ? in->text : ctx.tokens ? ctx.text : fallbackText;
+        if (const auto units = toks ? stringLiteralUnits(types, text, *toks, literal->token) : std::nullopt)
+          return ConstValue::integer(int64_t(units->size() + 1) * (units->unit->bits / 8), types.sizeType());
         return std::nullopt; // (a literal's size, never its pointer's)
       }
       // `sizeof(Resolve<C, Args...>(nullptr))` in a variable template under its arguments (Unreal's TModels_V): the operand
@@ -3841,15 +3807,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
         auto* l = static_cast<LiteralExpr*>(argument);
         const std::vector<Token>* toks = l->file && l->file->tokens ? l->file->tokens : ctx.tokens ? ctx.tokens : fallbackTokens;
         std::string_view text = l->file && l->file->tokens ? l->file->text : ctx.tokens ? ctx.text : fallbackText;
-        std::string bytes;
-        bool read = toks && l->token < toks->size();
-        for (size_t i = l->token; read && i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
-        {
-          std::string spliced;
-          read = decodeNarrowString(tokenSpelling(text, (*toks)[i], spliced), bytes);
-        }
+        const auto units = toks ? stringLiteralUnits(types, text, *toks, l->token) : std::nullopt;
         int bits = base == "nanf" ? 32 : 64;
-        if (std::optional<uint64_t> nan = read ? nanBuiltinBits(bytes, bits) : std::nullopt)
+        if (std::optional<uint64_t> nan = units && units->unit->bits == 8 ? nanBuiltinBits(units->narrow, bits) : std::nullopt)
         {
           // (a float's value as the double of it: its significand in the double's top bits)
           uint64_t raw = bits == 32 ? (uint64_t(0x7FF) << 52) | (uint64_t(*nan & 0x7FFFFF) << 29) : *nan;
@@ -6380,19 +6340,10 @@ auto GlobalScope::Impl::literalBytes(LiteralExpr* l, const ParsedFile* in, std::
   const ParsedFile* pf = l->file && l->file->tokens ? l->file : in;
   if (!pf || !pf->tokens)
     return false;
-  const std::vector<Token>* toks = pf->tokens;
-  if (l->token >= toks->size() || (*toks)[l->token].getKind() != TokenKind::String)
+  const auto units = stringLiteralUnits(types, pf->text, *pf->tokens, l->token);
+  if (!units || units->unit->bits != 8)
     return false;
-  for (size_t i = l->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
-  {
-    std::string spliced;
-    std::string_view spelled = tokenSpelling(pf->text, (*toks)[i], spliced);
-    size_t quote = spelled.rfind('"');
-    if (quote != std::string_view::npos && quote + 1 < spelled.size())
-      spelled = spelled.substr(0, quote + 1); // (`"..."sv`: the chars the quotes hold)
-    if (!decodeNarrowString(spelled, bytes))
-      return false;
-  }
+  bytes += units->narrow;
   return true;
 }
 
@@ -6400,89 +6351,19 @@ auto GlobalScope::Impl::constString(LiteralExpr* l, const TypeContext& ctx) -> s
 {
   const std::vector<Token>* toks = l->file && l->file->tokens ? l->file->tokens : ctx.tokens ? ctx.tokens : fallbackTokens;
   std::string_view text = l->file && l->file->tokens ? l->file->text : ctx.tokens ? ctx.text : fallbackText;
-  if (!toks || l->token >= toks->size() || (*toks)[l->token].getKind() != TokenKind::String)
-    return std::nullopt; // another file's tokens: never a wrong string
-  std::string bytes;
-  // A wide one (L"", u"", U""): its code units, each its element's (wchar_t's, char16_t's, char32_t's), from its text
-  // as UTF-8 (Unreal's TEXT("...") format checks, `consteval TCheckedFormatStringPrivate(const TCHAR (&Fmt)[N])`; it
-  // was no constant). Any piece may carry the prefix (`L"a" "b"`).
-  int unitBits = 0;
-  bool prefixL = false, prefixU8 = false; // (u8"": UTF-8 code units, char8_t's, as a narrow one's bytes)
-  for (size_t i = l->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String && !unitBits; ++i)
-  {
-    std::string spliced;
-    std::string_view spelled = tokenSpelling(text, (*toks)[i], spliced);
-    prefixL = spelled.starts_with("L");
-    prefixU8 = prefixU8 || spelled.starts_with("u8");
-    unitBits = prefixL ? int(types.wcharBits()) : spelled.starts_with("u8") ? 0
-               : spelled.starts_with("u") ? 16 : spelled.starts_with("U") ? 32 : 0;
-  }
-  for (size_t i = l->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
-  {
-    // `"type"sv`: the chars the quotes hold (the literal is the argument of std::operator""sv, which
-    // the parser calls for the suffix).
-    std::string spliced;
-    std::string_view spelled = tokenSpelling(text, (*toks)[i], spliced);
-    if (unitBits || prefixU8)
-    {
-      size_t open = spelled.find('"');
-      if (open == std::string_view::npos)
-        return std::nullopt;
-      spelled = spelled.substr(open > 0 && spelled[open - 1] == 'R' ? open - 1 : open); // (a raw one's R stays: `uR"(\d+)"`)
-    }
-    size_t quote = spelled.rfind('"');
-    if (quote != std::string_view::npos && quote + 1 < spelled.size())
-    {
-      bool identifier = true;
-      for (char c : spelled.substr(quote + 1))
-        identifier = identifier && (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
-      if (identifier)
-        spelled = spelled.substr(0, quote + 1);
-    }
-    if (!decodeNarrowString(spelled, bytes))
-      return std::nullopt;
-  }
-  if (unitBits)
-  {
-    std::vector<uint32_t> units;
-    for (size_t i = 0; i < bytes.size();)
-    {
-      unsigned char c = bytes[i];
-      size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
-      if (i + n > bytes.size())
-        return std::nullopt;
-      uint32_t code = n == 1 ? c : n == 2 ? c & 0x1F : n == 3 ? c & 0x0F : c & 0x07;
-      for (size_t k = 1; k < n; ++k)
-        code = (code << 6) | (uint32_t(static_cast<unsigned char>(bytes[i + k])) & 0x3F);
-      if (unitBits == 16 && code >= 0x10000)
-      {
-        units.push_back(0xD800 + ((code - 0x10000) >> 10)); // (a surrogate pair)
-        units.push_back(0xDC00 + ((code - 0x10000) & 0x3FF));
-      }
-      else
-        units.push_back(code);
-      i += n;
-    }
-    if (!constMayMake(units.size() + 1))
-      return std::nullopt;
-    const Ty* unit = prefixL ? types.wcharType() : types.charType(uint8_t(unitBits), true);
-    std::vector<ConstValue> chars;
-    chars.reserve(units.size() + 1);
-    for (uint32_t u : units)
-      chars.push_back(ConstValue::integer(int64_t(u), unit));
-    chars.push_back(ConstValue::integer(0, unit));
-    // (the type first, as below: clang-cl evaluates the arguments right to left, and the move emptied chars before
-    // its size was read, the array's length 0)
-    const Ty* type = types.array(types.qualified(unit, true, false), uint32_t(chars.size()));
-    return ConstValue::object(type, std::move(chars));
-  }
-  if (!constMayMake(bytes.size() + 1))
+  const auto units = toks ? stringLiteralUnits(types, text, *toks, l->token, constWhy().empty() ? &constWhy() : nullptr) : std::nullopt;
+  if (!units)
     return std::nullopt;
-  const Ty* ch = types.charType(8, prefixU8); // (char8_t for u8"", as the walk types it)
+  if (!constMayMake(units->size() + 1))
+    return std::nullopt;
+  const Ty* ch = units->unit;
   std::vector<ConstValue> chars;
-  chars.reserve(bytes.size() + 1);
-  for (char c : bytes)
-    chars.push_back(ConstValue::integer(int64_t(static_cast<signed char>(c)), ch));
+  chars.reserve(units->size() + 1);
+  const bool isChar = ch == types.charType(8, false); // (signed; a char8_t is not: until 2026-12-23 `u8"\xC3"[0]` was -61 here)
+  for (char c : units->narrow)
+    chars.push_back(ConstValue::integer(isChar ? int64_t(static_cast<signed char>(c)) : int64_t(uint8_t(c)), ch));
+  for (uint32_t u : units->wide)
+    chars.push_back(ConstValue::integer(ch->isUnsigned || ch->bits == 16 ? int64_t(u) : int64_t(int32_t(u)), ch));
   chars.push_back(ConstValue::integer(0, ch));
   // (The type first: an argument moving chars may be evaluated before one reading its size, as
   // clang-cl evaluates them, right to left. Until 2026-11-05 every literal was a `const char[]`
