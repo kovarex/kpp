@@ -4048,6 +4048,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The functions of the source files that no other file declares, their file's own (FileConverter::ownFunctions).
   std::set<const Decl*> ownFunctions =
     collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
+  collectHidingTypes(inputs, includedInputs, namespaceFiles, namespaceNameFiles, globalFunctionFiles, symbols, ownTypes);
+  const std::unordered_set<std::string> namesDeclaredAround = collectNamesDeclaredAround(namespaceNameFiles, globalFunctionFiles, usingDeclarationTargets);
+  const PrivateNames privateNames = collectPrivateNames(inputs, namesDeclaredAround, ownTypes, ownConstants, symbols);
   DefinitionDefaults definitionDefaults;
   collectDefinitionDefaults(namespaceFunctionDecls, global, definitionDefaults);
   for (const DefinitionDefaults::Clash& clash : definitionDefaults.clashes)
@@ -5512,6 +5515,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.ownTypes = &ownTypes;
     fc.ownConstants = &ownConstants;
     fc.ownFunctions = &ownFunctions;
+    fc.namesDeclaredAround = &namesDeclaredAround;
+    fc.privateNames = &privateNames;
     if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
       fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;

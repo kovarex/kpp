@@ -407,7 +407,7 @@
         const UsingDeclarationTarget& target = u->second;
         if (target.file == scopes.file ? target.offset >= offset : !reads(target.file))
           continue;
-        if (std::string space = usingDeclarationSpace(target, scopeNames); !space.empty())
+        if (std::string space = usingDeclarationSpace(target, name, scopeNames); !space.empty())
           if (std::optional<std::string> found = foundIn(space, depth + 1))
             return found;
         return key == "(global)" ? std::string() : key;

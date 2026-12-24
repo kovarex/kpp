@@ -1,0 +1,12 @@
+namespace app
+{
+struct Key
+{
+  i32 id = 0;
+  bool operator==(const Key& other) const { return this->id == other.id; }
+};
+}
+template <> struct std::Hash<app::Key>
+{
+  usize operator()(const app::Key& key) const { return usize(key.id); }
+};

@@ -1,0 +1,53 @@
+// cppinput: a type of the program that a namespace or a class declares is found there before the library's name that a
+// using-declaration of a namespace around it brings, and such a using-declaration holds in the file's later blocks of its
+// namespace too ([basic.lookup.unqual]). The program's `vector` was written `std::Vector`, silently where the code fits both,
+// and a use in a later block stayed bare, "'string' is not declared".
+
+namespace app
+{
+namespace inner
+{
+struct vector
+{
+  i32 x = 1;
+  i32 size() const { return 70; }
+};
+i32 sized()
+{
+  vector v;
+  return v.size();
+}
+}
+struct Holder
+{
+  struct vector
+  {
+    i32 size() const { return 80; }
+  };
+  vector mine;
+  i32 sized() const
+  {
+    vector v;
+    return v.size() + this->mine.size();
+  }
+};
+i32 three()
+{
+  std::Vector<i32> v(3);
+  return i32(v.size());
+}
+}
+namespace app
+{
+i32 six()
+{
+  std::String text = "four";
+  std::Vector<std::String> texts(2);
+  return i32(text.size() + texts.size());
+}
+}
+i32 main()
+{
+  std::print(app::inner::sized(), " ", app::Holder().sized(), " ", app::three(), " ", app::six(), "\n");
+  return 0;
+}
