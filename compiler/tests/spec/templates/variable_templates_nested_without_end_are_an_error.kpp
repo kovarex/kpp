@@ -1,0 +1,8 @@
+// spec: a variable template whose initializer names its next instance, and that one the next without end, is an error that says so, in one built at the program's start as in a constant, never a compiler that runs out of memory or of its stack
+// error: variable_templates_nested_without_end_are_an_error.kpp:6: error: variable templates' instances nested more than 1024 deep (each one's initializer naming the next one's, as a template recursion with no end does): number<1024> is not built
+// error: variable_templates_nested_without_end_are_an_error.kpp:7: error: variable templates' instances nested more than 1024 deep (each one's initializer naming the next one's, as a template recursion with no end does): address<1024> is not built
+i32 calls = 0;
+i32 next() { return ++calls; }
+template<i32 N> i32 number = next() + number<N + 1>;
+template<i32 N> const void* address = &address<N + 1>;
+i32 main() { return i32(address<0> == nullptr) + number<0>; }

@@ -1,0 +1,38 @@
+// spec: an explicit specialization of a variable template whose initializer is no constant, or whose class has a constructor or a destructor, is built at the program's start in its place among the file's globals, whether anything names it or not, and destroyed at the end; the general template is built where something names an instance alone ([basic.start.dynamic] 1, [temp.expl.spec] 14)
+// found by the variable templates of Blender's blenlib: until 2026-12-22 one that nothing named was never built, silently, and until 2026-12-23 each was "a variable template built at startup"
+i32 note(const char* name)
+{
+  std::println("built ", name);
+  return 1;
+}
+
+struct Loud
+{
+  Loud() : name("nothing") { note("Loud()"); }
+  Loud(const char* name) : name(name) { note(name); }
+  ~Loud() { std::println("destroyed ", this.name); }
+
+  const char* name;
+};
+
+struct Holder { template <typename T> static inline i32 held = 0; };
+
+template <typename T> i32 counter = note("the general counter");
+template <typename T> const i32 LIMIT = 0;
+template <typename T> Loud object = Loud("the general object");
+
+i32 first = note("first");
+template <> i32 counter<i32> = 3;
+template <> i32 counter<i64> = note("counter of i64");
+template <> const i32 LIMIT<i64> = note("LIMIT of i64") + 1;
+i32 between = note("between");
+template <> Loud object<i64> = Loud("object of i64");
+template <> Loud object<i8>;
+template <> const Loud object<i16> = Loud("object of i16");
+template <> i32 Holder::held<i64> = note("held of i64");
+i32 last = note("last");
+
+i32 main()
+{
+  std::println("main ", counter<i32>, counter<i64>, LIMIT<i64>, LIMIT<i32>, " ", object<i64>.name, " ", Holder::held<i64>);
+}

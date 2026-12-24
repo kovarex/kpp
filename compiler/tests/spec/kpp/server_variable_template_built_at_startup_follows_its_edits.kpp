@@ -1,0 +1,116 @@
+// spec: an object of a variable template that is built at the program's start follows the edits of the function its initializer calls in a compile server's build, and an instance named for the first time is built too, as in a build from scratch
+// steps: incremental
+//--- step: the program
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = seed(3) + i32(sizeof(T));
+
+template<typename T> i32 both() { return (counter<T>) * 100 + LIMIT<T>; }
+
+i32 main()
+{
+  std::println(both<i32>());
+  std::println(calls);
+  return 0;
+}
+// expect: 407
+// expect: 2
+//--- step: the function that the initializers call edited
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value + 1;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = seed(3) + i32(sizeof(T));
+
+template<typename T> i32 both() { return (counter<T>) * 100 + LIMIT<T>; }
+
+i32 main()
+{
+  std::println(both<i32>());
+  std::println(calls);
+  return 0;
+}
+// expect: 508
+// expect: 2
+//--- step: another instance named
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value + 1;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = seed(3) + i32(sizeof(T));
+
+template<typename T> i32 both() { return (counter<T>) * 100 + LIMIT<T>; }
+
+i32 main()
+{
+  std::println(both<i32>());
+  std::println(both<i8>());
+  std::println(calls);
+  return 0;
+}
+// expect: 508
+// expect: 205
+// expect: 4
+//--- step: the function edited again
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value * 2;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = seed(3) + i32(sizeof(T));
+
+template<typename T> i32 both() { return (counter<T>) * 100 + LIMIT<T>; }
+
+i32 main()
+{
+  std::println(both<i32>());
+  std::println(both<i8>());
+  std::println(calls);
+  return 0;
+}
+// expect: 810
+// expect: 207
+// expect: 4
+//--- step: the first instance named no more
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value * 2;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = seed(3) + i32(sizeof(T));
+
+template<typename T> i32 both() { return (counter<T>) * 100 + LIMIT<T>; }
+
+i32 main()
+{
+  std::println(both<i8>());
+  std::println(calls);
+  return 0;
+}
+// expect: 207
+// expect: 2

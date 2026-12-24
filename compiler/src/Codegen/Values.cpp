@@ -1173,27 +1173,40 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
 
 auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> std::string
 {
-  GlobalScope::clearConstantReason();
-  bool isConst = of.isConst;
+  const VariableGlobal object = variableInstanceGlobal(v, of, t, at);
+  if (!object.own)
+    return object.name;
+  // One that an initializer names is built before that (noteStartupRead: C++ leaves the order of a template's instances open,
+  // [basic.start.dynamic] 1).
+  if (startupReads)
+    startupReads->push_back(object.name);
+  std::string place = object.name;
+  if (of.source->flags & DF_ThreadLocal)
   {
-    ArgsScope scope(*this, &of.args);
-    if (const Ty* declared = declType(of.source); declared && declared->isReference())
-    {
-      // (until 2026-12-22 a constexpr one was an object that held a copy: `&second<T> == &numbers[1]` was false of `constexpr
-      // const i32 &second = numbers[1];`, silently)
-      Restore<ParsedFile*> file(currentFile);
-      currentFile = of.source->file;
-      if (std::optional<std::string> target = of.source->init ? referenceConstant(declared, of.source->init, of.source, of.args, at) : std::nullopt)
-      {
-        noteInlined(of.source);
-        return *target;
-      }
-      // (`constexpr const i32 &size = i32(sizeof(T));`: the temporary that it keeps is the object, of the reference's name)
-      if (!of.source->init || !keepsTemporary(declared, of.source->init, of.source, at))
-        unsupported(at, "a variable template that is a reference bound at startup (" + writtenName(v) + ")");
-      isConst = types.stripRef(declared)->isConst;
-    }
+    buildThreadLocal(object.name);
+    place = threadLocalAddress(object.name); // (this thread's)
   }
+  if (!object.pointer)
+    return place;
+  std::string target = newTemp();
+  append(fn, "  ", target, " = load ptr, ptr ", place, "\n");
+  return target;
+}
+
+auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> VariableGlobal
+{
+  if (!t || !t->isKnown() || types.isDependent(t))
+    unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
+  const TemplateArgs* args = of.args.empty() ? nullptr : &of.args; // (a full specialization's: none)
+  const Ty* declared = nullptr;
+  {
+    ArgsScope scope(*this, args);
+    declared = declType(of.source);
+  }
+  if (!declared || !declared->isKnown() || types.isDependent(declared))
+    declared = t;
+  const bool reference = declared->isReference();
+  const bool threadLocal = (of.source->flags & DF_ThreadLocal) != 0;
   std::string spelled;
   std::vector<const Ty*> named; // (the types its name holds: Shared::VariableObject)
   for (const auto& pair : of.own.pairs)
@@ -1206,7 +1219,36 @@ auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableIns
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
   if (of.holder)
     named.push_back(of.holder);
-  std::string name = "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  const std::string name =
+    "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  // Being defined here: a constant that holds its own address (`template<typename T> constexpr Node ring{&ring<T>};`) was
+  // defined inside its definition without end, a crash, until 2026-12-23. Or built at startup, or by each thread, and defined
+  // for good by an earlier use of this emitter's or of another's, as globalFor knows a global.
+  const std::pair<Decl*, const Ty*> instance{v, types.pack(Span<const Ty*>{named.data(), uint32_t(named.size())})};
+  for (const InstanceDefining& defining : instancesDefining)
+    if (defining.key == instance)
+      return {name, true, defining.pointer};
+  if (globalCache.count(instance))
+    return {name, true, reference};
+  if (GlobalAnswer known; sh.finalGlobals.find(instance, known))
+  {
+    threadLocalCache.emplace(known.name, known.threadLocalInit);
+    globalCache.emplace(instance, name);
+    return {name, true, reference};
+  }
+  const uint32_t tempBefore = temp;
+  const size_t fnBefore = fn.size(), allocasBefore = allocas.size(), inlinedBefore = inlinedNow.size();
+  instancesDefining.push_back({instance, false});
+  struct Defined
+  {
+    ~Defined() { list.pop_back(); }
+
+    std::vector<InstanceDefining>& list;
+  } defined{instancesDefining};
+  // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
+  // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
+  Restore sharedRestore(emittingShared);
+  emittingShared = true;
   // Its definition goes to the shared declarations once, with the value its first use folds, which an edit can change with no
   // walk of the code naming it reading what changed (`@"isSmall<Holder>"` of a data member added to Holder): a compile
   // server's build makes it again (rebuildModules), from this record, by the key of the value the fold took (the hooks'
@@ -1214,71 +1256,191 @@ auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableIns
   std::vector<const void*> key;
   Restore keyRestore(variableKeyTaken);
   variableKeyTaken = &key;
-  // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
-  // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
-  Restore sharedRestore(emittingShared);
-  emittingShared = true;
-  auto define = [&](const Ty* type, const std::string& text, const Ty* valueType)
+  auto define = [&](const Ty* type, bool constant, const std::string& text, uint64_t alignment, const Ty* valueType)
   {
-    // (as globalForOnce has a static member's: its `alignas`, which until 2026-12-22 a number's ignored, silently, and a const
-    // object that something may write, a destructor or a mutable member's user, no constant data)
-    uint64_t declared = 0;
-    {
-      ArgsScope scope(*this, &of.args);
-      declared = variableAlignment(of.source, of.source, at);
-    }
-    const bool destroyed = needsDestruction(type, at);
-    const bool constant = isConst && !destroyed && !hasMutableMember(type, at);
-    std::string before = name + " = linkonce_odr " + (constant ? "constant " : "global ") + llType(type, at) + " ";
-    std::string after = ", comdat" + alignSuffix(type, declared, at) + "\n";
+    std::string before = name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") + (constant ? "constant " : "global ") + llType(type, at) + " ";
+    std::string after = ", comdat" + alignSuffix(type, alignment, at) + "\n";
     if (!declaredNames.claim(name))
-      return;
+      return false;
     append(decls, "$", name.substr(1), " = comdat any\n");
     append(decls, before, text, after);
-    if (valueType && GlobalScope::recordsDependencies())
+    if (GlobalScope::recordsDependencies())
     {
       std::lock_guard lock(sh.variableValuesMutex);
-      sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, named, std::move(before), std::move(after)};
+      sh.variableObjects[name] = Shared::VariableObject{v, of.source, valueType ? key : std::vector<const void*>{}, type, valueType, named, std::move(before), std::move(after)};
     }
-    if (destroyed) // (until 2026-12-22 a const one's destructor never ran, silently)
-      emitGlobalConstructor(of.source, name, type, nullptr, at, false, of.source, Shared::GlobalBuild::ExitOnly);
+    return true;
   };
-  if (!t || !t->isKnown() || types.isDependent(t))
-    unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
+  const Ty* const held = reference ? types.pointer(types.voidType()) : t; // (one bound at startup: the address)
+  auto zero = [&] { return reference ? std::string("null") : zeroImage(t, at); };
+  const InstanceNesting nesting(true);
+  if (nesting.tooDeep)
+  {
+    // (an error, so nothing runs: its object is zero, and names no further one)
+    error(of.source, "variable templates' instances nested more than " + std::to_string(maxNestedInstanceGlobals) + " deep (each one's initializer naming "
+                     "the next one's, as a template recursion with no end does): " + writtenName(v) + "<" + shownArguments(of.own) + "> is not built");
+    define(held, false, zero(), 0, nullptr);
+    return {name, true, reference};
+  }
+  Restore<bool> requiredRestore(requiredConstant);
+  requiredConstant = GlobalScope::constantRequired(of.source, of.source, declared);
+  GlobalScope::clearConstantReason();
+  bool isConst = of.isConst;
+  bool holdsObject = true;
+  if (reference)
+  {
+    // (until 2026-12-22 a constexpr one was an object that held a copy: `&second<T> == &numbers[1]` was false of `constexpr
+    // const i32 &second = numbers[1];`, silently)
+    ArgsScope scope(*this, args);
+    Restore<ParsedFile*> file(currentFile);
+    currentFile = of.source->file;
+    if (threadLocal || !of.source->init)
+      unsupported(at, std::string("a variable template that is a ") + (threadLocal ? "thread_local reference" : "reference without an initializer") + " (" + writtenName(v) + ")");
+    Expr* init = instanceInitializer(of.source, of.args); // (typed for these arguments: `const T &shared = make<T>();`)
+    if (std::optional<std::string> target = referenceConstant(declared, init, of.source, of.args, at))
+    {
+      noteInlined(of.source);
+      return {*target, false, false};
+    }
+    // (`constexpr const i32 &size = i32(sizeof(T));`: the temporary that it keeps is the object, of the reference's name)
+    holdsObject = keepsTemporary(declared, init, of.source, at);
+    isConst = types.stripRef(declared)->isConst;
+  }
   // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it first, from a constant
   // initializer, its value the evaluator's: a class object too (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's
   // `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`), until 2026-12-01 "a variable
   // template whose value is not a constant", and an array or a class object of a template that is not const (blenlib's
-  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22. One
-  // built at startup is refused, never left zero.
+  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22.
   const bool parts = isClass(t) || t->kind == TyKind::Array;
+  // (`template<typename T> Counter counters[2];` of a class with a constructor: until 2026-12-23 left zero, silently)
+  const bool initialized = of.source->init || isClass(t) || needsConstruction(t, at);
+  Restore<bool> vptrRestore(constantHasVptr);
+  constantHasVptr = false;
   std::optional<ConstValue> c;
-  if (of.source->init || isClass(t))
+  if (holdsObject && initialized)
   {
     bool layoutFailed = false;
     c = global.variableTemplateValueFor(of.source, of.args.pairs, foldHooks(at, layoutFailed));
     if (!c && layoutFailed)
       throw Unsupported{}; // (the failed layout reported itself)
   }
+  notConstantWhy = c ? std::string() : GlobalScope::constantReason();
   std::optional<Value> scalar = parts ? std::nullopt : scalarConstantOf(c, t, at);
   std::optional<std::string> text;
   if (scalar)
     text = scalar->text;
   else if (parts && c && c->isObject())
     text = constantText(*c, t, at);
-  else if (!of.source->init && !isClass(t))
+  else if (holdsObject && !initialized)
     text = zeroImage(t, at);
-  if (!text && of.isConst)
+  // A constexpr one needs its constant, as a constexpr global does (globalForOnce), and so does a const number that its class
+  // initializes: never one built at startup, which a global built before it reads as zero. (A value that no LLVM constant
+  // expresses, a typed union's, is one all the same.)
+  const bool evaluated = c && (text || notConstantWhy.empty());
+  if (!text && !evaluated && requiredConstant)
   {
     std::string what = "a variable template whose value is not a constant (" + writtenName(v) + (parts ? ", an object of " + types.toString(t, &symbols) : "") + ")";
-    if (c)
-      unsupported(at, what);
-    notConstant(at, what);
+    if (!notConstantWhy.empty())
+      fail(at, what + ": " + notConstantWhy);
+    unsupported(at, what);
   }
-  if (!text)
-    unsupported(at, "a variable template built at startup (" + writtenName(v) + ")");
-  define(t, *text, scalar ? scalar->ty : c ? t : nullptr);
-  return name;
+  // (as globalForOnce has a static member's: its `alignas`, which until 2026-12-22 a number's ignored, silently, and a const
+  // object that something may write, a destructor or a mutable member's user, no constant data)
+  uint64_t alignment = 0;
+  {
+    ArgsScope scope(*this, args);
+    alignment = variableAlignment(of.source, of.source, at);
+  }
+  const bool destroyed = holdsObject && needsDestruction(t, at);
+  if (text && !(threadLocal && destroyed))
+  {
+    if (define(t, isConst && !destroyed && !hasMutableMember(t, at), *text, alignment, scalar ? scalar->ty : c ? t : nullptr) && destroyed)
+    {
+      // (until 2026-12-22 a const one's destructor never ran, silently)
+      Restore<const Ty*> classRestore(currentClassTy);
+      currentClassTy = of.holder;
+      ArgsScope scope(*this, args);
+      emitGlobalConstructor(of.source, name, reference ? t : declared, nullptr, at, false, of.source, Shared::GlobalBuild::ExitOnly);
+    }
+    return {name, true, false};
+  }
+  // Built at startup, or by each thread at its first use there: zero until then, defined and its function emitted by one
+  // emitter, for which another's use waits, and which fails for every use alike (globalFor). Until 2026-12-23 refused, "a
+  // variable template built at startup", and a thread_local one was one object for all threads, silently.
+  const bool first = evaluated && constantHasVptr && !threadLocal; // (a constant whose vtable pointers no constant data gives: globalForOnce)
+  const bool outermost = sharedDepth == 0 && globalsDefining == 0;
+  instancesDefining.back().pointer = reference;
+  std::optional<GlobalClaim> claim;
+  if (claimGlobal(instance) == GlobalClaimed::Mine)
+    claim.emplace(sh, instance);
+  {
+    auto lock = sharedLock();
+    if (auto failed = sh.failedGlobals.find(instance); failed != sh.failedGlobals.end())
+      fail(at, failed->second);
+  }
+  const size_t errorsBefore = errors.size();
+  try
+  {
+    if (claim && define(held, false, zero(), reference ? 0 : alignment, nullptr))
+    {
+      struct DefiningGlobal
+      {
+        explicit DefiningGlobal(int& n) : n(n) { ++n; }
+        ~DefiningGlobal() { --n; }
+
+        int& n;
+      } definingGlobal{globalsDefining};
+      Restore<const Ty*> classRestore(currentClassTy);
+      currentClassTy = of.holder;
+      ArgsScope scope(*this, args);
+      variableKeyTaken = nullptr;
+      Expr* init = instanceInitializer(of.source, of.args);
+      Restore<std::optional<Shared::Startup>> placeRestore(startupAt);
+      startupAt.reset();
+      if (first)
+      {
+        startupAt = Shared::Startup{0, nullptr, nullptr, std::string()};
+        emitGlobalConstructor(of.source, name, declared, init, at, false, of.source, Shared::GlobalBuild::BuildOnly);
+        startupAt.reset();
+      }
+      if (!first || destroyed)
+        emitGlobalConstructor(of.source, name, declared, init, at, threadLocal, of.source,
+                              first ? Shared::GlobalBuild::ExitOnly : Shared::GlobalBuild::BuildAndExit);
+    }
+  }
+  catch (Unsupported&)
+  {
+    std::string why = "a use of the variable template " + writtenName(v) + "<" + shownArguments(of.own) + ">, whose definition failed (" + lastFailure + ")";
+    {
+      auto lock = sharedLock();
+      sh.failedGlobals[instance] = why;
+    }
+    ++sh.failuresRemembered;
+    errors.resize(errorsBefore);
+    fail(at, why);
+  }
+  if (fn.size() == fnBefore && allocas.size() == allocasBefore)
+    temp = tempBefore; // (which use comes first depends on the threads: globalFor)
+  if (inlinedNow.size() > inlinedBefore)
+    inlinedNow.resize(inlinedBefore); // (nothing of it is this function's)
+  if (outermost)
+  {
+    auto lock = sharedLock();
+    auto init = threadLocalInits.find(name);
+    GlobalAnswer answer{name, init == threadLocalInits.end() ? std::string() : init->second};
+    threadLocalCache.emplace(name, answer.threadLocalInit);
+    sh.finalGlobals.publish(instance, answer);
+  }
+  globalCache.emplace(instance, name);
+  return {name, true, reference};
+}
+
+auto codegen::Emitter::shownArguments(const TemplateArgs& args) -> std::string
+{
+  std::string shown;
+  for (const auto& [param, type] : args.pairs)
+    append(shown, shown.empty() ? "" : ", ", types.toString(type, &symbols));
+  return shown;
 }
 
 auto codegen::Emitter::variableObjectLine(const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at) -> std::string
@@ -1696,7 +1858,8 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   std::string guard = name.substr(0, name.size() - 1) + ".tlsguard\"";
   {
     std::lock_guard lock(sh.definitionsMutex);
-    if (sh.globalInits.emplace(fnName, Shared::GlobalInit{v, name, t, init, at, perThread, definition, startupAt, build, currentClassTy}).second)
+    if (sh.globalInits.emplace(fnName, Shared::GlobalInit{v, name, t, init, at, perThread, definition, startupAt, build, currentClassTy,
+                                                          !v->templateParams.empty() && currentArgs ? currentArgs->pairs : decltype(currentArgs->pairs){}}).second)
     {
       sh.globalInitsOf[v].push_back(fnName);
       if (def != v)

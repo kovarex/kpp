@@ -13,7 +13,15 @@ auto codegen::Emitter::qualifiedName(Decl* d) -> const std::string&
 
 auto codegen::Emitter::shownVariable(VariableDecl* v, const Ty* classTy) -> std::string
 {
-  return classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : writtenName(v);
+  std::string shown = classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : writtenName(v);
+  if (v->templateParams.empty() || v->name.last().hasTemplateArgs || !currentArgs)
+    return shown;
+  // (the instance of a variable template being defined, under its arguments: `counter<int32>`)
+  std::string args;
+  for (const auto& [param, type] : currentArgs->pairs)
+    if (std::find(v->templateParams.begin(), v->templateParams.end(), param) != v->templateParams.end())
+      append(args, args.empty() ? "" : ", ", types.toString(type, &symbols));
+  return args.empty() ? shown : shown + "<" + args + ">";
 }
 
 auto codegen::Emitter::declaredInFunction(const Decl* d) -> bool

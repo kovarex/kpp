@@ -1600,9 +1600,11 @@ a constructor template that takes the part better than its copy or move construc
 - A lambda holds a copy as the variable's own type, const only where that is; the body of one that is not `mutable`
   sees it as const, and a lambda in it that captures it copies a const object. `[&w = e]` declares `auto& w = e`.
 - An array captured by copy is copied element by element.
-- A variable template that is not const is one object for each arguments, linkonce, from a constant initializer, a
-  number, a class object or an array; one that is a reference is what it refers to, whose address is a constant. One
-  built at startup is a compile error.
+- A variable template is one object for each arguments, linkonce, const or not: constant data where its initializer is a
+  constant, else built at startup as any other global (its instances before the globals whose initializers name them, an
+  explicit specialization in its place in the file, whether anything names it or not), and a `thread_local` one by each
+  thread at its first use there. One that is a reference is what it refers to, whose address is a constant, or is bound
+  at startup. A constexpr one that is no constant is an error.
 - The built-in subscript takes the pointer on either side: `2[a]` is `a[2]`, its left operand evaluated first.
 - A character literal of two to four characters is an `int`.
 

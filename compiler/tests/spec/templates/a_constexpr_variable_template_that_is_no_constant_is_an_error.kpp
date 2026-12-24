@@ -1,0 +1,12 @@
+// spec: a constexpr variable template whose initializer is no constant is an error where it is read or its address is taken, never built at the program's start as one that is not constexpr is
+// error: a_constexpr_variable_template_that_is_no_constant_is_an_error.kpp:10: error: codegen does not support a variable template whose value is not a constant (fixed) yet (in address())
+// error: a_constexpr_variable_template_that_is_no_constant_is_an_error.kpp:11: error: codegen does not support a variable template whose value is not a constant (Holder::held) yet (in member())
+// error: a_constexpr_variable_template_that_is_no_constant_is_an_error.kpp:12: error: codegen does not support a variable template whose value is not a constant (fixed) yet (in main())
+i32 calls = 0;
+i32 next() { return ++calls; }
+template<typename T> constexpr i32 fixed = next();
+template<typename T> struct Holder { template<typename U> static constexpr i32 held = next(); };
+template<typename T> i32 free = next();
+const i32* address() { return &fixed<i8>; }
+i32 member() { return Holder<i32>::held<i64>; }
+i32 main() { return fixed<i32> + free<i32>; }
