@@ -670,23 +670,21 @@ lambda or a local type was renumbered (one added or removed above another in its
 file), a C variable, or an enumeration's list of values or its count as an object, is used first, a constant global
 (no constructor to emit again) whose new definition names what the old one did not (a new string literal) or is built
 at startup now (the function its initializer calls reads a global that is), read an edited function or constant, a
-global built at startup whose initializer, which read an edited function, is a constant now (its readers fold it), an
-enumeration with a value computed by code (`Front = start()`) read an edited function (the code that uses its values
-holds them as numbers; one whose values are all written as numbers has its own functions emitted again), a declaration
-whose walk read a changed name has a default argument that is no literal or enumerator deciding what it decided before
-(its callers hold its value), a function's declared type read a name the edit changed and a name codegen gave it or an
-instance of it is another now (a class added nearer than the typedef its parameter's type names: its callers' calls
-name it by that name), a module's object is missing or was written by another build, the last build generated no code
-and changed what codegen does not follow, a static_assert on a class's size or alignment fails (an error of no
-function's), or the rebuild declines a change it cannot follow alone (a member function made for an edited function's
-lambda that can be a virtual function's slot (not static, a constructor or a member function template's instance) of a
-polymorphic class whose layout stays, as its vtable names it, a class an edit took out and made again under its name
-whose exception type information was made (thrown or caught, or a pointer to it: the handlers read its public bases
-there), an error's note at a statement an edit replaced, an object of a variable template that takes another
-specialization now, an instance with an error that no text reaches now, an error or a warning in an instance's copy
-that nothing uses now, a function whose definition an edit took out while its declaration stays and that a text still
-calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own type the
-same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
+global built at startup whose initializer, which read an edited function, is a constant now (its readers fold it), a
+declaration whose walk read a changed name has a default argument that is no literal or enumerator deciding what it
+decided before (its callers hold its value), a function's declared type read a name the edit changed and a name
+codegen gave it or an instance of it is another now (a class added nearer than the typedef its parameter's type names:
+its callers' calls name it by that name), a module's object is missing or was written by another build, the last build
+generated no code and changed what codegen does not follow, a static_assert on a class's size or alignment fails (an
+error of no function's), or the rebuild declines a change it cannot follow alone (a member function made for an edited
+function's lambda that can be a virtual function's slot (not static, a constructor or a member function template's
+instance) of a polymorphic class whose layout stays, as its vtable names it, a class an edit took out and made again
+under its name whose exception type information was made (thrown or caught, or a pointer to it: the handlers read its
+public bases there), an error's note at a statement an edit replaced, an object of a variable template that takes
+another specialization now, an instance with an error that no text reaches now, an error or a warning in an instance's
+copy that nothing uses now, a function whose definition an edit took out while its declaration stays and that a text
+still calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own
+type the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

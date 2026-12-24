@@ -1,0 +1,243 @@
+// spec: An enumerator whose value reads something that an edit changes has the new value everywhere, also where the same edit writes other
+// spec: enumerators of its enumeration: what names it is followed as what names those is. Until 2026-12-24 the functions in the files that the
+// spec: edit left kept the old number, silently: `Least = LIMIT`, once one edit gave LIMIT another value and the enumeration an enumerator at
+// spec: its end.
+//--- step: the program
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 3 10 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: another LIMIT, and one more enumerator of Size
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 5 10 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 5;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100, Beyond };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: a third LIMIT, and that enumerator taken out
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 7 10 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 7;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: Item gets a member that needs a destructor, and the last enumerator of Width another name
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 7 20 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 7;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+  std::String name;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Widest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: that member taken out, and the name as it was
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 7 10 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 7;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: another type of Number, and another value of the last enumerator of Rank
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 7 10 8
+//--- file: limit.kpp
+constexpr i32 LIMIT = 7;
+using Number = i64;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 90 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}
+//--- step: the program as it was
+i32 main()
+{
+  std::println("", least(), " ", smallest(), " ", first());
+  return 0;
+}
+// expect: 3 10 2
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+using Number = i16;
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { Least = LIMIT, Most = 100 };
+enum class Width : u8 { Smallest = std::isTriviallyDestructible<Item> ? 10 : 20, Largest = 100 };
+enum class Rank : u8 { First = i32(sizeof(Number)), Last = 100 };
+//--- file: least.kpp
+i32 least()
+{
+  return i32(Size::Least);
+}
+//--- file: smallest.kpp
+i32 smallest()
+{
+  return i32(Width::Smallest);
+}
+//--- file: first.kpp
+i32 first()
+{
+  return i32(Rank::First);
+}

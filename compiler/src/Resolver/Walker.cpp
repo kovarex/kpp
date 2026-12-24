@@ -22167,21 +22167,25 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         {
           walkExpr(static_cast<EnumeratorDecl*>(en)->value);
           checkEnumeratorFits(e, static_cast<EnumeratorDecl*>(en), count);
-          // (a function's own: its values kept for a compile server, whose edits compare them once this walk is done again. Until 2026-12-23
-          // `enum class Kind : u8 { A = level };`, with `constexpr i32 level = chosen(made());`, kept its values, SILENT, in Kind::values, in
+          // (its value kept for a compile server, whose edits compare it once this walk is done again. Until 2026-12-23 `enum class Kind : u8
+          // { A = level };` in a function, with `constexpr i32 level = chosen(made());`, kept its values, SILENT, in Kind::values, in
           // str() and in the code of another function, when an edit elsewhere gave made() another type: spec
           // kpp/server_local_enumeration_follows_the_values_it_is_made_of)
           if (Expr* value = static_cast<EnumeratorDecl*>(en)->value; value && value->kind != NodeKind::LiteralExpr && recordingDependencies &&
-                                                                     !activeSubst && !probing && !probesSharedNodes() && impl.declaredInFunction(e))
+                                                                     !activeSubst && !probing && !probesSharedNodes() && file && !file->isImported)
           {
-            const std::string savedWhy = Impl::constWhy();
-            const std::optional<ConstValue> v = impl.constValue(value, ctx());
-            Impl::constWhy() = savedWhy;
+            std::optional<int64_t> found;
+            if (count.known) // (evaluated just now: checkEnumeratorFits)
+              found = count.before;
+            else if (impl.declaredInFunction(e))
+            {
+              const std::string savedWhy = Impl::constWhy();
+              if (const std::optional<ConstValue> v = impl.constValue(value, ctx()); v && v->kind == ConstValue::Kind::Int)
+                found = v->i;
+              Impl::constWhy() = savedWhy;
+            }
             std::lock_guard lock(impl.ownEnumeratorsMutex);
-            if (v && v->kind == ConstValue::Kind::Int)
-              impl.ownEnumerators[en] = v->i;
-            else
-              impl.ownEnumerators.erase(en);
+            impl.ownEnumerators[en] = found;
           }
           if (inFunction)
             locals.push(static_cast<EnumeratorDecl*>(en)->name, en); // (for the values after it: Impl::pushEnumeratorsBefore)

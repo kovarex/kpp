@@ -811,6 +811,7 @@ public:
       std::vector<const void*> declared;  // the decisions in the nodes its declared type is made from
       std::vector<const void*> rest;      // in the others (a body, an initializer)
       std::vector<std::pair<const Decl*, std::vector<const void*>>> locals; // the classes and enumerations in them, and what each is made of
+      std::vector<std::pair<const Decl*, std::optional<int64_t>>> values;   // an enumeration's: the enumerators it writes, and their values
       bool ofLocal = false; // the member function of such a class: its decisions, and what the locals are that it names
     };
     std::vector<Unit> units;
