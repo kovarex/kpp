@@ -1152,7 +1152,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (!isClass(objectTy))
         unsupported(c, "operator= on a non-class object");
       const Ty* target = objectTy;
-      if (const Ty* q = memberQualifier(m, c))
+      if (const Ty* q = memberQualifier(m, objectTy, c))
         target = q;
       return implicitAssignment(addr, objectTy, target, c->args[0], c);
     }
@@ -1209,7 +1209,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           // Until 2026-12-06 that call took the object's own instance's method, as an unqualified one does: the method
           // called itself without end (OpenTTD's DropDownIcon<DropDownIcon<...>>::Height, the game ending without a word
           // when a toolbar menu of companies opened).
-          const Ty* qualifier = owner ? memberQualifier(m, c) : nullptr;
+          const Ty* qualifier = owner ? memberQualifier(m, objectTy, c) : nullptr;
           const Ty* qualified = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
           if (owner && (classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl) || (qualified && qualified != objectTy)))
           {
@@ -1266,7 +1266,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           Decl* owner = global.owningClass(f);
           // (A qualifier naming another instance of the object's own class template, `this.TBase::depth()` in
           // Icon<Icon<Base, true>>: that instance's function, as for a method; until 2026-12-06 the object's own, silently.)
-          const Ty* qualifier = owner ? memberQualifier(m, c) : nullptr;
+          const Ty* qualifier = owner ? memberQualifier(m, objectTy, c) : nullptr;
           const Ty* qualified = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
           if (owner && (classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl) || (qualified && qualified != objectTy)))
           {

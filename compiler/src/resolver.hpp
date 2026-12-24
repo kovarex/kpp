@@ -1218,9 +1218,9 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
-  // The type the qualifier of a destructor call's name names (`Base` of `object.Base::~Base()`), looked up in the class of
-  // the object (its type) first, then as typeOfAstIn does.
-  const Ty* destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args);
+  // The type that the qualifier of a member named through an object names (`Kind` of `object.Kind::value()`, `Base` of
+  // `object.Base::~Base()`), looked up in the class of the object (its type) first, then as typeOfAstIn does.
+  const Ty* memberQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args);
   // A base class written in c's base clause (c->bases[i].type) under args: its names looked up around c, with c's template
   // parameters, as the checker's lookups and layouts do and C++ does, never among c's members or its bases' (a member of a
   // base named as the base, typeOfAstIn's scope for a type written inside c).

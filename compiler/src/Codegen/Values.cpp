@@ -1630,7 +1630,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
           }
           // (The qualifier's instance of the function's class, another instance of the object's own class template too:
           // `this.TBase::depth` in Icon<Icon<Base, true>>, until 2026-12-06 the object's own instance's, as a call took it.)
-          const Ty* qualifier = owner ? memberQualifier(m, e) : nullptr;
+          const Ty* qualifier = owner ? memberQualifier(m, objectTy, e) : nullptr;
           if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
             objectTy = base;
           else if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
@@ -1647,10 +1647,10 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       {
         // `m.Pair<2, short>::count` with the bases Pair<2, char> and Pair<2, short>: the instance the qualifier is
         // or derives from (the object's class gave its first base of that template, Pair<2, char>'s count, silently).
-        const Ty* qualifier = memberQualifier(m, e);
+        const Ty* qualifier = memberQualifier(m, baseTy, e);
         return globalAddress(static_cast<VariableDecl*>(d), e, qualifier ? qualifier : baseTy);
       }
-      if (const Ty* qualifier = memberQualifier(m, e))
+      if (const Ty* qualifier = memberQualifier(m, baseTy, e))
       {
         // `this->Hook<Robot, TagB>::id`: the field of the instance of its class that the
         // qualifier is or derives from (the first base holding a field of that declaration was
@@ -2135,7 +2135,10 @@ auto codegen::Emitter::implicitAssignment(const std::string& addr, const Ty* obj
   return {dst, types.lref(target)};
 }
 
-auto codegen::Emitter::memberQualifier(MemberExpr* m, Node* at) -> const Ty*
+// Until 2026-12-24 the name was looked up around the expression alone, where the resolver takes the member that the object's class names
+// (`using Below = Low;` in class Car, beside a `using Below = High;` around it): `car.Below::value()` ran Low's function on car's High,
+// and `car.Below::number = 3` set a member of car's own, silently (spec classes/member_access_qualifier_is_the_object_s_part).
+auto codegen::Emitter::memberQualifier(MemberExpr* m, const Ty* objectTy, Node* at) -> const Ty*
 {
   if (m->member.parts.size() < 2)
     return nullptr;
@@ -2145,24 +2148,16 @@ auto codegen::Emitter::memberQualifier(MemberExpr* m, Node* at) -> const Ty*
   written.name = m->member;
   written.name.parts.count -= 1;
   TemplateArgs none;
-  const Ty* q = global.typeOfAstIn(&written, typingContext(), currentArgs ? *currentArgs : none);
-  return q && isClass(types.stripRef(q)) ? canonicalClass(types.unqualified(types.stripRef(q)), at) : nullptr;
+  const Ty* q = global.memberQualifierIn(&written, objectTy, typingContext(), currentArgs ? *currentArgs : none);
+  return q && isClass(q) ? canonicalClass(q, at) : nullptr;
 }
 
 auto codegen::Emitter::destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at) -> const Ty*
 {
-  if (m->member.parts.size() < 2)
-    return nullptr;
-  NamedType written{};
-  written.kind = NodeKind::NamedType;
-  written.token = m->token;
-  written.name = m->member;
-  written.name.parts.count -= 1;
-  TemplateArgs none;
-  const Ty* q = global.destructorQualifierIn(&written, objectTy, typingContext(), currentArgs ? *currentArgs : none);
-  if (!q || !isClass(q))
+  const Ty* q = memberQualifier(m, objectTy, at);
+  if (!q && m->member.parts.size() > 1)
     unsupported(at, "a destructor's name whose qualifier names no class");
-  return canonicalClass(q, at);
+  return q;
 }
 
 auto codegen::Emitter::implicitThisQualifier(NameExpr* n, Node* at) -> const Ty*

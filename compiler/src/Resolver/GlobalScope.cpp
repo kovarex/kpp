@@ -3499,7 +3499,7 @@ const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& a
   return inTypeContextOf(t, nullptr, false, context, args);
 }
 
-const Ty* GlobalScope::destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args)
+const Ty* GlobalScope::memberQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args)
 {
   return inTypeContextOf(qualifier, nullptr, false, context, args, true, nullptr, object);
 }

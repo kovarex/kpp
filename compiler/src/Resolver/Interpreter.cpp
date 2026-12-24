@@ -4315,8 +4315,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     written.token = m->token;
     written.name = m->member;
     written.name.parts.count -= 1;
-    const Ty* q = convertType(&written, ctx, depth + 1);
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    const Ty* q = memberQualifier(&written, held && held->type ? held->type : object, ctx, depth + 1); // (as the walk that chose f took it)
     if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !mentionsUnknown(q))
       qualifierTy = q;
   }
@@ -4484,12 +4483,14 @@ auto GlobalScope::Impl::constBasePath(const Ty* from, const Ty* to, int depth) -
   return found;
 }
 
-auto GlobalScope::Impl::constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth) -> ConstPath
+auto GlobalScope::Impl::constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth, bool throughObject)
+  -> ConstPath
 {
   if (!name.qualified())
     return {};
   NamedType written{};
-  const Ty* q = convertType(writtenQualifier(name, 0, written), ctx, depth + 1);
+  Type* qualifier = writtenQualifier(name, 0, written);
+  const Ty* q = throughObject && qualifier == &written ? memberQualifier(&written, objectType, ctx, depth + 1) : convertType(qualifier, ctx, depth + 1);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || q->kind != TyKind::Class)
     return {};
@@ -13926,7 +13927,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       return std::nullopt;
     d = constFieldNamed(d, m->member, object->type);
     const Ty* holder = object->type;
-    ConstPath through = constQualifierPath(holder, m->member, ctx, depth);
+    ConstPath through = constQualifierPath(holder, m->member, ctx, depth, true);
     std::optional<ConstPath> path = d ? constFieldPath(holder, d, 0) : std::nullopt;
     if (!path)
       return std::nullopt;
@@ -14943,7 +14944,7 @@ auto GlobalScope::Impl::constMemberRead(MemberExpr* m, const TypeContext& ctx, i
     return std::nullopt;
   Decl* d = constFieldNamed(m->resolved, m->member, object->type);
   const Ty* holder = object->type;
-  ConstPath through = constQualifierPath(holder, m->member, ctx, depth);
+  ConstPath through = constQualifierPath(holder, m->member, ctx, depth, true);
   std::optional<ConstPath> path = d ? constFieldPath(holder, d, 0) : std::nullopt;
   if (path)
     path->prepend(through.begin(), through.end());

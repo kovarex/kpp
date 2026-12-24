@@ -1,0 +1,80 @@
+// spec: `object.Kind::member` is a member of the part of the object that its class names Kind, over what the code around the expression names so: the function runs on that part, a data member is read and written there, a static member is that class's ([basic.lookup.qual.general] 6); clang prints the same
+// found by an edit's test (2026-12-24): since 2026-12-21 the member was chosen so, but code generation still took the part of the object that the code around the expression names: `car.Below::value()` ran Low's function on car's High, and `car.Below::number = 40` set car's own number, silently
+struct High
+{
+  i32 weight = 5;
+  i32 number = 20;
+  constexpr i32 value() const { return this.number; }
+  constexpr i32 set(i32 n) { return this.number = n; }
+};
+
+struct Low
+{
+  i32 number = 10;
+  constexpr i32 value() const { return this.number; }
+  constexpr i32 set(i32 n) { return this.number = n; }
+};
+
+template<typename T>
+struct Tagged
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+  static i32 size() { return i32(sizeof(T)) * 10; }
+  T held = T(3);
+  constexpr T get() const { return this.held; }
+};
+
+struct Car : High, Low, Tagged<i32>, Tagged<i64>
+{
+  using Below = Low;
+  using Held = Tagged<i64>;
+
+  i32 number = 30;
+  constexpr i32 inside() const { return this.Below::value() * 100 + this.Below::number; }
+};
+
+using Below = High;
+using Held = Tagged<i32>;
+
+constexpr i32 changed()
+{
+  Car car;
+  Car* pointer = &car;
+  car.Below::number = 40;
+  pointer->Below::number += 2;
+  car.Below::set(car.Below::value() + 1);
+  car.Held::held = 8;
+  return car.High::number * 1000000 + car.Low::number * 10000 + car.number * 100 + i32(car.Held::get() + car.Tagged<i32>::get());
+}
+
+i32 assigned()
+{
+  Car a;
+  Car b;
+  b.High::number = 21;
+  b.Low::number = 11;
+  b.number = 31;
+  a.Below::operator=(b);
+  return a.High::number * 10000 + a.Low::number * 100 + a.number;
+}
+
+template<typename Below>
+i32 parameter(const Car& car) { return car.Below::value(); }
+
+constexpr i32 VALUE = Car().Below::value();
+constexpr i32 NUMBER = Car().Below::number;
+constexpr i32 INSIDE = Car().inside();
+constexpr i32 CHANGED = changed();
+
+i32 main()
+{
+  Car car;
+  const i32* number = &car.Below::number;
+  auto lambda = [&car] { return car.Below::value(); };
+  std::println("", car.Below::value(), " ", car.Below::number, " ", *number, " ", lambda(), " ", car.inside());
+  std::println("", car.::Below::value(), " ", car.::Below::number, " ", parameter<High>(car));
+  std::println("", car.Held::get(), " ", sizeof(car.Held::held), " ", car.Held::SIZE, " ", car.Held::size(), " ", car.::Held::size());
+  std::println("", changed(), " ", assigned());
+  std::println("", VALUE, " ", NUMBER, " ", INSIDE, " ", CHANGED);
+  return 0;
+}

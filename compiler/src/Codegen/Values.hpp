@@ -260,14 +260,14 @@
     // own parameters are in no scope that a re-typing from the enclosing function looks in.
     const Ty* boundParameter(const QualifiedName& q);
 
-    // The class a member's name is qualified with (`Hook<Robot, TagB>` of `r.Hook<Robot, TagB>::getId()`),
-    // canonical; null for an unqualified member.
     // The implicit assignment of class target (objectTy itself or a base of it), member by member,
     // into the object of class objectTy at addr from arg (`this->Base::operator=(other)` and
     // `super::operator=(other)` of a class declaring none); the target object as an lvalue.
     Value implicitAssignment(const std::string& addr, const Ty* objectTy, const Ty* target, Expr* arg, Node* at);
 
-    const Ty* memberQualifier(MemberExpr* m, Node* at);
+    // The class a member's name is qualified with (`Hook<Robot, TagB>` of `r.Hook<Robot, TagB>::getId()`), as the class of the object
+    // (its type) names it, else the code around the expression; canonical, null for an unqualified member.
+    const Ty* memberQualifier(MemberExpr* m, const Ty* objectTy, Node* at);
     // The class `Base` of `object.Base::~Base()`, null for a name without a qualifier; an error when it names no class.
     const Ty* destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at);
     // The class a member named with no object is qualified with (`Right::pad` in a member
