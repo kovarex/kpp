@@ -1,0 +1,170 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a kept instance that is emitted again for its moved lines types an operand of decltype that names what a lambda copied, the one around the operand or one in it, as before the edit
+// found 2026-12-24 beside the names of a lambda's copies: a name keeps the lambda that holds its copy by the lambda's token, which an edit above moves; left as it was, beside's `decltype([x] { return pick(x); }() * 0 + pick(x))` took both for the copy, silently, 4 for 8
+// kpp: --debug-info
+// steps: incremental
+//--- step: the program
+struct Tool { i32 v = 1; };
+template<typename T> i64 pick(T& x) { return 3 * x.v; }
+template<typename T> i32 pick(const T& x) { return 4 * x.v; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> i32 beside(T x)
+{
+  decltype([x] { return pick(x); }() * 0 + pick(x)) both = 0;
+  return i32(sizeof(both));
+}
+
+template<typename T> i32 inside(T x)
+{
+  return [x] { decltype(pick(x)) copy = 0; return i32(sizeof(copy)); }();
+}
+
+template<typename T> constexpr i32 counted(T x)
+{
+  return [x] { return i32(sizeof(decltype(pick(x)))) * 10 + i32(sizeof(decltype([&] { return pick(x); }()))); }() + i32(sizeof(decltype([x] { return pick(x); }() * 0 + pick(x)))) * 100;
+}
+
+int main()
+{
+  std::println(beside(Tool()), " ", inside(Tool()), " ", counted(Tool()), " ", Num<counted(Tool())>::value);
+  return 0;
+}
+// expect: 8 4 844 844
+//--- step: a function added above the templates
+i32 added(i32 n)
+{
+  return n + 1;
+}
+
+struct Tool { i32 v = 1; };
+template<typename T> i64 pick(T& x) { return 3 * x.v; }
+template<typename T> i32 pick(const T& x) { return 4 * x.v; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> i32 beside(T x)
+{
+  decltype([x] { return pick(x); }() * 0 + pick(x)) both = 0;
+  return i32(sizeof(both));
+}
+
+template<typename T> i32 inside(T x)
+{
+  return [x] { decltype(pick(x)) copy = 0; return i32(sizeof(copy)); }();
+}
+
+template<typename T> constexpr i32 counted(T x)
+{
+  return [x] { return i32(sizeof(decltype(pick(x)))) * 10 + i32(sizeof(decltype([&] { return pick(x); }()))); }() + i32(sizeof(decltype([x] { return pick(x); }() * 0 + pick(x)))) * 100;
+}
+
+int main()
+{
+  std::println(beside(Tool()), " ", inside(Tool()), " ", counted(Tool()), " ", Num<counted(Tool())>::value);
+  return 0;
+}
+// expect: 8 4 844 844
+//--- step: instances for another type
+i32 added(i32 n)
+{
+  return n + 1;
+}
+
+struct Tool { i32 v = 1; };
+template<typename T> i64 pick(T& x) { return 3 * x.v; }
+template<typename T> i32 pick(const T& x) { return 4 * x.v; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> i32 beside(T x)
+{
+  decltype([x] { return pick(x); }() * 0 + pick(x)) both = 0;
+  return i32(sizeof(both));
+}
+
+template<typename T> i32 inside(T x)
+{
+  return [x] { decltype(pick(x)) copy = 0; return i32(sizeof(copy)); }();
+}
+
+template<typename T> constexpr i32 counted(T x)
+{
+  return [x] { return i32(sizeof(decltype(pick(x)))) * 10 + i32(sizeof(decltype([&] { return pick(x); }()))); }() + i32(sizeof(decltype([x] { return pick(x); }() * 0 + pick(x)))) * 100;
+}
+
+struct Other { i32 v = 2; };
+int main()
+{
+  std::println(beside(Tool()), " ", inside(Tool()), " ", counted(Tool()), " ", Num<counted(Tool())>::value);
+  std::println(beside(Other()), " ", inside(Other()), " ", counted(Other()), " ", Num<counted(Other())>::value);
+  return 0;
+}
+// expect: 8 4 844 844
+// expect: 8 4 844 844
+//--- step: the function edited
+i32 added(i32 n)
+{
+  i32 r = n;
+  r += 2;
+  return r;
+}
+
+struct Tool { i32 v = 1; };
+template<typename T> i64 pick(T& x) { return 3 * x.v; }
+template<typename T> i32 pick(const T& x) { return 4 * x.v; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> i32 beside(T x)
+{
+  decltype([x] { return pick(x); }() * 0 + pick(x)) both = 0;
+  return i32(sizeof(both));
+}
+
+template<typename T> i32 inside(T x)
+{
+  return [x] { decltype(pick(x)) copy = 0; return i32(sizeof(copy)); }();
+}
+
+template<typename T> constexpr i32 counted(T x)
+{
+  return [x] { return i32(sizeof(decltype(pick(x)))) * 10 + i32(sizeof(decltype([&] { return pick(x); }()))); }() + i32(sizeof(decltype([x] { return pick(x); }() * 0 + pick(x)))) * 100;
+}
+
+struct Other { i32 v = 2; };
+int main()
+{
+  std::println(beside(Tool()), " ", inside(Tool()), " ", counted(Tool()), " ", Num<counted(Tool())>::value);
+  std::println(beside(Other()), " ", inside(Other()), " ", counted(Other()), " ", Num<counted(Other())>::value);
+  return 0;
+}
+// expect: 8 4 844 844
+// expect: 8 4 844 844
+//--- step: the function taken out
+struct Tool { i32 v = 1; };
+template<typename T> i64 pick(T& x) { return 3 * x.v; }
+template<typename T> i32 pick(const T& x) { return 4 * x.v; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> i32 beside(T x)
+{
+  decltype([x] { return pick(x); }() * 0 + pick(x)) both = 0;
+  return i32(sizeof(both));
+}
+
+template<typename T> i32 inside(T x)
+{
+  return [x] { decltype(pick(x)) copy = 0; return i32(sizeof(copy)); }();
+}
+
+template<typename T> constexpr i32 counted(T x)
+{
+  return [x] { return i32(sizeof(decltype(pick(x)))) * 10 + i32(sizeof(decltype([&] { return pick(x); }()))); }() + i32(sizeof(decltype([x] { return pick(x); }() * 0 + pick(x)))) * 100;
+}
+
+struct Other { i32 v = 2; };
+int main()
+{
+  std::println(beside(Tool()), " ", inside(Tool()), " ", counted(Tool()), " ", Num<counted(Tool())>::value);
+  std::println(beside(Other()), " ", inside(Other()), " ", counted(Other()), " ", Num<counted(Other())>::value);
+  return 0;
+}
+// expect: 8 4 844 844
+// expect: 8 4 844 844
