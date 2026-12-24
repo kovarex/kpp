@@ -1,0 +1,66 @@
+// spec: [over.match.oper] — the braces on the right of `*=`, `+=` and the others are the argument of a free operator as they are of a member one, ranked with them
+// found by converting Blender: thorvg's `matrix *= {width, 0, x, 0, height, y, 0, 0, 1};` was "tvg::Matrix has no operator*=", which only a member one was looked for
+struct Matrix
+{
+  f32 a, b;
+};
+
+inline Matrix& operator*=(Matrix& l, const Matrix& r)
+{
+  l.a *= r.a;
+  l.b += r.b;
+  return l;
+}
+
+inline Matrix& operator*=(Matrix& l, f32 r)
+{
+  l.a *= r;
+  l.b *= r;
+  return l;
+}
+
+struct Number
+{
+  i32 v;
+  Number& operator+=(i32 x) { this.v += x; return this; }
+};
+
+inline Number& operator-=(Number& l, i32 r) { l.v -= r; return l; }
+inline Number& operator+=(Number& l, const Number& r) { l.v += 100 * r.v; return l; }
+
+template<typename T> struct Box
+{
+  T v;
+  friend Box& operator+=(Box& l, const Box& r) { l.v += r.v; return l; }
+};
+
+namespace shapes
+{
+  struct Size { i32 width, height; };
+  inline Size& operator|=(Size& l, const Size& r)
+  {
+    l.width = l.width > r.width ? l.width : r.width;
+    l.height = l.height > r.height ? l.height : r.height;
+    return l;
+  }
+}
+
+i32 main()
+{
+  Matrix m{2, 3};
+  m *= {4, 5};
+  std::print(m.a, " ", m.b, " ");
+  m *= {2};
+  std::println(m.a, " ", m.b);
+  Number n{1};
+  n += {4};
+  n -= {2};
+  std::println(n.v);
+  Box<i32> box{5};
+  box += {6};
+  std::println(box.v);
+  shapes::Size size{3, 4};
+  size |= {1, 9};
+  std::println(size.width, " ", size.height);
+  return 0;
+}

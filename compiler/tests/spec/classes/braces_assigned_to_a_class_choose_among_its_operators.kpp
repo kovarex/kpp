@@ -1,0 +1,87 @@
+// spec: [over.ics.list], [over.ics.rank] 3.1 — a braced list assigned to a class goes to the operator= that takes it best: an InitializerList's before any other, a value's reference (`const i32&`, `i32&&`) for one element or none, the class's own copy or move assignment where no other takes it
+// found by converting Blender: `value = {};` of an operator= taking a `T&&` of a scalar was the code generator's "expression kind BraceInitExpr"
+struct Text
+{
+  i32 which = 0;
+  Text() = default;
+  Text(usize count, char c) : which(i32(count) + c) {}
+  Text& operator=(char c) { this.which = 1000 + c; return this; }
+  Text& operator=(std::InitializerList<char> list) { this.which = 2000 + i32(list.size()); return this; }
+};
+
+struct Number
+{
+  i32 which = 0;
+  Number& operator=(const i32& x) { this.which = 1000 + x; return this; }
+  Number& operator=(std::InitializerList<i32> list) { this.which = 2000 + i32(list.size()); return this; }
+};
+
+struct Moved
+{
+  i32 which = 0;
+  Moved& operator=(i32&& x) { this.which = 1000 + x; return this; }
+  Moved& operator=(const char *p) { this.which = p ? 1 : 2; return this; }
+};
+
+struct Plain
+{
+  i32 a = 4;
+  i32 b = 5;
+};
+
+struct Written
+{
+  i32 a = 4;
+  Written() = default;
+  Written(const Written&) = default;
+  Written& operator=(const Written& o) { this.a = o.a + 1; return this; }
+};
+
+template<typename T> struct Templated
+{
+  T a = T();
+  Templated() = default;
+  Templated& operator=(const Templated&) = default;
+  template<typename U = T> Templated& operator=(U&& u) { this.a = T(u) + 100; return this; }
+};
+
+i32 main()
+{
+  Text text;
+  text = {};
+  std::print(text.which, " ");
+  text = {'a'};
+  std::print(text.which, " ");
+  text = {'a', 'b'};
+  std::print(text.which, " ");
+  text = 'a';
+  std::println(text.which);
+  Number number;
+  number = {};
+  std::print(number.which, " ");
+  number = {3};
+  std::print(number.which, " ");
+  number = 3;
+  std::println(number.which);
+  Moved moved;
+  moved = {5};
+  std::println(moved.which);
+  Plain plain{1, 2};
+  plain = {};
+  std::print(plain.a, " ", plain.b, " ");
+  plain = {7};
+  std::println(plain.a, " ", plain.b);
+  Written written;
+  written.a = 9;
+  written = {};
+  std::println(written.a);
+  Templated<i32> made;
+  made.a = 8;
+  made = {};
+  std::print(made.a, " ");
+  made = 5;
+  std::print(made.a, " ");
+  made = {6};
+  std::println(made.a);
+  return 0;
+}
