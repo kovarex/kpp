@@ -50,6 +50,9 @@
     // is typed by when a call's template arguments are deduced (constBindTemplate), over anything
     // of its name the scope declares.
     Decl* decl = nullptr;
+    // The type that the code sees its name with, where decl does not tell it (constNames): a range-for's variable whose type
+    // has an `auto`, by its element; one of the names of a structured binding: the object's.
+    const Ty* seenAs = nullptr;
   };
   // A class, alias or variable template where a written name names it with arguments: its parameters bound to what the name gives them
   // and to their defaults, those of the templates around it too.
