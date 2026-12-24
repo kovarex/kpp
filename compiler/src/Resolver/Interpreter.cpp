@@ -1640,7 +1640,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           pack = (ctx.wholePacks ? ctx.wholePacks : ctx.subst)->find(d); // (in a type's expansion, the pack whole)
         else if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
           pack = declaredTypeOf(d, ctx.subst, depth + 1);
-        if (!pack || pack->kind != TyKind::Pack)
+        // (in the class template's own code its pack holds the parameter itself, no number of elements: until 2026-12-22 one, so
+        // that `Num<sizeof...(Ts)>`, the result of a function which `using Alias = decltype(Holder::counted());` calls there, was
+        // Num<1> in every instance, silently)
+        if (!countedPack(pack))
           return std::nullopt;
         return ConstValue::integer(int64_t(pack->args.size()), types.sizeType());
       }
@@ -1738,8 +1741,11 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // `sizeof(Resolve<C, Args...>(nullptr))` in a variable template under its arguments (Unreal's TModels_V): the operand
       // typed anew with them, as a decltype is; the walk's type is the generic one, its call the overload it could judge
       // without them (`Resolve(...)`, a char(&)[1]), so the trait was false for every concept, silently.
-      // (and of a function's parameter pack in an expansion's pattern, `Numbers<sizeof(values + 1)...>`: the element's)
-      if (!t && s->operand && ctx.subst && !ctx.subst->empty() && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx)))
+      // (and of a function's parameter pack in an expansion's pattern, `Numbers<sizeof(values + 1)...>`: the element's; and one
+      // that the template's own walk left open, `sizeof(This::pick())` of a pick() for each kind of argument: Walker::choiceVaries)
+      if (!t && s->operand && ctx.subst && !ctx.subst->empty() &&
+          (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) ||
+           (s->operand->ty && (!s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
       {
         const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, true);
         if (!typed || !typed->isKnown() || types.isDependent(typed))
@@ -1752,7 +1758,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // 2026-11-08 no constant: `int arr[sizeof(C) + 1]` in a class template was "no constant").
       if (t && types.stripRef(t)->kind == TyKind::Value && types.stripRef(t)->inner && types.stripRef(t)->inner->kind != TyKind::Value)
         t = types.stripRef(t)->inner;
-      if (!t || !t->isKnown() || types.isDependent(t))
+      if (!t || !t->isKnown() || types.isDependent(t) || types.stripRef(t)->kind == TyKind::Pack) // (a pattern walked with its pack whole)
         return std::nullopt;
       std::optional<int64_t> n = s->sizeofKind == Kw::alignof_ ? constAlignOf(types.stripRef(t), depth + 1) : constSizeOf(types.stripRef(t), depth + 1);
       if (!n && constWhy().empty() && arrayWithoutLength(types.stripRef(t)))
@@ -1902,7 +1908,8 @@ static std::optional<P> compoundAssignmentBase(P op)
 
 auto GlobalScope::Impl::constNamesPack(Expr* e, const TypeContext& ctx) -> bool
 {
-  if (e && ctx.subst && packNamedIn(e, *ctx.subst))
+  Subst whole; // (a fold in a pattern evaluated for one element of the pack: until 2026-12-22 no constant there)
+  if (const Subst* packs = withPacksWhole(ctx, whole); e && packs && packNamedIn(e, *packs))
     return true;
   if (!e || !ctx.env)
     return false;
@@ -2241,11 +2248,12 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     {
       // (a member of a class template's instance: `Wrapper<1>::val<2>` the qualifier's arguments, and nothing else when the
       // qualifier names none; `val<2>` in the class's own code the instance's, through a derived class the base's)
-      Subst outer;
+      Subst outer, whole;
+      const Span<Decl*> own = classParamsOf(primary);
       if (n->name.parts.size() > 1 || n->name.typeQualifier)
         outer = qualifierSubst(n->name, ctx, 1, l.foundIn);
       else if ((outer = baseSubstForUnqualified(l, ctx, 1)).pairs.empty() && ctx.subst)
-        outer = *ctx.subst;
+        outer = *withPacksWhole(ctx, whole, &own);
       return variableTemplateValue(primary, n->name.last(), ctx, 1, outer.pairs.empty() ? nullptr : &outer);
     }
   {
@@ -2323,7 +2331,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
         functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
     return functions > 1 ? std::nullopt : constFunctionAddress(static_cast<FunctionDecl*>(f), n->name, ctx, 1);
   }
-  return constValueOfDecl(l.decl ? l.decl : n->resolved, ctx, 0);
+  return constantNamedAlone(l.decl ? l.decl : n->resolved, ctx, 0);
 }
 
 auto GlobalScope::Impl::constIsExpansion(const Expr* e) -> bool
@@ -2387,18 +2395,15 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
     // local `constexpr usize sizes[] = { sizeOf<Args>... };` read in a fold's or an expansion's template argument
     // (`args.get<sizes[0]>()...`) was no constant: Unreal's TVariant VisitApplyEncoded, whose decltype(auto) result
     // was never deduced.
-    Subst probe = *ctx.subst;
-    if (ctx.wholePacks && ctx.wholePacks != ctx.subst)
-      for (Subst::Pair& q : probe.pairs)
-        if (const Ty* whole = ctx.wholePacks->find(q.param); whole && whole->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
-          q.type = whole;
+    Subst whole;
+    Subst probe = *withPacksWhole(ctx, whole);
     for (int guard = 0; guard < 8; ++guard)
     {
       Decl* pack = packNamedIn(pattern, probe);
       const Ty* bound = pack ? probe.find(pack) : nullptr;
       if (!bound || bound->kind != TyKind::Pack)
         break;
-      if (count && *count != bound->args.size())
+      if ((count && *count != bound->args.size()) || !countedPack(bound))
         return std::nullopt;
       count = bound->args.size();
       packs.types.push_back({pack, bound});
@@ -3472,14 +3477,21 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (among)
       bound = friendArgs;
   }
+  if (ctx.subst) // called from inside an instance: its class's arguments stay
+  {
+    // (`count()` in an expansion's pattern: the class's with its packs whole. Until 2026-12-22 one element's, silently. Bound
+    // before f's own, whose default arguments may name them.)
+    Subst whole;
+    const Span<Decl*> own = classParamsOf(f);
+    for (const Subst::Pair& p : withPacksWhole(ctx, whole, &own)->pairs)
+      if (!bound.find(p.param) && constCallerArgumentStays(p.param, f) &&
+          std::find(f->templateParams.begin(), f->templateParams.end(), p.param) == f->templateParams.end())
+        bound.pairs.push_back(p);
+  }
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (!constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
     return std::nullopt;
-  if (ctx.subst) // called from inside an instance: its class's arguments stay
-    for (const Subst::Pair& p : ctx.subst->pairs)
-      if (!bound.find(p.param) && constCallerArgumentStays(p.param, f))
-        bound.pairs.push_back(p);
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
     if (!bound.find(p))
       return std::nullopt; // a member of a class template named with no instance
@@ -7026,7 +7038,7 @@ auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, con
       Expr* pattern = static_cast<UnaryExpr*>(values[next])->operand;
       Decl* pack = subst ? packNamedIn(pattern, *subst) : nullptr;
       const Ty* bound = pack ? subst->find(pack) : nullptr;
-      if (!bound || bound->kind != TyKind::Pack)
+      if (!countedPack(bound))
         return 0; // (the template's own walk: the bound is the instance's)
       count += bound->args.size();
       ++next;
@@ -8132,7 +8144,9 @@ auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, cons
   Span<Decl*> params = cls ? effectiveParams(cls) : Span<Decl*>{};
   if (params.empty())
     return nullptr;
-  Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : ctx.subst ? *ctx.subst : Subst{};
+  Subst whole;
+  const Subst* own = withPacksWhole(ctx, whole, &params);
+  Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : own ? *own : Subst{};
   for (Decl* p : params)
     if (!s.find(p))
       return nullptr;
@@ -8645,8 +8659,8 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
   // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
   // luaopen_base(lua_State*);` beside its definition: Lua's loadedlibs, constant data): the one the name resolved to
   // when it is one of them, else its first.
-  std::optional<ConstValue> plain, instance;
-  int instances = 0;
+  std::vector<FunctionOfTarget> matching;
+  std::vector<ConstValue> addresses;
   for (const Entry& e : *l.overloads)
   {
     if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
@@ -8657,21 +8671,17 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
     const Ty* ft = at && at->kind == TyKind::Pointer && at->inner ? types.unqualified(at->inner) : nullptr;
     if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
       continue;
-    if (!f->templateParams.empty())
-    {
-      ++instances;
-      instance = a;
-    }
-    else if (!plain || f == n->resolved)
-      plain = a;
+    Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
+    for (const auto& [param, arg] : a->target->args)
+      s.pairs.push_back({param, arg});
+    matching.push_back({f, std::move(s)});
+    addresses.push_back(*a);
   }
-  if (plain)
-    return plain;
-  if (instances == 1)
-    return instance;
-  if (instances == 0)
-    return std::nullopt;
-  return std::optional<ConstValue>(); // several instances: the most specialized template's ([over.over] 5), not yet
+  bool several = false;
+  const size_t best = chooseForTarget(matching, want->args.size(), n->resolved, several);
+  if (best < matching.size())
+    return std::optional<ConstValue>(addresses[best]);
+  return matching.empty() ? std::nullopt : std::optional<std::optional<ConstValue>>(std::optional<ConstValue>());
 }
 
 auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want) -> std::optional<ConstValue>
@@ -8696,7 +8706,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
         for (const Entry& entry : *l.overloads)
           functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
         if (functions != 1)
-          return std::nullopt; // which overload is the target type's to choose
+          return want ? constOverloadOfType(n, want, ctx, depth).value_or(std::nullopt) : std::nullopt; // the target type's to choose
       }
     }
     if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice` of several functions: the one of want's type

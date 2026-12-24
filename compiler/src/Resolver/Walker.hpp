@@ -655,6 +655,7 @@
     bool reportTwiceReached(const Lookup& l, const QualifiedName& name, uint32_t token);
     const Ty* twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token);
     const Ty* classAroundCode();
+    const Ty* ofThisInstance(const Ty* self);
 
     void resolveTypeName(NamedType* t);
 
@@ -1192,6 +1193,21 @@
     bool onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads);
     bool leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes);
 
+    // Whether a type is known to its last part: no template parameter's, nothing unknown inside.
+    bool told(const Ty* t);
+
+    // Whether this is a template's own walk (or one under arguments that are its parameters still), and several functions are
+    // called: choiceVaries is asked there alone.
+    bool mayVary(const std::vector<Entry>* overloads) const;
+    // Whether such a walk, whose call of these functions has the type `result`, cannot tell which one its instances
+    // call, though the call's arguments are the same in each: by a template argument written that depends on the template's
+    // (`outside<Builder::size>()`), or by a candidate of a class template with a constraint, a template parameter with a default
+    // argument, or a parameter whose type its arguments make. (A result that is not told is asked for in each instance.)
+    // written: the name called; classSubst: the arguments of the class whose functions they are, as the call names it.
+    bool choiceVaries(const Ty* result, Decl* d, const std::vector<Entry>* overloads, const NamePart* written, const Subst* classSubst);
+    // Such a call: its callee named and typed by none of them.
+    const Ty* leftUnchosen(CallExpr* c, Expr* callee, Decl*& resolved);
+
     // Whether e, walked (under parentheses and a `&`), names a function template without template
     // arguments, or several functions: with no target type to choose one by, C++ has no expression
     // there ([over.over]), so a requirement on it is not satisfied (`requires() { &T::f; }` with
@@ -1237,6 +1253,12 @@
     };
     const std::vector<OverloadSetArgument>* callSets = nullptr; // the overload sets among the arguments of the call being typed
 
+    // The arguments that the type of function d of the set is taken in: its class's, as the name's qualifier makes them.
+    Subst argumentsOfEntry(const OverloadSetArgument& set, const Decl* d);
+
+    // The plain function of overload set `set` that the function type target chooses, and its type (Impl::chooseForTarget).
+    std::pair<FunctionDecl*, const Ty*> chosenOfSet(const OverloadSetArgument& set, const Ty* target, bool& several);
+
     // Whether a function of overload set `set` has exactly the function type target (what a
     // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
     bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
@@ -1253,8 +1275,9 @@
     FunctionDecl* identifiedBy(const Lookup& l, const NamePart& written);
 
     // The instance of function template f, written with the arguments of written, whose function type is want
-    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where the
-    // deduced instance has another type, or its arguments are not all deduced.
+    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters, or their defaults), its arguments in s, which
+    // holds those of its class; null where the deduced instance has another type, its arguments are not all deduced, or its
+    // constraints do not hold.
     const Ty* instanceForTarget(FunctionDecl* f, const NamePart& written, const Ty* want, Subst& s);
 
     // Whether candidate f (its class's and explicit arguments in s) can take each overload set

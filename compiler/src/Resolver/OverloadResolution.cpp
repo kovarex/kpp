@@ -3511,6 +3511,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.file = f ? f->file : nullptr;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
+  probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
   probe.substituting = substituting;
   probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   if (objectType)
@@ -3536,6 +3537,13 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
+  // Without arguments a template's code is typed as the template's own walk types it, which has the parameters of the classes
+  // around it in scope too. (Until 2026-12-22 as plain code where the context held none of them: a call whose choice is the
+  // arguments' was an error, "ambiguous", or the first function's.)
+  if (!ctx.subst)
+    for (const Decl* d = probe.locals.code; d; d = d->parent)
+      for (Decl* p : d->templateParams)
+        probe.locals.push(LocalStack::parameterInScope, p);
   // The parameters and locals of a function that e names, as the walk bound them, where the context does not hold them (a
   // type in a function's body typed anew under an instance's arguments where the code generator or the evaluator asks,
   // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
@@ -4018,6 +4026,38 @@ auto GlobalScope::Impl::moreConstrained(FunctionDecl* a, FunctionDecl* b, const 
   if (at == -2 || bt == -2)
     return false;
   return subsumes(an, at, bn, bt) && !subsumes(bn, bt, an, at);
+}
+
+auto GlobalScope::Impl::chooseForTarget(const std::vector<FunctionOfTarget>& matching, size_t parameters, const Decl* resolved, bool& several) -> size_t
+{
+  several = false;
+  std::vector<size_t> left;
+  for (size_t i = 0; i < matching.size(); ++i)
+    if (!constrained(matching[i].function) || constraintsHold(matching[i].function, matching[i].subst))
+      left.push_back(i);
+  auto isTemplate = [&](size_t i) { return !matching[i].function->templateParams.empty(); };
+  if (!std::all_of(left.begin(), left.end(), isTemplate))
+    left.erase(std::remove_if(left.begin(), left.end(), isTemplate), left.end());
+  auto better = [&](size_t i, size_t j)
+  {
+    FunctionDecl *f = matching[i].function, *g = matching[j].function;
+    Subst ofClass; // (the class's arguments, f's own parameters standing for themselves)
+    for (const Subst::Pair& p : matching[i].subst.pairs)
+      if (std::find(f->templateParams.begin(), f->templateParams.end(), p.param) == f->templateParams.end())
+        ofClass.pairs.push_back(p);
+    return (isTemplate(i) && moreSpecialized(f, g, parameters, &ofClass)) ||
+           ((constrained(f) || constrained(g)) && equivalentParameters(f, g, &ofClass) && moreConstrained(f, g, &ofClass));
+  };
+  for (size_t i : left)
+    if (std::all_of(left.begin(), left.end(), [&](size_t j) { return i == j || sameFunction(matching[i].function, matching[j].function) || better(i, j); }))
+    {
+      for (size_t j : left)
+        if (matching[j].function == resolved && sameFunction(matching[i].function, matching[j].function))
+          return j;
+      return i;
+    }
+  several = !left.empty();
+  return matching.size();
 }
 
 auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst) -> bool
