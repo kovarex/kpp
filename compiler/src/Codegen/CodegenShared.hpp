@@ -690,6 +690,9 @@ namespace codegen
     // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator
     // (rebuildLLVM: the thunks of old closures).
     NameKeyMap<const Ty*> thunkClosures;
+    // The call operators of lambdas written in a template's instance whose function a constant holds, by IR name: the instance
+    // that emits each (Emitter::useClosureMaker), which a text that names the operator uses (unreachedOnDemand).
+    NameKeyMap<std::string> constantOperators;
     NameSet requested;                                   // instantiated names queued or emitted
     FinalAnswers<const Ty*, StructInfo*> finalLayouts;   // complete (or failed) layouts, by any spelling of the class type
     FinalAnswers<const Ty*, std::pair<uint64_t, uint64_t>> finalSizes; // classSizeAndAlign

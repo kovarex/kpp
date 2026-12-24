@@ -1,0 +1,268 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a constant that holds the function of a lambda written in an instance of a function template uses that instance, whose code has the lambda's call operator: made again with the constant when the lambda's body changes, with what it inlines or a layout it reads, dropped with the constant's last use and made again with the next
+// steps: incremental
+//--- step: the program
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 10 10 1 4
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 2; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)); }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: the body that the lambda inlines edited
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 11 11 1 5
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)); }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: a data member added to the class whose size the lambda reads
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 11 15 1 5
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)); }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: the lambda's body edited
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 19 27 1 7
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)) * 2; }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: a line added above the function template
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 19 27 1 7
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  // the lambda of each type
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)) * 2; }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: the constants of two instances used no more
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 19 7
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  // the lambda of each type
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)) * 2; }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: the lambda's body edited again, without them
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 27 9
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  // the lambda of each type
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)) * 3; }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}
+//--- step: the two used again
+constexpr Adder one = Adder::made<f64>();
+template<typename T> inline Adder info = Adder::made<T>();
+i32 main()
+{
+  std::println(one.add(1), " ", info<Thing>.add(1), " ", info<u8>.add(1), " ", held<i16>(1));
+  return 0;
+}
+// expect: 27 39 1 9
+//--- file: adder.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 grown(i32 x) { return x * 3; }
+struct Adder
+{
+  i32 (*add)(i32 x);
+  // the lambda of each type
+  template<typename S> static constexpr Adder made()
+  {
+    if constexpr (sizeof(S) == 1)
+      return {[](i32 x) { return x; }};
+    else
+      return {[](i32 x) { return grown(x) + i32(sizeof(S)) * 3; }};
+  }
+};
+template<typename T> i32 held(i32 x)
+{
+  static const Adder adder = Adder::made<T>();
+  return adder.add(x);
+}

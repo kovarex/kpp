@@ -1,5 +1,5 @@
 // spec: a constexpr pointer to the function of a lambda with nothing in its brackets that an instance of a function template makes is a constant ([expr.prim.lambda.closure] 8, constexpr since C++17), so a global initialized before it reads it: a function template's, a plain class's member template's and one of a parameter pack's
-// pending: each is "the constexpr variable doubled is no constant the compiler could evaluate: the function of a lambda written in an instance of a function template ..., whose call operator only that function's code emits": the instance's code emits the call operator, a constant's use reaches no such code, and one emitted on its own needs the compile server to emit it again when the template changes; found writing the spec of lambda constants in templates' instances, 2026-12-04; OpenTTD thread
+// found writing the spec of lambda constants in templates' instances: until 2026-12-23 an error, "the constexpr variable doubled is no constant the compiler could evaluate: the function of a lambda written in an instance of a function template"
 template<typename T>
 using Unary = T (*)(T);
 
