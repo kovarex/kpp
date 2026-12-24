@@ -1,0 +1,105 @@
+// spec: what a block declares hides, in a function run at compile time as at run time, a variable of its name around the block until the block ends: a using-declaration of a constant, an array or a function, a class, an alias, an enumeration in a switch's body before its first label, for the labels too; and what a group of a switch declares ends with the group
+// found by a table of such programs (2026-12-24): the variable was read or called, and `case Count:` compared with it, some of them silently, in every kpp so far
+template<i32 N>
+struct Fixed
+{
+  static constexpr i32 value = N;
+};
+
+namespace Shared
+{
+constexpr i32 total(i32 by) { return by * 100; }
+constexpr i32 Count = 7;
+constexpr i32 list[3] = {4, 5, 6};
+}
+
+constexpr i32 usedFunction(i32 total)
+{
+  i32 sum = total;
+  {
+    using Shared::total;
+    sum += total(5);
+  }
+  return sum * 10 + total;
+}
+
+constexpr i32 usedConstants(i32 z)
+{
+  i32 Count = 9;
+  i32 list = 8;
+  i32 sum = z;
+  {
+    using Shared::Count;
+    using Shared::list;
+    const i32* at = &Count;
+    sum = sum * 100 + i32(at == &Shared::Count) * 50 + *at * 5 + list[1];
+  }
+  return sum * 100 + Count * 10 + list;
+}
+
+constexpr i32 types(i32 z)
+{
+  i32 Row = 9;
+  i32 Small = 8;
+  i32 sum = z;
+  {
+    struct Row
+    {
+      i32 v = 3;
+    };
+    using Small = i8;
+    sum = sum * 100 + Row().v * 10 + Row{5}.v;
+    sum = sum * 100 + i32(Small(300)) + i32(sizeof(Small));
+  }
+  return sum * 100 + Row * 10 + Small;
+}
+
+constexpr i32 beforeTheLabels(i32 z)
+{
+  i32 Count = 9;
+  i32 sum = Count;
+  switch (z)
+  {
+    enum
+    {
+      Count = 7,
+      Other
+    };
+    case Count: sum = sum * 10 + i32(Count);
+    case Other: sum = sum * 10 + 1;
+    default: sum = sum * 10 + 2;
+  }
+  return sum * 10 + Count;
+}
+
+constexpr i32 groups(i32 z)
+{
+  i32 Count = 9;
+  i32 other = 3;
+  i32 sum = 0;
+  switch (z)
+  {
+    case 1:
+      enum
+      {
+        Count = 7
+      };
+      i32 other = 4;
+      sum = i32(Count) * 10 + other;
+      fallthrough;
+    case 2: sum = sum * 100 + Count * 10 + other;
+    default: sum = -1;
+  }
+  return sum * 100 + Count * 10 + other;
+}
+
+i32 main()
+{
+  i32 one = 1, two = 2, seven = 7, eight = 8;
+  std::println(usedFunction(one), " ", usedConstants(one), " ", types(one));
+  std::println(Fixed<usedFunction(1)>::value, " ", Fixed<usedConstants(1)>::value, " ", Fixed<types(1)>::value);
+  std::println(beforeTheLabels(seven), " ", beforeTheLabels(eight), " ", beforeTheLabels(one), " ", groups(one), " ", groups(two), " ", groups(seven));
+  std::println(Fixed<beforeTheLabels(7)>::value, " ", Fixed<beforeTheLabels(8)>::value, " ", Fixed<beforeTheLabels(1)>::value, " ", Fixed<groups(1)>::value, " ",
+               Fixed<groups(2)>::value, " ", Fixed<groups(7)>::value);
+  return 0;
+}

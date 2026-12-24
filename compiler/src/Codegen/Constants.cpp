@@ -345,7 +345,21 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
       if (cur->value)
       {
         GlobalScope::clearConstantReason();
-        std::optional<int64_t> v = evalConst(cur->value);
+        std::optional<int64_t> v;
+        if (templated || !declaredInFunction(e))
+          v = evalConst(cur->value);
+        else
+        {
+          // One that a function's body declares, as the interpreter has it, which knows the function's names: a value written
+          // before an enumerator is not made of it but of what has its name around. (Until 2026-12-24 `const i32 Count = 9;
+          // { enum { First = Count + 1, Count = 7 }; sum += First; }` added 8, and a template argument First was 10, silently.)
+          bool layoutFailed = false;
+          const std::optional<ConstValue> value = global.evaluateEnumerator(cur, types.enumType(e), foldHooks(cur, layoutFailed));
+          if (!value && layoutFailed)
+            throw Unsupported{};
+          if (value && value->kind == ConstValue::Kind::Int)
+            v = value->i;
+        }
         if (!v)
         {
           std::string why = GlobalScope::constantReason();

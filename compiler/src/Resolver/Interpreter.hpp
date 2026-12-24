@@ -2224,8 +2224,36 @@
 
   ConstFlow constStatementIn(Stmt* s, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth);
 
+  // The variables and parameters of a run, env's as this begins, whose names a block's declarations hide: they go without them
+  // until the block ends, for a name is looked for among them first (constName, constLocal). Until 2026-12-24 the variable was
+  // found, silently: `const i32 Count = 9; if (large) { enum { Count = 7 }; sum += Count; }` added 9 at compile time and 7 at
+  // run time (spec language/constants_and_enumerators_of_blocks_hide_each_other).
+  struct ConstHidden
+  {
+    explicit ConstHidden(std::vector<ConstBinding>& env) : env(env), until(env.size()) {}
+    ~ConstHidden() { show(); }
+    ConstHidden(const ConstHidden&) = delete;
+    ConstHidden& operator=(const ConstHidden&) = delete;
+
+    void hide(uint32_t symbol);
+    void show();
+
+    std::vector<ConstBinding>& env;
+    const size_t until;
+    std::vector<std::pair<size_t, uint32_t>> named; // the hidden ones' places in env, and their names
+  };
+  static constexpr uint32_t constOutOfSightSymbol = 0xFFFFFFFBu;
+
   // The names a statement of a block declares for the statements after it, as the walk has them (pushVisibleLocalAlias): a
   // local class, enumeration or alias, the enumerators of a `using enum Kind;`, the declaration a `using sp::Level;` names,
   // a `using namespace Verse;`. names starts as base's locals the first time, and inner (base with them) reads them.
-  void constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner);
+  // Each of them that has the name of a variable or parameter of the run hides that one: hidden.
+  void constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner, ConstHidden& hidden);
+
+  // The variables that s declares, a declaration statement, a range-for's variable or null, where one's name hides a name that
+  // inner has of the blocks around: the types written behind it, and a lambda called where it is written, look for their names
+  // there and not among the run's variables (`enum { Count = 9 };`, and in a block `constexpr i32 Count = 7; Fixed<Count>`).
+  // Asked for behind the declaration, whose own type may have the hidden name (`const Kind Kind = Kind::B;`). names starts as
+  // inner's the first time, and inner reads them.
+  void constVariableNames(Node* s, std::optional<LocalStack>& names, TypeContext& inner);
 

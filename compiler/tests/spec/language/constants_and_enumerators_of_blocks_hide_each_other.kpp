@@ -1,0 +1,129 @@
+// spec: a constant of a block hides the enumerator of a block around it, and an enumerator a variable, a parameter or a constant, wherever the name is read: a template argument, an array's bound, an alias, a class of the block, a lambda, in a plain function, an instance and a function run at compile time
+// found by a table of such programs (2026-12-24): at compile time an enumerator read the variable of its name around it, silently, in every kpp so far
+template<i32 N>
+struct Fixed
+{
+  static constexpr i32 value = N;
+};
+
+enum class Kind : i32
+{
+  Count = 5
+};
+
+i32 constantHides(i32 z)
+{
+  enum
+  {
+    Count = 9
+  };
+  if (z > 0)
+  {
+    constexpr i32 Count = 7;
+    using Row = Fixed<Count>;
+    struct Own
+    {
+      i32 list[Count] = {};
+      i32 get() const { return i32(Count); }
+    };
+    i32 row[Count] = {};
+    return i32(Row::value) * 1000 + Own().get() * 100 + [] { return i32(Count); }() * 10 + i32(sizeof(row) / sizeof(i32) + sizeof(Own) / sizeof(i32) - Count);
+  }
+  return i32(Count);
+}
+
+template<typename T>
+i32 inATemplate(T z)
+{
+  enum
+  {
+    Count = i32(sizeof(T)) + 5
+  };
+  i32 all = i32(Count);
+  if (z > 0)
+  {
+    constexpr i32 Count = i32(sizeof(T));
+    struct Own
+    {
+      i32 list[Count] = {};
+      i32 get() const { return i32(Count); }
+    };
+    all = all * 1000 + i32(Fixed<Count>::value) * 100 + Own().get() * 10 + i32(sizeof(Own) / sizeof(i32));
+  }
+  if (constexpr i32 Count = 3; z > 0)
+    all = all * 10 + i32(Fixed<Count>::value);
+  switch (constexpr i32 Count = 2; i32(z))
+  {
+    case 1: all = all * 10 + i32(Fixed<Count>::value);
+    default: all = 0;
+  }
+  return all * 10 + i32(Count);
+}
+
+constexpr i32 enumeratorHides(i32 z)
+{
+  const i32 Count = 9;
+  i32 sum = Count;
+  if (z > 0)
+  {
+    enum
+    {
+      First = Count + 1,
+      Count = 7,
+      Last
+    };
+    sum = sum * 1000000 + i32(First) * 10000 + i32(Count) * 100 + i32(Last);
+  }
+  return sum - Count;
+}
+
+constexpr i32 parameterHidden(i32 Count)
+{
+  i32 sum = Count;
+  if (sum > 0)
+  {
+    using enum Kind;
+    sum = sum * 10 + i32(Count);
+  }
+  return sum * 10 + Count;
+}
+
+constexpr i32 loopHides(i32 z)
+{
+  enum
+  {
+    Count = 9
+  };
+  i32 sum = 0;
+  for (i32 Count = 1; Count < z; ++Count)
+    sum = sum * 10 + Count;
+  return sum * 10 + i32(Count);
+}
+
+i32 ofElements()
+{
+  i32 all = 0;
+  for constexpr (typename T : types<i32, i64>)
+  {
+    enum class Of : i32
+    {
+      Count = i32(sizeof(T)),
+      Two = i32(Count) * 2
+    };
+    struct Row
+    {
+      i32 get(i32 by) const { return i32(Of::Two) + by; }
+    };
+    all = all * 100 + Row().get(1);
+  }
+  return all;
+}
+
+i32 main()
+{
+  i32 one = 1, three = 3;
+  std::println(constantHides(one), " ", inATemplate(one), " ", inATemplate(i64(one)), " ", ofElements());
+  std::println(enumeratorHides(one), " ", parameterHidden(three), " ", loopHides(three));
+  std::println(Fixed<enumeratorHides(1)>::value, " ", Fixed<parameterHidden(3)>::value, " ", Fixed<loopHides(3)>::value);
+  return 0;
+}

@@ -135,6 +135,8 @@
   // under them of the blocks around it, for whoever asks for the types and constants of a body without its variables
   // (collectVisibleLocalAliases), which finds that otherwise.
   static void pushNamesOf(Decl* d, LocalStack& out, bool variables);
+  // Whether one of those names hides one that around has.
+  static bool hidesAName(Decl* d, const LocalStack& around);
   // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the declarations
   // around it, a member function of a class declared there too), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);

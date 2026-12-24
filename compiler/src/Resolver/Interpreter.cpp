@@ -16632,6 +16632,9 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
   dereference.call = OperatorCall::Function;
   dereference.callee = deref;
   dereference.calleeMember = true;
+  std::optional<LocalStack> names;
+  TypeContext inner = ctx;
+  constVariableNames(r->var, names, inner);
   for (;;)
   {
     if (++constSteps() > constStepBudget())
@@ -16690,7 +16693,7 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
       env.back().decl = static_cast<VariableDecl*>(r->var); // (its declared type an argument's, as constRangeFor has it)
     if (ofVariable && name == constHiddenSymbol && !constBindNames(static_cast<VariableDecl*>(r->var), env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed; // `for (const auto& [key, value] : map)`: the names in the element
-    ConstFlow flow = constStatement(r->body, ctx, env, result, depth + 1);
+    ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
     if (!constEndLocals(env, bodyMark, depth, flow != ConstFlow::Failed))
       return ConstFlow::Failed;
     if (flow == ConstFlow::Returned || flow == ConstFlow::Failed)
@@ -17062,6 +17065,9 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   else
     return ConstFlow::Failed;
   auto scalar = [&](const Ty* t) { return !t->isReference() && (types.unqualified(t)->isArithmetic() || types.unqualified(t)->kind == TyKind::Enum); };
+  std::optional<LocalStack> declaredNames;
+  TypeContext inner = ctx;
+  constVariableNames(v, declaredNames, inner);
   for (size_t i = from; i < to; ++i)
   {
     size_t bodyMark = env.size();
@@ -17137,7 +17143,7 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       env.back().decl = v; // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
     if (ofVariable && structured && !constBindNames(v, env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed;
-    ConstFlow flow = constStatement(r->body, ctx, env, result, depth + 1);
+    ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
     if (!constEndLocals(env, bodyMark, depth, flow != ConstFlow::Failed))
       return ConstFlow::Failed;
     if (flow == ConstFlow::Returned || flow == ConstFlow::Failed)
@@ -17596,7 +17602,25 @@ auto GlobalScope::Impl::constStatement(Stmt* s, const TypeContext& ctx, std::vec
   return flow;
 }
 
-auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner) -> void
+auto GlobalScope::Impl::ConstHidden::hide(uint32_t symbol) -> void
+{
+  for (size_t i = 0; i < std::min(until, env.size()); ++i)
+    if (env[i].symbol == symbol)
+    {
+      named.push_back({i, symbol});
+      env[i].symbol = constOutOfSightSymbol;
+    }
+}
+
+auto GlobalScope::Impl::ConstHidden::show() -> void
+{
+  for (const auto& [i, symbol] : named)
+    if (i < env.size())
+      env[i].symbol = symbol;
+  named.clear();
+}
+
+auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner, ConstHidden& hidden) -> void
 {
   if (!s || s->kind != NodeKind::DeclStmt)
     return;
@@ -17608,9 +17632,30 @@ auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std
       continue;
     if (!names)
       names = localsOf(base);
+    const size_t before = names->mark();
     pushVisibleLocalAlias(d, *names);
     inner.locals = &*names;
+    for (size_t i = before; i < names->items.size() && d->kind != NodeKind::UsingDirectiveDecl; ++i)
+      hidden.hide(names->items[i].symbol);
   }
+}
+
+auto GlobalScope::Impl::constVariableNames(Node* s, std::optional<LocalStack>& names, TypeContext& inner) -> void
+{
+  if (!s || !inner.locals)
+    return;
+  if (s->kind == NodeKind::DeclStmt)
+  {
+    for (Decl* d : static_cast<DeclStmt*>(s)->decls)
+      constVariableNames(d, names, inner);
+    return;
+  }
+  if (s->kind != NodeKind::VariableDecl || (static_cast<VariableDecl*>(s)->flags & DF_Typedef) || !hidesAName(static_cast<VariableDecl*>(s), *inner.locals))
+    return;
+  if (!names)
+    names = localsOf(inner);
+  pushNamesOf(static_cast<VariableDecl*>(s), *names, false);
+  inner.locals = &*names;
 }
 
 auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth) -> ConstFlow
@@ -17626,7 +17671,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
     return ConstFlow::Failed;
   }
   // (The locals a statement declares end with its scope: constStatement.)
-  auto condition = [&](Node* c) -> std::optional<bool> {
+  auto condition = [&](Node* c, const TypeContext& ctx) -> std::optional<bool> {
     if (!c || uint8_t(c->kind) < uint8_t(NodeKind::NameExpr))
       return std::nullopt; // a declaration as the condition
     ConstTemps temps; // a full expression of its own
@@ -17634,7 +17679,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
     return constEndTemps(temps, depth, truth.has_value()) ? truth : std::nullopt;
   };
   // `T x = e` as a condition: x joins env, its value the condition.
-  auto declaredCondition = [&](Node* c) -> std::optional<bool> {
+  auto declaredCondition = [&](Node* c, const TypeContext& ctx) -> std::optional<bool> {
     size_t before = env.size();
     if (constStatement(static_cast<DeclStmt*>(c), ctx, env, result, depth + 1) != ConstFlow::Next || env.size() != before + 1)
       return std::nullopt;
@@ -17655,11 +17700,13 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       // local `enum class K` the global K's, silently (spec language/block_declarations_name_at_compile_time_as_at_run_time).
       std::optional<LocalStack> declared;
       TypeContext inner = ctx;
+      ConstHidden hidden(env);
       for (Stmt* statement : static_cast<BlockStmt*>(s)->stmts)
       {
-        constDeclaredNames(statement, ctx, declared, inner);
+        constDeclaredNames(statement, ctx, declared, inner, hidden);
         if (ConstFlow flow = constStatement(statement, inner, env, result, depth + 1); flow != ConstFlow::Next)
           return flow;
+        constVariableNames(statement, declared, inner);
       }
       return ConstFlow::Next;
     }
@@ -17809,17 +17856,21 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       {
         // `if (init; cond)` and `if (T x = e)`: their variables live through both branches.
         size_t mark = env.size();
+        std::optional<LocalStack> declared;
+        TypeContext inner = ctx;
         if (i->init && constStatement(i->init, ctx, env, result, depth + 1) != ConstFlow::Next)
           return ConstFlow::Failed;
-        std::optional<bool> cond = i->cond && i->cond->kind == NodeKind::DeclStmt ? declaredCondition(i->cond) : condition(i->cond);
+        constVariableNames(i->init, declared, inner);
+        std::optional<bool> cond = i->cond && i->cond->kind == NodeKind::DeclStmt ? declaredCondition(i->cond, inner) : condition(i->cond, inner);
         if (!cond)
           return ConstFlow::Failed;
-        ConstFlow flow = constStatement(*cond ? i->then : i->else_, ctx, env, result, depth + 1);
+        constVariableNames(i->cond, declared, inner);
+        ConstFlow flow = constStatement(*cond ? i->then : i->else_, inner, env, result, depth + 1);
         if (flow == ConstFlow::Failed || !constEndLocals(env, mark, depth))
           return ConstFlow::Failed;
         return flow;
       }
-      std::optional<bool> cond = condition(i->cond);
+      std::optional<bool> cond = condition(i->cond, ctx);
       if (!cond)
         return ConstFlow::Failed;
       // An `else if` chain's plain links (no init, no declaration as the condition: nothing of theirs lives
@@ -17837,7 +17888,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
           return ConstFlow::Failed;
         }
         i = next;
-        cond = condition(i->cond);
+        cond = condition(i->cond, ctx);
         if (!cond)
         {
           ++failedStatements; // (keptCalls)
@@ -17856,11 +17907,14 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       Node* cond = nullptr;
       Expr* step = nullptr;
       bool testFirst = true;
+      std::optional<LocalStack> declared, declaredByCondition;
+      TypeContext head = ctx;
       if (s->kind == NodeKind::ForStmt)
       {
         auto* f = static_cast<ForStmt*>(s);
         if (f->init && constStatement(f->init, ctx, env, result, depth + 1) != ConstFlow::Next)
           return ConstFlow::Failed;
+        constVariableNames(f->init, declared, head);
         body = f->body;
         cond = f->cond;
         step = f->step;
@@ -17876,19 +17930,21 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         cond = static_cast<DoStmt*>(s)->cond;
         testFirst = false;
       }
+      TypeContext inner = head;
+      constVariableNames(cond, declaredByCondition, inner);
       for (bool first = true;; first = false)
       {
         size_t iteration = env.size(); // (a variable the condition declares lives for one, the step included)
         if (cond && (testFirst || !first))
         {
-          std::optional<bool> go = cond->kind == NodeKind::DeclStmt ? declaredCondition(cond) : condition(cond);
+          std::optional<bool> go = cond->kind == NodeKind::DeclStmt ? declaredCondition(cond, head) : condition(cond, head);
           if (!go)
             return ConstFlow::Failed;
           if (!*go)
             break;
         }
         size_t bodyMark = env.size();
-        ConstFlow flow = constStatement(body, ctx, env, result, depth + 1);
+        ConstFlow flow = constStatement(body, inner, env, result, depth + 1);
         if (!constEndLocals(env, bodyMark, depth, flow != ConstFlow::Failed))
           return ConstFlow::Failed;
         if (flow == ConstFlow::Break)
@@ -17898,7 +17954,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         if (step)
         {
           ConstTemps temps;
-          if (!constValue(step, ctx, depth + 1) || !constEndTemps(temps, depth))
+          if (!constValue(step, inner, depth + 1) || !constEndTemps(temps, depth))
             return ConstFlow::Failed;
         }
         if (!constEndLocals(env, iteration, depth))
@@ -17915,13 +17971,16 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       auto* sw = static_cast<SwitchStmt*>(s);
       if (sw->init && constStatement(sw->init, ctx, env, result, depth + 1) != ConstFlow::Next)
         return ConstFlow::Failed;
+      std::optional<LocalStack> declared;
+      TypeContext outer = ctx; // (with what sw->init declares)
+      constVariableNames(sw->init, declared, outer);
       if (!sw->cond || uint8_t(sw->cond->kind) < uint8_t(NodeKind::NameExpr) || !sw->body || sw->body->kind != NodeKind::BlockStmt ||
           hasNestedLabel(sw->body))
         return ConstFlow::Failed;
       std::optional<ConstValue> value;
       {
         ConstTemps temps;
-        const std::optional<ConstObject> given = constGiven(static_cast<Expr*>(sw->cond), ctx, depth + 1);
+        const std::optional<ConstObject> given = constGiven(static_cast<Expr*>(sw->cond), outer, depth + 1);
         if (given)
           value = given->value;
         if (value && value->isObject())
@@ -17945,20 +18004,28 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       // groups what the body declares before its first label (`using enum Kind;` before `case Motion:`), and a group's
       // own declarations before it. Until 2026-12-14 none (constDeclaredNames): `case Scroll:` after `using enum Kind;`
       // beside a global `Scroll` compared with that one, no constant.
+      const size_t groupMark = env.size();
+      ConstHidden hidden(env), hiddenInGroup(env);
       auto declaredBefore = [&](size_t end, std::optional<LocalStack>& names, TypeContext& seen)
       {
         for (size_t i = 0; i < end && !(implicitBreaks && isLabel(i)); ++i)
-          constDeclaredNames(stmts[i], ctx, names, seen);
+        {
+          constDeclaredNames(stmts[i], outer, names, seen, hidden);
+          constVariableNames(stmts[i], names, seen);
+        }
       };
       size_t start = stmts.size(), fallback = stmts.size();
       std::optional<LocalStack> labelNames; // (what the labels' values see, gathered as the search goes)
-      TypeContext seen = ctx;
+      TypeContext seen = outer;
       bool labelled = false;
       for (size_t i = 0; i < stmts.size() && start == stmts.size(); ++i)
       {
         labelled = labelled || isLabel(i);
         if (!labelled || !implicitBreaks)
-          constDeclaredNames(stmts[i], ctx, labelNames, seen);
+        {
+          constDeclaredNames(stmts[i], outer, labelNames, seen, hidden);
+          constVariableNames(stmts[i], labelNames, seen);
+        }
         if (stmts[i] && stmts[i]->kind == NodeKind::DefaultStmt)
           fallback = i;
         if (!stmts[i] || stmts[i]->kind != NodeKind::CaseStmt)
@@ -17990,7 +18057,8 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       if (start == stmts.size())
         start = fallback;
       std::optional<LocalStack> headNames, groupNames;
-      TypeContext head = ctx;
+      TypeContext head = outer;
+      hidden.show(); // (the search for a label may have gone past the default's)
       declaredBefore(start, headNames, head);
       TypeContext inner = head;
       enum class Last { Label, Fallthrough, Statement } last = Last::Label;
@@ -18001,15 +18069,21 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
           break;
         if (implicitBreaks && label)
         {
-          groupNames.reset(); // (a group's names end with it)
+          // A group's names and variables end with it. (Until 2026-12-24 its variables went on into the group it falls into:
+          // `case 1: i32 count = 7; fallthrough; case 2: sum += count;` added 7 where the count around the switch is 9, silently.)
+          if (!constEndLocals(env, groupMark, depth))
+            return ConstFlow::Failed;
+          hiddenInGroup.show();
+          groupNames.reset();
           inner = head;
         }
-        constDeclaredNames(stmts[i], head, groupNames, inner);
+        constDeclaredNames(stmts[i], head, groupNames, inner, hiddenInGroup);
         ConstFlow flow = constStatement(stmts[i], inner, env, result, depth + 1);
         if (flow == ConstFlow::Break)
           break;
         if (flow != ConstFlow::Next)
           return flow; // a return, a failure, or a continue of the loop around the switch
+        constVariableNames(stmts[i], groupNames, inner);
         if (label)
           last = Last::Label;
         else if (stmts[i] && stmts[i]->kind == NodeKind::FallthroughStmt)
