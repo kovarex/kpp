@@ -1,0 +1,37 @@
+// spec: [basic.lookup.unqual] 7: the template arguments in the name of a member's or a namespace function's explicit specialization are looked up where the specialization is written, not in the class or the namespace: template<> i32 Tree::leaf<back>(i32) is of the file's back
+// found by Blender's abseil (cord_rep_btree.cc: CordRepBtree::NewLeaf<kBack>, with a kBack of its own in the file): "write This::kBack", with which the specialization is of nothing; a namespace's was of the namespace's constant, silently
+class Tree
+{
+public:
+  static constexpr i32 front = 1;
+  static constexpr i32 back = 2;
+  template<i32 edge> static i32 leaf(i32 v) { return v + 1000; }
+  template<typename T> struct Inner { T v; };
+  template<typename T> static i32 sizeFor() { return 0; }
+};
+private constexpr i32 front = 2;
+private constexpr i32 back = 1;
+struct Small { i8 v; };
+template<> i32 Tree::leaf<back>(i32 v) { return v + 10; }
+template<> i32 Tree::leaf<front>(i32 v) { return v + 20; }
+template<> i32 Tree::leaf<Tree::front + 4>(i32 v) { return v + 50; }
+template<> i32 Tree::sizeFor<Small>() { return i32(sizeof(Small)); }
+namespace space
+{
+constexpr i32 front = 7;
+template<i32 edge> i32 leaf(i32 v) { return v + 2000; }
+}
+template<> i32 space::leaf<front>(i32 v) { return v + 70; }
+template<typename T> struct Of
+{
+  static constexpr i32 front = 5;
+  template<i32 edge> static i32 leaf(i32 v) { return v + 3000; }
+};
+template<> template<> i32 Of<i32>::leaf<front>(i32 v) { return v + 90; }
+i32 main()
+{
+  std::println(Tree::leaf<1>(0), " ", Tree::leaf<2>(0), " ", Tree::leaf<5>(0), " ", Tree::leaf<7>(0), " ", Tree::sizeFor<Small>());
+  std::println(space::leaf<2>(0), " ", space::leaf<7>(0));
+  std::println(Of<i32>::leaf<2>(0), " ", Of<i32>::leaf<5>(0));
+  return 0;
+}

@@ -1331,7 +1331,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
               path = namespaceName(p, *symbols) + "::" + path;
             else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
               path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
-        s += "&" + path;
+        s += (t->inner && t->inner->isReference() ? "" : "&") + path; // (an object for a reference parameter: its name)
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
           s += whole ? std::string() : " of " + toString(t->inner->args[0], symbols, qualified);

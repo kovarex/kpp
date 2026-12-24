@@ -1,0 +1,25 @@
+// spec: [temp.type] 2: two class objects as template arguments are one only where every part is, and a static member function of one instance is not another's: a specialization for one of them is that one's, and two of them are no second definition
+// found by a template's specialization for Name<F{1, 2}> was every Name<F{...}>, silently, and a second one for F{1, 3} "defined twice"
+struct F { i32 a; i32 b; };
+template<F f> struct Name { static constexpr i32 v = 0; };
+template<> struct Name<F{1, 2}> { static constexpr i32 v = 12; };
+template<> struct Name<F{1, 3}> { static constexpr i32 v = 13; };
+template<F f> i32 fn() { return 0; }
+template<> i32 fn<F{4, 5}>() { return 45; }
+template<typename A, typename B> struct Same { static constexpr bool value = false; };
+template<typename A> struct Same<A, A> { static constexpr bool value = true; };
+template<typename T> struct Holder { static i32 show() { return i32(sizeof(T)); } };
+template<i32 (*f)()> struct Call { static constexpr i32 v = 0; };
+template<> struct Call<&Holder<i8>::show> { static constexpr i32 v = 1; };
+template<> struct Call<&Holder<i16>::show> { static constexpr i32 v = 2; };
+template<typename T> struct Is;
+template<F f> struct Is<Name<f>> { static constexpr i32 v = f.a * 10 + f.b; };
+i32 main()
+{
+  std::println(Name<F{1, 2}>::v, " ", Name<F{1, 3}>::v, " ", Name<F{2, 2}>::v);
+  std::println(fn<F{4, 5}>(), " ", fn<F{5, 4}>());
+  std::println(Same<Name<F{1, 2}>, Name<F{2, 1}>>::value, " ", Same<Name<F{1, 2}>, Name<F{1, 2}>>::value);
+  std::println(Call<&Holder<i8>::show>::v, " ", Call<&Holder<i16>::show>::v, " ", Call<&Holder<i32>::show>::v);
+  std::println(Is<Name<F{7, 8}>>::v);
+  return 0;
+}

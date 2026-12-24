@@ -576,6 +576,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         // for `float (*func)(float, float)` is that function's address.
         if (std::string object = templateParameterObject(d, e); !object.empty())
           return {object, templateParameterClass(d)};
+        if (const Ty* object = templateParameterReferred(d))
+          return load(globalAddress(static_cast<VariableDecl*>(object->decl), e, object->functionInstance()), object->inner, e);
         if (currentArgs)
           for (auto& [p, bound] : currentArgs->pairs)
           {
@@ -623,8 +625,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
             // not known here", in the class's members and in a function template, deduced or not).
             if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
-                types.unqualified(types.stripRef(bound->inner))->kind == TyKind::Pointer)
-              return {addressOfDecl(bound->decl, e), types.unqualified(types.stripRef(bound->inner))};
+                types.unqualified(bound->inner)->kind == TyKind::Pointer)
+              return {globalAddress(static_cast<VariableDecl*>(bound->decl), e, bound->functionInstance()), types.unqualified(bound->inner)};
             if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
                 types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
             {
@@ -1958,6 +1960,20 @@ auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
   if (declaredNames.claim(name))
     append(decls, "$", name.substr(1), " = comdat any\n", name, " = linkonce_odr constant ", llType(cls, at), " ", *text, ", comdat\n");
   return name;
+}
+
+auto codegen::Emitter::templateParameterReferred(Decl* d) -> const Ty*
+{
+  if (currentArgs)
+    for (auto& [p, b] : currentArgs->pairs)
+    {
+      const Ty* one = p == d ? b : nullptr;
+      if (one && one->kind == TyKind::Pack && std::find(currentArgs->elementPacks.begin(), currentArgs->elementPacks.end(), d) != currentArgs->elementPacks.end())
+        one = currentArgs->elementIndex < one->args.size() ? one->args[currentArgs->elementIndex] : nullptr;
+      if (one && one->kind == TyKind::Value && one->decl && one->decl->kind == NodeKind::VariableDecl && one->inner && one->inner->isReference())
+        return one;
+    }
+  return nullptr;
 }
 
 auto codegen::Emitter::templateParameterClass(Decl* d) -> const Ty*

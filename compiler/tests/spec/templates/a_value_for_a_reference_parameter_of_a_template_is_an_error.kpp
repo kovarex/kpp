@@ -1,0 +1,19 @@
+// spec: [temp.arg.nontype] 3: a constant template parameter of a reference type takes the name of a variable with static storage: no value and no local variable (a part of a variable is not built yet)
+// found by the reference parameters of templates/a_reference_parameter_of_a_template_names_the_object
+// error: a_value_for_a_reference_parameter_of_a_template_is_an_error.kpp:11: error: a template argument of type int32 that names no whole variable with static storage does not convert to const int32&, the type of read's n
+// error: a_value_for_a_reference_parameter_of_a_template_is_an_error.kpp:12: error: a template argument of type int32 that names no whole variable with static storage does not convert to const int32&, the type of read's n
+// error: a_value_for_a_reference_parameter_of_a_template_is_an_error.kpp:13: error: a template argument of type int32 that names no whole variable with static storage does not convert to const int32&, the type of Holder's n
+// error: a_value_for_a_reference_parameter_of_a_template_is_an_error.kpp:14: error: a template argument of type int32 that names no whole variable with static storage does not convert to const int32&, the type of read's n
+// error: a_value_for_a_reference_parameter_of_a_template_is_an_error.kpp:17: error: a template argument of type int32 that names no whole variable with static storage does not convert to const int32&, the type of read's n
+i32 number = 5;
+template<const i32 &n> i32 read() { return n; }
+template<const i32 &n> struct Holder { static i32 get() { return n; } };
+i32 literal() { return read<5>(); }
+i32 sum() { return read<number + 1>(); }
+i32 ofClass() { return Holder<7>::get(); }
+i32 local() { const i32 own = 3; return read<own>(); }
+struct Pair { i32 a; i32 b; };
+Pair pair{1, 2};
+i32 part() { return read<pair.a>(); }
+i32 right() { static i32 own = 3; return read<number>() + read<own>() + Holder<number>::get(); }
+i32 main() { return literal() + sum() + ofClass() + local() + part() + right(); }

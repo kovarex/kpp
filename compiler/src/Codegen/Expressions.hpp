@@ -80,6 +80,9 @@
     // given Fixed{3, 14}, C++20's template parameter object): the address of a constant of that
     // value, one per value (linkonce_odr); empty when d is bound to no class object here.
     std::string templateParameterObject(Decl* d, Node* at);
+    // What a constant parameter of a reference type is bound to in this instance (`template<const Filter &F>` given `sobel`):
+    // the value that holds the object's declaration (Impl::objectArgumentOf); null for any other parameter.
+    const Ty* templateParameterReferred(Decl* d);
     const Ty* templateParameterClass(Decl* d); // its class (null: no class object)
     bool programAllocationFunctions();
 

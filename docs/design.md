@@ -129,12 +129,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   of a function nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has
   none of); a call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one
   that finds nothing there is a substitution failure.
-  - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's
-    `template<Small... Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack.
-    A constrained placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a
-    constant template parameter's (`template<Small auto V>`) is checked against the type of its argument,
-    `Small<decltype(V)>` ([temp.param] 4). A constrained placeholder anywhere else (a variable's, a result's) is an
-    error: not built yet.
+  - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's `template<Small...
+    Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack. A constrained
+    placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a constant template
+    parameter's (`template<Small auto V>`) is checked against the type of its argument, `Small<decltype(V)>`
+    ([temp.param] 4). A constrained placeholder anywhere else (a variable's, a result's) is an error: not built yet.
+  - A lambda's constraints (`[]<typename T> requires Small<T> (T x)`, `[](Integral auto x)`, a clause after its
+    parameters) are its call operator's: they are checked for each call's arguments, by the traits that ask whether it
+    can be called, and where it converts to a pointer to a function.
   - Of two functions alike but for their constraints (the same parameters, template parameters taken by position),
     the more constrained is chosen by C++'s subsumption ([temp.constr.order]): the constraints normalized through the
     concepts they name, an atom being an expression with the arguments it is evaluated for, so that the atoms a
@@ -225,9 +227,9 @@ Clang's model, one file at a time with every name declared before its use, canno
 - **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
   instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
   static member of the instance at startup, those of the classes nested in it too, and `template i32
-  Registry<i32>::loaded;`, by its type and name, that one. An instance or a member that a specialization defines is
-  the specialization's: nothing more is built. A function's (`template i32 twice<i32>(i32);`) and `extern template`
-  ask for nothing, as each instance is made once, where it is used; the names in them are not looked up. Errors:
+  Registry<i32>::loaded;`, by its type and name, that one. An instance or a member that a specialization defines is the
+  specialization's: nothing more is built. A function's (`template i32 twice<i32>(i32);`) and `extern template` ask for
+  nothing, as each instance is made once, where it is used; the names in them are not looked up. Errors:
   - one that defines something, a body or an initializer: "an explicit instantiation (`template` with no parameters
     after it) defines nothing: write `template <>` for a specialization, the parameters for a template, or no
     `template`";
@@ -236,22 +238,37 @@ Clang's model, one file at a time with every name declared before its use, canno
   - one written in a class or a function, and `private` before one (section 15);
   - a variable template's: "the explicit instantiation of a variable template is not built yet (an instance that is
     used is made without it)".
-- **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
-  named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
-  (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts
-  (TypeTable::objectValue, printed `Fixed{3, 14}`): arguments of equal parts are one instance. In the template the
-  parameter is a constant lvalue of that value, one object per value (codegen's linkonce_odr
-  `template.object.Fixed{3, 14}`, so `&F` is the same in every instance given it); the evaluator reads it as the
-  object. A part of a floating, pointer or reference type gives no argument: an error at the use, not built yet.
-  The parameter's type may be a class template's instance (`template<Box<2> B>`) or a class template named without
-  arguments, a placeholder for a deduced class type (`template<FixedString S>`): its class is deduced from the argument
-  as `FixedString S = "hello";` deduces it ([temp.arg.nontype] 1). An argument that is no object of the class becomes
-  one as that copy-initialization makes it, by an implicit constructor the evaluator runs (`lengthOf<"hello">()`).
-- **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its
-  object (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that
-  value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is neither constexpr nor
-  const is no constant: its object per argument list starts with that value. One whose initializer is no constant, built
-  at startup, is an error (an explicit specialization's too where nothing names it): not built yet.
+- **Explicit specializations of functions** ([temp.expl.spec]): `template<>` before a function specializes a function
+  template, a member template or a member function of a class template's instance (`template<> i32 Box<i32>::size()
+  const {...}`), the one whose parameters, result, const, volatile and ref-qualifier it writes; one that fits none is an
+  error. The names in it are looked up where it is written, so its template's parameters are no names there, and those
+  in the `<...>` of its own name outside the class or the namespace it names ([basic.lookup.unqual] 7). One without a
+  body promises its definition elsewhere: a use of one that has none is an error, as a use of one that is `= delete` is,
+  never a run of the template's body. Not built yet: one that is `= default`, an error that says so.
+- **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a named
+  constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts (bases,
+  then data members) each a number, bool, char or enumeration value or an object of such parts (TypeTable::objectValue,
+  printed `Fixed{3, 14}`): arguments of equal parts are one instance, floating parts by their bits (0.0 and -0.0 are
+  two), and a specialization for one object is that one's alone. In the template the parameter is a constant lvalue of
+  that value, one object per value (codegen's linkonce_odr `template.object.Fixed{3, 14}`, so `&F` is the same in every
+  instance given it); the evaluator reads it as the object. A part of a pointer or reference type gives no argument: an
+  error at the use, not built yet. The parameter's type may be a class template's instance (`template<Box<2> B>`) or a
+  class template named without arguments, a placeholder for a deduced class type (`template<FixedString S>`): its class
+  is deduced from the argument as `FixedString S = "hello";` deduces it ([temp.arg.nontype] 1). An argument that is no
+  object of the class becomes one as that copy-initialization makes it, by an implicit constructor the evaluator runs
+  (`lengthOf<"hello">()`).
+- **Constant parameters of a reference type** ([temp.param] 8): `template<const Kernel &K>`, `template<i32
+  (&table)[3]>`, `template<auto &x>` take the name of a variable with static storage (a global, a static data member, a
+  function's static local), of any type, constant or not. The parameter is that variable: its value is read where the
+  code reads it, in a constant expression where the variable is a constant, `&K` is its address, and `K` as a further
+  template's argument names it. A value and a local variable are errors: "a template argument of type int32 that names
+  no whole variable with static storage does not convert to const int32&, the type of read's n". Not built yet: a part
+  of a variable (`Take<table[2]>`), the same error.
+- **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its object
+  (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that value; a
+  builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is neither constexpr nor const is
+  no constant: its object per argument list starts with that value. One whose initializer is no constant is built at
+  startup, as any other global is, a `thread_local` one by each thread.
 - **Instantiation depth:** a function instance asked for through a chain of more than 64 instances, each asked for by
   the previous one's body, is an error naming the last two, so that a template that instantiates itself with ever
   larger arguments stops. C++ allows 1,024 nested instantiations but counts fewer of them (a function body's calls
@@ -4487,20 +4504,20 @@ and String (section 12):
   keeps the addresses of what it was copied from, as the program's does.
 - A local is made where it lives: its constructor runs with `this` the local, whatever initializes it (arguments, a
   brace list, a copy or a move), and a destructor runs on its object where it is (a local, a heap block, an explicit
-  `p->~T()`), so that an object pointing at itself (a List's sentinel) works at compile time. A constructor makes its
-  bases, then its members, in declaration order whatever order its initializers are written in, in the object where
-  it is made, so that an initializer, a default member initializer included, reads the parts made before it, `this`
-  and their addresses; one not made yet is unset, no constant. A constructor's initializer may name a base through an
-  alias (`using Leaf = TupleLeaf<...>;`, `: Leaf(head)`). A constructor's parameters bind their arguments as a
-  function's do: a by-value one is copied by its class's copy constructor (moved from an xvalue) and destroyed when
-  the constructor returns, a reference given a prvalue refers to a temporary of the full expression, which a move
-  empties and that end destroys; copy-initialization through a converting constructor binds the initializer by its
-  value category (`Optional<String> o = s;` copies s, `Optional<String> o = String("x");` moves from the temporary).
-  A constructor is chosen, and a constructor template's parameters deduced, by the arguments as written, a class
-  object's value category included: an lvalue is copied, never moved, through a pack too. Where the values' types
-  leave two constructors equally good, the types the walk gave the written arguments decide. Constructors inherited
-  by `using Base::Base;` and constructor templates run; implicit conversions take the constructors the walk converts
-  with.
+  `p->~T()`), so that an object pointing at itself (a List's sentinel) works at compile time. An array's elements are
+  made one after the other, each by its own initialization. A constructor makes its bases, then its members, in
+  declaration order whatever order its initializers are written in, in the object where it is made, so that an
+  initializer, a default member initializer included, reads the parts made before it, `this` and their addresses; one
+  not made yet is unset, no constant. A constructor's initializer may name a base through an alias (`using Leaf =
+  TupleLeaf<...>;`, `: Leaf(head)`). A constructor's parameters bind their arguments as a function's do: a by-value one
+  is copied by its class's copy constructor (moved from an xvalue) and destroyed when the constructor returns, a
+  reference given a prvalue refers to a temporary of the full expression, which a move empties and that end destroys;
+  copy-initialization through a converting constructor binds the initializer by its value category (`Optional<String> o
+  = s;` copies s, `Optional<String> o = String("x");` moves from the temporary). A constructor is chosen, and a
+  constructor template's parameters deduced, by the arguments as written, a class object's value category included: an
+  lvalue is copied, never moved, through a pack too. Where the values' types leave two constructors equally good, the
+  types the walk gave the written arguments decide. Constructors inherited by `using Base::Base;` and constructor
+  templates run; implicit conversions take the constructors the walk converts with.
 - References are aliases: a local reference, a reference parameter or a reference member refers to the object it is
   bound to (a reference member holds its address, however its class's object is made: `{.reference = other}`,
   parentheses, a default member initializer), never a copy of its value; one bound through a cast to a
