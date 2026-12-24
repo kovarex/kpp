@@ -1,0 +1,55 @@
+// spec: is_nothrow_default_constructible of an instance whose constructor's default arguments or members' initializers are T() and T{}: decided by T's own constructor, and by the constructor's noexcept; clang and g++ print the same
+// found by Blender's std::vector<std::complex<float>> (Vector::resize)
+template<typename T>
+struct ByReference
+{
+  T re, im;
+  constexpr ByReference(const T &a = T(), const T &b = T()) : re(a), im(b) {}
+};
+
+template<typename T>
+struct ByValue
+{
+  T re, im;
+  constexpr ByValue(T a = T(), T b = T()) noexcept : re(a), im(b) {}
+};
+
+template<typename T>
+struct Braces
+{
+  T re, im;
+  constexpr Braces(const T &a = T{}, const T &b = T{}) noexcept : re(a), im(b) {}
+};
+
+template<typename T>
+struct Members
+{
+  T re = T(), im = T{};
+};
+
+struct Loud
+{
+  i32 v = 1;
+  Loud() {}
+};
+
+struct Quiet
+{
+  i32 v = 1;
+  Quiet() noexcept {}
+};
+
+i32 main()
+{
+  std::println(std::isNothrowDefaultConstructible<ByReference<f32>>);
+  std::println(std::isNothrowDefaultConstructible<ByValue<f32>>, " ", std::isNothrowDefaultConstructible<ByValue<Loud>>, " ",
+               std::isNothrowDefaultConstructible<ByValue<Quiet>>);
+  std::println(std::isNothrowDefaultConstructible<Braces<f32>>, " ", std::isNothrowDefaultConstructible<Braces<Loud>>, " ",
+               std::isNothrowDefaultConstructible<Braces<Quiet>>);
+  std::println(std::isNothrowDefaultConstructible<Members<f32>>, " ", std::isNothrowDefaultConstructible<Members<Loud>>, " ",
+               std::isNothrowDefaultConstructible<Members<Quiet>>);
+  std::Vector<ByValue<f32>> values;
+  values.resize(3);
+  std::println(values.size(), " ", values[2].im);
+  return 0;
+}

@@ -4047,6 +4047,19 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
     const Ty* t = known(x);
     return t && t->kind != TyKind::Class && t->kind != TyKind::Lambda;
   };
+  // The type that `T()`, `T(value)`, `(T)value` or a parameter of type T has in the instance. (Until 2026-12-23 none, the
+  // expression's type being the template's T: isNothrowDefaultConstructible of an instance with `T re = T();`,
+  // std::Complex<f32>, was no constant, and Vector::resize's `if constexpr` on it did not compile.)
+  auto made = [&](const Expr* x) -> const Ty* {
+    const Ty* t = x ? x->ty : nullptr;
+    if (t && t->isKnown() && subst && types.isDependent(t))
+      t = substitute(t, *subst);
+    return t && t->isKnown() && !types.isDependent(t) ? types.unqualified(types.stripRef(t)) : nullptr;
+  };
+  auto scalarMade = [&](const Expr* x) {
+    const Ty* t = made(x);
+    return t && t->kind != TyKind::Class && t->kind != TyKind::Lambda;
+  };
   // `T value{}`, `T value = {}`, `T value = T()`: value-initialized, as its default constructor builds it.
   const Ty* barePart = types.unqualified(types.stripRef(part));
   auto names = [&](Expr* callee) {
@@ -4054,9 +4067,15 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
     return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
                  (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
   };
+  // What a functional cast is made from: `T{a, b}`'s braces, which the parser keeps as its one argument, or `T(a, b)`'s arguments.
+  auto givenTo = [](Expr* x) -> Span<Expr*> {
+    auto* cast = static_cast<FunctionalCastExpr*>(x);
+    bool list = cast->braced && cast->args.size() == 1 && cast->args[0] && cast->args[0]->kind == NodeKind::BraceInitExpr;
+    return list ? static_cast<BraceInitExpr*>(cast->args[0])->args : cast->args;
+  };
   bool valueInit = (e->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(e)->args.size() == 0) ||
-                   (e->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(e)->args.size() == 0 && known(e) == barePart) ||
-                   (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->args.size() == 0 && names(bare(static_cast<CallExpr*>(e)->callee)) && known(e) == barePart);
+                   (e->kind == NodeKind::FunctionalCastExpr && givenTo(e).size() == 0 && made(e) == barePart) ||
+                   (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->args.size() == 0 && names(bare(static_cast<CallExpr*>(e)->callee)) && made(e) == barePart);
   if (valueInit && !part->isReference())
     return traitValue("nothrowDefaultConstruction", {part});
   // A reference bound to a variable.
@@ -4109,7 +4128,7 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
             return combine(std::nullopt);
           return;
         }
-        if (!d || (d->kind != NodeKind::EnumeratorDecl && d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl) || !scalar(x))
+        if (!d || (d->kind != NodeKind::EnumeratorDecl && d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl) || !scalarMade(x))
           return combine(std::nullopt);
         return;
       }
@@ -4135,17 +4154,17 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
         return self(self, c->else_, false);
       }
       case NodeKind::CastExpr:
-        if (!scalar(x))
+        if (!scalarMade(x))
           return combine(std::nullopt);
         return self(self, static_cast<CastExpr*>(x)->operand, false);
       case NodeKind::NamedCastExpr:
-        if (!scalar(x) || static_cast<NamedCastExpr*>(x)->castKind == Kw::dynamic_cast_)
+        if (!scalarMade(x) || static_cast<NamedCastExpr*>(x)->castKind == Kw::dynamic_cast_)
           return combine(std::nullopt);
         return self(self, static_cast<NamedCastExpr*>(x)->operand, false);
       case NodeKind::FunctionalCastExpr:
-        if (!scalar(x) || static_cast<FunctionalCastExpr*>(x)->args.size() > 1)
+        if (!scalarMade(x) || givenTo(x).size() > 1)
           return combine(std::nullopt);
-        for (Expr* a : static_cast<FunctionalCastExpr*>(x)->args)
+        for (Expr* a : givenTo(x))
           self(self, a, false);
         return;
       case NodeKind::BraceInitExpr:
@@ -4164,7 +4183,7 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
                   : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved : nullptr;
         // `u16(-1)`, `Index(3)`: a conversion to a scalar type, spelled as a call (a builtin
         // type's name declares nothing).
-        if (callee && callee->kind == NodeKind::NameExpr && call->args.size() <= 1 && scalar(x) &&
+        if (callee && callee->kind == NodeKind::NameExpr && call->args.size() <= 1 && scalarMade(x) &&
             (names(callee) || (!f && builtinScalarName(static_cast<NameExpr*>(callee)->name))))
         {
           for (Expr* a : call->args)

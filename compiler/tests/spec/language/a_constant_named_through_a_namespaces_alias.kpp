@@ -1,0 +1,69 @@
+// spec: constants, enumerators and static members named through a namespace's alias (namespace Open = Open_v2;), an alias of an alias and one in a function: in a case, an array's bound, a template argument and a static assertion; clang and g++ print the same
+// found by Blender's OpenColorIO (namespace OCIO = OCIO_NAMESPACE;)
+namespace Open_v2
+{
+  enum BitDepth { DEPTH_UNKNOWN = 0, DEPTH_U8, DEPTH_U16 };
+
+  enum class Side { Left, Right };
+
+  constexpr i32 limit = 5;
+
+  struct Space
+  {
+    static constexpr i32 five = 5;
+
+    BitDepth depth = DEPTH_U8;
+  };
+
+  namespace inner
+  {
+    constexpr i32 deep = 9;
+  }
+
+  template<i32 N>
+  constexpr i32 times = N * limit;
+}
+
+namespace Open = Open_v2;
+namespace Deep = Open::inner;
+
+i32 bits(const Open::Space &space)
+{
+  switch (space.depth)
+  {
+    case Open::DEPTH_UNKNOWN: return 0;
+    case Open::DEPTH_U8: return 8;
+    case Open::DEPTH_U16: return 16;
+  }
+  return -1;
+}
+
+template<i32 N>
+struct Held
+{
+  static constexpr i32 value = N * 2;
+};
+
+constexpr i32 side(Open::Side s)
+{
+  namespace Local = Open;
+  switch (s)
+  {
+    case Local::Side::Left: return Local::limit;
+    case Local::Side::Right: return Local::Space::five * 2;
+  }
+  return 0;
+}
+
+static_assert(side(Open::Side::Right) == 10);
+static_assert(Deep::deep == 9);
+
+i32 main()
+{
+  Open::Space space;
+  std::println(bits(space), " ", bits(Open::Space{Open::DEPTH_U16}));
+  i32 counted[Open::limit] = {};
+  std::println(sizeof(counted) / sizeof(i32), " ", Held<Open::limit>::value, " ", Held<Open::Space::five>::value, " ", Held<Deep::deep>::value, " ", Open::times<3>);
+  std::println(side(Open::Side::Left), " ", side(Open::Side::Right));
+  return 0;
+}
