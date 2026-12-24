@@ -1,0 +1,73 @@
+// spec: decltype(args)::size... of a function's parameter pack, in a fold, a call, braces, a template argument and a lambda, in an instance that is walked before its template is; clang and g++ print the same with main last
+// found by templates/pack_expansion_of_each_elements_static_member failing about one time in ten: which thread came first decided it
+// kpp: -j 1
+// (main first: the instance of a function with a deduced result is walked before its template)
+i32 main()
+{
+  std::println(viaFold(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaArray(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaBraces(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaArgument(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaLambda(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaNew(Sized<2>(), Sized<3>(), Sized<4>()));
+  std::println(viaCast(Sized<2>(), Sized<3>(), Sized<4>()));
+  return 0;
+}
+
+template<i32 N>
+struct Sized
+{
+  static constexpr i32 size = N;
+  i32 room = N * 10;
+};
+
+i32 sum(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+
+struct Three
+{
+  i32 a, b, c;
+};
+
+template<i32... Ns>
+struct Numbers
+{
+  static constexpr i32 total = (Ns + ... + 0);
+};
+
+template<typename... Ts>
+auto viaFold([[maybe_unused]] Ts... args) { return (decltype(args)::size * ... * 1); }
+
+template<typename... Ts>
+auto viaArray([[maybe_unused]] Ts... args)
+{
+  i32 all[] = {decltype(args)::size...};
+  i32 rooms[] = {args.room...};
+  return i32(sizeof(all) / sizeof(i32)) * 10000 + all[1] * 100 + i32(sizeof(rooms));
+}
+
+template<typename... Ts>
+auto viaBraces([[maybe_unused]] Ts... args)
+{
+  Three three{decltype(args)::size...};
+  return three.a + three.b * 10 + three.c * 100;
+}
+
+template<typename... Ts>
+auto viaArgument([[maybe_unused]] Ts... args) { return Numbers<decltype(args)::size...>::total; }
+
+template<typename... Ts>
+auto viaLambda([[maybe_unused]] Ts... args)
+{
+  auto add = [&](auto... more) { return sum(decltype(args)::size...) + (decltype(more)::size + ...); };
+  return add(args...);
+}
+
+template<typename... Ts>
+auto viaNew([[maybe_unused]] Ts... args)
+{
+  std::Vector<i32> all{decltype(args)::size...};
+  return i32(all.size()) * 100 + all[2];
+}
+
+template<typename... Ts>
+auto viaCast([[maybe_unused]] Ts... args) { return sum(i32(decltype(args)::size)...) + sum(static_cast<i32>(decltype(args)::size)...); }

@@ -1788,11 +1788,17 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
   }
 }
 
-auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
+auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const LocalStack* locals) -> Decl*
 {
   if (!n || depth > maxNestedLevels)
     return nullptr;
+  // (each call below passes locals on)
+  auto packNamedIn = [&](Node* x, const Subst& s2, int d) { return this->packNamedIn(x, s2, d, locals); };
   auto named = [&](const QualifiedName& name) -> Decl* {
+    // (`decltype(args)::size...`: until 2026-12-23 no pack, so `i32 sizes[] = {decltype(args)::size...};` had no length)
+    if (name.typeQualifier)
+      if (Decl* d = packNamedIn(name.typeQualifier, s, depth + 1))
+        return d;
     // (`Ts` alone, or the qualifier of `Ts::value`: `(Ts::value && ...)`, which was no fold of the pack)
     if (!name.parts.empty() && !name.global && !name.typeQualifier)
       for (const Subst::Pair& p : s.pairs)
@@ -1812,19 +1818,20 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
     return nullptr;
   };
   // `values` of `Ts&&... values` (`(sizeof(values) + ...)`): the pack its type expands.
-  auto parameterPack = [&](Decl* d) -> Decl* {
-    return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack ? packNamedIn(static_cast<ParamDecl*>(d)->type, s, depth + 1) : nullptr;
+  auto parameterPack = [&]() -> Decl* {
+    Decl* d = parameterPackNamed(n, locals);
+    return d ? packNamedIn(static_cast<ParamDecl*>(d)->type, s, depth + 1) : nullptr;
   };
   switch (n->kind)
   {
     case NodeKind::NamedType:
       if (Decl* d = named(static_cast<NamedType*>(n)->name))
         return d;
-      return parameterPack(static_cast<NamedType*>(n)->resolved);
+      return parameterPack();
     case NodeKind::NameExpr:
       if (Decl* d = named(static_cast<NameExpr*>(n)->name))
         return d;
-      return parameterPack(static_cast<NameExpr*>(n)->resolved);
+      return parameterPack();
     case NodeKind::PointerType: return first({static_cast<PointerType*>(n)->pointee});
     case NodeKind::LRefType: return first({static_cast<LRefType*>(n)->referenced});
     case NodeKind::RRefType: return first({static_cast<RRefType*>(n)->referenced});
@@ -2445,7 +2452,7 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
     Subst probe = *withPacksWhole(ctx, whole);
     for (int guard = 0; guard < 8; ++guard)
     {
-      Decl* pack = packNamedIn(pattern, probe);
+      Decl* pack = packNamedIn(pattern, probe, 0, ctx.locals);
       const Ty* bound = pack ? probe.find(pack) : nullptr;
       if (!bound || bound->kind != TyKind::Pack)
         break;
@@ -8150,7 +8157,7 @@ auto GlobalScope::Impl::valuesForElement(const Ty* et, Span<Expr*> values, size_
   return std::max<size_t>(1, next - start);
 }
 
-auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst) -> size_t
+auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst, const LocalStack* locals) -> size_t
 {
   size_t next = 0, count = 0;
   while (next < values.size())
@@ -8158,7 +8165,7 @@ auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, con
     if (constIsExpansion(values[next]))
     {
       Expr* pattern = static_cast<UnaryExpr*>(values[next])->operand;
-      Decl* pack = subst ? packNamedIn(pattern, *subst) : nullptr;
+      Decl* pack = subst ? packNamedIn(pattern, *subst, 0, locals) : nullptr;
       const Ty* bound = pack ? subst->find(pack) : nullptr;
       if (!countedPack(bound))
         return 0; // (the template's own walk: the bound is the instance's)
@@ -8180,10 +8187,10 @@ auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const
       return x->ty;
     return typeOfSignatureExpression(x, ctx);
   };
-  const size_t count = elementsFromValues(array->inner, values, typeOf, ctx.subst);
+  const size_t count = elementsFromValues(array->inner, values, typeOf, ctx.subst, ctx.locals);
   // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
   const bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-    Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst) : nullptr;
+    Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst, 0, ctx.locals) : nullptr;
     const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
     return bound && bound->kind == TyKind::Pack && bound->args.empty();
   });
