@@ -716,9 +716,9 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       if (unit->kind == TyKind::Enum)
       {
         // An enumeration without a fixed type whose enumerators fit in int (MSVC's always; declaredUnderlying names only a
-        // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
-        // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
-        // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
+        // wider one): int, as the code generator's layout has it (enumUnderlying). A program's class had
+        // `Mode mode : MODE_BITS + 1;`; until 2026-12-21 its class had no layout here, and a
+        // requires clause asking `sizeof(Element) > 0` was "cannot be evaluated".
         unit = !types.isDependent(unit) && unit->decl && unit->decl->kind == NodeKind::EnumDecl ? enumLaidOutAs(unit) : declaredUnderlying(unit);
       }
       if (unit && unit->kind == TyKind::Bool)
