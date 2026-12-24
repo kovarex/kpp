@@ -4093,6 +4093,15 @@ const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& ow
   return callTy;
 }
 
+bool GlobalScope::closureForPointer(const Ty* lambdaTy, const Ty* fn, TemplateArgs& own)
+{
+  Subst arguments;
+  if (std::optional<const Ty*> call = impl->closureForPointer(lambdaTy, fn, arguments); !call || !*call)
+    return false;
+  own.pairs = Impl::argumentsOf(arguments);
+  return true;
+}
+
 bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType)
 {
   Impl::LambdaEnv env;
