@@ -3993,13 +3993,16 @@ struct CallGraph
     template<class Body>
     void element(const TemplateArgs& bound, bool pack, const std::vector<Stmt*>& path, Body&& body)
     {
-      this->g.global.retypeFor(this->own, bound, this->thisType ? this->bare(this->thisType) : nullptr, pack, path.empty() ? nullptr : &path);
+      this->g.global.retypeFor(this->own, bound, this->thisType ? this->bare(this->thisType) : nullptr, pack, path.empty() ? nullptr : &path, this->rewrites);
       const TemplateArgs* around = std::exchange(this->args, &bound);
       std::unordered_set<const Node*> dead = this->code.dead;
       body();
       this->code.dead = std::move(dead);
       this->args = around;
     }
+
+    // While the body of a `for constexpr` is read for one element: what typing it rewrites of its nodes, put back after it.
+    Rewrites* rewrites = nullptr;
 
     // `for constexpr (auto m : members(T))`: its body for each.
     void eachElement(ForConstexprStmt* loop, const std::function<void(Stmt*)>& read)
@@ -4029,6 +4032,9 @@ struct CallGraph
         TemplateArgs bound = around;
         std::erase_if(bound.pairs, [&](const auto& p) { return p.first == loop->var; });
         bound.pairs.push_back({loop->var, elements[i]});
+        ElementRewrites ofElement;
+        Restore rewritesRestore(this->rewrites);
+        this->rewrites = &ofElement;
         this->element(bound, false, path, [&] { read(loop->body); });
       }
       loop->body = shared;
@@ -4099,7 +4105,8 @@ struct CallGraph
         bound.elementPattern = pattern;
         this->element(bound, true, path, read);
       }
-      this->g.global.retypeFor(this->own, around, this->thisType ? this->bare(this->thisType) : nullptr, !around.elementPacks.empty(), path.empty() ? nullptr : &path);
+      this->g.global.retypeFor(this->own, around, this->thisType ? this->bare(this->thisType) : nullptr, !around.elementPacks.empty(),
+                               path.empty() ? nullptr : &path, this->rewrites);
     }
 
     // `(init << ... << args)`: the operators its steps call, from the left or from the right.

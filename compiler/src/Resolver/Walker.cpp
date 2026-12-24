@@ -24181,7 +24181,19 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       bool generic = inGenericTemplate(); // (of what is around the loop: its own variable makes the body generic, unbound)
       locals.push(v->name, v);
       ++forConstexprDepth;
-      names.body(f->body);
+      // The code generator's retype for one element of this loop: the body typed for it, whose rewrites that puts back
+      // (elementRewrites).
+      const bool ofElement = activeSubst && activeSubst->find(v);
+      const size_t rewritesBefore = elementRewrites ? elementRewrites->list.size() : 0;
+      if (ofElement)
+        names.body(f->body);
+      else
+      {
+        ElementRewrites rewrites; // (each element is typed from the body as written, not as arranged for no element)
+        Restore rewritesRestore(elementRewrites);
+        elementRewrites = &rewrites;
+        names.body(f->body);
+      }
       --forConstexprDepth;
       // The body once per element, the variable bound to it, as the code generator emits it: wherever the elements are
       // known (a function that is no template, an instance), for what the body asserts of each (a failing static_assert
@@ -24216,6 +24228,8 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         impl.copyElementBodies(f, elements, activeSubst, scope, bodyOf);
       if (listed && (open || checked))
       {
+        if (ofElement && elementRewrites)
+          elementRewrites->putBack(rewritesBefore); // (the body as it is written for the others, and for this one again)
         Subst bound = activeSubst ? *activeSubst : Subst{};
         bound.pairs.push_back({v, nullptr});
         const Subst* saved = activeSubst;
@@ -24241,7 +24255,16 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
             auto it = impl.instanceNameErrors.find(bodyOf);
             errorsBefore = it == impl.instanceNameErrors.end() ? 0 : it->second.size();
           }
-          names.body(i < f->elementBodies.size() ? f->elementBodies[i] : f->body); // (fewer copies: copyElementBodies)
+          Stmt* body = i < f->elementBodies.size() ? f->elementBodies[i] : f->body; // (fewer copies: copyElementBodies)
+          {
+            // (what the walk rewrites of a body that the next element's walks too is put back, the last one's as well: a
+            // constant's run and the code generator type the body for each element again, from it as it is written)
+            ElementRewrites rewrites;
+            Restore rewritesRestore(elementRewrites);
+            if (body == f->body && elements.size() > 1)
+              elementRewrites = &rewrites;
+            names.body(body);
+          }
           locals.pop(inner);
           if (everyAlternative)
           {

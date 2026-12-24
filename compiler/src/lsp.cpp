@@ -9,6 +9,7 @@
 #include "parser.hpp"
 #include "LineStarts.hpp"
 #include "Parallel.hpp"
+#include "Restore.hpp"
 #include "fix.hpp"
 #include <chrono>
 #include <algorithm>

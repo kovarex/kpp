@@ -7,16 +7,16 @@ auto codegen::Emitter::retypeForElement(const TemplateArgs& args, bool packEleme
 {
   args.patternTyped = args.elementPacks.empty();
   if (retyped.lambda)
-    global.retypeLambdaFor(retyped.lambdaTy, retyped.lambda, args, packElement);
+    global.retypeLambdaFor(retyped.lambdaTy, retyped.lambda, args, packElement, elementRewrites);
   else if (retyped.initializer)
-    global.retypeInitializerFor(retyped.variable, retyped.initializer, args, packElement);
+    global.retypeInitializerFor(retyped.variable, retyped.initializer, args, packElement, elementRewrites);
   else if (retyped.called)
-    global.retypeFor(retyped.called, args, currentClassTy, packElement);
+    global.retypeFor(retyped.called, args, currentClassTy, packElement, nullptr, elementRewrites);
   else if (retyped.outsideFunction || !currentFunction)
     unsupported(args.elementPattern ? const_cast<Node*>(args.elementPattern) : requestingStatement,
                 "code outside a function's body that is typed for each element of an expansion");
   else
-    global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
+    global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr, elementRewrites);
   if (!retypesFunction() || !path || path->empty())
     ++wholeRetypes;
   if (!args.patternTyped) // (its nodes would have another element's types)

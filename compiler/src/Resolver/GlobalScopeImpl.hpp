@@ -192,14 +192,6 @@ struct DependencyList
   std::vector<std::pair<uint8_t, const void*>> uses;
 };
 
-// A field of a parsed file's node as it was before a walk rewrote it (Walker::noteRewrite): its address and its bytes.
-struct Rewrite
-{
-  void* at;
-  uint32_t size;
-  alignas(8) unsigned char was[16];
-};
-
 struct Dependencies;
 // Gives InstanceAskers the instances part asks for, unit their asker, when program's index is made (GlobalScope.cpp).
 void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part);
@@ -252,11 +244,8 @@ struct Dependencies
   {
     std::lock_guard lock(mutex);
     if (!rewrites)
-      rewrites = std::make_unique<std::vector<Rewrite>>();
-    Rewrite& r = rewrites->emplace_back();
-    r.at = at;
-    r.size = uint32_t(size);
-    std::memcpy(r.was, at, size);
+      rewrites = std::make_unique<Rewrites>();
+    rewrites->note(at, size);
   }
   // The fields its walks rewrote, as they were written, last rewrite first (under its mutex): where a compile server forgets
   // the record, before the unit is walked again, which decides anew what the code is and must find it as written.
@@ -264,15 +253,14 @@ struct Dependencies
   {
     if (!rewrites)
       return;
-    for (auto r = rewrites->rbegin(); r != rewrites->rend(); ++r)
-      std::memcpy(r->at, r->was, r->size);
+    rewrites->putBack();
     rewrites.reset();
   }
 
   DependencyList list;
   // What its walks rewrote of the nodes they own, in order (Walker::noteRewrite: a Text's pieces packed into one argument,
   // a call's arguments arranged by type, ...), in a compile server's build; null: nothing.
-  std::unique_ptr<std::vector<Rewrite>> rewrites;
+  std::unique_ptr<Rewrites> rewrites;
 };
 
 // A compile server's index of who asks for each class and function instance, made at its first edit that needs it (one that may
