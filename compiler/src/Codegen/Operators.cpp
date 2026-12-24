@@ -1210,6 +1210,15 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           // called itself without end (OpenTTD's DropDownIcon<DropDownIcon<...>>::Height, the game ending without a word
           // when a toolbar menu of companies opened).
           const Ty* qualifier = owner ? memberQualifier(m, objectTy, c) : nullptr;
+          // `robot.Other::get()` where Robot has no base Other: Robot has no such member. Until 2026-12-24 Other's function ran on the
+          // robot, SILENTLY (its data members read from the robot's), and one of a class template's instance was a name that nothing
+          // defined (spec classes/member_function_of_a_class_that_is_no_base_is_error).
+          if (std::vector<std::pair<std::string, uint32_t>> path; qualifier && !basePath(objectTy, qualifier, path, c))
+          {
+            const std::string of = types.toString(qualifier, &symbols);
+            fail(c, types.toString(objectTy, &symbols) + " has no member " + of + writtenName(f).substr(writtenName(owner).size()) + ": " + of +
+                      " is none of its bases");
+          }
           const Ty* qualified = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
           if (owner && (classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl) || (qualified && qualified != objectTy)))
           {

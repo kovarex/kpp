@@ -1,0 +1,41 @@
+// spec: a member function called on an object by the name of a class that is no base of the object's (`robot.Other::get()`) is an error, of a plain class, of a class template's instance and of an alias of one, through a pointer and in the class's own code too, and so is one named by a class that derives from the object's (until 2026-12-24 Other's function ran on the robot, its data members read from the robot's, SILENTLY; an instance's was a name that nothing defines)
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:29: error: Robot has no member OfOther::get: OfOther is none of its bases
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:31: error: Robot has no member Other::get: Other is none of its bases
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:32: error: Robot has no member Other::get: Other is none of its bases
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:33: error: Robot has no member Hook<Other, Other>::get: Hook<Other, Other> is none of its bases
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:34: error: Wheel has no member Robot::get: Robot is none of its bases
+struct Other
+{
+  i32 number = 3;
+  i32 get() const { return this.number; }
+};
+template<typename T, typename Tag>
+struct Hook
+{
+  i32 id = 4;
+  i32 get() const { return this.id; }
+};
+struct Wheel
+{
+  i32 size = 5;
+  i32 get() const { return this.size; }
+};
+struct Robot;
+using OfOther = Hook<Robot, Other>;
+struct Robot : Wheel, Hook<Robot, Wheel>
+{
+  i32 legs = 6;
+  i32 ofBases() const { return this.Wheel::get() + this.Hook<Robot, Wheel>::get(); }
+  i32 ofAlias() const { return this.OfOther::get(); }
+};
+i32 plain(const Robot& robot) { return robot.Other::get(); }
+i32 pointer(const Robot* robot) { return robot->Other::get(); }
+i32 instance(const Robot& robot) { return robot.Hook<Other, Other>::get(); }
+i32 derived(const Wheel& wheel) { return wheel.Robot::get(); }
+i32 main()
+{
+  Robot robot;
+  Wheel wheel;
+  std::println("", robot.ofBases(), robot.ofAlias(), plain(robot), pointer(&robot), instance(robot), derived(wheel));
+  return 0;
+}
