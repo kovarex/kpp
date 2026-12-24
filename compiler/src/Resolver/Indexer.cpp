@@ -1089,25 +1089,32 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     }
     case NodeKind::ForConstexprStmt:
     {
-      // In one element's copy of the body: that copy (the one holding a declaration of the element's mark, a nested loop's
-      // copies included), whose classes the name sees.
+      // In one element's copy of the body: that copy, whose classes the name sees, or the one that holds the nested loop whose
+      // element's copy it is in. (Not in one, the bodies are not looked at: until 2026-12-24 a thread that walked a member
+      // function of a class of the body as written read them while the loop's walk set them, and kpp crashed, once in some
+      // thousand builds.)
       auto* f = static_cast<ForConstexprStmt*>(s);
       Stmt* body = f->body;
-      for (Stmt* each : f->elementBodies)
+      const Span<Stmt*> bodies = element ? elementBodiesOf(f) : Span<Stmt*>{};
+      auto indexIn = [&](const ForConstexprStmt* loop, size_t count) // (count: in none)
       {
-        bool holds = false;
-        if (element)
+        size_t i = 0;
+        while (i < count && elementMarkOf(loop->elementMark, i) != element)
+          ++i;
+        return i;
+      };
+      if (const size_t i = indexIn(f, bodies.size()); i < bodies.size())
+        body = bodies[i];
+      else
+        for (Stmt* each : bodies)
           forEachNode(each, [&](Node* n)
           {
-            holds = holds || ((n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl || n->kind == NodeKind::VariableDecl) &&
-                              static_cast<Decl*>(n)->elementMark == element);
+            if (n->kind != NodeKind::ForConstexprStmt)
+              return;
+            auto* nested = static_cast<ForConstexprStmt*>(n);
+            if (const size_t count = elementBodiesOf(nested).size(); indexIn(nested, count) < count)
+              body = each;
           });
-        if (holds)
-        {
-          body = each;
-          break;
-        }
-      }
       if (!body || body->token > at)
       {
         lambdaBodies(f->list);

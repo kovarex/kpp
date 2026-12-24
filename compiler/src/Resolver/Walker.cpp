@@ -98,6 +98,27 @@ auto GlobalScope::Impl::declaresOfEachElement(Stmt* body) -> bool
   return declares;
 }
 
+auto GlobalScope::Impl::elementMarkOf(uint32_t around, size_t index) -> uint32_t
+{
+  const uint32_t mark = (((around ^ 2166136261u) * 16777619u) ^ uint32_t(index + 1)) * 16777619u;
+  return mark ? mark : 1;
+}
+
+auto GlobalScope::Impl::setElementBodies(ForConstexprStmt* f, Span<Stmt*> bodies) -> void
+{
+  f->elementBodies.data = bodies.data;
+  std::atomic_ref<uint32_t>(f->elementBodies.count).store(bodies.count, std::memory_order_release);
+}
+
+auto GlobalScope::Impl::elementBodiesOf(ForConstexprStmt* f) -> Span<Stmt*>
+{
+  Span<Stmt*> bodies;
+  bodies.count = std::atomic_ref<uint32_t>(f->elementBodies.count).load(std::memory_order_acquire);
+  if (bodies.count)
+    bodies.data = f->elementBodies.data;
+  return bodies;
+}
+
 auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function) -> void
 {
   size_t count = elements.size();
@@ -146,9 +167,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
   {
     InstanceCopier copier(arena);
     Stmt* copy = copier.statement(f->body);
-    // Its position in the loop, and in the loops around it (the same in every run, the same element type twice two).
-    uint32_t mark = (((f->elementMark ^ 2166136261u) * 16777619u) ^ uint32_t(i + 1)) * 16777619u;
-    mark = mark ? mark : 1;
+    const uint32_t mark = elementMarkOf(f->elementMark, i); // (the same element type twice is two)
     Subst own = around ? *around : Subst{};
     own.bind(f->var, elements[i]);
     forEachNode(copy, [&](Node* n)
@@ -166,7 +185,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
     indexLocalTypes(copy, scope, function);
     bodies.data[i] = copy;
   }
-  f->elementBodies = bodies;
+  setElementBodies(f, bodies);
 }
 
 auto GlobalScope::Impl::Walker::walkForConstexprList(ForConstexprStmt* f) -> void
@@ -221,7 +240,7 @@ auto GlobalScope::Impl::Walker::walkElementCopies(ForConstexprStmt* f) -> void
       copier.forConstants = copier.keepClosures = true;
       body = copier.statement(f->body);
     }
-    f->elementBodies = bodies;
+    Impl::setElementBodies(f, bodies);
   }
   Subst bound = activeSubst ? *activeSubst : Subst{};
   const Subst* const saved = activeSubst;

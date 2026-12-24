@@ -155,6 +155,13 @@
   // with the variable bound to their element, as the classes of an instance's body have that instance's.
   void copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function);
   static bool declaresOfEachElement(Stmt* body);
+  // The mark of what the body for the element at index declares (Decl::elementMark), in a loop of the mark around (0, or that
+  // of the element whose body the loop is in): its position in the loop and in those around, the same in every run.
+  static uint32_t elementMarkOf(uint32_t around, size_t index);
+  // f->elementBodies as other threads see them: all, or none yet. One that walks a member function of a class of the loop's
+  // body looks for the class among the statements around it (collectVisibleLocalAliases) while their walk makes the bodies.
+  static void setElementBodies(ForConstexprStmt* f, Span<Stmt*> bodies);
+  static Span<Stmt*> elementBodiesOf(ForConstexprStmt* f);
 
   // Calls body with each lambda in n, an expression or a type (its arguments, its bound), not looking into the bodies of the
   // lambdas themselves (local types in a lambda's body are indexed with the body: GraphicsInterfaceDX11::logDeviceInfo's

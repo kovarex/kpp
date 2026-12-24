@@ -428,20 +428,29 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
     case NodeKind::ForConstexprStmt:
     {
       auto* c = raw(static_cast<const ForConstexprStmt*>(s));
-      // Each copy of the loop makes its own elements' bodies, except a private copy made for re-typing in place, whose
-      // local classes are the same types as the nodes copied, as its lambdas are (keepClosures): its elements' bodies and
-      // its variable, which they name, are those of the nodes copied, each body typed for its own element only (a function
-      // emitted again in a compile server's session lays out no second class for each).
+      // (a copy that keeps the closures keeps the variable, which the environments recorded for generic lambdas name)
       if (!keepClosures)
         c->var = decl(c->var);
       c->list = node(c->list);
       ++elementBodyDepth;
       c->body = stmt(c->body);
-      if (forConstants)
+      // The bodies made for the elements (Impl::copyElementBodies) are the copy's own, as all of its nodes are: its walk
+      // makes them, and a copy that keeps the types, which no walk types, copies those of the nodes copied. Until 2026-12-24
+      // a copy that keeps the closures shared them: the walks of a function and of its copy typed one body on two threads
+      // while a constant ran it, so that a call in it was one of the first of its name's functions, whatever it was given,
+      // in some builds (98 of 1,500 of one program), silently; the copies of a default argument, one for each function that
+      // takes it, named each other's variables; and with --debug-info a member function of a class that a body declares kept
+      // its old lines in a compile server's build after lines added above it.
+      if (forConstants || keepTypes)
+      {
+        std::vector<Block>* const noted = blocks;
+        blocks = nullptr; // (a copy typed by its walk allocates none here: KPP_CHECK_PRIVATE_COPY)
         c->elementBodies = span(c->elementBodies, [&](Stmt*& x) { x = stmt(x); });
-      --elementBodyDepth;
-      if (!keepClosures)
+        blocks = noted;
+      }
+      else
         c->elementBodies = Span<Stmt*>{};
+      --elementBodyDepth;
       if (!keepTypes)
         c->inPlace = false;
       return c;
@@ -1122,10 +1131,9 @@ void InstanceCopier::fixReferences(Node* root)
       }
       case NodeKind::RangeForStmt: push(static_cast<RangeForStmt*>(n)->var); push(static_cast<RangeForStmt*>(n)->range); push(static_cast<RangeForStmt*>(n)->body); break;
       case NodeKind::ForConstexprStmt:
-        if (forConstants)
-          for (Stmt* s : static_cast<ForConstexprStmt*>(n)->elementBodies)
-            push(s);
-        else
+        for (Stmt* s : static_cast<ForConstexprStmt*>(n)->elementBodies)
+          push(s);
+        if (!forConstants)
           push(static_cast<ForConstexprStmt*>(n)->var);
         push(static_cast<ForConstexprStmt*>(n)->list);
         push(static_cast<ForConstexprStmt*>(n)->body);
