@@ -7,11 +7,18 @@
 #include <set>
 #include "Emitter.hpp"
 
-auto codegen::Emitter::noteFailedRequests(const std::string& by) -> void
+auto codegen::Emitter::noteFailedRequests(const std::string& by, std::initializer_list<const std::string*> texts) -> void
 {
   for (std::string& name : requestsNow)
     failedRequests.push_back({by, std::move(name)});
   requestsNow.clear();
+  // (what its text named until it failed: a constant, a static member, a helper, and in a build from scratch, which notes no request,
+  // the functions)
+  for (const std::string* text : texts)
+    irNamesIn(*text, [&](size_t at, size_t length) { failedRequests.push_back({by, text->substr(at, length)}); });
+  if (texts.size())
+    for (const Ty* t : layoutsNow)
+      failedLayouts.push_back({by, t});
 }
 
 auto codegen::Emitter::noteRequest(const std::string& name) -> void

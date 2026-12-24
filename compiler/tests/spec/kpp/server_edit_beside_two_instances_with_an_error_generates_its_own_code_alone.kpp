@@ -1,4 +1,5 @@
 // spec: an edit elsewhere while two instances have an error, one of which asks for the other through a third that has none, generates the edited function's code alone in a compile server's build: an instance that failed has no text, and what it asked for counts as what its text would name.
+// steps: incremental
 //--- step: two templates, a third between them
 i32 main()
 {

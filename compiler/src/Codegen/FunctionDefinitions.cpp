@@ -1280,7 +1280,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   {
     failed(currentFunctionName);
     failedAt[currentFunctionName] = writtenName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
-    noteFailedRequests(owner);
+    noteFailedRequests(owner, {&allocas, &fn});
   }
   currentArgs = nullptr;
   currentClassTy = nullptr;

@@ -2452,6 +2452,8 @@ auto codegen::Emitter::globalAddress(VariableDecl* v, Node* at, const Ty* classT
     }
     classTy = staticMemberClass(v, at, at, classTy);
     g = globalFor(v, at, classTy);
+    if (sh.rebuilding)
+      requestsNow.push_back(g); // (should the emission fail before a text names it)
   }
   if (isThreadLocalVariable(v))
     g = threadLocalAddress(g); // (this thread's)

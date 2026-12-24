@@ -1,4 +1,5 @@
-// spec: a template's instance whose last use an edit takes out may be one that this same edit gives an error (what it calls has another type now): the program has no error, and is built.
+// spec: a template's instance whose last use an edit takes out may be one that this same edit gives an error (what it calls has another type now): the program has no error, and is built. Until 2026-12-30 a compile server's build generated all code again for it.
+// steps: incremental
 //--- step: both used
 i32 main()
 {

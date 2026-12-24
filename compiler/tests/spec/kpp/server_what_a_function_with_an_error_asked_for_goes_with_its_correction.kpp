@@ -1,0 +1,242 @@
+// spec: what a function with an error asked for until then (an instance, a constant, a static member of an instance, a class with virtual functions) is no part of the program once the function is corrected and asks for it no more: a compile server's build writes what a build from scratch writes. Until 2026-12-30 it stayed, code that nothing calls.
+// steps: incremental
+//--- step: a function that asks for nothing
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// expect: 1
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i) { return i; }
+//--- step: it asks for an instance, a constant, a static member and a class, and has an error
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// error: used.kpp:6: error: 'missing' is not declared
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i)
+{
+  Leveled<i16> leveled;
+  i32 sum = total(i16(4)) + TABLE[i] + levelOf(leveled);
+  sum += ++Counted<i16>::COUNT;
+  return sum + missing;
+}
+//--- step: it asks for nothing again
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// expect: 1
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i) { return i; }
+//--- step: it asks for them without the error
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// expect: 35
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i)
+{
+  Leveled<i16> leveled;
+  i32 sum = total(i16(4)) + TABLE[i] + levelOf(leveled);
+  sum += ++Counted<i16>::COUNT;
+  return sum + i;
+}
+//--- step: with the error
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// error: used.kpp:6: error: 'missing' is not declared
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i)
+{
+  Leveled<i16> leveled;
+  i32 sum = total(i16(4)) + TABLE[i] + levelOf(leveled);
+  sum += ++Counted<i16>::COUNT;
+  return sum + missing;
+}
+//--- step: and for nothing once more
+i32 main()
+{
+  std::println("", used(1));
+  return 0;
+}
+// expect: 1
+//--- file: asked.kpp
+template<typename T>
+i32 total(T n)
+{
+  i32 sum = 0;
+  for (T i = 0; i < n; ++i)
+    sum += i32(i);
+  return sum;
+}
+constexpr i32 TABLE[3] = {3, 5, 7};
+template<typename T>
+struct Counted
+{
+  static inline i32 COUNT = i32(sizeof(T));
+};
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 level() const { return 1; }
+};
+template<typename T>
+class Leveled : public Base
+{
+public:
+  i32 level() const override { return i32(sizeof(T)) * 10; }
+};
+i32 levelOf(const Base& base) { return base.level(); }
+//--- file: used.kpp
+i32 used(i32 i) { return i; }

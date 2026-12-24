@@ -5107,6 +5107,7 @@ void GlobalScope::beginRewalk(bool further)
   {
     impl->countedNoted = false;
     impl->countedBefore.clear();
+    impl->noteCounted();
   }
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)

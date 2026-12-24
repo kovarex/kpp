@@ -14,9 +14,11 @@
     void noteRequest(const std::string& name);
     // In an edit's build (Shared::rebuilding): what the function being emitted asked for so far; and what each function whose emission
     // failed had asked for, by its name, as its text would have named it: which failed instances the program reaches (unreachedOnDemand).
+    // The next build asks about it, as about what a dropped text named: once the function is corrected, nothing may name it.
     std::vector<std::string> requestsNow;
     std::vector<std::pair<std::string, std::string>> failedRequests;
-    void noteFailedRequests(const std::string& by);
+    void noteFailedRequests(const std::string& by, std::initializer_list<const std::string*> texts = {});
+    std::vector<std::pair<std::string, const Ty*>> failedLayouts; // the class layouts that each function whose emission failed had used
     bool lastUseInstantiates = false; // the last useFunctionOnce asked for an instantiation
 
     // Asks for the instantiation `name`: true for the first request, which queues it.
