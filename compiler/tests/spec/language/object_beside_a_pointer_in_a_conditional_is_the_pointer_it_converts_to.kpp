@@ -1,0 +1,63 @@
+// spec: `c ? object : other` with an object that converts to a pointer, beside a pointer, an address or `nullptr`, is that pointer: the conversion function runs once, where its operand is chosen, on the object as it is, a const or a `&&` one taken as any call of it takes it ([expr.cond] 6, [over.built] 25)
+// factorio: none; until 2026-12-23 the last was an error
+struct Cells
+{
+  implicit operator i32*() { ++this.asked; return &this.cells[0]; }
+
+  i32 cells[4] = {10, 20, 30, 40};
+  i32 asked = 0;
+};
+
+struct Shared
+{
+  implicit operator const i32*() const { return &this.shared; }
+  implicit operator i32*() && { return &this.own; }
+
+  i32 own = 1;
+  const i32 shared = 5;
+};
+
+void show(const char* what, const i32* pointer, const Cells& cells)
+{
+  std::println(what, ": ", pointer ? *pointer : 0, ", asked ", cells.asked);
+}
+
+void nullBeside(bool first)
+{
+  Cells cells;
+  const i32* read = first ? cells : nullptr;
+  show("beside nullptr", read, cells);
+  i32* written = first ? nullptr : cells;
+  show("after nullptr", written, cells);
+}
+
+void addressBeside(bool first)
+{
+  Cells cells;
+  i32 one = 1;
+  const i32 two = 2;
+  const i32* read = first ? cells : &two;
+  show("beside a const address", read, cells);
+  i32* written = first ? cells : &one;
+  show("beside an address", written, cells);
+  i32 value = *(first ? cells : &one);
+  show("dereferenced", &value, cells);
+}
+
+i32 sharedBeside(bool first)
+{
+  Shared shared;
+  i32 one = 7;
+  const i32* p = first ? shared : &one;
+  return *p;
+}
+
+i32 main()
+{
+  nullBeside(true);
+  nullBeside(false);
+  addressBeside(true);
+  addressBeside(false);
+  std::println("a function for a temporary alone: ", sharedBeside(true), " ", sharedBeside(false));
+  return 0;
+}

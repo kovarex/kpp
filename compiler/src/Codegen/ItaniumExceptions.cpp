@@ -376,7 +376,7 @@ auto codegen::Emitter::emitThrow(ThrowExpr* t) -> void
     if (movable)
       constructFromLocal(obj, t->operand, ty, t);
     else if (isAggregate(ty))
-      initializeFrom(obj, ty, t->operand, t);
+      initializeFrom(obj, ty, t->operand, t, ConversionContext::Copy);
     else
       store(convert(rvalue(t->operand), ty, t), obj, ty, t);
     std::string ti = typeinfoFor(ty, t), dtor = destructorThunk(ty, t);

@@ -863,17 +863,28 @@ auto codegen::Emitter::inlineScalar(const Ty* t) -> bool
   return t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr;
 }
 
+auto codegen::Emitter::namesParameter(Expr* x) -> bool
+{
+  while (x && x->kind == NodeKind::ParenExpr)
+    x = static_cast<ParenExpr*>(x)->inner;
+  if (!x)
+    return false;
+  if (Expr* operand = referenceCastOperand(x))
+    return namesParameter(operand);
+  if (x->kind == NodeKind::ConditionalExpr)
+    return namesParameter(static_cast<ConditionalExpr*>(x)->then) || namesParameter(static_cast<ConditionalExpr*>(x)->else_);
+  Decl* d = x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x)->resolved : nullptr;
+  return d && d->kind == NodeKind::ParamDecl;
+}
+
 auto codegen::Emitter::trivialExpression(Expr* e, FunctionDecl* def, int depth) -> bool
 {
   if (!e || depth > 16 || !e->ty || !e->ty->isKnown() || types.isDependent(e->ty))
     return false;
   auto scalar = [&](Expr* x) { return x && x->ty && inlineScalar(types.unqualified(types.stripRef(x->ty))); };
-  auto parameter = [&](Expr* x) {
-    while (x && x->kind == NodeKind::ParenExpr)
-      x = static_cast<ParenExpr*>(x)->inner;
-    return x && x->kind == NodeKind::NameExpr && static_cast<NameExpr*>(x)->resolved &&
-           static_cast<NameExpr*>(x)->resolved->kind == NodeKind::ParamDecl;
-  };
+  // (`static_cast<const Text&>(n)`: a temporary, which ends with the function's statement)
+  if (Expr* operand = referenceCastOperand(e); operand && referenceCast(e->ty, operand, e) == ReferenceCast::Converts)
+    return false;
   switch (e->kind)
   {
     case NodeKind::ParenExpr:
@@ -911,9 +922,9 @@ auto codegen::Emitter::trivialExpression(Expr* e, FunctionDecl* def, int depth) 
         return false;
       P op = P(u->op);
       if (op == P::PlusPlus || op == P::MinusMinus)
-        return !parameter(u->operand) && trivialExpression(u->operand, def, depth + 1); // `++this->count`
+        return !namesParameter(u->operand) && trivialExpression(u->operand, def, depth + 1); // `++this->count`
       if (op == P::Amp)
-        return !parameter(u->operand) && trivialExpression(u->operand, def, depth + 1); // `&this->items[i]`
+        return !namesParameter(u->operand) && trivialExpression(u->operand, def, depth + 1); // `&this->items[i]`
       if (op != P::Bang && op != P::Minus && op != P::Plus && op != P::Tilde && op != P::Star)
         return false;
       return trivialExpression(u->operand, def, depth + 1);
@@ -926,7 +937,7 @@ auto codegen::Emitter::trivialExpression(Expr* e, FunctionDecl* def, int depth) 
       P op = P(b->op);
       if (op == P::DotStar || op == P::ArrowStar || op == P::Comma)
         return false;
-      if (isAssignment(op) && parameter(b->lhs))
+      if (isAssignment(op) && namesParameter(b->lhs))
         return false; // a parameter is only read
       return trivialExpression(b->lhs, def, depth + 1) && trivialExpression(b->rhs, def, depth + 1);
     }
@@ -1353,7 +1364,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   // before the last argument given: emitted here as a default left out at the end is, so never inlined as written.
   bool defaultsBetween = std::any_of(callArgs.begin(), callArgs.end(), [](Expr* e)
                                      { return e && (e->kind == NodeKind::DefaultArgumentExpr || e->kind == NodeKind::PackElementExpr); });
-  if (indirect.empty() && sh.inlineTrivial && leading.empty() && !emitted && !isCheckedCall(callArgs, at) && !defaultsBetween)
+  const bool made = madeArgument.argument && std::find(callArgs.begin(), callArgs.end(), madeArgument.argument) != callArgs.end();
+  if (indirect.empty() && sh.inlineTrivial && leading.empty() && !emitted && !isCheckedCall(callArgs, at) && !defaultsBetween && !made)
   {
     if (std::optional<Value> v = inlinedIdentity(f, args, callArgs, at))
       return *v;
@@ -1600,6 +1612,8 @@ auto codegen::Emitter::defaultedCall(FunctionDecl* f, const Ty* classTy, const s
   {
     if (args.size() != 1)
       unsupported(at, "a defaulted function with " + std::to_string(args.size()) + " arguments");
+    if (args[0] == madeArgument.argument)
+      return defaultedOperation(f, t, thisArg, madeArgument.text.substr(4), at); // (`ptr` and its address)
     // A value of another type, neither t nor a class derived from it, for an assignment or a
     // comparison (`n = "abc"`, `m = String("def")` through Name's implicit constructors,
     // `fixedPoint == 0`): made a temporary of t first, the value evaluated once.
@@ -1612,6 +1626,19 @@ auto codegen::Emitter::defaultedCall(FunctionDecl* f, const Ty* classTy, const s
     bool list = args[0]->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(args[0])->text; // (a Text's packed arguments are no list)
     if (((argTy && argTy->isKnown() && !related) || list) && !(f->flags & (DF_Constructor | DF_Destructor)) && isClass(t))
     {
+      if (!list && isClass(argTy) && !types.isDependent(argTy) && f->params.size() == 1)
+      {
+        // (what a conversion function refers to is assigned from, or compared with, where it is: `text = wrapper;`)
+        const TemplateArgs classArgs = global.classArgsOf(t);
+        const Ty* parameter = nullptr;
+        {
+          ArgsScope scope(*this, &classArgs);
+          parameter = declType(f->params[0]);
+        }
+        if (parameter && parameter->isReference())
+          if (std::optional<std::string> bound = boundByConversion(parameter, args[0], false, at))
+            return defaultedOperation(f, t, thisArg, *bound, at);
+      }
       std::string tmp = newObjectSlot(t, at);
       Expr* one = args[0];
       constructInto(tmp, t, Span<Expr*>{&one, 1}, at);
@@ -1962,7 +1989,10 @@ auto codegen::Emitter::braceScalar(BraceInitExpr* list, const Ty* t, Node* at) -
     return {t->kind == TyKind::Float ? floatConstant(0, t->bits) : t->kind == TyKind::Vector ? "zeroinitializer" : "0", t};
   }
   if (list->args.size() == 1 && list->designators.empty())
-    return convert(rvalue(list->args[0]), t, at);
+  {
+    Value v = rvalue(list->args[0]);
+    return convert(v, t, at, false, isClass(v.ty) ? ConversionContext::Copy : ConversionContext::Unknown);
+  }
   unsupported(at, "a brace list of " + std::to_string(list->args.size()) + " values as a value of " + types.toString(t, &symbols));
 }
 
@@ -2025,6 +2055,8 @@ auto codegen::Emitter::argumentCopy(const Ty* pt, const std::string& addr, Node*
 
 auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::string
 {
+  if (arg && arg == madeArgument.argument)
+    return madeArgument.text;
   if (pt && types.unqualified(pt)->kind == TyKind::Void)
   {
     // A void parameter (design.md 8.5, void as a value): the argument evaluated, the value LLVM's empty struct.
@@ -2033,6 +2065,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
   }
   if (arg->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(arg)->text)
     return "ptr " + textTemporary(static_cast<BraceInitExpr*>(arg), at); // a Text parameter's packed arguments (design.md 14)
+  arg = boundListElement(arg, pt, at); // `Label l{{name}, 5};` with a `const Text& text`: name itself, not a copy of it
   if (pt && pt->isReference())
   {
     // A temporary binds a const lvalue reference or an rvalue reference, never a `T&` ([dcl.init.ref]
@@ -2094,20 +2127,12 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       }
       if (argTy && isClass(cls) && isClass(argTy) && classKey(argTy) != classKey(cls) && !isOrDerivesFrom(argTy, cls, at))
       {
+        // `f(view)` with `f(const String&)`, `f(lowercase)` through `operator const String&()`
+        if (std::optional<std::string> bound = boundByConversion(pt, arg, false, at))
+          return "ptr " + *bound;
+        refuseTemporary(("an argument of type " + types.toString(argTy, &symbols)).c_str());
         if (typedUnionOf(cls, at))
-        {
-          refuseTemporary(("an argument of type " + types.toString(argTy, &symbols)).c_str());
           return "ptr " + convertedTemporary(cls, arg, at); // `report(Patrolling{3})` with `report(const AIState&)`
-        }
-        if (conversionOperator(argTy, types.unqualified(cls), at))
-          return "ptr " + convert(rvalue(arg), types.unqualified(cls), at).text; // `f(lowercase)` through `operator const String&()`
-        // (the argument as overload resolution sees it: an lvalue binds a constructor template's `T&`;
-        // a constructor inherited with `using Base::Base;` converts too, as the resolver ranks it)
-        if (constructorFor(cls, Span<Expr*>{&arg, 1}, at) || global.converts(argumentType(arg, arg->ty, types), types.unqualified(cls)))
-        {
-          refuseTemporary(("an argument of type " + types.toString(argTy, &symbols)).c_str());
-          return "ptr " + convertedTemporary(cls, arg, at); // `f(view)` with `f(const String&)`
-        }
       }
       Value o = rvalue(arg);
       if (o.ty && o.ty->kind == TyKind::Vector && isClass(cls) && (cls->isConst || pt->kind == TyKind::RRef))
@@ -2129,15 +2154,11 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       {
         if (baseAddress(o.ty, types.stripRef(pt), o.text, addr, at))
           return "ptr " + addr;
-        // Fallback: try implicit constructor of the target class (e.g. Optional(const T&)
-        // when passing T where const Optional<T>& is expected).
-        if (constructorFor(cls, Span<Expr*>{&arg, 1}, at))
-        {
-          refuseTemporary(("an argument of type " + types.toString(o.ty, &symbols)).c_str());
-          return "ptr " + convertedTemporary(cls, arg, at);
-        }
-        if (conversionOperator(o.ty, types.unqualified(cls), at))
-          return "ptr " + convert(o, types.unqualified(cls), at).text;
+        // (an object whose class the checker left open)
+        std::optional<std::string> bound;
+        withObjectAt(o.text, o.ty, o.isTemporary || (arg->ty && arg->ty->kind == TyKind::RRef), at, [&](Expr* object) { bound = boundByConversion(pt, object, false, at); });
+        if (bound)
+          return "ptr " + *bound;
         unsupported(at, "binding an unrelated class to a reference (" + types.toString(o.ty, &symbols) + " to " + types.toString(pt, &symbols) + ")");
       }
       requireSameClosure(o.ty, cls, true, at); // (`take(l2)` with `take(const decltype(l1)&)`)
@@ -2155,13 +2176,16 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       append(fn, "  store ptr ", fp.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
     }
+    if (std::optional<std::string> bound = boundByConversion(pt, arg, false, at))
+      return "ptr " + *bound; // (an object of a class: what a conversion function of it gives)
     // `const double&` given an int (`Constant(const double&)` built from 2): the reference
     // binds a temporary of its own type holding the converted value, never the int itself.
     // A bit-field (UnitTest's `const Actual&` given TreeData's `progress : 4`) the same: it has no
     // address of its own, and its storage unit's address read the neighbouring fields with it.
     const Ty* argTy = arg->ty && arg->ty->isKnown() && !types.isDependent(arg->ty) ? types.unqualified(types.stripRef(arg->ty)) : nullptr;
     if (argTy && argTy->isKnown() && (referenced->isConst || pt->kind == TyKind::RRef) && types.unqualified(referenced)->isKnown() &&
-        !types.isDependent(referenced) && (argTy != types.unqualified(referenced) || bindsBitField(arg)) && arg->kind != NodeKind::BraceInitExpr)
+        !types.isDependent(referenced) && (bindsBitField(arg) || (argTy != types.unqualified(referenced) && !refersToOperand(referenced, arg))) &&
+        arg->kind != NodeKind::BraceInitExpr)
     {
       const Ty* to = types.unqualified(referenced);
       Value v = convert(rvalue(arg), to, at);
@@ -2169,25 +2193,6 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       append(allocas, "  ", slot, " = alloca ", llType(to, at), "\n");
       append(fn, "  store ", llType(to, at), " ", v.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
-    }
-    // A class whose conversion operator gives an lvalue of T (ValueComparePointer's `operator T*&()`
-    // for an `Image*&`): that lvalue, as C++ binds it ([dcl.init.ref] 5.1.2). Until 2026-11-05 the
-    // object's own address was passed, right only while the member it returns was its first.
-    if (!takesTemporary && argTy && isClass(argTy))
-    {
-      const Ty* owner = nullptr;
-      TemplateArgs opArgs;
-      // (of the operators giving a non-const lvalue, the argument as it is: `f(b)` for an f(int&) takes `operator int&()`
-      // beside `operator int() &`)
-      const Ty* given = argumentType(arg, arg->ty, types);
-      if (FunctionDecl* op = conversionOf(given && given->isReference() ? given : given ? types.rref(given) : argTy, types.unqualified(referenced),
-                                          GlobalScope::ConversionKind::ToLvalue, false, at, &owner, &opArgs))
-      {
-        const Ty* returned = conversionReturns(op, owner);
-        if (returned && returned->kind == TyKind::LRef && !types.stripRef(returned)->isConst &&
-            types.unqualified(types.stripRef(returned)) == types.unqualified(referenced))
-          return "ptr " + callConversion(op, argTy, owner, lvalue(arg), at, &opArgs, true).text;
-      }
     }
     if (argTy && argTy->kind == TyKind::Function && types.unqualified(referenced)->kind == TyKind::Function)
       return "ptr " + convert(rvalue(arg), types.pointer(types.unqualified(referenced)), at).text; // (`void (&)()` given a noexcept one)
@@ -2241,45 +2246,17 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       // InitializerList constructor first (`take({Caps::Color, Caps::Light})`), then the fields.
       std::string copy = newObjectSlot(pt, at);
       Expr* one = arg;
-      constructInto(copy, pt, Span<Expr*>{&one, 1}, at);
+      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true); // (a copy-initialization, as one from the value itself)
       return parameter(copy);
     }
     const Ty* argTy = arg->ty && arg->ty->isKnown() && !types.isDependent(arg->ty) ? types.stripRef(arg->ty) : nullptr;
-    if (argTy && isClass(pt) && (!isClass(argTy) || (classKey(argTy) != classKey(pt) &&
-                                                     !isOrDerivesFrom(argTy, pt, at) &&
-                                                     !conversionOperator(argTy, types.unqualified(pt), at))))
+    if (argTy && isClass(pt) && (!isClass(argTy) || classKey(argTy) != classKey(pt) || constructorTakesObject(pt, arg, at, true)))
     {
-      // Through a converting constructor (a typed union: from an alternative's value); the
-      // callee destroys the parameter.
+      // A value of another type, or an object of the class that a constructor template takes better than the copy or move
+      // constructor (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`, of a non-const a): the parameter is
+      // initialized as `W c = a;` is (a typed union: from an alternative's value). The callee destroys it.
       std::string copy = newObjectSlot(pt, at);
-      Expr* one = arg;
-      if (typedUnionOf(pt, at))
-        initializeFrom(copy, pt, arg, at);
-      else
-        constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true); // (an argument copy-initializes its parameter)
-      return parameter(copy);
-    }
-    if (constructorTakesObject(pt, arg, at, true))
-    {
-      // An object of the class or of a derived class that a constructor template takes better than the copy or move
-      // constructor (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`, of a non-const a or of any object of
-      // a class derived from W): that constructor makes the parameter, as `W c(a)` runs it (constructorTakesObject).
-      std::string copy = newObjectSlot(pt, at);
-      Expr* one = arg;
-      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
-      return parameter(copy);
-    }
-    if (argTy && isClass(argTy) && isClass(pt) && classKey(argTy) != classKey(pt))
-    {
-      // An object of a derived class, its base's part copied (`take(makePage())`, one that ends: moved), or of one with a
-      // conversion function, whose result alone says which: `take(move(holder))` copies what an `operator const Text&()`
-      // refers to, as `Text t = move(holder);` does.
-      std::string copy = newObjectSlot(pt, at);
-      Expr* one = arg;
-      if (typedUnionOf(pt, at))
-        constructFromConversion(copy, pt, arg, false, at);
-      else
-        constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
+      initializeFrom(copy, pt, arg, at, ConversionContext::Copy);
       return parameter(copy);
     }
     Value v = rvalue(arg);
@@ -2443,56 +2420,46 @@ auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner, cons
   return fnTy ? fnTy->inner : nullptr;
 }
 
-auto codegen::Emitter::lvalueByConversion(Expr* value, const Ty* have, const Ty* referenced, Node* at, bool explicitCast) -> std::optional<std::string>
+auto codegen::Emitter::listedObject(Expr* init) -> Expr*
 {
-  const Ty* owner = nullptr;
-  TemplateArgs opArgs;
-  const Ty* want = types.unqualified(referenced);
-  const Ty* given = argumentType(value, value->ty, types);
-  // (a non-const reference binds only what an operator giving a non-const lvalue gives: `int& r(b);` takes `operator int&()`
-  // beside `operator int()`)
-  FunctionDecl* op = conversionOf(given && given->isReference() ? given : given ? types.rref(given) : have, want,
-                                  referenced->isConst ? GlobalScope::ConversionKind::ToType : GlobalScope::ConversionKind::ToLvalue, explicitCast, at, &owner, &opArgs);
-  const Ty* returned = op ? conversionReturns(op, owner) : nullptr;
-  if (!returned || returned->kind != TyKind::LRef || (types.stripRef(returned)->isConst && !referenced->isConst) ||
-      types.unqualified(types.stripRef(returned)) != want)
-    return std::nullopt;
-  return callConversion(op, have, owner, rvalue(value).text, at, &opArgs, true).text;
+  auto* list = init && init->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(init) : nullptr;
+  Expr* only = list && !list->text && list->args.size() == 1 && list->designators.empty() ? list->args[0] : nullptr;
+  const Ty* t = only && only->kind != NodeKind::BraceInitExpr && only->ty && only->ty->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(only->ty))) : nullptr;
+  return t && isClass(t) && !types.isDependent(t) ? only : nullptr;
 }
 
-auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node* at, const std::function<std::string(const Ty*)>& makeSlot, bool listInit,
-                                             bool directList) -> std::string
+auto codegen::Emitter::refersToOperand(const Ty* referenced, Expr* e) -> bool
 {
-  auto scalar = [](const Ty* t)
-  {
-    return t->kind == TyKind::Bool || t->kind == TyKind::Char || t->kind == TyKind::Int || t->kind == TyKind::Float ||
-           t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr;
-  };
+  return e->ty && e->ty->isKnown() && !types.isDependent(e->ty) && (isLvalueExpression(e) || e->ty->isReference() || isXvalueMember(e)) && !bindsBitField(e) &&
+         types.referenceCompatible(types.stripRef(e->ty), referenced);
+}
+
+auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node* at, bool direct, bool kept) -> std::string
+{
+  if (std::optional<std::string> bound = boundByConversion(refTy, value, direct, at, nullptr, kept))
+    return *bound; // (an object of a class: what a conversion function of it gives)
   const Ty* referenced = types.stripRef(refTy);
   const Ty* want = types.unqualified(referenced);
   const Ty* have = value->ty && value->ty->isKnown() && !types.isDependent(value->ty) ? types.unqualified(types.stripRef(value->ty)) : nullptr;
+  if (value->kind == NodeKind::BraceInitExpr && want->isKnown() && !types.isDependent(want) && want->isScalar() && (refTy->kind == TyKind::RRef || referenced->isConst))
+  {
+    // `const i32& r{};`, `Bound b{{}};`: the temporary that the list initializes ([dcl.init.list] 3.10)
+    const std::string slot = temporarySlot(want, kept, at);
+    initializeFrom(slot, want, value, at);
+    return slot;
+  }
   requireSameClosure(have, want, true, at); // (`const decltype(l1)& r = l2;`: an error, never l2 bound as l1)
-  // (the object as it is: a const one calls a const conversion function only, `const int& r(k);`
-  // never k's non-const `operator int&()`; until 2026-11-08 the object was taken as non-const)
-  const Ty* object = have && isClass(have) ? types.stripRef(value->ty) : have;
-  // (and its value category, which a ref-qualified one tells apart: `int&& r(b);` of an lvalue b never calls `operator double() &&`)
-  const Ty* chooser = object;
-  if (have && isClass(have))
-    if (const Ty* a = argumentType(value, value->ty, types))
-      chooser = a->isReference() ? a : types.rref(a);
-  // A temporary of the referenced type holding the value, converted (`const double& r{object};` by an explicit
-  // `operator double()` too, as clang does).
-  bool explicitToo = directList && have && isClass(have);
+  // A temporary of the referenced type holding the value, converted.
   auto temporary = [&]
   {
-    Value converted = convert(rvalue(value), want, at, explicitToo);
-    std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
+    Value converted = convert(rvalue(value), want, at, direct && have && isClass(have));
+    std::string slot = temporarySlot(want, kept, at);
     append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
     return slot;
   };
   // `const uint8_t& bound = data.progress;`: a temporary holding the bit-field's value, as C++
   // binds it (the field has no address; its storage unit's holds its neighbours too).
-  if (bindsBitField(value) && want->isKnown() && !types.isDependent(want) && scalar(want))
+  if (bindsBitField(value) && want->isKnown() && !types.isDependent(want) && want->isScalar())
   {
     // (a non-const lvalue reference binds no bit-field, [dcl.init.ref] 5: until 2026-12-21 `u16& r = e.bits; r = 7;` changed
     // a temporary, silently)
@@ -2500,33 +2467,6 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
       fail(at, "the reference of type " + types.toString(refTy, &symbols) + " given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, "
                    "[dcl.init.ref] 5), and it would change a temporary of its value");
     return temporary();
-  }
-  // `int& r = object;`, `const int& r = object;`: the lvalue its conversion operator gives, else a
-  // temporary of what it gives by value. (Until 2026-11-06 the object's own address, read as an
-  // int: its first member's value, or the bytes of a double.)
-  if (have && isClass(have) && want->isKnown() && !types.isDependent(want))
-  {
-    // An rvalue reference binds no lvalue a conversion function gives: of a class with `operator
-    // int&()` and `operator float()`, `int&& r(object);` binds a temporary of the float made an int,
-    // as clang does (until 2026-11-08 the int& one's object).
-    // A list's element initializes a temporary as `int t = object;` would, by any conversion function.
-    if (refTy->kind == TyKind::RRef && scalar(want))
-    {
-      const Ty* owner = nullptr;
-      TemplateArgs opArgs;
-      if (FunctionDecl* op = conversionOf(chooser, want, listInit ? GlobalScope::ConversionKind::ToType : GlobalScope::ConversionKind::ToValue, explicitToo, at, &owner,
-                                          &opArgs))
-      {
-        Value converted = convert(callConversion(op, object, owner, rvalue(value).text, at, &opArgs), want, at);
-        std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
-        append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
-        return slot;
-      }
-    }
-    if (std::optional<std::string> bound = lvalueByConversion(value, object, referenced, at, explicitToo))
-      return *bound;
-    if (scalar(want) && (refTy->kind == TyKind::RRef || referenced->isConst))
-      return temporary();
   }
   // `int (&r)(double) = twice;`: the function a pointer to it would be given. A reference to a noexcept
   // function binds only a noexcept one, as such a pointer takes only one.
@@ -2542,43 +2482,228 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
                    ": its pointer is a temporary, which only a const or an rvalue reference binds");
     return temporary();
   }
-  // A class object no conversion function binds a reference to a scalar through is no such object (`int& r(object);`
-  // with no `operator int&()` it takes): an error, never the reference bound to the object itself (until 2026-11-08
-  // `int& x(a);` with an explicit `operator int&()` bound x to a, the bytes of its first member read as the int).
-  if (have && isClass(have) && want->isKnown() && !types.isDependent(want) && scalar(want))
+  if (have && isClass(have) && want->isKnown() && !types.isDependent(want) && !isLambda(want))
+  {
+    // (an enumeration's own constructor may take the object)
+    if (global.enumWithConstructors(want) && (refTy->kind == TyKind::RRef || referenced->isConst))
+      return temporary();
+    // A class object no conversion function binds a reference to a scalar through is no such object (`int& r(object);`
+    // with no `operator int&()` it takes): an error, never the reference bound to the object itself (until 2026-11-08
+    // `int& x(a);` with an explicit `operator int&()` bound x to a, the bytes of its first member read as the int).
     fail(at, "the reference of type " + types.toString(refTy, &symbols) + " given an object of " + types.toString(have, &symbols) +
                  ": none of its conversion functions gives what the reference binds");
+  }
   // `const char (&r)[6] = "hello";`: the literal's characters, whose address its value (a pointer to the first) is. Until
   // 2026-11-22 the reference bound a temporary holding that pointer, and `r[1]` read the pointer's bytes, silently.
   if (have && have->kind == TyKind::Pointer && want->kind == TyKind::Array && stringLiteralArray(value, value->ty, types))
     return rvalue(value).text;
-  if (!have || have == want || !have->isKnown() || !want->isKnown() || types.isDependent(want) || !scalar(want) || !scalar(have))
-    return lvalue(value);
+  // A value that is no object (`static const i32& r = 5;`): its temporary outlives this function, or would.
+  if (kept && (!extendingStatic.empty() || extendingInConstructor) && have == want && !isAggregate(want) && want->kind != TyKind::Array &&
+      !isLvalueExpression(value) && !value->ty->isReference() && !isXvalueMember(value) && boundObjects(value).empty())
+    return temporary();
+  if (!have || have == want || !have->isKnown() || !want->isKnown() || types.isDependent(want) || !want->isScalar() || !have->isScalar() ||
+      refersToOperand(referenced, value))
+    return boundPlace(value, kept); // (`const i32* const& r = p;` of an `i32* p`: p itself)
   if (refTy->kind == TyKind::LRef && !referenced->isConst)
   {
     // (C++ binds no other type to a non-const lvalue reference; `long&` to an int is one
     // representation.)
-    if (llType(have, at) != llType(want, at))
+    if (llType(have, at) != llType(want, at) || have->kind == TyKind::Pointer || have->kind == TyKind::MemberPointer)
       unsupported(at, "binding " + types.toString(refTy, &symbols) + " to a value of type " + types.toString(have, &symbols));
-    return lvalue(value);
+    return boundPlace(value, kept);
   }
   return temporary();
 }
 
-auto codegen::Emitter::convertedTemporary(const Ty* cls, Expr* arg, Node* at) -> std::string
+auto codegen::Emitter::boundByConversion(const Ty* t, Expr* e, bool direct, Node* at, Value* whole, bool kept) -> std::optional<std::string>
+{
+  using By = GlobalScope::ObjectFrom::By;
+  const Ty* cls = types.unqualified(types.stripRef(t));
+  const bool toClass = isClass(cls);
+  Value object;
+  auto temporary = [&](const Ty* made)
+  {
+    object = {temporarySlot(made, kept, at), made, true};
+    return object.text;
+  };
+  auto number = [&](const Value& given)
+  {
+    const Value value = convert(given, cls, at, direct);
+    append(fn, "  store ", llType(cls, at), " ", value.text, ", ptr ", temporary(cls), "\n");
+  };
+  if (!toClass)
+  {
+    // `const i32& r{wrapper};`: a temporary, which the list initializes, whatever the function refers to ([dcl.init.list] 3.10).
+    Expr* listed = listedObject(e);
+    const Ty* have = listed ? listed->ty : e->ty;
+    have = have && have->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(have))) : nullptr;
+    if (!have || !isClass(have) || types.isDependent(have) || !cls->isKnown() || types.isDependent(cls) || isLambda(cls))
+      return std::nullopt;
+    if (listed && (t->kind == TyKind::RRef || types.stripRef(t)->isConst))
+    {
+      number(rvalue(listed));
+      if (whole)
+        *whole = object;
+      return object.text;
+    }
+    e = listed ? listed : e;
+  }
+  const GlobalScope::ObjectFrom from = referenceFromOf(t, argumentType(e, withCurrentArgs(e->ty), types), direct, at);
+  if (from.by == By::Nothing)
+    return std::nullopt;
+  if (from.by == By::Ambiguous && !toClass)
+    fail(at, "the conversion of " + types.toString(types.unqualified(types.stripRef(e->ty)), &symbols) + " to " + types.toString(cls, &symbols) +
+                 " is ambiguous: more than one of its conversion operators converts to it equally well");
+  if (from.by != By::Conversion)
+  {
+    constructBy(temporary(cls), cls, e, from, at, true);
+    ownTemporary(object.text, object.ty, kept, at);
+  }
+  else
+  {
+    if (!direct && (from.function->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)
+      noteImplicitUse(from.function->file, from.function->token, locationOf(at, currentFile, false));
+    const Value source = rvalue(e);
+    const Ty* owner = canonicalClass(from.in, at);
+    if (const bool refers = GlobalScope::refersTo(t, from.result, types); refers || !toClass)
+    {
+      const Value given = callConversion(from.function, source.ty, owner, source.text, at, &from.args, refers && !toClass);
+      if (refers)
+        object = {given.text, toClass ? given.ty : cls};
+      else
+        number(given);
+    }
+    else if (const Ty* made = types.unqualified(from.result); returnsInMemory(made))
+    {
+      const std::string slot = temporary(made);
+      if (callConversion(from.function, source.ty, owner, source.text, at, &from.args, false, slot).text != slot)
+        unsupported(at, "a conversion function's " + types.toString(made, &symbols) + " result built somewhere else than the temporary a reference binds");
+      ownTemporary(object.text, object.ty, kept, at);
+    }
+    else
+    {
+      const Value value = callConversion(from.function, source.ty, owner, source.text, at, &from.args);
+      moveTemporary(temporary(made), value, made, at);
+      ownTemporary(object.text, object.ty, kept, at);
+    }
+  }
+  std::string address = object.text;
+  if (toClass && classKey(object.ty) != classKey(cls) && !baseAddress(object.ty, cls, object.text, address, at))
+    unsupported(at, "a conversion function's " + types.toString(object.ty, &symbols) + " result without the base " + types.toString(cls, &symbols));
+  if (whole)
+    *whole = object;
+  return address;
+}
+
+auto codegen::Emitter::castToReference(Expr* cast, Expr* operand) -> std::optional<std::string>
+{
+  const Ty* t = cast->ty && cast->ty->isReference() ? types.unqualified(types.stripRef(cast->ty)) : nullptr;
+  const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
+  if (!t || !from || !t->isKnown() || !from->isKnown() || types.isDependent(t) || types.isDependent(from) || isLambda(t))
+    return std::nullopt;
+  const bool kept = std::find(extendingObjects.begin(), extendingObjects.end(), cast) != extendingObjects.end();
+  if (isClass(from))
+  {
+    if (isClass(t) && (isOrDerivesFrom(from, t, cast) || isOrDerivesFrom(t, from, cast)))
+      return std::nullopt;
+    std::optional<std::string> address;
+    {
+      Restore objects(extendingObjects);
+      extendingObjects.clear(); // (the object converted is the statement's)
+      address = boundByConversion(cast->ty, operand, true, cast, nullptr, kept);
+    }
+    if (!address && !isClass(t) && cast->kind == NodeKind::NamedCastExpr)
+      return scalarReferenceTarget(cast->ty, operand, cast, true, kept); // (its error, or an enumeration's constructor)
+    return address;
+  }
+  if (isClass(t))
+    return castConstructs(cast->ty, operand, cast) ? std::optional<std::string>(convertedTemporary(t, operand, cast, kept)) : std::nullopt;
+  if (!t->isScalar() || !from->isScalar())
+    return std::nullopt;
+  // `(const i32*&)p` of an `i32*`: a const_cast, p itself ([expr.cast] 4)
+  if (cast->kind != NodeKind::NamedCastExpr)
+    return from != t && types.similar(from, t) && !bindsBitField(operand) && (isLvalueExpression(operand) || operand->ty->isReference() || isXvalueMember(operand))
+             ? std::optional<std::string>(boundPlace(operand, kept))
+             : std::nullopt;
+  // `static_cast<const f64&>(count)`: what `const f64& r(count);` is bound to ([expr.static.cast] 4), and `static_cast<T&&>(x)` of
+  // a T, x itself (3).
+  return refersToOperand(types.stripRef(cast->ty), operand) ? boundPlace(operand, kept) : scalarReferenceTarget(cast->ty, operand, cast, true, kept);
+}
+
+auto codegen::Emitter::namedByCast(Expr* cast, Expr* operand) -> std::optional<std::string>
+{
+  if (isPackExpansion(operand))
+  {
+    // `T(forward<Args>(args)...)`: the pack's one element
+    Expr* pattern = static_cast<UnaryExpr*>(operand)->operand;
+    if (const size_t count = packElementCount(pattern, cast); count != 1)
+      fail(cast, "a " + types.toString(cast->ty, &symbols) + " made of a pack of " + std::to_string(count) + " elements: a reference is bound to one object");
+    std::optional<std::string> address;
+    forEachPackElement(pattern, cast, [&](size_t) { address = namedByCast(cast, pattern); });
+    return address;
+  }
+  if (referenceCast(cast->ty, operand, cast) != ReferenceCast::Converts)
+    return lvalue(operand);
+  return castToReference(cast, operand);
+}
+
+auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
+{
+  if (isPackExpansion(operand))
+  {
+    Expr* pattern = static_cast<UnaryExpr*>(operand)->operand;
+    if (const size_t count = packElementCount(pattern, cast); count != 1)
+      fail(cast, "a " + types.toString(cast->ty, &symbols) + " made of a pack of " + std::to_string(count) + " elements: a reference is bound to one object");
+    Value value;
+    forEachPackElement(pattern, cast, [&](size_t) { value = valueByCast(cast, pattern); });
+    return value;
+  }
+  const Ty* t = types.stripRef(cast->ty);
+  if (types.unqualified(t)->kind == TyKind::Array)
+    return load(lvalue(cast), cast->ty, cast); // `(A&&)a` of an array: the array the operand names, as static_cast's
+  if (referenceCast(cast->ty, operand, cast) == ReferenceCast::Reinterprets)
+  {
+    // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
+    // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
+    // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.
+    std::string addr = lvalue(operand);
+    return isAggregate(t) ? Value{addr, t} : load(addr, t, cast);
+  }
+  if (std::optional<std::string> address = castToReference(cast, operand))
+    return isAggregate(t) ? Value{*address, types.unqualified(t)} : load(*address, t, cast);
+  return explicitConvert(rvalue(operand), cast->ty, cast);
+}
+
+auto codegen::Emitter::namedByList(Expr* cast, Expr* list) -> std::string
+{
+  const bool kept = std::find(extendingObjects.begin(), extendingObjects.end(), cast) != extendingObjects.end();
+  Expr* init = boundInitializer(list, cast->ty, cast);
+  Restore objects(extendingObjects);
+  extendingObjects.clear(); // (referenceTarget's own, of the element)
+  return referenceTarget(cast->ty, init, true, kept, cast, "variable");
+}
+
+auto codegen::Emitter::castConstructs(const Ty* to, Expr* operand, Node* at) -> bool
+{
+  const Ty* referenced = types.stripRef(to);
+  const Ty* t = types.unqualified(referenced);
+  return (to->kind == TyKind::RRef || referenced->isConst) && isClass(t) && !types.isDependent(t) && !declaredOnly(t) && operand->ty && operand->ty->isKnown() &&
+         (typedUnionOf(t, at) || findConstructor(t, {argumentType(operand, operand->ty, types)}, at, {}, true));
+}
+
+auto codegen::Emitter::convertedTemporary(const Ty* cls, Expr* arg, Node* at, bool kept) -> std::string
 {
   const Ty* source = arg->ty ? types.stripRef(arg->ty) : nullptr;
   if (arg->kind != NodeKind::BraceInitExpr && (!source || !source->isKnown()))
     unsupported(at, "converting a value of unknown type to " + types.toString(cls, &symbols)); // (not the copy constructor, again and again)
   Expr* one = arg;
   // The resolver already enforces explicit-ness during overload resolution; codegen trusts it.
-  std::string tmp = newObjectSlot(cls, at);
+  std::string tmp = temporarySlot(cls, kept, at);
   if (typedUnionOf(cls, at) && arg->kind != NodeKind::BraceInitExpr)
-    initializeFrom(tmp, cls, arg, at); // a typed union from an alternative's value (design.md 8.5)
+    initializeFrom(tmp, cls, arg, at, ConversionContext::Copy); // a typed union from an alternative's value (design.md 8.5)
   else
-    constructInto(tmp, cls, Span<Expr*>{&one, 1}, at, false, arg->kind != NodeKind::BraceInitExpr); // (a copy-initialization: `f(2.5)` for an f(C&&)
-  // takes `implicit C(int)` over `C(double)`; until 2026-11-08 the best of every constructor)
-  if (needsDestruction(cls, at))
-    statementTemps.push_back({tmp, cls});
+    constructInto(tmp, cls, Span<Expr*>{&one, 1}, at, false, true); // (a copy-initialization: `f(2.5)` for an f(C&&) takes
+  // `implicit C(int)` over `C(double)`; until 2026-11-08 the best of every constructor)
+  ownTemporary(tmp, cls, kept, at);
   return tmp;
 }

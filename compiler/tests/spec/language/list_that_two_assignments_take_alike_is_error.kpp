@@ -1,0 +1,88 @@
+// spec: a list that makes both the parameter of an assignment operator and an object for the implicit assignment, none the better, is an error, and so is `{}` for two operators that take a pointer; an object that converts to both is one too ([expr.ass] 10, [over.ics.rank] 3)
+// factorio: `label = view` of a LabelString, written `label = LabelString(view)`; until 2026-12-23 the class's own operator was called, silently
+// error: list_that_two_assignments_take_alike_is_error.kpp:59: error: the assignment to Box is ambiguous: its operator=
+// error: list_that_two_assignments_take_alike_is_error.kpp:66: error: the assignment to Box is ambiguous: its operator=
+// error: list_that_two_assignments_take_alike_is_error.kpp:73: error: the operator = on Named and {} is ambiguous between Named&(const char*)
+// error: list_that_two_assignments_take_alike_is_error.kpp:80: error: the assignment to Box is ambiguous: its operator=
+class Size
+{
+public:
+  implicit Size(i32 value) : value(value) {}
+  Size(i32 width, i32 height) : value(width * height) {}
+
+  i32 value;
+};
+
+class Box
+{
+public:
+  Box() {}
+  implicit Box(i32 area) : area(area) {}
+  Box(i32 width, i32 height) : area(width * height) {}
+
+  Box& operator=(Size size)
+  {
+    this.area = size.value * 1000;
+    return this;
+  }
+
+  i32 area = 1;
+};
+
+class Named
+{
+public:
+  Named& operator=(const char*)
+  {
+    this.kind = 1;
+    return this;
+  }
+
+  Named& operator=(const wchar_t*)
+  {
+    this.kind = 2;
+    return this;
+  }
+
+  i32 kind = 0;
+};
+
+struct Length
+{
+  implicit operator Size() const { return Size(3); }
+  implicit operator Box() const { return Box(3); }
+};
+
+i32 ofTwo()
+{
+  Box box;
+  box = {4, 5};
+  return box.area;
+}
+
+i32 ofOne()
+{
+  Box box;
+  box = {4};
+  return box.area;
+}
+
+i32 ofNone()
+{
+  Named named;
+  named = {};
+  return named.kind;
+}
+
+i32 ofObject(const Length& length)
+{
+  Box box;
+  box = length;
+  return box.area;
+}
+
+i32 main()
+{
+  std::println(ofTwo(), " ", ofOne(), " ", ofNone(), " ", ofObject(Length()));
+  return 0;
+}

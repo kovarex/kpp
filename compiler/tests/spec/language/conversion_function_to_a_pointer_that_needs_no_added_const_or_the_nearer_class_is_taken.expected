@@ -1,0 +1,5 @@
+untyped: the const cells, read: the const cells, written: the cells
+base: the nearer, const base: the nearer, void: the nearer
+as a condition: none, some, some
+as a bool: true, true
+before a null pointer: true

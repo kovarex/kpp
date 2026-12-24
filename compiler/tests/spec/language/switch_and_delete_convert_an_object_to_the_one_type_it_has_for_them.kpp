@@ -1,0 +1,120 @@
+// spec: `switch (object)` and `delete object` convert the object to the one integer, enumeration or pointer type that its implicit conversion functions give ([conv] 5), the function chosen for the object as it is, a const or `&&` one where it is const or a temporary; an unmarked one, which converts only where it is named, does not count; `delete` calls the pointed-to class's own `operator delete`; `new i32(object)` takes an unmarked `operator i32()` before an implicit one to another number
+// factorio: none; until 2026-12-23 `switch (object)` on a variable took an `operator i32() &&`, `delete object` passed over the class's own `operator delete`, `new i32(object)` took the implicit one, silently
+enum class Gear
+{
+  Low,
+  High
+};
+
+struct Lever
+{
+  implicit operator Gear() const { return Gear::High; }
+  operator i32() const { return 0; }
+};
+
+struct Counter
+{
+  implicit operator i32() & { return 1; }
+  implicit operator i32() && { return 2; }
+  implicit operator const i32&() const& { return this.held; }
+
+  i32 held = 3;
+};
+
+struct Item
+{
+  Item(i32 number) : number(number) {}
+  ~Item() { std::print("~Item ", this.number, " "); }
+
+  static void* operator new(usize size)
+  {
+    std::print("new ");
+    return ::operator new(size);
+  }
+
+  static void operator delete(void* place)
+  {
+    std::println("delete");
+    ::operator delete(place);
+  }
+
+  i32 number;
+};
+
+struct Owner
+{
+  implicit operator Item*() const { return this.item; }
+  operator i32*() const { return nullptr; }
+
+  Item* item;
+};
+
+struct Ratio
+{
+  implicit operator f64() const { return 2.5; }
+  operator i32() const { return 7; }
+};
+
+const char* gearOf(const Lever& lever)
+{
+  switch (lever)
+  {
+    case Gear::Low:
+      return "low";
+    case Gear::High:
+      return "high";
+  }
+}
+
+i32 ofVariable(Counter& counter)
+{
+  switch (counter)
+  {
+    case 1:
+      return 100;
+    case 2:
+      return 200;
+    default:
+      return 0;
+  }
+}
+
+i32 ofConstant(const Counter& counter)
+{
+  switch (counter)
+  {
+    case 3:
+      return 300;
+    default:
+      return 0;
+  }
+}
+
+i32 ofTemporary()
+{
+  switch (Counter())
+  {
+    case 2:
+      return 200;
+    default:
+      return 0;
+  }
+}
+
+i32 main()
+{
+  std::println("an enumeration: ", gearOf(Lever()));
+  Counter counter;
+  std::println("a variable, a constant, a temporary: ", ofVariable(counter), " ", ofConstant(counter), " ", ofTemporary());
+  const Owner owner{new Item(5)};
+  delete owner;
+  const Ratio ratio;
+  i32* parenthesized = new i32(ratio);
+  i32* braced = new i32{ratio};
+  f64* converted = new f64(ratio);
+  std::println("new: ", *parenthesized, " ", *braced, " ", *converted);
+  delete parenthesized;
+  delete braced;
+  delete converted;
+  return 0;
+}

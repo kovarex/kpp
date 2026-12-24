@@ -1,0 +1,75 @@
+// spec: a reference to a number given an object is bound to what a conversion function of it refers to where one gives an lvalue it can name, else, an rvalue reference, to what one gives as an rvalue, else to a temporary made of the best of all its functions; a direct initialization takes an unmarked function that gives the type itself, braces make a temporary of `{object}` ([dcl.init.ref] 5, [over.match.ref])
+// factorio: none; until 2026-12-23 an aggregate's member and a cast to `const i64&` read the object's own bytes as if they were the number, silently; clang and g++ take `const i64& direct(gauge);` and `i32&& copied{source};` differently
+struct Meter
+{
+  i32 count = 1;
+  i64 total = 2;
+
+  implicit operator const i32&() const { return this.count; }
+  implicit operator const i64&() const { return this.total; }
+};
+
+struct Gauge
+{
+  implicit operator i32() const { return 3; }
+  operator i64() const { return 4; }
+};
+
+struct Source
+{
+  i32 count = 5;
+
+  implicit operator i32&&() { return std::move(this.count); }
+};
+
+struct Holder
+{
+  const i32& count;
+  const i64& total;
+};
+
+struct EndHolder
+{
+  i32&& count;
+};
+
+i32 read(const i32& count, i32& changed)
+{
+  changed = 50;
+  return count;
+}
+
+i32 end(i32&& count) { return count; }
+
+i32 main()
+{
+  Meter meter;
+  const i32& named = meter;
+  const i64& total = meter;
+  const Holder holder{meter, meter};
+  meter.count = 10;
+  meter.total = 20;
+  std::println("named: ", named, " ", total, " ", holder.count, " ", holder.total);
+  std::println("read: ", read(meter, meter.count));
+
+  const Gauge gauge;
+  const i32& made = gauge;
+  const i64& widened = gauge;
+  const i64& direct(gauge);
+  const f64& fraction = gauge;
+  const Holder ofGauge{gauge, gauge};
+  std::println("made: ", made, " ", widened, " ", direct, " ", fraction, " ", ofGauge.count, " ", ofGauge.total, " ", end(gauge));
+
+  Source source;
+  i32&& ending = source;
+  const EndHolder ends{source};
+  i32&& copied{source};
+  source.count = 6;
+  std::println("ending: ", ending, " ", ends.count, " ", copied, " ", static_cast<i32&&>(source), " ", end(source));
+
+  i32 sum = 100;
+  sum += source;
+  sum -= gauge;
+  std::println("sum: ", sum, " ", static_cast<const i64&>(gauge), " ", static_cast<const i64&>(meter), " ", (const i32&)meter);
+  return 0;
+}

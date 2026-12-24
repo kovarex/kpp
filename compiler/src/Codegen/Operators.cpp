@@ -109,6 +109,46 @@ auto codegen::Emitter::bindsRightOperand(BinaryExpr* b, FunctionDecl* chosen) ->
   return types.isDependent(param) || types.unqualified(types.stripRef(param)) == rty;
 }
 
+auto codegen::Emitter::madeParameter(BinaryExpr* b) -> const Ty*
+{
+  FunctionDecl* f = recordedOperator(b);
+  const Ty* object = b->lhs->ty ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
+  if (!f || !object || !conditionHolds(f))
+    return nullptr;
+  const std::vector<const Ty*> operands = {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)};
+  const Ty* in = !b->calleeMember ? friendClass(f, operands, b) : object->kind == TyKind::Enum ? enumInstance(object) : isClass(object) ? declaringClass(object, f, b) : nullptr;
+  if (b->calleeMember && !in)
+    return nullptr;
+  TemplateArgs args = in ? global.classArgsOf(in) : TemplateArgs{};
+  if (!f->templateParams.empty())
+    global.deduceArgs(f, b->calleeMember ? std::vector<const Ty*>{operands[1]} : operands, args);
+  // The right operand's among the parameters, of which a pack (`operator=(Args&&... args)`) has one for each of its elements.
+  std::vector<const Ty*> parameters;
+  {
+    ArgsScope scope(*this, &args);
+    for (Decl* p : f->params)
+      if (const Ty* t = declType(p); t && t->kind == TyKind::Pack)
+        parameters.insert(parameters.end(), t->args.begin(), t->args.end());
+      else
+        parameters.push_back(t);
+  }
+  const size_t index = b->calleeMember ? 0 : 1;
+  const Ty* parameter = index < parameters.size() ? parameters[index] : nullptr;
+  if (!parameter || !parameter->isKnown() || types.isDependent(parameter))
+    return nullptr;
+  if (b->rhs->kind == NodeKind::BraceInitExpr)
+    return parameter;
+  const Ty* given = b->rhs->ty && b->rhs->ty->isKnown() && !types.isDependent(b->rhs->ty) ? types.unqualified(types.stripRef(b->rhs->ty)) : nullptr;
+  if (!given)
+    return nullptr;
+  const Ty* made = types.unqualified(types.stripRef(parameter));
+  if (!parameter->isReference())
+    return isAggregate(made) || isClass(given) || isLambda(given) ? parameter : nullptr;
+  if (isClass(made))
+    return isClass(given) && (classKey(given) == classKey(made) || isOrDerivesFrom(given, made, b)) ? nullptr : parameter;
+  return isClass(given) ? parameter : nullptr;
+}
+
 auto codegen::Emitter::fixedPlace(Expr* e) -> bool
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -992,6 +1032,12 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         if (!t || !t->isKnown())
           unsupported(c, "a call that did not resolve");
       }
+      if (Expr* operand = castByName(c, t))
+        return valueByCast(c, operand);
+      if (t->isReference() && c->args.size() == 1)
+        unsupported(c, "a call that did not resolve");
+      if (t->isReference())
+        fail(c, "a " + types.toString(t, &symbols) + " made of " + (c->args.empty() ? "no value" : "several values") + ": a reference is bound to one object");
       if (isClass(t))
       {
         std::string addr = sret.empty() ? newObjectSlot(t, c) : sret;

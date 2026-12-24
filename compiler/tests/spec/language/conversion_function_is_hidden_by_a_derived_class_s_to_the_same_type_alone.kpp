@@ -1,0 +1,77 @@
+// spec: a base's conversion function is hidden by one of a derived class to the same type alone, and `i32&`, `const i32&` and `i32` are three types ([class.conv.fct] 5): of those that are left the best is taken, whichever class declares it, in the program, in constants and by the traits
+// factorio: none; until 2026-12-23 a derived class's `operator i32&()` hid the base's `operator i32() const`, silently: a const object gave its base's i64
+struct Base
+{
+  constexpr implicit operator i32&() { return this.number; }
+  constexpr implicit operator i64() const { return 7; }
+
+  i32 number = 1;
+};
+
+struct Derived : Base
+{
+  constexpr implicit operator i32() const { return 2; }
+};
+
+struct ConstBase
+{
+  constexpr implicit operator i32() const { return 4; }
+  constexpr implicit operator i64() const { return 8; }
+
+  i32 number = 3;
+};
+
+struct WritableDerived : ConstBase
+{
+  constexpr implicit operator i32&() { return this.number; }
+};
+
+struct ValueBase
+{
+  constexpr implicit operator i32() const { return 5; }
+};
+
+struct ValueDerived : ValueBase
+{
+  constexpr implicit operator i32() const { return 6; }
+};
+
+constexpr i32 take(i32 number) { return number; }
+constexpr i32 takeReference(i32& number) { return ++number; }
+
+constexpr i32 ofDerived()
+{
+  Derived object;
+  const Derived constant;
+  i32 copied = object;
+  i32 copiedConstant = constant;
+  i32& named = object;
+  named += 10;
+  return copied * 10000 + copiedConstant * 1000 + object.number * 10 + (object + 0) % 10;
+}
+
+constexpr i32 ofWritable()
+{
+  WritableDerived object;
+  const WritableDerived constant;
+  return take(object) * 1000 + take(constant) * 100 + takeReference(object) * 10 + object.number;
+}
+
+constexpr i32 ofValue()
+{
+  ValueDerived object;
+  return take(object) * 10 + take(ValueDerived());
+}
+
+constexpr i32 OF_DERIVED = ofDerived();
+constexpr i32 OF_WRITABLE = ofWritable();
+constexpr i32 OF_VALUE = ofValue();
+
+i32 main()
+{
+  std::println("to another type: ", ofDerived(), " ", OF_DERIVED);
+  std::println("to a reference: ", ofWritable(), " ", OF_WRITABLE);
+  std::println("to the same type: ", ofValue(), " ", OF_VALUE);
+  std::println("traits: ", std::isConvertible<Derived&, i32&>, " ", std::isConvertible<const Derived&, i32&>);
+  return 0;
+}

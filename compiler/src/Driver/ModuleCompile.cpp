@@ -166,7 +166,7 @@ void withUnwindTables(std::string& text, std::string_view attributes)
   }
 }
 
-size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesChecked)
+size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesChecked, std::unordered_set<std::string>* said)
 {
   for (const std::string& w : global.checkerWarnings())
     fprintf(stderr, "%s\n", global.withAliasNames(w).c_str()); // (no error: the build goes on)
@@ -176,6 +176,8 @@ size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesCh
     fprintf(stderr, "%s\n", global.withAliasNames(e).c_str()); // (`EntityID`, not `ID<EntityPrototype>`: design.md 8.3)
     codegenExit = 1;
     ++errors;
+    if (said)
+      said->insert(e);
   }
   if (size_t waiting = global.layoutStaticAsserts().size())
     report(laidOut ? "static_assert: %zu on a class's size or alignment, checked with codegen's layouts\n"
@@ -1289,7 +1291,8 @@ void runCodegen(Build& build)
   // The checker's errors first, then codegen's: a failure of codegen that follows from one of them (one it
   // could not tell from its own) reads after its cause (2026-11-17, kovarex: "codegen does not support a member
   // access on a non-class object" came before "E has no member 'str'").
-  size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked);
+  std::unordered_set<std::string> said;
+  size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked, &said);
   // (a compile server's rebuild: the class instances it checked, those made since the last build unless an edit could change what
   // the others' checks say, GlobalScope::forgetInstanceChecks)
   if (rebuilt)
@@ -1298,8 +1301,20 @@ void runCodegen(Build& build)
   // __kppEqual given a check's operands that no operator compares, which the checker reported at the check
   // (2026-11-21, kovarex: "the <tests>.kpp is weird").
   std::string runner = std::string(testRunnerPath) + ":";
+  // One that says again, of the function it is in (`... (in main())`), what the checker said of that place: an ambiguous
+  // construction in whatever words.
+  auto lineOf = [](const std::string& e) { return e.substr(0, e.find(": error: ")); };
+  std::unordered_set<std::string> saidLines;
+  for (const std::string& e : said)
+    saidLines.insert(lineOf(e));
+  auto repeats = [&](const std::string& e)
+  {
+    const size_t function = e.rfind(" (in ");
+    return (function != std::string::npos && said.count(e.substr(0, function)) != 0) ||
+           (e.find(ambiguousConstruction) != std::string::npos && saidLines.count(lineOf(e)) != 0);
+  };
   for (const std::string& e : cg.errors)
-    if (!checkerErrors || (e.compare(0, runner.size(), runner) != 0 && e.find(ambiguousConstruction) == std::string::npos))
+    if (!checkerErrors || (e.compare(0, runner.size(), runner) != 0 && !repeats(e)))
       fprintf(stderr, "%s\n", global.withAliasNames(e).c_str());
   if (!cg.errors.empty())
     codegenExit = 1;

@@ -17,17 +17,16 @@
     // value category is not known (Value::category; chooseConversion).
     const Ty* conversionObject(const Value& v);
 
-    // A class value through its (non-explicit) conversion operator to a pointer, own or inherited,
-    // or nothing when it has none: what `*` and `delete` of such an object work on.
-    std::optional<Value> toPointer(const Value& object, Node* at);
+    // What a class's object converts to where the context asks for a pointer (`delete object`, ToPointer) or for an integer or
+    // an enumeration (a switch, ToIntegral): by its conversion function to the one such type it converts to. Nothing where it has none.
+    std::optional<Value> contextuallyConverted(const Value& object, GlobalScope::ConversionKind kind, Node* at);
+    // `*object` of a class with no operator*: the pointer it converts to (GlobalScope::dereferencedPointerOf). Nothing where there is none.
+    std::optional<Value> dereferencedPointer(const Value& object, Node* at);
     // A built-in subscript's class operand, i's base, as the pointer it converts to (GlobalScope::subscriptPointerOf, as
     // the resolver typed it): `scoped[i]` of a class with no operator[] for the index, `2[scoped]` (i->indexFirst) of
     // any class. Nothing where the class's operator[] takes it, or it converts to no pointer.
     std::optional<Value> subscriptPointer(const Value& object, IndexExpr* i, Node* at);
 
-    // A class's (non-explicit) conversion operator to an enum or an integer, own or inherited, or
-    // null: what a switch on the object switches on.
-    FunctionDecl* integralConversionOperator(const Ty* from, Node* at, const Ty** foundIn = nullptr);
     // A kpp enum's conversion operator to `to` (kovarex, 2026-11-11: as a class's): an explicit one (kpp's default) where a
     // condition, an operand of ! && || ?:, a direct-initialization or a cast converts (contextual), an implicit one anywhere;
     // null when the enum declares none.
@@ -295,7 +294,8 @@
     // The address of the thread_local global name in the current thread, for the code emitted now: through
     // llvm.threadlocal.address, as clang takes it (the global's own name as an operand is a constant to LLVM, which on
     // macOS arm64 an unoptimized build computed once and used after calls that had clobbered it: thread O, 2026-11-13).
-    std::string threadLocalAddress(const std::string& global);
+    // atStart: taken as the function starts, for an object that a branch makes and the code after the branch ends.
+    std::string threadLocalAddress(const std::string& global, bool atStart = false);
     // Whether v, a global or a static local, is thread_local (its definition's word counts too).
     bool isThreadLocalVariable(VariableDecl* v);
     // A local's address: a thread_local static local's in the current thread (threadLocalAddress).

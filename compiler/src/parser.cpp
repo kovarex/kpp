@@ -10088,7 +10088,9 @@ namespace
           {
             if (at(P::LBrace))
             {
-              scratch.push_back(parseBraceInit());
+              Expr* member = parseBraceInit();
+              static_cast<BraceInitExpr*>(member)->direct = true;
+              scratch.push_back(member);
               designators.push_back(designator);
               if (!accept(P::Comma))
                 break;
@@ -11651,7 +11653,7 @@ namespace
           cap.symbol = tok().id;
           advance();
           cap.expandsPack = accept(P::Ellipsis);
-          bool braced = false;
+          bool braced = false, parenthesized = false;
           if (accept(P::Assign))
             cap.init = parseAssignment();
           else if (at(P::LBrace))
@@ -11664,6 +11666,7 @@ namespace
           else if (accept(P::LParen))
           {
             cap.init = parseExpression();
+            parenthesized = true;
             expect(P::RParen, "expected ')'");
           }
           if (cap.isPack && !cap.init)
@@ -11696,6 +11699,7 @@ namespace
             v->name.parts = makeSpanOf(std::vector<NamePart>{part});
             v->init = cap.init;
             v->bracedInit = braced;
+            v->parenthesizedInit = parenthesized;
             cap.decl = v;
           }
           captures.push_back(cap);

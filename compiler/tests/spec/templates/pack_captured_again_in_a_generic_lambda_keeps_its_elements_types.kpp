@@ -1,0 +1,102 @@
+// spec: in a generic lambda inside a lambda, each element of a pack captured by an initializer from a pack that the outer lambda captured so has its own type, const in a lambda that is not mutable: the copy constructor and the overload that take a const object ([expr.prim.lambda.capture] 6, 17)
+// factorio: none; until 2026-12-23 such an element had no type there: an error, or in a sum (`added`) the move constructor of a const object, silently
+struct Text
+{
+  Text(i32 length, i32 made) : length(length), made(made) {}
+  Text(Text& other) : length(other.length), made(other.made * 10 + 1) {}
+  Text(const Text& other) : length(other.length), made(other.made * 10 + 2) {}
+  Text(Text&& other) : length(other.length), made(other.made * 10 + 3) {}
+
+  i32 kind() { return 1; }
+  i32 kind() const { return 2; }
+
+  i32 length = 0;
+  i32 made = 0;
+};
+
+void show(const Text& text, i32 kind) { std::print(text.made, " ", kind, " "); }
+
+template<typename... Texts>
+void added(Texts... texts)
+{
+  auto outer = [...first = texts]() mutable
+  {
+    auto inner = [...second = std::move(first)](i64 sum, auto times)
+    {
+      ((sum = sum * times + i64(Text(second).made)), ...);
+      return sum;
+    };
+    return inner(0, 10000);
+  };
+  std::println(outer());
+}
+
+template<typename... Texts>
+void moved(Texts... texts)
+{
+  auto outer = [...first = texts]() mutable
+  {
+    auto inner = [...second = std::move(first)](auto) { (show(Text(second), second.kind()), ...); };
+    inner(2);
+  };
+  outer();
+  std::println();
+}
+
+template<typename... Texts>
+void copied(Texts... texts)
+{
+  auto outer = [...first = texts]()
+  {
+    auto inner = [...second = first](auto) mutable { (show(Text(second), second.kind()), ...); };
+    inner(2);
+  };
+  outer();
+  std::println();
+}
+
+template<typename... Texts>
+void threeDeep(Texts... texts)
+{
+  auto outer = [...first = texts](auto)
+  {
+    auto middle = [...second = first](auto)
+    {
+      auto inner = [...third = second](auto) { (show(Text(third), third.kind()), ...); };
+      inner(3);
+    };
+    middle(2);
+  };
+  outer(1);
+  std::println();
+}
+
+template<typename... Lefts>
+struct Beside
+{
+  template<typename... Rights>
+  static void both(Lefts... lefts, Rights... rights)
+  {
+    auto outer = [...left = lefts, ...right = rights]()
+    {
+      auto inner = [...one = left, ...other = right](auto)
+      {
+        (show(Text(other), one.length + other.length), ...);
+        (show(Text(one), one.kind()), ...);
+      };
+      inner(2);
+    };
+    outer();
+    std::println();
+  }
+};
+
+i32 main()
+{
+  added(Text(1, 1), Text(2, 2));
+  moved(Text(1, 1), Text(2, 2));
+  copied(Text(1, 1), Text(2, 2));
+  threeDeep(Text(1, 1), Text(2, 2), Text(3, 3));
+  Beside<Text, Text>::both(Text(1, 1), Text(2, 2), Text(30, 3), Text(40, 4));
+  return 0;
+}

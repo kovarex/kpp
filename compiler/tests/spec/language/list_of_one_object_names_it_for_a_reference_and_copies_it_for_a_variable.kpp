@@ -1,0 +1,99 @@
+// spec: a list of one object given to a reference names that object where it is of the reference's class or derived from it, and any other list makes a temporary, by an InitializerList constructor first (`const Sizes& s = {5};`); `T t = {object}` copies it as `= object` does, by a marked constructor alone, and `T t{object}` by an unmarked one too ([dcl.init.list] 3)
+// factorio: none; until 2026-12-23 `const Sizes& s = {5};` took the constructor of one number, a constructor's argument `{title}` was a copy and a constant's `const Text& named = {title};` too, silently, and beside an unmarked constructor template `Text t = {title};` was an error
+struct Text
+{
+  constexpr Text(i32 size) : size(size) {}
+  constexpr Text(const Text& other) : size(other.size + 100) {}
+  template<typename U> requires (!std::isSame<U, Text> && std::isBaseOf<Text, U>) constexpr Text(const U& other) : size(other.size + 1000) {}
+
+  i32 size;
+};
+
+struct Title : Text
+{
+  constexpr Title(i32 size) : Text(size) {}
+};
+
+struct Sizes
+{
+  constexpr implicit Sizes(std::InitializerList<i32> list) : count(i32(list.size()) * 100) {}
+  constexpr implicit Sizes(i32 count) : count(count) {}
+
+  i32 count;
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+struct Reader
+{
+  constexpr Reader(const Text& text, i32 more) : size(text.size + more) {}
+
+  i32 size;
+};
+
+constexpr i32 ofVariable()
+{
+  Title title(5);
+  const Text& named = {title};
+  const Text& braced{title};
+  title.size = 7;
+  return named.size * 10 + braced.size;
+}
+
+constexpr i32 ofMember()
+{
+  Title title(5);
+  const Holder holder{{title}};
+  title.size = 7;
+  return holder.text.size;
+}
+
+constexpr i32 ofArgument()
+{
+  const Title title(5);
+  const Reader reader{{title}, 1};
+  return reader.size;
+}
+
+constexpr i32 ofCopy()
+{
+  const Title title(5);
+  const Text text = {title};
+  return text.size;
+}
+
+constexpr i32 ofDirectCopy()
+{
+  const Title title(5);
+  const Text text{title};
+  return text.size;
+}
+
+constexpr Text given(const Title& title) { return {title}; }
+
+constexpr i32 ofReturn()
+{
+  const Title title(5);
+  return given(title).size;
+}
+
+constexpr i32 ofTemporary()
+{
+  const Sizes& listed = {5};
+  const Sizes& braced{5, 6};
+  const Sizes& converted = 5;
+  return listed.count * 100 + braced.count * 10 + converted.count;
+}
+
+constexpr i32 CONSTANTS[7] = {ofVariable(), ofMember(), ofArgument(), ofCopy(), ofDirectCopy(), ofReturn(), ofTemporary()};
+
+i32 main()
+{
+  std::println("named: ", ofVariable(), " ", CONSTANTS[0], ", ", ofMember(), " ", CONSTANTS[1], ", ", ofArgument(), " ", CONSTANTS[2]);
+  std::println("copied: ", ofCopy(), " ", CONSTANTS[3], ", ", ofDirectCopy(), " ", CONSTANTS[4], ", ", ofReturn(), " ", CONSTANTS[5]);
+  std::println("made: ", ofTemporary(), " ", CONSTANTS[6]);
+  return 0;
+}

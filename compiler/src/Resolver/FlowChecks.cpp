@@ -818,6 +818,15 @@ private:
   }
 
   // Whether a cast may assign a bare name it is given: to a reference that is not const, or a cast not typed.
+  // What `T(x)` and `T{x}` name where T is a reference type: x, but for a list that makes a temporary; null for any other expression.
+  Expr* namedByType(Expr* e) const
+  {
+    if (Expr* operand = castByName(e))
+      return operand;
+    auto* list = static_cast<BraceInitExpr*>(listByName(e));
+    return list && this->w.bindsElement(e->ty, list->args) ? list->args[0] : nullptr;
+  }
+
   static bool castMayWrite(Expr* cast) { return !cast->ty || !cast->ty->isKnown() || (cast->ty->isReference() && takenBy(cast->ty) == Taken::Written); }
 
   // The followed local a lambda's capture names: the one its body's use resolves to, else the innermost visible one.
@@ -910,6 +919,12 @@ private:
         case NodeKind::CallExpr:
         {
           auto* c = static_cast<CallExpr*>(x);
+          if (Expr* operand = this->namedByType(c))
+          {
+            if (castMayWrite(c))
+              note(this->followed(operand));
+            break;
+          }
           Callee callee = this->calleeOf(c->callee);
           for (size_t i = 0; i < c->args.size(); ++i)
             if (this->argumentTaken(callee, i) == Taken::Written)
@@ -920,7 +935,12 @@ private:
           break;
         }
         case NodeKind::FunctionalCastExpr:
-          if (this->constructs(static_cast<Expr*>(x)->ty))
+          if (Expr* operand = this->namedByType(static_cast<Expr*>(x)))
+          {
+            if (castMayWrite(static_cast<Expr*>(x)))
+              note(this->followed(operand));
+          }
+          else if (this->constructs(static_cast<Expr*>(x)->ty))
             for (Expr* a : static_cast<FunctionalCastExpr*>(x)->args)
               note(this->followed(a));
           break;
@@ -1320,7 +1340,7 @@ private:
       return;
     Node* cond = sw->cond;
     Expr* ce = cond && uint8_t(cond->kind) >= uint8_t(NodeKind::NameExpr) ? strip(static_cast<Expr*>(cond)) : nullptr;
-    const Ty* ct = ce && ce->ty && ce->ty->isKnown() ? this->w.types.unqualified(this->w.types.stripRef(ce->ty)) : nullptr;
+    const Ty* ct = this->w.switchedOn(sw);
     if (!ct || ct->kind != TyKind::Enum || !ct->decl || ct->decl->kind != NodeKind::EnumDecl)
       return;
     auto* en = static_cast<EnumDecl*>(ct->decl);
@@ -1370,8 +1390,9 @@ private:
       list += (k ? ", " : "") + (en->name.empty() ? std::string() : this->w.impl.debugName(en->name.last().symbol) + "::") + missing[k];
     if (missing.size() > 3)
       list += " and " + std::to_string(missing.size() - 3) + " more";
-    this->report(static_cast<Expr*>(ce), "the switch on " + this->w.types.toString(ct, &this->w.symbols) + " names neither " + list +
-                                             " nor a default: name them, or add `default:` (what it leaves out does nothing)");
+    this->w.impl.reportCheckerError(this->w.file, (ce ? ce : cond)->token,
+                                    "the switch on " + this->w.types.toString(ct, &this->w.symbols) + " names neither " + list +
+                                      " nor a default: name them, or add `default:` (what it leaves out does nothing)");
   }
 
   // An `if` whose body (or else) is an empty statement, `if (x);`: it does nothing. An `else` indented as an outer
@@ -1476,6 +1497,18 @@ private:
     }
     for (uint32_t k : written)
       flow.remove(k);
+  }
+
+  // A cast of operand: a reference that may be written through may assign it, else it is read.
+  void cast(Expr* e, Expr* operand, Flow& flow)
+  {
+    const uint32_t i = this->followed(operand);
+    if (i != UINT32_MAX && e->ty && e->ty->kind == TyKind::Void)
+      return; // `(void)x;`: no read (C++'s discarded value), the way to keep a name
+    if (i != UINT32_MAX && castMayWrite(e))
+      flow.remove(i);
+    else
+      this->expr(operand, flow);
   }
 
   void expr(Expr* e, Flow& flow)
@@ -1586,21 +1619,19 @@ private:
         break;
       }
       case NodeKind::CastExpr:
-      case NodeKind::NamedCastExpr:
-      {
-        Expr* operand = e->kind == NodeKind::CastExpr ? static_cast<CastExpr*>(e)->operand : static_cast<NamedCastExpr*>(e)->operand;
-        uint32_t i = this->followed(operand);
-        if (i != UINT32_MAX && e->ty && e->ty->kind == TyKind::Void)
-          break; // `(void)x;`: no read (C++'s discarded value), the way to keep a name
-        if (i != UINT32_MAX && castMayWrite(e))
-          flow.remove(i);
-        else
-          this->expr(operand, flow);
+        this->cast(e, static_cast<CastExpr*>(e)->operand, flow);
         break;
-      }
+      case NodeKind::NamedCastExpr:
+        this->cast(e, static_cast<NamedCastExpr*>(e)->operand, flow);
+        break;
       case NodeKind::CallExpr:
       {
         auto* c = static_cast<CallExpr*>(e);
+        if (Expr* operand = this->namedByType(c))
+        {
+          this->cast(c, operand, flow);
+          break;
+        }
         Expr* callee = strip(c->callee);
         Callee called = this->calleeOf(callee);
         bool conditional = false; // `p?->f(x)`: its arguments only when p is set
@@ -1668,6 +1699,11 @@ private:
       case NodeKind::FunctionalCastExpr:
       {
         auto* f = static_cast<FunctionalCastExpr*>(e);
+        if (Expr* operand = this->namedByType(f))
+        {
+          this->cast(f, operand, flow);
+          break;
+        }
         if (f->braced && f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr)
           this->listFloatContext(static_cast<BraceInitExpr*>(f->args[0]), e->ty, flow); // `P{.plain = 5 / 6}`
         else

@@ -1,0 +1,182 @@
+// spec: a list assigned to an object is an argument of its assignment operators, the implicit copy and move assignment among them ([expr.ass] 10): `a = {b}` of an object b of a's class assigns b itself, without a copy, also beside an `operator=(Size)` that would convert b; `a = {7}` calls an `operator=(i32)`, `a = {1, 2}` assigns an object made of the values, `a = {}` an empty one; in a constant too
+// factorio: none; until 2026-12-23 `a = {b}` copied b first or converted it for the operator, silently
+struct Log
+{
+  constexpr i32 note(i32 step)
+  {
+    this.steps = this.steps * 10 + step;
+    return step;
+  }
+
+  i64 steps = 0;
+};
+
+class Text
+{
+public:
+  constexpr Text(Log* log, i32 length) : log(log), length(length) { this.log->note(1); }
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->note(2); }
+
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    this.log->note(3);
+    other.length = 0;
+  }
+
+  constexpr Text& operator=(const Text& other)
+  {
+    this.length = other.length;
+    this.log->note(4);
+    return this;
+  }
+
+  constexpr Text& operator=(Text&& other)
+  {
+    this.length = other.length;
+    other.length = 0;
+    this.log->note(5);
+    return this;
+  }
+
+  Log* log;
+  i32 length;
+};
+
+struct Cell
+{
+  Text text;
+};
+
+class Size;
+
+class Box
+{
+public:
+  constexpr Box() {}
+  constexpr Box(i32 width, i32 height) : area(width * height) {}
+  constexpr Box& operator=(Size size);
+
+  i32 area = 1;
+};
+
+class Size
+{
+public:
+  constexpr implicit Size(i32 value) : value(value) {}
+  constexpr implicit Size(const Box& box) : value(box.area + 100) {}
+
+  i32 value;
+};
+
+constexpr Box& Box::operator=(Size size)
+{
+  this.area = size.value * 1000;
+  return this;
+}
+
+struct Counter
+{
+  constexpr Counter& operator=(i32 count)
+  {
+    this.count = count * 100;
+    return this;
+  }
+
+  i32 count = 0;
+  i32 step = 1;
+};
+
+constexpr i64 ended(const Log& log, const Text& first, const Text& second) { return log.steps * 100 + first.length * 10 + second.length; }
+
+constexpr i64 fromVariable()
+{
+  Log log;
+  Text first(&log, 1);
+  Text second(&log, 2);
+  first = {second};
+  return ended(log, first, second);
+}
+
+constexpr i64 fromMoved()
+{
+  Log log;
+  Text first(&log, 1);
+  Text second(&log, 2);
+  first = {std::move(second)};
+  return ended(log, first, second);
+}
+
+constexpr i64 ofAggregates()
+{
+  Log log;
+  Cell first{Text(&log, 1)};
+  Cell second{Text(&log, 2)};
+  first = {second};
+  return ended(log, first.text, second.text);
+}
+
+constexpr i64 ofPart()
+{
+  Log log;
+  Cell first{Text(&log, 1)};
+  Text second(&log, 2);
+  first = {second};
+  return ended(log, first.text, second);
+}
+
+constexpr i64 ofValues()
+{
+  Log log;
+  Cell first{Text(&log, 1)};
+  first = {{&log, 3}};
+  return ended(log, first.text, first.text);
+}
+
+constexpr i32 besideConversion()
+{
+  Box first;
+  Box second(2, 3);
+  first = {second};
+  return first.area;
+}
+
+constexpr i32 twoValues()
+{
+  Box box;
+  box = {4, 5};
+  return box.area;
+}
+
+constexpr i32 oneValue()
+{
+  Box box;
+  box = {7};
+  return box.area;
+}
+
+constexpr i32 number()
+{
+  Counter counter;
+  counter = {7};
+  return counter.count * 10 + counter.step;
+}
+
+constexpr i32 numbers()
+{
+  Counter counter;
+  counter = {7, 8};
+  return counter.count * 10 + counter.step;
+}
+
+constexpr i64 TEXTS[5] = {fromVariable(), fromMoved(), ofAggregates(), ofPart(), ofValues()};
+constexpr i32 BOXES[3] = {besideConversion(), twoValues(), oneValue()};
+constexpr i32 COUNTERS[2] = {number(), numbers()};
+
+i32 main()
+{
+  std::println("a variable: ", fromVariable(), " ", TEXTS[0], ", moved: ", fromMoved(), " ", TEXTS[1]);
+  std::println("aggregates: ", ofAggregates(), " ", TEXTS[2], ", their part: ", ofPart(), " ", TEXTS[3], ", its values: ", ofValues(), " ", TEXTS[4]);
+  std::println("a box: ", besideConversion(), " ", BOXES[0], ", of two: ", twoValues(), " ", BOXES[1], ", of one: ", oneValue(), " ", BOXES[2]);
+  std::println("a counter: ", number(), " ", COUNTERS[0], ", of two: ", numbers(), " ", COUNTERS[1]);
+  return 0;
+}

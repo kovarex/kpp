@@ -49,6 +49,7 @@ struct Ty
 {
   bool isReference() const { return kind == TyKind::LRef || kind == TyKind::RRef; }
   bool isArithmetic() const { return kind == TyKind::Bool || kind == TyKind::Char || kind == TyKind::Int || kind == TyKind::Float; }
+  bool isScalar() const { return isArithmetic() || kind == TyKind::Enum || kind == TyKind::Pointer || kind == TyKind::MemberPointer || kind == TyKind::Nullptr; }
   bool isIntegral() const { return kind == TyKind::Bool || kind == TyKind::Char || kind == TyKind::Int || kind == TyKind::Enum; }
   bool isKnown() const { return kind != TyKind::Unknown; }
   bool isBraceList() const { return kind == TyKind::Class && count == 1; }

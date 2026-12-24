@@ -31,9 +31,9 @@
     // by-value parameter, a temporary, a reference's that extends its life. Not a reference's that
     // copies an lvalue it cannot alias, nor `this`.
     bool owns = false;
-    // The element of a list by which a reference member is bound to a part of this temporary: `make().name` in
-    // `Ref r{make().name};`, where it lives as long as the variable (constKeepBound).
-    const Expr* boundBy = nullptr;
+    // A temporary that lives as long as the variable whose initializer makes it (constKeeps), which constKeepBound moves
+    // among the variables.
+    bool kept = false;
     // A temporary that is the array of an InitializerList (constInitializerList), which lives as long as the list does where
     // the list is a variable (constKeepListArrays).
     bool listArray = false;
@@ -393,6 +393,17 @@
   // Whether each part of class or closure t (a base, a member, an alternative, a capture by value) that is given as partGiven
   // says makes its copy: what an implicit constructor, or one `= default`, does. Null where one is not known here.
   std::optional<bool> partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth);
+  // What makes a part of class t, given so, where t has constructor templates: the part is direct-initialized ([class.copy.ctor]
+  // 14), so that one of them may take it better than t's copy or move constructor. By::Constructor: that one; anything else: the
+  // part cannot be made, why says so. Null: as objectCopy says, whose from, isBase, why and classes these are.
+  std::optional<GlobalScope::ObjectFrom> partByTemplate(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes,
+                                                        ClassDecl* from, bool isBase);
+  // Whether the class's own copy or move constructor, declared or implicit, takes an object of t given so exactly: no
+  // constructor template takes it better, and none is chosen where it takes it as well ([over.match.best] 2.5).
+  bool ownConstructorTakes(ClassDecl* def, const Ty* t, GlobalScope::Given given);
+  // Whether class from, whose implicit or defaulted constructor makes a part of class def (isBase: its base), reaches that part's
+  // constructor f.
+  bool partReaches(const FunctionDecl* f, ClassDecl* def, ClassDecl* from, bool isBase);
   // Whether the implicit copy constructor of class or closure t is T(const T&), as where each part's class has a copy
   // constructor that takes a const object, or else T(T&) ([class.copy.ctor] 7).
   bool implicitCopyTakesConst(const Ty* t, int depth = 0);
@@ -420,11 +431,44 @@
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
   // std::is_constructible ask; nullopt where a class on the way has no definition.
   std::optional<bool> publicBaseOf(const Ty* derived, const Ty* base, int depth = 0);
-  // Whether converting a value of type from to type to, which conversionRank ranks viable, uses only what any code may use,
-  // as the traits ask from a context unrelated to both types ([meta.rel] 5, [meta.unary.prop] 9): a derived class's
-  // object, reference or pointer to its base's through public bases alone (publicBaseOf), and a user-defined conversion's
-  // converting constructor or conversion operator public. nullopt where that is not known.
-  std::optional<bool> convertsFromAnywhere(const Ty* from, const Ty* to);
+  // The code that constructs or converts, as accessOf takes it: a function and the classes around it (from: the declaration it
+  // is in, where that is no function). `{}`, all null: any code, as the traits ask from a context unrelated to the types
+  // ([meta.rel] 5, [meta.unary.prop] 9).
+  struct WrittenIn
+  {
+    FunctionDecl* fn;
+    const std::vector<Scope*>* classes;
+    const Decl* from;
+  };
+  struct ArgumentsByType;
+  // Whether that code may call f, a constructor of class `of` or a conversion function of an object of it: f not deleted, and
+  // within its reach.
+  bool mayCall(FunctionDecl* f, const Ty* of, const WrittenIn& code);
+  // Whether it may convert an object of class derived, a reference or a pointer to one to its base (to itself: always).
+  std::optional<bool> mayConvertToBase(const Ty* derived, const Ty* base, const WrittenIn& code);
+  // Whether it may destroy an object of type t.
+  std::optional<bool> mayDestroy(const Ty* t, const WrittenIn& code);
+  // Whether a value of type given, as an argument has it (argumentType's: a prvalue's no reference), initializes `to`, an object
+  // or a reference: by `T t = given;` (copyInit), an argument, a return, or by `T t(given);`. So where a conversion takes it to
+  // `to`, and that code may use what the conversion runs: the constructor chosen for it, whose parameters it initializes in
+  // turn, the conversion function, the copy or move constructor, the way to a base, the destructor of the object made.
+  // nullopt where that is not known.
+  std::optional<bool> initializes(const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code = {}, int depth = 0);
+  // Whether a brace list of these elements (its type), which no constructor of t takes, fills the members of t, a struct that
+  // declares constructors (design.md 30), or an array's elements so.
+  bool listFillsMembers(const Ty* t, const Ty* list, int depth);
+  // The same where what makes it is chosen (GlobalScope::objectFrom, referenceFrom).
+  std::optional<bool> makes(const GlobalScope::ObjectFrom& made, const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code, int depth);
+  // And where that is constructor f of t (in: the base that t inherits it from) given these arguments; byType: which argument
+  // each parameter takes (design.md 32).
+  std::optional<bool> makesBy(FunctionDecl* f, const Ty* in, const Ty* t, const std::vector<const Ty*>& args, const ArgumentsByType* byType,
+                              const WrittenIn& code, int depth);
+  // Whether that code makes a t of these arguments (`T(args...)`, `T t(args...);`), each of a type as an argument has it: what
+  // std::isConstructible asks, whose arguments' values end ([meta.unary.prop] 9).
+  std::optional<bool> constructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code = {}, int depth = 0);
+  std::optional<bool> classConstructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code, int depth);
+  // The arguments of class `of` and those that its constructor f, a template, deduces from args.
+  Subst argumentsOf(FunctionDecl* f, const Ty* of, const std::vector<const Ty*>& args);
   // The function a user-defined conversion of a value of type from to type to calls, where conversionRank ranks it one (4):
   // the converting constructor of to's class that takes from, else from's conversion operator to to; null for any other
   // conversion, or none known.
@@ -474,27 +518,15 @@
   // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
   // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
   // private one serves where t's class declares it a friend. fn and context, at depth 0: the code
-  // that copies t (a call's argument, byValueCopyRefused), as accessOf takes it, which reaches t's
+  // that copies t (a call's argument, initializes), as accessOf takes it, which reaches t's
   // private or protected one from t's class, a class nested in it or a friend; none: from outside.
   std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
                                             FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+  // The traits themselves, where a constructor template of t's class may take the object better than its copy or move constructor.
+  std::optional<bool> constructibleFromItself(const Ty* t, bool move, TraitForm form);
   // The same of an object of t that presents itself as given (a const t: as a const object).
   std::optional<bool> constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
                                         FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
-
-  // Whether a t, a class, is built from an object of it (or of a class derived from it) that presents itself as from (a
-  // reference for an lvalue and an xvalue): by its copy or move constructor, as from outside of the class. A `C(C&)` of its
-  // own takes an lvalue that is no const object ([over.ics.rank] 3.2.6).
-  std::optional<bool> constructibleFromObject(const Ty* t, const Ty* from);
-
-  // A by-value parameter of class type param whose argument, of type arg (an lvalue reference for an lvalue, an rvalue
-  // reference for an xvalue, the class for a prvalue), is copied or moved into it by a constructor C++ refuses there:
-  // deleted, or out of reach of the calling code, fn and context as accessOf takes them (none: from outside)
-  // ([dcl.init.general] 16.6.2, [dcl.fct.def.delete] 2, [class.access] 1). False where that is not known, where the
-  // parameter is no class or a reference, where the argument is a prvalue of the class itself (it initializes the
-  // parameter, [dcl.init.general] 16.6.1), and where it is of another class than the parameter's or one derived from it
-  // (a conversion's, not decided here).
-  bool byValueCopyRefused(const Ty* param, const Ty* arg, FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
@@ -644,6 +676,9 @@
   // What `*` of a class's object gives (object: its type, a reference type for an lvalue): the result of the member or free
   // operator* it chooses; null where there is none, nullopt where its type is not known.
   std::optional<const Ty*> dereferencedObject(const Ty* object);
+  // Why the member function that a pointer to one refers to (function: its type, with its qualifiers) is not called on this
+  // object (its type without a reference; lvalue: an lvalue), as a message says it, null where it is ([expr.mptr.oper] 5, 6).
+  static const char* memberCallRefused(const Ty* function, const Ty* object, bool lvalue);
 
   // The static constexpr `value` of class cls, its own or a base's, read for the instance its arguments make, a base's with
   // that base's arguments (`HasSize<double> : Constant<bool, false>`: V is false).

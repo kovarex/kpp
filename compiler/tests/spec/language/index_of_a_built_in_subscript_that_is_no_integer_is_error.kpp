@@ -1,0 +1,58 @@
+// spec: a built-in subscript and a pointer's sum take an integer: a fraction, an object that converts to one, an enum class's value beside a pointer (it indexes arrays alone, design.md 8.4) and two objects that each convert to a pointer and an integer are errors ([expr.sub] 1, [over.match.oper] 9)
+// factorio: none; until 2026-12-23 the fraction was dropped, `list[1.5]` was `list[1]`, silently
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:36: error: the built-in subscript takes an integer ([expr.sub] 1), and this index is double: a cast says that its fraction is dropped
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:37: error: the built-in subscript takes an integer ([expr.sub] 1), and Half converts to double
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:38: error: the built-in subscript takes an integer ([expr.sub] 1), and this index is Color, an enum class, whose values index an array alone (design.md 8.4): a cast says what its number means here
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:39: error: the built-in subscript takes an integer ([expr.sub] 1), and Tint converts to none
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:40: error: the built-in subscript takes an integer ([expr.sub] 1), and Half converts to double
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:41: error: the built-in subscript takes an integer ([expr.sub] 1), and this index is double: a cast says that its fraction is dropped
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:42: error: no built-in + takes const int32* and double: C++'s + takes two numbers, or a pointer to an object and an integer ([expr.add] 1)
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:46: error: no built-in += takes const int32* and double: C++'s += changes a number by a number, or a pointer to an object by an integer ([expr.ass] 6)
+// error: index_of_a_built_in_subscript_that_is_no_integer_is_error.kpp:50: error: the built-in subscript of Cursor by Cursor is ambiguous: each of them converts to a pointer and to an integer ([over.match.oper] 3.3, [over.built] 14)
+enum class Color
+{
+  Red,
+  Green
+};
+
+struct Half
+{
+  implicit operator f64() const { return 1.5; }
+};
+
+struct Tint
+{
+  implicit operator Color() const { return Color::Green; }
+};
+
+struct Cursor
+{
+  implicit operator const i32*() const { return this.place; }
+  implicit operator i64() const { return 1; }
+
+  const i32* place;
+};
+
+i32 byFraction(const i32* list) { return list[1.5]; }
+i32 byObject(const i32* list, const Half& half) { return list[half]; }
+i32 byColor(const i32* list) { return list[Color::Green]; }
+i32 byTint(const i32* list, const Tint& tint) { return list[tint]; }
+i32 ofArray(const i32 (&list)[4], const Half& half) { return list[half]; }
+i32 reversed(const i32* list) { return 1.5[list]; }
+i32 ofSum(const i32* list, const Half& half) { return *(list + half); }
+
+i32 ofStep(const i32* list, const Half& half)
+{
+  list += half;
+  return *list;
+}
+
+i32 ofCursors(const Cursor& first, const Cursor& second) { return first[second]; }
+
+i32 main()
+{
+  const i32 list[4] = {10, 20, 30, 40};
+  std::println(byFraction(list), " ", byObject(list, Half()), " ", byColor(list), " ", byTint(list, Tint()), " ", ofArray(list, Half()));
+  std::println(reversed(list), " ", ofSum(list, Half()), " ", ofStep(list, Half()), " ", ofCursors(Cursor{list}, Cursor{list}));
+  return 0;
+}

@@ -1,0 +1,104 @@
+// spec: braces convert without loss wherever they stand: the elements of `new i32[2]{...}`, `count = {half}`, and an object whose implicit conversion function gives a fraction or a wider integer are errors for an integer ([dcl.init.list] 7, [expr.ass] 10); an unmarked function to the type itself is for `i32 a{object}`, not for an element or `= {object}`
+// factorio: none; until 2026-12-23 an array's elements and an assigned list lost the fraction, silently
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:38: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:46: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:55: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:61: error: a brace initialization narrows double to int32 ([dcl.init.list] 7), after Half's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:68: error: a brace initialization narrows double to int32 ([dcl.init.list] 7), after Half's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:74: error: a brace initialization narrows int64, which is no constant, to int32 ([dcl.init.list] 7), after Wide's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:80: error: a brace initialization narrows int64, which is no constant, to int32 ([dcl.init.list] 7), after Wide's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:86: error: a brace initialization narrows int64, which is no constant, to int32 ([dcl.init.list] 7), after Wide's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:90: error: a brace initialization narrows int64, which is no constant, to int32 ([dcl.init.list] 7), after Wide's conversion function: C++ refuses it, a cast says it is meant
+// error: braces_around_a_fraction_or_an_object_that_gives_one_narrow_is_error.kpp:95: error: a brace initialization narrows int32, which is no constant, to bool ([dcl.init.list] 7), after Flag's conversion function: C++ refuses it, a cast says it is meant
+struct Half
+{
+  implicit operator f64() const { return 2.5; }
+};
+
+struct Wide
+{
+  implicit operator i64() const { return 5; }
+  operator i32() const { return 6; }
+};
+
+struct Flag
+{
+  implicit operator i32() const { return 0; }
+  operator bool() const { return true; }
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 ofArray(f64 half)
+{
+  i32* list = new i32[2]{half, 1};
+  const i32 first = list[0];
+  delete[] list;
+  return first;
+}
+
+i32 ofPoints(f64 half)
+{
+  Point* list = new Point[1]{{half, 1}};
+  const i32 first = list[0].x;
+  delete[] list;
+  return first;
+}
+
+i32 ofAssignment(f64 half)
+{
+  i32 count = 0;
+  count = {half};
+  return count;
+}
+
+i32 ofObject(const Half& half)
+{
+  i32 count{half};
+  return count;
+}
+
+i32 ofAssignedObject(const Half& half)
+{
+  i32 count = 0;
+  count = {half};
+  return count;
+}
+
+i32 ofCopiedList(const Wide& wide)
+{
+  i32 count = {wide};
+  return count;
+}
+
+i32 ofElement(const Wide& wide)
+{
+  const i32 list[2] = {wide, 1};
+  return list[0];
+}
+
+i32 ofMember(const Wide& wide)
+{
+  const Point point{wide, 1};
+  return point.x;
+}
+
+i32 ofReturn(const Wide& wide) { return {wide}; }
+
+bool ofFlag(const Flag& flag)
+{
+  bool seen = false;
+  seen = {flag};
+  return seen;
+}
+
+i32 main()
+{
+  std::println(ofArray(0.5), ofPoints(0.5), ofAssignment(0.5), ofObject(Half()), ofAssignedObject(Half()));
+  std::println(ofCopiedList(Wide()), ofElement(Wide()), ofMember(Wide()), ofReturn(Wide()), ofFlag(Flag()));
+  return 0;
+}

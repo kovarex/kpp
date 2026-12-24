@@ -1,0 +1,232 @@
+// spec: what an object of another class makes follows an edit of that class's conversion functions and of the target's constructors in every function that converts one, in files no edit touched: a reference bound to what a function gives or to a temporary, `Text t(w)` by a constructor that takes w before a conversion, `Text t = w`, an argument (design.md, "What an object of another class converts to")
+// factorio: none
+//--- step: the program: a conversion function that gives a reference
+i32 main()
+{
+  Wrapper wrapper;
+  const i32 first = named(wrapper);
+  std::println(first, " ", made(wrapper), " ", copied(wrapper), " ", taken(wrapper));
+  return 0;
+}
+// expect: 6 106 106 6
+//--- file: named.kpp
+i32 named(Wrapper& wrapper)
+{
+  const Text& text = wrapper;
+  wrapper.text.length += 1;
+  return text.length;
+}
+//--- file: made.kpp
+i32 made(const Wrapper& wrapper)
+{
+  Text text(wrapper);
+  return text.length;
+}
+//--- file: copied.kpp
+i32 copied(const Wrapper& wrapper)
+{
+  Text text = wrapper;
+  return text.length;
+}
+//--- file: taken.kpp
+i32 lengthOf(const Text& text) { return text.length; }
+i32 taken(const Wrapper& wrapper) { return lengthOf(wrapper); }
+//--- file: text.kpp
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 100) {}
+
+  i32 length;
+};
+//--- file: wrapper.kpp
+struct Wrapper
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text = Text(5);
+};
+//--- step: it gives a value
+i32 main()
+{
+  Wrapper wrapper;
+  const i32 first = named(wrapper);
+  std::println(first, " ", made(wrapper), " ", copied(wrapper), " ", taken(wrapper));
+  return 0;
+}
+// expect: 1005 1006 1006 1006
+//--- file: named.kpp
+i32 named(Wrapper& wrapper)
+{
+  const Text& text = wrapper;
+  wrapper.text.length += 1;
+  return text.length;
+}
+//--- file: made.kpp
+i32 made(const Wrapper& wrapper)
+{
+  Text text(wrapper);
+  return text.length;
+}
+//--- file: copied.kpp
+i32 copied(const Wrapper& wrapper)
+{
+  Text text = wrapper;
+  return text.length;
+}
+//--- file: taken.kpp
+i32 lengthOf(const Text& text) { return text.length; }
+i32 taken(const Wrapper& wrapper) { return lengthOf(wrapper); }
+//--- file: text.kpp
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 100) {}
+
+  i32 length;
+};
+//--- file: wrapper.kpp
+struct Wrapper
+{
+  implicit operator Text() const { return Text(this.text.length + 1000); }
+
+  Text text = Text(5);
+};
+//--- step: a reference again, and a constructor that takes the wrapper beside it
+i32 main()
+{
+  Wrapper wrapper;
+  const i32 first = named(wrapper);
+  std::println(first, " ", made(wrapper), " ", copied(wrapper), " ", taken(wrapper));
+  return 0;
+}
+// expect: 6 7006 106 6
+//--- file: named.kpp
+i32 named(Wrapper& wrapper)
+{
+  const Text& text = wrapper;
+  wrapper.text.length += 1;
+  return text.length;
+}
+//--- file: made.kpp
+i32 made(const Wrapper& wrapper)
+{
+  Text text(wrapper);
+  return text.length;
+}
+//--- file: copied.kpp
+i32 copied(const Wrapper& wrapper)
+{
+  Text text = wrapper;
+  return text.length;
+}
+//--- file: taken.kpp
+i32 lengthOf(const Text& text) { return text.length; }
+i32 taken(const Wrapper& wrapper) { return lengthOf(wrapper); }
+//--- file: text.kpp
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 100) {}
+  Text(const Wrapper& wrapper) : length(wrapper.text.length + 7000) {}
+
+  i32 length;
+};
+//--- file: wrapper.kpp
+struct Wrapper
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text = Text(5);
+};
+//--- step: the constructor alone, marked implicit
+i32 main()
+{
+  Wrapper wrapper;
+  const i32 first = named(wrapper);
+  std::println(first, " ", made(wrapper), " ", copied(wrapper), " ", taken(wrapper));
+  return 0;
+}
+// expect: 7005 7006 7006 7006
+//--- file: named.kpp
+i32 named(Wrapper& wrapper)
+{
+  const Text& text = wrapper;
+  wrapper.text.length += 1;
+  return text.length;
+}
+//--- file: made.kpp
+i32 made(const Wrapper& wrapper)
+{
+  Text text(wrapper);
+  return text.length;
+}
+//--- file: copied.kpp
+i32 copied(const Wrapper& wrapper)
+{
+  Text text = wrapper;
+  return text.length;
+}
+//--- file: taken.kpp
+i32 lengthOf(const Text& text) { return text.length; }
+i32 taken(const Wrapper& wrapper) { return lengthOf(wrapper); }
+//--- file: text.kpp
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 100) {}
+  implicit Text(const Wrapper& wrapper) : length(wrapper.text.length + 7000) {}
+
+  i32 length;
+};
+//--- file: wrapper.kpp
+struct Wrapper
+{
+  Text text = Text(5);
+};
+//--- step: the first program again
+i32 main()
+{
+  Wrapper wrapper;
+  const i32 first = named(wrapper);
+  std::println(first, " ", made(wrapper), " ", copied(wrapper), " ", taken(wrapper));
+  return 0;
+}
+// expect: 6 106 106 6
+//--- file: named.kpp
+i32 named(Wrapper& wrapper)
+{
+  const Text& text = wrapper;
+  wrapper.text.length += 1;
+  return text.length;
+}
+//--- file: made.kpp
+i32 made(const Wrapper& wrapper)
+{
+  Text text(wrapper);
+  return text.length;
+}
+//--- file: copied.kpp
+i32 copied(const Wrapper& wrapper)
+{
+  Text text = wrapper;
+  return text.length;
+}
+//--- file: taken.kpp
+i32 lengthOf(const Text& text) { return text.length; }
+i32 taken(const Wrapper& wrapper) { return lengthOf(wrapper); }
+//--- file: text.kpp
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 100) {}
+
+  i32 length;
+};
+//--- file: wrapper.kpp
+struct Wrapper
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text = Text(5);
+};

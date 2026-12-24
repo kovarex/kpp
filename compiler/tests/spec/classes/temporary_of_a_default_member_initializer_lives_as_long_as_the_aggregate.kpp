@@ -1,0 +1,106 @@
+// spec: a default member initializer that aggregate initialization uses belongs to the variable's initializer: a temporary that it binds to a reference member lives as long as the variable, from `{}` and from a list that leaves the member out, in a member, a base and each element of an array ([class.temporary] 6, CWG 1815); constants alike
+// factorio: none; until 2026-12-23 the temporary ended with the declaration, silently, and in a constant it was never destroyed
+struct Log
+{
+  i32 events[32] = {};
+  i32 count = 0;
+
+  constexpr void add(i32 event) { this.events[this.count++] = event; }
+};
+
+class Text
+{
+public:
+  constexpr Text(i32 number) : number(number) {}
+
+  constexpr ~Text()
+  {
+    if (this.log)
+      this.log->add(-this.number);
+    this.number = 999;
+  }
+
+  mutable Log* log = nullptr;
+  i32 number = 0;
+};
+
+struct Defaults
+{
+  i32 first = 0;
+  const Text& text = Text(1);
+  i32 last = 0;
+};
+
+struct Outer
+{
+  Defaults defaults;
+  i32 last = 0;
+};
+
+struct Based : Defaults
+{
+  i32 more = 0;
+};
+
+constexpr void watch(const Text& text, Log& log, i32 more = 0)
+{
+  text.log = &log;
+  log.add(10 + text.number + more);
+}
+
+constexpr Log run(i32 way)
+{
+  Log log;
+  switch (way)
+  {
+    case 0:
+      Defaults defaults{};
+      watch(defaults.text, log);
+    case 1:
+      Defaults defaults = {3};
+      watch(defaults.text, log);
+    case 2:
+      const Defaults& defaults = Defaults{.first = 2, .last = 3};
+      watch(defaults.text, log);
+    case 3:
+      Outer outer{{}, 4};
+      watch(outer.defaults.text, log);
+    case 4:
+      Outer outer{};
+      watch(outer.defaults.text, log);
+    case 5:
+      Based based{{5}, 4};
+      watch(based.text, log);
+    case 6:
+      Based based{};
+      watch(based.text, log);
+    case 7:
+      Defaults list[3] = {{}, {5, Text(2)}, {6}};
+      for (i32 i = 0; i < 3; ++i)
+        watch(list[i].text, log, 10 * i);
+    default:
+      auto read = [defaults = Defaults{}] { return defaults.text.number; };
+      log.add(10 + read());
+  }
+  return log;
+}
+
+struct Runs
+{
+  Log of[9];
+};
+
+constexpr Runs CONSTANT = Runs{{run(0), run(1), run(2), run(3), run(4), run(5), run(6), run(7), run(8)}};
+
+i32 main()
+{
+  for (i32 way = 0; way < 9; ++way)
+  {
+    const Log log = run(way);
+    std::print(way, ":");
+    for (i32 i = 0; i < log.count; ++i)
+      std::print(" ", log.events[i], log.events[i] == CONSTANT.of[way].events[i] ? "" : " (another constant)");
+    std::println();
+  }
+  return 0;
+}

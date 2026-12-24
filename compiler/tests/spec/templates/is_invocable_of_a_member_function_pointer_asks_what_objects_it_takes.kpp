@@ -1,0 +1,37 @@
+// spec: isInvocable of a pointer to a member function is false for an object that the function does not take: a const one of a function that is not const, one of the other value category of a function declared `&` or `&&`, as the call through the pointer has it ([meta.rel] 5, [expr.mptr.oper] 5, 6)
+// factorio: none; until 2026-12-23 `std::isInvocable<void (Thing::*)(), const Thing&>` was true, silently
+struct Thing
+{
+  i32 count = 0;
+
+  void change(i32 by) { this.count += by; }
+  i32 read(i32 by) const { return this.count + by; }
+  i32 left(i32 by) & { return this.count + by; }
+  i32 constLeft(i32 by) const & { return this.count + by; }
+  i32 right(i32 by) && { return this.count + by; }
+  i32 steady(i32 by) volatile { return this.count + by; }
+};
+
+struct Derived : Thing
+{
+};
+
+template<typename M>
+void ask(const char* name, M)
+{
+  std::println(name, ": ", std::isInvocable<M, Thing&, i32>, " ", std::isInvocable<M, const Thing&, i32>, " ", std::isInvocable<M, Thing, i32>, " ",
+               std::isInvocable<M, const Thing, i32>, " ", std::isInvocable<M, Thing*, i32>, " ", std::isInvocable<M, const Thing*, i32>, " ",
+               std::isInvocable<M, volatile Thing&, i32>, " ", std::isInvocable<M, Derived&, i32>, " ", std::isInvocable<M, const Derived&, i32>, " ",
+               std::isInvocable<M, Derived, i32>, " ", std::isInvocable<M, const Derived*, i32>, " ", std::isInvocable<M, Derived*, i32>);
+}
+
+i32 main()
+{
+  ask("change", &Thing::change);
+  ask("read", &Thing::read);
+  ask("left", &Thing::left);
+  ask("constLeft", &Thing::constLeft);
+  ask("right", &Thing::right);
+  ask("steady", &Thing::steady);
+  return 0;
+}

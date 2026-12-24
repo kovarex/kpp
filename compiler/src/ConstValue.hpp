@@ -92,6 +92,7 @@ struct ConstValue
   // 3 an xvalue, the last two where target says. The type the list meets makes an object of its own of it by that
   // (constOwnPart): the temporary itself, a copy, a move. 0 for every other value.
   uint8_t elementCategory = 0;
+  bool elementConst = false; // (such an element, an lvalue or an xvalue, whose expression is of a const type)
   // Object: of a class with constructors, made of its members' values (design.md 30), none of them having run.
   bool memberwise = false;
   // Int: an integer, char, bool or enumeration type, the value normalised to its width and
@@ -100,7 +101,9 @@ struct ConstValue
   // type. Pointer, Address: a pointer type. MemberPointer: a member pointer type. Unset: a field's
   // or element's type that no initializer set (reading it is no constant).
   const Ty* type = nullptr;
-  int64_t i = 0; // Int; Pointer: the element it points at (the parts' size is one past the end)
+  // Int; Pointer: the element it points at (the parts' size is one past the end). Object: 0, or, while it stands nowhere yet,
+  // the storage its constructor made it in, which a pointer to it names (GlobalScope::Impl::constSettled).
+  int64_t i = 0;
   double f = 0.0;
   // Object: a class object's parts (its bases, then its non-static data members, in declaration
   // order) or an array's elements. Pointer: the array it points into. A copy shares them and a

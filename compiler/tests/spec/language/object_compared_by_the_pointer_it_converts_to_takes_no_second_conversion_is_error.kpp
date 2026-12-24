@@ -1,0 +1,28 @@
+// spec: a built-in comparison of an object is one of the pointer that its conversion function gives, without a second conversion ([over.match.oper] 9): `object == q` of an `operator f64*()` beside an `operator const void*() const` compares an f64* with an i32*, which no pointer type is common to ([expr.eq] 2)
+// factorio: none; until 2026-12-23 they were compared as `const void*`, silently
+// error: object_compared_by_the_pointer_it_converts_to_takes_no_second_conversion_is_error.kpp:15: error: no built-in == takes double* and int32*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: object_compared_by_the_pointer_it_converts_to_takes_no_second_conversion_is_error.kpp:16: error: no built-in == takes int32* and double*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: object_compared_by_the_pointer_it_converts_to_takes_no_second_conversion_is_error.kpp:17: error: no built-in != takes double* and const int32*: C++'s != compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+struct Buffer
+{
+  implicit operator const void*() const { return &this.count; }
+  implicit operator f64*() { return &this.ratio; }
+
+  i32 count = 1;
+  f64 ratio = 2.0;
+};
+
+bool left(Buffer& buffer, i32* q) { return buffer == q; }
+bool right(Buffer& buffer, i32* q) { return q == buffer; }
+bool unlike(Buffer& buffer, const i32* q) { return buffer != q; }
+bool same(Buffer& buffer, f64* q) { return buffer == q; }
+bool untyped(Buffer& buffer, void* q) { return buffer == q; }
+bool null(Buffer& buffer) { return buffer == nullptr; }
+
+i32 main()
+{
+  Buffer buffer;
+  i32 other = 3;
+  std::println(left(buffer, &other), right(buffer, &other), unlike(buffer, &other), same(buffer, nullptr), untyped(buffer, nullptr), null(buffer));
+  return 0;
+}

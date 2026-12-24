@@ -2,7 +2,7 @@
 struct T
 {
   int id;
-  T(int i) : id(i) { printf("+%d ", id); }
+  IMPLICIT T(int i) : id(i) { printf("+%d ", id); }
   ~T() { printf("-%d ", id); }
 };
 int main()

@@ -1,0 +1,85 @@
+// spec: of two conversion functions that an object is as good for, whose results both convert to the pointer asked for, the one is taken that needs no const added, else the one that gives the nearer class; to a bool one that gives a number before one that gives a pointer ([over.ics.rank] 4, [over.match.best] 2.2)
+// factorio: none; until 2026-12-23 `const void* p = object;`, `Base* p = object;` and `if (object)` of such an object were errors, "ambiguous"
+struct Base
+{
+  i32 base = 1;
+};
+
+struct Middle : Base
+{
+  i32 middle = 2;
+};
+
+struct Far : Middle
+{
+  i32 far = 3;
+};
+
+struct Cells
+{
+  implicit operator i32*() { return &this.written[0]; }
+  implicit operator const i32*() { return &this.read[0]; }
+
+  i32 written[2] = {10, 20};
+  i32 read[2] = {30, 40};
+};
+
+struct Owner
+{
+  implicit operator Far*() { return &this.far; }
+  implicit operator Middle*() { return &this.middle; }
+
+  Far far;
+  Middle middle;
+};
+
+struct Counted
+{
+  implicit operator const i32*() const { return &this.count; }
+  implicit operator i32() const { return this.count; }
+
+  i32 count = 0;
+};
+
+struct Handle
+{
+  implicit operator Far*() { return &this.far; }
+  implicit operator nullptr_t() { return nullptr; }
+
+  Far far;
+};
+
+const char* placeOf(Cells& cells, const void* at)
+{
+  return at == &cells.read[0] ? "the const cells" : at == &cells.written[0] ? "the cells" : "elsewhere";
+}
+
+const char* placeOf(Owner& owner, const void* at)
+{
+  return at == static_cast<Base*>(&owner.middle) ? "the nearer" : at == static_cast<Base*>(&owner.far) ? "the farther" : "elsewhere";
+}
+
+i32 main()
+{
+  Cells cells;
+  const void* untyped = cells;
+  const i32* read = cells;
+  i32* written = cells;
+  std::println("untyped: ", placeOf(cells, untyped), ", read: ", placeOf(cells, read), ", written: ", placeOf(cells, written));
+  Owner owner;
+  Base* base = owner;
+  const Base* constBase = owner;
+  void* whole = owner;
+  std::println("base: ", placeOf(owner, base), ", const base: ", placeOf(owner, constBase), ", void: ", placeOf(owner, whole));
+  Counted none;
+  Counted some;
+  some.count = 5;
+  std::println("as a condition: ", none ? "some" : "none", ", ", some ? "some" : "none", ", ", !some ? "none" : "some");
+  bool counted = some;
+  bool both = none || some;
+  std::println("as a bool: ", counted, ", ", both);
+  Handle handle;
+  const Far* far = handle;
+  std::println("before a null pointer: ", far == &handle.far);
+  return 0;
+}

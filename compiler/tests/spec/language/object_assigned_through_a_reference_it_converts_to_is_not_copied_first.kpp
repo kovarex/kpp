@@ -1,0 +1,122 @@
+// spec: `a = b` of a b of another class that converts to a reference to a's class assigns the object that the reference names: by the implicit assignments too, the move's where it is an rvalue reference, and with no temporary between ([over.match.oper] 4, [over.best.ics])
+// factorio: none; until 2026-12-23 the implicit assignment was given a copy of the object, made and destroyed for it, silently
+struct Counts
+{
+  i32 copies = 0;
+  i32 moves = 0;
+  i32 ends = 0;
+  i32 copied = 0;
+  i32 moved = 0;
+};
+
+struct Part
+{
+  constexpr Part(Counts* counts, i32 number) : counts(counts), number(number) {}
+  constexpr Part(const Part& other) : counts(other.counts), number(other.number) { ++this.counts->copies; }
+  constexpr Part(Part&& other) : counts(other.counts), number(other.number) { ++this.counts->moves; }
+  constexpr ~Part() { ++this.counts->ends; }
+
+  constexpr Part& operator=(const Part& other)
+  {
+    this.number = other.number;
+    ++this.counts->copied;
+    return this;
+  }
+
+  constexpr Part& operator=(Part&& other)
+  {
+    this.number = other.number;
+    ++this.counts->moved;
+    return this;
+  }
+
+  Counts* counts;
+  i32 number;
+};
+
+struct Text
+{
+  Part part;
+  i32 length = 0;
+};
+
+struct GivesConst
+{
+  implicit constexpr operator const Text&() const { return *this.text; }
+
+  const Text* text;
+};
+
+struct Gives
+{
+  implicit constexpr operator Text&() const { return *this.text; }
+
+  Text* text;
+};
+
+struct Moves
+{
+  implicit constexpr operator Text&&() const { return std::move(*this.text); }
+
+  Text* text;
+};
+
+struct Makes
+{
+  implicit constexpr operator Text() const { return Text{Part(this.text->part.counts, this.text->part.number + 1), 9}; }
+
+  Text* text;
+};
+
+struct Holder
+{
+  Text text;
+};
+
+constexpr i32 assigned(i32 way, Counts& counts)
+{
+  Text source{Part(&counts, 5), 6};
+  Text target{Part(&counts, 1), 2};
+  Holder holder{Text{Part(&counts, 3), 4}};
+  Text several[2] = {Text{Part(&counts, 7), 8}, Text{Part(&counts, 9), 10}};
+  counts = Counts();
+  switch (way)
+  {
+    case 0:
+      target = GivesConst{&source};
+    case 1:
+      target = Gives{&source};
+    case 2:
+      target = Moves{&source};
+    case 3:
+      target = Makes{&source};
+    case 4:
+      holder.text = GivesConst{&source};
+      target = holder.text;
+    case 5:
+      several[1] = Gives{&source};
+      target = several[1];
+    default:
+      Gives gives{&source};
+      (target = gives).length += 20;
+  }
+  const i32 made = ((counts.copies * 10 + counts.moves) * 10 + counts.copied) * 10 + counts.moved;
+  return (made * 10 + counts.ends) * 1000 + target.part.number * 100 + target.length;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = [] { Counts counts; return assigned(way, counts); }();
+  Counts counts;
+  std::println(way, " ", CONSTANT, " ", assigned(way, counts));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 7>());
+  return 0;
+}

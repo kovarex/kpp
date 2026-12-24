@@ -1,0 +1,132 @@
+// spec: an error inside a class template's function that no call names, a destructor, a copy or a default constructor that only the code generator asks for, is reported when an edit makes it, of the template or of a use in another file that brings another instance, and goes when the edit is taken back (design.md 24)
+// factorio: none
+//--- step: the program
+i32 main()
+{
+  std::println(use(), " ", ended);
+  return 0;
+}
+// expect: 2 6
+//--- file: held.kpp
+template<typename T>
+struct Held
+{
+  Held() {}
+  Held(const Held& other) : value(other.value) { i32 count = i32(this.value); ended += count; }
+  ~Held() { ended += i32(this.value); }
+
+  T value = T(2);
+};
+
+i32 ended = 0;
+//--- file: use.kpp
+i32 use()
+{
+  Held<f64> held;
+  Held<f64> other[1] = {held};
+  return i32(other[0].value);
+}
+//--- step: the copy constructor's body edited: it narrows an f64
+i32 main()
+{
+  std::println(use(), " ", ended);
+  return 0;
+}
+// error: held.kpp:5: error: a brace initialization narrows
+//--- file: held.kpp
+template<typename T>
+struct Held
+{
+  Held() {}
+  Held(const Held& other) : value(other.value) { i32 count{this.value}; ended += count; }
+  ~Held() { ended += i32(this.value); }
+
+  T value = T(2);
+};
+
+i32 ended = 0;
+//--- file: use.kpp
+i32 use()
+{
+  Held<f64> held;
+  Held<f64> other[1] = {held};
+  return i32(other[0].value);
+}
+//--- step: the use edited: of an i32 it narrows nothing
+i32 main()
+{
+  std::println(use(), " ", ended);
+  return 0;
+}
+// expect: 2 6
+//--- file: held.kpp
+template<typename T>
+struct Held
+{
+  Held() {}
+  Held(const Held& other) : value(other.value) { i32 count{this.value}; ended += count; }
+  ~Held() { ended += i32(this.value); }
+
+  T value = T(2);
+};
+
+i32 ended = 0;
+//--- file: use.kpp
+i32 use()
+{
+  Held<i32> held;
+  Held<i32> other[1] = {held};
+  return i32(other[0].value);
+}
+//--- step: the use edited back: the instance of f64 again
+i32 main()
+{
+  std::println(use(), " ", ended);
+  return 0;
+}
+// error: held.kpp:5: error: a brace initialization narrows
+//--- file: held.kpp
+template<typename T>
+struct Held
+{
+  Held() {}
+  Held(const Held& other) : value(other.value) { i32 count{this.value}; ended += count; }
+  ~Held() { ended += i32(this.value); }
+
+  T value = T(2);
+};
+
+i32 ended = 0;
+//--- file: use.kpp
+i32 use()
+{
+  Held<f64> held;
+  Held<f64> other[1] = {held};
+  return i32(other[0].value);
+}
+//--- step: the body edited back
+i32 main()
+{
+  std::println(use(), " ", ended);
+  return 0;
+}
+// expect: 2 6
+//--- file: held.kpp
+template<typename T>
+struct Held
+{
+  Held() {}
+  Held(const Held& other) : value(other.value) { i32 count = i32(this.value); ended += count; }
+  ~Held() { ended += i32(this.value); }
+
+  T value = T(2);
+};
+
+i32 ended = 0;
+//--- file: use.kpp
+i32 use()
+{
+  Held<f64> held;
+  Held<f64> other[1] = {held};
+  return i32(other[0].value);
+}

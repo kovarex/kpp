@@ -1504,8 +1504,8 @@ std::FunctionImpl: invoke, storage (3)
 calls deeper than depth 2, not followed (3)
 calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
-  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:99: this.operations->destroy(&this.storage);
 
 > effects Depot::paint
 Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
@@ -1539,8 +1539,8 @@ Depot::growAll calls 5 functions in its own code (a virtual call: every override
   Box::grow  src/Box.kpp:15  (called at src/Depot.kpp:30)
   Depot::each  src/Depot.kpp:22  (called at src/Depot.kpp:30)
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:35)
-  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Depot.kpp:30)
-calls deeper than depth 1, not followed (6)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:51  (called at src/Depot.kpp:30)
+calls deeper than depth 1, not followed (7)
 calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
   Depot::each  src/Depot.kpp:25: visit(*box);
 

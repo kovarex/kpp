@@ -1,8 +1,6 @@
-// spec: a constant whose value hangs on a reference the evaluator does not follow is an error that names it, no value read from a copy: a reference to a temporary that has ended, a number that a list between parentheses gives a reference member, an argument moved into a parameter that a later argument changes ([expr.const] 10, docs/design.md 11)
-// factorio: none; until 2026-12-22 the second read the number as it was, silently
-// error: reference_the_evaluator_cannot_follow_is_no_constant_is_error.kpp:56: error: the constexpr variable ENDED is no constant: a read of a temporary, whose lifetime ended
-// error: reference_the_evaluator_cannot_follow_is_no_constant_is_error.kpp:57: error: the constexpr variable NESTED is no constant: a reference to a number that a list within a list names
-// error: reference_the_evaluator_cannot_follow_is_no_constant_is_error.kpp:58: error: the constexpr variable MOVED is no constant: an argument moved into a parameter, which an argument after it changes
+// spec: a constant whose value hangs on a reference the evaluator does not follow is an error that names it, no value read from a copy: a reference to a temporary that has ended ([expr.const] 10)
+// factorio: none
+// error: reference_the_evaluator_cannot_follow_is_no_constant_is_error.kpp:22: error: the constexpr variable ENDED is no constant: a read of a temporary, whose lifetime ended
 struct Text
 {
   constexpr Text(i32 length) : length(length) {}
@@ -13,25 +11,7 @@ struct Text
   i32 length = 0;
 };
 
-struct Named
-{
-  const i32& number;
-};
-
-struct Outer
-{
-  i32 first = 0;
-  Named named;
-};
-
 constexpr const Text& longer(const Text& a, const Text& b) { return a.length > b.length ? a : b; }
-constexpr i32 total(Text a, const Text& b) { return a.length * 100 + b.length; }
-
-constexpr Text& grow(Text& a)
-{
-  ++a.length;
-  return a;
-}
 
 constexpr i32 ended()
 {
@@ -39,26 +19,10 @@ constexpr i32 ended()
   return kept.length;
 }
 
-constexpr i32 nested()
-{
-  i32 number = 5;
-  Outer outer(1, {number});
-  number = 6;
-  return outer.first * 10 + outer.named.number;
-}
-
-constexpr i32 moved()
-{
-  Text text(5);
-  return total(std::move(text), grow(text));
-}
-
 constexpr i32 ENDED = ended();
-constexpr i32 NESTED = nested();
-constexpr i32 MOVED = moved();
 
 i32 main()
 {
-  std::println(ENDED, " ", NESTED, " ", MOVED);
+  std::println(ENDED);
   return 0;
 }

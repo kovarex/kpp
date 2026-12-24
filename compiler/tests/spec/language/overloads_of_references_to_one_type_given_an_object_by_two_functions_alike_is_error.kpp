@@ -1,0 +1,65 @@
+// spec: `pick(const T&)` beside `pick(T&&)` given an object by two conversion functions, neither of which is better than the other, is ambiguous ([over.ics.rank] 3.3), as are `T&` beside `const T&`: an `operator Shape()` or `operator Shape&&()` with an `operator Square&()` of a class derived from Shape, a const `operator i32&()` with an `operator i32()`
+// factorio: none; until 2026-12-23 one of them was called, silently
+// error: overloads_of_references_to_one_type_given_an_object_by_two_functions_alike_is_error.kpp:52: error: the call of pick with (Value&) is ambiguous between int32(Shape&&)
+// error: overloads_of_references_to_one_type_given_an_object_by_two_functions_alike_is_error.kpp:53: error: the call of pick with (Rvalue&) is ambiguous between int32(Shape&&)
+// error: overloads_of_references_to_one_type_given_an_object_by_two_functions_alike_is_error.kpp:54: error: the call of change with (Named&) is ambiguous between int32(Shape&)
+// error: overloads_of_references_to_one_type_given_an_object_by_two_functions_alike_is_error.kpp:55: error: the call of pick with (Number&) is ambiguous between int32(const int32&)
+struct Shape
+{
+  i32 made = 1;
+};
+
+struct Square : Shape
+{
+  i32 side = 2;
+};
+
+Shape shape;
+Square square;
+i32 number = 7;
+
+struct Value
+{
+  implicit operator Shape() { return Shape(); }
+  implicit operator Square&() { return square; }
+};
+
+struct Rvalue
+{
+  implicit operator Shape&&() { return static_cast<Shape&&>(shape); }
+  implicit operator Square&() { return square; }
+};
+
+struct Named
+{
+  implicit operator const Shape&() { return shape; }
+  implicit operator Square&() { return square; }
+};
+
+struct Number
+{
+  implicit operator i32() { return number; }
+  implicit operator i32&() { return number; }
+};
+
+i32 pick(const Shape&) { return 1; }
+i32 pick(Shape&&) { return 2; }
+i32 pick(const i32&) { return 3; }
+i32 pick(i32&&) { return 4; }
+i32 change(Shape&) { return 5; }
+i32 change(const Shape&) { return 6; }
+
+i32 ofValue(Value& value) { return pick(value); }
+i32 ofRvalue(Rvalue& value) { return pick(value); }
+i32 ofNamed(Named& value) { return change(value); }
+i32 ofNumber(Number& value) { return pick(value); }
+
+i32 main()
+{
+  Value value;
+  Rvalue rvalue;
+  Named named;
+  Number wrapper;
+  std::println(ofValue(value), " ", ofRvalue(rvalue), " ", ofNamed(named), " ", ofNumber(wrapper));
+  return 0;
+}

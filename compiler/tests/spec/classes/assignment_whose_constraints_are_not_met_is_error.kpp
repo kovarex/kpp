@@ -1,0 +1,67 @@
+// spec: a class whose copy or move assignment has a `requires` clause that its instance does not satisfy is not assigned by it, nor by one made in its place, which a declared one leaves none of: C++ defines that as deleted or has none ([class.copy.assign] 2, [over.match.viable] 3)
+// factorio: none; until 2026-12-23 `a = b` copied the members one by one, past the assignment written for it, silently
+// error: assignment_whose_constraints_are_not_met_is_error.kpp:36: error: Box<int32> is assigned by its implicit assignment, which C++ defines as deleted: it declares a copy assignment whose requires clause does not hold, so it has no implicit one ([class.copy.assign] 2, 7)
+// error: assignment_whose_constraints_are_not_met_is_error.kpp:44: error: Box<int32> is assigned by its implicit assignment, which C++ defines as deleted: it declares a copy assignment whose requires clause does not hold, so it has no implicit one ([class.copy.assign] 2, 7)
+// error: assignment_whose_constraints_are_not_met_is_error.kpp:52: error: Around is assigned by its implicit assignment, which C++ defines as deleted: its member box declares a copy assignment whose requires clause does not hold, so it has no implicit one ([class.copy.assign] 2, 7)
+template<typename T>
+class Box
+{
+public:
+  Box() = default;
+  Box(const Box& other) = default;
+
+  Box& operator=(const Box& other) requires (sizeof(T) > 4)
+  {
+    this.number = other.number + 100;
+    return this;
+  }
+
+  T number = 1;
+};
+
+struct Around
+{
+  Box<i32> box;
+};
+
+struct Fits
+{
+  Box<i64> box;
+};
+
+i32 assigned()
+{
+  Box<i32> a;
+  Box<i32> b;
+  a = b; // error
+  return a.number;
+}
+
+i32 moved()
+{
+  Box<i32> a;
+  Box<i32> b;
+  a = std::move(b); // error
+  return a.number;
+}
+
+i32 member()
+{
+  Around a;
+  Around b;
+  a = b; // error
+  return a.box.number;
+}
+
+i64 satisfied()
+{
+  Box<i64> a;
+  Box<i64> b;
+  a = b;
+  Fits c;
+  Fits d;
+  c = d;
+  return a.number + c.box.number;
+}
+
+i32 main() { return assigned() + moved() + member() + i32(satisfied()); }

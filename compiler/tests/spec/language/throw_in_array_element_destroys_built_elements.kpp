@@ -3,7 +3,7 @@
 struct E
 {
   int id;
-  E(int i) : id(i) { if (i == 3) throw i; std::println("E", i); }
+  implicit E(int i) : id(i) { if (i == 3) throw i; std::println("E", i); }
   ~E() { std::println("~E", this.id); }
 };
 int main()

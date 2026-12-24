@@ -1,0 +1,55 @@
+// spec: `T t{object}`, `T t = {object}` and `T{object}` of a struct T with constructors, and an object of another class that converts to T and to a number, make what its function to T gives: no constructor of T takes the number, and nothing narrows after it ([over.match.list], CWG 2327)
+// factorio: none
+struct Length
+{
+  i32 value = 0;
+
+  Length() {}
+  implicit Length(f64 meters) : value(i32(meters)) {}
+  implicit Length(i64 meters, f64 more = 0.5) : value(i32(meters) + i32(more)) {}
+};
+
+struct Marked
+{
+  implicit constexpr operator i64() const { return 5; }
+
+  implicit operator Length() const
+  {
+    Length length;
+    length.value = 100;
+    return length;
+  }
+};
+
+struct Unmarked
+{
+  implicit constexpr operator i64() const { return 5; }
+
+  operator Length() const
+  {
+    Length length;
+    length.value = 200;
+    return length;
+  }
+};
+
+struct Road
+{
+  Length length;
+
+  Road(const Marked& marked) : length{marked} {}
+};
+
+i32 main()
+{
+  const Marked marked;
+  const Unmarked unmarked;
+  const Length variable{marked};
+  const Length copied = {marked};
+  const Length direct{unmarked};
+  std::println("variables: ", variable.value, " ", copied.value, " ", direct.value);
+  const Length* made = new Length{marked};
+  std::println("values: ", Length{marked}.value, " ", Length{unmarked}.value, " ", made->value, " ", Road(marked).length.value);
+  delete made;
+  return 0;
+}

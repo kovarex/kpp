@@ -1,0 +1,93 @@
+// spec: a temporary that a reference in a variable of static storage is bound to, whole or a part of it, is made once and ends when that variable does, after it: a function's static variable, one made in one branch of a conditional, a global, and a thread_local variable's with its thread ([class.temporary] 6, [basic.start.term])
+// factorio: none; until 2026-12-23 the longer forms destroyed it at the end of the declaration, silently
+i32 events[32] = {};
+i32 count = 0;
+
+void note(i32 event) { events[count++] = event; }
+
+class Text
+{
+public:
+  implicit Text(i32 number) : number(number) { std::println("make ", number); }
+  Text(const Text& other) : number(other.number + 100) { std::println("copy ", this.number); }
+  ~Text() { std::println("end ", this.number); this.number = -1; }
+
+  i32 number = 0;
+};
+
+class Local
+{
+public:
+  Local(i32 number) : number(number) { note(number); }
+  ~Local() { note(-this.number); }
+
+  i32 number = 0;
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 last = 0;
+};
+
+struct LocalHolder
+{
+  const Local& local;
+};
+
+struct Wrapper
+{
+  i32 number = 0;
+  implicit operator Text() const { return Text(this.number); }
+};
+
+i32 aggregate()
+{
+  static Outer outer{Holder{Text(1)}, 4};
+  return outer.holder.text.number;
+}
+
+i32 chosen(bool first)
+{
+  static const Text& text = first ? static_cast<const Text&>(Text(2)) : static_cast<const Text&>(Wrapper{3});
+  return text.number;
+}
+
+i32 captured()
+{
+  static auto read = [holder = Holder{(Text(4))}] { return holder.text.number; };
+  return read();
+}
+
+i32 perThread()
+{
+  thread_local const Outer& outer = Outer{Holder{Text(5)}, 4};
+  thread_local LocalHolder holder{(Local(6))};
+  note(holder.local.number + 10);
+  return outer.holder.text.number;
+}
+
+const Outer& GLOBAL = Outer{{Text(7)}, 4};
+
+i32 main()
+{
+  std::println("main");
+  for (i32 i = 0; i < 2; ++i)
+  {
+    std::print(aggregate(), " ");
+    std::print(chosen(false), " ");
+    std::println(captured(), " ", GLOBAL.holder.text.number);
+  }
+  std::Thread thread([] { std::println("thread ", perThread() + perThread()); });
+  thread.join();
+  for (i32 i = 0; i < count; ++i)
+    std::print(events[i], " ");
+  std::println();
+  std::println("main ends");
+  return 0;
+}

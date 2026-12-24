@@ -433,6 +433,7 @@
   // Reinterpret). One that reads a scalar's bytes as another type is no constant (constWhy says so).
   enum class CastForm : uint8_t { Static, C, Reinterpret };
   std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form = CastForm::Static);
+  std::optional<ConstValue> constCastValue(const Ty* t, Expr* operand, const TypeContext& ctx, int depth, CastForm form);
 
   // Whether this thread's stack has room for more nested evaluation (a megabyte kept spare). Every
   // thread of the front end has the same large stack (host::compilerStack), so the bounds below

@@ -22,7 +22,8 @@ Members:
 - `Optional(const Optional<U>& other)` for a U that converts to T: empty when other is, otherwise
   holds a T constructed from other's value (`Optional<const T*>` from `Optional<T*>`).
 - `Optional(inPlace, args...)` (explicit): holds a T constructed from args in place (std::in_place).
-- `= nullopt`: empty; `= value` (copy or move): holds value.
+- `= nullopt`: empty; `= value` (copy or move): holds value. `= {}`: empty; `= {a, b}` of a class T: holds a T
+  made from the list. nullopt's type is made of no `{}`.
 - `= u` for a value of another type T is constructed and assigned from (not an Optional or
   nullopt; std::optional's converting assignment): u is assigned to the value held, or a T is
   constructed from it when empty, through an explicit constructor too (an `Entity*` to an

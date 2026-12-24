@@ -747,7 +747,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     auto build = [&](const std::string& to)
     {
       if (given == Given::Lvalue || given == Given::ConstLvalue)
-        constructFromPlace(to, altTy, from, types.stripRef(givenType(altTy, given)), at, true);
+        constructFromPlace(to, altTy, from, types.stripRef(GlobalScope::givenType(altTy, given, types)), at, true);
       else if (given == Given::Ending)
         moveConstruct(to, from, altTy, at);
       else

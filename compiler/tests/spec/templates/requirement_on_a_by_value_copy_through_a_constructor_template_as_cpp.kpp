@@ -1,37 +1,37 @@
-// spec: a requirement on a call that takes by value a class whose copy constructor is deleted is met where a constructor template of the class takes the argument as C++ chooses it ([over.match.best] 2, [temp.deduct.call] 3): a forwarding `template<class U> Fwd(U&&)` or a pack takes a non-const lvalue (as a Fwd&, the better than the copy constructor's const Fwd&), an xvalue where no move constructor is declared, and a value of a class derived from it, and a `U&` takes a non-const lvalue; a const lvalue (a tie the copy constructor wins), a `const U&` template, one whose constraints leave the class itself out and one that takes another instance's rvalue take none, and the requirement is not met; clang's and gcc's output (until 2026-12-14 each held, the copy constructor never weighed)
+// spec: a requirement on a call that takes by value a class whose copy constructor is deleted is met where a constructor template of the class takes the argument as C++ chooses it ([over.match.best] 2, [temp.deduct.call] 3): a forwarding `template<class U> Fwd(U&&)` or a pack takes a non-const lvalue (as a Fwd&, the better than the copy constructor's const Fwd&), an xvalue where no move constructor is declared, and a value of a class derived from it, and a `U&` takes a non-const lvalue; a const lvalue (a tie the copy constructor wins), a `const U&` template, one whose constraints leave the class itself out, one that takes another instance's rvalue and one that is not marked implicit take none, and the requirement is not met; clang's and gcc's output (until 2026-12-14 each held, the copy constructor never weighed)
 struct Fwd
 {
   Fwd() {}
   Fwd(const Fwd&) = delete;
-  template<typename U> Fwd(U&&) {}
+  template<typename U> implicit Fwd(U&&) {}
 };
 
 struct Ref
 {
   Ref() {}
   Ref(const Ref&) = delete;
-  template<typename U> Ref(U&) {}
+  template<typename U> implicit Ref(U&) {}
 };
 
 struct ConstRef
 {
   ConstRef() {}
   ConstRef(const ConstRef&) = delete;
-  template<typename U> ConstRef(const U&) {}
+  template<typename U> implicit ConstRef(const U&) {}
 };
 
 struct Pack
 {
   Pack() {}
   Pack(const Pack&) = delete;
-  template<typename... A> Pack(A&&...) {}
+  template<typename... A> implicit Pack(A&&...) {}
 };
 
 struct Constrained
 {
   Constrained() {}
   Constrained(const Constrained&) = delete;
-  template<typename U> requires (!std::isSame<std::RemoveCvRef<U>, Constrained>) Constrained(U&&) {}
+  template<typename U> requires (!std::isSame<std::RemoveCvRef<U>, Constrained>) implicit Constrained(U&&) {}
 };
 
 template<typename T>
@@ -40,7 +40,14 @@ struct Owner
   Owner() {}
   Owner(const Owner&) = delete;
   Owner(Owner&&) {}
-  template<typename U> Owner(Owner<U>&&) {}
+  template<typename U> implicit Owner(Owner<U>&&) {}
+};
+
+struct Unmarked
+{
+  Unmarked() {}
+  Unmarked(const Unmarked&) = delete;
+  template<typename U> Unmarked(U&&) {}
 };
 
 struct DerivedFwd : Fwd
@@ -59,6 +66,7 @@ i32 take(ConstRef) { return 3; }
 i32 take(Pack) { return 4; }
 i32 take(Constrained) { return 5; }
 i32 take(Owner<i32>) { return 6; }
+i32 take(Unmarked) { return 7; }
 
 template<typename T> constexpr bool lv = requires (T t) { take(t); };
 template<typename T> constexpr bool clv = requires (const T t) { take(t); };
@@ -77,6 +85,7 @@ i32 main()
   row<Pack>("Pack");
   row<Constrained>("Constrained");
   row<Owner<i32>>("Owner");
+  row<Unmarked>("Unmarked");
   std::println(fromDerived<Fwd, DerivedFwd>, " ", fromDerived<Constrained, DerivedConstrained>);
   return 0;
 }

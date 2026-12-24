@@ -1,0 +1,5 @@
+a struct: false 3 4, 34 34
+a string: false abc
+a number: false 5
+a vector: false 3
+another: 5 false

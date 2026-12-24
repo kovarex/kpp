@@ -1,0 +1,80 @@
+// spec: an operator function may take its right operand by a parameter pack, `template<typename... Args> Key& operator=(Args&&... args)`: the pack's one element is the parameter, made of the operand before the left operand is evaluated ([over.match.oper], [expr.ass] 1), a copy of its own for a by-value one
+// factorio: PropertyTree assigns through such a template; until 2026-12-23 a parameter by value was made after the left operand was evaluated, silently
+i32 trace = 0;
+
+i32 note(i32 step)
+{
+  trace = trace * 10 + step;
+  return step;
+}
+
+struct Name
+{
+  Name(i32 value) : value(value) {}
+  Name(const Name& other) : value(other.value) { note(2); }
+  Name(Name&& other) : value(other.value) { note(3); }
+
+  i32 value;
+};
+
+struct Alias
+{
+  implicit operator Name() const { return Name(8 + note(7) - 7); }
+};
+
+i32 read(const Name& name) { return name.value; }
+i32 read(i32 count) { return count; }
+
+class Key
+{
+public:
+  template<typename... Args>
+  Key& operator=(Args&&... args)
+  {
+    note(4);
+    this.value = (read(args) + ...);
+    return this;
+  }
+
+  template<typename... Args>
+  Key& operator+=(Args... args)
+  {
+    note(5);
+    ((void)(this.value += read(args)), ...);
+    return this;
+  }
+
+  i32 value = 0;
+};
+
+Key keys[3];
+
+i32 at(i32 index)
+{
+  note(1);
+  return index;
+}
+
+void show(const char* what, const Key& key)
+{
+  std::println(what, ": steps ", trace, ", value ", key.value);
+  trace = 0;
+}
+
+i32 main()
+{
+  const Name name(6);
+  keys[at(1)] = Name(note(9));
+  show("a temporary assigned", keys[1]);
+  keys[at(1)] = name;
+  show("a variable assigned", keys[1]);
+  keys[at(0)] = 5;
+  show("a number assigned", keys[0]);
+  keys[at(0)] += name;
+  show("a variable added", keys[0]);
+  keys[at(0)] += Name(note(9));
+  show("a temporary added", keys[0]);
+  keys[at(2)] += Name(Alias());
+  show("a converted object added", keys[2]);
+  return 0;
+}

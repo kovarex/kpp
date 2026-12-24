@@ -1606,9 +1606,15 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     const Ty* declaredType = convertType(v->type, declared, depth + 1);
     Restore requiredRestore(constRequired);
     constRequired = constRequired || constantRequired(v, def, declaredType);
-    std::optional<ConstValue> value = constInitialize(constDeducedType(v, declaredType, init), init, ictx, depth + 1);
-    if (std::vector<ConstBinding>* temps = constTempList(); evaluating && value && temps && constHasListArray(*temps))
-      value = constReleaseListArrays(*value, *temps, depth); // (the variable's: it outlives what reads it here)
+    std::optional<ConstValue> value;
+    {
+      ConstTemps temps(false); // (its initializer is a full expression of its own, wherever the variable is read)
+      value = constInitialize(constDeducedType(v, declaredType, init), init, ictx, depth + 1);
+      if (value && constHasListArray(temps.list))
+        value = constReleaseListArrays(*value, temps.list, depth);
+      if (!constEndTemps(temps, depth, value.has_value()))
+        value.reset();
+    }
     if (evaluating && value)
       constGlobalValues().emplace(std::move(key), *value);
     return value;
@@ -2245,21 +2251,44 @@ auto GlobalScope::Impl::constMemberOffset(Expr* e, const TypeContext& ctx, int d
 
 auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form) -> std::optional<ConstValue>
 {
+  return type ? constCastValue(convertType(type, ctx, depth + 1), operand, ctx, depth, form) : constValue(operand, ctx, depth + 1);
+}
+
+auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeContext& ctx, int depth, CastForm form) -> std::optional<ConstValue>
+{
   if (operand && operand->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(operand)->isKeyword && !static_cast<UnaryExpr*>(operand)->postfix &&
-      P(static_cast<UnaryExpr*>(operand)->op) == P::Amp && type)
-    if (const Ty* t = convertType(type, ctx, depth + 1); t && types.unqualified(t)->kind == TyKind::Int)
+      P(static_cast<UnaryExpr*>(operand)->op) == P::Amp)
+    if (t && types.unqualified(t)->kind == TyKind::Int)
       if (std::optional<int64_t> offset = constMemberOffset(static_cast<UnaryExpr*>(operand)->operand, ctx, depth + 1))
         return constConverted(ConstValue::integer(*offset, types.intType(64, true)), t); // offsetof(T, member)
   // `(T)x` and `static_cast<T>(x)` to a class: a temporary T direct-initialized from x ([expr.static.cast] 4, [expr.cast] 4),
   // as `T(x)` is: by T's copy constructor from an object of T, its base's part from an object of a derived class, else by
   // the constructor x chooses. Until 2026-12-01 a copy skipped T's copy constructor (`((Counter)c).n` 5 where run time and
   // C++ have 105, silently) and from any other type it was no constant (`static_cast<Base>(derived).x`).
-  if (form != CastForm::Reinterpret && type && operand)
-    if (const Ty* t = convertType(type, ctx, depth + 1);
-        t && !t->isReference() && t->isKnown() && !types.isDependent(t) && isObjectType(types.unqualified(t)))
-      return constConstructFrom(t, Span<Expr*>{&operand, 1}, ctx, depth);
+  if (form != CastForm::Reinterpret && operand && t && !t->isReference() && t->isKnown() && !types.isDependent(t) && isObjectType(types.unqualified(t)))
+    return constConstructFrom(t, Span<Expr*>{&operand, 1}, ctx, depth);
+  // `static_cast<const i32&>(wrapper)`: what the wrapper's conversion function refers to, or gives converted
+  if (form != CastForm::Reinterpret && operand && t && t->isReference() && t->isKnown() && !types.isDependent(t) && !isObjectType(types.unqualified(t->inner)))
+  {
+    bool other = false;
+    if (const std::optional<ConstBound> bound = constBoundOf(operand, t, true, ctx, depth, other); other)
+      return !bound ? std::nullopt : bound->place ? constRead(*bound->place) : bound->made;
+  }
+  // `static_cast<Thing&>(base)`: the object that base is a part of
+  if (const Ty* given = form != CastForm::Reinterpret && operand && t && t->isReference() && t->isKnown() && !types.isDependent(t) ? constGivenType(operand) : nullptr)
+    if (const Ty *want = types.unqualified(t->inner), *have = types.unqualified(types.stripRef(given));
+        want->kind == TyKind::Class && have->kind == TyKind::Class && !have->isBraceList() && want != have && constBasePath(want, have, depth + 1))
+    {
+      std::optional<ConstValue> ran;
+      const std::optional<ConstPlace> base = constPlaceOfObject(operand, ctx, depth, true, &ran);
+      const std::optional<ConstPlace> derived = base ? constDerivedPlace(*base, t, depth) : std::nullopt;
+      return derived ? constRead(*derived) : std::nullopt;
+    }
+  // `(u8)token`: its conversion function
+  if (form != CastForm::Reinterpret && operand && t && !t->isReference() && types.unqualified(t)->isScalar() && constMayBeObject(operand))
+    return constCastOf(operand, t, ctx, depth);
   std::optional<ConstValue> v = constValue(operand, ctx, depth + 1);
-  if (!v && type)
+  if (!v)
   {
     // `(void)arg;` of a parameter or local of the function being run: a discarded value, which reads nothing
     // ([expr.context] 2: no lvalue-to-rvalue conversion of a name that is not volatile), so it is void whatever the
@@ -2271,7 +2300,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
       named = static_cast<const ParenExpr*>(named)->inner;
     if (named && named->kind == NodeKind::NameExpr && ctx.env)
       if (const QualifiedName& name = static_cast<const NameExpr*>(named)->name; name.parts.size() == 1 && !name.global && !name.typeQualifier)
-        if (const Ty* t = convertType(type, ctx, depth + 1); t && t->kind == TyKind::Void)
+        if (t && t->kind == TyKind::Void)
           for (size_t i = ctx.env->size(); i-- > 0;)
             if ((*ctx.env)[i].symbol == name.parts[0].symbol)
             {
@@ -2281,15 +2310,16 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
               return ConstValue::integer(0, types.voidType());
             }
   }
-  if (!v || !type)
+  if (!v)
     return v;
-  const Ty* t = convertType(type, ctx, depth + 1);
   // `(u32&)f`, `reinterpret_cast<u32&>(f)`: f's bytes read as a u32, as the code generator reads them (a C cast to a reference
   // to a non-const T where no static_cast makes it, [expr.cast] 4), which no constant expression does ([expr.const] 5.15):
   // never f's value converted, which it was (1 for a float's 1065353216) until 2026-11-30.
   if (t && t->isReference() && v->type && v->isScalar() && form != CastForm::Static &&
       types.unqualified(types.stripRef(t)) != types.unqualified(types.stripRef(v->type)) &&
-      (form == CastForm::Reinterpret || (t->kind == TyKind::LRef && !types.stripRef(t)->isConst)))
+      (form == CastForm::Reinterpret || (t->kind == TyKind::LRef && !types.stripRef(t)->isConst) ||
+       readsAsInteger(types.unqualified(types.stripRef(v->type)), types.unqualified(types.stripRef(t)))) &&
+      !types.similar(types.unqualified(types.stripRef(t)), types.unqualified(types.stripRef(v->type))))
   {
     if (constWhy().empty())
       constWhy() = "a cast that reads a value's bytes as another type (`(u32&)f`, `reinterpret_cast<u32&>(f)`), which no constant expression does";
@@ -2305,10 +2335,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
     bool same = want == have || (want->kind == TyKind::Array && have->kind == TyKind::Array && (!want->count || want->count == have->count) &&
                                  want->inner && have->inner && types.unqualified(want->inner) == types.unqualified(have->inner));
     if (same)
-    {
-      constTemporary(operand, v); // (`static_cast<const T&>(make())`: what was made ends with the full expression)
-      return v;
-    }
+      return constNamedValue(operand, *v); // (`static_cast<const T&>(make())`: what was made ends with the full expression)
     if (std::optional<ConstPath> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
     {
       Expr* source = nullptr;
@@ -2319,10 +2346,9 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
       return constPart(*v, *base);
     }
   }
-  if (form == CastForm::Reinterpret)
-    return constConverted(v, t);
-  std::optional<ConstPlace> at = constTemporary(operand, v);
-  return constCastTo(v, t, depth, at ? &*at : nullptr, v ? constObjectOf(operand, *v, at) : nullptr); // (`(u8)token`: its conversion function)
+  if (form != CastForm::Reinterpret)
+    constTemporary(operand, v); // (`(void)make()`)
+  return constConverted(v, t);
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool

@@ -189,7 +189,8 @@ auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std
 
 auto codegen::Emitter::rvalue(Expr* e) -> Value
 {
-  Value v = rvalueOf(e);
+  std::optional<Value> kept = extendingObjects.empty() ? std::nullopt : extendedTemporary(e);
+  Value v = kept ? *kept : rvalueOf(e);
   // (a const or volatile object as the checker typed it: the conversion operator a const or volatile object takes)
   if (v.ty && (!v.ty->isConst || !v.ty->isVolatile) && isClass(v.ty) && e->ty && e->ty->isKnown() && !types.isDependent(e->ty))
     if (const Ty* declared = types.stripRef(e->ty); ((declared->isConst && !v.ty->isConst) || (declared->isVolatile && !v.ty->isVolatile)) && isClass(declared) &&
@@ -198,8 +199,6 @@ auto codegen::Emitter::rvalue(Expr* e) -> Value
   // (an lvalue: a name, a member, a call or cast giving T&; an rvalue: a temporary, `move(x)`, a call giving T or T&&)
   if (isClass(v.ty) && e->ty && e->ty->isKnown() && !types.isDependent(e->ty))
     v.category = isLvalueExpression(e) || e->ty->kind == TyKind::LRef ? Value::Category::Lvalue : Value::Category::Rvalue;
-  if (boundTemporaries)
-    boundTemporaries->note(e, v.text);
   return v;
 }
 
@@ -1093,18 +1092,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         rvalue(static_cast<CastExpr*>(e)->operand); // `(void)x`: evaluated, result dropped
         return {"", types.voidType()};
       }
-      if (e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
-        return load(lvalue(e), e->ty, e); // `(A&&)a` of an array: the array the operand names, as static_cast's below
-      if (e->ty && e->ty->isReference() && referenceCast(e->ty, static_cast<CastExpr*>(e)->operand, e) == ReferenceCast::Reinterprets)
-      {
-        // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
-        // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
-        // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.
-        const Ty* t = types.stripRef(e->ty);
-        std::string addr = lvalue(static_cast<CastExpr*>(e)->operand);
-        return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
-      }
-      if (const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr; t && !e->ty->isReference() && isClass(t))
+      if (e->ty && e->ty->isReference())
+        return valueByCast(e, static_cast<CastExpr*>(e)->operand);
+      if (const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr; t && isClass(t))
       {
         // `(T)x` to a class is `static_cast<T>(x)` ([expr.cast] 4: no const_cast or reinterpret_cast gives a prvalue of a
         // class): a temporary T direct-initialized from x, by an explicit constructor too, never x itself. Until 2026-12-01
@@ -1169,12 +1159,23 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         Value v = rvalue(c->operand);
         return v.ty && v.ty->kind == TyKind::Pointer ? Value{v.text, e->ty} : explicitConvert(v, e->ty, e);
       }
+      if (std::optional<std::string> address = c->castKind == Kw::static_cast_ ? castToReference(e, c->operand) : std::nullopt)
+        return isAggregate(types.stripRef(e->ty)) ? Value{*address, types.unqualified(types.stripRef(e->ty))} : load(*address, types.stripRef(e->ty), e);
       return explicitConvert(rvalue(c->operand), e->ty, e);
     }
     case NodeKind::FunctionalCastExpr:
     {
       auto* c = static_cast<FunctionalCastExpr*>(e);
       const Ty* t = types.stripRef(e->ty);
+      if (Expr* operand = castByName(e))
+        return valueByCast(e, operand);
+      if (Expr* list = listByName(e))
+      {
+        const std::string address = namedByList(e, list);
+        return isAggregate(t) ? Value{address, types.unqualified(t)} : load(address, t, e);
+      }
+      if (e->ty->isReference())
+        fail(e, "a " + types.toString(e->ty, &symbols) + " made of " + (c->args.empty() ? "no value" : "several values") + ": a reference is bound to one object");
       if (t && types.unqualified(t)->kind == TyKind::Void && c->args.size() <= 1)
       {
         // `void(x)` is `(void)x`, the operand evaluated and its value discarded; `void()` and `void{}` are no value ([expr.type.conv] 2)
@@ -1185,8 +1186,6 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (isClass(t))
       {
         std::string addr = newObjectSlot(t, e);
-        if (e == extendingObject)
-          extendingParts.insert(addr);
         directInitialize(addr, t, c->args, c->braced, e, !c->braced); // `T(list)`: the list is a constructor's argument
         statementTemps.push_back({addr, t});
         return {addr, t, true};
@@ -1468,15 +1467,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // Both branches build the one temporary (a copy of an lvalue, or the value itself).
         std::string slot = newObjectSlot(t, e);
-        if (e == extendingObject)
-          extendingParts.insert(slot);
         size_t temps = statementTemps.size();
         startBlock(tL);
-        initializeFrom(slot, t, c->then, e);
+        initializeFrom(slot, t, c->then, e, ConversionContext::Copy);
         keepOperandTemps(temps);
         emitBranch(jL);
         startBlock(eL);
-        initializeFrom(slot, t, c->else_, e);
+        initializeFrom(slot, t, c->else_, e, ConversionContext::Copy);
         keepOperandTemps(temps);
         emitBranch(jL);
         startBlock(jL);
@@ -1602,18 +1599,23 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // (`new (p) F(forward<Args>(args)...)`: from the pack's one element)
         if (!isPackExpansion(n->args[0]))
-          return initializeFrom(r, t, n->args[0], e);
+          return initializeFrom(r, t, n->args[0], e, ConversionContext::Direct);
         Expr* pattern = static_cast<UnaryExpr*>(n->args[0])->operand;
         const size_t count = packElementCount(pattern, e);
         if (count > 1)
           unsupported(e, "a closure built from a pack of several elements");
         if (count == 0)
           return storeZero(t, r, e);
-        forEachPackElement(pattern, e, [&](size_t) { initializeFrom(r, t, pattern, e); });
+        forEachPackElement(pattern, e, [&](size_t) { initializeFrom(r, t, pattern, e, ConversionContext::Direct); });
       };
-      // `new T(x)` and `new T{x}` initialize directly ([expr.new] 24): a scalar takes an explicit conversion function of a
-      // class value too, as a member's initializer does (initializeMembers).
-      auto direct = [&](const Value& value) { return isClass(value.ty) ? convert(value, t, e, true, ConversionContext::Direct) : value; };
+      // `new i32(object)` direct-initializes the number, as `i32 x(object)` does: by an explicit conversion function too.
+      auto storeScalar = [&](Expr* init, bool converts)
+      {
+        Value value = rvalue(init);
+        if (converts || isClass(value.ty))
+          value = convert(value, t, e, true, ConversionContext::Direct);
+        store(value, r, t, e);
+      };
       if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
       {
         // A constructor that throws gives the memory back, as C++'s new does: freed while the
@@ -1666,7 +1668,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         else if (count != 1)
           unsupported(e, "a scalar built from a pack of several elements");
         else
-          forEachPackElement(pattern, e, [&](size_t) { store(direct(rvalue(pattern)), r, t, e); });
+          forEachPackElement(pattern, e, [&](size_t) { storeScalar(pattern, false); });
       }
       else if (!n->args.empty())
       {
@@ -1681,10 +1683,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           bool list = a->kind == NodeKind::BraceInitExpr;
           if (list)
             a = static_cast<BraceInitExpr*>(a)->args[0];
-          Value value = direct(rvalue(a));
-          if (list && valueMakesEnum(t, a))
-            value = convert(value, t, e, true, ConversionContext::Direct); // `new Feature{byte}`, as `Feature x{byte}` (initializeFrom)
-          store(value, r, t, e);
+          storeScalar(a, list && valueMakesEnum(t, a)); // `new Feature{byte}`, as `Feature x{byte}` (initializeFrom)
         }
       }
       else
@@ -1706,7 +1705,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       auto* d = static_cast<DeleteExpr*>(e);
       Value p = rvalue(d->operand);
       if (isClass(p.ty))
-        if (std::optional<Value> pointer = toPointer(p, e))
+        if (std::optional<Value> pointer = contextuallyConverted(p, GlobalScope::ConversionKind::ToPointer, e))
           p = *pointer; // `delete image` of a ValueComparePointer: what its conversion to a pointer gives, as C++ has it
       if (p.ty->kind != TyKind::Pointer)
         unsupported(e, "delete of a non-pointer");
@@ -2444,7 +2443,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     append(fn, "  ", element, " = getelementptr inbounds ", llType(t, n), ", ptr ", base, ", i64 ", decimal(i), "\n");
     auto [first, take] = runs[i];
     if (take == 1 && initializesWhole(t, list[first], n))
-      initializeFrom(element, t, list[first], n);
+      initializeFrom(element, t, list[first], n, ConversionContext::Copy);
     else
     {
       if (!isClass(t) && t->kind != TyKind::Array)
@@ -2724,7 +2723,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       // (`*this->undoFiller` through UndoItemFiller's `operator UndoItem*()`).
       const Ty* foundIn = nullptr;
       if (!findMemberFunction(p.ty, operatorName(P::Star), {}, p.ty, u, &foundIn, true))
-        if (std::optional<Value> pointer = toPointer(p, u))
+        if (std::optional<Value> pointer = dereferencedPointer(p, u))
           p = *pointer;
       if (isClass(p.ty))
         return operatorRvalue(operatorCall(p, operatorName(P::Star), {}, u, true, operatorResult(u)), u);
@@ -2968,7 +2967,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     if (!scalar)
       return operatorRvalue(operatorCall(withCheckedConst(v, u->operand), operatorName(op), {}, u, true, operatorResult(u)), u);
     verifyOperatorCall(u, OperatorCall::Builtin);
-    v = convert(v, scalar, u);
+    v = convert(v, scalar, u, false, ConversionContext::Copy);
   }
   // An explicit type's -, + and ~ (design.md 33): computed as its underlying type, wrapped to it, typed the explicit type.
   if (const Ty* strong = explicitType(v.ty); strong && (op == P::Minus || op == P::Plus || op == P::Tilde) && enumUnderlying(strong)->kind != TyKind::Bool)
@@ -3151,6 +3150,58 @@ auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at
   return slot;
 }
 
+auto codegen::Emitter::alternativeNamed(Expr* e) -> bool
+{
+  const Ty* base = e && e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base->ty : nullptr;
+  return base && typedUnionOf(types.stripRef(base), e);
+}
+
+auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObject
+{
+  const Ty* from = b->rhs->ty && b->rhs->ty->isKnown() ? types.stripRef(b->rhs->ty) : nullptr;
+  if (from && !isClass(from) && findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b))
+    return {convertedTemporary(t, b->rhs, b), true}; // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
+  const bool otherClass = from && isClass(from) && classKey(from) != classKey(t) && !isOrDerivesFrom(from, t, b);
+  if (otherClass && !typedUnionOf(t, b))
+  {
+    // `view = string`: the parameter of the implicit operator= is bound to what StringView's converting constructor makes, to
+    // what string's conversion function gives, or to the object that function refers to, which is copied where it is.
+    const Ty* reference = nullptr;
+    if (global.assignedFrom(canonicalClass(t, b), argumentType(b->rhs, withCurrentArgs(b->rhs->ty), types), reference).by == GlobalScope::ObjectFrom::By::Ambiguous)
+      fail(b, "the assignment of " + types.toString(from, &symbols) + " to " + types.toString(t, &symbols) +
+                " is ambiguous: the implicit copy and move assignment take it by two conversions");
+    if (std::optional<std::string> bound = boundByConversion(reference, b->rhs, false, b))
+      return {*bound, reference->kind == TyKind::RRef};
+  }
+  if (otherClass && (conversionOperator(from, t, b) || findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
+                     global.converts(argumentType(b->rhs, b->rhs->ty, types), t)))
+    return {convertedTemporary(t, b->rhs, b), true}; // (a typed union from an alternative's value)
+  // A temporary of the class, destroyed at the statement's end.
+  auto temporary = [&](auto make) -> AssignedObject
+  {
+    std::string made = newObjectSlot(t, b);
+    make(made);
+    if (needsDestruction(t, b))
+      statementTemps.push_back({made, t});
+    return {made, true};
+  };
+  // `*this = {}`, `this->data = {a, b}`, `mode = {Mode::MinLinear, Mode::MagLinear}`: list-initialised as `T tmp = {...};` would be
+  // (an InitializerList constructor first).
+  if (b->rhs->kind == NodeKind::BraceInitExpr)
+    return temporary([&](const std::string& made) { initializeFrom(made, t, b->rhs, b); });
+  Value r = rvalue(b->rhs);
+  // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro, _mm_shuffle_ps) assigned to a class that
+  // wraps it: made of it by the class's constructor (constructFromVector).
+  if (r.ty && r.ty->kind == TyKind::Vector)
+    return temporary([&](const std::string& made) { constructFromVector(made, t, r, true, b); });
+  if (!isClass(r.ty))
+    unsupported(b, "assigning a non-class to a class");
+  std::string address = r.text;
+  if (classKey(r.ty) != classKey(t) && !baseAddress(r.ty, t, r.text, address, b))
+    unsupported(b, "assigning an unrelated class");
+  return {address, r.isTemporary || movable(b->rhs)};
+}
+
 auto codegen::Emitter::binary(BinaryExpr* b) -> Value
 {
   if (b->isKeyword)
@@ -3193,9 +3244,22 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   // one is no fixed place) the right one is evaluated first and stands for itself in the
   // assignment, as the place it designates.
   // The left operand writing what the right one reads (`a.slot() = a.id;`, slot() changing id) shows the order as well: the
-  // right one's value is read first where the parameter it initializes reads it ([expr.call] 8).
-  if (isAssignment(op) && (isClass(lt) || isClass(rt) || (op != P::Assign && lt && lt->kind == TyKind::Enum)) && b->rhs &&
-      b->rhs->kind != NodeKind::BraceInitExpr && b->rhs != evaluatedFirst && (mayWrite(b->rhs) || mayWrite(b->lhs)) && !fixedPlace(b->lhs))
+  // right one's value is read first where the parameter it initializes reads it ([expr.call] 8). A parameter that is made of the
+  // right operand (`cells[next()] = text;` with an `operator=(Text)`) is made there too, by the constructor or the conversion
+  // that makes it.
+  const bool orderShows = isAssignment(op) && (isClass(lt) || isClass(rt) || (op != P::Assign && lt && lt->kind == TyKind::Enum)) && b->rhs &&
+                          b->rhs != evaluatedFirst && !fixedPlace(b->lhs);
+  if (orderShows && !(op == P::Assign && (typedUnionOf(lt, b) || alternativeNamed(b->lhs))))
+    if (const Ty* parameter = madeParameter(b))
+    {
+      std::string text = argumentText(parameter, b->rhs, b);
+      Restore<const Expr*> restore(evaluatedFirst);
+      Restore restoreMade(madeArgument);
+      evaluatedFirst = b->rhs;
+      madeArgument = {b->rhs, std::move(text)};
+      return binary(b);
+    }
+  if (orderShows && b->rhs->kind != NodeKind::BraceInitExpr && (mayWrite(b->rhs) || mayWrite(b->lhs)))
   {
     EvaluatedOperand evaluated(*this, b->rhs, b, mayWrite(b->lhs) && !bindsRightOperand(b, chosen));
     Restore<const Expr*> restore(evaluatedFirst);
@@ -3216,8 +3280,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       assignedAt = b;
     return assigned;
   }
-  if (op == P::Assign && b->lhs->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(b->lhs)->base->ty &&
-      typedUnionOf(types.stripRef(static_cast<IndexExpr*>(b->lhs)->base->ty), b))
+  if (op == P::Assign && alternativeNamed(b->lhs))
     return assignAlternative(b); // `p[Integer] = 5`: the tag and the value
   if ((op == P::EqEq || op == P::NotEq) &&
       ((typedUnionOf(lt, b) && rt && rt->kind == TyKind::Enum) || (typedUnionOf(rt, b) && lt && lt->kind == TyKind::Enum)))
@@ -3315,18 +3378,38 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   // `area += limit` with a Const<float> and no function for it: the scalar assignment below, on
   // the right operand's conversion to a scalar; `recipeCopied = setupForCrafting(...)`, an
   // ActionResult converting to bool and to its Enum: the conversion to the left side's type.
-  bool scalarAssignment = isAssignment(op) && lt && lt->isKnown() && !isClass(lt) && isClass(rt) &&
-                          (global.scalarConversionOf(rt) || (op == P::Assign && conversionOperator(rt, lt, b, nullptr, false, nullptr, ConversionContext::Copy))) &&
-                          !global.findFreeOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction);
-  if ((isClass(lt) || isClass(rt)) && !scalarAssignment)
+  // An operand as the choice of a conversion function has it: an object an lvalue or an rvalue.
+  auto object = [&](Expr* operand) {
+    const Ty* a = argumentType(operand, operand->ty, types);
+    return a && !a->isReference() && isClass(a) ? types.rref(a) : a;
+  };
+  // (What the right operand's object converts to, null where there is no such assignment. To an enumeration C++'s one built-in
+  // candidate, `E& operator=(E&, E)` ([over.built]), takes the class's conversion to E itself, an `operator T()` template's too:
+  // OpenTTD's `this->mode = this->window_number;`, WindowNumber's operator int32_t beside it.)
+  auto assignedAs = [&]() -> const Ty*
+  {
+    if (!isAssignment(op) || !lt || !lt->isKnown() || isClass(lt) || !isClass(rt))
+      return nullptr;
+    if (const Ty* only = global.scalarConversionOf(rt))
+      return op == P::Assign && types.unqualified(lt)->kind == TyKind::Enum ? lt : only;
+    if (op == P::Assign)
+      return conversionOperator(object(b->rhs), lt, b, nullptr, false, nullptr, ConversionContext::Copy) ? lt : nullptr;
+    const Ty* taken = nullptr; // (several: the best built-in `L& operator+=(L&, R)`'s R)
+    return global.builtinOperands(uint32_t(op), lt, object(b->rhs), nullptr, &taken) ? taken : nullptr;
+  };
+  const Ty* assigned = assignedAs();
+  if (assigned && global.findFreeOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction))
+    assigned = nullptr;
+  if ((isClass(lt) || isClass(rt)) && !assigned)
   {
     std::string name = operatorName(op);
     Expr* rhsExpr = b->rhs;
     Span<Expr*> one{&rhsExpr, 1};
     const Ty* foundIn = nullptr;
     // `a = move(b)` of a class declaring no operator=: its implicit one (memberwise, below), not
-    // a base's, which it hides.
-    bool implicitAssignment = op == P::Assign && isClass(lt) && !declaresAssignment(types.unqualified(lt), b);
+    // a base's, which it hides. Also where the checker chose it beside the class's own (`a = {b}` with an `operator=(V)`).
+    bool implicitAssignment = op == P::Assign && isClass(lt) &&
+                              (!declaresAssignment(types.unqualified(lt), b) || (choicesRecorded && !verifyDecisions() && b->call == OperatorCall::Builtin));
     FunctionDecl* member = isClass(lt) && !implicitAssignment ? findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true) : nullptr;
     // An operator= found in a base, with the class's own operator= taking none of these operands
     // (Optional's `operator=(const T&)` beside its implicit copy assignment): the class's implicit
@@ -3340,8 +3423,9 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     // An operator= that is no copy or move assignment, which needs a conversion for the right operand, against the class's
     // implicit copy or move assignment, an exact match: the implicit one, as the checker chooses (Impl::implicitAssignmentBeats;
     // SmallProgressValue's `c = a.progress` went through its `operator=(f32)` and `implicit operator f32()`).
-    if (member && op == P::Assign && b->rhs && b->rhs->ty && b->rhs->ty->isKnown() &&
-        global.implicitAssignmentBeats(member, global.classArgsOf(foundIn), types.unqualified(lt), argumentType(b->rhs, b->rhs->ty, types)))
+    if (const std::vector<const Ty*> given = member && op == P::Assign ? argTypesOf(one) : std::vector<const Ty*>{};
+        given.size() == 1 && given[0] && given[0]->isKnown() &&
+        global.implicitAssignmentBeats(member, global.classArgsOf(foundIn), types.unqualified(lt), given[0]))
     {
       member = nullptr;
       implicitAssignment = true;
@@ -3388,25 +3472,19 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     // (`area < smallBlueprintAreaSize` with a Const<float>), as the resolver typed it.
     if (!isAssignment(op))
     {
-      const Ty* lc = isClass(lt) ? global.scalarConversionOf(lt) : lt;
-      const Ty* rc = isClass(rt) ? global.scalarConversionOf(rt) : rt;
+      const Ty* lc = isClass(lt) ? global.scalarConversionOf(lt) : types.decay(lt); // (`list + object`: the array's pointer)
+      const Ty* rc = isClass(rt) ? global.scalarConversionOf(rt) : types.decay(rt);
       // A class converting to several scalar types (`q + 0.25` of `operator int() &` and `operator
       // double() const`): the types the best built-in candidate takes, as the resolver typed it
       // (until 2026-11-08 "Q has no operator+").
       if ((!lc || !rc) && b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
-      {
-        auto object = [&](Expr* e) {
-          const Ty* a = argumentType(e, e->ty, types);
-          return a && !a->isReference() && isClass(a) ? types.rref(a) : a;
-        };
         if (!global.builtinOperands(uint32_t(op), object(b->lhs), object(b->rhs), &lc, &rc))
           lc = rc = nullptr;
-      }
       if (lc && rc && lc->isKnown() && rc->isKnown())
       {
         verifyOperatorCall(b, OperatorCall::Builtin);
-        Value l = convert(rvalue(b->lhs), lc, b);
-        Value r = convert(rvalue(b->rhs), rc, b);
+        Value l = convert(rvalue(b->lhs), lc, b, false, ConversionContext::Copy);
+        Value r = convert(rvalue(b->rhs), rc, b, false, ConversionContext::Copy);
         switch (op)
         {
           case P::EqEq: case P::NotEq: case P::Less: case P::LessEq: case P::Greater: case P::GreaterEq:
@@ -3420,65 +3498,15 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     }
     if (!isClass(lt))
       unsupported(b, "an operator with a class on the right that no function defines");
-    Value l = rvalue(b->lhs);
     if (op == P::Assign)
     {
       verifyOperatorCall(b, OperatorCall::Builtin); // the implicit assignment
-      const Ty* lt0 = types.unqualified(types.stripRef(l.ty));
-      const Ty* rt0 = b->rhs->ty && b->rhs->ty->isKnown() ? types.stripRef(b->rhs->ty) : nullptr;
-      if (rt0 && !isClass(rt0) && findConstructor(lt0, {argumentType(b->rhs, b->rhs->ty, types)}, b))
-      {
-        // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
-        std::string tmp = convertedTemporary(lt0, b->rhs, b);
-        assignObject(l.text, tmp, l.ty, b, true);
-        return l;
-      }
-      if (rt0 && isClass(rt0) && classKey(rt0) != classKey(lt0) && !isOrDerivesFrom(rt0, lt0, b) &&
-          (conversionOperator(rt0, lt0, b) || findConstructor(lt0, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
-           global.converts(argumentType(b->rhs, b->rhs->ty, types), lt0)))
-      {
-        // `view = string`: StringView's converting constructor makes the temporary to assign from;
-        // also one inherited with `using Base::Base;` (`states[i] = createPipelineStateObject(spec)`
-        // into a SpritePipelineState built from PipelineStateHandle's UniquePtr constructor).
-        std::string tmp = convertedTemporary(lt0, b->rhs, b);
-        assignObject(l.text, tmp, l.ty, b, true);
-        return l;
-      }
-      if (b->rhs->kind == NodeKind::BraceInitExpr)
-      {
-        // `*this = {}`, `this->data = {a, b}`, `mode = {Mode::MinLinear, Mode::MagLinear}`: a
-        // temporary of the left side's class, list-initialised as `T tmp = {...};` would be (an
-        // InitializerList constructor first), moved from, and destroyed at the statement's end.
-        std::string tmp = newObjectSlot(lt0, b);
-        initializeFrom(tmp, lt0, b->rhs, b);
-        if (needsDestruction(lt0, b))
-          statementTemps.push_back({tmp, lt0});
-        assignObject(l.text, tmp, lt0, b, true);
-        return l;
-      }
-      Value r = rvalue(b->rhs);
-      if (r.ty && r.ty->kind == TyKind::Vector)
-      {
-        // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,
-        // _mm_shuffle_ps) assigned to a class that wraps it: a temporary made of it by the class's
-        // constructor (constructFromVector), assigned from and destroyed at the statement's end.
-        std::string tmp = newObjectSlot(lt0, b);
-        constructFromVector(tmp, lt0, r, true, b);
-        if (needsDestruction(lt0, b))
-          statementTemps.push_back({tmp, lt0});
-        assignObject(l.text, tmp, l.ty, b, true);
-        return l;
-      }
-      if (!isClass(r.ty))
-        unsupported(b, "assigning a non-class to a class");
-      std::string src = r.text;
-      if (classKey(r.ty) != classKey(l.ty))
-        if (!baseAddress(r.ty, l.ty, r.text, src, b))
-          unsupported(b, "assigning an unrelated class");
-      assignObject(l.text, src, l.ty, b, r.isTemporary || movable(b->rhs));
+      const AssignedObject source = assignedObject(types.unqualified(withCurrentArgs(lt)), b); // (first: [expr.ass] 1)
+      Value l = rvalue(b->lhs);
+      assignObject(l.text, source.address, l.ty, b, source.moved);
       return l;
     }
-    missingOperator(b, l.ty, name);
+    missingOperator(b, rvalue(b->lhs).ty, name);
   }
   if (isAssignment(op))
   {
@@ -3515,18 +3543,11 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
                                                                             : rvalue(b->rhs);
     if (op != P::Assign)
       rhs = bitfieldOperand(b->rhs, rhs); // (`i /= u3`: an int division, u3 a bit-field)
-    if (scalarAssignment)
-      verifyOperatorCall(b, OperatorCall::Builtin);
-    // The class's scalar, converted on (`wide = number` through its operator int); but to an enumeration C++'s one built-in
-    // candidate, `E& operator=(E&, E)` ([over.built]), takes the class's conversion to E itself, an `operator T()`
-    // template's too: OpenTTD's `this->mode = this->window_number;` (WindowNumber's operator int32_t beside it) was "int32
-    // does not convert to the enumeration" until 2026-12-02.
-    if (scalarAssignment)
+    if (assigned)
     {
-      const Ty* via = global.scalarConversionOf(rhs.ty);
-      if (!via || (op == P::Assign && types.unqualified(t)->kind == TyKind::Enum))
-        via = t;
-      rhs = convert(rhs, via, b, false, ConversionContext::Copy);
+      // The class's scalar, converted on (`wide = number` through its operator int).
+      verifyOperatorCall(b, OperatorCall::Builtin);
+      rhs = convert(rhs, assigned, b, false, ConversionContext::Copy);
     }
     std::string addr = lvalue(b->lhs);
     const BitfieldInfo* bits = bitfieldNamed(b->lhs);

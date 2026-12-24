@@ -1,0 +1,130 @@
+// spec: in a constant as in the program a conversion function runs on the object that is converted, so what it changes there is seen after it, and the function is the one that the object as it is takes, const or not: in an initializer, a condition, arithmetic, a subscript, an argument, a return, a cast, a fold ([class.conv.fct], [over.match.funcs] 4)
+// factorio: none; until 2026-12-23 a constant converted copies in most of these places, or took the const function, silently
+struct Ticket
+{
+  constexpr implicit operator i32() { return ++this.taken; }
+
+  i32 taken = 0;
+};
+
+struct Gate
+{
+  constexpr implicit operator bool() { return ++this.passed < 3; }
+
+  i32 passed = 0;
+};
+
+struct Side
+{
+  constexpr implicit operator i32() { return 1; }
+  constexpr implicit operator i32() const { return 2; }
+};
+
+constexpr i32 initialized()
+{
+  Ticket ticket;
+  const i32 first = ticket;
+  const i32 second(ticket);
+  const i32 third{ticket};
+  return first * 1000 + second * 100 + third * 10 + ticket.taken;
+}
+
+constexpr i32 conditions()
+{
+  Gate first;
+  i32 count = 0;
+  while (first)
+    ++count;
+  Gate second;
+  if (second && second && second)
+    count += 100;
+  Gate third;
+  const i32 chosen = third ? 5 : 6;
+  return count * 1000 + second.passed * 100 + chosen * 10 + third.passed;
+}
+
+constexpr i32 arithmetic()
+{
+  Ticket ticket;
+  i32 sum = ticket * 100;
+  sum += ticket;
+  sum = sum * 10 + -ticket;
+  return sum * 10 + ticket.taken;
+}
+
+constexpr i32 subscripts()
+{
+  Ticket ticket;
+  const i32 values[4] = {5, 6, 7, 8};
+  const i32* start = values;
+  return values[ticket] * 100 + *(start + ticket) * 10 + ticket.taken;
+}
+
+constexpr i32 returned(Ticket& ticket) { return ticket; }
+constexpr i32 argument(i32 value) { return value; }
+
+constexpr i32 calls()
+{
+  Ticket ticket;
+  const i32 first = argument(ticket);
+  const i32 second = returned(ticket);
+  const i32 third = static_cast<i32>(ticket);
+  return first * 1000 + second * 100 + third * 10 + ticket.taken;
+}
+
+constexpr i32 sides()
+{
+  Side side;
+  const Side constant;
+  const Side& seen = side;
+  return side * 100 + constant * 10 + seen;
+}
+
+template<typename... T>
+constexpr i32 sum(T&... objects)
+{
+  return (objects + ... + 0);
+}
+
+template<typename... T>
+constexpr bool all(T&... objects)
+{
+  return (... && objects);
+}
+
+template<typename... T>
+constexpr i32 last(T&... objects)
+{
+  return (..., objects);
+}
+
+constexpr i32 folds()
+{
+  Ticket first;
+  Ticket second{5};
+  const i32 total = sum(first, second, first);
+  Gate gate;
+  const i32 open = all(gate, gate, gate) ? 1 : 0;
+  const i32 end = last(first, second);
+  return total * 10000 + open * 1000 + gate.passed * 100 + end * 10 + first.taken;
+}
+
+constexpr i32 INITIALIZED = initialized();
+constexpr i32 CONDITIONS = conditions();
+constexpr i32 ARITHMETIC = arithmetic();
+constexpr i32 SUBSCRIPTS = subscripts();
+constexpr i32 CALLS = calls();
+constexpr i32 SIDES = sides();
+constexpr i32 FOLDS = folds();
+
+i32 main()
+{
+  std::println("initialized ", INITIALIZED, " ", initialized());
+  std::println("conditions ", CONDITIONS, " ", conditions());
+  std::println("arithmetic ", ARITHMETIC, " ", arithmetic());
+  std::println("subscripts ", SUBSCRIPTS, " ", subscripts());
+  std::println("calls ", CALLS, " ", calls());
+  std::println("sides ", SIDES, " ", sides());
+  std::println("folds ", FOLDS, " ", folds());
+  return 0;
+}

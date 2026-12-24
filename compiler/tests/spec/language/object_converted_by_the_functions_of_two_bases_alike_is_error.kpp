@@ -1,0 +1,57 @@
+// spec: a class with two bases whose conversion functions convert to one type hides neither, so an object of it does not convert to that type unless the class declares its own ([class.conv.fct] 5, [over.match.best] 2): a class between hides nothing of the other base, and two bases' templates are as alike
+// factorio: none; until 2026-12-23 the first base's was taken, silently
+// error: object_converted_by_the_functions_of_two_bases_alike_is_error.kpp:48: error: the conversion of Size to int32 is ambiguous: more than one of its conversion operators converts to it equally well
+// error: object_converted_by_the_functions_of_two_bases_alike_is_error.kpp:49: error: the conversion of FarSize to int32 is ambiguous: more than one of its conversion operators converts to it equally well
+// error: object_converted_by_the_functions_of_two_bases_alike_is_error.kpp:50: error: the conversion of AnySize to int32 is ambiguous: more than one of its conversion operators converts to it equally well
+struct Width
+{
+  implicit operator i32() const { return 1; }
+  implicit operator i64() const { return 5; }
+};
+
+struct Height
+{
+  implicit operator i32() const { return 2; }
+};
+
+struct Between : Height
+{
+};
+
+struct AnyWidth
+{
+  template<typename T> implicit operator T() const { return T(6); }
+};
+
+struct AnyHeight
+{
+  template<typename T> implicit operator T() const { return T(7); }
+};
+
+struct Size : Width, Height
+{
+};
+
+struct FarSize : Width, Between
+{
+};
+
+struct AnySize : AnyWidth, AnyHeight
+{
+};
+
+struct OwnSize : Width, Height
+{
+  implicit operator i32() const { return 3; }
+};
+
+i32 ofSize(const Size& size) { return size; }
+i32 ofFarSize(const FarSize& size) { return size; }
+i32 ofAnySize(const AnySize& size) { return size; }
+i32 ofOwnSize(const OwnSize& size) { return size; }
+
+i32 main()
+{
+  std::println(ofSize(Size()), " ", ofFarSize(FarSize()), " ", ofAnySize(AnySize()), " ", ofOwnSize(OwnSize()));
+  return 0;
+}

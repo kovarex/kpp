@@ -1,0 +1,36 @@
+// spec: a std::Function<R()> is made of a callable object whose result converts to R without a cast, as `return` in a function that returns R would; one that only an unmarked constructor or a cast converts is an error (docs/stdlib/function.md, [func.wrap.func.con] 10)
+// factorio: none; until 2026-12-23 it was taken and the result made by the constructor, silently
+// error: function_made_of_one_whose_result_only_a_cast_converts_is_error.kpp:30: error: no constructor of std::FunctionImpl<Three> takes (bool())
+// error: function_made_of_one_whose_result_only_a_cast_converts_is_error.kpp:31: error: no constructor of std::FunctionImpl<Size> takes (int32())
+// error: function_made_of_one_whose_result_only_a_cast_converts_is_error.kpp:32: error: no constructor of std::FunctionImpl<Three> takes (__lambda_e2585926_0)
+// error: function_made_of_one_whose_result_only_a_cast_converts_is_error.kpp:33: error: no constructor of std::FunctionImpl<const bool*> takes (int32())
+struct Three
+{
+  Three(bool three) : number(three ? 3 : 0) {}
+
+  i32 number;
+};
+
+struct Marked
+{
+  implicit Marked(bool three) : number(three ? 3 : 0) {}
+
+  i32 number;
+};
+
+enum class Size { Small, Large };
+
+bool givesBool() { return true; }
+i32 givesNumber() { return 1; }
+
+i32 main()
+{
+  std::Function<Marked()> marked(givesBool);
+  std::Function<void()> none(givesBool);
+  std::Function<Three()> three(givesBool); // error
+  std::Function<Size()> size(givesNumber); // error
+  std::Function<Three()> ofLambda([] { return false; }); // error
+  std::Function<const bool*()> pointer(givesNumber); // error
+  none();
+  return marked().number + three().number + i32(size()) + ofLambda().number + (pointer() ? 1 : 0);
+}

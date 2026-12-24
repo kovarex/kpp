@@ -44,14 +44,22 @@ auto codegen::Emitter::conversionOperator(const Ty* from, const Ty* to, Node* at
   return conversionOf(from, to, GlobalScope::ConversionKind::ToType, explicitCast, at, foundIn, opArgs, context);
 }
 
-auto codegen::Emitter::toPointer(const Value& object, Node* at) -> std::optional<Value>
+auto codegen::Emitter::contextuallyConverted(const Value& object, GlobalScope::ConversionKind kind, Node* at) -> std::optional<Value>
 {
   const Ty* owner = nullptr;
   TemplateArgs opArgs;
-  FunctionDecl* op = conversionOf(object.ty, nullptr, GlobalScope::ConversionKind::ToPointer, false, at, &owner, &opArgs);
+  FunctionDecl* op = conversionOf(conversionObject(object), nullptr, kind, false, at, &owner, &opArgs);
   if (!op)
     return std::nullopt;
   return callConversion(op, object.ty, owner, object.text, at, &opArgs);
+}
+
+auto codegen::Emitter::dereferencedPointer(const Value& object, Node* at) -> std::optional<Value>
+{
+  const Ty* pointer = global.dereferencedPointerOf(conversionObject(object));
+  if (!pointer)
+    return std::nullopt;
+  return convert(object, pointer, at, false, ConversionContext::Copy);
 }
 
 auto codegen::Emitter::subscriptPointer(const Value& object, IndexExpr* i, Node* at) -> std::optional<Value>
@@ -68,11 +76,6 @@ auto codegen::Emitter::subscriptPointer(const Value& object, IndexExpr* i, Node*
   }
   // The object, then its conversion, then the index ([expr.sub] 1: E1 before E2), as clang and g++ run them.
   return convert(object, pointer, at, false, ConversionContext::Copy);
-}
-
-auto codegen::Emitter::integralConversionOperator(const Ty* from, Node* at, const Ty** foundIn) -> FunctionDecl*
-{
-  return conversionOf(from, nullptr, GlobalScope::ConversionKind::ToIntegral, false, at, foundIn, nullptr);
 }
 
 auto codegen::Emitter::enumConversionOperator(const Ty* from, const Ty* to, bool contextual) -> FunctionDecl*
@@ -334,6 +337,12 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       TemplateArgs opArgs;
       if (FunctionDecl* op = conversionOperator(conversionObject(v), to, at, &owner, explicitCast, &opArgs, context))
         return convert(callConversion(op, from, owner, v.text, at, &opArgs), to, at);
+      bool ambiguous = false;
+      global.chooseConversion(conversionObject(v), to, GlobalScope::ConversionKind::ToType, explicitCast, nullptr, nullptr, context != ConversionContext::Copy,
+                              &ambiguous);
+      if (ambiguous)
+        fail(at, "the conversion of " + types.toString(types.unqualified(from), &symbols) + " to " + types.toString(types.unqualified(to), &symbols) +
+                   " is ambiguous: more than one of its conversion operators converts to it equally well");
     }
     // (A class without a conversion to bool is no condition: never its address compared with null.)
     unsupported(at, "a conversion from " + types.toString(from, &symbols) + " to " + types.toString(to, &symbols));
@@ -718,19 +727,21 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
         return ReferenceCast::Converts; // a base's part, or the derived object around a base's: the address moves
     }
     // `operator TrainStop&()` (a reference to non-const T must be one of it, [dcl.init.ref] 5.1.2), `operator u32()`
-    if (FunctionDecl* op = conversionOperator(operand->ty, target, at, nullptr, true))
-    {
-      const Ty* ft = declType(op);
-      const Ty* result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
-      if (!bindsNoTemporary || (result && result->kind == TyKind::LRef))
-        return ReferenceCast::Converts;
-    }
-    return ReferenceCast::Reinterprets;
+    const GlobalScope::ObjectFrom from = referenceFromOf(to, argumentType(operand, withCurrentArgs(operand->ty), types), true, at);
+    return from.by == GlobalScope::ObjectFrom::By::Nothing ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
   }
-  if (isClass(t)) // (a constructor of T from x makes the temporary of a reference to const: as before)
-    return bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets : ReferenceCast::Same;
+  if (isClass(t)) // (`(const Name&)5`: the temporary that a converting constructor of T makes of x, castToReference)
+    return castConstructs(to, operand, at)                       ? ReferenceCast::Converts
+           : bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets
+                                                          : ReferenceCast::Same;
   if (u->kind == TyKind::Array && t->kind != TyKind::Pointer)
     return ReferenceCast::Reinterprets; // `(u32&)bytes`: no value of an array converts to a number
+  // `(const i32*&)p` of an `i32*`: p itself; `(const i32&)color` of an enum class and `(const Color&)number`, which no implicit
+  // conversion makes: the operand's own bytes, where the two are alike
+  if (types.similar(t, u))
+    return ReferenceCast::Same;
+  if (global.readsAsInteger(u, t))
+    return ReferenceCast::Reinterprets;
   return bindsNoTemporary ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
 }
 
@@ -888,17 +899,9 @@ auto codegen::Emitter::conditionalAddress(Expr* x, const Ty* xt, const Ty* t, No
 {
   if (conditionalConverts(x, t, at))
   {
-    const Ty* referred = types.stripRef(t);
-    const Ty* given = argumentType(x, x->ty, types);
-    const Ty* owner = nullptr;
-    TemplateArgs opArgs;
-    FunctionDecl* op = conversionOf(given->isReference() ? given : types.rref(given), types.unqualified(referred),
-                                    t->kind == TyKind::RRef || referred->isConst ? GlobalScope::ConversionKind::ToType : GlobalScope::ConversionKind::ToLvalue, false, at,
-                                    &owner, &opArgs, ConversionContext::Copy);
-    const Ty* returned = op ? conversionReturns(op, owner, &opArgs) : nullptr;
-    if (!returned || !returned->isReference() || types.unqualified(types.stripRef(returned)) != types.unqualified(referred))
-      unsupported(at, "a conditional's operand of " + types.toString(xt, &symbols) + ", whose conversion gives no " + types.toString(t, &symbols));
-    return callConversion(op, xt, owner, rvalue(x).text, at, &opArgs, true).text;
+    if (std::optional<std::string> bound = boundByConversion(t, x, false, at))
+      return *bound;
+    unsupported(at, "a conditional's operand of " + types.toString(xt, &symbols) + ", whose conversion gives no " + types.toString(t, &symbols));
   }
   t = types.stripRef(t);
   std::string addr = lvalue(x);
@@ -1314,10 +1317,8 @@ auto codegen::Emitter::variableObjectLine(const Shared::VariableObject& o, const
 
 auto codegen::Emitter::lvalue(Expr* e) -> std::string
 {
-  std::string place = lvalueOf(e);
-  if (boundTemporaries)
-    boundTemporaries->note(e, place);
-  return place;
+  std::optional<Value> kept = extendingObjects.empty() ? std::nullopt : extendedTemporary(e);
+  return kept ? kept->text : lvalueOf(e);
 }
 
 auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
@@ -1522,7 +1523,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
           // No operator* of its own: the class's conversion to a pointer (`&*context.undoFiller`).
           const Ty* foundIn = nullptr;
           if (!findMemberFunction(p.ty, operatorName(P::Star), {}, p.ty, e, &foundIn, true))
-            if (std::optional<Value> pointer = toPointer(p, e))
+            if (std::optional<Value> pointer = dereferencedPointer(p, e))
               return pointer->text;
           return resultAddress(operatorCall(p, operatorName(P::Star), {}, e, true), e);
         }
@@ -1580,11 +1581,18 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       // result and a value converted for a reference to const are the cast's value (below), as static_cast's are: the
       // operand's own address was a B& to the first base of a D (`&(B&)d` read D's A, `(D&)b` a D at B's address) and the
       // float's bits for `(const u32&)f` (1065353216 for C++'s 1), until 2026-11-30.
-      auto* c = static_cast<CastExpr*>(e);
-      if (e->ty && e->ty->isReference() && referenceCast(e->ty, c->operand, e) != ReferenceCast::Converts)
-        return lvalue(c->operand);
+      if (e->ty && e->ty->isReference())
+        if (std::optional<std::string> address = namedByCast(e, static_cast<CastExpr*>(e)->operand))
+          return *address;
       break;
     }
+    case NodeKind::FunctionalCastExpr:
+      if (Expr* operand = castByName(e)) // `decltype((x))(y)`
+        if (std::optional<std::string> address = namedByCast(e, operand))
+          return *address;
+      if (Expr* list = listByName(e))
+        return namedByList(e, list);
+      break;
     case NodeKind::NamedCastExpr:
     {
       auto* c = static_cast<NamedCastExpr*>(e);
@@ -1593,6 +1601,9 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       // `operator TrainStop&()`) is the cast's value, as explicitConvert makes it.
       const Ty* from = c->operand && c->operand->ty ? types.unqualified(types.stripRef(c->operand->ty)) : nullptr;
       const Ty* to = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+      // (until 2026-12-23 `static_cast<const f64&>(count)` was count's own bytes, read as a double)
+      if (std::optional<std::string> address = c->castKind == Kw::static_cast_ ? castToReference(e, c->operand) : std::nullopt)
+        return *address;
       if (e->ty && e->ty->isReference() && c->castKind != Kw::dynamic_cast_ &&
           (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isAggregate(from) || !isAggregate(to) ||
            classKey(from) == classKey(to)))
@@ -1636,7 +1647,11 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       }
       break;
     }
-    case NodeKind::CallExpr: return resultAddress(callValue(static_cast<CallExpr*>(e), ""), e);
+    case NodeKind::CallExpr:
+      if (Expr* operand = castByName(e)) // `T(x)`, T naming a reference type: no call (until 2026-12-23 `(IntRef(count)) = 5;` wrote to a copy)
+        if (std::optional<std::string> address = namedByCast(e, operand))
+          return *address;
+      return resultAddress(callValue(static_cast<CallExpr*>(e), ""), e);
     case NodeKind::ConditionalExpr:
     {
       auto* c = static_cast<ConditionalExpr*>(e);
@@ -1782,9 +1797,9 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       append(fn, "  store ptr ", staticReferenceTarget(v, name, t, init, at, perThread), ", ptr ", object, "\n");
     }
     else if (builds && init && (isAggregate(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
-      initializeExtending(object, t, v, init, name, perThread);
+      initializeExtending(object, t, v, init, name, perThread, initializationContext(def->bracedInit));
     else if (builds && init)
-      initializeFrom(object, t, init, at, scalarContext(t, def->bracedInit)); // (`bool g = x;` copies, `bool g{x};` does not)
+      initializeFrom(object, t, init, at, initializationContext(def->bracedInit)); // (`bool g = x;` copies, `bool g{x};` does not)
     else if (builds && isClass(t))
       defaultConstructVariable(object, t, at, name, perThread);
     else if (builds && global.enumWithConstructors(t))
@@ -2161,12 +2176,12 @@ auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<
   return base;
 }
 
-auto codegen::Emitter::threadLocalAddress(const std::string& global) -> std::string
+auto codegen::Emitter::threadLocalAddress(const std::string& global, bool atStart) -> std::string
 {
   if (declaredNames.claim("@llvm.threadlocal.address.p0"))
     decls += "declare ptr @llvm.threadlocal.address.p0(ptr)\n";
   std::string address = newTemp();
-  append(fn, "  ", address, " = call ptr @llvm.threadlocal.address.p0(ptr ", global, ")\n");
+  append(atStart ? allocas : fn, "  ", address, " = call ptr @llvm.threadlocal.address.p0(ptr ", global, ")\n");
   return address;
 }
 

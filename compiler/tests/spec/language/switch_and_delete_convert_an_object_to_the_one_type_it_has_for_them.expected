@@ -1,0 +1,4 @@
+an enumeration: high
+a variable, a constant, a temporary: 100 300 200
+new ~Item 5 delete
+new: 7 7 2.5

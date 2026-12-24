@@ -318,18 +318,7 @@ private:
         return then ? then : this->bound(c->else_, e->ty, depth + 1);
       }
       case NodeKind::CastExpr:
-      {
-        const Expr* operand = strip(static_cast<const CastExpr*>(e)->operand);
-        if (!e->ty->isReference())
-          return this->temporary(e->ty);
-        if (!this->known(operand))
-          return {};
-        // (a T&, or a class no conversion gives: another view of the operand's object)
-        bool view = (e->ty->kind == TyKind::LRef && !Impl::isConstObject(e->ty->inner)) || !this->castConverts(operand->ty, e->ty);
-        if (view)
-          return this->object(operand, depth + 1);
-        return this->bound(operand, e->ty, depth + 1);
-      }
+        return e->ty->isReference() ? this->castObject(e, static_cast<const CastExpr*>(e)->operand, depth) : this->temporary(e->ty);
       case NodeKind::NamedCastExpr:
       {
         auto* c = static_cast<const NamedCastExpr*>(e);
@@ -344,6 +333,8 @@ private:
         auto* c = static_cast<const FunctionalCastExpr*>(e);
         if (!e->ty->isReference())
           return this->temporary(e->ty);
+        if (const Expr* operand = castByName(e)) // `decltype((x))(y)`
+          return this->castObject(e, operand, depth);
         return c->args.size() == 1 ? this->bound(c->args[0], e->ty, depth + 1) : Ended{};
       }
       case NodeKind::CallExpr:
@@ -351,6 +342,8 @@ private:
         auto* c = static_cast<const CallExpr*>(e);
         if (!e->ty->isReference())
           return this->temporary(e->ty);
+        if (const Expr* operand = castByName(e)) // `T(x)` with T naming a reference type
+          return this->castObject(e, operand, depth);
         // The library's functions that give back a reference to an argument.
         std::string_view name = this->libraryFunction(c);
         size_t given = name == "move" || name == "forward" || name == "asConst" ? 1
@@ -372,6 +365,17 @@ private:
       default:
         return {};
     }
+  }
+
+  // What the C-style cast e of operand to a reference type names.
+  Ended castObject(const Expr* e, const Expr* operand, int depth)
+  {
+    operand = strip(operand);
+    if (!this->known(operand))
+      return {};
+    // (a T&, or a class no conversion gives: another view of the operand's object)
+    const bool view = (e->ty->kind == TyKind::LRef && !Impl::isConstObject(e->ty->inner)) || !this->castConverts(operand->ty, e->ty);
+    return view ? this->object(operand, depth + 1) : this->bound(operand, e->ty, depth + 1);
   }
 
   // The result of an operator's function, or of a built-in operator giving a value.

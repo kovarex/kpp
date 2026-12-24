@@ -1,0 +1,118 @@
+// spec: `T(x)` of an x of another class asks T's constructors first: one that takes x as it is, a template too, runs before x's own `operator T()`, as the C++ standard has it ([over.match.ctor]); where none takes x, its conversion makes the object in place, and one that gives a reference to a T comes before a constructor that takes something else x converts to, which C++ calls ambiguous (design.md "Explicit by default")
+// factorio: `RidingState(input)` of an input that converts to a RidingState too; until 2026-12-23 a constructor template was passed over, silently; clang and g++ from C++17 on call a conversion function that takes x better than the constructor does, as here TakenByItsBase's (CWG 2327), MSVC the constructor
+struct Part
+{
+  i32 value = 5;
+};
+
+struct Source : Part
+{
+  i64 number = 9;
+
+  implicit constexpr operator Taken() const { return Taken(100); }
+  implicit constexpr operator TakenByTemplate() const { return TakenByTemplate(200, 0); }
+  implicit constexpr operator TakenByItsBase() const { return TakenByItsBase(300); }
+  implicit constexpr operator const Referred&() const { return REFERRED; }
+  constexpr operator Untaken() const { return Untaken(500, 0); }
+  implicit constexpr operator i64() const { return this.number; }
+};
+
+struct Taken
+{
+  i32 made = 0;
+
+  constexpr Taken(i32 made) : made(made) {}
+  constexpr Taken(const Source& source) : made(source.value + 1) {}
+};
+
+struct TakenByTemplate
+{
+  i32 made = 0;
+
+  constexpr TakenByTemplate(i32 made, i32) : made(made) {}
+
+  template<typename T>
+  constexpr TakenByTemplate(const T& source) : made(source.value + 2) {}
+};
+
+struct TakenByItsBase
+{
+  i32 made = 0;
+
+  constexpr TakenByItsBase(i32 made) : made(made) {}
+  constexpr TakenByItsBase(const Part& source) : made(source.value + 3) {}
+};
+
+struct Referred
+{
+  i32 made = 0;
+
+  constexpr Referred(i32 made, i32) : made(made) {}
+  constexpr Referred(const Referred& other) : made(other.made + 4) {}
+  constexpr Referred(i64 number) : made(i32(number)) {}
+};
+
+constexpr Referred REFERRED = Referred(400, 0);
+
+class Untaken
+{
+public:
+  constexpr Untaken(i32 made, i32) : made(made) {}
+  Untaken(const Untaken&) = delete;
+
+  i32 made = 0;
+};
+
+template<typename T>
+class Holder
+{
+public:
+  constexpr Holder(const Source& source) : held(source) {}
+
+  T held;
+};
+
+template<typename T>
+constexpr i32 made(i32 way)
+{
+  const Source source;
+  if (way == 0)
+  {
+    T made(source);
+    return made.made;
+  }
+  if (way == 1)
+  {
+    T made{source};
+    return made.made;
+  }
+  if (way == 2)
+    return T(source).made;
+  if (way == 3)
+    return static_cast<T>(source).made;
+  if (way == 4)
+    return Holder<T>(source).held.made;
+  T* one = new T(source);
+  const i32 result = one->made;
+  delete one;
+  return result;
+}
+
+template<typename T, i32... ways>
+void show(const char* name, std::IntegerSequence<i32, ways...>)
+{
+  constexpr i32 constants[] = {made<T>(ways)...};
+  std::println(name, ": ", (0 + ... + (made<T>(ways) == constants[ways] ? 1 : 0)), " of ", sizeof...(ways), " as in a constant, ", constants[0], " ", constants[1], " ", constants[2], " ", constants[3],
+               " ", constants[4], " ", constants[5]);
+}
+
+i32 main()
+{
+  using Ways = std::MakeIntegerSequence<i32, 6>;
+  show<Taken>("Taken", Ways());
+  show<TakenByTemplate>("TakenByTemplate", Ways());
+  show<TakenByItsBase>("TakenByItsBase", Ways());
+  show<Referred>("Referred", Ways());
+  show<Untaken>("Untaken", Ways());
+  return 0;
+}

@@ -26,8 +26,9 @@ struct FunctionOperations
 };
 
 template<typename R, typename... Args>
-struct FunctionImpl
+class FunctionImpl
 {
+public:
   R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
   const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
   void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap

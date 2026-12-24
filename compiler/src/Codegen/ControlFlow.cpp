@@ -281,10 +281,8 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
 {
   pushScope();
   const Ty* rt = types.stripRef(f->range->ty);
-  // What the range names a part of (`Duo{...}.a`, `makeHolder().items[1]`) lives for the loop, not the other temporaries of the
-  // range's expression ([stmt.ranged] 1, `auto&& range = ...;`).
-  BoundTemporaries bound(*this, temporariesOfSubobject(f->range));
-  size_t tempsBefore = statementTemps.size();
+  // What the range makes or names a part of (`Duo{...}`, `makeHolder().items[1]`) lives for the loop, and what references in it are
+  // bound to, not the other temporaries of the range's expression ([stmt.ranged] 1, `auto&& range = ...;`).
   if (!rt || !rt->isKnown())
     unsupported(f, "a range of unknown type");
   std::string beginV, endV;
@@ -300,42 +298,25 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       // they were never destroyed.
       auto* b = static_cast<BraceInitExpr*>(f->range);
       base = newObjectSlot(rt, f);
-      const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
-      ExtendingScope extending(*this, none, std::string(), false, 0, holdsList(rt->inner, f) ? base : std::string());
+      ExtendingScope extending(*this, base);
       bool destroyed = needsDestruction(rt->inner, f);
       for (size_t i = 0; i < b->args.size(); ++i)
       {
         std::string slot = newTemp();
         append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
         partOf(slot, base);
-        initializeFrom(slot, rt->inner, b->args[i], f);
+        initializeFrom(slot, rt->inner, b->args[i], f, ConversionContext::Copy);
         extending.keepInScope();
         if (destroyed)
           scopes.back().push_back({slot, rt->inner});
       }
     }
-    else if (isArrayBraces(f->range))
-    {
-      // `for (const Noisy& n : Two{Noisy(1), Noisy(2)})`: the temporary array lives for the loop, as
-      // C++'s `auto&& __range` keeps it ([stmt.ranged] 1), never only to the end of the range's
-      // expression.
-      {
-        const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
-        ExtendingScope extending(*this, none, std::string(), false, 0);
-        extendingObject = holdsList(rt, f) ? f->range : nullptr;
-        base = arrayTemporary(f->range, rt, f);
-        extending.keepInScope();
-      }
-      for (size_t i = statementTemps.size(); i-- > tempsBefore;)
-        if (statementTemps[i].addr == base)
-        {
-          scopes.back().push_back(statementTemps[i]);
-          statementTemps.erase(statementTemps.begin() + i);
-        }
-    }
     else
-      base = lvalue(f->range);
-    bound.keepInScope();
+    {
+      ExtendingScope extending(*this);
+      base = isArrayBraces(f->range) ? referenceTarget(types.rref(rt), f->range, false, true, f, "range") : boundPlace(f->range, true);
+      extending.keepInScope();
+    }
     beginV = newTemp();
     append(fn, "  ", beginV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 0\n");
     endV = newTemp();
@@ -344,28 +325,15 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   }
   else if (isClass(rt))
   {
-    // An InitializerList's array lives for the loop with the range that is the list, or that it is a part of: `for (const
-    // Noisy& n : InitializerList<Noisy>{Noisy(1), Noisy(2)})`.
-    std::optional<ExtendingScope> extending;
-    const std::vector<const Expr*> none;
-    if (const Expr* listsOf = boundObjectWithLists(f->range, f))
+    Value range;
     {
-      extending.emplace(*this, none, std::string(), false, 0);
-      extendingObject = listsOf;
-    }
-    Value range = rvalue(f->range);
-    if (extending)
-    {
-      extending->keepInScope();
-      extending.reset();
-    }
-    bound.keepInScope();
-    if (range.isTemporary)
-    {
-      for (size_t i = statementTemps.size(); i-- > 0;)
-        if (statementTemps[i].addr == range.text)
-          statementTemps.erase(statementTemps.begin() + i);
-      scopes.back().push_back({range.text, range.ty});
+      ExtendingScope extending(*this);
+      extendingObjects = boundObjects(f->range);
+      range = rvalue(f->range);
+      if (range.isTemporary)
+        extendedTemporaries.push_back(range.text); // (made by an expression whose class the checker left open)
+      extending.keepInScope();
+      range.isTemporary = false;
     }
     const Ty* beginIn = nullptr;
     const Ty* endIn = nullptr;
@@ -604,11 +572,10 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   else if (isClass(cond.ty))
   {
     // `switch (direction)` on an object: its conversion to an enum or integer (Direction's `operator Enum()`).
-    const Ty* owner = nullptr;
-    FunctionDecl* op = integralConversionOperator(cond.ty, sw, &owner);
-    if (!op)
-      unsupported(sw->cond, "a switch on a class without a conversion to an enum or an integer"); // (the checker's error, Walker::checkSwitchOnClass)
-    cond = callConversion(op, cond.ty, owner, cond.text, sw);
+    std::optional<Value> converted = contextuallyConverted(cond, GlobalScope::ConversionKind::ToIntegral, sw);
+    if (!converted)
+      unsupported(sw->cond, "a switch on a class without a conversion to one enum or integer"); // (the checker's error, Walker::checkSwitchOnClass)
+    cond = *converted;
     switchedTy = cond.ty;
   }
   const Ty* ct = cond.ty->kind == TyKind::Enum ? enumUnderlying(cond.ty) : cond.ty;

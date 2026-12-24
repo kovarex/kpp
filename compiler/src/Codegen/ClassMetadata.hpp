@@ -39,15 +39,40 @@
     FunctionDecl* findConstructor(const Ty* classTy, const std::vector<const Ty*>& argTypes, Node* at, const std::vector<bool>& nulls = {},
                                   bool implicitOnly = false, bool* ambiguous = nullptr);
 
+    // What makes a t of one object of a class that presents itself as given (GlobalScope::objectFrom), chosen once.
+    struct ObjectFromKey
+    {
+      const Ty* t;
+      const Ty* given;
+      bool copyInit;
+      bool operator==(const ObjectFromKey&) const = default;
+    };
+    struct ObjectFromKeyHash
+    {
+      size_t operator()(const ObjectFromKey& k) const
+      {
+        return (std::hash<const void*>()(k.t) * 1000003) ^ std::hash<const void*>()(k.given) ^ (k.copyInit ? 0x9e3779b9u : 0u);
+      }
+    };
+    std::unordered_map<ObjectFromKey, GlobalScope::ObjectFrom, ObjectFromKeyHash> objectsFrom;
+    const GlobalScope::ObjectFrom& objectFromOf(const Ty* t, const Ty* given, bool copyInit, Node* at);
+    // What a reference of type t, to a class, is bound to for one object of another class (GlobalScope::referenceFrom), chosen once.
+    std::unordered_map<ObjectFromKey, GlobalScope::ObjectFrom, ObjectFromKeyHash> referencesFrom;
+    const GlobalScope::ObjectFrom& referenceFromOf(const Ty* t, const Ty* given, bool direct, Node* at);
+
     std::vector<const Ty*> argTypesOf(Span<Expr*> args);
 
     bool isInitializerListType(const Ty* t);
-    // Whether an object of type t holds an InitializerList: it is one, or an element of an array, a base or member of a class,
-    // an alternative of a typed union or a closure's captured value is.
-    bool holdsList(const Ty* t, Node* at);
-    std::unordered_map<const Ty*, bool> listCache; // its answers of classes
-    std::unordered_set<const Ty*> listPending;     // the classes whose answers are being computed
-    bool listGuessed = false;                      // one of them was reached again inside its own answer (a boxed alternative)
+    // Whether an object of type t, once initialized, may refer to temporaries that live as long as it (extendingParts): it is an
+    // InitializerList, or holds one or a reference, an element of an array, a base or member of a class, an alternative of a typed
+    // union or a closure's captured value; or a closure has an init-capture by reference.
+    bool bindsTemporaries(const Ty* t, Node* at);
+    std::unordered_map<const Ty*, bool> bindingCache; // its answers of classes
+    std::unordered_set<const Ty*> bindingPending;     // the classes whose answers are being computed
+    bool bindingGuessed = false;                      // one of them was reached again inside its own answer (a boxed alternative)
+    // Whether the default construction of an object of type t, done inline, may make such temporaries: a default member initializer
+    // of it does, not one of a class with constructors of its own.
+    bool defaultBindsTemporaries(const Ty* t, Node* at);
 
     // `{a, b, c}` for an InitializerList<E> parameter: the elements in a temporary array, the list
     // object (a pointer and a count) pointing at them; both live to the end of the statement.
@@ -106,8 +131,9 @@
     };
 
     // Default-constructs every element of an array of objects at addr: one after the other for a
-    // few, in a loop for more (an array of a thousand would otherwise be a thousand copies).
-    void constructArray(const std::string& addr, const Ty* t, Node* at);
+    // few, in a loop for more (an array of a thousand would otherwise be a thousand copies). With empty, each element is
+    // what empty braces make (constructEmpty).
+    void constructArray(const std::string& addr, const Ty* t, Node* at, bool empty = false);
 
     // A destructor written by the user; `~T() = default` is the compiler's memberwise one. Of class t (c's definition), whose
     // arguments decide which of its constrained destructors it has (memberHolds).
@@ -221,14 +247,18 @@
     // How the object that e names, or makes, presents itself; temporary: its value is a temporary of the statement, so that it
     // ends. A prvalue's value that is none (a local that a call's result is) goes on living, and is copied.
     Given givenBy(Expr* e, bool temporary = false);
-    // The type of an argument that is an object of t presenting itself as given (GlobalScope::givenAs).
-    const Ty* givenType(const Ty* t, Given given);
 
     void destroyMembers(const std::string& addr, const Ty* t, Node* at);
 
     // Default construction: zero, then default member initializers, then class members' and
     // bases' constructors.
     void defaultConstruct(const std::string& addr, const Ty* t, Node* at);
+    // What empty braces make at addr, an object of class t: `T x{};`, or a part of an aggregate that no value is for. It is
+    // default construction but for an aggregate whose default member initializers make temporaries that its references are
+    // bound to. That one is initialized member by member ([dcl.init.list] 3.4), so that the temporaries live as long as the
+    // object does; those of `T x;` would end with the constructor (emptyBracesBind).
+    void constructEmpty(const std::string& addr, const Ty* t, Node* at);
+    bool emptyBracesBind(const Ty* t, Node* at);
     // A kpp enum's constructors (kovarex, 2026-11-11: `Direction() { this = None; }`), which make its values as a class's
     // make its objects (GlobalScope::enumWithConstructors): whether a value of t made from args is made by one, t an enum
     // declaring them and args no conversion (one number or enumeration value: `Dir(2)`, `Dir{other}`). No args: its
@@ -337,10 +367,11 @@
 
     // A reference member (of type refTy) bound to what source names: the field holds its address, of
     // its base subobject for a reference to a base (EntityAndIndex's `UpdatableEntity& entity` from an
-    // InfinityContainer, whose UpdatableEntity comes after its LogisticContainer). listElement: source
-    // is an element of an aggregate's braces, not a constructor's member initializer or a default
-    // member initializer (which bind no temporary made by braces).
-    void bindReferenceMember(const std::string& fieldAddr, const Ty* refTy, Expr* source, Node* at, bool listElement = false);
+    // InfinityContainer, whose UpdatableEntity comes after its LogisticContainer). ofAggregate: source is an element of an
+    // aggregate's braces or the default member initializer of a member that they leave out, whose temporary lives as long as the
+    // aggregate, a variable or part of one (extendingParts), or else as the statement; not a constructor's initializer or a default
+    // member initializer that one uses, which bind no temporary ([class.base.init] 8). direct: `r(x)`, `r{x}`.
+    void bindReferenceMember(const std::string& fieldAddr, const Ty* refTy, Expr* source, Node* at, bool ofAggregate, bool direct);
 
     // Points the vtable pointer of the object at addr at its class's vtable: once its bases are
     // built (their constructors pointed it at theirs), and after its bytes were copied from an
@@ -615,7 +646,7 @@
     bool constructorTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit);
     // The same for an object that presents itself as given (an element of a loop, a variable a lambda captures): the template
     // that takes it, with its template arguments, null for none.
-    FunctionDecl* constructorTakingObject(const Ty* t, const Ty* given, Node* at, bool copyInit, TemplateArgs& args);
+    FunctionDecl* constructorTakingObject(const Ty* t, const Ty* given, Node* at, bool copyInit, TemplateArgs& args, bool* ambiguous = nullptr);
 
     // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue, as `T x(object);` would
     // (copyInit: `T x = object;`): a copy, or by the constructor that takes it better (constructorTakesObject).
@@ -638,10 +669,30 @@
     // from it): a temporary is moved there, any other is copied or moved as e gives it.
     void constructFromValue(const std::string& addr, Value v, Expr* e, const Ty* t, Node* at);
 
-    // Makes the object of class t at addr by the conversion function of the class of e that gives a t or a reference to one
-    // (explicitToo: an explicit one also): one giving a t builds it there, else it is copied or moved from what the function's
-    // result refers to, as its type says, whatever the function is called on.
-    void constructFromConversion(const std::string& addr, const Ty* t, Expr* e, bool explicitToo, Node* at);
+    // Makes the object of class t at addr of e, an object of a class, by what takes it best of t's constructors, its copy and
+    // move constructors among them, and the conversion functions of e's class (objectFromOf). False, nothing made, where none
+    // of them takes e: a struct is made by its members then (design.md 30).
+    bool constructFromObject(const std::string& addr, const Ty* t, Expr* e, Node* at, bool copyInit);
+    // The same by from, chosen.
+    void constructBy(const std::string& addr, const Ty* t, Expr* e, const GlobalScope::ObjectFrom& from, Node* at, bool copyInit);
+    // The constructor of a base that a class inherits, chosen for the object e that makes one of the class: that base, whose
+    // turn comes with the class's others, is made of e by it.
+    struct InheritedChoice
+    {
+      const Expr* e = nullptr;
+      GlobalScope::ObjectFrom from;
+    };
+    InheritedChoice inheritedChoice;
+    // The conversion function chosen for the object e, which gives an object of a class derived from the one that is made of it:
+    // `static_cast<Derived>(e)` stands for that object (constructFromConversion), and this function makes it.
+    InheritedChoice conversionChoice;
+
+    // Makes the object of class t at addr by from, a conversion function of the class of e: one giving a t builds it there, else
+    // it is made of what the function's result refers to, as its type says, whatever the function is called on.
+    void constructFromConversion(const std::string& addr, const Ty* t, Expr* e, const GlobalScope::ObjectFrom& from, bool copyInit, Node* at);
+
+    // Calls use with an expression that names the object of type objectTy at addr, an lvalue or (ends) one that ends.
+    void withObjectAt(const std::string& addr, const Ty* objectTy, bool ends, Node* at, const std::function<void(Expr*)>& use);
 
     // Whether class c (of type t) declares a move assignment (assignment) or a move constructor
     // (`= default` and `= delete` ones included): what deletes C++'s implicit copy members.
@@ -712,13 +763,9 @@
     // a class's conversion to a scalar t; Direct: `T x{init}`, whose conversion to bool takes an
     // explicit operator bool (ConversionContext).
     void initializeFrom(const std::string& addr, const Ty* t, Expr* init, Node* at, ConversionContext context = ConversionContext::Unknown);
-    // The context of an initialization of a scalar of type t by its form: direct (`T x{v}`, a member initializer) or a
-    // copy (`T x = v;`, `T x = {v};`, a default member initializer with `=`); Unknown for a class or a closure, whose
-    // constructors' choice stays initializeFrom's default.
-    ConversionContext scalarContext(const Ty* t, bool direct)
-    {
-      return isAggregate(types.stripRef(t)) ? ConversionContext::Unknown : direct ? ConversionContext::Direct : ConversionContext::Copy;
-    }
+    // The context of an initialization by its form: direct (`T x{v}`, a member initializer) or a copy (`T x = v;`,
+    // `T x = {v};`, a default member initializer with `=`).
+    static ConversionContext initializationContext(bool direct) { return direct ? ConversionContext::Direct : ConversionContext::Copy; }
 
     // t with the template parameters of the instantiation being emitted replaced by their
     // arguments, for an expression the type checker typed with a parameter left in.
@@ -738,6 +785,8 @@
     // dead temporary: assignPrototypeIDs then deleted garbage).
     std::unordered_map<const Ty*, bool> bitwiseRelocation; // this emitter's answers
     bool relocatesBitwise(const Ty* t, Node* at, int depth = 0);
+    // Whether e, no lvalue and of no reference type, is what an operator function gives by value: `-b`, `b + c`, `b[i]`, a fold's last step.
+    static bool isOperatorResult(const Expr* e);
 
     // Whether objects of type t are assigned bitwise: no copy or move assignment of its own (written,
     // not defaulted) in the class, its bases or its members (GenericTargetable's `operator=` keeps

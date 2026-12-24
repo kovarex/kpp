@@ -1,0 +1,123 @@
+// spec: `text == key` through key's `operator==(Text)`, `!=` through `==` and `<` through `<=>` make each parameter right after its operand, the operator's first parameter first, in a constant as in the program ([over.match.oper] 3.4, design.md 11)
+// factorio: none; until 2026-12-23 a constant evaluated both operands first and made copies otherwise, silently
+struct Log
+{
+  constexpr i32 note(i32 step)
+  {
+    this.steps = this.steps * 10 + step;
+    return step;
+  }
+
+  i64 steps = 0;
+};
+
+class Text
+{
+public:
+  constexpr Text(Log* log, i32 length) : log(log), length(length) { this.log->note(1); }
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->note(2); }
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    this.log->note(3);
+    other.length = 0;
+  }
+
+  Log* log;
+  i32 length;
+};
+
+// compares itself by a member function
+class Key
+{
+public:
+  constexpr Key(Log* log, i32 length) : length(length) { log->note(4); }
+
+  constexpr bool operator==(Text text) const { return this.length == text.length; }
+  constexpr i32 operator<=>(Text text) const { return this.length - text.length; }
+
+  i32 length;
+};
+
+// compared by free functions
+class Name
+{
+public:
+  constexpr Name(Log* log, i32 length) : length(length) { log->note(5); }
+
+  i32 length;
+};
+
+constexpr bool operator==(Text text, const Name& name) { return text.length == name.length; }
+constexpr i32 operator<=>(Text text, const Name& name) { return text.length - name.length; }
+
+constexpr i64 ended(const Log& log, bool result) { return log.steps * 10 + (result ? 1 : 0); }
+
+constexpr i64 turnedToMember()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = text == Key(&log, text.length);
+  return ended(log, result);
+}
+
+constexpr i64 negatedMember()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = Key(&log, text.length) != std::move(text);
+  return ended(log, result);
+}
+
+constexpr i64 turnedToFree()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = Name(&log, text.length) == text;
+  return ended(log, result);
+}
+
+constexpr i64 negatedFree()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = text != Name(&log, text.length);
+  return ended(log, result);
+}
+
+constexpr i64 turnedMoved()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = Name(&log, text.length) == std::move(text);
+  return ended(log, result);
+}
+
+constexpr i64 orderedByMember()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = text < Key(&log, text.length + 1);
+  return ended(log, result);
+}
+
+constexpr i64 orderedByFree()
+{
+  Log log;
+  Text text(&log, 3);
+  const bool result = Name(&log, text.length) >= std::move(text);
+  return ended(log, result);
+}
+
+constexpr i64 CONSTANTS[7] = {turnedToMember(), negatedMember(), turnedToFree(), negatedFree(), turnedMoved(), orderedByMember(), orderedByFree()};
+
+i32 main()
+{
+  std::println("equal to a key: ", turnedToMember(), " ", CONSTANTS[0]);
+  std::println("a key unequal: ", negatedMember(), " ", CONSTANTS[1]);
+  std::println("a name equal: ", turnedToFree(), " ", CONSTANTS[2]);
+  std::println("unequal to a name: ", negatedFree(), " ", CONSTANTS[3]);
+  std::println("a name equal, moved: ", turnedMoved(), " ", CONSTANTS[4]);
+  std::println("less than a key: ", orderedByMember(), " ", CONSTANTS[5]);
+  std::println("a name not less, moved: ", orderedByFree(), " ", CONSTANTS[6]);
+  return 0;
+}

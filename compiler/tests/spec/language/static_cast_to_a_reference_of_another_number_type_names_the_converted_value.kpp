@@ -1,0 +1,54 @@
+// spec: a cast to a reference to const or an rvalue reference to another number type refers to a temporary holding the converted number ([expr.static.cast] 4, [dcl.init.ref] 5.4.2), one that a variable's reference keeps as long as itself ([class.temporary] 6)
+// factorio: none; until 2026-12-23 it named the operand's own bytes, read as the other type (`static_cast<const f64&>(count)` of an i32 5 was 2.5e-323), silently
+constexpr f64 half(const f64& number) { return number / 2; }
+constexpr i64 twice(i64&& number) { return number * 2; }
+
+constexpr f64 cast(i32 way)
+{
+  i32 count = 5;
+  const f32 part = 2.5f;
+  u8 small = 200;
+  switch (way)
+  {
+    case 0:
+      return static_cast<const f64&>(count);
+    case 1:
+      return f64(static_cast<const i32&>(part));
+    case 2:
+      return static_cast<const f32&>(small) + static_cast<f64&&>(count);
+    case 3:
+      return half(static_cast<const f64&>(count)) + f64(twice(static_cast<i64&&>(small)));
+    case 4:
+      const f64& kept = static_cast<const f64&>(count);
+      count = 9;
+      return kept * 100 + static_cast<const f64&>(count);
+    case 5:
+      auto&& moved = static_cast<i64&&>(count);
+      moved += 7;
+      return f64(moved * 100 + count);
+    case 6:
+      return (const f64&)count + f64((const i64&)part);
+    case 7:
+      return f64(static_cast<const u16&>(small) * 10 + static_cast<const i64&>(static_cast<const u8&>(count)));
+    case 8:
+      return static_cast<const f64&>(count > 4 ? count : i32(small));
+    default:
+      return static_cast<const f64&>(count++) * 100 + count;
+  }
+}
+
+template<i32 way>
+void show()
+{
+  constexpr f64 CONSTANT = cast(way);
+  std::println(way, " ", CONSTANT, " ", cast(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 10>());
+  return 0;
+}

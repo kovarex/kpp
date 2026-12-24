@@ -105,6 +105,14 @@ TypeTable::TypeTable() : impl(new Impl)
   auto_ = intern(t);
   t.count = 1;
   decltypeAuto_ = intern(t);
+  for (int isUnsigned = 0; isUnsigned < 2; ++isUnsigned)
+    for (int i = 0; i < 4; ++i)
+    {
+      t = Ty{TyKind::Int};
+      t.bits = uint8_t(8 << i);
+      t.isUnsigned = isUnsigned != 0;
+      ints_[isUnsigned][i] = intern(t);
+    }
 }
 
 TypeTable::~TypeTable() { delete impl; }
@@ -213,6 +221,14 @@ std::vector<const Ty*> TypeTable::classInstances(size_t from)
 
 const Ty* TypeTable::intType(uint8_t bits, bool isUnsigned)
 {
+  switch (bits)
+  {
+    case 8: return ints_[isUnsigned][0];
+    case 16: return ints_[isUnsigned][1];
+    case 32: return ints_[isUnsigned][2];
+    case 64: return ints_[isUnsigned][3];
+    default: break;
+  }
   Ty t{TyKind::Int};
   t.bits = bits;
   t.isUnsigned = isUnsigned;
@@ -659,7 +675,8 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
     if (ua == ub)
       return true;
     constAbove = constAbove && eb->isConst;
-    if (ua->kind == TyKind::Pointer && ub->kind == TyKind::Pointer)
+    if ((ua->kind == TyKind::Pointer && ub->kind == TyKind::Pointer) ||
+        (ua->kind == TyKind::MemberPointer && ub->kind == TyKind::MemberPointer && !ua->args.empty() && !ub->args.empty() && ua->args[0] == ub->args[0]))
     {
       a = ua->inner;
       b = ub->inner;
@@ -673,6 +690,32 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
       return false;
   }
   return false;
+}
+
+bool TypeTable::similar(const Ty* a, const Ty* b)
+{
+  for (int depth = 0; depth < 16 && a && b; ++depth)
+  {
+    a = unqualified(a);
+    b = unqualified(b);
+    if (a == b)
+      return true;
+    const bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
+    const bool members = a->kind == TyKind::MemberPointer && b->kind == TyKind::MemberPointer && !a->args.empty() && !b->args.empty() && a->args[0] == b->args[0];
+    const bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
+    if (!pointers && !members && !arrays)
+      return false;
+    a = a->inner;
+    b = b->inner;
+  }
+  return false;
+}
+
+bool TypeTable::referenceCompatible(const Ty* from, const Ty* to)
+{
+  const Ty* a = pointer(from);
+  const Ty* b = pointer(to);
+  return a == b || qualificationConverts(a, b);
 }
 
 const Ty* TypeTable::unqualified(const Ty* t)
@@ -1171,6 +1214,11 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       if (owned)
       {
         s += toString(owned, symbols, qualified) + "^";
+        break;
+      }
+      if (t->isBraceList() && !t->args.empty() && t->args[0]->kind == TyKind::Unknown && t->inner && t->inner->kind == TyKind::Pack && t->inner->args.empty())
+      {
+        s += "{}"; // (emptyBraceList: an argument `{}` in an error)
         break;
       }
       s += declName(t->decl);

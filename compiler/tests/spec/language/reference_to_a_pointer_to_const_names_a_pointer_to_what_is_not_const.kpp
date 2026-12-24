@@ -1,0 +1,94 @@
+// spec: a reference to a const pointer to const names a pointer to what is not const itself, no copy of it (CWG 2352): after `const i32* const& named = at;` an assignment to `at` is seen through `named`, as a variable, a parameter, an aggregate's member, a cast, a pointer to pointers and through a conversion function that gives the pointer's own reference; an rvalue reference `const i32*&&` is bound to a copy of what std::move gives
+// factorio: none; until 2026-12-23 a variable, a parameter and the object of a conversion function named a copy of the pointer as it was then, silently
+struct Cursor
+{
+  i32* at;
+
+  constexpr implicit operator i32*&() { return this.at; }
+};
+
+struct Holder
+{
+  const i32* const& at;
+};
+
+constexpr i32 ofVariable()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  const i32* const& named = at;
+  at = &values[1];
+  return *named;
+}
+
+constexpr i32 afterChange(const i32* const& named, i32*& at, i32* other)
+{
+  at = other;
+  return *named;
+}
+
+constexpr i32 ofParameter()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  return afterChange(at, at, &values[1]);
+}
+
+constexpr i32 ofMember()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  const Holder holder{at};
+  at = &values[1];
+  return *holder.at;
+}
+
+constexpr i32 ofCast()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  const i32* const& named = static_cast<const i32* const&>(at);
+  at = &values[1];
+  return *named;
+}
+
+constexpr i32 ofPointers()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  i32** place = &at;
+  const i32* const* const& named = place;
+  at = &values[1];
+  return **named;
+}
+
+constexpr i32 ofFunction()
+{
+  i32 values[2] = {1, 2};
+  Cursor cursor{&values[0]};
+  const i32* const& named = cursor;
+  cursor.at = &values[1];
+  return *named;
+}
+
+constexpr i32 ofMoved()
+{
+  i32 values[2] = {1, 2};
+  i32* at = &values[0];
+  const i32*&& copied = std::move(at);
+  at = &values[1];
+  return *copied;
+}
+
+constexpr i32 CONSTANTS[7] = {ofVariable(), ofParameter(), ofMember(), ofCast(), ofPointers(), ofFunction(), ofMoved()};
+
+i32 main()
+{
+  std::println("named: ", ofVariable(), " ", ofParameter(), " ", ofMember(), " ", ofCast(), " ", ofPointers(), " ", ofFunction());
+  std::println("copied: ", ofMoved());
+  std::print("constants:");
+  for (const i32 c : CONSTANTS)
+    std::print(" ", c);
+  std::println();
+  return 0;
+}

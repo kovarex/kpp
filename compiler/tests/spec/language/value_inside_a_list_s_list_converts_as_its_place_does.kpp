@@ -1,0 +1,103 @@
+// spec: a value inside a list's list converts to its member, base, element or parameter as `= value` does: a constant that fits, an implicit constructor or conversion function; the braces after a member's name, `.length{5}`, take an unmarked constructor too, as `Length length{5};` does ([dcl.init.aggr] 4.2, design.md "Explicit by default")
+// factorio: none
+struct Length
+{
+  constexpr Length(i32 value) : value(value) {}
+
+  i32 value;
+};
+
+struct Weight
+{
+  constexpr implicit Weight(i32 value) : value(value) {}
+
+  i32 value;
+};
+
+struct Meters
+{
+  constexpr implicit operator f64() const { return this.value; }
+  constexpr operator i32() const { return i32(this.value); }
+
+  f64 value = 2.5;
+};
+
+struct Sizes
+{
+  u8 small = 0;
+  f32 part = 0;
+  Weight weight = 0;
+};
+
+struct Box : Sizes
+{
+  f64 height = 0;
+  Length length = Length(0);
+};
+
+struct Taker
+{
+  constexpr Taker(const Sizes& sizes, Weight more) : sum(i32(sizes.small) + i32(sizes.part) + sizes.weight.value + more.value) {}
+
+  i32 sum;
+};
+
+constexpr i32 total(std::InitializerList<Sizes> list)
+{
+  i32 sum = 0;
+  for (const Sizes& s : list)
+    sum += i32(s.small) + i32(s.part) + s.weight.value;
+  return sum;
+}
+
+constexpr i32 ofBase()
+{
+  const Box box{{200, 5, 7}, Meters(), Length(4)};
+  return i32(box.small) + i32(box.part) + box.weight.value + i32(box.height * 10) + box.length.value * 1000;
+}
+
+constexpr i32 ofNames()
+{
+  const Box box{.height = {Meters()}, .length{5}};
+  return i32(box.height * 10) + box.length.value * 1000;
+}
+
+constexpr i32 ofDirectBraces()
+{
+  struct Counted
+  {
+    i32 count = 0;
+    Length length = Length(0);
+  };
+  const Counted counted{.count{Meters()}, .length{6}};
+  return counted.count + counted.length.value * 10;
+}
+
+constexpr i32 ofRows()
+{
+  const Weight weights[2][2] = {{1, 2}, {3, {4}}};
+  const Sizes sizes[2] = {{1, 2, 3}, {4, 5, {6}}};
+  return weights[0][1].value + weights[1][1].value * 10 + (i32(sizes[1].small) + sizes[1].weight.value) * 100;
+}
+
+constexpr i32 ofArguments()
+{
+  const Taker taker{{1, 2, 3}, 4};
+  return taker.sum * 100 + total({{1, 2, 3}, {4, 5, 6}});
+}
+
+template<typename... Values> constexpr i32 ofInstance(Values... values)
+{
+  const Box box{{values...}, 2, Length(3)};
+  return i32(box.small) + i32(box.part) * 10 + box.weight.value * 100;
+}
+
+constexpr i32 CONSTANTS[6] = {ofBase(), ofNames(), ofDirectBraces(), ofRows(), ofArguments(), ofInstance(u8(1), 2.5f, 3)};
+
+i32 main()
+{
+  std::println("a base: ", ofBase(), " ", CONSTANTS[0], ", names: ", ofNames(), " ", CONSTANTS[1]);
+  std::println("braces after a name: ", ofDirectBraces(), " ", CONSTANTS[2], ", rows: ", ofRows(), " ", CONSTANTS[3]);
+  std::println("arguments: ", ofArguments(), " ", CONSTANTS[4], ", an instance: ", ofInstance(u8(1), 2.5f, 3), " ", CONSTANTS[5]);
+  return 0;
+}
