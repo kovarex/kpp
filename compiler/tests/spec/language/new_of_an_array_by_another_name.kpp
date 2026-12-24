@@ -1,0 +1,99 @@
+// spec: `new Row` where Row is an array's type by another name, or a template's parameter that is one, makes the array as `new i32[3]` does ([expr.new] 6): a pointer to its first element, which `delete[]` takes, its elements made one by one, by default, by the values in braces or in parentheses, in a place given too; `new i32[]{1, 2}` and `new i32[](1, 2)` make as many elements as the values give ([expr.new] 17); in a constant too
+// factorio: none; until 2026-12-24 `new Row` silently made one element, `new Row(1, 2, 3)` and `new i32[](1, 2, 3)` one too, of the first value; clang's output
+class Item
+{
+public:
+  Item() { Item::alive += 1; }
+  implicit Item(i32 value) : v(value) { Item::alive += 1; }
+  Item(const Item& other) : v(other.v) { Item::alive += 1; }
+  ~Item() { Item::alive -= 1; }
+
+  static i32 alive = 0;
+  i32 v = 9;
+};
+
+using Row = i32[3];
+using Items = Item[3];
+using Grid = Item[2][3];
+
+template<typename T> i32 last()
+{
+  auto* all = new T;
+  all[2] = all[1];
+  const i32 alive = Item::alive;
+  delete[] all;
+  return alive;
+}
+
+template<typename T> T* open() { return new T[]{3, 4, 5}; }
+
+constexpr i32 inConstant()
+{
+  i32* row = new Row{1, 2, 3};
+  i32* values = new i32[]{4, 5};
+  auto* pairs = new i32[][2]{6, 7, 8};
+  i32* zeroes = new Row();
+  const i32 sum = row[2] * 1000 + values[1] * 100 + pairs[1][0] * 10 + zeroes[2];
+  delete[] row;
+  delete[] values;
+  delete[] pairs;
+  delete[] zeroes;
+  return sum;
+}
+
+i32 main()
+{
+  i32* row = new Row;
+  row[0] = 1;
+  row[1] = 2;
+  row[2] = 3;
+  std::println(row[0], row[1], row[2]);
+  delete[] row;
+  row = new Row{4, 5};
+  std::println(row[0], row[1], row[2]);
+  delete[] row;
+  row = new Row(6, 7, 8);
+  std::println(row[0], row[1], row[2]);
+  delete[] row;
+  row = new i32[]{1, 2, 3, 4};
+  std::println(row[3]);
+  delete[] row;
+  row = new i32[](5, 6);
+  std::println(row[1]);
+  delete[] row;
+  auto* pairs = new i32[][2]{1, 2, 3};
+  std::println(pairs[1][0], pairs[1][1]);
+  delete[] pairs;
+  auto* rows = new Row[2]{1, 2, 3, 4};
+  std::println(rows[1][0], rows[1][2]);
+  delete[] rows;
+
+  Item* items = new Items;
+  std::println(items[2].v, " alive ", Item::alive);
+  delete[] items;
+  items = new Items{Item(1), 2};
+  std::println(items[1].v, items[2].v, " alive ", Item::alive);
+  delete[] items;
+  items = new Item[]{1, 2};
+  std::println(items[1].v, " alive ", Item::alive);
+  delete[] items;
+  auto* grid = new Grid;
+  std::println(grid[1][2].v, " alive ", Item::alive);
+  delete[] grid;
+  std::println(last<Items>(), last<Row>(), " alive ", Item::alive);
+  items = open<Item>();
+  std::println(items[2].v, " alive ", Item::alive);
+  delete[] items;
+
+  alignas(16) char room[64];
+  row = new (room) Row{1, 2, 3};
+  std::println(row[2], " ", (void*)row == room);
+  items = new (room) Items;
+  std::println(items[2].v, " alive ", Item::alive);
+  for (i32 i = 3; i-- > 0;)
+    items[i].~Item();
+  std::println("alive ", Item::alive);
+  constexpr i32 sum = inConstant();
+  std::println(sum);
+  return 0;
+}

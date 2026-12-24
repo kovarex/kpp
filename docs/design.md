@@ -1457,8 +1457,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   handler of a pointer by value or by const reference takes a thrown pointer that converts to it, as C++'s
   [except.handle] 3.3 and 3.4 have it (a derived class's, a less qualified one, any object pointer for `void*`,
   nullptr), and `catch (Base*&)`, a reference to a non-const pointer, its own type alone (3.1), as the standard says.
-  When the constructor of a new-expression's object throws, the memory goes back, through the class's operator delete
-  where it declares the one matching its operator new ([expr.new] 26-27).
+  When what a new-expression makes throws, a class's constructor or the value that `new i32(count())` calls for, the
+  memory goes back, through the class's operator delete where it declares the one matching its operator new ([expr.new]
+  26-27).
 - `new T[n]` allocates n elements and builds each in order (a class by its default constructor; a scalar is left as
   it is, or zeroed by `new T[n]()`; `new T[n]{a, b}` builds the first ones from the list and value-initializes the
   rest). When T needs destroying, the block starts with a cookie holding n in its last 8 bytes, right before the
@@ -1467,7 +1468,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   no destroying there is no cookie and `delete[]` only frees. The elements' destructors are T's own: `delete[]`
   through a pointer to a base of the elements' class is undefined, as in C++. An element's constructor that throws
   destroys the elements built so far, the last first, and frees the block. `new` throws BadAlloc when the memory
-  cannot be had, and for a `new T[n]` whose size does not fit in a usize.
+  cannot be had, and for a `new T[n]` whose size does not fit in a usize. An array type of another name makes an array
+  too: `new Row` with `using Row = i64[100];` allocates 100 i64 and is an `i64*`. The array of `new i32[]{1, 2, 3}` has
+  the length of its values; one without a length and without values is an error.
 
 ### 10. Draft types for forward references
 
@@ -1524,13 +1527,16 @@ once.
 and the placement arguments, `new (args) T` choosing among the class's by overload resolution, and a
 delete-expression calls the class's operator delete after the destructor: its `operator delete(void*)`, else
 `operator delete(void*, size_t)` with the class's size, never for a null pointer. `new T[n]` and `delete[]` call the
-class's operator new[] and operator delete[] alike, with the size the elements and the cookie take; a sized operator
-delete[] gets the size operator new[] was asked for, which a cookie keeps for an element type without a destructor
-too (as the Itanium ABI has it). A delete through a virtual destructor calls the operator delete of the object's own
-class, which slot -3 of its vtable holds (a function calling it, null for free). When the constructor throws, the
-memory goes back through the class's usual operator delete for `new T`, and for a placement form through the one
-whose parameters after the first are its operator new's, or none. They are static members whether or not they say
-so; the type checker chooses them and records them on the node. A class's operator new hides the global ones (`new
+class's operator new[] and operator delete[] alike, those of the innermost elements' class for an array of arrays, with
+the size the elements and the cookie take; a sized operator delete[] gets the size operator new[] was asked for, which
+a cookie keeps for an element type without a destructor too (as the Itanium ABI has it), whichever operator new[]
+allocates. A delete through a virtual destructor calls the operator delete of the object's own class, which slot -3 of
+its vtable holds (a function calling it, null for free). When the constructor throws, the memory goes back through the
+class's usual operator delete for `new T`, and for a placement form through the one whose parameters after the first
+are its operator new's, or none. A class's operator delete is looked up on its own ([expr.new] 27, [expr.delete] 9): a
+class that has one and no operator new gives back with it what the global operator new allocates, and one that has
+none but a placement form gives nothing back when its constructor throws. They are static members whether or not they
+say so; the type checker chooses them and records them on the node. A class's operator new hides the global ones (`new
 (p) T` it does not take is an error), and `::new` and `::delete` pass the class's by.
 
 The library declares the global ones, `::operator new(n)`, `operator new[](n)`, `::operator delete(p)` (sized or not:
@@ -4522,16 +4528,17 @@ constant the compiler could evaluate"). A value the interpreter computes that no
 typed union's) is built at startup, as "Constant data" has it; a global built at startup before such constant data in
 its file reads it, as C++'s constant initialization has it.
 
-*Allocation.* `new T(args)`, `new T[n]{...}`, placement new into the evaluation's own objects, `delete` and
-`delete[]` (destructors run) allocate from memory that belongs to the outermost evaluation (C++20's transient
-allocation): all of it is freed before the evaluation ends, else "memory allocated at File.kpp:7 is never freed"; a
-read of freed memory, freeing twice, and `delete` of what `new[]` allocated (or the other way) are errors naming
-where. `malloc`, `calloc`, `realloc` and `free` allocate from the same memory as the library does: bytes, typed by the
-first cast to `T*` (`(T*)malloc(n * sizeof(T))`: n objects of T, uninitialized; calloc's zero) or by a placement new
-into them; objects built there by placement new and ended by an explicit destructor call (`slots[i].~T()`); realloc
-moving trivially copyable elements; `free` of what malloc did not allocate, twice or through a pointer into a block,
-and `delete` of malloc's memory, are errors naming where. With them the library's Vector, String, Map and Optional
-work in a constant (`Map<i32, String>::emplace(2, "two")`, `Vector<String>`).
+*Allocation.* `new T(args)`, `new T[n]{...}`, placement new of one object into the evaluation's own objects (an
+array's is an error), `delete` and `delete[]` (destructors run) allocate from memory that belongs to the outermost
+evaluation (C++20's transient allocation): all of it is freed before the evaluation ends, else "memory allocated at
+File.kpp:7 is never freed"; a read of freed memory, freeing twice, and `delete` of what `new[]` allocated (or the
+other way) are errors naming where. `malloc`, `calloc`, `realloc` and `free` allocate from the same memory as the
+library does: bytes, typed by the first cast to `T*` (`(T*)malloc(n * sizeof(T))`: n objects of T, uninitialized;
+calloc's zero) or by a placement new into them; objects built there by placement new and ended by an explicit
+destructor call (`slots[i].~T()`); realloc moving trivially copyable elements; `free` of what malloc did not allocate,
+twice or through a pointer into a block, and `delete` of malloc's memory, are errors naming where. With them the
+library's Vector, String, Map and Optional work in a constant (`Map<i32, String>::emplace(2, "two")`,
+`Vector<String>`).
 
 *isConstantEvaluated.* `if consteval { A } else { B }` and `if !consteval` (C++23) work: A runs in a compile-time
 evaluation, B in the program, and B is the only branch the program holds (the code generator emits nothing of A, nor

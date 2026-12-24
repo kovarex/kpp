@@ -8170,6 +8170,24 @@ auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, con
   return count;
 }
 
+auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const TypeContext& ctx) -> const Ty*
+{
+  auto typeOf = [&](Expr* x) -> const Ty*
+  {
+    if (x->ty && x->ty->isKnown() && !types.isDependent(x->ty))
+      return x->ty;
+    return typeOfSignatureExpression(x, ctx);
+  };
+  const size_t count = elementsFromValues(array->inner, values, typeOf, ctx.subst);
+  // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
+  const bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
+    Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst) : nullptr;
+    const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
+    return bound && bound->kind == TyKind::Pack && bound->args.empty();
+  });
+  return types.array(array->inner, uint32_t(count), none);
+}
+
 auto GlobalScope::Impl::constIsAggregate(const Ty* t, int depth, bool anonymousMembers) -> bool
 {
   const ConstClassLayout* layout = constLayoutOf(t, depth);
@@ -12697,19 +12715,35 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
   // (`new (std::nothrow) T`: the library's non-throwing operator new, a replaceable global allocation function, which
   // allocates here as `new T` does, [expr.const] 5.19)
   const bool placed = !n->placement.empty() && !(n->placement[0] && isNothrowTag(n->placement[0]->ty));
-  Type* written = n->type;
-  Expr* count = nullptr;
-  if (written->kind == NodeKind::ArrayType && !placed)
-  {
-    count = static_cast<ArrayType*>(written)->size;
-    written = static_cast<ArrayType*>(written)->element;
-    if (!count)
-      return std::nullopt;
-  }
-  const Ty* t = convertType(written, ctx, depth + 1);
+  // `new T[n]`: n may be a value that only the evaluation knows; any other array's length is in its type
+  Expr* count = n->type->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n->type)->size : nullptr;
+  const Ty* t = convertType(count ? static_cast<ArrayType*>(n->type)->element : n->type, ctx, depth + 1);
   if (!t || !t->isKnown() || types.isDependent(t) || t->isReference())
     return std::nullopt;
   t = types.unqualified(t);
+  BraceInitExpr* list = n->braced && n->args.size() == 1 && n->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(n->args[0]) : nullptr;
+  const Ty* array = nullptr; // (the array made, of elements of type t)
+  if (count)
+  {
+    std::optional<ConstValue> size = constValue(count, ctx, depth + 1);
+    if (!size || size->kind != ConstValue::Kind::Int || size->i < 0 || !constMayMake(size_t(size->i)))
+      return std::nullopt;
+    array = types.array(t, uint64_t(size->i));
+  }
+  else if (t->kind == TyKind::Array)
+  {
+    // `using Row = i32[3]; new Row`, `new T[]{a, b}`
+    array = t->count || t->isZeroBound() || !list ? t : arrayOfValues(t, list->args, ctx);
+    if (!list && !array->count && !array->isZeroBound())
+      return std::nullopt;
+    t = types.unqualified(t->inner);
+  }
+  if (placed && array)
+  {
+    if (constWhy().empty())
+      constWhy() = "a placement new of an array is not evaluated at compile time";
+    return std::nullopt;
+  }
   if (placed)
   {
     std::optional<ConstValue> where = constValue(n->placement[0], ctx, depth + 1);
@@ -12726,18 +12760,16 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
     return typed;
   }
   std::optional<ConstValue> value;
-  if (count)
+  if (array)
   {
-    std::optional<ConstValue> size = constValue(count, ctx, depth + 1);
-    if (!size || size->kind != ConstValue::Kind::Int || size->i < 0 || !constMayMake(size_t(size->i)))
+    if (!constMayMake(size_t(array->count)))
       return std::nullopt;
-    const Ty* array = types.array(t, uint64_t(size->i));
-    if (n->braced && n->args.size() == 1 && n->args[0]->kind == NodeKind::BraceInitExpr)
-      value = constArrayInit(array, static_cast<BraceInitExpr*>(n->args[0])->args, ctx, depth + 1);
-    else if (n->args.empty())
+    if (list && array->count)
+      value = constArrayInit(array, list->args, ctx, depth + 1);
+    else if (n->args.empty() || (list && list->args.empty()))
     {
       std::vector<ConstValue> elements;
-      for (int64_t i = 0; i < size->i; ++i)
+      for (uint64_t i = 0; i < array->count; ++i)
       {
         std::optional<ConstValue> e = constEmpty(t, n->parenthesized, depth + 1);
         if (!e)
@@ -12756,9 +12788,9 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
   constSettle(b);
   b.type = value->type ? value->type : t;
   heap.push_back(std::move(b));
-  constAllocations().push_back(ConstAllocation{constHere(n), {}, count != nullptr, false});
+  constAllocations().push_back(ConstAllocation{constHere(n), {}, array != nullptr, false});
   ConstTarget target = constStorageTarget(ConstPlace{&heap, heap.size() - 1, {}, heap.back().type});
-  if (count)
+  if (array)
     target.path.push_back(0);
   return ConstValue::address(types.pointer(t), std::move(target));
 }

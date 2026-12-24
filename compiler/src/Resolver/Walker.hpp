@@ -1157,19 +1157,32 @@
 
     // A new-expression's allocation function (C++ [expr.new] 9-12, 24): the class's own operator new
     // for (size, the placement arguments...) when the class has one and the expression is not
-    // `::new`, recorded on n with the operator delete that gives the memory back when its constructor
-    // throws (usualDeallocation's, or the placement one whose parameters after the first are the
-    // operator new's). t is the class allocated. An operator new that takes no such arguments is an
-    // error, as in C++.
-    // array: `new T[n]`, of the class's operator new[] and operator delete[]. Without a class's own
-    // (or with `::new`): chooseGlobalAllocation.
+    // `::new`, else the global one (chooseGlobalAllocation), recorded on n with the operator delete that
+    // gives the memory back when the initialization throws (chooseClassDeallocation, else
+    // chooseGlobalDeallocation). t is the class allocated. An operator new that takes no such arguments
+    // is an error, as in C++.
+    // array: `new T[n]`, of the class's operator new[] and operator delete[]; t: its innermost elements'.
     void chooseAllocation(NewExpr* n, const Ty* t, bool array);
 
     // The global operator new (array: new[]) for (size, the placement arguments...) when the program
-    // declares its own allocation functions (GlobalScope::programAllocationFunctions), recorded on n
-    // with a placement form's operator delete; a placement at an address no global one takes stays
-    // the library's. Otherwise nothing: new allocates with malloc.
-    void chooseGlobalAllocation(NewExpr* n, const Ty* t, bool array);
+    // declares its own allocation functions (GlobalScope::programAllocationFunctions), recorded on n;
+    // a placement at an address no global one takes stays the library's. Otherwise nothing: new
+    // allocates with malloc. Returns the types that it takes after the size (at an address: the address's).
+    std::vector<const Ty*> chooseGlobalAllocation(NewExpr* n, const Ty* t, bool array);
+
+    // The operator delete that gives the memory of n back is looked up in the class first, whichever operator new
+    // allocates ([expr.new] 26-28): whether class t or a base declares one, for all but `::new`. Recorded on n: the usual
+    // one, or a placement form's, whose parameters after the first are of the types placed, its operator new's
+    // after the size. None of them such a one: nothing gives the memory back.
+    bool chooseClassDeallocation(NewExpr* n, const Ty* t, bool array, const std::vector<const Ty*>& placed);
+
+    // A placement form's global operator delete, whose parameters after the first are of the types placed, the operator
+    // new's after the size; none when there is no such one (the memory is then not given back, as in C++).
+    void chooseGlobalDeallocation(NewExpr* n, bool array, const std::vector<const Ty*>& placed);
+
+    // The type of `new T[]{a, b}` and `new T[](a, b)`: an array of as many T as the values give ([expr.new] 17), counted as
+    // a variable's are.
+    const Ty* countedArray(const NewExpr* n, const Ty* array);
 
     // The operator delete a delete-expression of a class t object calls ([expr.delete] 10): the class's
     // own `operator delete(void*)`, else its `operator delete(void*, size_t)` (sized). Null when the

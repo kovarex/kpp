@@ -1,0 +1,40 @@
+Sized takes the array of 20
+Tagged gives 20
+Tagged takes 20
+3 4
+8
+Sized takes the array of 32
+Tagged gives 32
+9
+Tagged takes 32
+tag 5
+Tagged gives 24
+4
+Tagged takes 24
+3
+Sized takes the array of 16
+Sized takes 4
+blocks 0
+Thrower takes one
+caught 1
+Thrower takes one
+caught -3
+Thrower takes an array
+caught 1
+Thrower takes an array
+caught -5
+Thrower takes an array
+caught 1
+Thrower leaves its place true
+caught -6
+Thrower's array leaves its place true
+caught -8
+Kept gives 4
+caught 2
+Kept gives an array of 8
+caught 2
+not round
+no shape
+Shape takes one
+not round
+no shape

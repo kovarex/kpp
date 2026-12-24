@@ -1,0 +1,78 @@
+// spec: a new-expression uses the class's operator delete, also of a class that has no operator new, and one of an array the destructor, of arrays of arrays the innermost elements' (and their default constructor); a delete-expression uses the destructor, `::delete` too, and the operator delete, of `delete[] rows` the innermost elements'. A private one of these is refused outside the class ([expr.new] 20, 28, [expr.delete] 11)
+// factorio: none; until 2026-12-24 only the constructor, `delete one;` and `delete[] several;` were asked about: the other lines were silently taken; clang refuses the same lines
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:52: error: Kept::operator delete is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:53: error: Kept::operator delete[] is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:54: error: Kept::operator delete[] is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:55: error: Closed::~Closed is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:56: error: Secret::Secret is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:57: error: Kept::operator delete is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:58: error: Kept::operator delete[] is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:59: error: Kept::operator delete[] is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:60: error: Closed::~Closed is private, named in the function made
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:66: error: Closed::~Closed is private, named in the function ended
+// error: private_destructor_or_operator_delete_of_a_new_or_delete_expression_is_error.kpp:67: error: Closed::~Closed is private, named in the function ended
+class Kept
+{
+public:
+  static Kept* make() { return new Kept; }
+  void end() { delete &this; }
+
+  i32 v = 1;
+
+private:
+  static void operator delete(void* p) { std::free(p); }
+  static void operator delete[](void* p) { std::free(p); }
+};
+
+class Closed
+{
+public:
+  static Closed* make() { return new Closed; }
+  static void end(Closed* p) { ::delete p; }
+
+  i32 v = 2;
+
+private:
+  ~Closed() { this.v = 0; }
+};
+
+class Secret
+{
+public:
+  static Secret* make() { return new Secret; }
+
+  i32 v = 3;
+
+private:
+  Secret() {}
+};
+
+void made()
+{
+  Kept* one = new Kept;
+  Kept* several = new Kept[2];
+  auto* rows = new Kept[2][3];
+  auto* closed = new Closed[2][3];
+  auto* secret = new Secret[2][3];
+  delete one;
+  delete[] several;
+  delete[] rows;
+  delete[] closed;
+  (void)secret;
+}
+
+void ended(Closed* one, Closed* several)
+{
+  ::delete one;
+  ::delete[] several;
+}
+
+i32 main()
+{
+  Kept::make()->end();
+  Closed::end(Closed::make());
+  made();
+  ended(Closed::make(), nullptr);
+  delete Secret::make();
+  return 0;
+}

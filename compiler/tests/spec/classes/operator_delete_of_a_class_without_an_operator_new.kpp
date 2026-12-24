@@ -1,0 +1,186 @@
+// spec: the operator delete that a new-expression's memory goes back through is looked up in the class first, whichever operator new gave the memory ([expr.new] 26-28): a constructor that throws calls the class's own operator delete also where the class has no operator new, for a placement form the one whose parameters after the first are the operator new's (`operator delete(void*, void*)` for `new (place) T`), and nothing where the class declares none that fits; `new T[n]` of a class whose operator delete[] takes the size keeps the length before the elements, whichever operator new[] gave the memory (also a placement form's, `::new`'s and one of arrays), so that `delete[]` finds it; `::delete` calls the global one, of a class with a virtual destructor too
+// factorio: none; until 2026-12-24 a class's own operator delete was asked only beside its own operator new: silently the memory went back by free, and `delete[]` read a length that was never written ("free(): invalid pointer"); clang's output
+i32 blocks = 0; // (given and not taken back)
+
+void* give(const char* by, usize n)
+{
+  blocks += 1;
+  std::println(by, " gives ", n);
+  return std::malloc(n);
+}
+
+void take(const char* by, void* p, usize n)
+{
+  blocks -= 1;
+  std::println(by, " takes ", n);
+  std::free(p);
+}
+
+class Sized
+{
+public:
+  static void operator delete(void* p, usize n)
+  {
+    std::println("Sized takes ", n);
+    std::free(p);
+  }
+
+  static void operator delete[](void* p, usize n)
+  {
+    std::println("Sized takes the array of ", n);
+    std::free(p);
+  }
+
+  i32 v = 3;
+};
+
+class Tagged
+{
+public:
+  static void* operator new[](usize n, i32 tag)
+  {
+    std::println("tag ", tag);
+    return give("Tagged", n);
+  }
+
+  static void* operator new[](usize n) { return give("Tagged", n); }
+  static void operator delete[](void* p, usize n) { take("Tagged", p, n); }
+
+  i32 v = 4;
+};
+
+class Thrower
+{
+public:
+  implicit Thrower(i32 value) : v(value)
+  {
+    if (value < 0)
+      throw value;
+  }
+
+  Thrower() { throw 1; }
+
+  static void operator delete(void* p)
+  {
+    std::println("Thrower takes one");
+    std::free(p);
+  }
+
+  static void operator delete[](void* p)
+  {
+    std::println("Thrower takes an array");
+    std::free(p);
+  }
+
+  static void operator delete(void* p, void* place) { std::println("Thrower leaves its place ", p == place); }
+  static void operator delete[](void* p, void* place) { std::println("Thrower's array leaves its place ", p == place); }
+
+  i32 v = 0;
+};
+
+class Kept
+{
+public:
+  Kept() { throw 2; }
+
+  static void* operator new(usize n)
+  {
+    static char room[64];
+    std::println("Kept gives ", n);
+    return room;
+  }
+
+  static void* operator new[](usize n)
+  {
+    static char room[64];
+    std::println("Kept gives an array of ", n);
+    return room;
+  }
+
+  static void operator delete(void*, i32 tag) { std::println("never called ", tag); }
+  static void operator delete[](void*, i32 tag) { std::println("never called ", tag); }
+
+  i32 v = 5;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() { std::println("no shape"); }
+
+  static void operator delete(void* p)
+  {
+    std::println("Shape takes one");
+    std::free(p);
+  }
+
+  i32 v = 6;
+};
+
+class Round : public Shape
+{
+public:
+  ~Round() { std::println("not round"); }
+
+  i32 radius = 7;
+};
+
+template<typename Function> void caught(Function function)
+{
+  try
+  {
+    function();
+  }
+  catch (i32 thrown)
+  {
+    std::println("caught ", thrown);
+  }
+}
+
+template<typename T> i32 lastOfThree()
+{
+  T* all = new T[3];
+  const i32 v = all[2].v;
+  delete[] all;
+  return v;
+}
+
+i32 main()
+{
+  std::println(lastOfThree<Sized>(), " ", lastOfThree<Tagged>());
+  auto* rows = new Sized[2][3];
+  rows[1][2].v = 8;
+  std::println(rows[1][2].v);
+  delete[] rows;
+  auto* tagged = new Tagged[2][3];
+  tagged[1][2].v = 9;
+  std::println(tagged[1][2].v);
+  delete[] tagged;
+  Tagged* placed = new (5) Tagged[4];
+  std::println(placed[3].v);
+  delete[] placed;
+  Sized* outside = ::new Sized[2];
+  std::println(outside[1].v);
+  delete[] outside;
+  ::delete[] ::new Sized[2];
+  ::delete ::new Sized;
+  delete new Sized;
+  std::println("blocks ", blocks);
+
+  caught([] { new Thrower; });
+  caught([] { new Thrower(-3); });
+  caught([] { new Thrower[2]; });
+  caught([] { new Thrower[3]{4, -5}; });
+  caught([] { new Thrower[2][2]; });
+  alignas(16) char room[64];
+  caught([&] { new (room) Thrower(-6); });
+  caught([&] { new (room) Thrower[2]{7, -8}; });
+  caught([] { new Kept; });
+  caught([] { new Kept[2]; });
+
+  Shape* shape = new Round;
+  delete shape;
+  shape = new Round;
+  ::delete shape;
+  return 0;
+}

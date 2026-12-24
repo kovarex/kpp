@@ -1530,6 +1530,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       const Ty* t = e->ty && e->ty->kind == TyKind::Pointer ? e->ty->inner : nullptr;
       if (!t)
         unsupported(e, "new of an unknown type");
+      if (n->array)
+        return {arrayNew(n, t, nullptr), e->ty}; // `using Row = i32[3]; new Row`, `new i32[]{1, 2}`
       if (n->type && n->type->kind == NodeKind::ArrayType && static_cast<ArrayType*>(n->type)->size)
         return {arrayNew(n, t, static_cast<ArrayType*>(n->type)->size), e->ty};
       std::string r;
@@ -1573,6 +1575,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         Value place = rvalue(n->placement[0]); // any object's place, a const one too (design.md 11)
         r = convert(place, types.pointer(types.voidType()), e, place.ty && place.ty->kind == TyKind::Pointer).text;
+        placed.push_back("ptr " + r); // (a class's own `operator delete(void*, void*)` is given it)
       }
       else if (!n->placement.empty())
         unsupported(e, "placement new with several arguments");
@@ -1614,13 +1617,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         const Value value = rvalue(init);
         store(convert(value, t, e, converts || isClass(value.ty), ConversionContext::Direct), r, t, e);
       };
-      if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
+      // An initialization that throws gives the memory back, as C++'s new does: freed while it runs if an
+      // exception leaves it, and only then; by the class's operator delete when the type checker found one
+      // ([expr.new] 26), and by none for a placement form without one.
+      const bool givesBack = n->deallocator || (n->placement.empty() && !n->keepsBlock);
+      const size_t allocated = statementTemps.size();
+      if (givesBack)
       {
-        // A constructor that throws gives the memory back, as C++'s new does: freed while the
-        // constructor runs if an exception leaves it, and only then; by the class's operator
-        // delete when the type checker found one for its operator new ([expr.new] 26), and by
-        // none for a placement form without one. (A closure's copy too: until 2026-12-01 a capture's
-        // copy constructor that threw left the block behind.)
         Object allocation{r, t};
         allocation.unwindOnly = true;
         allocation.freeMemory = true;
@@ -1641,17 +1644,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         else if (heapOverAligned(t, e))
           allocation.freeCall = alignedFreeCall(r);
         statementTemps.push_back(allocation);
-        size_t at = statementTemps.size() - 1;
-        if (enumConstructor)
-          constructEnum(r, t, enumValues, e);
-        else if (closureCopy)
-          copyClosure();
-        else
-          constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e)); // `new Pick({1, 4})`
-        statementTemps.erase(statementTemps.begin() + at);
       }
-      else if (isClass(t))
-        constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e));
+      if (isClass(t))
+        constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e)); // `new Pick({1, 4})`
       else if (enumConstructor)
         constructEnum(r, t, enumValues, e); // `new (p) Dir(args...)`
       else if (closureCopy)
@@ -1686,6 +1681,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       else
         storeZero(t, r, e);
+      if (givesBack)
+        statementTemps.erase(statementTemps.begin() + allocated);
       if (!endL.empty())
       {
         keepOperandTemps(buildTemps); // (the initializer's temporaries exist only when it ran: `new (arena) Point(Note(3))`)
@@ -1725,20 +1722,26 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         // base at an offset (a second base): the block starts at the whole object, which slot -2
         // of the vtable gives (read before the destructor runs).
         std::string block = p.text;
+        std::string size = std::to_string(sizeOf(p.ty->inner, e)); // (none where the object may be of another class)
         std::string deleter; // through a virtual destructor: the object's own class's operator delete, slot -3 (null: free)
         if (slotKeyed(structFor(p.ty->inner, e), "~") >= 0)
         {
-          std::string vptr = newTemp(), slot = newTemp(), offset = newTemp(), bytes = newTemp(), back = newTemp(), deleterSlot = newTemp();
+          std::string vptr = newTemp(), slot = newTemp(), offset = newTemp(), bytes = newTemp(), back = newTemp();
           block = newTemp();
-          deleter = newTemp();
+          size.clear();
           append(fn, "  ", vptr, " = load ptr, ptr ", p.text, vptrAccess(sh.sanitizeThread), "\n");
           append(fn, "  ", slot, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 -2\n");
           append(fn, "  ", offset, " = load ptr, ptr ", slot, "\n");
           append(fn, "  ", bytes, " = ptrtoint ptr ", offset, " to i64\n");
           append(fn, "  ", back, " = sub i64 0, ", bytes, "\n");
           append(fn, "  ", block, " = getelementptr i8, ptr ", p.text, ", i64 ", back, "\n");
-          append(fn, "  ", deleterSlot, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 -3\n");
-          append(fn, "  ", deleter, " = load ptr, ptr ", deleterSlot, "\n");
+          if (!d->global) // (`::delete p`: the global one)
+          {
+            std::string deleterSlot = newTemp();
+            deleter = newTemp();
+            append(fn, "  ", deleterSlot, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 -3\n");
+            append(fn, "  ", deleter, " = load ptr, ptr ", deleterSlot, "\n");
+          }
         }
         destroy(p.text, p.ty->inner, e, true);
         if (!deleter.empty())
@@ -1756,11 +1759,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           startBlock(endL);
           return {"", types.voidType()};
         }
-        emitCall("", d->deallocator ? deallocationCall(d->deallocator, d->sizedDeallocation ? std::to_string(sizeOf(p.ty->inner, e)) : "", p.ty->inner, block,
+        emitCall("", d->deallocator ? deallocationCall(d->deallocator, d->sizedDeallocation ? size : "", p.ty->inner, block,
                                                        d->alignedDeallocation ? std::vector<std::string>{"i64 " + std::to_string(alignOf(p.ty->inner, e))}
                                                                               : std::vector<std::string>{},
                                                        e)
-                    : globalFreeCall(block, std::to_string(sizeOf(p.ty->inner, e)), false, e, heapOverAligned(p.ty->inner, e) ? alignOf(p.ty->inner, e) : 0),
+                    : globalFreeCall(block, size, false, e, heapOverAligned(p.ty->inner, e) ? alignOf(p.ty->inner, e) : 0),
                  false);
         emitBranch(endL);
         startBlock(endL);
@@ -1828,7 +1831,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
 auto codegen::Emitter::deallocationCall(FunctionDecl* f, const std::string& size, const Ty* t, const std::string& block, const std::vector<std::string>& extra, Node* at,
                                         Span<const Ty*> own) -> std::string
 {
-  const Ty* in = global.owningClass(f) ? declaringClass(t, f, at) : nullptr;
+  const Ty* in = global.owningClass(f) ? declaringClass(innermostElement(t), f, at) : nullptr;
   if (global.owningClass(f) && !in)
     unsupported(at, "the operator delete chosen for a class that does not declare it");
   std::string text = "void " + useFunction(f, allocationArgs(f, in, own, at), in, at) + "(ptr " + block;
@@ -2225,13 +2228,18 @@ auto codegen::Emitter::checkAllocation(const std::string& block, Node* at) -> vo
   startBlock(okL);
 }
 
+auto codegen::Emitter::innermostElement(const Ty* t) -> const Ty*
+{
+  while (t->kind == TyKind::Array)
+    t = t->inner;
+  return t;
+}
+
 auto codegen::Emitter::arrayCookie(const Ty* t, Node* at, bool sizedDelete) -> uint64_t
 {
   if (!needsDestruction(t, at) && !sizedDelete)
     return 0;
-  const Ty* inner = t;
-  while (inner->kind == TyKind::Array)
-    inner = inner->inner;
+  const Ty* inner = innermostElement(t);
   uint64_t align = isClass(inner) ? classSizeAndAlign(inner, at).second : sizeOf(inner, at);
   // (an element aligned to more than 16 bytes: a cookie of its alignment, on a block of it, as clang's; until 2026-12-01
   // codegen's refusal, Unreal's OodleScratchBuffer, alignas(64))
@@ -2269,7 +2277,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   // A count known here that is negative or below the elements the list initializes is C++'s
   // error (`new int[2]{1, 2, 3}` wrote past its block until 2026-11-05); one equal to it leaves no
   // rest to build (`new T[3]{a, b, c}` of a class with no default constructor).
-  std::optional<int64_t> known = evalConst(sizeExpr);
+  std::optional<int64_t> known = sizeExpr ? evalConst(sizeExpr) : std::optional<int64_t>(n->array->count);
   if (known && *known < 0)
     fail(n, "new[] of a negative count (" + std::to_string(*known) + ")");
   if (known && uint64_t(*known) < runs.size())
@@ -2289,16 +2297,16 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   TemplateArgs allocatorArgs;
   if (n->allocator)
   {
-    allocatorIn = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, n) : nullptr;
+    allocatorIn = global.owningClass(n->allocator) ? declaringClass(innermostElement(t), n->allocator, n) : nullptr;
     if (global.owningClass(n->allocator) && !allocatorIn)
       unsupported(n, "the operator new[] chosen for a class that does not declare it");
     allocatorArgs = allocationArgs(n->allocator, allocatorIn, n->allocatorArgs, n);
   }
   const std::string nullL = n->allocator && global.isNoexcept(n->allocator, allocatorArgs) ? newLabel("newarray.end") : std::string();
   std::vector<std::string> nullFrom; // (the blocks that come to nullL with no block)
-  std::string count = convert(rvalue(sizeExpr), types.sizeType(), n).text;
+  std::string count = sizeExpr ? convert(rvalue(sizeExpr), types.sizeType(), n).text : std::to_string(*known);
   std::string stride = "ptrtoint (ptr getelementptr (" + llType(t, n) + ", ptr null, i32 1) to i64)"; // LLVM's own element size
-  uint64_t cookie = inPlace ? 0 : arrayCookie(t, n, n->allocator && n->sizedDeallocation);
+  uint64_t cookie = inPlace ? 0 : arrayCookie(t, n, n->sizedDeallocation);
   // A constant count whose block's size would not fit (C++'s ill-formed new-expression, [expr.new]
   // 9), never a size that wrapped: `new int[0x4000000000000001]` asked for 4 bytes.
   if (known && uint64_t(*known) > (uint64_t(INT64_MAX) - cookie) / std::max<uint64_t>(sizeOf(t, n), 1))
@@ -2367,6 +2375,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   {
     Value place = rvalue(n->placement[0]); // any object's place, a const one too (design.md 11)
     block = convert(place, types.pointer(types.voidType()), n, place.ty && place.ty->kind == TyKind::Pointer).text;
+    placed.push_back("ptr " + block); // (a class's own `operator delete[](void*, void*)` is given it)
   }
   else if (heapOverAligned(t, n))
   {
@@ -2413,7 +2422,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     allocation.freeCall = heapOverAligned(t, n) ? globalFreeCall(block, "", true, n, alignOf(t, n)) : globalFreeCall(block, cookie ? total : "", true, n);
   else if (!n->allocator && heapOverAligned(t, n))
     allocation.freeCall = alignedFreeCall(block);
-  bool released = !inPlace && (!n->allocator || n->deallocator || n->placement.empty()); // (a placement form without its operator delete[] gives nothing back)
+  bool released = n->deallocator || (n->placement.empty() && !n->keepsBlock); // (a placement form without its operator delete[] gives nothing back)
   if (released)
     statementTemps.push_back(allocation);
   std::string builtSlot = "%v" + std::to_string(temp++);
@@ -2500,7 +2509,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
 
 auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc, bool sized, bool aligned) -> void
 {
-  uint64_t cookie = arrayCookie(t, at, dealloc && sized);
+  uint64_t cookie = arrayCookie(t, at, sized);
   // (an over-aligned element's block: given back as it was allocated, by the global operator delete[] taking its
   // alignment or _aligned_free; the class's own takes it when aligned)
   uint64_t overAligned = heapOverAligned(t, at) ? alignOf(t, at) : 0;

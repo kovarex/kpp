@@ -8341,6 +8341,13 @@ auto GlobalScope::Impl::Walker::notePlacement(const NewExpr* n, const Ty* fnTy) 
     noteArguments(Span<const Ty*>{fnTy->args.data + first, uint32_t(fnTy->args.size() - first)}, n->placement);
 }
 
+auto GlobalScope::Impl::Walker::countedArray(const NewExpr* n, const Ty* array) -> const Ty*
+{
+  const bool list = n->braced && n->args.size() == 1 && n->args[0] && n->args[0]->kind == NodeKind::BraceInitExpr;
+  const size_t count = list ? impl.arrayOfValues(array, static_cast<BraceInitExpr*>(n->args[0])->args, ctx())->count : argTypesOf(n->args).size();
+  return types.array(array->inner, uint32_t(count), count == 0);
+}
+
 auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool array) -> void
 {
   n->allocator = nullptr;
@@ -8348,6 +8355,7 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
   n->allocatorArgs = {};
   n->deallocatorArgs = {};
   n->sizedDeallocation = false;
+  n->keepsBlock = false;
   n->alignedAllocation = false;
   n->alignedDeallocation = false;
   MemberResult r;
@@ -8355,7 +8363,9 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
     r = memberOf(t, array ? impl.symOperatorNewArray : impl.symOperatorNew, nullptr, n->token, false);
   if (!r.decl || r.decl->kind != NodeKind::FunctionDecl)
   {
-    chooseGlobalAllocation(n, t, array);
+    const std::vector<const Ty*> placed = chooseGlobalAllocation(n, t, array);
+    if (!chooseClassDeallocation(n, t, array, placed))
+      chooseGlobalDeallocation(n, array, placed);
     return;
   }
   std::vector<const Ty*> argTypes{types.sizeType()};
@@ -8398,23 +8408,29 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
   n->allocator = f;
   noteCalled(n, f, t);
   notePlacement(n, impl.declaredTypeOf(f, &r.subst, 0));
-  // (sizedDeallocation: the class's usual operator delete takes the size; an array's then has a
-  // cookie, whatever operator new[] made it, for delete[] to know its size)
+  std::vector<const Ty*> placed;
+  for (size_t i = 1; i < f->params.size(); ++i)
+    placed.push_back(impl.declaredTypeOf(f->params[i], &r.subst, 0));
+  if (!chooseClassDeallocation(n, t, array, placed))
+    chooseGlobalDeallocation(n, array, placed);
+}
+
+auto GlobalScope::Impl::Walker::chooseClassDeallocation(NewExpr* n, const Ty* t, bool array, const std::vector<const Ty*>& placed) -> bool
+{
+  if (!t || t->kind != TyKind::Class)
+    return false;
   bool declared = false;
   FunctionDecl* usual = usualDeallocation(t, n->token, n->sizedDeallocation, declared, array, &n->alignedDeallocation);
+  if (!declared || n->global)
+    return false;
   if (n->placement.empty())
   {
     n->deallocator = usual;
-    noteCalled(n, usual, t); // (which gives the memory back where the constructor throws)
-    return;
+    n->keepsBlock = !usual;
+    noteCalled(n, usual, t);
+    return true;
   }
-  n->sizedDeallocation = false;
-  n->alignedDeallocation = false;
-  // A placement form's: the operator delete whose parameters after the first are the operator
-  // new's, none when the class declares no such one (the memory is then not given back, as in C++).
-  MemberResult d = memberOf(t, array ? impl.symOperatorDeleteArray : impl.symOperatorDelete, nullptr, n->token, false);
-  if (!d.decl || d.decl->kind != NodeKind::FunctionDecl)
-    return;
+  const MemberResult d = memberOf(t, array ? impl.symOperatorDeleteArray : impl.symOperatorDelete, nullptr, n->token, false);
   std::vector<FunctionDecl*> candidates;
   if (d.overloads)
   {
@@ -8426,29 +8442,34 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
     candidates.push_back(static_cast<FunctionDecl*>(d.decl));
   for (FunctionDecl* g : candidates)
   {
-    if (g->params.size() != f->params.size() || !g->templateParams.empty())
+    if (placed.empty() || g->params.size() != placed.size() + 1 || !g->templateParams.empty())
       continue;
     bool same = true;
-    for (size_t i = 1; i < f->params.size() && same; ++i)
-      same = impl.declaredTypeOf(f->params[i], &r.subst, 0) == impl.declaredTypeOf(g->params[i], &d.subst, 0);
+    for (size_t i = 0; i < placed.size() && same; ++i)
+      same = placed[i] == impl.declaredTypeOf(g->params[i + 1], &d.subst, 0);
     if (same)
     {
       n->deallocator = g;
-      return;
+      noteCalled(n, g, t);
+      break;
     }
   }
+  return true;
 }
 
-auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, bool array) -> void
+auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, bool array) -> std::vector<const Ty*>
 {
+  std::vector<const Ty*> atAddress; // (what the library's `operator new(size_t, void*)` takes after the size)
+  if (n->placement.size() == 1)
+    atAddress.push_back(types.pointer(types.voidType()));
   // (malloc, or the placement at an address; `new (std::nothrow) T` calls the library's operator new(size_t, const
   // std::nothrow_t&) in a program without allocation functions of its own too, null where `new T` throws BadAlloc)
   bool nothrow = n->placement.size() == 1 && n->placement[0] && impl.isNothrowTag(n->placement[0]->ty);
   if (!t || !t->isKnown() || types.isDependent(t) || (!impl.programAllocationFunctions() && !nothrow))
-    return;
+    return atAddress;
   Lookup l;
   if (!impl.lookupInScope(&impl.root, array ? impl.symOperatorNewArray : impl.symOperatorNew, l, 0))
-    return;
+    return atAddress;
   std::vector<const Ty*> argTypes{types.sizeType()};
   for (const Ty* a : argTypesOf(n->placement))
     argTypes.push_back(a);
@@ -8480,12 +8501,12 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
   {
     const Ty* place = n->placement.size() == 1 ? types.unqualified(types.stripRef(argTypes[1])) : nullptr;
     if (!ambiguous && place && (place->kind == TyKind::Pointer || place->kind == TyKind::Array))
-      return; // `new (p) T`: the library's placement at an address
+      return atAddress; // `new (p) T`: the library's placement at an address
     std::string with;
     for (const Ty* a : argTypes)
       with += (with.empty() ? "" : ", ") + types.toString(types.unqualified(types.stripRef(a)), &symbols);
     reportHere(n->token, std::string(ambiguous ? "more than one" : "no") + " global " + (array ? "operator new[]" : "operator new") + " takes (" + with + ")");
-    return;
+    return {};
   }
   // A template (Unreal's `template <typename T, uint32 N, typename A> void* operator new(size_t, TChunkedArray<T, N, A>&)`,
   // which TChunkedArray's `new (this) T(item)` calls): its arguments deduced from the size and the placement arguments, as a
@@ -8501,11 +8522,11 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
     {
       const Ty* a = allocatorSubst.find(p);
       if (a && a->isKnown() && types.isDependent(a))
-        return;
+        return {};
       if (!a || !a->isKnown() || a->kind == TyKind::Pack)
       {
         reportHere(n->token, std::string("the template arguments of the global ") + (array ? "operator new[]" : "operator new") + " it calls could not be deduced");
-        return;
+        return {};
       }
       deduced.push_back(a);
     }
@@ -8514,10 +8535,19 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
   }
   n->allocator = f;
   notePlacement(n, impl.declaredTypeOf(f, allocatorSubst.pairs.empty() ? nullptr : &allocatorSubst, 0));
-  if (n->placement.empty())
+  std::vector<const Ty*> placed;
+  for (size_t i = 1; i < f->params.size(); ++i)
+  {
+    const Ty* pt = impl.declaredTypeOf(f->params[i], nullptr, 0);
+    placed.push_back(pt && !allocatorSubst.pairs.empty() ? impl.substitute(pt, allocatorSubst) : pt); // (its instance's when it is a template)
+  }
+  return placed;
+}
+
+auto GlobalScope::Impl::Walker::chooseGlobalDeallocation(NewExpr* n, bool array, const std::vector<const Ty*>& placed) -> void
+{
+  if (!n->allocator || n->placement.empty())
     return; // (the usual global operator delete gives it back: codegen's globalDeallocation)
-  // A placement form's: the global operator delete whose parameters after the first are its, none
-  // when there is no such one (the memory is then not given back, as in C++).
   Lookup d;
   if (!impl.lookupInScope(&impl.root, array ? impl.symOperatorDeleteArray : impl.symOperatorDelete, d, 0))
     return;
@@ -8527,32 +8557,25 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
       all.push_back(c.decl);
   else
     all.push_back(d.decl);
-  // (f's parameter types, its instance's when it is a template)
-  std::vector<const Ty*> fParams;
-  for (Decl* p : f->params)
-  {
-    const Ty* pt = impl.declaredTypeOf(p, nullptr, 0);
-    fParams.push_back(pt && !allocatorSubst.pairs.empty() ? impl.substitute(pt, allocatorSubst) : pt);
-  }
   for (Decl* c : all)
   {
     if (!c || c->kind != NodeKind::FunctionDecl || impl.replacedAllocation(static_cast<FunctionDecl*>(c)))
       continue;
     auto* g = static_cast<FunctionDecl*>(c);
-    if (g->params.size() != f->params.size())
+    if (g->params.size() != placed.size() + 1)
       continue;
     Subst s;
     std::vector<const Ty*> deduced;
     if (!g->templateParams.empty())
     {
-      // A template matches when the deduction of its arguments from f's parameter types gives them all, and its parameter
-      // types after the first are then f's ([temp.deduct.decl] 1, [expr.new] 24: Unreal's delegates' operator new and
-      // operator delete of a `const TWriteLockedDelegateAllocation<ThreadSafetyMode>&`).
+      // A template matches when the deduction of its arguments from the operator new's parameter types gives them all, and
+      // its parameter types after the first are then those ([temp.deduct.decl] 1, [expr.new] 24: Unreal's delegates' operator
+      // new and operator delete of a `const TWriteLockedDelegateAllocation<ThreadSafetyMode>&`).
       const Ty* gTy = impl.declaredTypeOf(g, nullptr, 0);
       if (!gTy || gTy->kind != TyKind::Function || gTy->args.empty())
         continue;
-      std::vector<const Ty*> from = fParams;
-      from[0] = gTy->args[0];
+      std::vector<const Ty*> from{gTy->args[0]};
+      from.insert(from.end(), placed.begin(), placed.end());
       impl.deduceCall(g, gTy, from, s);
       impl.fillDefaultTemplateArgs(g, s);
       for (Decl* p : g->templateParams)
@@ -8562,10 +8585,10 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
         continue;
     }
     bool same = true;
-    for (size_t i = 1; i < f->params.size() && same; ++i)
+    for (size_t i = 0; i < placed.size() && same; ++i)
     {
-      const Ty* gt = impl.declaredTypeOf(g->params[i], nullptr, 0);
-      same = (gt && !s.pairs.empty() ? impl.substitute(gt, s) : gt) == fParams[i];
+      const Ty* gt = impl.declaredTypeOf(g->params[i + 1], nullptr, 0);
+      same = (gt && !s.pairs.empty() ? impl.substitute(gt, s) : gt) == placed[i];
     }
     if (!same)
       continue;
@@ -24638,7 +24661,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       walkExprs(n->args);
       const Ty* t = typeOf(n->type);
       bool array = t->kind == TyKind::Array;
+      const bool withBound = array && n->type->kind == NodeKind::ArrayType && static_cast<ArrayType*>(n->type)->size; // `new T[n]`
+      if (array && !withBound && !t->count && !t->isZeroBound())
+      {
+        if (n->args.empty())
+          reportCheck(n->token, "new of " + types.toString(t, &symbols) + ", an array without a length: write the length, or its values ([expr.new] 17)");
+        else
+          t = countedArray(n, t);
+      }
       const Ty* wholeArray = array ? t : nullptr;
+      n->array = withBound ? nullptr : wholeArray;
       if (array)
         t = t->inner;
       else if (impl.isUndeducedClassTemplate(t) && impl.deducesClassArgs(n->type, scope, &locals, activeSubst, 0))
@@ -24658,11 +24690,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (const Ty* aggregate = n->braced ? impl.deduceAggregateArgs(t, argTypes) : nullptr)
           t = aggregate;
       }
+      const Ty* object = t; // (of an array of arrays the objects are its innermost elements)
+      while (object->kind == TyKind::Array && object->inner)
+        object = object->inner;
       if (abstractMadeHere(t, n->token) && (probing || substituting))
         return record(e, unknown(Why::Overload));
       // (one object alone ends elsewhere; but where a part deletes its implicit destructor, it deletes the implicit constructors too,
       // [class.default.ctor] 2, [class.copy.ctor] 10; the parts that a list makes are the list's: noteAggregate)
-      if (const Ty* made = notesAccess() ? types.unqualified(t) : nullptr; made && made->kind == TyKind::Class && made->isKnown() && !types.isDependent(made))
+      if (const Ty* made = notesAccess() ? types.unqualified(object) : nullptr; made && made->kind == TyKind::Class && made->isKnown() && !types.isDependent(made))
       {
         ClassDecl* def = impl.classDefinition(made);
         const FunctionDecl* own = def ? impl.eligibleDestructor(def, made) : nullptr;
@@ -24722,11 +24757,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (!n->braced && n->args.empty())
       {
         // `new T`, `new (p) T()`, `new T[n]`: the element's (a requirement's probe of it not met)
-        if (probing && !missingDefaultConstructor(t).empty())
+        if (probing && !missingDefaultConstructor(object).empty())
           return record(e, unknown(Why::Overload));
-        checkDefaultConstruction(t, n);
+        checkDefaultConstruction(object, n);
       }
-      chooseAllocation(n, t, array);
+      chooseAllocation(n, object, array);
       return record(e, t->isKnown() ? types.pointer(t) : t);
     }
     case NodeKind::DeleteExpr:
@@ -24745,10 +24780,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       else if (p && p->isKnown() && !types.isDependent(p) &&
                (p->isArithmetic() || p->kind == TyKind::Enum || p->kind == TyKind::Nullptr || p->kind == TyKind::MemberPointer || p->kind == TyKind::Function))
         reportCheck(d->operand->token, "delete takes a pointer to an object, and this is a value of type " + types.toString(p, &symbols) + " ([expr.delete] 1)");
-      if (!d->global && p && p->kind == TyKind::Pointer && p->inner && types.unqualified(p->inner)->kind == TyKind::Class)
+      const Ty* cls = p && p->kind == TyKind::Pointer && p->inner ? types.unqualified(p->inner) : nullptr;
+      while (d->isArray && cls && cls->kind == TyKind::Array && cls->inner)
+        cls = types.unqualified(cls->inner); // (`delete[] rows` of arrays: the objects are their innermost elements)
+      if (cls && cls->kind == TyKind::Class)
       {
         bool declared = false;
-        const Ty* cls = types.unqualified(p->inner);
         // A class whose vtable an outside ABI fixes has no destructor there to call (design.md 23b), unless it
         // declares a virtual one, its own or a base's below the mark, whose slot follows the interface's functions
         // (the game's WindowsWriteStream, an IStream whose Release does `delete this`).
@@ -24756,11 +24793,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           reportHere(d->token, types.toString(cls, &symbols) + " has [[foreign_vtable]]" +
                                    (marked != cls ? " (from " + types.toString(marked, &symbols) + ")" : std::string()) +
                                    ": its vtable has no destructor, so delete cannot destroy it: release it the way its ABI says");
-        d->deallocator = usualDeallocation(cls, d->token, d->sizedDeallocation, declared, d->isArray, &d->alignedDeallocation);
-        noteCalled(d, d->deallocator, cls);
+        FunctionDecl* usual = usualDeallocation(cls, d->token, d->sizedDeallocation, declared, d->isArray, &d->alignedDeallocation);
         noteDestroyed(d, cls);
+        if (!d->global)
+        {
+          d->deallocator = usual;
+          noteCalled(d, usual, cls);
+        }
         std::string name = d->isArray ? "operator delete[]" : "operator delete";
-        if (!d->deallocator && declared)
+        if (!usual && declared && !d->global)
           reportHere(d->token, std::string(d->isArray ? "the delete[] of " : "the delete of a ") + types.toString(cls, &symbols) + " finds its class's " + name +
                                    ", and none of them is the usual one, " + name + "(void*) or " + name + "(void*, size_t)");
       }

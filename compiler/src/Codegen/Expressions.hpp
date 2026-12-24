@@ -133,6 +133,9 @@
     // sizedDeallocation), which needs the count however t is destroyed (at least 8 then).
     uint64_t arrayCookie(const Ty* t, Node* at, bool sizedDelete = false);
 
+    // The type of an array of arrays' innermost elements, the objects that it is made of; any other type is its own.
+    static const Ty* innermostElement(const Ty* t);
+
     // A loop over the elements of type t at base with an index in an i64 slot: from first up to
     // count, or from count down to 0 (backwards: the last element first).
     template<typename F>
@@ -174,6 +177,7 @@
     // value-initializes the rest. One that throws destroys those built, the last first, and frees
     // the block. A count below the list's length, or negative, is an error when known here and
     // stops the program at run time. Returns the address of the first element.
+    // sizeExpr: null where the array's type tells the length (NewExpr::array).
     std::string arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr);
 
     // `delete[] p`: with a cookie (arrayCookie), the n elements destroyed, the last first, then the

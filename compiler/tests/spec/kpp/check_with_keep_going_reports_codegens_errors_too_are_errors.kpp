@@ -2,10 +2,10 @@
 // found converting Blender: the last front-end errors hid the code generator's of the whole program
 // kpp: --check --keep-going
 // error: check_with_keep_going_reports_codegens_errors_too_are_errors.kpp:6: error: 'missing' is not declared
-// error: check_with_keep_going_reports_codegens_errors_too_are_errors.kpp:9: error: a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most))
+// error: check_with_keep_going_reports_codegens_errors_too_are_errors.kpp:9: error: a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet)
 i32 undeclared() { return missing; }
 
 // (what the code generator has no code for yet: an error of its own)
-const i32* member = new i32[]{1, 2};
+const char* member = new char[6]{"Hello"};
 
 i32 main() { return undeclared() + member[0]; }

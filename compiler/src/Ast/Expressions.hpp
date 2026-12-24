@@ -98,11 +98,14 @@ struct NameofExpr : Expr
 // walk's answer (GlobalScope::canThrow): 1 true, 0 false, -1 not decided (a template's own walk).
 struct NoexceptExpr : Expr { Expr* operand; int8_t value = -1; };
 // parenthesized: `new T[n]()`, value-initialized (scalars zero), unlike `new T[n]`.
-// allocator, deallocator: the class's own operator new the type checker chose (Walker::chooseAllocation),
-// called with the size and the placement arguments, and the operator delete that gives the memory
-// back when the constructor throws (null: the library's free, or nothing for a placement form
-// without its operator delete); null allocator: malloc, or the placement at an address.
-// sizedDeallocation: the deallocator takes the size after the pointer.
+// allocator, deallocator: the operator new the type checker chose (Walker::chooseAllocation), the class's own or a global one that
+// the program declares, called with the size and the placement arguments, and the operator delete that gives the memory back when
+// the object's initialization throws, the class's own first, whichever operator new gave it (null: the library's free, or nothing
+// for a placement form without its operator delete); null allocator: malloc, or the placement at an address.
+// keepsBlock: nothing gives the memory back, though no placement argument is given: the class declares operator delete, but no
+// usual one ([expr.new] 28).
+// sizedDeallocation: the class's usual operator delete takes the size after the pointer, for which an array has its length before its
+// elements, whichever operator new gave its memory (delete[] reads it there).
 struct NewExpr : Expr
 {
   Type* type;
@@ -112,6 +115,7 @@ struct NewExpr : Expr
   bool global = false;
   bool parenthesized = false;
   bool sizedDeallocation = false;
+  bool keepsBlock = false;
   // alignedAllocation: the allocator takes std::align_val_t after the size (the type aligned to more than 16 bytes, C++17's
   // aligned form, [expr.new] 19); alignedDeallocation: the usual deallocator takes it last ([expr.delete] 10)
   bool alignedAllocation = false;
@@ -122,8 +126,13 @@ struct NewExpr : Expr
   // their parameters' order (the type checker's deduction, Walker::chooseGlobalAllocation)
   Span<const Ty*> allocatorArgs;
   Span<const Ty*> deallocatorArgs;
+  // The array made, where type is not written `T[n]`: an array's type by another name (`using Row = i32[3]; new Row`), or `T[]`, of as
+  // many elements as its values give.
+  const Ty* array = nullptr;
 };
-// deallocator: the class's own operator delete the type checker chose (null: free).
+// deallocator: the class's own operator delete the type checker chose (null: free, `::delete p`'s too).
+// sizedDeallocation: the class's usual operator delete takes the size, for which an array has its length before its elements, also
+// where `::delete[] p` does not call it (NewExpr::sizedDeallocation).
 // alignedDeallocation: it takes std::align_val_t last (an object aligned to more than 16 bytes, [expr.delete] 10).
 struct DeleteExpr : Expr { Expr* operand; bool isArray; bool global; bool sizedDeallocation = false; bool alignedDeallocation = false; FunctionDecl* deallocator = nullptr; };
 struct LambdaCapture
