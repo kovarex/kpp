@@ -1,0 +1,66 @@
+// spec: a generic lambda in the body of another names its own template parameters: a local's type, an alias, an array's bound, a lambda in it
+// found by comparing generic lambdas in functions, in instances and in generic lambdas with what clang makes of them
+extern "C" i32 printf(const char* format, ...);
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename X, X N> struct Con { static constexpr X value = N; };
+template<typename X> struct Of { using Type = X; X v{}; };
+template<typename X> constexpr i32 size(const X&) { return i32(sizeof(X)); }
+
+template<typename T> i32 inFunction(T m)
+{
+  auto run = [](auto l)
+  {
+    auto f = []<typename U>(U x) { U y{}; U z; z = x; return size(y) * 10 + size(z); };
+    return f(i8(1)) * 100 + f(l);
+  };
+  return run(m);
+}
+
+i32 main()
+{
+  // a local of the parameter's type, without a value to take it from
+  auto locals = [](auto m)
+  {
+    auto f = []<typename U>(U x) { U y{}; U z; z = x; const U k{}; return size(y) * 100 + size(z) * 10 + size(k); };
+    return f(i8(1)) * 1000 + f(m);
+  };
+  printf("%d %d\n", locals(i16(1)), locals(i64(1)));
+  // an alias of it
+  auto aliases = [](auto m)
+  {
+    auto f = []<typename U>(U x) { using W = U; using V = Of<W>; W y{}; V z{}; (void)x; return size(y) * 10 + size(z.v); };
+    return f(i8(1)) * 100 + f(m);
+  };
+  printf("%d %d\n", aliases(i16(1)), aliases(i64(1)));
+  // a number in an array's bound, and a constant made of the type
+  auto bounds = [](auto m)
+  {
+    auto f = []<i32 U>(Num<U>) { i8 row[U] = {}; return size(row) * 10 + U; };
+    auto g = []<typename U>(U) { constexpr i32 n = i32(sizeof(U)) + 2; i8 row[n] = {}; return size(row); };
+    return f(Num<3>()) * 10000 + f(Num<sizeof(m)>()) * 100 + g(m);
+  };
+  printf("%d %d\n", bounds(i16(1)), bounds(i64(1)));
+  // a constant of a parameter's type
+  auto typed = [](auto m)
+  {
+    auto f = []<typename U, U n>(Con<U, n>) { return size(n) * 10 + i32(n); };
+    return f(Con<i8, 3>()) * 1000 + f(Con<i64, 4>()) + size(m) * 100;
+  };
+  printf("%d %d\n", typed(i16(1)), typed(i64(1)));
+  // lambdas in it that name its parameter, and have parameters of their own
+  auto deeper = [](auto m)
+  {
+    auto f = []<typename U>(U x)
+    {
+      auto h = [](auto z, U w) { U v{}; return size(z) * 100 + size(w) * 10 + size(v); };
+      auto k = []<typename V>(V z, U w) { V v{}; U u{}; return size(z) * 1000 + size(w) * 100 + size(v) * 10 + size(u); };
+      return h(i16(1), x) * 10000 + k(i16(1), x);
+    };
+    return f(m);
+  };
+  printf("%d %d\n", deeper(i8(1)), deeper(i64(1)));
+  // the same of a generic lambda in a generic lambda in a generic lambda, in a function template's instance
+  printf("%d %d\n", inFunction(i16(1)), inFunction(i64(1)));
+  return 0;
+}

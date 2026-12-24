@@ -1,0 +1,53 @@
+// spec: a lambda's own template parameter hides what the function around calls so, an alias or a constant, from its declaration on: in the other parameters of its list, its parameters' types, its result and its requires clause
+// found by a table of names in functions, made with another repair: `using U = i64; auto f = []<typename U>(U x) { ... };` took an
+// i64, and the call f(i8(1)) deduced nothing ("codegen does not support a call to a generic lambda whose parameter types were not
+// deduced yet", and no constant in a constexpr variable).
+template<i32 V> struct Num { static constexpr i32 value = V; };
+template<typename T> struct Of { using Type = T; T v = 0; };
+template<typename... Ts> struct List {};
+constexpr i32 kind(i8) { return 1; }
+constexpr i32 kind(i32) { return 3; }
+constexpr i32 kind(i64) { return 4; }
+constexpr i32 kind(f64) { return 8; }
+
+constexpr i32 parameters()
+{
+  using U = i64;
+  auto byValue = []<typename U>(U x) { U y{}; return i32(sizeof(U)) * 100 + kind(x) * 10 + kind(y); };
+  auto byTemplate = []<typename U>(const Of<U>& x) { return kind(x.v) * 10 + kind(U()); };
+  auto result = []<typename U>(U x) -> U { return U(x + 1); };
+  auto required = []<typename U>(U x) requires (sizeof(U) < 8) { return kind(x); };
+  auto pack = []<typename... U>(List<U...>, U... x) { return (kind(x) + ...) + i32(sizeof...(U)) * 100; };
+  return byValue(i8(1)) + byTemplate(Of<f64>()) * 1000 + kind(result(i8(1))) * 100000 + required(i8(1)) * 1000000 + pack(List<i8, i32>(), i8(1), 2) + i32(sizeof(U)) * 10000000;
+}
+
+constexpr i32 constants()
+{
+  constexpr i32 count = 7;
+  auto byNumber = []<i32 count>(Num<count>) { i8 row[count] = {}; return i32(sizeof(row)) * 10 + count; };
+  auto later = []<typename T, i32 count = i32(sizeof(T))>(T) { return count; };
+  auto two = []<i32 other, i32 count>(Num<other>, Num<count>) -> Num<other * 10 + count> { return {}; };
+  return byNumber(Num<3>()) + later(i8(1)) * 100 + decltype(two(Num<1>(), Num<2>()))::value * 1000 + count * 100000;
+}
+
+template<typename T>
+i32 inTemplate(T)
+{
+  using U = T;
+  auto f = []<typename U>(U x) { return kind(x) * 10 + i32(sizeof(U)); };
+  auto g = [&](auto y)
+  {
+    using V = decltype(y);
+    auto h = []<typename V>(V z) { return kind(z) * 10 + i32(sizeof(V)); };
+    return h(i32(1)) * 100 + h(i8(1)) + i32(sizeof(V)) * 10000;
+  };
+  return f(i8(1)) + g(f64(1)) * 100 + kind(U()) * 10000000;
+}
+
+i32 main()
+{
+  constexpr i32 made = parameters();
+  constexpr i32 numbers = constants();
+  std::println(parameters(), " ", made, " ", constants(), " ", numbers, " ", inTemplate(i64(1)));
+  return 0;
+}
