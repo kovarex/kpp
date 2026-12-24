@@ -1,0 +1,516 @@
+// spec: a lambda written in another lambda of a template's instance is made anew with the instance: once an edit changes the
+// lambda given to `small`, `held`, `twice` or `large`, what the program has for the inner closures (a std::Function's operations,
+// the functions of `Held<closure>`) is the new ones', as in a build from scratch. Until 2026-12-23 it stayed as it was, and the
+// program ran the old lambda, silently.
+// steps: incremental
+//--- step: the lambda given copies one number
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width] { return i64(width); };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)());
+  return 0;
+}
+// expect: 4 532 6
+//--- step: it copies another one too
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width, height] { return width + height; };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)());
+  return 0;
+}
+// expect: 44 4548 46
+//--- step: its body gives another number
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width, height] { return width * 2 + height; };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)());
+  return 0;
+}
+// expect: 47 4848 49
+//--- step: it copies three
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width, height, depth] { return width + height + depth; };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)());
+  return 0;
+}
+// expect: 544 54564 546
+//--- step: one again, another, and in a large closure too
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [height] { return height; };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)(), " ", large(measure)());
+  return 0;
+}
+// expect: 41 4232 43 41
+//--- step: three there
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width, height, depth] { return width + height + depth; };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)(), " ", large(measure)());
+  return 0;
+}
+// expect: 544 54564 546 544
+//--- step: and back to the first
+struct Target
+{
+  Target() {}
+  Target(const Target& other) { this.uses[0] = other.uses[0] + 1; }
+  ~Target() { this.uses[0] = 0; }
+
+  i32 used() const { return this.uses[0]; }
+
+  i32 uses[16] = {};
+};
+
+template<typename F>
+class Held
+{
+public:
+  Held(F f) : f(f) {}
+
+  i64 call() const { return this.f() * 100 + This::size(); }
+
+  static i64 size()
+  {
+    i64 all = 0;
+    for (i32 i = 0; i < 2; ++i)
+      all += sizeof(F);
+    return all;
+  }
+
+private:
+  F f;
+};
+
+template<typename Callable>
+std::Function<i64()> small(Callable callable)
+{
+  auto make = [&] { return [callable] { return callable() + 1; }; };
+  return make();
+}
+
+template<typename Callable>
+std::Function<i64()> large(Callable callable)
+{
+  auto make = [&] { return [target = Target(), callable] { return callable() + target.used(); }; };
+  return make();
+}
+
+template<typename Callable>
+i64 held(Callable callable)
+{
+  auto make = [&](i64 more) { return [callable, more] { return callable() + more; }; };
+  return Held(make(2)).call();
+}
+
+template<typename Callable>
+std::Function<i64()> twice(Callable callable)
+{
+  auto make = [&] { return [&] { return [callable] { return callable() + 3; }; }; };
+  return make()();
+}
+
+i32 main()
+{
+  i32 width = 3;
+  i64 height = 40;
+  i64 depth = 500;
+  (void)width;
+  (void)height;
+  (void)depth;
+  auto measure = [width] { return i64(width); };
+  std::println("", small(measure)(), " ", held(measure), " ", twice(measure)());
+  return 0;
+}
+// expect: 4 532 6

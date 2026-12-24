@@ -119,8 +119,13 @@ namespace codegen
     const Ty* enclosingClass = nullptr; // what `this` in its body points to
     std::string writtenIn;              // the function it is written in (its call operator's requester in diagnostics)
     std::string writtenInContext;       // and as diagnostics show it (`a lambda in main(), line 12`)
-    size_t writtenInHash = 0;           // writtenIn's hash, taken once it is known by an incremental build (rebuildLLVM)
-    bool writtenInHashed = false;
+    // The function whose texts the closure's are among (Shared::Definition::owner) where it is not writtenIn: a lambda in a
+    // lambda belongs to the function the outer one is written in. Emitted again with a new body, that one makes both anew.
+    std::string owner;
+    size_t ownerHash = 0; // ownedBy's hash, taken once it is known by an incremental build (rebuildLLVM)
+    bool ownerHashed = false;
+
+    const std::string& ownedBy() const { return owner.empty() ? writtenIn : owner; }
   };
 
   // One step of the chain of instantiations that led to a function, for an error's notes (Emitter::fail):

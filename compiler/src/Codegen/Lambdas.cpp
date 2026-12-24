@@ -702,6 +702,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     if (writer.writtenIn.empty())
     {
       writer.writtenIn = currentFunctionName;
+      writer.owner = owner == currentFunctionName ? std::string() : owner;
       writer.writtenInContext = currentContext;
       writer.enclosingClass = currentClassTy;
     }
@@ -1518,6 +1519,7 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
     if (recorded.writtenIn.empty())
     {
       recorded.writtenIn = currentFunctionName;
+      recorded.owner = owner == currentFunctionName ? std::string() : owner;
       recorded.writtenInContext = currentContext;
       recorded.enclosingClass = currentClassTy;
     }

@@ -4343,6 +4343,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // added before it printed what the old member gave, kpp/server_local_struct_member_edited_with_a_line_added).
   // (Every type the instance is made of, each once: the types form a DAG, a lambda nested in holders
   // to any depth; none is cut off, which would keep an instance for a closure that no longer exists.)
+  // A lambda written in another one goes with the function that one is written in, whose texts both are among
+  // (ClosureWriter::ownedBy). Until 2026-12-23 the writer of the inner one was the outer one's call operator, which is no owner:
+  // what was made for the inner closure stayed, in an instance of a template that wraps the lambda it is given (`return [&] {
+  // return [callable] { … }; }();`, held by a std::Function), and ran the old lambda once an edit had changed the one given,
+  // silently, or codegen was in full for a global made for the old closure (spec
+  // kpp/server_lambda_in_a_lambda_of_a_template_follows_the_lambda_given_to_it).
   using OldClosures = std::unordered_map<const Ty*, bool>; // (each type's verdict, once taken)
   std::function<bool(const Ty*, OldClosures&, GoneDecls&)> oldClosureOf = [&](const Ty* t, OldClosures& known, GoneDecls& gone)
   {
@@ -4354,7 +4360,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     bool found = false;
     if (e.isLambda(t))
       if (auto writer = sh.closureWriters.find(e.types.unqualified(t));
-          writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) && !sameClosures.count(writer->second.writtenIn))
+          writer != sh.closureWriters.end() && owners.count(writer->second.ownedBy()) && !sameClosures.count(writer->second.ownedBy()))
         found = true;
     found = found || goneDeclOf(t->decl, gone) || oldClosureOf(t->inner, known, gone);
     for (const Ty* a : t->args)
@@ -4606,19 +4612,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   // Whether a lambda's writer is among the owners (its texts go, its body is emitted again; not one emitted again with the body it
   // had, sameClosures): until one is, no instance made for a lambda's closure is made for an old one (forOldClosure). The writers
-  // by their names' hashes (ClosureWriter::writtenInHash); each owner the definitions' pass adds is tested against them.
+  // by their names' hashes (ClosureWriter::ownerHash); each owner the definitions' pass adds is tested against them.
   std::vector<size_t> writerHashes;
   for (const auto* entry : entriesWhere(sh.closureWriters, [](auto& entry)
        {
          ClosureWriter& writer = entry.second;
-         if (!writer.writtenInHashed && !writer.writtenIn.empty())
+         if (!writer.ownerHashed && !writer.ownedBy().empty())
          {
-           writer.writtenInHash = std::hash<std::string>()(writer.writtenIn);
-           writer.writtenInHashed = true;
+           writer.ownerHash = std::hash<std::string>()(writer.ownedBy());
+           writer.ownerHashed = true;
          }
-         return !writer.writtenIn.empty();
+         return !writer.ownedBy().empty();
        }))
-    writerHashes.push_back(entry->second.writtenInHash);
+    writerHashes.push_back(entry->second.ownerHash);
   size_t writersAsked = 0; // (sorted once an edit asks often: a small one asks of a few)
   auto writesLambdas = [&](const std::string& name)
   {
@@ -5213,7 +5219,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch
         // builds (found by the edit fuzzer, seed 159; kpp/server_lambda_of_a_static_local_as_a_pointer_to_function_edited_is_
         // defined_once).
-        else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn)) && !oldClosure(d.closure))
+        else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.ownedBy())) && !oldClosure(d.closure))
           operators.push_back({d.name, d.closure, d.callType});
       }
       was.definitions.push_back(std::move(d.text));
@@ -5473,14 +5479,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (droppedNames.count(closure.second.functionName))
       return true;
     auto writer = sh.closureWriters.find(closure.first);
-    return writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) != 0;
+    return writer != sh.closureWriters.end() && owners.count(writer->second.ownedBy()) != 0;
   };
   for (auto* closure : entriesWhere(sh.closures, ofDropped))
   {
     auto& [t, info] = *closure;
     auto writer = sh.closureWriters.find(t);
     sh.closuresEmitted.erase(t);
-    if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
+    if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.ownedBy())))
     {
       droppedTypes.insert(t);
       sh.typeLinesGone.insert(info.structName);
