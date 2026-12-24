@@ -183,6 +183,20 @@ struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
     strong_ordering order = std::synthThreeWay(this.template get<0>(), other.template get<0>());
     return order != 0 ? order : static_cast<const Rest&>(this) <=> static_cast<const Rest&>(other);
   }
+
+  // With a Tuple of as many elements of other types (`tie(a, b) == tie(c, d)` of const variables and of others).
+  template<typename UH, typename... UT> requires (sizeof...(UT) == sizeof...(T) && !isSame<Tuple<UH, UT...>, Tuple<H, T...>>)
+  bool operator==(const Tuple<UH, UT...>& other) const
+  {
+    return this.template get<0>() == other.template get<0>() && static_cast<const Rest&>(this) == static_cast<const Tuple<UT...>&>(other);
+  }
+
+  template<typename UH, typename... UT> requires (sizeof...(UT) == sizeof...(T) && !isSame<Tuple<UH, UT...>, Tuple<H, T...>>)
+  strong_ordering operator<=>(const Tuple<UH, UT...>& other) const
+  {
+    strong_ordering order = std::synthThreeWay(this.template get<0>(), other.template get<0>());
+    return order != 0 ? order : static_cast<const Rest&>(this) <=> static_cast<const Tuple<UT...>&>(other);
+  }
 };
 
 // What class template argument deduction makes of `Tuple(a, b)` and `Tuple{a}` (std::tuple's
