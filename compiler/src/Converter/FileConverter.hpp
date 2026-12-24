@@ -5385,11 +5385,42 @@
       }
       return found;
     }
+    // Whether a function of the name that the namespaces around a type argument's class or enumeration declare (of which
+    // there are, namespaceOfTypeDeclares) could take, at index k, a value of the library's class template given, which has
+    // the argument: by a template's parameter, as one of a pack, or as a value of the same template of the library's.
+    bool mayTakeLibrarys(const std::string& name, Type* argument, size_t k, const NamedType* given) const
+    {
+      auto strip = [](Type* t)
+      {
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::PointerType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType))
+          t = t->kind == NodeKind::ConstType   ? static_cast<ConstType*>(t)->inner
+            : t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee
+            : t->kind == NodeKind::LRefType    ? static_cast<LRefType*>(t)->referenced
+                                               : static_cast<RRefType*>(t)->referenced;
+        return t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
+      };
+      const NamedType* of = strip(argument);
+      const std::string qualified = of ? global.qualifiedName(global.throughUsing(of->resolved)) : std::string();
+      for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
+        if (auto functions = namespaceFunctionDecls->find(qualified.substr(0, cut + 2) + name); functions != namespaceFunctionDecls->end())
+          for (const FunctionDecl* f : functions->second)
+          {
+            const Decl* p = f->params.empty() ? nullptr : f->params[std::min(k, f->params.size() - 1)];
+            if (!p || p->kind != NodeKind::ParamDecl || (k >= f->params.size() && !static_cast<const ParamDecl*>(p)->isPack))
+              continue;
+            const NamedType* taken = strip(static_cast<const ParamDecl*>(p)->type);
+            if (static_cast<const ParamDecl*>(p)->isPack || (taken && (taken->resolved ? taken->resolved->kind != NodeKind::ClassDecl && taken->resolved->kind != NodeKind::EnumDecl
+                                                                                      : taken->name.last().symbol == given->name.last().symbol)))
+              return true;
+          }
+      return false;
+    }
     // Whether the converter knows a type in full: a built-in one, a class or an enumeration of the program's, a std one,
     // and pointers, references and arrays of them; no template parameter, placeholder or name the parse did not resolve.
     // For a call of name: nor a class template's instance of an argument whose namespace declares a function of the name,
-    // which C++ finds by it ([basic.lookup.argdep] 3.2).
-    bool typeKnownFor(const std::string& name, Type* t, int depth = 0) const
+    // which C++ finds by it ([basic.lookup.argdep] 3.2); nor a std one where std has a function of the name, unless
+    // librarysAt, the argument's index, says that the call has that one in any case.
+    bool typeKnownFor(const std::string& name, Type* t, int depth = 0, size_t librarysAt = SIZE_MAX) const
     {
       for (; t && depth < 16; ++depth)
         switch (t->kind)
@@ -5403,6 +5434,8 @@
           case NodeKind::NamedType:
           {
             auto* named = static_cast<NamedType*>(t);
+            Decl* d = global.throughUsing(named->resolved);
+            const bool librarys = !d && !named->name.parts.empty() && named->name.parts[0].symbol != UINT32_MAX && symbols.name(named->name.parts[0].symbol) == "std";
             for (const NamePart& part : named->name.parts)
               for (Node* argument : part.templateArgs)
               {
@@ -5412,18 +5445,14 @@
                               argument->kind == NodeKind::BuiltinType || argument->kind == NodeKind::LRefType || argument->kind == NodeKind::RRefType;
                 if (!isType && argument->kind != NodeKind::LiteralExpr)
                   return false;
-                if (isType && (!typeKnownFor(name, static_cast<Type*>(argument), depth + 1) || namespaceOfTypeDeclares(name, static_cast<Type*>(argument))))
+                if (isType && (!typeKnownFor(name, static_cast<Type*>(argument), depth + 1, librarysAt) ||
+                               (namespaceOfTypeDeclares(name, static_cast<Type*>(argument)) &&
+                                (!librarys || librarysAt == SIZE_MAX || mayTakeLibrarys(name, static_cast<Type*>(argument), librarysAt, named)))))
                   return false;
               }
-            Decl* d = global.throughUsing(named->resolved);
+            // (std's, whose namespace has a function of a name stdNames has; and C's exact integers)
             if (!d)
-            {
-              // (std's, whose namespace has a function of a name stdNames has; and C's exact integers)
-              if (!exactIntegerName(named).empty())
-                return true;
-              return !named->name.parts.empty() && named->name.parts[0].symbol != UINT32_MAX && symbols.name(named->name.parts[0].symbol) == "std" &&
-                     !stdNames.count(name);
-            }
+              return !exactIntegerName(named).empty() || (librarys && (librarysAt != SIZE_MAX || !stdNames.count(name)));
             if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
               return true;
             if (d->kind == NodeKind::UsingAliasDecl)
@@ -5457,7 +5486,7 @@
     }
     // Whether the converter knows the type of a call of name's argument (typeKnownFor), and so which functions C++ finds
     // by it (argumentFoundFunction).
-    bool argumentKnownFor(const std::string& name, Expr* e, int depth = 0)
+    bool argumentKnownFor(const std::string& name, Expr* e, int depth = 0, size_t librarysAt = SIZE_MAX)
     {
       while (e && e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
@@ -5468,20 +5497,20 @@
         case NodeKind::LiteralExpr: return true;
         case NodeKind::UnaryExpr:
           if (auto* unary = static_cast<UnaryExpr*>(e); !unary->isKeyword)
-            return argumentKnownFor(name, unary->operand, depth + 1);
+            return argumentKnownFor(name, unary->operand, depth + 1, librarysAt);
           return false;
         case NodeKind::BinaryExpr:
           if (auto* binary = static_cast<BinaryExpr*>(e); !binary->isKeyword)
-            return argumentKnownFor(name, binary->lhs, depth + 1) && argumentKnownFor(name, binary->rhs, depth + 1);
+            return argumentKnownFor(name, binary->lhs, depth + 1, librarysAt) && argumentKnownFor(name, binary->rhs, depth + 1, librarysAt);
           return false;
         case NodeKind::ConditionalExpr:
-          return argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->then, depth + 1) &&
-                 argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->else_, depth + 1);
+          return argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->then, depth + 1, librarysAt) &&
+                 argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->else_, depth + 1, librarysAt);
         case NodeKind::NameExpr:
           if (Decl* d = global.throughUsing(static_cast<NameExpr*>(e)->resolved); d && d->kind == NodeKind::EnumeratorDecl)
             return true;
           [[fallthrough]];
-        default: return typeKnownFor(name, plainTypeOf(e));
+        default: return typeKnownFor(name, plainTypeOf(e), 0, librarysAt);
       }
     }
     // The names of the program's functions that an argument may find ([basic.lookup.argdep]): those a namespace or, as a
@@ -5494,8 +5523,19 @@
       if (in.c || !argumentFunctionNames || !argumentFunctionNames->count(name))
         return false;
       auto call = bareCallAt.find(i);
-      return call != bareCallAt.end() &&
-             std::any_of(call->second->args.begin(), call->second->args.end(), [&](Expr* a) { return !argumentKnownFor(name, a); });
+      for (size_t k = 0; call != bareCallAt.end() && k < call->second->args.size(); ++k)
+        if (!argumentKnownFor(name, call->second->args[k], 0, k))
+          return true;
+      return false;
+    }
+    // Whether the bare call of name at token i, which C++ takes for a function of the program that an argument finds
+    // (argumentFoundFunction), stands where the class has a member function of the name, which a `using std::NAME;` in the
+    // function hides ([basic.lookup.unqual] 1): that one stays then, for kpp to find no member either.
+    bool foundBesideMember(const std::string& name, uint32_t i) const
+    {
+      auto call = bareCallAt.find(i);
+      const Decl* callee = call == bareCallAt.end() ? nullptr : static_cast<const NameExpr*>(call->second->callee)->resolved;
+      return callee && callee->kind == NodeKind::FunctionDecl && callee->parent && callee->parent->kind == NodeKind::ClassDecl && argumentFoundFunction(name, i);
     }
     // The using-declarations of the library's names that stay in a function's block for such calls: the name, where it is
     // written, and where its block ends.
@@ -5568,17 +5608,21 @@
     // for such an instance, and, silently, the library's swap where the class's namespace has one of its own.)
     bool leftToArguments(const std::string& name, uint32_t i, const std::string& scope)
     {
-      if (!mayFindByArgument(name, i))
+      if (!mayFindByArgument(name, i) || !stdUsingWrittenAt(name, toks[i].offset, scope))
         return false;
-      if (!stdUsingHoldsAt(name, toks[i].offset))
-      {
-        const BodyBlock* block = blockForUsing(name, toks[i].offset);
-        if (!block)
-          return false;
-        hiddenFunctionUsings.push_back({*block, name, scope, true});
-      }
       counts.add("bare calls of the library's functions left bare, as an argument may find one of the program's");
       return true;
+    }
+    // Whether a using-declaration of the library's function of the name holds at offset (stdUsingHoldsAt), or one that the
+    // conversion writes in the block there now.
+    bool stdUsingWrittenAt(const std::string& name, uint32_t offset, const std::string& scope)
+    {
+      if (stdUsingHoldsAt(name, offset))
+        return true;
+      const BodyBlock* block = blockForUsing(name, offset);
+      if (block)
+        hiddenFunctionUsings.push_back({*block, name, scope, true});
+      return block != nullptr;
     }
     // The scopes C++ looks a bare name written at offset up in, from the innermost namespace around it outwards, as
     // ScopeNames keys: a member function's class's namespaces, where its definition stands elsewhere, else those of the
