@@ -1,0 +1,40 @@
+// spec: a reference is bound to an array of pointers and to a pointer to a member as they are where a qualification conversion makes them the type that it refers to ([dcl.init.ref] 5.1, [conv.qual] 3), as to a pointer: `const i32* const (&)[3]` to an `i32*[3]`; and an rvalue reference to such a similar type is bound to no variable, nor to a value made of one ([dcl.init.ref] 5.4.4): `const i32 Box::*&&` takes no `i32 Box::*` variable
+// found by a table of 2 million calls of two functions compared with clang's and g++'s: until 2026-12-28 a function with such a parameter was no candidate for a table of pointers and was one for a variable that is a pointer to a member, so that kpp called the function beside it, or the other one, silently
+extern "C" i32 printf(const char* format, ...);
+
+struct Box { i32 value; i32 other; };
+
+i32 member(bool) { return 1; }
+i32 member(const i32 Box::*&&) { return 2; }
+
+i32 named(...) { return 1; }
+i32 named(const i32 Box::*&&) { return 2; }
+
+i32 table(const i32* const (&)[3]) { return 1; }
+i32 table(bool) { return 2; }
+
+i32 ending(const i32* const (&&)[3]) { return 1; }
+i32 ending(const void*) { return 2; }
+
+i32 rows(const i32* const (&)[2][2]) { return 1; }
+i32 rows(const void*) { return 2; }
+
+i32 members(const i32 Box::* const (&)[2]) { return 1; }
+i32 members(bool) { return 2; }
+
+// An `i32*[3]` is no `const i32*[3]`: through it the address of a constant could be put into the table.
+i32 changed(const i32* (&)[3]) { return 1; }
+i32 changed(bool) { return 2; }
+
+i32 main()
+{
+  i32 numbers[3] = {1, 2, 3};
+  i32* pointers[3] = {&numbers[0], &numbers[1], &numbers[2]};
+  i32* grid[2][2] = {{&numbers[0], &numbers[1]}, {&numbers[2], &numbers[0]}};
+  i32 Box::*which = &Box::value;
+  i32 Box::*both[2] = {&Box::value, &Box::other};
+  printf("%d %d %d %d\n", member(which), member(&Box::value), named(which), named(&Box::other));
+  printf("%d %d %d\n", table(pointers), ending(pointers), ending(static_cast<i32* (&&)[3]>(pointers)));
+  printf("%d %d %d\n", rows(grid), members(both), changed(pointers));
+  return 0;
+}

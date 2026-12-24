@@ -4606,6 +4606,17 @@ arguments, and a default template argument.
   for a class without a definition. A loader asks it: a struct's own `(Deserialiser&)` constructor loads it, else it
   is default-constructed and loaded field by field.
 
+**How two functions compare for an argument.** The one whose conversion of it is the better is called
+([over.match.best], [over.ics.rank]; Impl::conversionOrder), by C++'s rules in their order. The argument as it is goes
+before any conversion, an array's or a function's pointer among the first. Then come the ranks: exact, a promotion, a
+conversion, one that the program declares, an ellipsis. Of one rank the nearer base is better, an enumeration's own
+underlying type, and for a pointer anything before `bool`; then a `T&&` before a `const T&` for what ends; last the
+fewer qualifiers. A reference that is bound to a value made of the argument ranks as that value's conversion
+([over.ics.ref] 2): `f(const char* const&)` takes a text as exactly as `f(const char*)` does, and goes before
+`template<typename T> f(const T&)`. Only a `const T&` and a `T&&` are bound to such a value: `f(const volatile i32&)`
+is no candidate for `f(5)`. Two functions of which each takes one argument better are ambiguous: an error.
+Constructors, the functions that an object converts to and class template argument deduction compare so too.
+
 **An operator a class inherits takes the object as its base.** A class's member operators and the free ones are ranked
 together ([over.match.oper]), and the object of a member that a base declares is converted to that base, a conversion
 as any argument's ([over.match.funcs] 4, [over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const
@@ -6468,13 +6479,11 @@ array's are its elements'); a `T&` binds no value, a `const volatile T&` neither
 argument, a result, a cast, a range-for's variable, whose elements are const where it runs over a list
 (`for (i32& n : {1, 2})`). One decision, GlobalScope::bindingFault, which the checker and code generation ask.
 
-**Of two parameters that take an argument the better one** ([over.ics.rank] 3, 4) is, asked in this order, the one with
-the lesser conversion, where a reference to the argument's own type, const and volatile aside, is none, one to a nearer
-base is less than one to a farther base, and one to a pointer counts as the pointer does (`char* const&` before
-`const char*` for an array of char); then, for what an expression makes or moves, the rvalue reference; then the one
-that adds less const and volatile. One function answers it for a call's functions and for deduction guides
-(Impl::conversionOrder). A template's parameter that is a reference to a pointer, `T* const&`, deduces nothing from an
-array or a function, which become pointers for a parameter `T*` alone ([temp.deduct.call] 2).
+Which of two parameters takes an argument the better is said above, "How two functions compare for an argument": a
+reference to the argument's own type, const and volatile aside, is no conversion, and one to a pointer counts as the
+pointer does (`char* const&` before `const char*` for an array of char). A template's parameter that is a reference to a
+pointer, `T* const&`, deduces nothing from an array or a function, which become pointers for a parameter `T*` alone
+([temp.deduct.call] 2).
 
 A cast in parentheses to a reference type, or by the type's name (`Ref(x)`), names what a static_cast or a const_cast
 to it names, or one after the other; where they make none, x's own bytes, as a reinterpret_cast does ([expr.cast] 4):

@@ -1,0 +1,38 @@
+// spec: a reference to const volatile binds no temporary ([dcl.init.ref] 5.3: only `const T&` and `T&&` do), so that a function with such a parameter takes no value, no result of a conversion and nothing of another class, and the function beside it is called
+// found by a table of calls compared with clang's and g++'s: until 2026-12-24 `f(const volatile i32&)` was called with 5, silently, where C++ calls `f(i64)`
+extern "C" i32 printf(const char* format, ...);
+
+struct Base { i32 value; };
+struct Seen
+{
+  i32 value;
+  implicit Seen(const Base& base) : value(base.value) {}
+};
+i32 object(Seen) { return 1; }
+i32 object(const volatile Base&) { return 2; }
+
+i32 number(const volatile i32&) { return 1; }
+i32 number(i64) { return 2; }
+i32 constant(const i32&) { return 1; }
+i32 constant(i64) { return 2; }
+
+struct Gives { implicit operator i32() const { return 3; } };
+i32 converted(const volatile i32&) { return 1; }
+i32 converted(...) { return 2; }
+
+template<typename T>
+i32 deduced(const volatile T&) { return 1; }
+i32 deduced(...) { return 2; }
+
+i32 main()
+{
+  Base base{1};
+  i32 count = 4;
+  const i32 fixed = 5;
+  printf("%d %d\n", object(Base{2}), object(base));
+  printf("%d %d %d %d %d\n", number(5), number(count), number(fixed), number(count + 1), number(i64{5}));
+  printf("%d %d\n", constant(5), constant(count));
+  printf("%d %d\n", converted(Gives()), converted(count));
+  printf("%d %d %d\n", deduced(5), deduced(count), deduced(std::move(count)));
+  return 0;
+}

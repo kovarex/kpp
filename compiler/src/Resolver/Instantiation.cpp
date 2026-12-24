@@ -2868,8 +2868,8 @@ auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const Deduc
   bool aBetter = false;
   for (size_t i = 0; i < a.ranks.size() && i < b.ranks.size(); ++i)
   {
-    auto param = [&](const DeductionCandidate& c) { return i < c.type->args.size() ? c.type->args[i] : nullptr; };
-    const int order = conversionOrder(argTypes[i], param(a), a.ranks[i], param(b), b.ranks[i]);
+    const int order = conversionOrder(argTypes[i], i < a.type->args.size() ? a.type->args[i] : nullptr, a.ranks[i],
+                                         i < b.type->args.size() ? b.type->args[i] : nullptr, b.ranks[i]);
     if (order > 0)
       return false;
     aBetter = aBetter || order < 0;

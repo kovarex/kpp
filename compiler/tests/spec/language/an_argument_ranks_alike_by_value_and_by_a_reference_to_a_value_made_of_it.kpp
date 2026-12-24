@@ -1,0 +1,68 @@
+// spec: of two functions the one is called whose conversion of an argument is better by [over.ics.rank], where a parameter that is a reference to a value made of the argument ranks as that value does ([over.ics.ref] 2): `const char* const&` takes a text as exactly as `const char*` does, before a template's `const T&`; and by its rules in their order: the identity, an array's and a function's pointer among them, then the ranks, then the nearer class, then `T&&` before `const T&` for what ends, last the fewer qualifiers
+// found by a table of 2 million calls of two functions compared with clang's and g++'s: until 2026-12-24 a reference to a value made of the argument ranked as a promotion at best, so that kpp called another function than C++ in 469 of them, silently
+extern "C" i32 printf(const char* format, ...);
+
+struct Base { i32 value; };
+struct Derived : Base { i32 more; };
+struct Seen
+{
+  i32 value;
+  implicit Seen(const Base& base) : value(base.value) {}
+};
+using Function = i32(i32);
+i32 twice(i32 x) { return x * 2; }
+i32 quiet(i32 x) noexcept { return x; }
+
+// A reference that is bound to a value made of the argument: as good as the value alone, an array's or a function's pointer an exact match.
+i32 text(const char* const&) { return 1; }
+template<typename T>
+i32 text(const T&) { return 2; }
+
+i32 function(Function* const&) { return 1; }
+template<typename T>
+i32 function(T&&) { return 2; }
+
+i32 made(Function* const&) { return 1; }
+i32 made(Function*&&) { return 2; } // (of two references to it, the one to what ends)
+
+i32 through(Base* const* const&) { return 1; }
+template<typename T>
+i32 through(T* const*) { return 2; }
+
+i32 plain(Function&) { return 1; }
+template<typename T>
+i32 plain(T&) { return 2; }
+
+i32 nearer(i32 const Base::*&&) { return 1; }
+i32 nearer(i32 Derived::*&&) { return 2; }
+
+// A template's `T* const&` takes a pointer, no array.
+i32 row(...) { return 1; }
+template<typename T>
+i32 row(T* const&) { return 2; }
+
+// A reference to const volatile binds nothing that ends.
+i32 seen(Seen) { return 1; }
+i32 seen(const volatile Base&) { return 2; }
+
+// `f(const T&)` with T = Derived* names the pointer itself, `f(const T*)` adds a const to what it points to.
+template<typename T>
+i32 pointer(const T&) { return 1; }
+template<typename T>
+i32 pointer(const T*) { return 2; }
+
+i32 main()
+{
+  Base base{1};
+  Derived derived{{2}, 3};
+  Base* address = &base;
+  Derived* own = &derived;
+  Base** place = &address;
+  i32 numbers[3] = {1, 2, 3};
+  printf("%d %d %d %d\n", text("abc"), function(twice), made(twice), made(&twice));
+  printf("%d %d %d %d\n", through(place), through(&address), plain(quiet), nearer(&Base::value));
+  printf("%d %d %d\n", row(numbers), row(&numbers[0]), row(own));
+  printf("%d %d %d\n", seen(Base{4}), seen(base), seen(derived));
+  printf("%d %d\n", pointer(own), pointer(numbers));
+  return 0;
+}

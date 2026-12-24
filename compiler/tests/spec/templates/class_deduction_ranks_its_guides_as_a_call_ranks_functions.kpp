@@ -1,0 +1,38 @@
+// spec: a class template's arguments are deduced from the guide that a call would take among functions of the guides' parameters ([over.match.class.deduct]): `const char* const&` takes a text's array as exactly as a template's `const T&` does and goes before the template, and of `const Base* const&` and a template's `const T*` the template takes a Derived*, the nearer class
+// found by a table of guides compared with clang's and g++'s: until 2026-12-24 a reference to a value made of the argument ranked as a promotion at best, so `Chosen("text")` was deduced from the template and a `Base*` was given to it too, silently
+extern "C" i32 printf(const char* format, ...);
+
+struct Base { i32 id; };
+struct Derived : Base {};
+
+template<i32 N>
+struct Chosen
+{
+  static constexpr i32 which = N;
+  template<typename... Args> Chosen(Args&&...) {}
+};
+
+Chosen(const char* const&) -> Chosen<1>;
+template<typename T> Chosen(const T&) -> Chosen<2>;
+
+template<i32 N>
+struct Element
+{
+  static constexpr i32 which = N;
+  template<typename... Args> Element(Args&&...) {}
+};
+
+Element(const Base* const&) -> Element<1>;
+template<typename T> Element(const T*) -> Element<2>;
+
+i32 main()
+{
+  const char text[] = "text";
+  const char* pointer = text;
+  Derived derived{1};
+  Derived* object = &derived;
+  Base* base = &derived;
+  printf("%d %d %d\n", decltype(Chosen("text"))::which, decltype(Chosen(text))::which, decltype(Chosen(pointer))::which);
+  printf("%d %d\n", decltype(Element(object))::which, decltype(Element(base))::which);
+  return 0;
+}

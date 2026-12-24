@@ -263,8 +263,10 @@
   // leave ([temp.arg.explicit] 4).
   void bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s);
 
-  // Rank of converting an argument of type `arg` to a parameter of type `param`: 0 exact,
-  // 1 qualification, 2 promotion, 3 standard conversion, 4 user-defined, NotViable.
+  // Rank of converting an argument of type `arg` to a parameter of type `param`: 0 exact, 1 exact with a qualifier more (a
+  // pointer's, or that of the type a reference is to) or a noexcept less, 2 promotion, 3 standard conversion, 4 user-defined, 5
+  // the same for a `const T&`, NotViable. A reference that no object of the argument's own type binds has the rank of the
+  // conversion to the value it is bound to ([over.ics.ref] 2).
   // userDefined false: standard conversions only, as a converting constructor's argument takes
   // ([over.best.ics] 4): no user-defined conversion is explored (thread C's explicit-by-default trial:
   // MapPosition from X considered TilePosition(const Optional<MapPosition>&), whose argument tried
@@ -281,28 +283,26 @@
   // f's template parameters takes its argument before f's type is formed, unless the call writes template arguments (written):
   // f's type is formed with those first ([temp.deduct] 2).
   bool convertsLast(const FunctionDecl* f, const Ty* declared, const Ty* arg, const Ty* param, bool written);
-  // Which of two parameters, a and b (null where no type is known, or for a C ellipsis), takes the argument better, by the ranks of
-  // its conversions to them ([over.ics.rank] 3, 4): -1 a, 1 b, 0 neither. nullConstant: the argument is a literal 0; plainObject: they
-  // are the objects of two conversion functions, one of them without a ref-qualifier. Calls (chooseAmong) and class template argument
-  // deduction (betterCandidate) both rank by it.
-  int conversionOrder(const Ty* given, const Ty* a, int rankA, const Ty* b, int rankB, bool nullConstant = false, bool plainObject = false);
-  // Of two standard conversions of one rank (1 to 3) of an argument (its type unqualified, no null pointer constant, which
-  // converts to every pointer alike) to pointers, or to references of one kind, of related types: C++'s tie-breakers
-  // ([over.ics.rank] 3.2.5, 3.2.6, 4.4). The less qualified target of one type (`pick(spider)` with a Spider* takes
-  // pick(Entity*) over pick(const Entity*), an object of a derived class binds `Base&` over `const Base&`), the nearer
-  // base of two classes (pick(Unit*) over pick(Entity*) for Unit deriving from Entity), a class's pointer over void*.
-  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. qualifiersAlone: whether const and volatile alone tell the two
-  // apart.
-  int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB, bool* qualifiersAlone = nullptr);
+  // How an argument's conversions to a parameter of each of two candidates compare ([over.ics.rank]), of the ranks that
+  // conversionRank gives them, or 6 for one that C's `...` or a Text takes: -1 the one to paramA is the better, 1 the one to
+  // paramB, 0 neither. A parameter's type is null where it is not known, and its rank alone tells then. null: the argument is a
+  // null pointer constant. plainObject: a parameter is the implicit object parameter of a member function without a
+  // ref-qualifier, which binds an object that ends as it does any other (3.2.3). Calls (chooseAmong), an object called by a
+  // pointer that it converts to (surrogateFunction) and class template argument deduction (betterCandidate) rank by it.
+  int conversionOrder(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB, bool null = false,
+                      bool plainObject = false);
+  // The same of two standard conversions (ranks 0 to 3), by the rules of [over.ics.rank] 3.2 in their order: the identity before
+  // any other, the better rank, of one rank the rules of 4 (a pointer to bool, an enumeration's underlying type, the nearer
+  // base), an rvalue reference to what ends before an lvalue reference, and last the fewer qualifiers.
+  int compareStandardConversions(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB, bool null = false,
+                                 bool plainObject = false);
   // The same of a brace list and two parameters neither of which is a class or a reference to one: by the conversion of the
   // worst of its elements ([over.ics.list] 6), then, of two arrays of one element type, the shorter ([over.ics.rank] 3.1).
   int listTargetsOrder(const Ty* list, const Ty* paramA, const Ty* paramB);
-  // Of two user-defined conversions of argument arg (conversionRank's 4 or 5, rankA to paramA and rankB to paramB): -1
-  // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their
-  // second standard conversions; by two functions, or by one to a value beside a reference, they are alike), 2 where these
-  // rules do not tell them (two of one type bound by two references, `T&&` and `const T&`: the ranks do). Calls
-  // (conversionOrder) and operators (compareOperandConversions) both rank by it.
-  int compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB);
+  // The same of two user-defined ones (ranks 4 and 5): two by one function compare by the standard conversions of what it gives,
+  // and are alike by two functions, or where they make a value for the one parameter and bind a reference for the other
+  // ([over.ics.rank] 3.3).
+  int compareUserDefined(const Ty* arg, const Ty* paramA, const Ty* paramB);
   // How two operator candidates' conversions of an operand compare, as binaryOperatorRanks ranks them (rankA to paramA,
   // rankB to paramB; a member's object has no parameter): -1 the first is the better, 1 the second, 0 neither; two
   // user-defined ones as compareUserDefined has them.
