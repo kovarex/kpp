@@ -1,0 +1,8 @@
+const auto halfF = (0.5f);
+const auto limitCount = 40;
+namespace limits { const auto most = 7; }
+
+template<typename T> T largerThere(T x) { return std::max(halfF, x); }
+f32 largerOfFloatsThere(f32 x) { return std::max(halfF, x); }
+const i32 *limitThere() { return &limitCount; }
+const i32 *mostThere() { return &limits::most; }
