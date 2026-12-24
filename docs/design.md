@@ -504,12 +504,16 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   meaning: `sizeof` ends where the array starts (rounded up to the alignment), offsetof gives its start, and the
   elements are past the struct, indexed through a pointer or a reference. The member before it may be a base's
   (`struct LanguagePack : LanguagePackHeader { char data[]; }`, which clang and GCC take in C++): the elements start
-  after the base's whole size, as a derived class's members do. It is an error before another data member, alone (no
-  data before it: an empty base is none), in a base, or held by value in another class, and so are `sizeof` of the
-  member, a range-for over it and a value for it in an aggregate's braces (it has no length). The array has no
-  elements of its own, so nothing of it is constructed or destroyed, of a class type too, as clang has it in C++: they
-  are made by whoever puts them there; isDefaultConstructible, isTriviallyDefaultConstructible and
-  isTriviallyDestructible answer as clang does. In a union, an array without a length, `T data[0]` (the zero-length
+  after the base's whole size, as a derived class's members do. An object of such a class is held by value as another
+  class's last data member, whose elements then are past that class too. It is an error before another data member,
+  alone (no data before it: an empty base is none), in a base, or in an object held before other members or in an
+  array, and so are `sizeof` of the member, a range-for over it and a value for it in an aggregate's braces (it has no
+  length). The array has no elements of its own, so nothing of it is constructed or destroyed, of a class type too, as
+  clang has it in C++: they are made by whoever puts them there; isDefaultConstructible,
+  isTriviallyDefaultConstructible and isTriviallyDestructible answer as clang does. `T items[0];`, the zero-length
+  array clang, g++ and MSVC take there, or `T items[N];` where N is 0 in the instance, is laid out in the same way and
+  stands in the same place, but has a size: `sizeof` of it is 0, a range-for over it takes no element and `{}` may
+  stand for it in the braces. In a union, an array without a length, `T data[0]` (the zero-length
   array clang, g++ and MSVC take in a union) or `T data[]`, stands beside the union's other members: it adds no size
   of its own, its alignment counts, and its elements are the union's storage from its start and what follows the
   union; sizeof of a `[0]` one is 0 and a range-for over it takes no element. Alone in a union it is an error (C++

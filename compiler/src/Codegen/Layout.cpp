@@ -681,6 +681,37 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
                  " is an array whose length is no constant the compiler could evaluate" +
                  (m->kind == NodeKind::VariableDecl ? lengthReason(static_cast<VariableDecl*>(m)->type) : std::string()));
   };
+  // Whether m is declared as an array without elements of its own: its length, under the instance's arguments, is absent
+  // (`T data[]`) or 0 (`T data[0]`, the zero-length array clang, g++ and MSVC take). One whose length is no constant the
+  // compiler could evaluate is an error, never 0.
+  auto zeroLength = [&](Decl* m)
+  {
+    Type* declared = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->type : nullptr;
+    if (!declared || declared->kind != NodeKind::ArrayType)
+      return false;
+    Expr* length = static_cast<ArrayType*>(declared)->size;
+    if (!length)
+      return true;
+    ParsedFile* savedFile = currentFile;
+    currentFile = c->file ? c->file : currentFile;
+    std::optional<int64_t> n;
+    {
+      ArgsScope lengthArgs(*this, &args);
+      ConstContextScope lengthContext(*this, c);
+      n = requiredInteger(length);
+    }
+    currentFile = savedFile;
+    return n && *n == 0;
+  };
+  // Whether no data member of the class is declared after m (an anonymous struct or union holds such members).
+  auto lastDataMember = [&](Decl* m)
+  {
+    for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
+      if (((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+          ((*after)->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(*after)->name.empty() && static_cast<ClassDecl*>(*after)->isDefinition))
+        return false;
+    return true;
+  };
   if (c->keyword == Kw::union_)
   {
     // A union is one block of storage; every member lives at its start.
@@ -690,27 +721,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     // A member that is an array without a length, `u8 data[0]` (the zero-length array clang, g++ and MSVC take in a
     // union) or `u8 data[]` (clang's): it has no size of its own and its alignment counts, so its elements are the union's
     // storage from its start and what follows the union (Unreal's FNameEntry reads and writes its names through `uint8
-    // NameData[0]`). Its length as declared, under the instance's arguments: absent or 0. One whose length is no constant
-    // the compiler could evaluate is an error, never 0, and so is such an array alone in a union (C++'s union of no size).
-    auto zeroLength = [&](Decl* m)
-    {
-      Type* declared = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->type : nullptr;
-      if (!declared || declared->kind != NodeKind::ArrayType)
-        return false;
-      Expr* length = static_cast<ArrayType*>(declared)->size;
-      if (!length)
-        return true;
-      ParsedFile* savedFile = currentFile;
-      currentFile = c->file ? c->file : currentFile;
-      std::optional<int64_t> n;
-      {
-        ArgsScope lengthArgs(*this, &args);
-        ConstContextScope lengthContext(*this, c);
-        n = requiredInteger(length);
-      }
-      currentFile = savedFile;
-      return n && *n == 0;
-    };
+    // NameData[0]`). Such an array alone in a union is an error (C++'s union of no size).
     Decl* lengthless = nullptr; // (the first such array)
     bool sized = false;         // (a member that is none)
     for (Decl* m : c->members)
@@ -1011,28 +1022,26 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       undeclared("the member " + memberName(m), draft);
     // `char data[N]` with N no constant the checker could evaluate has the length 0; only a
     // struct's last data member may be such an array, written without a length (`char data[];`,
-    // a flexible array member), after another data member (C's rules; not in a union, above), the
+    // a flexible array member) or with one that is 0 (`char data[0];`, the GNU zero-length array:
+    // Blender's `struct BlendThumbnail { int width, height; char rect[0]; };`; until 2026-12-22 an
+    // error), after another data member (C's rules; not in a union, above), the
     // struct's own or a base's: OpenTTD's `struct LanguagePack : LanguagePackHeader { char data[]; }`,
     // which clang and GCC take in C++, its elements after the base's whole size (2026-12-02; until
     // then "with no data member before it").
     for (const Ty* a = types.unqualified(ft); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
       if (a->count == 0 && !(c->file && c->file->isImported))
       {
-        auto* declared = static_cast<VariableDecl*>(m)->type;
-        bool unbounded = a == types.unqualified(ft) && declared && declared->kind == NodeKind::ArrayType && !static_cast<ArrayType*>(declared)->size;
-        if (!unbounded)
+        if (a != types.unqualified(ft) || !zeroLength(m))
           lengthNotConstant(m);
-        bool last = true;
-        for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
-          last = last && !((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) &&
-                 !((*after)->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(*after)->name.empty() && static_cast<ClassDecl*>(*after)->isDefinition);
+        bool last = lastDataMember(m);
+        std::string kind = static_cast<ArrayType*>(static_cast<VariableDecl*>(m)->type)->size ? "a zero-length array" : "a flexible array member";
         bool baseData = false;
         for (auto& [baseDef, index] : info.bases)
           baseData = baseData || !structFor(info.fieldTypes[index], at).empty;
         if (!last || (info.fieldDecls.empty() && !baseData) || static_cast<VariableDecl*>(m)->bitfield)
-          fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is a flexible array member " +
+          fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is " + kind + " " +
                       (!last ? "before another data member" : info.fieldDecls.empty() && !baseData ? "with no data member before it" : "with a bit width") +
-                      " (a flexible array member is the last data member of a struct with others, its own or a base's)");
+                      " (" + kind + " is the last data member of a struct with others, its own or a base's)");
         info.flexible = true;
       }
     // A lambda held by value (FunctionImpl<F>'s `F f`, TransformView's): its closure, laid out
@@ -1176,11 +1185,17 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   for (Decl* m : info.fieldDecls)
   {
     const Ty* held = types.unqualified(info.fieldTypes[fieldIndexOf(info, m)]);
+    bool several = held->kind == TyKind::Array;
     while (held->kind == TyKind::Array)
       held = types.unqualified(held->inner);
-    if (isClass(held) && structFor(held, c).flexible) // (laid out already, for its field above)
+    if (!isClass(held) || !structFor(held, c).flexible) // (laid out already, for its field above)
+      continue;
+    // The last data member's elements are past this class too, as clang and g++ have it: Blender's NlaEvalChannel holds its
+    // base snapshot last and is allocated larger for the snapshot's values (until 2026-12-22 an error).
+    if (several || !lastDataMember(m))
       fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " holds " + types.toString(held, &symbols) +
-                   ", which has a flexible array member: only a pointer may refer to such an object inside another");
+                   ", which has a flexible array member: only a class's last data member may hold such an object, or a pointer refer to it");
+    info.flexible = true;
   }
   if (info.empty)
     line += info.fieldTypes.empty() ? "i8" : ", i8"; // one byte of its own as an object
