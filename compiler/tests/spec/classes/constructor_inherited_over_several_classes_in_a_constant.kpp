@@ -1,0 +1,84 @@
+// spec: at compile time a constructor inherited over several classes, a template's, one of a pack and one that takes an initializer list too, makes the base's part of the object, the other bases and the members of the classes between coming from their defaults, as at run time
+// found by abseil's Layout, whose LayoutImpl's constructor the class between them inherits too: until 2026-12-23 no constant, so neither was its btree's node size
+struct Base
+{
+  constexpr Base(i32 a, i32 b) : x(a), y(b) {}
+  template<typename T> constexpr Base(T *p, i32 n) : x(n), y(i32(sizeof(T))) { (void)p; }
+  constexpr Base(std::InitializerList<i32> list) : x(i32(list.size())), y(-1) {}
+  constexpr i32 sum() const { return this.x * 10 + this.y; }
+  i32 x;
+  i32 y;
+};
+struct Side
+{
+  i32 s = 9;
+};
+struct One : Side, Base
+{
+  using Base::Base;
+  i32 z = 5;
+};
+struct Two : One
+{
+  using One::One;
+  i32 w = 7;
+  constexpr i32 all() const { return this.sum() * 1000 + this.s * 100 + this.z * 10 + this.w; }
+};
+struct Refers
+{
+  constexpr Refers(i32 &place) : at(place) { this.at += 1; }
+  i32 &at;
+};
+struct RefersToo : Refers
+{
+  using Refers::Refers;
+};
+struct RefersThree : RefersToo
+{
+  using RefersToo::RefersToo;
+};
+template<typename T, typename Sizes> class Impl;
+template<typename T, i32... Is> class Impl<T, std::IndexSequence<Is...>>
+{
+public:
+  constexpr Impl(std::Conditional<(Is >= 0), T, void>... sizes) : size_{sizes...} {}
+  constexpr T at(i32 i) const { return this.size_[i]; }
+  static constexpr i32 count = sizeof...(Is);
+private:
+  T size_[sizeof...(Is)];
+};
+template<typename T, i32 N> class With : public Impl<T, std::MakeIndexSequence<N>>
+{
+  using Super = Impl<T, std::MakeIndexSequence<N>>;
+public:
+  using Super::Super;
+};
+template<typename T> class Layout : public With<T, 3>
+{
+  using Super = With<T, 3>;
+public:
+  using Super::Super;
+};
+constexpr i32 a = One(1, 2).sum();
+constexpr i32 b = Two(1, 2).all();
+constexpr i32 c = Two(static_cast<i64 *>(nullptr), 4).all();
+constexpr i32 d = Two{1, 2, 3}.all();
+constexpr i32 counted()
+{
+  i32 n = 4;
+  RefersThree r(n);
+  RefersToo s(n);
+  return n * 10 + r.at + s.at;
+}
+constexpr i32 e = counted();
+constexpr f64 f = Layout<f64>(1.5, 2.5, 3.5).at(1);
+constexpr i32 g = Layout<f64>(1.5, 2.5, 3.5).count;
+constexpr Layout<i32> kept{7, 8, 9};
+static_assert(kept.at(0) == 7 && kept.at(2) == 9);
+i32 main()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", kept.at(1));
+  std::println(One(1, 2).sum(), " ", Two(1, 2).all(), " ", Two(static_cast<i64 *>(nullptr), 4).all(), " ", Two{1, 2, 3}.all(), " ", counted(), " ",
+               Layout<f64>(1.5, 2.5, 3.5).at(1), " ", Layout<f64>(1.5, 2.5, 3.5).count, " ", kept.at(1));
+  return 0;
+}

@@ -958,8 +958,11 @@
   std::optional<ConstValue> constCopyObject(const Ty* t, const ConstObject& o, int depth, const ConstPlace* target = nullptr);
   // What the constructor `from` names makes of o, one of t's own or one it inherits.
   std::optional<ConstValue> constRunTaking(const Ty* t, const ConstObject& o, const GlobalScope::ObjectFrom& from, int depth, const ConstPlace* target = nullptr);
-  // An object of class t made by ctor, which it inherits from its base `in` (`using Base::Base;`): that base's part, the other
-  // bases and the members coming from their defaults.
+  // An object of class t made by a constructor of its base `in`, which t inherits by its using-declaration (`using Base::Base;`),
+  // from `in` itself or from a base that inherits it in turn ([class.inhctor.init] 1): make gives that base's part, at the place
+  // given; the other bases, and the members of t and of the classes between, come from their defaults. The second: ctor makes it.
+  std::optional<ConstValue> constInherited(const Ty* t, const Ty* in, int depth, const ConstPlace* target,
+                                           const std::function<std::optional<ConstValue>(const ConstClassLayout&, const ConstPlace*)>& make);
   std::optional<ConstValue> constRunInherited(FunctionDecl* ctor, const Ty* in, const Ty* t, const std::vector<ConstValue>& args, const std::vector<const Ty*>& argTypes, int depth,
                                               const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* target = nullptr);
   // What the conversion function `from` names gives for o, run on it where it is: a prvalue is a temporary of the full expression.
@@ -1281,6 +1284,10 @@
   {
     return std::any_of(bindings.begin(), bindings.end(), [](const ConstBinding& b) { return b.listArray; });
   }
+
+  // The member symbol of an object of the class type object, a base's as the instance's bases have it: a partial
+  // specialization that the class's arguments pick is not among the scopes' bases (lookupThroughBaseInstances).
+  Lookup constMemberNamed(const Ty* object, uint32_t symbol, int depth);
 
   // `Flags f = {A, B};`: the object of class u the InitializerList constructor the list chooses (chooseListConstructor,
   // [over.match.list] 1.1) makes of the elements (written: as written, where given, by which the walk typed them), nullopt
