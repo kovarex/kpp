@@ -1813,6 +1813,25 @@ struct Queries
     return true;
   }
 
+  // The places that use a declaration (Server::usesOf), an explicit specialization's those that name its template and run it.
+  // running: a template's without those that only run a specialization of it.
+  std::vector<std::pair<const ParsedFile*, uint32_t>> usesOf(Decl* d, Family which = Family::Whole, bool running = false)
+  {
+    std::vector<std::pair<const ParsedFile*, uint32_t>> uses = this->server.usesOf(this->program, d, false, which);
+    const bool specialization = CallGraph::isSpecialization(d);
+    if (!specialization && !(running && CallGraph::isTemplated(d)))
+      return uses;
+    CallGraph graph(this->server, this->program);
+    const CallGraph::SpecializedUses& specialized = graph.specializedUses();
+    if (!specialization)
+      std::erase_if(uses, [&](const auto& use) { return specialized.only.count(use) != 0; });
+    else if (auto of = specialized.of.find(d); of != specialized.of.end())
+      for (const auto& use : of->second)
+        if (std::find(uses.begin(), uses.end(), use) == uses.end())
+          uses.push_back(use);
+    return uses;
+  }
+
   std::string references(const std::string& name, int64_t line, size_t limit, const std::string& access, std::string& error)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
@@ -1830,7 +1849,7 @@ struct Queries
     size_t shownUses = 0;
     for (Decl* d : found)
     {
-      std::vector<std::pair<const ParsedFile*, uint32_t>> uses = this->server.usesOf(this->program, d, false);
+      std::vector<std::pair<const ParsedFile*, uint32_t>> uses = this->usesOf(d);
       // By file (as shown) and line: each line once, a write if any use on it writes, a read if any reads.
       struct Line
       {
@@ -1936,7 +1955,7 @@ struct Queries
     for (Decl* d : found)
     {
       variables = variables && isVariable(d);
-      for (const auto& [f, token] : this->server.usesOf(this->program, d, false))
+      for (const auto& [f, token] : this->usesOf(d, Family::Whole, true))
       {
         if (!f->tokens || f->path.empty() || f->path[0] == '<' || this->server.isListed(f, token) || !seen.insert({f, token}).second)
           continue;
@@ -2205,7 +2224,7 @@ struct Queries
         continue; // (reached again since, through fewer)
       // Its uses, and those of what it overrides, whose calls run it only for its class's objects.
       for (Decl* member : this->server.overrideFamily(this->program, d, Family::Upward))
-        for (const auto& [f, token] : this->server.usesOf(this->program, member, false, Family::Alone))
+        for (const auto& [f, token] : this->usesOf(member, Family::Alone, true))
         {
           if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path) || this->server.isListed(f, token))
             continue; // (the test runner's code calls what every test may; a list of an audience runs nothing)
@@ -2418,7 +2437,7 @@ struct Queries
     std::set<std::string> titles;
     std::set<Decl*> helpers;
     for (Decl* c : decls)
-      for (const auto& [f, token] : this->server.usesOf(this->program, c, false, Family::Alone))
+      for (const auto& [f, token] : this->usesOf(c, Family::Alone, true))
       {
         if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path) || this->server.isListed(f, token))
           continue;
@@ -2432,7 +2451,7 @@ struct Queries
           helpers.insert(user);
       }
     for (Decl* helper : helpers)
-      for (const auto& [f, token] : this->server.usesOf(this->program, helper, false, Family::Alone))
+      for (const auto& [f, token] : this->usesOf(helper, Family::Alone, true))
         if (FunctionDecl* function = f->tokens ? enclosingFunction(f->decls, token) : nullptr)
           if (TestName test; this->testNamed(this->server.canonical(this->global(), function), test))
             titles.insert(test.title);

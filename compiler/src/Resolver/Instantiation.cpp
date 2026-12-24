@@ -6539,10 +6539,25 @@ auto GlobalScope::Impl::isFunctionSpecialization(const FunctionDecl* f) -> bool
 
 auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& args) -> FunctionDecl*
 {
-  if (f->templateParams.empty() || f->name.empty())
-    return nullptr;
-  uint32_t symbol = functionSymbol(f->name);
+  for (FunctionDecl* spec : specializationCandidates(f))
+    if (specializationMatches(f, spec, &args) && !specializesAnother(f, spec))
+      return spec;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::functionSpecializationsOf(FunctionDecl* f) -> std::vector<FunctionDecl*>
+{
+  std::vector<FunctionDecl*> out = specializationCandidates(f);
+  std::erase_if(out, [&](FunctionDecl* spec) { return !specializationMatches(f, spec, nullptr) || specializesAnother(f, spec); });
+  return out;
+}
+
+auto GlobalScope::Impl::specializationCandidates(FunctionDecl* f) -> std::vector<FunctionDecl*>
+{
   std::vector<FunctionDecl*> candidates;
+  if (f->templateParams.empty() || f->name.empty())
+    return candidates;
+  uint32_t symbol = functionSymbol(f->name);
   auto consider = [&](Decl* d)
   {
     if (d && d != f && d->kind == NodeKind::FunctionDecl && isFunctionSpecialization(static_cast<FunctionDecl*>(d)) &&
@@ -6553,10 +6568,7 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
     for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
       consider(m);
-  for (FunctionDecl* spec : candidates)
-    if (specializationMatches(f, spec, &args) && !specializesAnother(f, spec))
-      return spec;
-  return nullptr;
+  return candidates;
 }
 
 auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool

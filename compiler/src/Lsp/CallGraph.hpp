@@ -113,6 +113,7 @@ struct CallGraph
     Path object;                // and its path
     std::string goes;           // a lambda: where it goes
     bool dispatched = false;    // a virtual call's: which function runs is its object's class's
+    bool writes = false;        // a function named that writes a piece of a text: what takes the text runs it
   };
 
   struct Access
@@ -183,6 +184,13 @@ struct CallGraph
     size_t operator()(const Holder& h) const { return PlaceHash()(h.place) * 1099511628211ull ^ std::hash<const void*>()(h.type); }
   };
 
+  // The places that name a function template, or a class template's member, and run an explicit specialization of it.
+  struct SpecializedUses
+  {
+    std::unordered_map<Decl*, std::vector<std::pair<const ParsedFile*, uint32_t>>> of; // by specialization, by file and place
+    std::set<std::pair<const ParsedFile*, uint32_t>> only; // those where the template's own code never runs
+  };
+
   // What every thread reading the program asks, made once: the graphs made of one (CallGraph(CallGraph&)) share it.
   struct Shared
   {
@@ -203,6 +211,9 @@ struct CallGraph
     std::once_flag storesKnown;
     std::unordered_map<Place, std::vector<std::pair<const Ty*, Holder>>, PlaceHash> storesFrom; // a variable's, as its type there: those whose values go into it
     std::unordered_map<Place, std::vector<std::pair<const Ty*, Stored>>, PlaceHash> storedIn;
+    std::unordered_set<uint32_t> specializedNames; // of the functions with an explicit specialization
+    std::once_flag specializedKnown;
+    SpecializedUses specialized;
   };
   std::shared_ptr<Shared> shared;
 
@@ -224,6 +235,19 @@ struct CallGraph
     }
     this->shared = std::make_shared<Shared>();
     this->server.cache.callGraph = this->shared;
+    std::function<void(Span<Decl*>)> names = [&](Span<Decl*> decls)
+    {
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::FunctionDecl)
+        {
+          if ((d->flags & DF_Specialization) && d->templateParams.empty())
+            this->shared->specializedNames.insert(symbolOf(d));
+        }
+        else
+          names(childrenOf(d));
+    };
+    for (const ParsedFile* file : this->program.files)
+      names(file->decls);
     std::unordered_set<const Ty*> objectsSeen;
     std::unordered_map<Place, std::vector<std::pair<std::string, LambdaExpr*>>, PlaceHash> lambdas;
     // A class written in a template function is another one in each instance: its functions are the written ones' instances.
@@ -329,6 +353,233 @@ struct CallGraph
     for (const std::string& p : parts)
       out += (out.empty() ? "" : ", ") + p;
     return out;
+  }
+
+  // ---- explicit specializations ----
+
+  // The arguments that a class instance, or a type that leads to one (a reference, a pointer, an owning pointer's object, a
+  // class derived from it), gives the parameters of a class template.
+  TemplateArgs classArguments(const Ty* t, ClassDecl* declaring)
+  {
+    if (!declaring || instanceParamsOf(declaring).empty())
+      return {};
+    auto bare = [&](const Ty* x) { return x ? this->types.unqualified(strippedOf(x)) : nullptr; };
+    t = bare(t);
+    for (int depth = 0; t && depth < 4; ++depth)
+    {
+      if (t->kind == TyKind::Pointer)
+        t = bare(t->inner);
+      ClassDecl* c = this->classOf(t);
+      if (!c)
+        return {};
+      if (const Ty* in = c == declaring ? t : this->baseDeclaring(c, t, declaring))
+        return this->argumentsOf(bare(in), declaring);
+      t = t->args.empty() ? nullptr : bare(t->args[0]);
+    }
+    return {};
+  }
+
+  const TemplateArgs argumentsOf(const Ty* t, ClassDecl* c)
+  {
+    TemplateArgs out;
+    Span<Decl*> params = instanceParamsOf(c);
+    if (t && params.size() == t->args.size())
+      for (size_t i = 0; i < params.size(); ++i)
+        out.pairs.push_back({params[i], t->args[i]});
+    else if (t && params.size() > 0) // (a pack of none or of several)
+      return this->global.classArgsOf(t);
+    return out;
+  }
+
+  // The base of a class (t: its instance, null of a class that is no template) that is an instance of another, as the
+  // bases between them name it: `std::UniquePtr<Entity>`.
+  const Ty* baseDeclaring(ClassDecl* c, const Ty* t, ClassDecl* declaring, int depth = 0)
+  {
+    TemplateArgs own = this->argumentsOf(t, c);
+    if (depth > 12 || (own.empty() && !instanceParamsOf(c).empty()))
+      return nullptr;
+    for (const ClassDecl::Base& b : c->bases)
+      if (const Ty* type = !b.type ? nullptr : own.empty() ? this->global.typeOfAst(b.type, c) : this->global.typeOfAstIn(b.type, c, own))
+        if (ClassDecl* base = this->classOf(type))
+        {
+          if (base == declaring)
+            return type;
+          if (const Ty* further = this->baseDeclaring(base, type, declaring, depth + 1))
+            return further;
+        }
+    return nullptr;
+  }
+
+  static void withArguments(Decl* f, const std::vector<const Ty*>& own, TemplateArgs& args)
+  {
+    for (size_t i = 0; i < f->templateParams.size() && i < own.size(); ++i)
+      if (own[i] && std::none_of(args.pairs.begin(), args.pairs.end(), [&](const auto& p) { return p.first == f->templateParams[i]; }))
+        args.pairs.push_back({f->templateParams[i], own[i]});
+  }
+
+  // The explicit specializations a call of a function runs in its place (GlobalScope::specializationsOf: decided). given: the
+  // template's arguments by its parameters' order, null where not known; in: the type that says its class's instance.
+  std::vector<Decl*> specializationsOf(Decl* function, const std::vector<const Ty*>& given, const Ty* in, bool& decided)
+  {
+    decided = true;
+    if (function->kind != NodeKind::FunctionDecl || !this->shared->specializedNames.count(symbolOf(function)))
+      return {};
+    TemplateArgs args = this->classArguments(in, this->ownerOf(function));
+    withArguments(function, given, args);
+    std::vector<Decl*> out;
+    for (FunctionDecl* f : this->global.specializationsOf(static_cast<FunctionDecl*>(function), args, decided))
+      out.push_back(this->canonical(f));
+    return out;
+  }
+
+  std::vector<Decl*> everySpecializationOf(Decl* function)
+  {
+    bool decided = true;
+    return this->specializationsOf(function, {}, nullptr, decided);
+  }
+
+  static bool isSpecialization(const Decl* d) { return d->kind == NodeKind::FunctionDecl && (d->flags & DF_Specialization) && d->templateParams.empty(); }
+
+  // One pass over the program's code, made when the first question about a specialization's uses asks.
+  const SpecializedUses& specializedUses()
+  {
+    std::call_once(this->shared->specializedKnown, [&]
+    {
+      struct Part
+      {
+        const ParsedFile* file;
+        Node* root = nullptr; // (null: the file's declarations)
+        const TemplateArgs* args = nullptr;
+        ClassDecl* owner = nullptr;
+      };
+      std::vector<Part> parts;
+      if (!this->shared->specializedNames.empty())
+      {
+        for (const ParsedFile* file : this->program.files)
+          if (file->tokens && !file->tokens->empty())
+            parts.push_back({file});
+        for (const auto& [function, instances] : this->shared->instances)
+          for (const Instance& i : instances.list)
+            parts.push_back({i.body->file, i.body, &i.args, this->ownerOf(function)});
+        for (const auto& [place, lambdas] : this->shared->lambdaCopies)
+          for (LambdaExpr* l : lambdas)
+            parts.push_back({place.first, l});
+      }
+      struct Use
+      {
+        uint32_t token;
+        Decl* runs; // (null: the template's own code)
+        bool decided;
+      };
+      std::vector<std::vector<Use>> found(parts.size());
+      this->forEach(parts.size(), [&](size_t i, CallGraph& g)
+      {
+        const Part& part = parts[i];
+        std::unordered_map<const Node*, CallExpr*> calls;
+        auto visit = [&](Node* n)
+        {
+          if (n->kind == NodeKind::CallExpr)
+            if (Expr* callee = unparenthesized(static_cast<CallExpr*>(n)->callee))
+              calls.emplace(callee, static_cast<CallExpr*>(n));
+          if (n->kind != NodeKind::NameExpr && n->kind != NodeKind::MemberExpr)
+            return;
+          Decl* d = resolvedOf(n);
+          if (!d || d->kind != NodeKind::FunctionDecl || !this->shared->specializedNames.count(symbolOf(d)))
+            return;
+          d = g.canonical(d);
+          auto call = calls.find(n);
+          CallExpr* c = call == calls.end() ? nullptr : call->second;
+          const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<MemberExpr*>(n)->member;
+          Decl* around = part.root && part.root->kind == NodeKind::FunctionDecl ? static_cast<Decl*>(part.root) : enclosingFunction(part.file->decls, n->token);
+          std::vector<const Ty*> given;
+          if (c)
+            given.assign(c->templateArgs, c->templateArgs + std::min<size_t>(d->templateParams.size(), std::size(c->templateArgs)));
+          else
+            given = g.writtenArguments(name, around, part.args);
+          const Ty* in = c && c->calleeClass ? c->calleeClass : n->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(n)->base ? static_cast<MemberExpr*>(n)->base->ty : nullptr;
+          if (!in && n->kind == NodeKind::NameExpr)
+            in = g.writtenClass(name, n->token, around, part.args);
+          if (!in && part.args && part.owner && part.owner == g.ownerOf(d))
+            in = g.objectOf(part.owner, *part.args);
+          bool decided = true;
+          std::vector<Decl*> runs = g.specializationsOf(d, given, in, decided);
+          const uint32_t token = nameTokenOf(part.file, n);
+          for (Decl* one : runs)
+            found[i].push_back({token, one, decided});
+          if (runs.empty() || !decided)
+            found[i].push_back({token, nullptr, decided});
+        };
+        if (part.root)
+          forEachNode(part.root, visit);
+        else
+          for (Decl* d : part.file->decls)
+            forEachNodeExcept(d, visit, isTemplated);
+      });
+      // (a place where one instance's code says what runs says it for those that do not)
+      std::map<std::pair<uint32_t, uint32_t>, std::pair<const ParsedFile*, std::vector<Use>>> places; // by the files' order
+      for (size_t i = 0; i < parts.size(); ++i)
+        for (const Use& u : found[i])
+        {
+          auto& at = places[{parts[i].file->index, u.token}];
+          at.first = parts[i].file;
+          at.second.push_back(u);
+        }
+      SpecializedUses& uses = this->shared->specialized;
+      for (auto& [key, place] : places)
+      {
+        auto& [file, list] = place;
+        if (std::any_of(list.begin(), list.end(), [](const Use& u) { return u.decided; }))
+          std::erase_if(list, [](const Use& u) { return !u.decided; });
+        std::vector<Decl*> listed;
+        for (const Use& u : list)
+          if (std::find(listed.begin(), listed.end(), u.runs) == listed.end())
+          {
+            listed.push_back(u.runs);
+            if (u.runs)
+              uses.of[u.runs].push_back({file, key.second});
+          }
+        if (std::find(listed.begin(), listed.end(), nullptr) == listed.end())
+          uses.only.insert({file, key.second});
+      }
+    });
+    return this->shared->specialized;
+  }
+
+  // A function whose code is each of its instances', not what is written.
+  static bool isTemplated(Node* n)
+  {
+    if (n->kind != NodeKind::FunctionDecl)
+      return false;
+    auto* f = static_cast<FunctionDecl*>(n);
+    return !f->templateParams.empty() || (f->parent && f->parent->kind == NodeKind::ClassDecl && !instanceParamsOf(static_cast<ClassDecl*>(f->parent)).empty());
+  }
+
+  // The template arguments a name is written with (`&This::callInPlace<F>`), as the code of an instance has them (args), or
+  // that of a function that is no template (args null).
+  std::vector<const Ty*> writtenArguments(const QualifiedName& name, Decl* in, const TemplateArgs* args)
+  {
+    std::vector<const Ty*> out;
+    if (!name.empty())
+      for (Node* a : name.last().templateArgs)
+      {
+        const Ty* t = !a || a->kind > NodeKind::PackType || !in ? nullptr : args ? this->global.typeOfAstIn(static_cast<Type*>(a), in, *args) : this->global.typeOfAst(static_cast<Type*>(a), in);
+        out.push_back(t && t->isKnown() && t->kind != TyKind::Pack && !this->types.isDependent(t) ? t : nullptr);
+      }
+    return out;
+  }
+
+  // The class instance a name is written in (`Strip<Grade>::most`, `This::most`), as writtenArguments has its arguments.
+  const Ty* writtenClass(const QualifiedName& name, uint32_t token, Decl* in, const TemplateArgs* args)
+  {
+    if (name.parts.size() < 2 || !in)
+      return nullptr;
+    NamedType qualifier{};
+    qualifier.kind = NodeKind::NamedType;
+    qualifier.token = token;
+    qualifier.name = name;
+    qualifier.name.parts.count -= 1;
+    const Ty* t = args ? this->global.typeOfAstIn(&qualifier, in, *args) : this->global.typeOfAst(&qualifier, in);
+    return t && t->isKnown() && t->kind == TyKind::Class && !this->types.isDependent(t) ? t : nullptr;
   }
 
   static bool hasTokens(const Decl* d) { return d->file && d->file->tokens && !d->file->tokens->empty() && !d->file->path.empty() && d->file->path[0] != '<'; }
@@ -527,6 +778,16 @@ struct CallGraph
     if (out.empty())
       if (FunctionDecl* defined = this->bodyOf(function))
         out.push_back(defined);
+    return out;
+  }
+
+  // Every code a call of a function may run, its explicit specializations' too.
+  std::vector<const FunctionDecl*> codesRun(Decl* function)
+  {
+    std::vector<const FunctionDecl*> out = this->codesOf(function, nullptr);
+    for (Decl* specialization : this->everySpecializationOf(function))
+      for (const FunctionDecl* f : this->codesOf(specialization, nullptr))
+        out.push_back(f);
     return out;
   }
 
@@ -1056,7 +1317,7 @@ struct CallGraph
       return {};
     Known result;
     bool first = true;
-    for (const FunctionDecl* f : this->codesOf(function, nullptr))
+    for (const FunctionDecl* f : this->codesRun(function))
     {
       Code& code = this->reached(f);
       if (code.state != Code::Done || !(first || code.result == result))
@@ -1074,7 +1335,7 @@ struct CallGraph
       return false;
     if (isVirtual(function))
       return true;
-    std::vector<const FunctionDecl*> codes = this->codesOf(function, nullptr);
+    std::vector<const FunctionDecl*> codes = this->codesRun(function);
     for (const FunctionDecl* f : codes)
       if (Code& code = this->reached(f); code.state != Code::Done || code.returns)
         return true;
@@ -1787,8 +2048,7 @@ struct CallGraph
       if (n->kind != NodeKind::FunctionDecl)
         return false;
       auto* f = static_cast<FunctionDecl*>(n);
-      const bool templated = !f->templateParams.empty() || (f->parent && f->parent->kind == NodeKind::ClassDecl && !instanceParamsOf(static_cast<ClassDecl*>(f->parent)).empty());
-      return templated && instantiated.count(placeOf(f)) != 0;
+      return isTemplated(f) && instantiated.count(placeOf(f)) != 0;
     };
     this->server.knowStatics(); // (made before the threads that ask it)
     std::vector<Edges> found(parts.size());
@@ -2207,7 +2467,7 @@ struct CallGraph
           default: return;
         }
     };
-    for (const FunctionDecl* f : this->codesOf(function, nullptr))
+    for (const FunctionDecl* f : this->codesRun(function))
       forEachNodeExcept(f->body, [&](Node* n) { if (n->kind == NodeKind::ReturnStmt) value(static_cast<ReturnStmt*>(n)->value); },
                         [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
     return this->returned[function] = std::move(out);
@@ -2276,24 +2536,7 @@ struct CallGraph
       return e && e->kind == NodeKind::ThisExpr;
     }
 
-    // The base of a class (t: its instance, null of a class that is no template) that is an instance of another, as the
-    // bases between them name it: `std::UniquePtr<Entity>`.
-    const Ty* baseDeclaring(ClassDecl* c, const Ty* t, ClassDecl* declaring, int depth = 0)
-    {
-      TemplateArgs own = this->argumentsOf(t, c);
-      if (depth > 12 || (own.empty() && !instanceParamsOf(c).empty()))
-        return nullptr;
-      for (const ClassDecl::Base& b : c->bases)
-        if (const Ty* type = !b.type ? nullptr : own.empty() ? this->g.global.typeOfAst(b.type, c) : this->g.global.typeOfAstIn(b.type, c, own))
-          if (ClassDecl* base = this->g.classOf(type))
-          {
-            if (base == declaring)
-              return type;
-            if (const Ty* further = this->baseDeclaring(base, type, declaring, depth + 1))
-              return further;
-          }
-      return nullptr;
-    }
+    const Ty* baseDeclaring(ClassDecl* c, const Ty* t, ClassDecl* declaring) { return this->g.baseDeclaring(c, t, declaring); }
 
     // Every base of a class that is an instance of the declaring template: a class of two (`Cell<A>, Cell<B>`) has a call
     // of that template's function on either.
@@ -2429,33 +2672,33 @@ struct CallGraph
         if (const Ty* t = this->bare(sameObject ? this->thisType : objectType); t && this->usable(t))
           if (ClassDecl* c = this->g.classOf(t); c && c == this->g.ownerOf(callee) && !instanceParamsOf(c).empty())
             of = t;
-      for (const FunctionDecl* instance : this->instancesFor(callee, given, objectType, sameObject))
-        (how == How::Destruction ? this->destructions : this->out.calls)
-          .push_back({Unit{callee, NO_LAMBDA, onObject ? this->unit.as : nullptr, instance, of}, file ? file : this->file, token, how, overrides, deletes, receiver, object, {}});
+      auto runs = [&](Decl* function, const std::vector<const Ty*>& arguments, const Ty* ofObject)
+      {
+        for (const FunctionDecl* instance : this->instancesFor(function, arguments, objectType, sameObject))
+          (how == How::Destruction ? this->destructions : this->out.calls)
+            .push_back({Unit{function, NO_LAMBDA, onObject ? this->unit.as : nullptr, instance, ofObject}, file ? file : this->file, token, how, overrides, deletes, receiver, object, {}});
+      };
+      bool decided = true;
+      const std::vector<Decl*> specializations = this->g.specializationsOf(callee, given, call && call->calleeClass ? call->calleeClass : sameObject ? this->thisType : objectType, decided);
+      if (specializations.empty() || !decided)
+        runs(callee, given, of);
+      for (Decl* specialization : specializations)
+        runs(specialization, {}, nullptr);
     }
 
-    // The template arguments a name is written with (`&This::callInPlace<F>`), as this instance has them.
-    std::vector<const Ty*> writtenArguments(const QualifiedName& name)
-    {
-      std::vector<const Ty*> out;
-      if (!name.empty())
-        for (Node* a : name.last().templateArgs)
-        {
-          const Ty* t = a && a->kind <= NodeKind::PackType && this->args ? this->g.global.typeOfAstIn(static_cast<Type*>(a), const_cast<FunctionDecl*>(this->f), *this->args) : nullptr;
-          out.push_back(t && t->isKnown() && t->kind != TyKind::Pack && !this->g.types.isDependent(t) ? t : nullptr);
-        }
-      return out;
-    }
+    std::vector<const Ty*> writtenArguments(const QualifiedName& name) { return this->g.writtenArguments(name, const_cast<FunctionDecl*>(this->f), this->args); }
 
     // A call of a member function or a free one: what it runs, by what is known of its object.
-    void called(Decl* function, uint32_t token, How how, CallExpr* call, Expr* object, bool qualified, bool implicitThis, const std::vector<const Ty*>& given = {})
+    void called(Decl* function, uint32_t token, How how, CallExpr* call, Expr* object, bool qualified, bool implicitThis, const std::vector<const Ty*>& given = {},
+                const QualifiedName* written = nullptr)
     {
       auto* f = static_cast<FunctionDecl*>(this->g.canonical(function));
       ClassDecl* declaring = this->g.ownerOf(f);
       if (!declaring || (f->flags & DF_Static))
       {
-        // (one of the class instance's own, `This::make()`)
-        this->add(f, token, how, call, {}, nullptr, declaring && declaring == this->owner ? this->thisType : nullptr, nullptr, nullptr, false, nullptr, given);
+        // (one of the class instance the name is written in, `Strip<Grade>::make()`, else of its own class's)
+        const Ty* in = declaring && written && !instanceParamsOf(declaring).empty() ? this->g.writtenClass(*written, token, const_cast<FunctionDecl*>(this->f), this->args) : nullptr;
+        this->add(f, token, how, call, {}, nullptr, in ? in : declaring && declaring == this->owner ? this->thisType : nullptr, nullptr, nullptr, false, nullptr, given);
         return;
       }
       bool sameObject = object ? isThis(object) : implicitThis;
@@ -2497,17 +2740,7 @@ struct CallGraph
 
     // ---- destructors ----
 
-    const TemplateArgs argumentsOf(const Ty* t, ClassDecl* c)
-    {
-      TemplateArgs out;
-      Span<Decl*> params = instanceParamsOf(c);
-      if (t && params.size() == t->args.size())
-        for (size_t i = 0; i < params.size(); ++i)
-          out.pairs.push_back({params[i], t->args[i]});
-      else if (t && params.size() > 0) // (a pack of none or of several)
-        return this->g.global.classArgsOf(t);
-      return out;
-    }
+    const TemplateArgs argumentsOf(const Ty* t, ClassDecl* c) { return this->g.argumentsOf(t, c); }
 
     // The destructors that destroying an object of a class runs first: the one it writes, else (it writes none) those of its
     // data members and bases. A std::UniquePtr's (a `T^`'s) also what deleting its object runs.
@@ -2804,17 +3037,10 @@ struct CallGraph
       std::vector<Decl*> targets = c && isVirtual(f) ? this->g.targetsOf(static_cast<FunctionDecl*>(this->g.canonical(f)), c) : std::vector<Decl*>{f};
       for (Decl* target : targets)
         this->add(target, token, how, nullptr, {}, c, in ? this->bare(in) : nullptr, target == f || targets.size() == 1 ? nullptr : f, nullptr, false, this->file, own);
-      this->withArguments(f, own, args);
+      withArguments(f, own, args);
       this->passes(f, args, given, token);
       const Ty* ft = this->functionType(f, args);
       return ft ? ft->inner : nullptr;
-    }
-
-    static void withArguments(Decl* f, const Types& own, TemplateArgs& args)
-    {
-      for (size_t i = 0; i < f->templateParams.size() && i < own.size(); ++i)
-        if (own[i] && std::none_of(args.pairs.begin(), args.pairs.end(), [&](const auto& p) { return p.first == f->templateParams[i]; }))
-          args.pairs.push_back({f->templateParams[i], own[i]});
     }
 
     const Ty* functionType(Decl* f, const TemplateArgs& args)
@@ -3621,7 +3847,12 @@ struct CallGraph
           types.push_back(e->ty);
         for (const Ty* t : types)
           if (TextPieceKind piece = this->g.global.textPieceOf(pack ? expansionPattern(e) : e, t); piece.thunk)
+          {
+            const size_t first = this->out.calls.size();
             this->add(piece.thunk, e->token, How::Named, nullptr, {}, nullptr, nullptr, nullptr, nullptr, false, this->file, piece.type ? Types{piece.type} : Types{});
+            for (size_t i = first; i < this->out.calls.size(); ++i)
+              this->out.calls[i].writes = true;
+          }
       }
     }
 
@@ -3949,7 +4180,8 @@ struct CallGraph
             const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<MemberExpr*>(n)->member;
             this->called(d, nameTokenOf(file, n), isCall ? How::Call : How::Named, isCall ? call->second : nullptr,
                          n->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(n)->base : nullptr, isCall && name.parts.size() > 1,
-                         n->kind == NodeKind::NameExpr && isCall, isCall ? std::vector<const Ty*>() : this->writtenArguments(name));
+                         n->kind == NodeKind::NameExpr && isCall, isCall ? std::vector<const Ty*>() : this->writtenArguments(name),
+                         n->kind == NodeKind::NameExpr ? &name : nullptr);
             return;
           }
           if (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl)
@@ -4473,7 +4705,12 @@ struct CallGraph
       uint32_t token = nameTokenOf(this->file, callee);
       Path path = this->g.pathOf(this->code, callee);
       if (Unit runs = this->g.unitOf(s); runs.function)
+      {
         this->out.calls.push_back({runs, this->file, token, How::Stored, nullptr, nullptr, nullptr, path, {}});
+        // (which of them its value is of is not kept)
+        for (Decl* specialization : s.function ? this->g.everySpecializationOf(runs.function) : std::vector<Decl*>())
+          this->out.calls.push_back({Unit{specialization}, this->file, token, How::Stored, nullptr, nullptr, nullptr, path, {}});
+      }
     }
 
     // The lambda written at a token, for each element of the loops and expansions around it: read(the lambda).

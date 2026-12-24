@@ -1420,11 +1420,15 @@ checked debug with tests in <project> (branch query-tests): no errors
 
 > references Box::weight
 0 uses of Box::weight in 0 files
+where weight appears and the compiler resolved nothing (1):
+  src/Specialized.kpp:127: return [weight] { return barrelWork(weight); };
 
 env KPP_QUERY_CLIENT=another
 
 > references Box::weight
 0 uses of Box::weight in 0 files
+where weight appears and the compiler resolved nothing (1):
+  src/Specialized.kpp:127: return [weight] { return barrelWork(weight); };
 
 edit src/Box.kpp: this.height * this.depth; } => this.height * this.depth * (this.weight > 0 ? 1 : 0); }
 
@@ -1432,17 +1436,22 @@ edit src/Box.kpp: this.height * this.depth; } => this.height * this.depth * (thi
 1 use of Box::weight in 1 file (0 writes)
 src/Box.kpp
   11 read Box::volume: i32 volume() const { return this.width * this.height * this.depth * (this.weight > 0 ? 1 : 0); }
+where weight appears and the compiler resolved nothing (1):
+  src/Specialized.kpp:127: return [weight] { return barrelWork(weight); };
 
 env KPP_QUERY_CLIENT=
 
 > callers Box::weight
 1 function uses Box::weight
 Box::volume  src/Box.kpp:11
+note: weight appears in 1 place where the compiler resolved nothing (references lists it)
 
 edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => this.height * this.depth; }
 
 > references Box::weight
 0 uses of Box::weight in 0 files
+where weight appears and the compiler resolved nothing (1):
+  src/Specialized.kpp:127: return [weight] { return barrelWork(weight); };
 
 > --configuration release check
 checked release with tests in <project> (branch query-tests): no errors
@@ -2516,6 +2525,284 @@ Helper::help calls 0 functions through 2 calls or fewer (a virtual call: every o
 graph: no function of the program is in a file under src/nowhere/
 [exit 1]
 
+> callees Channel::grade Channel::number Channel::through Channel::gradeThrough --depth 2
+Channel::grade calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Channel::valueAs  src/Specialized.kpp:34  (called at src/Specialized.kpp:28)
+depth 2 (1):
+  gradeWork  src/Specialized.kpp:3  (called in Channel::valueAs at src/Specialized.kpp:36)
+
+Channel::number calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Channel::valueAs  src/Specialized.kpp:17  (called at src/Specialized.kpp:29)
+depth 2 (1):
+  plainWork  src/Specialized.kpp:2  (called in Channel::valueAs at src/Specialized.kpp:19)
+
+Channel::through calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Channel::valueAs  src/Specialized.kpp:34  (called at src/Specialized.kpp:25)
+depth 2 (1):
+  gradeWork  src/Specialized.kpp:3  (called in Channel::valueAs at src/Specialized.kpp:36)
+
+Channel::gradeThrough calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (1):
+  Channel::through  src/Specialized.kpp:23  (called at src/Specialized.kpp:30)
+depth 2 (1):
+  Channel::valueAs  src/Specialized.kpp:34  (called in Channel::through at src/Specialized.kpp:25)
+calls deeper than depth 2, not followed (1)
+
+> callees sizeOfGrade sizeOfNumber widthOfGrade widthOfNumber widthOfWide sizeByValue
+sizeOfGrade calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  sizeIn  src/Specialized.kpp:46  (called at src/Specialized.kpp:51)
+calls deeper than depth 1, not followed (1)
+
+sizeOfNumber calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  sizeIn  src/Specialized.kpp:40  (called at src/Specialized.kpp:52)
+calls deeper than depth 1, not followed (1)
+
+widthOfGrade calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Strip::most  src/Specialized.kpp:71  (called at src/Specialized.kpp:76)
+  Strip::width  src/Specialized.kpp:65  (called at src/Specialized.kpp:76)
+calls deeper than depth 1, not followed (2)
+
+widthOfNumber calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Strip::most  src/Specialized.kpp:61  (called at src/Specialized.kpp:77)
+  Strip::width  src/Specialized.kpp:60  (called at src/Specialized.kpp:77)
+calls deeper than depth 1, not followed (2)
+
+widthOfWide calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Strip::width  src/Specialized.kpp:65  (called at src/Specialized.kpp:83)
+calls deeper than depth 1, not followed (1)
+
+sizeByValue calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  sizeIn  src/Specialized.kpp:46  (called at src/Specialized.kpp:87)
+calls deeper than depth 1, not followed (1)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  sizeByValue  src/Specialized.kpp:88: return size(Grade(4));
+
+> callers Specialized.kpp:17
+1 function uses Channel::valueAs
+Channel::number  src/Specialized.kpp:29
+
+> callers Specialized.kpp:34
+2 functions use Channel::valueAs
+src/Specialized.kpp
+  25 Channel::through
+  28 Channel::grade
+
+> callers Specialized.kpp:34 --runs
+2 functions run Channel::valueAs
+src/Specialized.kpp
+  25 Channel::through
+  28 Channel::grade
+
+> callers sizeIn(Grade)
+2 functions use sizeIn
+src/Specialized.kpp
+  51 sizeOfGrade
+  87 sizeByValue
+
+> callers sizeIn(T)
+1 function uses sizeIn
+sizeOfNumber  src/Specialized.kpp:52
+
+> callers Specialized.kpp:60
+1 function uses Strip::width
+widthOfNumber  src/Specialized.kpp:77
+
+> callers Specialized.kpp:65
+2 functions use Strip::width
+src/Specialized.kpp
+  76 widthOfGrade
+  83 widthOfWide
+
+> callers Specialized.kpp:71 --runs
+1 function runs Strip::most
+widthOfGrade  src/Specialized.kpp:76
+
+> references Specialized.kpp:17
+3 uses of Channel::valueAs in 1 file
+src/Specialized.kpp
+  25 Channel::through: return this.valueAs<T>();
+  28 Channel::grade: Grade grade() const { return this.valueAs<Grade>(); }
+  29 Channel::number: i64 number() const { return this.valueAs<i64>(); }
+
+> references Specialized.kpp:34
+2 uses of Channel::valueAs in 1 file
+src/Specialized.kpp
+  25 Channel::through: return this.valueAs<T>();
+  28 Channel::grade: Grade grade() const { return this.valueAs<Grade>(); }
+
+> path Channel::gradeThrough gradeWork
+Channel::gradeThrough reaches gradeWork through 3 calls, a shortest chain (calls at: the line of the next call):
+src/Specialized.kpp
+  30 Channel::gradeThrough, calls at 30
+  23 Channel::through [T = Grade], calls at 25
+  34 Channel::valueAs [T = Grade], calls at 36
+  3 gradeWork
+
+> effects Channel::grade --reads
+Channel::grade writes 0 data members and globals and only reads 1, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
+Channel: reads raw
+
+> graph --under src/Specialized.kpp --lambdas --format jsonl
+{"record":"function","id":"plainWork(i32)","name":"plainWork","kind":"function","file":"src/Specialized.kpp","line":2,"endLine":2}
+{"record":"function","id":"gradeWork(i32)","name":"gradeWork","kind":"function","file":"src/Specialized.kpp","line":3,"endLine":3}
+{"record":"function","id":"barrelWork(i32)","name":"barrelWork","kind":"function","file":"src/Specialized.kpp","line":4,"endLine":4}
+{"record":"function","id":"src/Specialized.kpp:17","name":"Channel::valueAs","kind":"member function","file":"src/Specialized.kpp","line":16,"endLine":20}
+{"record":"call","from":"src/Specialized.kpp:17","to":"plainWork(i32)","how":"call","file":"src/Specialized.kpp","line":19,"column":14}
+{"record":"read","in":"src/Specialized.kpp:17","variable":"Channel::raw","storage":"member","file":"src/Specialized.kpp","line":19,"column":29,"path":"this.raw","root":"this"}
+{"record":"function","id":"Channel::through() const","name":"Channel::through","kind":"member function","file":"src/Specialized.kpp","line":22,"endLine":26}
+{"record":"call","from":"Channel::through() const","to":"src/Specialized.kpp:34","how":"call","file":"src/Specialized.kpp","line":25,"column":17,"receiverClass":"Channel","object":"this","root":"this"}
+{"record":"function","id":"Channel::grade() const","name":"Channel::grade","kind":"member function","file":"src/Specialized.kpp","line":28,"endLine":28}
+{"record":"call","from":"Channel::grade() const","to":"src/Specialized.kpp:34","how":"call","file":"src/Specialized.kpp","line":28,"column":37,"receiverClass":"Channel","object":"this","root":"this"}
+{"record":"function","id":"Channel::number() const","name":"Channel::number","kind":"member function","file":"src/Specialized.kpp","line":29,"endLine":29}
+{"record":"call","from":"Channel::number() const","to":"src/Specialized.kpp:17","how":"call","file":"src/Specialized.kpp","line":29,"column":36,"receiverClass":"Channel","object":"this","root":"this"}
+{"record":"function","id":"Channel::gradeThrough() const","name":"Channel::gradeThrough","kind":"member function","file":"src/Specialized.kpp","line":30,"endLine":30}
+{"record":"call","from":"Channel::gradeThrough() const","to":"Channel::through() const","how":"call","file":"src/Specialized.kpp","line":30,"column":44,"receiverClass":"Channel","object":"this","root":"this"}
+{"record":"function","id":"src/Specialized.kpp:34","name":"Channel::valueAs","kind":"member function","file":"src/Specialized.kpp","line":33,"endLine":37}
+{"record":"call","from":"src/Specialized.kpp:34","to":"gradeWork(i32)","how":"call","file":"src/Specialized.kpp","line":36,"column":16}
+{"record":"read","in":"src/Specialized.kpp:34","variable":"Channel::raw","storage":"member","file":"src/Specialized.kpp","line":36,"column":31,"path":"this.raw","root":"this"}
+{"record":"function","id":"sizeIn(T)","name":"sizeIn","kind":"function","file":"src/Specialized.kpp","line":39,"endLine":43}
+{"record":"call","from":"sizeIn(T)","to":"plainWork(i32)","how":"call","file":"src/Specialized.kpp","line":42,"column":10}
+{"record":"function","id":"sizeIn(Grade)","name":"sizeIn","kind":"function","file":"src/Specialized.kpp","line":45,"endLine":49}
+{"record":"call","from":"sizeIn(Grade)","to":"gradeWork(i32)","how":"call","file":"src/Specialized.kpp","line":48,"column":10}
+{"record":"read","in":"sizeIn(Grade)","variable":"Grade::value","storage":"member","file":"src/Specialized.kpp","line":48,"column":26,"path":"value.value","root":"parameter"}
+{"record":"function","id":"sizeOfGrade()","name":"sizeOfGrade","kind":"function","file":"src/Specialized.kpp","line":51,"endLine":51}
+{"record":"call","from":"sizeOfGrade()","to":"sizeIn(Grade)","how":"call","file":"src/Specialized.kpp","line":51,"column":28}
+{"record":"function","id":"sizeOfNumber()","name":"sizeOfNumber","kind":"function","file":"src/Specialized.kpp","line":52,"endLine":52}
+{"record":"call","from":"sizeOfNumber()","to":"sizeIn(T)","how":"call","file":"src/Specialized.kpp","line":52,"column":29}
+{"record":"function","id":"src/Specialized.kpp:60","name":"Strip::width","kind":"member function","file":"src/Specialized.kpp","line":60,"endLine":60}
+{"record":"call","from":"src/Specialized.kpp:60","to":"plainWork(i32)","how":"call","file":"src/Specialized.kpp","line":60,"column":30}
+{"record":"function","id":"src/Specialized.kpp:61","name":"Strip::most","kind":"member function","file":"src/Specialized.kpp","line":61,"endLine":61}
+{"record":"call","from":"src/Specialized.kpp:61","to":"plainWork(i32)","how":"call","file":"src/Specialized.kpp","line":61,"column":30}
+{"record":"function","id":"src/Specialized.kpp:65","name":"Strip::width","kind":"member function","file":"src/Specialized.kpp","line":64,"endLine":68}
+{"record":"call","from":"src/Specialized.kpp:65","to":"gradeWork(i32)","how":"call","file":"src/Specialized.kpp","line":67,"column":10}
+{"record":"function","id":"src/Specialized.kpp:71","name":"Strip::most","kind":"member function","file":"src/Specialized.kpp","line":70,"endLine":74}
+{"record":"call","from":"src/Specialized.kpp:71","to":"gradeWork(i32)","how":"call","file":"src/Specialized.kpp","line":73,"column":10}
+{"record":"function","id":"widthOfGrade(const Strip<Grade>&)","name":"widthOfGrade","kind":"function","file":"src/Specialized.kpp","line":76,"endLine":76}
+{"record":"call","from":"widthOfGrade(const Strip<Grade>&)","to":"src/Specialized.kpp:65","how":"call","file":"src/Specialized.kpp","line":76,"column":60,"receiverClass":"Strip","object":"strip","root":"parameter"}
+{"record":"call","from":"widthOfGrade(const Strip<Grade>&)","to":"src/Specialized.kpp:71","how":"call","file":"src/Specialized.kpp","line":76,"column":84}
+{"record":"function","id":"widthOfNumber(const Strip<i32>&)","name":"widthOfNumber","kind":"function","file":"src/Specialized.kpp","line":77,"endLine":77}
+{"record":"call","from":"widthOfNumber(const Strip<i32>&)","to":"src/Specialized.kpp:60","how":"call","file":"src/Specialized.kpp","line":77,"column":59,"receiverClass":"Strip","object":"strip","root":"parameter"}
+{"record":"call","from":"widthOfNumber(const Strip<i32>&)","to":"src/Specialized.kpp:61","how":"call","file":"src/Specialized.kpp","line":77,"column":81}
+{"record":"function","id":"widthOfWide(const WideStrip&)","name":"widthOfWide","kind":"function","file":"src/Specialized.kpp","line":83,"endLine":83}
+{"record":"call","from":"widthOfWide(const WideStrip&)","to":"src/Specialized.kpp:65","how":"call","file":"src/Specialized.kpp","line":83,"column":56,"receiverClass":"WideStrip","object":"strip","root":"parameter"}
+{"record":"function","id":"sizeByValue()","name":"sizeByValue","kind":"function","file":"src/Specialized.kpp","line":85,"endLine":89}
+{"record":"call","from":"sizeByValue()","to":"sizeIn(Grade)","how":"named","file":"src/Specialized.kpp","line":87,"column":25}
+{"record":"call","from":"sizeByValue()","to":"sizeIn(T)","how":"stored","file":"src/Specialized.kpp","line":88,"column":10,"object":"size","root":"local"}
+{"record":"call","from":"sizeByValue()","to":"sizeIn(Grade)","how":"stored","file":"src/Specialized.kpp","line":88,"column":10,"object":"size","root":"local"}
+{"record":"unfollowed","in":"sizeByValue()","why":"function value","file":"src/Specialized.kpp","line":88,"column":10}
+{"record":"function","id":"Barrel::Barrel(i32, i32)","name":"Barrel::Barrel","kind":"constructor","file":"src/Specialized.kpp","line":96,"endLine":96}
+{"record":"call","from":"Barrel::Barrel(i32, i32)","to":"barrelWork(i32)","how":"call","file":"src/Specialized.kpp","line":96,"column":41}
+{"record":"write","in":"Barrel::Barrel(i32, i32)","variable":"Barrel::weight","storage":"member","file":"src/Specialized.kpp","line":96,"column":34,"path":"this.weight","root":"this"}
+{"record":"function","id":"Barrel::~Barrel()","name":"Barrel::~Barrel","kind":"member function","file":"src/Specialized.kpp","line":97,"endLine":97}
+{"record":"call","from":"Barrel::~Barrel()","to":"barrelWork(i32)","how":"call","file":"src/Specialized.kpp","line":97,"column":15}
+{"record":"read","in":"Barrel::~Barrel()","variable":"Barrel::weight","storage":"member","file":"src/Specialized.kpp","line":97,"column":31,"path":"this.weight","root":"this"}
+{"record":"function","id":"Barrel::appendTo(std::String&) const","name":"Barrel::appendTo","kind":"member function","file":"src/Specialized.kpp","line":99,"endLine":99}
+{"record":"call","from":"Barrel::appendTo(std::String&) const","to":"std::operator<<(std::String&, std::Text)","how":"operator","file":"src/Specialized.kpp","line":99,"column":47}
+{"record":"read","in":"Barrel::appendTo(std::String&) const","variable":"Barrel::weight","storage":"member","file":"src/Specialized.kpp","line":99,"column":55,"path":"this.weight","root":"this"}
+{"record":"function","id":"Barrel::operator<(const Barrel&) const","name":"Barrel::operator<","kind":"member function","file":"src/Specialized.kpp","line":100,"endLine":100}
+{"record":"read","in":"Barrel::operator<(const Barrel&) const","variable":"Barrel::weight","storage":"member","file":"src/Specialized.kpp","line":100,"column":59,"path":"this.weight","root":"this"}
+{"record":"read","in":"Barrel::operator<(const Barrel&) const","variable":"Barrel::weight","storage":"member","file":"src/Specialized.kpp","line":100,"column":74,"path":"other.weight","root":"parameter"}
+{"record":"function","id":"describe(const Barrel&)","name":"describe","kind":"function","file":"src/Specialized.kpp","line":103,"endLine":103}
+{"record":"call","from":"describe(const Barrel&)","to":"std::toString(std::Text)","how":"call","file":"src/Specialized.kpp","line":103,"column":58}
+{"record":"call","from":"describe(const Barrel&)","to":"std::appendCTextPiece(const void*, std::String&)","how":"named","file":"src/Specialized.kpp","line":103,"column":67}
+{"record":"call","from":"describe(const Barrel&)","to":"std::appendMemberPiece(const void*, std::String&)","how":"named","file":"src/Specialized.kpp","line":103,"column":78}
+{"record":"call","from":"describe(const Barrel&)","to":"Barrel::appendTo(std::String&) const","how":"call","file":"src/Specialized.kpp","line":103,"column":78,"receiverClass":"Barrel","through":"std::appendMemberPiece(const void*, std::String&)"}
+{"record":"function","id":"Yard::add(i32)","name":"Yard::add","kind":"member function","file":"src/Specialized.kpp","line":110,"endLine":113}
+{"record":"call","from":"Yard::add(i32)","to":"std::List::emplace_front(Args&&)","how":"call","file":"src/Specialized.kpp","line":112,"column":18,"receiverClass":"std::List","object":"this.barrels","root":"this"}
+{"record":"write","in":"Yard::add(i32)","variable":"Yard::barrels","storage":"member","file":"src/Specialized.kpp","line":112,"column":10,"path":"this.barrels","root":"this"}
+{"record":"call","from":"Yard::add(i32)","to":"Barrel::Barrel(i32, i32)","how":"construction","file":"src/Specialized.kpp","line":112,"column":18,"receiverClass":"Barrel","through":"std::List::emplace(std::ListIterator<const T>, Args&&)"}
+{"record":"function","id":"Yard::clear()","name":"Yard::clear","kind":"member function","file":"src/Specialized.kpp","line":115,"endLine":115}
+{"record":"call","from":"Yard::clear()","to":"std::List::clear()","how":"call","file":"src/Specialized.kpp","line":115,"column":31,"receiverClass":"std::List","object":"this.barrels","root":"this"}
+{"record":"write","in":"Yard::clear()","variable":"Yard::barrels","storage":"member","file":"src/Specialized.kpp","line":115,"column":23,"path":"this.barrels","root":"this"}
+{"record":"call","from":"Yard::clear()","to":"Barrel::~Barrel()","how":"destruction","file":"src/Specialized.kpp","line":115,"column":31,"receiverClass":"Barrel","through":"std::List::destroyNode(std::ListLinks*)"}
+{"record":"function","id":"Yard::sort()","name":"Yard::sort","kind":"member function","file":"src/Specialized.kpp","line":116,"endLine":116}
+{"record":"call","from":"Yard::sort()","to":"std::List::sort()","how":"call","file":"src/Specialized.kpp","line":116,"column":30,"receiverClass":"std::List","object":"this.barrels","root":"this"}
+{"record":"write","in":"Yard::sort()","variable":"Yard::barrels","storage":"member","file":"src/Specialized.kpp","line":116,"column":22,"path":"this.barrels","root":"this"}
+{"record":"call","from":"Yard::sort()","to":"Barrel::operator<(const Barrel&) const","how":"operator","file":"src/Specialized.kpp","line":116,"column":30,"receiverClass":"Barrel","through":"std::List::sort()"}
+{"record":"function","id":"anyHeavy(const std::Vector<i32>&)","name":"anyHeavy","kind":"function","file":"src/Specialized.kpp","line":119,"endLine":122}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)","to":"std::anyOf(It, It, F)","how":"call","file":"src/Specialized.kpp","line":121,"column":15}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)","to":"std::Vector::begin() const","how":"call","file":"src/Specialized.kpp","line":121,"column":29,"receiverClass":"std::Vector","object":"weights","root":"parameter"}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)","to":"std::Vector::end() const","how":"call","file":"src/Specialized.kpp","line":121,"column":46,"receiverClass":"std::Vector","object":"weights","root":"parameter"}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)","to":"anyHeavy(const std::Vector<i32>&)::lambda#1","how":"lambda","file":"src/Specialized.kpp","line":121,"column":53,"goes":"passed to std::anyOf (argument 3)"}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)","to":"anyHeavy(const std::Vector<i32>&)::lambda#1","how":"stored","file":"src/Specialized.kpp","line":121,"column":15,"through":"std::anyOf(It, It, F)"}
+{"record":"function","id":"anyHeavy(const std::Vector<i32>&)::lambda#1","name":"anyHeavy::lambda#1","kind":"lambda","in":"anyHeavy(const std::Vector<i32>&)","file":"src/Specialized.kpp","line":121,"column":53}
+{"record":"call","from":"anyHeavy(const std::Vector<i32>&)::lambda#1","to":"barrelWork(i32)","how":"call","file":"src/Specialized.kpp","line":121,"column":77}
+{"record":"function","id":"weigher(i32)","name":"weigher","kind":"function","file":"src/Specialized.kpp","line":125,"endLine":128}
+{"record":"call","from":"weigher(i32)","to":"weigher(i32)::lambda#1","how":"lambda","file":"src/Specialized.kpp","line":127,"column":10,"goes":"returned"}
+{"record":"call","from":"weigher(i32)","to":"std::FunctionImpl::FunctionImpl(F)","how":"construction","file":"src/Specialized.kpp","line":127,"column":10,"receiverClass":"std::FunctionImpl"}
+{"record":"function","id":"weigher(i32)::lambda#1","name":"weigher::lambda#1","kind":"lambda","in":"weigher(i32)","file":"src/Specialized.kpp","line":127,"column":10}
+{"record":"call","from":"weigher(i32)::lambda#1","to":"barrelWork(i32)","how":"call","file":"src/Specialized.kpp","line":127,"column":28}
+{"record":"function","id":"useSpecialized()","name":"useSpecialized","kind":"function","file":"src/Specialized.kpp","line":130,"endLine":143}
+{"record":"call","from":"useSpecialized()","to":"Yard::add(i32)","how":"call","file":"src/Specialized.kpp","line":134,"column":8,"receiverClass":"Yard","object":"yard","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"Yard::sort()","how":"call","file":"src/Specialized.kpp","line":135,"column":8,"receiverClass":"Yard","object":"yard","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"Yard::clear()","how":"call","file":"src/Specialized.kpp","line":136,"column":8,"receiverClass":"Yard","object":"yard","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"Channel::grade() const","how":"call","file":"src/Specialized.kpp","line":140,"column":18,"receiverClass":"Channel","object":"channel","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"Channel::number() const","how":"call","file":"src/Specialized.kpp","line":140,"column":46,"receiverClass":"Channel","object":"channel","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"Channel::gradeThrough() const","how":"call","file":"src/Specialized.kpp","line":140,"column":66,"receiverClass":"Channel","object":"channel","root":"local"}
+{"record":"call","from":"useSpecialized()","to":"sizeOfGrade()","how":"call","file":"src/Specialized.kpp","line":140,"column":89}
+{"record":"call","from":"useSpecialized()","to":"sizeOfNumber()","how":"call","file":"src/Specialized.kpp","line":140,"column":105}
+{"record":"call","from":"useSpecialized()","to":"widthOfGrade(const Strip<Grade>&)","how":"call","file":"src/Specialized.kpp","line":140,"column":122}
+{"record":"call","from":"useSpecialized()","to":"widthOfNumber(const Strip<i32>&)","how":"call","file":"src/Specialized.kpp","line":141,"column":10}
+{"record":"call","from":"useSpecialized()","to":"widthOfWide(const WideStrip&)","how":"call","file":"src/Specialized.kpp","line":141,"column":35}
+{"record":"call","from":"useSpecialized()","to":"sizeByValue()","how":"call","file":"src/Specialized.kpp","line":141,"column":62}
+{"record":"call","from":"useSpecialized()","to":"anyHeavy(const std::Vector<i32>&)","how":"call","file":"src/Specialized.kpp","line":141,"column":82}
+{"record":"call","from":"useSpecialized()","to":"describe(const Barrel&)","how":"call","file":"src/Specialized.kpp","line":142,"column":14}
+{"record":"call","from":"useSpecialized()","to":"std::String::size() const","how":"call","file":"src/Specialized.kpp","line":142,"column":37,"receiverClass":"std::String","object":"describe()","root":"result"}
+{"record":"call","from":"useSpecialized()","to":"weigher(i32)","how":"call","file":"src/Specialized.kpp","line":142,"column":47}
+{"record":"call","from":"useSpecialized()","to":"std::List::List()","how":"construction","file":"src/Specialized.kpp","line":133,"column":3,"receiverClass":"std::List"}
+{"record":"call","from":"useSpecialized()","to":"std::Vector::Vector(std::InitializerList<T>)","how":"construction","file":"src/Specialized.kpp","line":139,"column":3,"receiverClass":"std::Vector"}
+{"record":"call","from":"useSpecialized()","to":"Barrel::Barrel(i32, i32)","how":"construction","file":"src/Specialized.kpp","line":142,"column":29,"receiverClass":"Barrel"}
+{"record":"call","from":"useSpecialized()","to":"std::FunctionImpl::operator()(Args) const","how":"operator","file":"src/Specialized.kpp","line":142,"column":57,"receiverClass":"std::FunctionImpl","object":"weigher()","root":"result"}
+{"record":"call","from":"useSpecialized()","to":"std::List::~List()","how":"destruction","file":"src/Specialized.kpp","line":133,"column":3,"receiverClass":"std::List"}
+{"record":"call","from":"useSpecialized()","to":"std::Vector::~Vector()","how":"destruction","file":"src/Specialized.kpp","line":139,"column":3,"receiverClass":"std::Vector"}
+{"record":"call","from":"useSpecialized()","to":"std::String::~String()","how":"destruction","file":"src/Specialized.kpp","line":142,"column":22,"receiverClass":"std::String"}
+{"record":"call","from":"useSpecialized()","to":"Barrel::~Barrel()","how":"destruction","file":"src/Specialized.kpp","line":142,"column":29,"receiverClass":"Barrel"}
+{"record":"call","from":"useSpecialized()","to":"std::FunctionImpl::~FunctionImpl()","how":"destruction","file":"src/Specialized.kpp","line":142,"column":54,"receiverClass":"std::FunctionImpl"}
+{"record":"read","in":"useSpecialized()","variable":"Grade::value","storage":"member","file":"src/Specialized.kpp","line":140,"column":26,"path":"channel.grade().value","root":"local"}
+{"record":"read","in":"useSpecialized()","variable":"Grade::value","storage":"member","file":"src/Specialized.kpp","line":140,"column":81,"path":"channel.gradeThrough().value","root":"local"}
+{"record":"unfollowed","in":"useSpecialized()","why":"untyped","file":"src/Specialized.kpp","line":58,"column":3}
+{"record":"unfollowed","in":"useSpecialized()","why":"function value","file":"src/Specialized.kpp","line":142,"column":54}
+{"record":"call","from":"useSpecialized()","to":"Barrel::~Barrel()","how":"destruction","file":"src/Specialized.kpp","line":133,"column":3,"receiverClass":"Barrel","through":"std::List::destroyNode(std::ListLinks*)"}
+{"record":"end","functions":34,"calls":70,"accesses":13}
+
+> graph --under src/Specialized.kpp
+32 functions, 65 calls and 13 reads and writes (format jsonl lists them)
+plainWork  src/Specialized.kpp:2  0 calls, 0 accesses
+gradeWork  src/Specialized.kpp:3  0 calls, 0 accesses
+barrelWork  src/Specialized.kpp:4  0 calls, 0 accesses
+Channel::valueAs  src/Specialized.kpp:17  1 call, 1 access
+Channel::through  src/Specialized.kpp:23  1 call, 0 accesses
+Channel::grade  src/Specialized.kpp:28  1 call, 0 accesses
+Channel::number  src/Specialized.kpp:29  1 call, 0 accesses
+Channel::gradeThrough  src/Specialized.kpp:30  1 call, 0 accesses
+Channel::valueAs  src/Specialized.kpp:34  1 call, 1 access
+sizeIn  src/Specialized.kpp:40  1 call, 0 accesses
+sizeIn  src/Specialized.kpp:46  1 call, 1 access
+sizeOfGrade  src/Specialized.kpp:51  1 call, 0 accesses
+sizeOfNumber  src/Specialized.kpp:52  1 call, 0 accesses
+Strip::width  src/Specialized.kpp:60  1 call, 0 accesses
+Strip::most  src/Specialized.kpp:61  1 call, 0 accesses
+Strip::width  src/Specialized.kpp:65  1 call, 0 accesses
+Strip::most  src/Specialized.kpp:71  1 call, 0 accesses
+widthOfGrade  src/Specialized.kpp:76  2 calls, 0 accesses
+widthOfNumber  src/Specialized.kpp:77  2 calls, 0 accesses
+widthOfWide  src/Specialized.kpp:83  1 call, 0 accesses
+sizeByValue  src/Specialized.kpp:85  1 call, 0 accesses
+Barrel::Barrel  src/Specialized.kpp:96  1 call, 1 access
+Barrel::~Barrel  src/Specialized.kpp:97  1 call, 1 access
+Barrel::appendTo  src/Specialized.kpp:99  1 call, 1 access
+Barrel::operator<  src/Specialized.kpp:100  0 calls, 2 accesses
+describe  src/Specialized.kpp:103  4 calls, 0 accesses
+Yard::add  src/Specialized.kpp:110  2 calls, 1 access
+Yard::clear  src/Specialized.kpp:115  2 calls, 1 access
+Yard::sort  src/Specialized.kpp:116  2 calls, 1 access
+anyHeavy  src/Specialized.kpp:119  4 calls, 0 accesses
+weigher  src/Specialized.kpp:125  2 calls, 0 accesses
+useSpecialized  src/Specialized.kpp:130  26 calls, 2 accesses
+
 > owners Tank Miner
 5 data members and globals own Tank, or what owns it, by value or by an owning pointer
 depth 1 (1):
@@ -3257,7 +3544,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 346 functions and classes is written to <project>/stamp.txt
+note: the stamp of 384 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

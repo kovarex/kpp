@@ -849,6 +849,10 @@ public:
   // The same for a member of a class template instantiation (classArgs: the class's arguments):
   // the explicit specialisation written for it (`template<> R Button<RecipeID>::f()`), if any.
   Decl* definitionOf(Decl* d, const TemplateArgs& classArgs);
+  // The explicit specializations a call of f runs in f's place, f a function template or a class template's member. known:
+  // the arguments of the template and of its class that are known. decided: they all are, and the answer is the one
+  // specialization written for them, or none; else it is every one there is, any of which the call may run.
+  std::vector<FunctionDecl*> specializationsOf(FunctionDecl* f, const TemplateArgs& known, bool& decided);
   // What a using-declaration names (`using sky::float4;`: the struct), through a using-declaration it names in turn; d itself
   // when it is none, or names nothing found.
   Decl* throughUsing(Decl* d);

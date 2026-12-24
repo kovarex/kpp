@@ -355,6 +355,27 @@ callers Jar::size --runs
 callees Tests::helped Helper::help --depth 2
 graph --under src/Unnamed.kpp --format jsonl
 graph --under src/nowhere/ --format jsonl
+# An explicit specialization is what a call of its arguments runs, never the template's own code (Specialized.kpp): of a member
+# template, asked in the open and through another template's instance, of a free one, of a class template's members, through a
+# derived class and by a function's value. Its callers are those, and the template's the others; the template's references are all.
+callees Channel::grade Channel::number Channel::through Channel::gradeThrough --depth 2
+callees sizeOfGrade sizeOfNumber widthOfGrade widthOfNumber widthOfWide sizeByValue
+callers Specialized.kpp:17
+callers Specialized.kpp:34
+callers Specialized.kpp:34 --runs
+callers sizeIn(Grade)
+callers sizeIn(T)
+callers Specialized.kpp:60
+callers Specialized.kpp:65
+callers Specialized.kpp:71 --runs
+references Specialized.kpp:17
+references Specialized.kpp:34
+path Channel::gradeThrough gradeWork
+effects Channel::grade --reads
+# What the library's code runs of the program's is a call of the program's function that asks for it: a container's elements'
+# constructor, destructor and operator, what writes a text's piece, and an algorithm's lambda; not one a std::Function is made of.
+graph --under src/Specialized.kpp --lambdas --format jsonl
+graph --under src/Specialized.kpp
 owners Tank Miner
 owners Tank --format jsonl
 body Machine::stop --format jsonl
