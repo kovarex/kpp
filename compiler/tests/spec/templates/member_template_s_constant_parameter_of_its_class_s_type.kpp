@@ -1,0 +1,36 @@
+// spec: a constant parameter of a member template may be of a type that its class's parameters give (`template<T Value>` in Seq<T, ...>): the call that names it with its class's instance is a constant in a type's argument, a static member and a base's, for a constant of a template around the call too
+// found by converting Blender: blenlib's make_two_value_sequence, `TypeSequence<..., (ValueSequence<size_t, Value1Indices...>::template contains<I>() ? Value1 : Value2)...>` ("this constant ... cannot be evaluated")
+template<typename T, T... Values> struct Seq
+{
+  template<T Value> static constexpr bool contains() { return ((Value == Values) || ...); }
+  template<T Value> constexpr T above() const { return Value + 1; }
+  // named without the class, in the class's own code and in a class derived from an instance
+  template<T Value> static constexpr i32 rank() { return contains<Value>() ? 1 : 0; }
+  static constexpr usize size() { return sizeof...(Values); }
+};
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<usize J> struct Of
+{
+  using Type = Num<(Seq<usize, 1, 2>::contains<J>() ? 7 : 9)>;
+  static constexpr bool has = Seq<usize, 1, 2>::contains<J>();
+  static constexpr u8 next = Seq<u8, 1>().above<J>();
+};
+struct Three : Seq<i64, 3>
+{
+  static constexpr bool three = contains<3>();
+  static constexpr bool four = contains<4>();
+};
+// The elements of a pack, each a constant argument: a sequence with Second where First's indexes are not.
+template<typename T, T First, T Second, usize... FirstIndices, usize... I>
+Seq<T, (Seq<usize, FirstIndices...>::contains<I>() ? First : Second)...> mixed(Seq<usize, FirstIndices...>, std::IndexSequence<I...>) { return {}; }
+template<typename T, T First, T Second, usize Size, usize... FirstIndices>
+using Mixed = decltype(mixed<T, First, Second>(Seq<usize, FirstIndices...>(), std::MakeIndexSequence<Size>()));
+enum class Kind { A, B };
+static_assert(std::isSame<Mixed<Kind, Kind::A, Kind::B, 5, 1, 2>, Seq<Kind, Kind::B, Kind::A, Kind::A, Kind::B, Kind::B>>);
+i32 main()
+{
+  std::println(Of<1>::Type::value, " ", Of<3>::Type::value, " ", Of<2>::has, " ", Of<0>::has, " ", Of<4>::next);
+  std::println(Seq<char, 'a', 'b'>::rank<'b'>(), " ", Seq<char, 'a', 'b'>::rank<'c'>(), " ", Three::three, " ", Three::four);
+  std::println(Mixed<i32, 7, 9, 3, 1>::contains<7>(), " ", Mixed<i32, 7, 9, 3, 1>::size(), " ", Seq<Kind, Kind::B>::contains<Kind::A>());
+  return 0;
+}

@@ -6612,7 +6612,7 @@ auto GlobalScope::Impl::specializationCandidates(FunctionDecl* f) -> std::vector
   auto consider = [&](Decl* d)
   {
     if (d && d != f && d->kind == NodeKind::FunctionDecl && isFunctionSpecialization(static_cast<FunctionDecl*>(d)) &&
-        static_cast<FunctionDecl*>(d)->body && functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol)
+        static_cast<FunctionDecl*>(d)->body && functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol && withinAudienceOf(f, d))
       candidates.push_back(static_cast<FunctionDecl*>(d));
   };
   forEachDeclarationOf(f, symbol, consider); // (in a file with private names, beyond them too)

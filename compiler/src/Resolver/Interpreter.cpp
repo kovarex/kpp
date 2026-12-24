@@ -3665,11 +3665,29 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // Renderers...>()`), and of the functions of the name the one whose template parameters
   // they fill: the walk chose where the pack's length was not known.
   const NamePart& written = callee->name.last();
+  // (the instance the walk chose among the functions of several instances of one class template, CallExpr::calleeClass:
+  // `Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;` is Base<f64>'s, where the qualifier's first base
+  // instance gave Base<i32>'s)
+  const Ty* instance = c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
+  // What the class that the call names g in binds, else its qualifier.
+  auto classArguments = [&](FunctionDecl* g)
+  {
+    if (instance && g->parent)
+      return memberSubst(instance, g->parent->ownScope, depth + 1);
+    // (`decltype(x)::size()` too: until 2026-12-22 under the caller's arguments, silently)
+    return callee->name.qualified() ? qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(g)) : Subst{};
+  };
   auto explicitFor = [&](FunctionDecl* g, std::vector<const Ty*>& out)
   {
     out.clear();
     size_t n = g->templateParams.size();
-    EarlierArguments earlier;
+    // (Of the class's parameters a member template's constant parameter may take its type, `template<T Value> static
+    // constexpr bool contains()` of `Seq<usize, 1, 2>`: until 2026-12-22 `Seq<usize, 1, 2>::contains<J>()` was no constant
+    // in a type's argument or a static member of a template's instance, blenlib's make_two_value_sequence.)
+    Subst around;
+    if (std::any_of(g->templateParams.begin(), g->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->valueType != nullptr; }))
+      around = instance || callee->name.qualified() || !ctx.subst ? classArguments(g) : *ctx.subst;
+    EarlierArguments earlier = EarlierArguments::of({}, {}, &around);
     for (Node* w : written.templateArgs)
     {
       size_t before = out.size(), at = paramOfWritten(g->templateParams, before);
@@ -3848,15 +3866,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     return constSseOperation(symbols.name(functionSymbol(f->name)));
   if (FunctionDecl* def = constDefinition(f); !def || !constRunnableBody(def->body))
     return constNoBody(f);
-  // The arguments of the class whose member or friend f is: those of the instance the walk chose among the functions of several
-  // instances of one class template (CallExpr::calleeClass: `Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;` is
-  // Base<f64>'s, where the qualifier's first base instance gave Base<i32>'s), else the qualifier's.
-  Subst bound;
-  const Ty* instance = c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
-  if (instance && f->parent)
-    bound = memberSubst(instance, f->parent->ownScope, depth + 1);
-  else if (callee->name.qualified()) // (`decltype(x)::size()` too: until 2026-12-22 under the caller's arguments, silently)
-    bound = qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(f));
+  // The arguments of the class whose member or friend f is.
+  Subst bound = classArguments(f);
   const bool ofArguments = !(instance && f->parent) && !callee->name.qualified() && (f->flags & DF_Friend);
   auto friendOf = [&](const std::vector<const Ty*>& argTypes)
   {
@@ -4203,7 +4214,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     for (Node* w : part.templateArgs)
     {
       size_t n = f->templateParams.size();
-      EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+      EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}, &bound);
       const Ty* t = templateArgument(w, f->templateParams[std::min(paramOfWritten(f->templateParams, given.size()), n - 1)], ctx, depth + 1, earlier.get());
       if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
@@ -14189,7 +14200,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     if (const NamePart& part = m->member.parts[0]; part.hasTemplateArgs && !f->templateParams.empty())
       for (Node* w : part.templateArgs)
       {
-        EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+        EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}, &subst);
         size_t at = std::min(paramOfWritten(f->templateParams, given.size()), f->templateParams.size() - 1);
         const Ty* t = templateArgument(w, f->templateParams[at], ctx, depth + 1, earlier.get());
         if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)

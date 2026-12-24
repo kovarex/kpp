@@ -1,0 +1,18 @@
+// spec: `this` in a test without a fixture, whose body is no class's, is an error of the check; a test with one has its object
+// found by converting Blender: blenlib's polyfill tests (`typeid(*this).name()` in a GoogleTest test)
+// kpp: --tests
+// error: this_in_a_test_without_a_fixture_is_error.kpp:15: error: `this` in a test without a fixture, which has no object
+struct Counted { i32 count = 3; };
+test counts : Counted
+{
+  check(this.count == 3);
+}
+suite Shapes
+{
+  i32 sides = 4;
+  test sideCount
+  {
+    check(sizeof(this) == 1);
+    check(sides == 4);
+  }
+}

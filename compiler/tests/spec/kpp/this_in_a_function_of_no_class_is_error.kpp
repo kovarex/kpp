@@ -1,0 +1,19 @@
+// spec: `this` in a function that is a member of no class, which has no object, is an error of the check, as in C++ ([expr.prim.this] 3): in a function's body, a lambda's in it, a template's and an unevaluated operand
+// found by converting Blender: blenlib's polyfill tests print `typeid(*this).name()`, a GoogleTest test's own class, which a kpp test without a fixture has not ("codegen does not support typeid of an unknown type")
+// error: this_in_a_function_of_no_class_is_error.kpp:9: error: `this` in area, a member of no class, which has no object
+// error: this_in_a_function_of_no_class_is_error.kpp:10: error: `this` in sizeOf, a member of no class, which has no object
+// error: this_in_a_function_of_no_class_is_error.kpp:15: error: `this` in main, a member of no class, which has no object
+// error: this_in_a_function_of_no_class_is_error.kpp:16: error: `this` in main, a member of no class, which has no object
+namespace geometry
+{
+  i32 area(i32 side) { return this.width * side; }
+  template<typename T> usize sizeOf(const T &) { return sizeof(this) + sizeof(T); }
+}
+struct Box { i32 width = 2; i32 twice() { auto by = [&](i32 n) { return this.width * n; }; return by(2); } };
+i32 main()
+{
+  auto *self = &this;
+  auto held = [&] { return typeid(this).name(); };
+  std::println(geometry::area(2), " ", geometry::sizeOf(3), " ", Box().twice(), " ", held(), " ", self != nullptr);
+  return 0;
+}

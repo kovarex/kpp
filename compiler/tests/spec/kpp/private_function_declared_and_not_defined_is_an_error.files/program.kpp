@@ -1,0 +1,4 @@
+i32 plain(i32 v) { return v + 10; }
+template<typename T> i32 only(const T) { return 3; }
+i32 defined(i32 v) { return v + 20; }
+i32 useProgram() { return plain(1) + only(1) + defined(1); }

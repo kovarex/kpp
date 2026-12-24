@@ -1,0 +1,22 @@
+// spec: a function template private to its file hides the program's of its template parameters and parameters there, as a private function does (design.md 15): the file's calls and specializations are its own, and the program's template stays the other files'
+// found by converting Blender: blenlib's tests, whose math_abs and math_to_double are `template<typename T> static` in BLI_delaunay_2d_test.cc and in another file ("the call of math_to_double with (double&) is ambiguous"), and a specialization of the file's own template that was taken for the program's, silently
+namespace mesh
+{
+  private template<typename T> i32 kind(const T) { return 5; }
+  template<> i32 kind<bool>(const bool) { return 6; }
+  // only declared and specialized: no call of it runs the program's
+  private template<typename T> i32 only(const T);
+  template<> i32 only<f64>(const f64) { return 7; }
+  // other template parameters, other parameters: an overload beside the program's
+  private template<typename T, typename U> i32 kind(const T, const U) { return 8; }
+  private template<typename T> i32 wide(const T *) { return 9; }
+  i32 useOwn() { return kind(1) * 10000 + kind(true) * 1000 + only(1.5) * 100 + kind(1, 1.5) * 10; }
+  i32 useBoth() { i32 n = 1; return wide(&n) * 10 + wide(n); }
+}
+private template<typename T> i32 count(T) { return 2; }
+i32 main()
+{
+  std::println(mesh::useProgram(), " ", mesh::useOwn(), " ", mesh::useBoth());
+  std::println(useCount(1.5), " ", count(1.5));
+  return 0;
+}
