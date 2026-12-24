@@ -20421,10 +20421,12 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       }
       // `a != b` is `!(a == b)` and `a < b` is `(a <=> b) < 0`, the operands turned round where the reversed candidate is the
       // better. The == that a defaulted <=> implies, a struct's implicit one and a typed union's are by the parts.
-      if (const Ty* compared = b->lhs->ty && !b->isKeyword ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
+      const bool equality = !b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq);
+      const bool comparison = equality || (!b->isKeyword && (P(b->op) == P::Less || P(b->op) == P::Greater || P(b->op) == P::LessEq ||
+                                                             P(b->op) == P::GreaterEq || P(b->op) == P::Spaceship));
+      if (const Ty* compared = comparison && b->lhs->ty ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
           b->call == OperatorCall::Rewritten || (compared && typedUnionOf(compared) && b->rhs->ty && types.unqualified(types.stripRef(b->rhs->ty)) == compared))
       {
-        const bool equality = P(b->op) == P::EqEq || P(b->op) == P::NotEq;
         Expr* first = b->rewrittenReversed ? b->rhs : b->lhs;
         Expr* second = b->rewrittenReversed ? b->lhs : b->rhs;
         if (b->callee && !(equality && b->callee->name.last().opToken == uint32_t(P::Spaceship) && !(b->callee->flags & DF_Noexcept)))

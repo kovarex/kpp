@@ -1,0 +1,8 @@
+Plain: copied true, moved true, the last of two true
+ComparedLoudly: copied true, moved true, the last of two true
+CopiedLoudly: copied false, moved false, the last of two true
+String: copied false, moved true, the last of two true
+ComparedLoudly: == false, != false
+CopiedLoudly: == true, != true
+before 5, now 7
+true 7

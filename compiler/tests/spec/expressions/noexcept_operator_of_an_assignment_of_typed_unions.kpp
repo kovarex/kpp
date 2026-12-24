@@ -1,0 +1,82 @@
+// spec: noexcept(a = b) of two typed unions says whether their assignment may throw, which their comparison has no part in: one whose alternative compares with nothing, or only by an operator== that may throw, is assigned without throwing where its alternatives are; noexcept((a, b)) runs nothing, noexcept(a == b) and noexcept(a != b) ask the alternatives' comparisons, and std::exchange and std::swap take such unions
+// factorio: none; until 2026-12-24 noexcept(a == b) of two typed unions was an error ("the noexcept operator does not decide a built-in operator on a class's conversion yet")
+class Plain // compares with nothing
+{
+public:
+  i32 at = 0;
+};
+
+class ComparedLoudly // its comparison may throw, its copies don't
+{
+public:
+  i32 at = 0;
+  bool operator==(const ComparedLoudly& other) const
+  {
+    if (other.at < 0)
+      throw 1;
+    return this.at == other.at;
+  }
+};
+
+class CopiedLoudly // its copies may throw, its comparison doesn't
+{
+public:
+  i32 at = 0;
+  CopiedLoudly() = default;
+  CopiedLoudly(const CopiedLoudly& other) : at(other.at) {}
+
+  CopiedLoudly& operator=(const CopiedLoudly& other)
+  {
+    this.at = other.at;
+    return this;
+  }
+
+  bool operator==(const CopiedLoudly& other) const noexcept { return this.at == other.at; }
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T}, {Nothing, void} }
+};
+
+template<typename T>
+void assigned(const char* name)
+{
+  using U = Held<T>;
+  std::println(name, ": copied ", noexcept(std::declval<U&>() = std::declval<const U&>()), ", moved ",
+               noexcept(std::declval<U&>() = std::declval<U&&>()), ", the last of two ",
+               noexcept((std::declval<U&>(), std::declval<U&>())));
+}
+
+template<typename T>
+void compared(const char* name)
+{
+  using U = Held<T>;
+  std::println(name, ": == ", noexcept(std::declval<U&>() == std::declval<const U&>()), ", != ",
+               noexcept(std::declval<U&>() != std::declval<const U&>()));
+}
+
+union enum Value
+{
+  {
+    {Number, i32},
+    {Text, Plain}
+  }
+};
+
+int main()
+{
+  assigned<Plain>("Plain");
+  assigned<ComparedLoudly>("ComparedLoudly");
+  assigned<CopiedLoudly>("CopiedLoudly");
+  assigned<std::String>("String");
+  compared<ComparedLoudly>("ComparedLoudly");
+  compared<CopiedLoudly>("CopiedLoudly");
+  Value value = 5;
+  const Value before = std::exchange(value, Value(7));
+  std::println("before ", before[Value::Number], ", now ", value[Value::Number]);
+  Value other = Plain();
+  std::swap(value, other);
+  std::println(value == Value::Text, " ", other[Value::Number]);
+}
