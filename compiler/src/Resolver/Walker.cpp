@@ -16674,75 +16674,29 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       freeTied = std::move(tied);
       return f;
     };
-    std::vector<Scope*> places;
-    std::vector<const NamespaceDecl*> unnamed;
-    for (const Ty* t : {l, types.stripRef(rhs)})
-      if (t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
-      {
-        places.push_back(impl.operandScopeOf(t->decl));
-        impl.associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
-      }
-    size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
-    places.push_back(scope);
-    // The file's private operators (design.md 15), where the scopes around the code do not pass its private
-    // scope: a function's at the file's top level, in a namespace or out of its class's file (until 2026-12-01 none
-    // of them, "no operator==", and another file's of a class of that file: kpp/private_operators_of_two_files).
-    // They alone: a global one the scopes around the code hide stays hidden, whatever private names the file has.
-    Scope* own = impl.privateScopeFor(scope, &locals);
-    const size_t ownPlace = places.size();
-    if (own)
-      places.push_back(own);
-    // Every place's operators ranked together, as C++ ranks argument-dependent lookup's and
-    // ordinary lookup's ([over.match.oper] 3): from each place the innermost scope declaring the
-    // name, and the operands' classes' friends. The first place with a viable one won:
-    // `left / Path(right)` with left a filesystem::path took filesystem's operator/(const path&,
-    // const path&), a path, over Filesystem's operator/(const path&, const Path&), which takes the
-    // operands exactly and gives the Path C++ gives (language/operator_from_every_associated_namespace).
-    std::vector<Entry> all;
-    std::unordered_set<Decl*> seen;
-    auto add = [&](const Lookup& look) {
-      if (look.overloads)
-      {
-        for (const Entry& e : *look.overloads)
-          if (e.decl && e.decl->kind == NodeKind::FunctionDecl && seen.insert(e.decl).second)
-            all.push_back(e);
-      }
-      else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
-        all.push_back(Entry{look.decl, nullptr});
-      allInstances.entry.resize(all.size(), -1);
-    };
-    for (size_t i = 0; i < places.size(); ++i)
-      for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
-      {
-        if (s->kind == ScopeKind::Class)
-          continue;
-        Lookup look;
-        if (!impl.lookupInScope(s, symbol, look, 0))
-          continue;
-        // (a namespace's `using ::operator==;`: the functions it names, Unreal's UEOps; until 2026-11-29 none, and the
-        // declaration hid the global ones, so another namespace's viable operator was called: language/
-        // using_declaration_of_global_functions_in_a_namespace)
-        look = impl.withNamespaceUsings(look, 0);
-        if (i < argumentDependent && !impl.keepArgumentDependent(look, unnamed))
-          continue; // (an unnamed namespace's operators alone, which argument-dependent lookup does not see)
-        if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
-          add(look);
-        break;
-      }
-    impl.hideGlobalsRedeclared(all, own);
-    allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
+    // Every place's operators ranked together, as C++ ranks argument-dependent lookup's and ordinary lookup's
+    // ([over.match.oper] 3), and the operands' classes' friends. The first place with a viable one won: `left / Path(right)` with
+    // left a filesystem::path took filesystem's operator/(const path&, const path&), a path, over Filesystem's
+    // operator/(const path&, const Path&), which takes the operands exactly and gives the Path C++ gives
+    // (language/operator_from_every_associated_namespace).
+    FreeCandidates found = impl.freeCandidates(symbol, argTypes, scope, &locals);
+    std::vector<Entry>& all = found.all;
+    allInstances.entry.resize(all.size(), -1); // (none of them a friend)
     if (friends.decl && !friendInstances.empty())
     {
       // (each instance's friends, one declaration as often as the instances have it)
       for (size_t i = 0; i < friends.overloads->size(); ++i)
-        if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !seen.count(e.decl))
+        if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !found.seen.count(e.decl))
         {
           all.push_back(e);
           allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
         }
     }
     else if (friends.decl)
-      add(friends);
+    {
+      found.add(friends);
+      allInstances.entry.resize(all.size(), -1);
+    }
     if (!all.empty())
     {
       Lookup merged;
@@ -22930,7 +22884,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       if (Decl* target = impl.localUsingTarget(u, scope, &locals))
         locals.push(u->name.last().symbol, target, u->token);
       else
-        locals.push(u->name.last().symbol, u); // functions: the overload set it names, through the using-declaration (lookupUnqualified)
+        locals.push(impl.functionSymbol(u->name), u); // functions, an operator's too: the overload set it names (lookupUnqualified)
       break;
     }
     case NodeKind::FunctionDecl:

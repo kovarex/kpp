@@ -1,0 +1,48 @@
+// spec: argument-dependent lookup of a class in an inline namespace looks in the namespace around it too, and in the inline namespaces of a class's own ([basic.lookup.argdep] 3): for a call, an operator, a range-for's begin and end, in a function, a template and a constant
+// found by comparing kpp's operator lookup with C++'s for Blender; until 2026-12-24 "undeclared: named" for the class of an inline namespace
+namespace lib
+{
+  inline namespace v2
+  {
+    inline namespace abi { struct Deep { i32 id; }; }
+    struct Item { i32 id; i32 more[2] = {7, 8}; };
+    constexpr i32 beside(const Item& item) { return item.id + 30; }
+  }
+
+  struct Plain { i32 id; };
+
+  constexpr i32 named(const Item& item) { return item.id + 10; }
+  constexpr i32 named(const Deep& deep) { return deep.id + 20; }
+  constexpr i32 beside(const Plain& plain) { return plain.id + 40; }
+  constexpr i32 operator+(const Item& a, const Deep& b) { return a.id * 10 + b.id; }
+  constexpr i32 operator-(const Deep& a) { return a.id + 50; }
+  constexpr const i32* begin(const Item& item) { return item.more; }
+  constexpr const i32* end(const Item& item) { return item.more + 2; }
+
+  inline namespace v2 { constexpr i32 fromInline(const Plain& plain) { return plain.id + 60; } }
+}
+
+template<typename T> constexpr i32 nameIt(const T& value) { return named(value); }
+
+constexpr i32 total(const lib::Item& item)
+{
+  i32 sum = 0;
+  for (i32 id : item)
+    sum += id;
+  return sum;
+}
+
+constexpr i32 ATCOMPILETIME[] = {named(lib::Item{3}), nameIt(lib::Deep{4}), lib::Item{3} + lib::Deep{4}, -lib::Deep{4}, total(lib::Item{9}), beside(lib::Item{1}), beside(lib::Plain{1}),
+                                 fromInline(lib::Plain{1})};
+
+i32 main()
+{
+  const lib::Item item{3};
+  const lib::Deep deep{4};
+  const lib::Plain plain{1};
+  std::println(named(item), " ", named(deep), " ", nameIt(item), " ", nameIt(deep), " ", item + deep, " ", -deep, " ", total(item));
+  std::println(beside(item), " ", beside(plain), " ", fromInline(plain));
+  for (i32 value : ATCOMPILETIME)
+    std::println(value);
+  return 0;
+}

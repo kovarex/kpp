@@ -275,9 +275,17 @@
     // operator<=> is defaulted as `(a <=> b) == 0`. Null when the class has none of those either.
     std::optional<Value> rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, const Ty* rt);
 
+    // The free operator that takes the operands (second null for a unary one) of the operator written at `at` in the function
+    // that is generated, its blocks' using-declarations and using-directives followed (GlobalScope::findFreeOperator).
+    FunctionDecl* freeOperator(P op, const Ty* first, const Ty* second, const Node* at);
+    // Whether a block of the function code, or of one around it, has a using-declaration or a using-directive.
+    bool usingsAround(const Decl* code);
+    std::unordered_map<const Stmt*, bool> usingsIn; // this emitter's answers of usingsAround, by function body
+
     // Whether a free operator takes the operands (second null for a unary one) better than the member found in foundIn: C++
     // ranks them together, and an inherited member's object is a conversion to its base (GlobalScope::freeOperatorBeatsMember).
-    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at);
+    // written: the operator stands in the code at `at`; else it is a defaulted comparison's of a class's parts.
+    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at, bool written = true);
 
     // The address `object.*member` / `pointer->*member` denotes: the object plus the offset.
     std::string memberPointerAddress(BinaryExpr* b);

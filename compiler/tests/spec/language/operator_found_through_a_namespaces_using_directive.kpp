@@ -1,0 +1,44 @@
+// spec: an operator in a namespace's code finds the operators that a using-directive or a using-declaration of a namespace around the code brings in, as a call finds the functions ([over.match.oper] 3.2, [namespace.udir]): the directive's as if they stood in the namespace around both, beside those declared there, the declaration's as the namespace's own, which hide those further out
+// found by Blender's gpu_codegen.cc (`using namespace blender::gpu::shader;` for the operator<< of an enumeration); until 2026-12-24 the enumeration was printed by the operator for an int, silently
+namespace outer
+{
+  enum Kind { One, Two };
+  struct Out { i32 total; };
+  constexpr Out& operator<<(Out& out, i32 value) { out.total = out.total * 10 + value; return out; }
+
+  namespace inner
+  {
+    constexpr Out& operator<<(Out& out, Kind kind) { out.total = out.total * 10 + i32(kind) + 5; return out; }
+    constexpr bool operator==(const Out& out, Kind kind) { return out.total % 10 == i32(kind) + 5; }
+  }
+}
+
+namespace other
+{
+  using namespace outer::inner;
+  constexpr i32 inOther(outer::Kind kind) { outer::Out out{0}; out << kind << 1; return out.total * 10 + i32(out != kind); }
+}
+
+namespace third
+{
+  using outer::inner::operator<<;
+  constexpr i32 inThird(outer::Kind kind) { outer::Out out{0}; out << kind << 1; return out.total; }
+}
+
+namespace outer
+{
+  using namespace inner;
+  constexpr i32 shown(Kind kind) { Out out{0}; out << kind << 1; return out.total * 10 + i32(out == kind); }
+  template<typename T> constexpr i32 shownInTemplate(T value) { Out out{0}; out << value; return out.total; }
+}
+
+constexpr i32 ATCOMPILETIME[] = {outer::shown(outer::Two), other::inOther(outer::Two), third::inThird(outer::Two), outer::shownInTemplate(outer::Two)};
+
+i32 main()
+{
+  std::println(outer::shown(outer::One), " ", outer::shown(outer::Two), " ", outer::shownInTemplate(outer::Two), " ", outer::shownInTemplate(3));
+  std::println(other::inOther(outer::One), " ", third::inThird(outer::One));
+  for (i32 value : ATCOMPILETIME)
+    std::println(value);
+  return 0;
+}

@@ -1,0 +1,3 @@
+i32 shownThere(Kind kind) { Out out{0}; out << kind; return out.total * 1000 + (kind + 7); }
+namespace byDeclaration { i32 shownThere(Kind kind) { Out out{0}; out << kind; return out.total; } }
+namespace byDirective { i32 shownThere(Kind kind) { Out out{0}; out << kind; return out.total * 1000 + (kind + 7); } }
