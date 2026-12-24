@@ -2713,6 +2713,8 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     for (const auto& [item, pack] : capturedItems)
       runLocals.items[item].type = pack->args[k];
     pattern = retype ? constPatternFor(written, ctx, runLocals, elementPacks, uint32_t(k)) : written;
+    if (!pattern)
+      return std::nullopt;
     Subst one = ctx.subst ? *ctx.subst : Subst{};
     for (const auto& [pack, bound] : packs->types)
       for (Subst::Pair& q : one.pairs)
@@ -2860,7 +2862,13 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
     object = self->readOnly ? types.qualified(self->type, true, self->type->isVolatile) : self->type;
   Expr* typed = nullptr;
   const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object);
-  return t && t->isKnown() && typed ? typed : pattern;
+  // (Braces have no type of their own: `Pair all[] = {{P::made(), 7}...}`. Until 2026-12-24 they were then taken as the walk
+  // had left them, with the function of the last element's P for every element, silently.)
+  if (typed && (pattern->kind == NodeKind::BraceInitExpr || (t && t->isKnown())))
+    return typed;
+  if (constWhy().empty())
+    constWhy() = "the pattern of an expansion has no known type for one of its elements";
+  return nullptr;
 }
 
 auto GlobalScope::Impl::constOrderTells(Span<Expr*> args) -> bool

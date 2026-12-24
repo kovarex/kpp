@@ -1,0 +1,50 @@
+// spec: an expansion whose pattern is a list in braces without a type (`Pair all[] = {{P::made(), 7}...}`) calls each element's own function, in a constant as at run time (C++ [temp.variadic] 5)
+// found: 2026-12-24, by a table of patterns: in a constant every list had the last element's function: `Pair all[] = {{Ps::made(), 7}...}; return all[0].a;` for A and B gave A::made() at run time and B::made() in a constant, silently
+extern "C" i32 printf(const char* format, ...);
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Pair { i32 a; i32 b; };
+struct Deep { i32 n; Pair p; };
+struct One { i32 n; };
+struct Two { i64 m; i32 n; };
+struct A
+{
+  static constexpr One object{40};
+  static constexpr i32 made() { return 1; }
+  static constexpr i32 give(i32 n) { return n * 2; }
+  template<typename U> static constexpr i32 of() { return i32(sizeof(U)) + 10; }
+};
+struct B
+{
+  static constexpr Two object{1, 50};
+  static constexpr i32 made() { return 2; }
+  static constexpr i32 give(i64 n) { return i32(n) * 3; }
+  template<typename U> static constexpr i32 of() { return i32(sizeof(U)) + 20; }
+};
+struct C
+{
+  static constexpr One object{60};
+  static constexpr i32 made(i32 n = 3) { return n; }
+  static constexpr i32 give(i8 n) { return n * 4; }
+  template<typename U> static constexpr i32 of() { return i32(sizeof(U)) + 30; }
+};
+constexpr i32 joined(const Pair* all, i32 count) { i32 n = 0; for (i32 i = 0; i < count; ++i) n = (n * 7 + all[i].a) * 7 + all[i].b; return n; }
+
+template<typename... Ps> constexpr i32 calls() { Pair all[] = {{Ps::made(), Ps::give(4)}..., {8, 9}}; return joined(all, sizeof...(Ps) + 1); }
+template<typename... Ps> constexpr i32 objects() { Pair all[sizeof...(Ps)] = {{Ps::object.n, 7}...}; return joined(all, sizeof...(Ps)); }
+template<typename... Ps> constexpr i32 templates() { Pair all[] = {{Ps::template of<i16>(), 7}...}; return joined(all, sizeof...(Ps)); }
+template<typename... Ps> constexpr i32 inBraces() { Deep all[] = {{Ps::made(), {7, Ps::give(5)}}...}; i32 n = 0; for (const Deep& d : all) n = ((n * 5 + d.n) * 5 + d.p.a) * 5 + d.p.b; return n; }
+template<typename... Ps> constexpr i32 chosen() { Pair all[] = {{Ps::made() > 1 ? Ps::give(3) : Ps::made(), Ps::made() == 2 || Ps::give(1) == 4}...}; return joined(all, sizeof...(Ps)); }
+
+template<typename... Ps> void show()
+{
+  printf("%d %d %d %d %d\n", calls<Ps...>(), objects<Ps...>(), templates<Ps...>(), inBraces<Ps...>(), chosen<Ps...>());
+  printf("  %d %d %d %d %d\n", Num<calls<Ps...>()>::value, Num<objects<Ps...>()>::value, Num<templates<Ps...>()>::value, Num<inBraces<Ps...>()>::value, Num<chosen<Ps...>()>::value);
+}
+
+i32 main()
+{
+  show<A, B>();
+  show<B, A>();
+  show<A, B, C>();
+  show<C>();
+}
