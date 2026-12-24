@@ -303,6 +303,17 @@ void build(Project& project)
     if ($code -ne 0 -or (& $inArchive)) { Fail "kpp --release with extra.c excluded: exit $code, its symbol still in plus.lib: $(& $inArchive)`n$($output -join "`n")" }
     Set-Content 'build.kpp' $good
     Remove-Item 'libs\plus\extra.c'
+    # exclude takes a directory as source does (its files were compiled, without a word), and one that names nothing
+    # is an error.
+    New-Item -ItemType Directory -Force 'libs\plus\demo' | Out-Null
+    Set-Content 'libs\plus\demo\demo.c' 'this is no C'
+    Set-Content 'build.kpp' ($good -replace 'plus\.define\("PLUS=1"\);', "plus.define(`"PLUS=1`");`n  plus.exclude(`"libs/plus/demo`");")
+    $output = Kpp @('--release', '--no-server', '--set', "INCLUDE_ROOT=$root")
+    if ($code -ne 0) { Fail "kpp --release with the directory demo excluded: exit $code`n$($output -join "`n")" }
+    cmd /c rd /s /q 'libs\plus\demo'
+    $output = Kpp @('--release', '--no-server', '--set', "INCLUDE_ROOT=$root")
+    if ($code -eq 0 -or ($output -join "`n") -notmatch "the C library plus: exclude's libs/plus/demo does not exist") { Fail "an exclude of a directory that is not there: exit $code`n$($output -join "`n")" }
+    Set-Content 'build.kpp' $good
     # A C library's resource script (llvm-rc) naming a file next to it and one outside its directory, as
     # factorio-in-kpp's names its icon in ..\..\data. With the outside one missing the build fails, and
     # what llvm-rc wrote before it failed is no .res that the next build takes as made (it was linked,

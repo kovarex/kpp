@@ -334,6 +334,20 @@ namespace projects
     return check();
   }
 
+  // What exclude and withoutPrefixHeader name: a file, or a directory (`DIR` or `DIR/`) for the files below it, as
+  // source() takes one.
+  fs::path namedSource(const fs::path& root, const std::string& entry)
+  {
+    std::error_code ec;
+    fs::path at = fs::absolute(rooted(root, entry), ec).lexically_normal();
+    return at.has_filename() ? at : at.parent_path();
+  }
+
+  bool namesSource(const fs::path& at, const fs::path& source)
+  {
+    return std::mismatch(at.begin(), at.end(), source.begin(), source.end()).first == at.end();
+  }
+
   // prefixMap: libraryPrefixMap's flags, after cFlags. target: the platform the program is built for
   // (libraryTarget), whose entries of the library are taken (forPlatform).
   bool prepareLibrary(const fs::path& root, const CLibrary& c, const std::vector<std::string>& cFlags, const std::string& prefixMap, LibraryJob& job,
@@ -365,7 +379,14 @@ namespace projects
       std::vector<fs::path> sources;
       std::vector<fs::path> excluded;
       for (const std::string& e : forPlatform(c.excluded, platform))
-        excluded.push_back(rooted(root, e));
+      {
+        excluded.push_back(namedSource(root, e));
+        if (!fs::exists(excluded.back(), ec))
+        {
+          fprintf(stderr, "error: the C library %s: exclude's %s does not exist\n", c.name.c_str(), e.c_str());
+          return false;
+        }
+      }
       // A build for macOS takes Objective-C and Objective-C++ files too (.m, .mm: SDL3's Cocoa files, a
       // program's own way into AppKit); for another platform they are no sources, as a .h is none.
       std::vector<std::string> extensions = {".c", ".cc", ".cpp"};
@@ -373,8 +394,11 @@ namespace projects
         extensions.insert(extensions.end(), {".m", ".mm"});
       for (const std::string& s : sourceEntries)
         for (const fs::path& file : collectFiles(rooted(root, s), extensions))
-          if (std::find(excluded.begin(), excluded.end(), fs::absolute(file).lexically_normal()) == excluded.end())
-            sources.push_back(fs::absolute(file).lexically_normal());
+        {
+          fs::path source = fs::absolute(file).lexically_normal();
+          if (std::none_of(excluded.begin(), excluded.end(), [&](const fs::path& at) { return namesSource(at, source); }))
+            sources.push_back(std::move(source));
+        }
       if (sources.empty())
       {
         fprintf(stderr, "error: the C library %s has no .c, .cc or .cpp file in its sources%s\n", c.name.c_str(),
@@ -468,12 +492,10 @@ namespace projects
           return false;
         }
       }
-      std::vector<fs::path> unprefixed; // (a file or a directory, as source() takes one)
+      std::vector<fs::path> unprefixed;
       for (const std::string& e : c.unprefixed)
       {
-        unprefixed.push_back(fs::absolute(rooted(root, e), ec).lexically_normal());
-        if (!unprefixed.back().has_filename()) // (`DIR/`)
-          unprefixed.back() = unprefixed.back().parent_path();
+        unprefixed.push_back(namedSource(root, e));
         if (!prefixed || !fs::exists(unprefixed.back(), ec))
         {
           fprintf(stderr, prefixed ? "error: the C library %s: withoutPrefixHeader's %s does not exist\n"
@@ -481,17 +503,13 @@ namespace projects
           return false;
         }
       }
-      auto below = [](const fs::path& file, const fs::path& at)
-      {
-        return std::mismatch(at.begin(), at.end(), file.begin(), file.end()).first == at.end();
-      };
       auto usesHeader = [&](const fs::path& source)
       {
         if (pchHeader.empty())
           return false;
         const std::string first = firstInclude(source);
         if (prefixed)
-          return !first.empty() && std::none_of(unprefixed.begin(), unprefixed.end(), [&](const fs::path& at) { return below(source, at); });
+          return !first.empty() && std::none_of(unprefixed.begin(), unprefixed.end(), [&](const fs::path& at) { return namesSource(at, source); });
         if (first != c.precompiled)
           return false;
         fs::path beside = source.parent_path() / c.precompiled;
