@@ -4125,6 +4125,17 @@ namespace
           // its parent and its own name alone): named so, not as a top-level f.
           bool moved = d->parent != owner && d->parent && d->parent->kind == NodeKind::NamespaceDecl;
           std::string container = moved ? namespaceName(d->parent, *program.symbols) : written;
+          // `class Atlas::Page {...}` outside the class that declares it is that class's, and its members are named through it.
+          if (d->parent != owner && d->parent && d->parent->kind == NodeKind::ClassDecl && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
+          {
+            container.clear();
+            const Decl* p = d->parent;
+            for (; p && p->kind == NodeKind::ClassDecl; p = p->parent)
+              if (std::string own = declarationName(const_cast<Decl*>(p), *program.symbols); !own.empty())
+                container = container.empty() ? own : own + "::" + container;
+            if (std::string outer = namespaceName(p, *program.symbols); !outer.empty())
+              container = outer + "::" + container;
+          }
           // An out-of-line definition goes by its declaration.
           if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1 && program.global->declarationOf(static_cast<FunctionDecl*>(d)))
             continue;

@@ -64,6 +64,25 @@ nothing is named Box::volum in the program of <project> (branch query-tests); na
   function Box::volume  src/Box.kpp:10
 [exit 1]
 
+> declaration Atlas::Page::Corner Atlas::Page::turned Page::Corner::x
+struct Atlas::Page::Corner  src/Nested.kpp:13
+  struct Corner
+
+function Atlas::Page::turned  src/Nested.kpp:19
+  i32 turned() const
+
+field Atlas::Page::Corner::x  src/Nested.kpp:15
+  i32 x = 0
+
+> find Page
+src/Ledger.kpp
+  48 field Ledger::Archive::PAGE
+  50 field Ledger::Archive::pages
+src/Nested.kpp
+  5 class Atlas::Page
+  10 class Atlas::Page
+  7 field Atlas::pages
+
 > declaration twice
 function twice  src/Doubling.kpp:2
   private i32 twice(i32 x)
@@ -3238,7 +3257,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 342 functions and classes is written to <project>/stamp.txt
+note: the stamp of 346 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

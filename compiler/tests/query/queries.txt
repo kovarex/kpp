@@ -17,6 +17,9 @@ declaration ShapeList
 declaration main
 declaration Nothing
 declaration Box::volum
+# A class declared in another and defined outside it (Nested.kpp): what it holds is named through both.
+declaration Atlas::Page::Corner Atlas::Page::turned Page::Corner::x
+find Page
 # A file's private function is named without its file's tag, and that name is asked again as it is.
 declaration twice
 callers twice

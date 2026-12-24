@@ -1,0 +1,22 @@
+// A class declared in another and defined outside it, with a struct of its own: each is found by its whole name.
+class Atlas
+{
+public:
+  class Page;
+
+  i32 pages = 0;
+};
+
+class Atlas::Page
+{
+public:
+  struct Corner
+  {
+    i32 x = 0;
+    i32 y = 0;
+  };
+
+  i32 turned() const { return this.corner.x; }
+
+  Corner corner;
+};
