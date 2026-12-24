@@ -546,6 +546,9 @@
     // (their specialisations and instances have bodies of their own) nor a `conditional(...)` one
     // (alternatives of which one exists).
     void checkDefinedOnce(FunctionDecl* f);
+    // A specialization, or a member defined outside its class, that says again what an earlier one says (Impl::definedBefore) is an
+    // error, as in C++, where only the first of them, or the last, would ever be used.
+    void checkSaidOnce(Decl* d);
     // A name a scope declares twice is an error, as in C++ ([basic.scope.scope] 4, [basic.scope.block] 2; design.md, "The
     // core language"): d declares symbol at token, in the scope begun at scopeLocals, which holds a block's locals (a case
     // group's), and for a body's outermost block what is declared for it: the parameters of its function, lambda or

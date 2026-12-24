@@ -2708,6 +2708,10 @@ auto GlobalScope::Impl::forgetMergedOverloads() -> void
     adlOverloads.clear();
   }
   {
+    std::lock_guard lock(repeatsMutex);
+    repeatsOf.clear();
+  }
+  {
     std::lock_guard lock(privateBesideGlobalsMutex);
     for (auto& [key, set] : privateBesideGlobalsSets)
       retiredOverloads.push_back(std::move(set));
