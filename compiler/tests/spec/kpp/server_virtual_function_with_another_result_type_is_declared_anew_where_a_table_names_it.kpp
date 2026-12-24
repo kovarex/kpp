@@ -1,0 +1,200 @@
+// spec: a virtual function whose result type is another template's answer about a class (i32, then i64 once an edit gives the class a
+// function) is declared with its new type in every module that names it, also in the one of its class's table, which names it without a
+// call: a compile server's builds after each edit are what a build from scratch gives
+// steps: incremental
+//--- step: the class has no function
+i32 main()
+{
+  std::println("", show<First>(), " ", show<Second>(), " ", show<Third>(), " ", show<Fourth>());
+  return 0;
+}
+// expect: 41 42 43 44
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: answer.kpp
+template<typename T>
+constexpr bool HAS_HIDDEN = requires (const T& t) { t.hidden(); };
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+//--- file: first.kpp
+class First
+{
+public:
+  virtual ~First() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 1; }
+};
+//--- file: second.kpp
+class Second
+{
+public:
+  virtual ~Second() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 2; }
+};
+//--- file: third.kpp
+class Third
+{
+public:
+  virtual ~Third() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 3; }
+};
+//--- file: fourth.kpp
+class Fourth
+{
+public:
+  virtual ~Fourth() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 4; }
+};
+//--- file: show.kpp
+template<typename C>
+i64 through(const C* object)
+{
+  return i64(sizeof(object->get())) * 10 + object->get();
+}
+template<typename C>
+i64 show()
+{
+  const C object;
+  return through(&object);
+}
+//--- step: it has one: the result is an i64
+i32 main()
+{
+  std::println("", show<First>(), " ", show<Second>(), " ", show<Third>(), " ", show<Fourth>());
+  return 0;
+}
+// expect: 81 82 83 84
+//--- file: item.kpp
+struct Item
+{
+  void hidden() const {}
+  i32 value = 3;
+};
+//--- file: answer.kpp
+template<typename T>
+constexpr bool HAS_HIDDEN = requires (const T& t) { t.hidden(); };
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+//--- file: first.kpp
+class First
+{
+public:
+  virtual ~First() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 1; }
+};
+//--- file: second.kpp
+class Second
+{
+public:
+  virtual ~Second() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 2; }
+};
+//--- file: third.kpp
+class Third
+{
+public:
+  virtual ~Third() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 3; }
+};
+//--- file: fourth.kpp
+class Fourth
+{
+public:
+  virtual ~Fourth() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 4; }
+};
+//--- file: show.kpp
+template<typename C>
+i64 through(const C* object)
+{
+  return i64(sizeof(object->get())) * 10 + object->get();
+}
+template<typename C>
+i64 show()
+{
+  const C object;
+  return through(&object);
+}
+//--- step: it has none again
+i32 main()
+{
+  std::println("", show<First>(), " ", show<Second>(), " ", show<Third>(), " ", show<Fourth>());
+  return 0;
+}
+// expect: 41 42 43 44
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: answer.kpp
+template<typename T>
+constexpr bool HAS_HIDDEN = requires (const T& t) { t.hidden(); };
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+//--- file: first.kpp
+class First
+{
+public:
+  virtual ~First() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 1; }
+};
+//--- file: second.kpp
+class Second
+{
+public:
+  virtual ~Second() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 2; }
+};
+//--- file: third.kpp
+class Third
+{
+public:
+  virtual ~Third() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 3; }
+};
+//--- file: fourth.kpp
+class Fourth
+{
+public:
+  virtual ~Fourth() {}
+  virtual Pick<HAS_HIDDEN<Item>>::Type get() const { return 4; }
+};
+//--- file: show.kpp
+template<typename C>
+i64 through(const C* object)
+{
+  return i64(sizeof(object->get())) * 10 + object->get();
+}
+template<typename C>
+i64 show()
+{
+  const C object;
+  return through(&object);
+}

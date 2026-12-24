@@ -550,7 +550,11 @@ static void eachKeptDeclarations(const Shared& sh, F&& part)
 struct DeclarationChanges
 {
   explicit DeclarationChanges(Shared& sh) : sh(sh) {}
-  void takeOut(std::string_view lines) { this->changes.push_back({size_t(lines.data() - this->sh.decls.text.data()), lines.size(), std::string()}); }
+  void takeOut(std::string_view lines) { this->replace(lines, std::string()); }
+  void replace(std::string_view lines, std::string by)
+  {
+    this->changes.push_back({size_t(lines.data() - this->sh.decls.text.data()), lines.size(), std::move(by)});
+  }
   void putIn(std::string entry)
   {
     const size_t at = entryPlace(this->sh, entry);
@@ -7126,8 +7130,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // module's own text does, NamedByShared where a shared one does, among them a function of the shared definitions homed in the
   // module (a destructor helper, an enumeration's str()). A definition's own name is no use of it, nor are those in the
   // definition of a constant that is no more (Shared::globalsGone) or in the functions that build or destroy the constant.
+  // (withDeclarations false: the shared declarations are not asked. ownApart false: those functions' names are uses, as
+  // where a module that has one takes the constant's declaration.)
   constexpr char NamedByModule = 1, NamedByShared = 2;
-  auto textsNaming = [&](const std::vector<std::string>& asked)
+  auto textsNaming = [&](const std::vector<std::string>& asked, bool withDeclarations = true, bool ownApart = true)
   {
     NameViewKeyMap<uint32_t> index;
     size_t shortest = SIZE_MAX, longest = 0;
@@ -7135,8 +7141,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     NameKeyMap<uint32_t> ownFunctions; // (of the constants asked about: each one's number)
     for (const std::string& name : asked)
     {
-      for (std::string& function : functionsOf(name))
-        ownFunctions.emplace(std::move(function), uint32_t(index.size()));
+      if (ownApart)
+        for (std::string& function : functionsOf(name))
+          ownFunctions.emplace(std::move(function), uint32_t(index.size()));
       index.emplace(name, uint32_t(index.size()));
       shortest = std::min(shortest, name.size());
       longest = std::max(longest, name.size());
@@ -7154,10 +7161,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     };
     addShared(sh.shared.text);
-    eachKeptDeclarations(sh, addShared);
+    if (withDeclarations)
+      eachKeptDeclarations(sh, addShared);
     for (const SharedText* text : {&sh.shared, &sh.decls})
-      for (const std::string& entry : text->entries)
-        addShared(entry);
+      if (withDeclarations || text == &sh.shared)
+        for (const std::string& entry : text->entries)
+          addShared(entry);
     std::vector<std::vector<char>> namedBy(sh.moduleCount + shared.size());
     onParts(namedBy.size(), [&](size_t part)
     {
@@ -7225,7 +7234,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // one here (keptTables; one laid out later does below), and what the old text alone named may be named by no text now. Until
   // 2026-12-23 the destructor that does nothing (@kpp.nodtor), which such a table had named while the class needed none, stayed
   // in the program once a class it holds got one (spec kpp/server_class_held_by_a_polymorphic_one_given_a_destructor_leaves_no_code).
-  bool tablesReplaced = false;
+  std::vector<char> tablesAgain(sh.moduleCount, 0); // (the modules with a table made again)
   for (const KeptTables& t : keptTables)
   {
     auto now = layoutsGone.count(t.key) ? sh.structs.end() : sh.structs.find(t.key);
@@ -7242,12 +7251,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (std::string_view name = std::string_view(*old).substr(at, length); !names.count(name))
           noteLost(name, std::string());
       });
-      for (std::vector<std::string>& entries : sh.keptModuleEntries)
-        for (std::string& entry : entries)
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        for (std::string& entry : sh.keptModuleEntries[k])
           if (entry == *old)
           {
             entry = *made;
-            tablesReplaced = true;
+            tablesAgain[k] = 1;
           }
     }
   }
@@ -7973,22 +7982,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       constantLines[std::string(kept)] = line;
     }
   }
-  // The dropped layouts not laid out again by a function emitted again: laid out now (a type line
-  // names them). Each new type line replaces the old one in the shared declarations' text, where it
-  // sorts the same (its name), and the modules are assembled again with them. So does a constant's
-  // definition whose value changed (constantLines), which its home module has as a build from scratch's.
-  bool layoutsReplaced = sharedReplaced || tablesReplaced; // (sharedReplaced: an enumeration's function, above)
-  for (const auto& [old, now] : constantLines)
-  {
-    size_t at = sh.decls.text.starts_with(old) ? 0 : sh.decls.text.find("\n" + old);
-    if (at == std::string::npos)
-    {
-      out.declined = "a constant's definition whose value changed, which the shared declarations do not have (" + cut(old) + ")";
-      return out;
-    }
-    sh.decls.text.replace(at + (at ? 1 : 0), old.size(), now);
-    layoutsReplaced = true;
-  }
+  // The dropped layouts not laid out again by a function emitted again: laid out now (a type line names them). Each new type
+  // line goes into the shared declarations with what else the build changes there, below.
   if (!droppedKeys.empty())
   {
     for (const Ty* key : droppedKeys)
@@ -8001,8 +7996,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         {
         }
     // --debug-info: a class laid out again whose debug definition the build keeps is defined again with its new layout (its
-    // size, members and offsets), as a build from scratch defines it: named now, homeDebugClasses defines it again (from
-    // prepareModuleTexts below, or after the build's other changes). Until 2026-12-13 one that no function emitted again
+    // size, members and offsets), as a build from scratch defines it: named now, homeDebugClasses defines it again (with the
+    // build's other changes, below). Until 2026-12-13 one that no function emitted again
     // named (`Root`, which only a pointer parameter of a function the edit left as it was names) kept the old layout's
     // definition (--verify-incremental: "what it wrote differs"; kpp/server_class_given_a_data_member_has_its_new_debug_definition).
     // And until 2026-12-23 one kept its definition whose last text that named it went with the same edit, its destructor's: asked of
@@ -8050,34 +8045,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         else if (unnamed[i]->kind != TyKind::Array)
           droppedDebugTypes.push_back(asked[i]);
     }
-    std::vector<std::string> remaining;
-    for (std::string& entry : sh.decls.entries)
-    {
-      size_t is = entry.find(" = type ");
-      if (!entry.starts_with("%struct.") || is == std::string::npos || entry.find('\n') + 1 != entry.size())
-      {
-        remaining.push_back(std::move(entry));
-        continue;
-      }
-      std::string head = entry.substr(0, is + 8);
-      size_t at = sh.decls.text.starts_with(head) ? 0 : sh.decls.text.find("\n" + head);
-      if (at == std::string::npos)
-      {
-        remaining.push_back(std::move(entry)); // a new type: a first use (declined below)
-        continue;
-      }
-      at += at ? 1 : 0;
-      sh.decls.text.replace(at, sh.decls.text.find('\n', at) + 1 - at, entry);
-      sh.typeLinesGone.erase(entry.substr(0, is));
-      layoutsReplaced = true;
-    }
-    sh.decls.entries = std::move(remaining);
-  }
-  if (layoutsReplaced)
-  {
-    sh.typeLines.clear();
-    sh.typeIndex.clear();
-    e.prepareModuleTexts();
   }
   // (what the next rebuild drops is no code the build keeps: the constructor of a polymorphic class instance taken out, which
   // stores the table that went with it)
@@ -8149,8 +8116,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         if (old->empty() || (made && *made == *old))
           continue;
-        for (std::vector<std::string>& entries : sh.keptModuleEntries)
-          for (std::string& entry : entries)
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          for (std::string& entry : sh.keptModuleEntries[k])
             if (entry == *old)
             {
               if (!made || made->empty())
@@ -8159,7 +8126,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                 return out;
               }
               entry = *made;
-              layoutsReplaced = true; // (its modules assembled again)
+              tablesAgain[k] = 1;
             }
       }
     }
@@ -8255,6 +8222,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // fields held, those of the layouts that went too, and the bases stayed laid out and defined in the debug information:
   // kpp/server_bases_of_a_class_instance_no_longer_used_go_with_it). (One needed for a use no definition notes is laid
   // out again by that use.)
+  std::set<std::string> linesUnused; // (their types' names)
   if (!droppedUses.empty() || !heldBefore.empty() || !unusedBefore.empty())
   {
     std::unordered_set<const Ty*> unusedLayouts;
@@ -8390,6 +8358,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (sh.structs[t].complete)
           --sh.result.structs;
         sh.typeLinesGone.insert(sh.structs[t].name);
+        linesUnused.insert(sh.structs[t].name);
         // (its name given back: a class declared in an instance's body is another type in the copy that the next use of the instance
         // makes, and had `.2` after its name until 2026-12-23; spec kpp/server_instance_that_only_codegen_asks_for_now_follows_what_it_reads)
         sh.irTypeNames.erase(sh.structs[t].name);
@@ -8531,12 +8500,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // What the build changes in the shared declarations, all at once: each entry its emissions added goes into their text where a
   // build from scratch has it (SharedText::finish: its entries sorted), in the place of the one of its name that is no more
   // (Shared::typeLinesGone, globalsGone), and a constant that is no more and that nothing made again goes from it. Such an
-  // entry is a type's line (a class instance laid out first by the edit, `Boxed<long long>`; the closure of a lambda that
-  // captures another variable now), a C function's `declare` line, or a global constant made on demand, the line of its comdat
-  // and its definition: a static member of a class template's instance, a variable template's object, a string that one of
-  // those or an edited enumeration's function names. The modules that take from there what changed are assembled again: the one
+  // entry is a type's line (a class with a changed layout; a class instance laid out first by the edit, `Boxed<long long>`; the
+  // closure of a lambda that captures another variable now), a C function's `declare` line, or a global constant made on demand, the
+  // line of its comdat and its definition: a static member of a class template's instance, a variable template's object, a string
+  // that one of those or an edited enumeration's function names. A constant whose value alone changed has its new definition in the
+  // old one's place (constantLines). The modules that take from there what changed are assembled again: the one
   // that defines a constant (Shared::homedGlobals), those that defined a string themselves (dropSharedLiterals), and those
   // whose texts name a type whose line changed, or a constant whose type did; a module that names what is new has a new text.
+  // (Until 2026-12-30 a changed class layout or constant had every module assembled again, 309 in a program of 4,600 files, where
+  // a few hold it: 0.1 s to 0.17.)
   // In a build that homes no globals (a release build) every module carries the shared declarations, or what of them it
   // reaches. An entry of another kind, or one whose name the text defines otherwise: codegen in full. Until 2026-12-22 that
   // was every first use of such a constant, and every type with another line than the last of its name (a lambda of more than
@@ -8546,19 +8518,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // virtual function taken in a release build; spec kpp/server_first_pointer_to_a_virtual_function_in_a_release_build)
   std::vector<unsigned> declarationModules;
   bool declarationsAgain = false;
-  // The functions emitted again that are declared otherwise now under the name they had, as the thunk of a lambda that a pointer to function
-  // holds is where an edit elsewhere gives the lambda's parameter another type: each module that names one declares it, also one whose texts
-  // call it nowhere (a constant that holds its address). Until 2026-12-24 that one kept the old line, `declare i32 @X(i8)` for an i16: spec
+  // The functions emitted again that are declared otherwise now under the name they had, one whose result type follows from what changed or
+  // the thunk of a lambda that a pointer to function holds, where an edit elsewhere gives the lambda's parameter another type: each module
+  // that names one declares it, also one whose texts call it nowhere (the table of its class, a constant that holds its address). Until
+  // 2026-12-30 the lambda's kept the old line, `declare i32 @X(i8)` for an i16: spec
   // kpp/server_lambda_as_a_pointer_to_function_is_declared_with_its_new_types.
   std::vector<std::string> functionsRetyped;
   for (const auto& [name, line] : declaredBefore)
     if (auto it = sh.declareLines.find(name); it != sh.declareLines.end() && it->second != line)
       functionsRetyped.push_back(name);
-  if (!sh.decls.entries.empty() || !sh.globalsGone.empty() || sh.shared.entries.size() > sharedEntriesBefore || !functionsRetyped.empty())
+  if (!sh.decls.entries.empty() || !sh.globalsGone.empty() || sh.shared.entries.size() > sharedEntriesBefore || !constantLines.empty() || !functionsRetyped.empty())
   {
     DeclarationChanges changes(sh);
     std::vector<std::string> firstUses; // (those that take codegen in full)
     bool everyModule = false;
+    const std::set<std::string> goneBefore = sh.globalsGone;
     auto assembleHome = [&](const std::string& name)
     {
       if (auto home = sh.homedGlobals.find(name); home != sh.homedGlobals.end())
@@ -8598,6 +8572,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::sort(added.begin(), added.end());
     added.erase(std::unique(added.begin(), added.end()), added.end());
     std::map<std::string, std::vector<std::string>> globals; // (each constant's entries: one, or its comdat's and its own)
+    auto retyped = [](std::string_view definition, std::string_view before) // (whether the modules that declare the constant do it otherwise)
+    {
+      std::string_view ignored;
+      auto elsewhere = [&](std::string_view line) { return Emitter::externalDeclarationOf(line.substr(0, line.size() - 1), ignored); };
+      return elsewhere(definition) != elsewhere(before);
+    };
     bool declared = false;
     for (std::string& entry : added)
     {
@@ -8610,6 +8590,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       else if (is != std::string::npos)
       {
         const std::string name = entry.substr(0, is);
+        if (linesUnused.count(name) && !sh.irTypeNames.count(name))
+          continue; // (laid out by this build, and nothing uses it: the line of no type)
         const bool gone = sh.typeLinesGone.erase(name) != 0;
         if (const auto kept = sh.typeIndex.find(name); kept != sh.typeIndex.end())
         {
@@ -8655,14 +8637,38 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         changes.takeOut(kept.comdat);
         changes.takeOut(kept.definition);
-        std::string_view ignored;
-        auto elsewhere = [&](std::string_view line) { return Emitter::externalDeclarationOf(line.substr(0, line.size() - 1), ignored); };
-        if (elsewhere(kept.definition) != elsewhere(definition))
+        if (retyped(definition, kept.definition))
           globalsRetyped.push_back(name);
       }
       for (std::string& entry : entries)
         changes.putIn(std::move(entry));
       globalsMade.push_back(name);
+    }
+    std::vector<std::string> valuesAnew; // (the constants whose values changed)
+    for (const auto& [old, now] : constantLines)
+    {
+      const std::string name = globalOfEntry(old);
+      if (goneBefore.count(name))
+        continue; // (taken out above, or made again)
+      std::string_view kept = name.empty() ? std::string_view() : keptGlobal(sh, name).definition;
+      if (kept != old)
+      {
+        const std::string_view text = sh.decls.text;
+        const size_t at = text.starts_with(old) ? 0 : text.find("\n" + old);
+        if (at == std::string_view::npos)
+        {
+          out.declined = "a constant's definition whose value changed, which the shared declarations do not have (" + cut(old) + ")";
+          return out;
+        }
+        kept = text.substr(at + (at ? 1 : 0), old.size());
+      }
+      changes.replace(kept, now);
+      if (name.empty())
+        everyModule = true; // (an enumeration's values: each module's)
+      else
+        valuesAnew.push_back(name);
+      if (!name.empty() && retyped(now, old))
+        globalsRetyped.push_back(name);
     }
     if (sh.shared.entries.size() > sharedEntriesBefore)
       firstUses.insert(firstUses.end(), sh.shared.entries.begin() + ptrdiff_t(sharedEntriesBefore), sh.shared.entries.end());
@@ -8675,6 +8681,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     everyModule = everyModule || (!sh.homeGlobals && (declared || !globalsMade.empty()));
     declarationsAgain = !changes.changes.empty();
     changes.make(e);
+    for (const std::string& name : valuesAnew)
+      assembleHome(name);
     for (const std::string& name : globalsMade)
     {
       assembleHome(name);
@@ -8686,7 +8694,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             declarationModules.push_back(k);
       }
     }
-    // (the types whose lines name a changed one's, whatever the depth: a module that names one of them takes its line too)
+    // What the modules' texts are asked for: each module that names one of these is assembled again. The types whose lines changed,
+    // with those whose lines name one, whatever the depth (a module that names one of them takes its line too), and the constants
+    // and functions that are declared otherwise now.
+    std::vector<std::string> asked;
+    std::unordered_set<std::string_view> types;
     if (!typesChanged.empty())
     {
       std::vector<char> takes(sh.typeLines.size(), 0);
@@ -8709,53 +8721,116 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             more = true;
           }
       }
-      typesChanged.assign(all.begin(), all.end());
-      // (a C function's `declare` line names the class it gives by a pointer, `ptr sret(%struct.X)`: no text of a module's own)
-      const std::unordered_set<std::string_view> names(all.begin(), all.end());
-      auto namedIn = [&](const NameKeyMap<std::string>& declarations)
+      asked.assign(all.begin(), all.end());
+      types.insert(all.begin(), all.end());
+    }
+    asked.insert(asked.end(), globalsRetyped.begin(), globalsRetyped.end());
+    asked.insert(asked.end(), functionsRetyped.begin(), functionsRetyped.end());
+    // And what the shared declarations write with one of those, which a module takes from there, no text of its own naming the
+    // type or the constant: a constant with an object of such a class in its definition, its home's, and in its declaration, the
+    // modules' that name it; the declaration of a function that gives such a class, `ptr sret(%struct.X)`, those modules' that
+    // name the function (one that only takes its address); the home of a constant that holds the address of such a function or
+    // constant declares that. The lines of another kind, and the shared definitions, are every module's. So are all of them in a
+    // build that homes no globals, a release build. (Until 2026-12-30 in a debug build too.)
+    if (!asked.empty() && !everyModule)
+    {
+      using Kind = Shared::DeclUnit::Kind;
+      struct Found
+      {
+        std::vector<std::string> names;
+        std::vector<unsigned> homes;
+        bool everyModule = false;
+      };
+      auto look = [&](size_t count, auto&& at) // at(i, found) for each of `count`, on the threads
       {
         constexpr size_t together = 4096;
-        std::atomic<bool> named{false};
-        onParts(declarations.size() / together + 1, [&](size_t part)
+        std::vector<Found> found(count / together + 1);
+        onParts(found.size(), [&](size_t part)
         {
-          for (size_t i = part * together; i < std::min(declarations.size(), (part + 1) * together); ++i)
-            if (const std::string& line = declarations.begin()[i].second; line.find("sret(%") != std::string::npos)
-              Emitter::typeNamesIn(line, [&](std::string_view name)
-              {
-                if (names.count(name))
-                  named = true;
-              });
+          for (size_t i = part * together; i < std::min(count, (part + 1) * together); ++i)
+            at(i, found[part]);
         });
-        return named.load();
+        for (const Found& f : found)
+        {
+          asked.insert(asked.end(), f.names.begin(), f.names.end());
+          declarationModules.insert(declarationModules.end(), f.homes.begin(), f.homes.end());
+          everyModule = everyModule || f.everyModule;
+        }
       };
-      if (std::any_of(all.begin(), all.end(), [](std::string_view name) { return name.starts_with("%struct."); }))
-        everyModule = everyModule || namedIn(sh.declareLines) || namedIn(sh.requestDeclarations);
-    }
-    if (!typesChanged.empty() || !globalsRetyped.empty() || !functionsRetyped.empty())
-    {
-      std::vector<std::string> asked = typesChanged;
-      asked.insert(asked.end(), globalsRetyped.begin(), globalsRetyped.end());
-      asked.insert(asked.end(), functionsRetyped.begin(), functionsRetyped.end());
-      const std::vector<std::vector<char>> namedBy = textsNaming(asked);
-      for (size_t part = 0; part < namedBy.size(); ++part)
-        for (size_t i = 0; i < asked.size(); ++i)
-          if (namedBy[part][i])
+      auto namesType = [&](std::string_view line)
+      {
+        bool named = false;
+        Emitter::typeNamesIn(line, [&](std::string_view name) { named = named || types.count(name) != 0; });
+        return named;
+      };
+      if (!types.empty())
+      {
+        for (const NameKeyMap<std::string>* declarations : {&sh.declareLines, &sh.requestDeclarations})
+          look(declarations->size(), [&](size_t i, Found& found)
           {
-            // (a constant's definition that names such a type: the modules that name the constant take the type's line; one that
-            // holds such a global's address: the module that defines it declares the global)
-            if (part < sh.moduleCount)
-              declarationModules.push_back(unsigned(part));
-            else
-              everyModule = true;
+            const auto& [name, line] = declarations->begin()[i];
+            if (line.find("sret(%") == std::string::npos || !namesType(line))
+              return;
+            found.names.push_back(name);
+            found.everyModule = found.everyModule || !sh.homeGlobals;
+          });
+        look(sh.homeGlobals ? sh.declUnits.size() : 0, [&](size_t i, Found& found)
+        {
+          const Shared::DeclUnit& unit = sh.declUnits[i];
+          if (unit.kind == Kind::Type || unit.kind == Kind::Comdat || !namesType(unit.text))
+            return;
+          if (unit.kind == Kind::Declare)
+            found.names.emplace_back(Emitter::declaredName(unit.text));
+          else if (unit.kind == Kind::Copy)
+            found.everyModule = true;
+          else if (const auto& [name, global] = sh.homedGlobals.begin()[unit.which]; !sh.globalsGone.count(std::string(name)))
+          {
+            found.names.emplace_back(name);
+            found.homes.push_back(global.home);
           }
+        });
+      }
+      std::sort(asked.begin(), asked.end());
+      asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+      const NameKeySet globalsAsked(std::find_if(asked.begin(), asked.end(), [](const std::string& name) { return !name.starts_with("%"); }), asked.end());
+      look(sh.homeGlobals && !globalsAsked.empty() ? sh.declUnits.size() : 0, [&](size_t i, Found& found)
+      {
+        const Shared::DeclUnit& unit = sh.declUnits[i];
+        if (unit.kind != Kind::Global && unit.kind != Kind::Copy)
+          return;
+        const size_t is = unit.kind == Kind::Global ? unit.text.find(" = ") : 0; // (its own name is no use of it)
+        bool named = false;
+        irNamesIn(unit.text.substr(is), [&](size_t at, size_t length) { named = named || globalsAsked.count(unit.text.substr(is + at, length)) != 0; });
+        if (named && unit.kind == Kind::Copy)
+          found.everyModule = true;
+        else if (named)
+          found.homes.push_back(sh.homedGlobals.begin()[unit.which].second.home);
+      });
+      const std::vector<std::vector<char>> namedBy = textsNaming(asked, !sh.homeGlobals, false);
+      for (size_t part = 0; part < namedBy.size(); ++part)
+        if (std::any_of(namedBy[part].begin(), namedBy[part].end(), [](char by) { return by != 0; }))
+        {
+          if (part < sh.moduleCount)
+            declarationModules.push_back(unsigned(part));
+          else
+            everyModule = true;
+        }
     }
     if (everyModule)
       for (unsigned k = 0; k < sh.moduleCount; ++k)
         declarationModules.push_back(k);
+    std::sort(declarationModules.begin(), declarationModules.end());
+    declarationModules.erase(std::unique(declarationModules.begin(), declarationModules.end()), declarationModules.end());
   }
-  // (the classes whose member functions with code changed: defined again, unless prepareModuleTexts did above; and the homes
-  // made again without the classes whose definitions went with their layouts, which prepareModuleTexts did only where a new
-  // type line called it after them)
+  if (sharedReplaced && !declarationsAgain) // (an edited enumeration's function in the shared definitions: changedEnums, above)
+  {
+    sh.typeLines.clear();
+    sh.typeIndex.clear();
+    e.prepareModuleTexts();
+    declarationsAgain = true;
+  }
+  // (the classes whose member functions with code changed, or their layouts: defined again, unless prepareModuleTexts did above; and
+  // the homes made again without the classes whose definitions went with their layouts)
   // And a class that no definition was made for yet, or one that went with its layout in an earlier build, which this build names: laid
   // out by a function that names it nowhere (its member functions inlined until now) or laid out again, its type line is in the shared
   // declarations already, so no new type line called prepareModuleTexts for it. (Also one that the build before named while it had no
@@ -8774,7 +8849,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
   }
   firstNamed = firstNamed || std::any_of(namedUndefined.begin(), namedUndefined.end(), [&](const Ty* t) { return e.laidOutClass(t) != nullptr; });
-  if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
+  if ((classesNamedAgain || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
     e.homeDebugClasses();
   for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
   {
@@ -8816,10 +8891,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     Dropped& was = dropped[k];
     std::vector<Shared::Definition>& defs = sh.definitions[k];
     std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
-    // (a first use declared something in this module, or a table of a class taken out went from it)
-    bool declared = !sh.moduleDecls[k].entries.empty() || !tablesTakenOut[k].empty();
+    // (a first use declared something in this module, a table of a class taken out went from it, or one was made again)
+    bool declared = !sh.moduleDecls[k].entries.empty() || !tablesTakenOut[k].empty() || tablesAgain[k];
     if (was.definitions.empty() && was.owned.empty() && defs.size() == was.keptDefinitions && owned.size() == was.keptOwned && !declared &&
-        !layoutsReplaced)
+        !sharedReplaced)
       return;
     // The new definitions sorted and merged in among the kept ones (as from scratch, all in order).
     auto byText = [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; };
@@ -8829,7 +8904,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                            [](const std::string& a, const Shared::Definition& b) { return a == b.text; });
     // (or the same but for its lines: a function emitted again because an edit moved its lines or its positions, its code the
     // one it had; the server patches the object's line tables and assert lines, LinePatch.hpp)
-    bool linesCandidate = !same && !declared && !layoutsReplaced && sh.patchableLines && defs.size() - was.keptDefinitions == was.definitions.size();
+    bool linesCandidate = !same && !declared && !sharedReplaced && sh.patchableLines && defs.size() - was.keptDefinitions == was.definitions.size();
     if (same || linesCandidate)
     {
       std::vector<std::string> ownedNow;
@@ -8840,11 +8915,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         same = ownedNow == was.owned;
       // (its definitions the same but for their debug lines, its owned entries but for their lines; without --debug-info its
       // definitions are the same, and its assert lines' constants changed alone)
-      if (!same && !layoutsReplaced && sh.patchableLines)
+      if (!same && !sharedReplaced && sh.patchableLines)
         linesChanged[k] = sameButLines(was.definitions, defs.begin() + was.keptDefinitions, defs.end()) && sameButLines(was.owned, ownedNow);
     }
     mergeIn(defs, was.keptDefinitions, byText);
-    textChanged[k] = !same || layoutsReplaced; // (else its text would be the one it has)
+    textChanged[k] = !same || sharedReplaced; // (else its text would be the one it has)
   });
   for (unsigned k = 0; k < sh.moduleCount; ++k)
     if (textChanged[k])
@@ -9169,6 +9244,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   std::sort(which.begin(), which.end());
   which.erase(std::unique(which.begin(), which.end()), which.end());
+  out.modulesTaken = which.size();
+  out.modulesInAll = sh.moduleCount;
   sh.unassembled.assign(sh.moduleCount, false);
   sh.unassembledInputs.assign(sh.moduleCount, false);
   // A module changed: its pieces assembled again (the one whose text is the same keeps its object), in a debug build in pieces

@@ -84,9 +84,10 @@ scratch, and any difference fails it, as does a server that ends without finishi
 client then builds in its own process), the server stopped at the end. In a step, `// expect: TEXT`
 lines are what its program prints (none: nothing), `// error: TEXT` lines what its build must say
 instead (it must fail), `// log: TEXT` lines what lines of the server's log for its build must contain
-(what the build did, where the program cannot tell: its objects taken from an earlier build's). The
-header above the first step applies to all (`kpp:`, `pending:`). Windows' and Linux's own runs build
-it, no other target's. A step's `//--- file: NAME` lines start further files of its program, written into
+(what the build did, where the program cannot tell: its objects taken from an earlier build's; one of
+several texts with ` | ` between them will do), `// log in debug builds: TEXT` lines the same but with
+--release. The header above the first step applies to all (`kpp:`, `pending:`). Windows' and Linux's
+own runs build it, no other target's. A step's `//--- file: NAME` lines start further files of its program, written into
 a directory beside it (given as a source); each step has all of them, and its expectations come before
 its first file, written into the program's file as empty lines (a step that edits only another file
 leaves that one unchanged). `// stamps: kept` in a step: each of those files it writes takes back the
@@ -750,6 +751,8 @@ def run_steps(path, info, work, options, result):
             expect = re.findall(r"^//\s*expect:[ \t]?(.*)$", body, flags=re.M)
             errors = [e.strip() for e in re.findall(r"^//\s*error:(.*)$", body, flags=re.M)]
             logged = [e.strip() for e in re.findall(r"^//\s*log:(.*)$", body, flags=re.M)]
+            if "--release" not in arguments:
+                logged += [e.strip() for e in re.findall(r"^//\s*log in debug builds:(.*)$", body, flags=re.M)]
             # `// stamps: kept`: the step's files keep the stamps the last build listed (below)
             stamps_kept = re.search(r"^//\s*stamps:\s*kept\s*$", body, flags=re.M) is not None
             # (the next step's too: the files this one writes are then written ahead of the clock, below)
@@ -761,7 +764,7 @@ def run_steps(path, info, work, options, result):
                 # (its expectations written as empty lines: a step that edits only a file leaves this one as it was; the
                 # `// stamps: kept` line no part of it, so that the file is as the step before wrote it)
                 body = re.sub(r"^//\s*stamps:.*\n?", "", body, flags=re.M)
-                body = re.sub(r"^//\s*(expect|error|log):.*$", "", body, flags=re.M)
+                body = re.sub(r"^//\s*(expect|error|log|log in debug builds):.*$", "", body, flags=re.M)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
                 f.write(body.lstrip("\n"))
             if has_files:
@@ -809,7 +812,7 @@ def run_steps(path, info, work, options, result):
             output = c.stdout + c.stderr
             if logged:
                 log = server_log_since(started, arguments[-1])
-                missing = [e for e in logged if not any(e in line for line in log)]
+                missing = [e for e in logged if not any(each in line for each in e.split(" | ") for line in log)]
                 if missing:
                     result["status"] = "FAIL"; result["note"] = f"{step}: no line of the server's log says `{missing[0]}`"; return result
             if incremental and i > 1:

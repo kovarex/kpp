@@ -1,0 +1,228 @@
+// spec: An edit that gives a constant another value, or a class another member, assembles only the modules whose text holds what
+// changed: the constant's own, and those that name the class. Until 2026-12-30 every module of the program was assembled again, 0.1 to
+// 0.2 s of an edit of a program of 4,600 files, whose text is 27 MB of declarations.
+// steps: incremental
+// kpp: --modules 8
+//--- step: the program
+// expect: 10 15 50 56
+i32 sum(const i32* from, i32 count)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < count; ++i)
+    result += from[i];
+  return result;
+}
+i32 main()
+{
+  std::println("", sum(WEIGHTS, 4), " ", steps(5), " ", measured(), " ", named(3));
+  return 0;
+}
+//--- file: weights.kpp
+constexpr i32 WEIGHTS[4] = {1, 2, 3, 4};
+//--- file: steps.kpp
+i32 steps(i32 from)
+{
+  i32 result = 0;
+  while (from > 0)
+    result += from--;
+  return result;
+}
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+i32 measured()
+{
+  Point p;
+  p.y += 40;
+  return p.y + i32(sizeof(Point));
+}
+//--- file: names.kpp
+i32 named(i32 which)
+{
+  i32 result = 7;
+  for (i32 i = 0; i < which; ++i)
+    result *= 2;
+  return result;
+}
+//--- step: each constant's and class's file edited once (the compile server gives it a module of its own)
+// expect: 9 15 52 56
+i32 sum(const i32* from, i32 count)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < count; ++i)
+    result += from[i];
+  return result;
+}
+i32 main()
+{
+  std::println("", sum(WEIGHTS, 4), " ", steps(5), " ", measured(), " ", named(3));
+  return 0;
+}
+//--- file: weights.kpp
+constexpr i32 WEIGHTS[4] = {1, 2, 3, 3};
+//--- file: steps.kpp
+i32 steps(i32 from)
+{
+  i32 result = 0;
+  while (from > 0)
+    result += from--;
+  return result;
+}
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 4;
+};
+i32 measured()
+{
+  Point p;
+  p.y += 40;
+  return p.y + i32(sizeof(Point));
+}
+//--- file: names.kpp
+i32 named(i32 which)
+{
+  i32 result = 7;
+  for (i32 i = 0; i < which; ++i)
+    result *= 2;
+  return result;
+}
+//--- step: the constant's value
+// expect: 50 15 52 56
+// log in debug builds: (1 of 8 looked at)
+i32 sum(const i32* from, i32 count)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < count; ++i)
+    result += from[i];
+  return result;
+}
+i32 main()
+{
+  std::println("", sum(WEIGHTS, 4), " ", steps(5), " ", measured(), " ", named(3));
+  return 0;
+}
+//--- file: weights.kpp
+constexpr i32 WEIGHTS[4] = {1, 2, 7, 40};
+//--- file: steps.kpp
+i32 steps(i32 from)
+{
+  i32 result = 0;
+  while (from > 0)
+    result += from--;
+  return result;
+}
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 4;
+};
+i32 measured()
+{
+  Point p;
+  p.y += 40;
+  return p.y + i32(sizeof(Point));
+}
+//--- file: names.kpp
+i32 named(i32 which)
+{
+  i32 result = 7;
+  for (i32 i = 0; i < which; ++i)
+    result *= 2;
+  return result;
+}
+//--- step: a member added to the class
+// expect: 50 15 56 56
+// log in debug builds: (1 of 8 looked at) | (2 of 8 looked at) | (3 of 8 looked at)
+i32 sum(const i32* from, i32 count)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < count; ++i)
+    result += from[i];
+  return result;
+}
+i32 main()
+{
+  std::println("", sum(WEIGHTS, 4), " ", steps(5), " ", measured(), " ", named(3));
+  return 0;
+}
+//--- file: weights.kpp
+constexpr i32 WEIGHTS[4] = {1, 2, 7, 40};
+//--- file: steps.kpp
+i32 steps(i32 from)
+{
+  i32 result = 0;
+  while (from > 0)
+    result += from--;
+  return result;
+}
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 4;
+  i32 z = 3;
+};
+i32 measured()
+{
+  Point p;
+  p.y += 40;
+  return p.y + i32(sizeof(Point));
+}
+//--- file: names.kpp
+i32 named(i32 which)
+{
+  i32 result = 7;
+  for (i32 i = 0; i < which; ++i)
+    result *= 2;
+  return result;
+}
+//--- step: the member and the value gone again
+// expect: 9 15 52 56
+i32 sum(const i32* from, i32 count)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < count; ++i)
+    result += from[i];
+  return result;
+}
+i32 main()
+{
+  std::println("", sum(WEIGHTS, 4), " ", steps(5), " ", measured(), " ", named(3));
+  return 0;
+}
+//--- file: weights.kpp
+constexpr i32 WEIGHTS[4] = {1, 2, 3, 3};
+//--- file: steps.kpp
+i32 steps(i32 from)
+{
+  i32 result = 0;
+  while (from > 0)
+    result += from--;
+  return result;
+}
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 4;
+};
+i32 measured()
+{
+  Point p;
+  p.y += 40;
+  return p.y + i32(sizeof(Point));
+}
+//--- file: names.kpp
+i32 named(i32 which)
+{
+  i32 result = 7;
+  for (i32 i = 0; i < which; ++i)
+    result *= 2;
+  return result;
+}

@@ -779,6 +779,7 @@ void runCodegen(Build& build)
                                             std::to_string(cg.emittedAgain) + " function(s) emitted again"
                                       : "codegen: " + std::to_string(std::count(cg.changedModules.begin(), cg.changedModules.end(), true)) +
                                             " module(s) assembled again, " + std::to_string(cg.emittedAgain) + " function(s) emitted again" +
+                                            " (" + std::to_string(cg.modulesTaken) + " of " + std::to_string(cg.modulesInAll) + " looked at)" +
                                             (cg.droppedUnreached ? ", " + std::to_string(cg.droppedUnreached) + " made on demand that nothing names now dropped" : std::string()) +
                                             (cg.unreachedAsked > 0 ? ", the texts asked for those in " + std::to_string(cg.unreachedAsked).substr(0, 5) + " s" : std::string()));
   }

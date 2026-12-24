@@ -594,10 +594,10 @@ their next use makes them anew. A variable that an edit took out, or whose initi
 functions that build and destroy it, and its first use, or the program's start, makes it anew, constant data or built
 there, as a build from scratch does. One that only code that names it defines (a constant, its address taken) goes
 with its last use. A constant defined as data whose value changed as a function it ran did has its definition made
-again in the shared declarations, and the modules are assembled again with it; it keeps the types whose layouts its
-evaluation measured (a size, an alignment, a member's offset), and is evaluated again when one of those layouts
-changed, as when a body it ran was edited. Once everything is emitted, every static_assert on a class's size or
-alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch checks them: a
+again in the shared declarations, and the module that is its home is assembled again with it; it keeps the types whose
+layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again when one of those
+layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on a class's size
+or alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch checks them: a
 layout may have changed, and a walk done again may have met a new one. The class instances' own (an assert in a class
 template's body on its argument's size) are met again first, by the instances there are now, none made of a class, an
 enumeration or a closure that an edit took out (a class made again under its name, an edited body's old closure, whose
@@ -632,12 +632,15 @@ another one than the definition's (`toText()` put in Item, and the call takes th
 definition is made again as that function's. What the emission adds to the shared declarations, which every module
 takes its share of (the first use of such a global, of a string that one names, of a C function or of a type, the type
 of a closure that captures other variables now), goes into their text where a build from scratch has it, and the
-modules that define it or hold what changed are assembled again. Then it assembles again only the modules whose
-definitions changed, and the back end compiles only those whose text is new. A field's address is its offset in bytes
-(`getelementptr inbounds i8, ptr %p, i64 16`), not its number in its class's struct type, so code names a class's type
-to reach its fields no more (`StructInfo::fieldOffsets`): after a data member is added, the code that reaches only
-fields that kept their offsets is the text it was, and so is a module that holds no other (the game's Inserter given a
-data member in the middle of its others: 16 of its 33 debug modules compiled again).
+modules that define it or hold what changed are assembled again: those whose texts name a type whose line is another
+now, or one that such a type's line names, and those whose texts name a function or a constant that is declared
+otherwise now. (In a build whose modules all carry the shared declarations, a release build, all of them are.) Then it
+assembles again only the modules whose definitions changed, and the back end compiles only those whose text is new. A
+field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its number in its class's
+struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`): after a data
+member is added, the code that reaches only fields that kept their offsets is the text it was, and so is a module that
+holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug modules
+compiled again).
 
 To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
 that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and
