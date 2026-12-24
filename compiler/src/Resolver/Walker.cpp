@@ -22092,10 +22092,21 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       for (const NamePart& part : f->name.parts)
       {
         {
-          Restore in(scope);
+          // The name's template arguments are outside the class whose member it is ([basic.lookup.unqual] 10), as
+          // specializationMatches reads them: `template<> i32 Tree::leaf<back>(i32 v)` is of the file's `back`, a friend's name
+          // the granting class's code (but for the type of a conversion function). Until 2026-12-23 the walk took Tree's, and
+          // asked for `This::back`, with which the specialization is of nothing.
+          Restore outside(scope);
+          Restore outsideThis(thisType);
           Restore granting(locals.befriending);
-          if (locals.befriending) // (a friend's name is the granting class's code, but for the type of a conversion function)
-            scope = locals.befriending, locals.befriending = nullptr;
+          if (!friendOfNamespace && f->name.parts.size() > 1)
+          {
+            scope = saved;
+            thisType = savedThis;
+            locals.befriending = nullptr;
+          }
+          else if (auto it = impl.nameWrittenIn.find(f); it != impl.nameWrittenIn.end())
+            scope = it->second;
           for (Node* arg : part.templateArgs)
             walkTemplateArgument(arg);
         }

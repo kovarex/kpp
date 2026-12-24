@@ -2174,11 +2174,19 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         // `Expr<add, 3>`'s fold: the address of the function (or variable) given, never the null
         // pointer its value field would read as; one of a class template's members, whose
         // instance the argument does not record, is no constant.
-        if (t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !effectiveParams(t->decl->parent).empty())
+        const Ty* instance = t->functionInstance();
+        if (!instance && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !effectiveParams(t->decl->parent).empty())
           return std::nullopt;
         ConstTarget target;
         target.decl = t->decl;
+        target.owner = instance;
         const Ty* pt = t->inner ? types.unqualified(t->inner) : nullptr;
+        if (pt && pt->isReference() && t->decl->kind == NodeKind::VariableDecl)
+        {
+          // `template<const Filter &F>`: the object's own value, where it is a constant.
+          const Subst of = instance ? substFor(instance) : Subst{};
+          return constValueOfDecl(t->decl, ctx, depth + 1, instance ? &of : nullptr);
+        }
         if (pt && pt->kind == TyKind::MemberPointer && (t->decl->kind == NodeKind::VariableDecl || t->decl->kind == NodeKind::FunctionDecl) && !pt->args.empty())
         {
           // `template<int Pos::*Field>` given &Pos::x: the member pointer, as `&Pos::x` makes it; `template<auto m>` given

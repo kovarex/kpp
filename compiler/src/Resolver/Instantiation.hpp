@@ -274,6 +274,12 @@
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
+  // The argument of a constant parameter of a reference type, `sobel` for `template<const Filter &F>`: the object itself
+  // ([temp.arg.nontype] 3), held by its declaration as a function is (TypeTable::functionValue), whatever its value. Null for
+  // a parameter passed on; unknown for what is no object of static storage. Until 2026-12-23 a copy of a constant's value, whose
+  // address was another in the template than outside (silently), and no argument for a variable, or a constant with a
+  // floating member (OpenImageIO's `slope_gradient<SRCTYPE, sobel>`).
+  const Ty* objectArgumentOf(Node* arg, const Ty* reference, const TypeContext& ctx, int depth);
   // `"abc"_x` (CallExpr::literalForms): `operator""_x<"abc">()` where the operators a lookup of the name from scope finds
   // include a string literal operator template, else `operator""_x("abc", 3)`, shown by the counts.
   void chooseLiteralForm(CallExpr* c, Scope* scope, const LocalStack* locals, int depth);

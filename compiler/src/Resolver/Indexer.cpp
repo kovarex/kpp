@@ -154,6 +154,8 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
       simple.parts.data = f->name.parts.data + (f->name.parts.size() - 1);
       simple.parts.count = 1;
       f->name = simple;
+      if (simple.last().hasTemplateArgs && context != l.scope)
+        nameWrittenIn[f] = context;
       declaredIn(f, l.scope);
       indexDecl(f, l.scope);
     }

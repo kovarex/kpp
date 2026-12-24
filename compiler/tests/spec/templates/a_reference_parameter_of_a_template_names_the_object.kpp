@@ -1,0 +1,65 @@
+// spec: [temp.param] 8, [temp.arg.nontype] 3: a constant template parameter of a reference type (template<const Filter &F>, template<i32 (&a)[3]>, template<auto &x>) names the object or the static member given, of any type, constant or not: its value read and written, its address, its parts, a further template's argument, what an instance's type and constraints read, what a call deduces
+// found by Blender's OpenImageIO (slope_gradient<SRCTYPE, sobel> of template<const Kernel &filter>): "without its argument filter"; the address of such a parameter was another object's, silently
+struct Counter { i32 count; f32 weight; };
+Counter shared{4, 0.5f};
+const Counter fixed{7, 1.5f};
+constexpr Counter first{1, 0.25f}, second{1, 0.25f}, large{8, 0.75f};
+i32 number = 5;
+const i32 limit = 9;
+i32 table[3] = {1, 2, 3};
+const char name[4] = "abc";
+template<Counter &c> i32 bump() { c.count += 1; return c.count; }
+template<const Counter &c> const Counter *where() { return &c; }
+template<const Counter &c> f32 weightOf() { return c.weight; }
+template<typename T, const Counter &c> struct Holder
+{
+  static i32 read() { return c.count; }
+  const Counter &object() const { return c; }
+  static constexpr const Counter *at = &c;
+};
+template<const Counter &c> struct Sized { i32 own[c.count > 3 ? 2 : 1]; };
+template<i32 &n> i32 add(i32 by) { n += by; return n; }
+template<const i32 &n> const i32 *addressOf() { return &n; }
+template<i32 (&a)[3]> i32 sum() { i32 s = 0; for (i32 v : a) s += v; a[0] += 10; return s; }
+template<const char (&text)[4]> usize lengthOf() { return sizeof(text) - 1; }
+template<const char (&text)[4]> const char *textOf() { return text; }
+template<auto &x> auto *anyOf() { return &x; }
+template<const auto &x> const auto *constAnyOf() { return &x; }
+template<const Counter &c> struct Inner { static i32 get() { return c.count * 100; } };
+template<const Counter &c> i32 passedOn() { return Inner<c>::get() + bump<shared>() * 0 + i32(where<c>() == &c); }
+template<typename T, const Counter &c> i32 deduced(const Holder<T, c> &) { return c.count + i32(sizeof(T)); }
+template<typename T> struct Of { static T value; static constexpr T constant = T(3); };
+template<typename T> T Of<T>::value = T(2);
+template<i32 &n> i32 *pointerTo() { return &n; }
+template<const i32 *p> const i32 *pointer() { return p; }
+template<const Counter &c> requires (c.count == 1) i32 chosen() { return 1; }
+template<const Counter &c> requires (c.count != 1) i32 chosen() { return 2; }
+struct Config { static Counter setting; static constexpr Counter preset{30, 3}; };
+Counter Config::setting{20, 2};
+template<typename T, typename U> constexpr bool same = false;
+template<typename T> constexpr bool same<T, T> = true;
+i32 main()
+{
+  i32 a = bump<shared>();
+  i32 b = bump<shared>();
+  std::println(a, " ", b, " ", shared.count);
+  std::println(where<shared>() == &shared, " ", where<fixed>() == &fixed, " ", where<first>() == &first, " ", where<second>() == &second, " ", where<first>() == where<second>());
+  std::println(weightOf<shared>(), " ", weightOf<fixed>(), " ", weightOf<first>());
+  shared.count = 20;
+  std::println(Holder<i32, shared>::read(), " ", Holder<i32, fixed>::read(), " ", Holder<i32, first>::read());
+  std::println(sizeof(Sized<first>), " ", sizeof(Sized<large>), " ", &Holder<i32, fixed>().object() == &fixed, " ", Holder<i8, shared>::at == &shared);
+  i32 c = add<number>(3);
+  i32 d = add<number>(4);
+  std::println(c, " ", d, " ", number, " ", addressOf<limit>() == &limit, " ", addressOf<number>() == &number);
+  i32 e = sum<table>();
+  i32 f = sum<table>();
+  std::println(e, " ", f, " ", table[0], " ", lengthOf<name>(), " ", textOf<name>(), " ", textOf<name>() == name);
+  std::println(anyOf<number>() == &number, " ", constAnyOf<number>() == &number, " ", anyOf<shared>() == &shared, " ", same<decltype(anyOf<limit>()), const i32 *>);
+  std::println(passedOn<fixed>(), " ", passedOn<shared>());
+  std::println(deduced(Holder<i16, fixed>()), " ", deduced(Holder<i64, first>()));
+  std::println(pointerTo<Of<i32>::value>() == &Of<i32>::value, " ", *pointerTo<Of<i32>::value>(), " ", addressOf<Of<i32>::constant>() == &Of<i32>::constant, " ", pointer<&Of<i32>::value>() == &Of<i32>::value);
+  std::println(chosen<first>(), " ", chosen<large>());
+  std::println(where<Config::setting>()->count, " ", where<Config::preset>()->count, " ", where<Config::setting>() == &Config::setting);
+  std::println(same<Holder<i32, first>, Holder<i32, second>>, " ", same<Holder<i32, first>, Holder<i32, first>>);
+  return 0;
+}
