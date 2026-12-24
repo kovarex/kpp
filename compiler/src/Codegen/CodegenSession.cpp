@@ -2210,7 +2210,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   auto nextLevel = [&]() { collectNextLevel(emitters, level); };
   std::atomic<bool> outOfMemory{false};
   size_t emitted = 0;
-  std::set<std::pair<StaticAssertDecl*, std::string>> layoutAssertsChecked;
+  std::set<std::vector<const void*>> layoutAssertsChecked; // (LayoutStaticAssert::key)
   size_t assertRounds = 0;
   // Emits `level` and every level it asks for, on all threads (also what an incremental build
   // emits again: KPP_CHECK_REBUILD below).
@@ -2228,7 +2228,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         result.instanceAssertsChecked = global.checkInstanceStaticAsserts(result.instanceAssertsChecked, assertRounds++);
         bool checked = false;
         for (const GlobalScope::LayoutStaticAssert& a : global.layoutStaticAsserts())
-          if (layoutAssertsChecked.insert({a.decl, a.instance}).second)
+          if (layoutAssertsChecked.insert(a.key).second)
           {
             e.checkLayoutAssert(a);
             checked = true;
@@ -5794,7 +5794,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
-  std::set<std::pair<StaticAssertDecl*, std::string>> assertsChecked;
+  std::set<std::vector<const void*>> assertsChecked; // (LayoutStaticAssert::key)
   size_t assertRounds = 0;
   auto noteAsked = [&]
   {
@@ -5832,7 +5832,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.instanceAssertsChecked = e.global.checkInstanceStaticAsserts(out.instanceAssertsChecked, assertRounds++);
       bool checked = false;
       for (const GlobalScope::LayoutStaticAssert& a : e.global.layoutStaticAsserts())
-        if (assertsChecked.insert({a.decl, a.instance}).second)
+        if (assertsChecked.insert(a.key).second)
         {
           e.checkLayoutAssert(a);
           checked = true;

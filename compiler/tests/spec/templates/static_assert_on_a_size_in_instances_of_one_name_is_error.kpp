@@ -1,0 +1,81 @@
+// spec: a static_assert on the size of a class that a function template's body declares is checked for each instance of the function: their classes are different types that print alike (`Box<boxed::Local>`), in a class template instance that is made, in one that a name alone looks into, in a generic lambda's body and in a `for constexpr`'s
+// factorio: none; until 2026-12-24 the assert of one instance was checked and the others' were taken for it, silently, in every kpp so far
+// error: static_assert_on_a_size_in_instances_of_one_name_is_error.kpp:15: error: static assertion failed: "too large for a box" (16 <= 8)
+// error: static_assert_on_a_size_in_instances_of_one_name_is_error.kpp:21: error: static assertion failed: "too large for a cell" (16 <= 8)
+// error: static_assert_on_a_size_in_instances_of_one_name_is_error.kpp:27: error: static assertion failed: "too large for a seat" (16 <= 8)
+// error: static_assert_on_a_size_in_instances_of_one_name_is_error.kpp:33: error: static assertion failed: "too large for a tray" (16 <= 8)
+struct Big
+{
+  i64 a = 1;
+  i64 b = 2;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "too large for a box");
+  T* held = nullptr;
+};
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Number = i32;
+};
+template<typename T>
+struct Seat
+{
+  static_assert(sizeof(T) <= 8, "too large for a seat");
+  T* held = nullptr;
+};
+template<typename T>
+struct Tray
+{
+  static_assert(sizeof(T) <= 8, "too large for a tray");
+  T* held = nullptr;
+};
+template<typename T>
+i32 boxed(T value)
+{
+  struct Local
+  {
+    T own;
+  };
+  Box<Local> box;
+  (void)value;
+  return box.held == nullptr ? 1 : 0;
+}
+template<typename T>
+i32 numbered(T value)
+{
+  struct Local
+  {
+    T own;
+  };
+  typename Cell<Local>::Number number = 2;
+  (void)value;
+  return number;
+}
+i32 main()
+{
+  auto seated = [](auto value)
+  {
+    struct Local
+    {
+      decltype(value) own;
+    };
+    Seat<Local> seat;
+    (void)value;
+    return seat.held == nullptr ? 4 : 0;
+  };
+  i32 trays = 0;
+  for constexpr (typename T : types<Big, i32>)
+  {
+    struct Local
+    {
+      T own;
+    };
+    Tray<Local> tray;
+    trays += tray.held == nullptr ? 8 : 0;
+  }
+  return boxed(i32(1)) + boxed(Big()) + numbered(Big()) + numbered(i32(2)) + seated(i32(3)) + seated(Big()) + trays - 30;
+}

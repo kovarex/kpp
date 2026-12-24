@@ -1,0 +1,93 @@
+// spec: a static_assert on the size of a closure or of a class that a template's body declares is asked of its instances' alone, not of the template's own, in which a capture or a member of type T has no size: in a function template, a member function of a class template, a generic lambda, a lambda in another, and the body of a `for constexpr`
+// factorio: none; until 2026-12-24 a right program had the error "the closure of ... could not be laid out" or "the member own has an unknown type yet", in every kpp so far
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "too large for a box");
+  static constexpr i32 size = i32(sizeof(T));
+
+  T* held = nullptr;
+};
+
+template<typename T>
+i32 inFunction(T value)
+{
+  struct Local
+  {
+    T own;
+  };
+  auto get = [value] { return value; };
+  Box<decltype(get)> closure;
+  Box<Local> local;
+  return closure.held == nullptr && local.held == nullptr && get() == value ? closure.size * 10 + local.size : 0;
+}
+
+template<typename T>
+struct With
+{
+  i32 inMember(T value) const
+  {
+    auto get = [value, &this] { return value + this.more; };
+    auto alone = [value] { return value; };
+    Box<decltype(alone)> closure;
+    return closure.held == nullptr && get() == value + this.more ? closure.size : 0;
+  }
+
+  T more = T(1);
+};
+
+template<typename... Ts>
+i32 inLoop()
+{
+  i32 sizes = 0;
+  for constexpr (typename T : types<Ts...>)
+  {
+    struct Local
+    {
+      T own;
+    };
+    T value = T(3);
+    auto get = [value] { return value; };
+    Box<Local> local;
+    Box<decltype(get)> closure;
+    sizes = sizes * 100 + (local.held == nullptr && closure.held == nullptr && get() == value ? local.size * 10 + closure.size : 0);
+  }
+  return sizes;
+}
+
+i32 main()
+{
+  auto generic = [](auto value)
+  {
+    struct Local
+    {
+      decltype(value) own;
+    };
+    auto get = [value] { return value; };
+    auto nested = [value](auto other)
+    {
+      auto both = [value, other] { return i32(value) + i32(other); };
+      Box<decltype(both)> box;
+      return box.held == nullptr && both() == i32(value) + i32(other) ? box.size : 0;
+    };
+    Box<Local> local;
+    Box<decltype(get)> closure;
+    return local.held == nullptr && closure.held == nullptr && get() == value ? local.size * 100 + closure.size * 10 + nested(i16(1)) : 0;
+  };
+  i32 sizes = 0;
+  for constexpr (typename T : types<i8, i32>)
+  {
+    struct Local
+    {
+      T own;
+    };
+    Box<Local> box;
+    sizes = sizes * 10 + (box.held == nullptr ? box.size : 0);
+  }
+  std::println(inFunction(i32(1)), " ", inFunction(i64(2)));
+  std::println(With<i16>().inMember(i16(4)), " ", With<i64>().inMember(5));
+  std::println(inLoop<i16, i32, i64>());
+  std::println(generic(i32(6)), " ", generic(i16(7)));
+  std::println(sizes);
+  return 0;
+}

@@ -388,6 +388,7 @@ void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::
 bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& map, const std::unordered_set<Node*>& skip,
                    const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh, std::string& why)
 {
+  kept.global->takeOut(skip);
   // Names in the code carry numbers, not places: a lambda's closure its number in its file
   // (`f::__lambda_6c1f0e2a_1`), a local class or enumeration, an anonymous one and a class
   // specialization theirs (`f::Local@6c1f0e2a_3`, ClassDecl::number), a static local its number in its
@@ -3141,11 +3142,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // (What one of them found is looked for again too: the edit may have moved its place, or taken the instance's last use out.)
   if (!declarationsSame || global.hasInstanceErrors())
     global.forgetInstanceChecks();
-  // (or else what the checks of the class instances it dropped left to the code generator's layouts: an instance of the new
-  // closure, a type of its own of the same name, `Box<__lambda_1a806dfe_0>`, has its own, which layoutStaticAsserts would take
-  // for the old one's)
-  else if (!kept.droppedClasses.empty())
-    global.forgetInstanceChecksOf(kept.droppedClasses);
+  // (or else what the checks of the instances made of an old body's closures and classes left to the code generator's layouts:
+  // `Box<__lambda_1a806dfe_0>` of the new body's closure is another type of the same name)
+  else
+    global.forgetChecksOfTakenOut();
   kept.instancesCheckedBefore = global.instancesChecked();
   if (const std::string instance = global.undecidedInstanceError(!declarationsSame); !instance.empty())
   {

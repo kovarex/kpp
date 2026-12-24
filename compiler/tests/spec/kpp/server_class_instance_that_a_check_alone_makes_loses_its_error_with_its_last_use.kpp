@@ -1,0 +1,226 @@
+// spec: in a compile server, an instance of a class template that only the check of another instance makes (`decltype(Box<T>().value)` in an alias of Inner<T>, which Outer<T>'s alias names) is asked for by nothing once no code uses that other one: what its check found is no error of the program then, as in a build from scratch
+// steps: any
+// factorio: none; until 2026-12-24 the error stayed until a build from scratch, in every kpp so far
+//--- step: a pointer to it
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: the outer alias
+i32 main()
+{
+  typename Outer<i32>::Type number = 5;
+  std::println(number);
+  return 0;
+}
+// error: box.kpp:4: error: static assertion failed: "too large" (4 <= 2) (in Box<int32>)
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: the pointer again
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: the alias, the limit large enough
+i32 main()
+{
+  typename Outer<i32>::Type number = 5;
+  std::println(number);
+  return 0;
+}
+// expect: 5
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 4;
+//--- step: the limit too small
+i32 main()
+{
+  typename Outer<i32>::Type number = 5;
+  std::println(number);
+  return 0;
+}
+// error: box.kpp:4: error: static assertion failed: "too large" (4 <= 2) (in Box<int32>)
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: neither
+i32 main()
+{
+  std::println(limit);
+  return 0;
+}
+// expect: 2
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: the alias again
+i32 main()
+{
+  typename Outer<i32>::Type number = 5;
+  std::println(number);
+  return 0;
+}
+// error: box.kpp:4: error: static assertion failed: "too large" (4 <= 2) (in Box<int32>)
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: the limit large enough
+i32 main()
+{
+  typename Outer<i32>::Type number = 5;
+  std::println(number);
+  return 0;
+}
+// expect: 5
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+
+  T value = 1;
+};
+template<typename T>
+struct Inner
+{
+  using Type = decltype(Box<T>().value);
+};
+template<typename T>
+struct Outer
+{
+  using Type = typename Inner<T>::Type;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 4;

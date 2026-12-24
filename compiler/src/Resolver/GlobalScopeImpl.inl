@@ -239,7 +239,7 @@
     const FunctionDecl* inFunction = nullptr;                      // the instance's function body it is in: counts if emitted
     const void* unit = nullptr;                                    // the unit that met it (reportingUnit)
     bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts (forgetInstanceChecks)
-    const Ty* instanceTy = nullptr;                                // the class instance it checked then (forgetInstanceChecksOf)
+    const Ty* instanceTy = nullptr;                                // the class instance it checked then
   };
   std::vector<LayoutAssert> layoutAsserts;                          // (under checkerErrorsMutex) for the code generator
   // The code generator's class layouts of the last build (size, alignment): GlobalScope::setClassLayouts.
@@ -1522,8 +1522,6 @@
   // them keeps the count, any other forgets it (GlobalScope::forgetInstanceChecks), and those made since are checked.
   std::atomic<size_t> instanceChecksStanding{0};
   std::atomic<size_t> instancesChecked{0}; // (GlobalScope::instancesChecked)
-  // Those an edit dropped whose check's answers went with them (forgetInstanceChecksOf): checked again once one is made again.
-  std::vector<const Ty*> instancesToCheckAgain;
   std::atomic<bool> layoutAssertsFail{false}; // GlobalScope::layoutAssertFailed
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
@@ -1609,8 +1607,8 @@
   // of one is built from scratch.
   std::unordered_set<const Decl*> readByEnumerations; // (under ranOutsideMutex)
   // What else they read (GlobalScope::EnumeratorReads), by the enumeration: the classes measured (`Bytes = sizeof(Header)`) or
-  // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a value
-  // after an edit of Header, silently, in a switch, a template's argument, an array's bound.
+  // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a
+  // value after an edit of Header, silently, in a switch, a template's argument, an array's bound.
   std::mutex enumerationReadsMutex;
   std::unordered_map<const EnumDecl*, std::set<CollectedUse>> enumerationReads; // (under enumerationReadsMutex)
   // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads), and the bodies it
@@ -1623,14 +1621,19 @@
   std::unordered_set<const Decl*> ranOwnBodies; // (under ranOutsideMutex)
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
   std::unordered_set<const void*> enumsReadByLayouts; // (under membersOutsideMutex) see enumsLaidOutSink
-  // The classes and enumerations a compile server's edit took out of the program (GlobalScope::unindexClass: a class and those
-  // declared in it), which the names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes
-  // none of them for a name that finds nothing (wasTakenOut).
+  // The classes, enumerations and closures a compile server's edit took out of the program (GlobalScope::unindexClass: a class
+  // and those declared in it; takeOut: those of replaced bodies; localTypesOfCopy: those of an instance's old copy), which the
+  // names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes none of them for a name that
+  // finds nothing (wasTakenOut). Nor is an instance made of one checked (checkClassInstances).
   std::mutex takenOutMutex;
   std::unordered_set<const Decl*> takenOut; // (under takenOutMutex)
-  // The class instances a compile server's edit dropped (GlobalScope::dropUnusedInstances), whose types the type table keeps: no
-  // check of the instances checks one (checkInstanceStaticAsserts) unless it was made again since (GlobalScope::hasClassInstance).
-  std::unordered_set<const Ty*> droppedClassTypes; // (under takenOutMutex)
+  size_t takenOutForgotten = 0;             // (under takenOutMutex) how many there were at the last forgetChecksOfTakenOut
+  // What a body made anew for its arguments declares as it is written: the closures' types that the walk of a template gives its
+  // lambdas (a function template, a generic lambda, the body of a `for constexpr`), and the classes and enumerations of such a
+  // loop's body (a closure's Ty, a class's or an enumeration's declaration; under writtenTypesMutex). The program makes none of
+  // them, but those of the copies and the instances (madeAsWritten, below).
+  std::shared_mutex writtenTypesMutex;
+  std::unordered_set<const void*> writtenTypes;
   bool wasTakenOut(const Decl* d)
   {
     std::lock_guard lock(takenOutMutex);
