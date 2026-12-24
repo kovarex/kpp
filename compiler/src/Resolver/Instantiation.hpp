@@ -794,7 +794,11 @@
   // Whether the type of spec, an explicit specialisation, is function template f's for the arguments that spec writes, those
   // deduced from its type and the defaults of the others ([temp.deduct.decl]), which are args, when given: those of the
   // instance of f's class that spec names among them (`template<> template<> int Box<int>::put<float>(float)`).
-  bool specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args);
+  // found: those arguments, by their parameters, where it is.
+  bool specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args, Subst* found = nullptr);
+  // Whether d, a declaration outside the class of scope cls that qualifier names, is of one instance of that class template
+  // alone: none of d's own template parameters is in the qualifier's arguments (`Outer<f64>::`, not `Outer<T>::`).
+  bool ofOneInstance(const Decl* d, const QualifiedName& qualifier, const Scope* cls);
   // Whether explicit specialisation spec, whose type is f's, is another template's, more specialized than f ([temp.deduct.decl]
   // 2, [temp.func.order]): `template<> int size(int*)` specializes `size(T*)`, not `size(T)`.
   bool specializesAnother(FunctionDecl* f, FunctionDecl* spec);

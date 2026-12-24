@@ -1,0 +1,36 @@
+// spec: the specializations of a static data member template written outside its class, explicit and partial, are its specializations as those written in the class are ([temp.mem], [temp.expl.spec] 2): each instance has the value of the one that matches it, and what they name is looked up in the class.
+// found 2026-12-22 writing the error for definitions given twice: until then such a specialization was taken for the template's definition, and every instance had the primary's value, without a word (0 for each).
+struct Plain
+{
+  static constexpr i32 base = 10;
+  template<typename T> static constexpr i32 rank = 0;
+  template<typename T> static i32 made;
+  template<typename T, i32 N> static constexpr i32 pair = 1;
+  template<typename T> static i32 get() { return This::rank<T>; }
+};
+template<> constexpr i32 Plain::rank<f64> = 3;
+template<> constexpr i32 Plain::rank<i32> = This::base + 4;
+template<typename T> constexpr i32 Plain::rank<T *> = 5;
+template<typename T> i32 Plain::made = 6;
+template<> i32 Plain::made<f64> = 7;
+template<> i32 Plain::made<i32> = 8;
+template<typename T> constexpr i32 Plain::pair<T, 2> = 2;
+template<i32 N> constexpr i32 Plain::pair<f32, N> = N * 100;
+
+namespace ns
+{
+  struct Inner { template<typename T> static constexpr i32 rank = 0; };
+}
+template<> constexpr i32 ns::Inner::rank<f64> = 9;
+
+i32 main()
+{
+  std::println(Plain::rank<f64>, " ", Plain::rank<i32>, " ", Plain::rank<i32 *>, " ", Plain::rank<char>, " ", Plain::get<f64>());
+  std::println(Plain::made<f64>, " ", Plain::made<i32>, " ", Plain::made<char>);
+  Plain::made<f64> += 10;
+  std::println(Plain::made<f64>, " ", &Plain::made<f64> == &Plain::made<char>);
+  std::println(Plain::pair<f64, 1>, " ", Plain::pair<f64, 2>, " ", Plain::pair<f32, 7>);
+  std::println(ns::Inner::rank<f64>, " ", ns::Inner::rank<f32>);
+  static_assert(Plain::rank<f64> == 3);
+  return 0;
+}

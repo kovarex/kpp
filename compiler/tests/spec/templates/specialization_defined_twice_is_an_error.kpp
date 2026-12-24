@@ -1,0 +1,35 @@
+// spec: a specialization that says again what an earlier one says is an error at the second, as in C++ ([basic.def.odr] 1): one of a class template, a partial one with its parameters by their places, one of a function template, its arguments written or deduced, and one of a variable template.
+// found 2026-12-22 by Blender's first link: abseil, Eigen and lemon specialize a template for double and for long double, one type in kpp. Until then the first was taken without a word, or LLVM refused two functions of one name.
+// error: specialization_defined_twice_is_an_error.kpp:13: error: this specialization of Kind is defined twice (first at line 11)
+// error: specialization_defined_twice_is_an_error.kpp:14: error: this specialization of Kind is defined twice (first at line 12)
+// error: specialization_defined_twice_is_an_error.kpp:16: error: this specialization of Kind is defined twice (first at line 11)
+// error: specialization_defined_twice_is_an_error.kpp:21: error: this specialization of id is defined twice (first at line 20)
+// error: specialization_defined_twice_is_an_error.kpp:27: error: this specialization of rank is defined twice (first at line 25)
+// error: specialization_defined_twice_is_an_error.kpp:28: error: this specialization of rank is defined twice (first at line 26)
+// error: specialization_defined_twice_is_an_error.kpp:33: error: this specialization of put is defined twice (first at line 31)
+template<typename T, i32 N = 3> struct Kind { static i32 id() { return 0; } };
+template<> struct Kind<f64> { static i32 id() { return 1; } };
+template<i32 N> struct Kind<f64 *, N> { static i32 id() { return 2; } };
+template<> struct Kind<double, 3> { static i32 id() { return 3; } };
+template<i32 M> struct Kind<double *, M> { static i32 id() { return 4; } };
+using Real = f64;
+template<> struct Kind<Real, 1 + 2> { static i32 id() { return 5; } };
+template<> struct Kind<f64, 4> { static i32 id() { return 6; } };
+
+template<typename T> i32 id(T) { return 0; }
+template<> i32 id(f64) { return 1; }
+template<> i32 id<f64>(f64) { return 2; }
+template<> i32 id(f32) { return 3; }
+
+template<typename T> constexpr i32 rank = 0;
+template<> constexpr i32 rank<f64> = 1;
+template<typename T> constexpr i32 rank<T *> = 2;
+template<> constexpr i32 rank<double> = 3;
+template<typename U> constexpr i32 rank<U *> = 4;
+
+template<typename T> struct Box { template<typename U> i32 put(U) { return 0; } };
+template<> template<> i32 Box<f64>::put(i32) { return 1; }
+template<> template<> i32 Box<f32>::put(i32) { return 2; }
+template<> template<> i32 Box<f64>::put<i32>(i32) { return 3; }
+
+i32 main() { return 0; }

@@ -2841,6 +2841,31 @@ auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
                                               Impl::placeFrom(file, first->file, first->token) + ")");
 }
 
+auto GlobalScope::Impl::Walker::checkSaidOnce(Decl* d) -> void
+{
+  if (activeSubst || probing || !file || file->isImported || d->when)
+    return;
+  std::string what;
+  if (d->kind == NodeKind::FunctionDecl)
+  {
+    auto* f = static_cast<FunctionDecl*>(d);
+    const bool specialization = Impl::isFunctionSpecialization(f);
+    if (!f->body || f->condition || f->name.empty() || (f->name.parts.size() < 2 && !specialization))
+      return;
+    what = f->name.last().special == 3 ? std::string("this conversion operator")
+                                       : (specialization ? "this specialization of " : "the function ") + impl.namePartText(f->name.last());
+  }
+  else
+  {
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+    if (name.parts.size() != 1 || !name.last().hasTemplateArgs || (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition))
+      return;
+    what = "this specialization of " + impl.namePartText(name.last());
+  }
+  if (const Decl* first = impl.definedBefore(d))
+    impl.reportCheckerError(file, d->token, what + " is defined twice (first at " + Impl::placeFrom(file, first->file, first->token) + ")");
+}
+
 auto GlobalScope::Impl::Walker::checkArrayBounds(VariableDecl* v) -> void
 {
   if (probing || !file || file->isImported || (v->flags & DF_Typedef) || (inGenericTemplate() && !activeSubst) || undecidedBranches > 0)
@@ -21605,6 +21630,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         checkSpecializationNames(d, n);
         checkSpecializationConstants(d, n);
         checkVariableSpecializationDeducible(static_cast<VariableDecl*>(d));
+        checkSaidOnce(d);
       }
       break;
     case NodeKind::UsingAliasDecl:
@@ -21731,6 +21757,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         inSpecializationPattern = savedPattern;
         checkSpecializationConstants(c, c->name);
         checkSpecializationDeducible(c);
+        checkSaidOnce(c);
       }
       // The template arguments that name a friend, `friend class List<Shut::Belt>;`: names of the class that it is in.
       if (c->flags & DF_Friend)
@@ -21933,6 +21960,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         walkDeclaredCondition(f->explicitCondition, "implicit");
       }
       checkDefinedOnce(f);
+      checkSaidOnce(f);
       checkSpecializesTemplate(f);
       if (Impl::isFunctionSpecialization(f))
         checkSpecializationConstants(f, f->name);

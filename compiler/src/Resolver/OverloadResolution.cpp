@@ -5661,6 +5661,282 @@ auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* decl
   return false;
 }
 
+auto GlobalScope::Impl::definesAgain(FunctionDecl* a, FunctionDecl* b, Decl* cls) -> bool
+{
+  const uint32_t compared = DF_Const | DF_Volatile | DF_Constructor | DF_Destructor | DF_Conversion;
+  if (a->params.size() != b->params.size() || (a->flags & compared) != (b->flags & compared) || a->refQualifier != b->refQualifier)
+    return false;
+  if (a->parent == cls || b->parent == cls)
+  {
+    // (defined in its class and again outside it; a specialization for one instance is none of the template's member)
+    FunctionDecl* outside = a->parent == cls ? b : a;
+    FunctionDecl* inside = a->parent == cls ? a : b;
+    return outside->parent != cls && !(outside->flags & DF_Specialization) && typeAs(outside, inside) == matchedType(inside) &&
+           definesDeclaration(outside, inside, cls);
+  }
+  if (a->templateParams.size() != b->templateParams.size() || (a->flags & DF_Specialization) != (b->flags & DF_Specialization))
+    return false;
+  Subst of; // the class's arguments, of a specialization for one instance
+  if ((a->flags & DF_Specialization) && !effectiveParams(cls).empty())
+  {
+    auto instance = [&](FunctionDecl* f)
+    {
+      TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+      return specializedClassOf(f);
+    };
+    const Ty* written = instance(a);
+    if (!written || written != instance(b))
+      return false;
+    of = substFor(written);
+  }
+  Subst alike = of; // (b's own parameters as a's)
+  for (size_t i = 0; i < b->templateParams.size(); ++i)
+    alike.pairs.push_back({b->templateParams[i], types.param(a->templateParams[i])});
+  const Ty* type = declaredTypeOf(a, of.empty() ? nullptr : &of, 0);
+  const Ty* other = declaredTypeOf(b, of.empty() ? nullptr : &of, 0);
+  if (!a->templateParams.empty())
+  {
+    type = settledType(type);
+    other = settledType(substitute(other, alike));
+  }
+  return type && type == other && writtenDifference(a, cls, type, true) == writtenDifference(b, cls, type, true);
+}
+
+auto GlobalScope::Impl::repeatedFunctions(std::vector<FunctionDecl*>& definitions, const std::vector<FunctionDecl*>& templates, Decl* cls, Repeats& out)
+  -> void
+{
+  std::stable_sort(definitions.begin(), definitions.end(), declaredBefore);
+  std::map<std::vector<const void*>, FunctionDecl*> specialized; // by the template and its arguments
+  for (size_t i = 0; i < definitions.size(); ++i)
+  {
+    FunctionDecl* g = definitions[i];
+    if (!isFunctionSpecialization(g))
+    {
+      for (size_t k = 0; k < i; ++k)
+        if (!isFunctionSpecialization(definitions[k]) && definesAgain(definitions[k], g, cls))
+        {
+          out.emplace(g, definitions[k]);
+          break;
+        }
+      continue;
+    }
+    for (FunctionDecl* t : templates)
+    {
+      Subst args;
+      if (!specializationMatches(t, g, nullptr, &args) || (templates.size() > 1 && specializesAnother(t, g)))
+        continue;
+      std::vector<const void*> of{t, g->filePrivate ? g->file : nullptr};
+      if (cls)
+        for (Decl* p : effectiveParams(cls))
+          of.push_back(args.find(p));
+      for (Decl* p : t->templateParams)
+        of.push_back(args.find(p));
+      if (auto [first, added] = specialized.try_emplace(std::move(of), g); !added)
+        out.emplace(g, first->second);
+      break;
+    }
+  }
+}
+
+// Whether g defines a function of the program that no condition may leave out (definedBefore).
+static bool definesFunction(const FunctionDecl* g)
+{
+  return g->body && !g->when && !g->condition && !(g->flags & DF_Friend) && g->file && !g->file->isImported && !g->name.empty();
+}
+
+auto GlobalScope::Impl::repeatedMembers(Scope* cls, Repeats& out) -> void
+{
+  // (constructors, destructors and conversion functions have no symbol)
+  auto nameOf = [&](const FunctionDecl* g)
+  {
+    return uint64_t(functionSymbol(g->name)) << 32 | (g->flags & (DF_Constructor | DF_Destructor | DF_Conversion));
+  };
+  struct OfName
+  {
+    std::vector<FunctionDecl*> definitions, templates;
+  };
+  std::unordered_map<uint64_t, OfName> names;
+  for (FunctionDecl* g : cls->outOfLineMembers)
+    if (definesFunction(g))
+      names[nameOf(g)].definitions.push_back(g);
+  if (names.empty())
+    return;
+  if (cls->owner && cls->owner->kind == NodeKind::ClassDecl)
+    for (Decl* m : static_cast<ClassDecl*>(cls->owner)->members)
+    {
+      auto* g = m && m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
+      auto of = g && !g->name.empty() ? names.find(nameOf(g)) : names.end();
+      if (of == names.end())
+        continue;
+      if (!g->templateParams.empty())
+        of->second.templates.push_back(g);
+      // (one that is no template, in a class that is none, is checkDefinedOnce's)
+      if (definesFunction(g) && (!g->templateParams.empty() || !effectiveParams(cls->owner).empty()))
+        of->second.definitions.push_back(g);
+    }
+  for (auto& [name, of] : names)
+    if (of.definitions.size() > 1)
+      repeatedFunctions(of.definitions, of.templates, cls->owner, out);
+}
+
+auto GlobalScope::Impl::repeatedSpecializations(const std::vector<Entry>& entries, Repeats& out) -> void
+{
+  auto nameOf = [](const Decl* d) -> const QualifiedName*
+  {
+    return !d ? nullptr : d->kind == NodeKind::ClassDecl ? &static_cast<const ClassDecl*>(d)->name
+         : d->kind == NodeKind::VariableDecl             ? &static_cast<const VariableDecl*>(d)->name
+                                                         : nullptr;
+  };
+  Decl* primary = nullptr;
+  std::vector<Decl*> definitions;
+  for (const Entry& e : entries)
+  {
+    const QualifiedName* name = nameOf(e.decl);
+    if (!name || name->parts.size() != 1 || e.decl->when || !e.decl->file || e.decl->file->isImported)
+      continue;
+    if (!name->last().hasTemplateArgs)
+      primary = !e.decl->templateParams.empty() && !primary ? e.decl : primary;
+    else if (e.decl->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(e.decl)->isDefinition)
+      definitions.push_back(e.decl);
+  }
+  if (!primary || definitions.size() < 2)
+    return;
+  std::stable_sort(definitions.begin(), definitions.end(), declaredBefore);
+  struct Kept
+  {
+    Decl* d;
+    std::vector<const Ty*> args;
+    std::vector<bool> written; // (those compared as they are written)
+  };
+  std::unordered_map<std::string, std::vector<Kept>> alike;
+  auto what = [](const Ty* t) { return "=" + (t->kind == TyKind::Value ? std::string() : std::to_string(reinterpret_cast<uintptr_t>(t))) + ";"; }; // (values: sameArgumentFor)
+  for (Decl* d : definitions)
+  {
+    TokenScope tokenScope(d->file->tokens, d->file->text);
+    LocalStack own(d);
+    Subst ownParams;
+    WrittenNames names;
+    names.qualified = true;
+    names.placeParams(d->templateParams);
+    for (Decl* p : d->templateParams)
+    {
+      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+      ownParams.pairs.push_back({p, types.param(p)});
+    }
+    Expr* clause = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->requiresClause : static_cast<VariableDecl*>(d)->requiresClause;
+    std::string text = std::to_string(uint32_t(d->kind)) + (d->filePrivate ? "private " + std::to_string(d->file->index) + " " : std::string()) +
+                       names.ofParams(d->templateParams, 0) + names.of(clause);
+    TypeContext ctx = contextOf(d, own, nullptr);
+    Kept kept{d, {}, {}};
+    EarlierArguments earlier;
+    bool known = true;
+    Span<Node*> written = nameOf(d)->last().templateArgs;
+    for (size_t i = 0; known && i < written.size(); ++i)
+    {
+      // An argument that its parameters decide is compared as it is written, its parameters by their places, any other by what it
+      // is: `Map<f64, N>` and `Map<double, M>` are one, `Has<T, std::void_t<typename T::a>>` and one of `typename T::b` are two.
+      const Ty* t = templateArgument(written[i], parameterFor(primary, i), ctx, 0, earlier.get());
+      kept.written.push_back(written[i] && (written[i]->kind == NodeKind::PackType || mentionsBound(written[i], ownParams)));
+      known = kept.written.back() || (t && t->isKnown() && !mentionsUnknown(t));
+      text += kept.written.back() ? names.of(written[i]) : known ? what(t) : std::string();
+      earlier.add(parameterFor(primary, i), t);
+      kept.args.push_back(t);
+    }
+    if (!known)
+      continue;
+    if (d->templateParams.empty()) // (`Kind<f64>` beside `Kind<f64, 3>` of a template whose N is 3 by default)
+    {
+      appendDefaultPatterns(primary, kept.args, 0);
+      for (size_t i = written.size(); i < kept.args.size(); ++i)
+        text += what(kept.args[i]);
+    }
+    std::vector<Kept>& before = alike[text];
+    auto first = std::find_if(before.begin(), before.end(), [&](const Kept& k)
+    {
+      Subst params; // (d's as k's)
+      for (size_t i = 0; i < d->templateParams.size(); ++i)
+        params.pairs.push_back({d->templateParams[i], types.param(k.d->templateParams[i])});
+      bool same = k.args.size() == kept.args.size();
+      for (size_t i = 0; same && i < k.args.size(); ++i)
+      {
+        const Ty *a = k.args[i], *b = kept.args[i];
+        if (i >= kept.written.size() || !kept.written[i])
+          same = sameArgumentFor(parameterFor(primary, i), a, b);
+        else if (k.d->file != d->file && a && b && a->isKnown() && b->isKnown()) // (a file's private name is another in another file)
+          same = a == substitute(b, params);
+      }
+      return same;
+    });
+    if (first != before.end())
+      out.emplace(d, first->d);
+    else
+      before.push_back(std::move(kept));
+  }
+}
+
+auto GlobalScope::Impl::definedBefore(Decl* d) -> const Decl*
+{
+  RecordInto none(nullptr); // (as Walker::checkDefinedOnce)
+  std::array<const void*, 3> where{}; // what the answer is of: a class, or the entries of a name
+  auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+  Scope* cls = nullptr;
+  Lookup l;
+  if (f)
+  {
+    Scope* home = homeScope(f);
+    if (home && home->kind != ScopeKind::Namespace)
+      where[0] = cls = home;
+    else
+    {
+      // (what forEachDeclarationOf goes over: another file's private names are not among them)
+      Scope* lexical = lexicalScopeOf(f);
+      size_t i = 0;
+      for (Scope* s : {audienceHome(f), lexical, lexical && lexical->privateTo ? lexical->parent : nullptr})
+        where[i++] = s ? s->find(functionSymbol(f->name)) : nullptr;
+    }
+  }
+  else
+  {
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+    if (lookupAtDeclaration(d, name.last().symbol, l, 0, false))
+      where[0] = l.overloads;
+  }
+  if (where == std::array<const void*, 3>{})
+    return nullptr;
+  auto find = [&](const Repeats& repeats) -> const Decl*
+  {
+    auto it = repeats.find(d);
+    return it == repeats.end() ? nullptr : it->second;
+  };
+  {
+    std::lock_guard lock(repeatsMutex);
+    if (auto it = repeatsOf.find(where); it != repeatsOf.end())
+      return find(*it->second);
+  }
+  // (without the lock: what it types may wait for another thread's walk, which may ask this)
+  auto repeats = std::make_unique<Repeats>();
+  if (cls)
+    repeatedMembers(cls, *repeats);
+  else if (!f)
+    repeatedSpecializations(*l.overloads, *repeats);
+  else
+  {
+    std::vector<FunctionDecl*> definitions, templates;
+    forEachDeclarationOf(f, functionSymbol(f->name), [&](Decl* other)
+    {
+      auto* g = other && other->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(other) : nullptr;
+      if (g && !g->templateParams.empty())
+        templates.push_back(g);
+      else if (g && isFunctionSpecialization(g) && definesFunction(g))
+        definitions.push_back(g);
+    });
+    if (definitions.size() > 1)
+      repeatedFunctions(definitions, templates, nullptr, *repeats);
+  }
+  std::lock_guard lock(repeatsMutex);
+  return find(*repeatsOf.try_emplace(where, std::move(repeats)).first->second);
+}
+
 // Whether t names a member of a class that is no longer dependent and has no such member (what
 // substitute leaves of `typename OnlyIf<false, int>::type`), or a member of a type that is no class
 // (`typename T::type` with T = int): a substitution failure.
