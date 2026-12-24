@@ -1,0 +1,171 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program (docs/compile-speed.md, "What an edit builds again"): the parameters of a function template added by an edit, and of a lambda in an edited body, where a using-declaration names their type, `template<Kind K>`, or their concept, `template<Small T>`, also where a class elsewhere has the concept's name
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 1 2
+//--- file: a.kpp
+namespace lib
+{
+  enum class Kind : u8 { A, B, C };
+
+  template<typename T>
+  concept Small = sizeof(T) <= 2;
+}
+
+namespace other
+{
+  struct Small
+  {
+    i32 v = 0;
+  };
+}
+
+using lib::Kind;
+using lib::Small;
+
+i32 first()
+{
+  return 1;
+}
+
+i32 second()
+{
+  return 2;
+}
+//--- step: two function templates added and called
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 112 2
+//--- file: a.kpp
+namespace lib
+{
+  enum class Kind : u8 { A, B, C };
+
+  template<typename T>
+  concept Small = sizeof(T) <= 2;
+}
+
+namespace other
+{
+  struct Small
+  {
+    i32 v = 0;
+  };
+}
+
+using lib::Kind;
+using lib::Small;
+
+template<Kind K>
+i32 kindValue()
+{
+  return i32(K) + 10;
+}
+
+template<Small T>
+i32 bytes(T)
+{
+  return i32(sizeof(T)) * 100;
+}
+
+i32 first()
+{
+  return kindValue<Kind::C>() + bytes(i8(3));
+}
+
+i32 second()
+{
+  return 2;
+}
+//--- step: the lambda
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 112 21
+//--- file: a.kpp
+namespace lib
+{
+  enum class Kind : u8 { A, B, C };
+
+  template<typename T>
+  concept Small = sizeof(T) <= 2;
+}
+
+namespace other
+{
+  struct Small
+  {
+    i32 v = 0;
+  };
+}
+
+using lib::Kind;
+using lib::Small;
+
+template<Kind K>
+i32 kindValue()
+{
+  return i32(K) + 10;
+}
+
+template<Small T>
+i32 bytes(T)
+{
+  return i32(sizeof(T)) * 100;
+}
+
+i32 first()
+{
+  return kindValue<Kind::C>() + bytes(i8(3));
+}
+
+i32 second()
+{
+  auto value = []<Kind K>(auto n) { return i32(K) + n; };
+  return value.template operator()<Kind::B>(20);
+}
+//--- step: taken out again
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 1 2
+//--- file: a.kpp
+namespace lib
+{
+  enum class Kind : u8 { A, B, C };
+
+  template<typename T>
+  concept Small = sizeof(T) <= 2;
+}
+
+namespace other
+{
+  struct Small
+  {
+    i32 v = 0;
+  };
+}
+
+using lib::Kind;
+using lib::Small;
+
+i32 first()
+{
+  return 1;
+}
+
+i32 second()
+{
+  return 2;
+}

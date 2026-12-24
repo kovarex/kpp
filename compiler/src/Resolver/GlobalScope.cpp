@@ -413,19 +413,12 @@ void GlobalScope::finishIndex()
     for (auto& [audience, own] : impl->audienceScopes)
       impl->sortEntries(own, ordered, true);
   }
-  impl->collectTemplateParamNames(&impl->root);
-  for (auto& [file, own] : impl->privateScopes)
-    impl->collectTemplateParamNames(own);
-  for (auto& [file, own] : impl->namespacePrivateScopes)
-    impl->collectTemplateParamNames(own);
-  for (auto& [audience, own] : impl->audienceScopes)
-    impl->collectTemplateParamNames(own);
+  impl->collectTemplateParamNames();
   for (auto& [f, context] : impl->deferredFunctions)
-    for (Decl* p : f->templateParams)
-      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(f), f->templateParams);
+    impl->noteOpenParams(f->templateParams, impl->lexicalScopeOf(f));
   for (auto& [v, context] : impl->deferredVariables)
-    for (Decl* p : v->templateParams)
-      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
+    impl->noteOpenParams(v->templateParams, context);
+  impl->classifyOpenParams();
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
@@ -530,22 +523,13 @@ void GlobalScope::finishIndex()
     impl->sortEntries(own, seen);
   for (auto& [audience, own] : impl->audienceScopes)
     impl->sortEntries(own, seen);
-  impl->collectTemplateParamNames(&impl->root);
-  // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
-  // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
-  // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
-  for (auto& [file, own] : impl->privateScopes)
-    impl->collectTemplateParamNames(own);
-  for (auto& [file, own] : impl->namespacePrivateScopes)
-    impl->collectTemplateParamNames(own);
-  for (auto& [audience, own] : impl->audienceScopes)
-    impl->collectTemplateParamNames(own);
+  impl->collectTemplateParamNames();
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
   // until 2026-12-01 First stayed a type parameter constrained by E.
   for (auto& [v, context] : templateVariables)
-    for (Decl* p : v->templateParams)
-      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
+    impl->noteOpenParams(v->templateParams, context);
+  impl->classifyOpenParams();
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
@@ -653,6 +637,7 @@ void GlobalScope::finishIndex()
     for (LambdaExpr* l : file->templateLambdas)
       impl->classifyLambdaTemplateParams(l);
   impl->lambdaFiles.clear();
+  impl->namedAs = {}; // (what a compile server's build adds is told by its lookup)
   // A later declaration of an extern "C" function with its parameter types is that function, with
   // C linkage; an overload (`float sqrtf2(float)` beside C's `double sqrtf2(double)`) is not.
   for (auto& [c, e] : impl->externCRedeclarations)

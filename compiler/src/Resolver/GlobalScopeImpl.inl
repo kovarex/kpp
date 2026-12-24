@@ -517,9 +517,62 @@
   DraftShard tagShards[draftShardCount];
   std::deque<NamePart> tagNames; // their names' storage (under draftStorageMutex)
   std::unordered_set<uint32_t> templateParamNames;
+  // What each name is declared as anywhere in the program, by its symbol, while finishIndex runs (collectTemplateParamNames).
+  enum : uint8_t { NAMED_Type = 1, NAMED_Concept = 2 };
+  std::vector<uint8_t> namedAs;
+  // The template parameters that the parser left open (classifyTemplateParam), for classifyOpenParams: the scope that the name
+  // of the type or of the concept is looked up from, and the parameters of the same list.
+  struct OpenParam
+  {
+    TemplateParamDecl* param;
+    Scope* scope;
+    Span<Decl*> siblings;
+  };
+  std::vector<OpenParam> openParams;
 
+  void noteOpenParams(Span<Decl*> params, Scope* scope)
+  {
+    for (Decl* d : params)
+    {
+      auto* p = static_cast<TemplateParamDecl*>(d);
+      if (!p->innerParams.empty() || (p->isType && p->valueType))
+        openParams.push_back({p, scope, params});
+      else if (p->isType)
+        noteNamed(p->name, NAMED_Type); // (`template<typename E> struct Bits { template<E Mask> struct Id; };`)
+    }
+  }
+
+  void noteNamed(uint32_t symbol, uint8_t as)
+  {
+    if (symbol < namedAs.size())
+      namedAs[symbol] |= as;
+  }
+
+  // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
+  // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
+  // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
+  void collectTemplateParamNames()
+  {
+    namedAs.resize(symbols.size());
+    collectTemplateParamNames(&root);
+    for (auto& [file, own] : privateScopes)
+      collectTemplateParamNames(own);
+    for (auto& [file, own] : namespacePrivateScopes)
+      collectTemplateParamNames(own);
+    for (auto& [audience, own] : audienceScopes)
+      collectTemplateParamNames(own);
+  }
+
+  // What scope and the scopes inside it declare: the names of the template parameters, those left open, and each name that is a
+  // type's or a concept's.
   void collectTemplateParamNames(Scope* scope)
   {
+    auto collect = [&](const Decl* d)
+    {
+      for (Decl* p : d->templateParams)
+        templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
+      noteOpenParams(d->templateParams, scope);
+    };
     for (Decl* p : scope->templateParams)
       templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
     // A class's constructors and conversion functions are no names of its scope (they are reached
@@ -528,26 +581,49 @@
     if (scope->kind == ScopeKind::Class && scope->owner && scope->owner->kind == NodeKind::ClassDecl)
       for (Decl* m : static_cast<ClassDecl*>(scope->owner)->members)
         if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Conversion)))
-          for (Decl* p : m->templateParams)
-          {
-            templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-            classifyTemplateParam(static_cast<TemplateParamDecl*>(p), scope, m->templateParams);
-          }
+          collect(m);
     for (uint32_t i = 0; i < scope->shardCount; ++i)
       for (auto& [sym, entries] : scope->shards[i].map)
         for (const Entry& e : entries)
         {
-          for (Decl* p : e.decl->templateParams)
-          {
-            templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-            classifyTemplateParam(static_cast<TemplateParamDecl*>(p), scope, e.decl->templateParams);
-          }
+          if (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl || e.decl->kind == NodeKind::UsingAliasDecl ||
+              (e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Typedef)))
+            noteNamed(sym, NAMED_Type);
+          else if (conceptOf(e.decl))
+            noteNamed(sym, NAMED_Concept);
+          collect(e.decl);
           if (e.scope && e.scope != scope)
             collectTemplateParamNames(e.scope); // not a local class's own name in its scope
         }
     for (FunctionDecl* f : scope->outOfLineMembers)
-      for (Decl* p : f->templateParams)
-        classifyTemplateParam(static_cast<TemplateParamDecl*>(p), lexicalScopeOf(f), f->templateParams);
+      noteOpenParams(f->templateParams, lexicalScopeOf(f));
+  }
+
+  // Tells the parameters left open apart, by their names alone (constantByName) all that these tell, before any lookup: one that
+  // goes through a class's bases makes instances, whose argument for a parameter not told yet keeps a type of its own, an i32 1
+  // for `usize N = 1`, and so another class than the instance made later. Until 2026-12-24 each was looked up, by the order of a
+  // hash table: `struct User : Space<i64> { template<Mode M> i32 number() const; };`, with `template<typename T, usize N = 1>
+  // struct Space : Holder<T>`, derived from no Space<i64> where its M came first (std::isBaseOf<Space<i64>, User> false),
+  // silently, and in some runs only. The others are looked up in the order of their declarations.
+  void classifyOpenParams()
+  {
+    std::erase_if(openParams, [&](const OpenParam& o) { return classifyTemplateParam(o.param, o.scope, o.siblings, {}, true); });
+    std::stable_sort(openParams.begin(), openParams.end(), [](const OpenParam& a, const OpenParam& b) { return declaredBefore(a.param, b.param); });
+    for (const OpenParam& o : openParams)
+      classifyTemplateParam(o.param, o.scope, o.siblings);
+    openParams.clear();
+  }
+
+  // Whether a parameter whose type or concept is written so is a constant one, where the names of the program's types and concepts
+  // tell it wherever the name is found: no concept has the name, or no type has it. Nothing otherwise, nor once the index is
+  // finished (namedAs is empty then).
+  std::optional<bool> constantByName(const QualifiedName& name) const
+  {
+    const uint32_t symbol = name.last().symbol;
+    const uint8_t as = symbol < namedAs.size() ? namedAs[symbol] : 0;
+    if (as)
+      return as == (NAMED_Type | NAMED_Concept) ? std::nullopt : std::optional<bool>(as == NAMED_Type);
+    return !namedAs.empty() && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(symbol) ? std::optional<bool>(true) : std::nullopt;
   }
 
   // `template<Kind K>`: the parser cannot tell a constant parameter of a named type from a
@@ -557,7 +633,8 @@
   // parameter constrained by Box<2>, and a call giving it an object did not resolve), and a class
   // template named without arguments, a placeholder for a deduced class type (`template<FixedString S>`).
   // around: the parameter whose own list p is in, for a template template parameter's (siblings: those of that list).
-  void classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings, const std::vector<Decl*>& around = {})
+  // byNameAlone: without a lookup. Whether p is told.
+  bool classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings, const std::vector<Decl*>& around = {}, bool byNameAlone = false)
   {
     // `template<template<typename, Kind K> typename Store>`: K as a parameter of any template is told. (Until 2026-12-24 none
     // was, and nothing asked.)
@@ -570,46 +647,60 @@
           break;
         outer.push_back(sibling);
       }
+      bool told = true;
       for (Decl* inner : p->innerParams)
-        classifyTemplateParam(static_cast<TemplateParamDecl*>(inner), scope, p->innerParams, outer);
-      return;
+        told = classifyTemplateParam(static_cast<TemplateParamDecl*>(inner), scope, p->innerParams, outer, byNameAlone) && told;
+      return told;
     }
     if (!p->isType || !p->valueType || p->valueType->kind != NodeKind::NamedType)
-      return;
+      return true;
     const QualifiedName& name = static_cast<NamedType*>(p->valueType)->name;
     if (name.empty())
-      return;
-    // `template<typename T, T V>`: an earlier type parameter of the same list.
-    if (name.parts.size() == 1 && !name.last().hasTemplateArgs)
+      return true;
+    // `template<typename T, T V>`: an earlier type parameter of the same list. `template<typename T, T::Size S>`: a type that its
+    // argument declares, whatever concept has that name, for a concept is no class's.
+    auto names = [&](Decl* earlier)
     {
-      auto names = [&](Decl* earlier)
-      {
-        auto* s = static_cast<TemplateParamDecl*>(earlier);
-        return s->isType && s->name == name.parts[0].symbol;
-      };
-      bool ofEarlier = std::any_of(around.begin(), around.end(), names);
-      for (size_t i = 0; i < siblings.size() && siblings[i] != p; ++i)
-        ofEarlier |= names(siblings[i]);
-      if (ofEarlier)
-      {
-        p->isType = false;
-        return;
-      }
+      auto* s = static_cast<TemplateParamDecl*>(earlier);
+      return s->isType && s->name == name.parts[0].symbol;
+    };
+    bool ofEarlier = std::any_of(around.begin(), around.end(), names);
+    for (size_t i = 0; i < siblings.size() && siblings[i] != p; ++i)
+      ofEarlier |= names(siblings[i]);
+    if (ofEarlier)
+    {
+      p->isType = false;
+      return true;
     }
+    if (const std::optional<bool> constant = constantByName(name))
+    {
+      p->isType = !*constant;
+      return true;
+    }
+    if (byNameAlone)
+      return false;
     const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
-    Lookup l = lookupQualified(name, scope, &ofParameter, 0);
-    Decl* d = l.decl;
+    Decl* d = throughUsing(lookupQualified(name, scope, &ofParameter, 0).decl, 0);
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
       p->isType = false;
     // A type parameter of a template around this one, `template<typename E> struct Bits { template<E Mask> struct Id; };`
     // (Unreal's FBitManip::FRepMask). Until 2026-12-22 a type parameter constrained by E: `Id<5>` was "a template argument
     // for Id's Mask, a type parameter, is a value", and Mask an int whatever E is before that was an error.
+    // So is `TT<i8>`, or `TT<i8>::Kind`, of a template template parameter TT.
     else if (d && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
-             static_cast<TemplateParamDecl*>(d)->innerParams.empty())
+             (name.parts.size() > 1 || name.last().hasTemplateArgs || static_cast<TemplateParamDecl*>(d)->innerParams.empty()))
       p->isType = false;
     else if (!d && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(name.parts[0].symbol))
       p->isType = false; // `template<typename T, size_t N>`: size_t is a type by its name
+    else if (!d && name.parts.size() > 1) // `template<typename T, Traits<T>::Kind K>`, whose specializations alone declare Kind
+    {
+      QualifiedName qualifier = name;
+      --qualifier.parts.count;
+      const Decl* of = throughUsing(lookupQualified(qualifier, scope, &ofParameter, 0).decl, 0);
+      p->isType = !of || of->kind == NodeKind::NamespaceDecl;
+    }
+    return true;
   }
 
   // A lambda's template parameters (`[]<u32 N>`, `[]<class T, T V>`), as a function template's: its scope, the function's

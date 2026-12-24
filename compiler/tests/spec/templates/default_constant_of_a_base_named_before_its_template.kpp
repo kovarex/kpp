@@ -1,0 +1,94 @@
+// spec: the instance that a class derives from is the one its name writes everywhere else, whichever of the two the program declares first: `Space<i64>` of `template<typename T, usize N = 1> struct Space`, whose N is a usize, for std::isBaseOf, for an overload that takes it, for its own code and for a class that a member template's `template<Mode M>` looks Mode up through
+// factorio: none; until 2026-12-24 the index told what each template's parameters are in the order of a hash table, looking `Mode` up through User's base `Space<i64>` before N was told: that base's N was an i32 1, another class than Space<i64>, silently: std::isBaseOf<Space<i64>, User> was false (and in some runs only, where the two were in another order)
+enum class Mode : u8 { Slow, Fast };
+
+template<typename T>
+struct Holder
+{
+  T held = T();
+};
+
+struct FirstUser : First<i64>
+{
+  template<Mode M>
+  i32 number() const { return i32(M); }
+};
+
+template<typename T, usize N = 1>
+struct First : Holder<T>
+{
+  i32 size() const { return i32(sizeof(N)); }
+};
+
+struct SecondUser : Second<i64>
+{
+  template<Mode M>
+  i32 number() const { return i32(M); }
+};
+
+template<typename T, i64 N = 2, u8 K = 3>
+struct Second : Holder<T>
+{
+  i32 size() const { return i32(sizeof(N) * 10 + sizeof(K)); }
+};
+
+class ThirdUser : public Third<i32>
+{
+public:
+  template<Mode M>
+  i32 number() const { return i32(M); }
+};
+
+template<typename T, usize N = 4>
+class Third : public Holder<T>
+{
+public:
+  T* begin() { return &this.items[0]; }
+  T* end() { return this.begin() + N; }
+
+private:
+  T items[N] = {};
+};
+
+struct FourthUser : Fourth<i16>
+{
+  template<Mode M>
+  i32 number() const { return i32(M); }
+};
+
+template<typename T, usize N = sizeof(T)>
+struct Fourth : Holder<T>
+{
+  using Same = Fourth<T, 2>;
+};
+
+template<typename T>
+i32 chosen(const T&) { return 0; }
+
+i32 chosen(const First<i64>&) { return 1; }
+i32 chosen(const Second<i64>&) { return 2; }
+i32 chosen(const Third<i32>&) { return 3; }
+i32 chosen(const Fourth<i16>&) { return 4; }
+
+i32 main()
+{
+  std::println(std::isBaseOf<First<i64>, FirstUser>, " ", std::isBaseOf<First<i64, 1>, FirstUser>, " ",
+               std::isSame<First<i64>, First<i64, 1>>);
+  std::println(std::isBaseOf<Second<i64>, SecondUser>, " ", std::isBaseOf<Second<i64, 2, 3>, SecondUser>, " ",
+               std::isBaseOf<Second<i64, 2>, SecondUser>);
+  std::println(std::isBaseOf<Third<i32>, ThirdUser>, " ", std::isBaseOf<Third<i32, 4>, ThirdUser>, " ",
+               std::isBaseOf<Third<i32, 5>, ThirdUser>);
+  std::println(std::isBaseOf<Fourth<i16>, FourthUser>, " ", std::isBaseOf<FourthUser::Same, FourthUser>, " ",
+               std::isSame<FourthUser::Same, Fourth<i16>>);
+  const First<i64>& first = FirstUser();
+  Second<i64>* second = new SecondUser();
+  ThirdUser third;
+  for (i32& item : third)
+    item += 7;
+  std::println(chosen(first), " ", chosen(*second), " ", chosen(static_cast<Third<i32>&>(third)), " ",
+               chosen(static_cast<const Fourth<i16>&>(FourthUser())));
+  std::println(first.size(), " ", second->size(), " ", *third.begin(), " ", i32(third.end() - third.begin()));
+  std::println(FirstUser().number<Mode::Fast>(), " ", SecondUser().number<Mode::Slow>(), " ", third.number<Mode::Fast>(), " ",
+               FourthUser().number<Mode::Fast>());
+  delete second;
+}

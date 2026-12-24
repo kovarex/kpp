@@ -152,10 +152,11 @@ Clang's model, one file at a time with every name declared before its use, canno
     `Integral<decltype((t.size()))>`), and a nested requirement (`requires sizeof(T) <= 2;`) must evaluate to true.
   - A type-constraint names a concept ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable
     template, a function or, in a compound requirement, a type is an error, as C++'s "expected concept name"; a
-    template parameter's type name is a constant parameter of that type (`template<Mode M>`). The library's SameAs,
-    DerivedFrom, ConvertibleTo, EqualityComparable, Integral, SignedIntegral, UnsignedIntegral, FloatingPoint,
-    Invocable, RegularInvocable and Predicate are concepts, defined as C++'s `<concepts>` defines them, so that they
-    subsume one another as there.
+    template parameter's type name is a constant parameter of that type (`template<Mode M>`). What a class declares is
+    never a concept, so `template<typename T, T::Size S>` needs no `typename`, whatever concept is named Size too
+    ([temp.res.general] 4). The library's SameAs, DerivedFrom, ConvertibleTo, EqualityComparable, Integral,
+    SignedIntegral, UnsignedIntegral, FloatingPoint, Invocable, RegularInvocable and Predicate are concepts, defined as
+    C++'s `<concepts>` defines them, so that they subsume one another as there.
 - **Deduction from several arguments:** a template parameter that two arguments deduce gets the same type from
   each, else the template is no candidate ([temp.deduct.type] 2): `f(1, 2.5)` of `template<class T> f(T, T)` takes
   another overload or has none.

@@ -1,0 +1,105 @@
+// spec: `template<Kind K>` is a constant of the type Kind where a using-declaration names Kind, a namespace's or a class's, where a base of the class declares it, and where it is a member of an earlier parameter's argument, `template<typename T, T::Size S>` ([temp.res.general] 4: no `typename` needed); a concept that a using-declaration names constrains a type, also where a class somewhere else has the concept's name
+// factorio: none; until 2026-12-24 such a parameter was taken for a type that meets a concept: "a template argument for Holder's K, a type parameter, is an enumerator"
+namespace lib
+{
+  enum class Kind : u8 { A, B, C };
+  using Wide = i64;
+
+  template<typename T>
+  concept Small = sizeof(T) <= 2;
+
+  struct Shape
+  {
+    enum class Side : u8 { Left, Right };
+  };
+}
+
+namespace other
+{
+  struct Small
+  {
+    i32 v = 0;
+  };
+
+  template<Small S>
+  i32 value() { return S.v; }
+}
+
+using lib::Kind;
+using lib::Wide;
+using lib::Small;
+
+template<Kind K>
+struct Holder
+{
+  static constexpr Kind kind = K;
+};
+
+template<Wide W>
+struct Row
+{
+  static constexpr i32 size = i32(sizeof(W));
+};
+
+template<Kind K>
+i32 number() { return i32(K); }
+
+template<Small T>
+i32 bytes(T) { return i32(sizeof(T)); }
+
+i32 bytes(i64) { return 100; }
+
+struct Base
+{
+  enum class Inner : u8 { X, Y };
+  using Long = i64;
+};
+
+struct Derived : Base
+{
+  template<Inner I>
+  i32 inner() const { return i32(I); }
+
+  template<Long L = 5>
+  struct In
+  {
+    static constexpr i32 size = i32(sizeof(L));
+  };
+};
+
+struct Boxed : lib::Shape
+{
+  using lib::Shape::Side;
+
+  template<Side S>
+  i32 side() const { return i32(S); }
+};
+
+struct Machine
+{
+  enum class State : u8 { Off, On };
+  using Size = i64;
+};
+
+template<typename T, T::Size S = 300>
+struct Sized
+{
+  static constexpr i32 size = i32(sizeof(S));
+  static constexpr i64 value = S;
+};
+
+template<typename T, T::State S>
+i32 state() { return i32(S); }
+
+template<typename T, T::Size S>
+i64 above() { return S + 2147483647; }
+
+i32 main()
+{
+  std::println(i32(Holder<Kind::C>::kind), " ", Row<3>::size, " ", number<Kind::B>(), " ", bytes(i8(1)), " ",
+               bytes(i64(1)), " ", other::value<other::Small{7}>());
+  std::println(Derived().inner<Derived::Inner::Y>(), " ", Derived::In<>::size, " ", Derived::In<4>::size, " ",
+               Boxed().side<Boxed::Side::Right>());
+  std::println(Sized<Machine>::size, " ", Sized<Machine>::value, " ", Sized<Machine, 7>::size, " ",
+               state<Machine, Machine::State::On>(), " ", above<Machine, 1>());
+}
