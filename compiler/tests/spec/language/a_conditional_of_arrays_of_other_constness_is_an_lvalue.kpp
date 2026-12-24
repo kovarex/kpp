@@ -1,0 +1,63 @@
+// spec: [expr.cond] 4, [conv.qual] 3 — of two arrays, one of const elements, the conditional is an lvalue of the const array, whichever comes first; of two pointers to arrays, or pointers to pointers, whose pointees differ in their qualifiers, it is their composite pointer type, which they are compared as too
+// found by converting Blender: `first ? pose->mat : eval_pose->mat` of a `float[4][4]` and a const one had the first one's type, and "a pointer (const float[4]*) does not convert to float[4]*"
+struct Bone
+{
+  f32 matrix[4][4];
+  f32 head[3];
+};
+
+i32 kind(f32 (*)[4]) { return 1; }
+i32 kind(const f32 (*)[4]) { return 2; }
+i32 kind(f32 *) { return 3; }
+i32 kind(const f32 *) { return 4; }
+
+template<typename T> constexpr i32 which = 0;
+template<> constexpr i32 which<const f32 (&)[4][4]> = 1;
+template<> constexpr i32 which<f32 (&)[4][4]> = 2;
+template<> constexpr i32 which<const f32 (&)[3]> = 3;
+template<> constexpr i32 which<const i32 *const *> = 4;
+template<> constexpr i32 which<const volatile i32 *> = 5;
+template<> constexpr i32 which<const i32 *const *const *> = 6;
+
+f32 use(bool first, Bone *a, const Bone *b)
+{
+  std::println(kind(first ? a->matrix : b->matrix), " ", kind(first ? b->matrix : a->matrix), " ", kind(first ? a->head : b->head), " ", kind(first ? a->matrix : a->matrix));
+  std::println(which<decltype(first ? a->matrix : b->matrix)>, " ", which<decltype(first ? b->matrix : a->matrix)>, " ", which<decltype(first ? a->matrix : a->matrix)>, " ",
+               which<decltype(first ? a->head : b->head)>);
+  std::println(sizeof(first ? a->matrix : b->matrix), " ", sizeof(first ? a->head : b->head));
+  const f32 (*rows)[4] = first ? a->matrix : b->matrix;
+  const f32 *head = first ? a->head : b->head;
+  const f32 (&whole)[4][4] = first ? a->matrix : b->matrix;
+  std::println(&whole == &(first ? b->matrix : a->matrix), " ", &whole == (first ? &a->matrix : &b->matrix));
+  return rows[1][2] + head[1] + whole[2][3];
+}
+
+i32 main()
+{
+  Bone a{}, b{};
+  for (i32 i = 0; i < 4; ++i)
+    for (i32 k = 0; k < 4; ++k)
+    {
+      a.matrix[i][k] = f32(10 * i + k);
+      b.matrix[i][k] = f32(100 * i + 10 * k);
+    }
+  a.head[1] = 1000;
+  b.head[1] = 2000;
+  std::println(use(true, &a, &b));
+  std::println(use(false, &a, &b));
+  bool first = a.matrix[0][0] == 0;
+  i32 x = 5;
+  const i32 y = 6;
+  i32 *px = &x;
+  const i32 *py = &y;
+  i32 **ppx = &px;
+  const i32 *const *ppy = &py;
+  const i32 **ppz = &py;
+  i32 ***pppx = &ppx;
+  const i32 *const **pppy = &ppy;
+  std::println(**(first ? ppx : ppy), " ", **(first ? ppy : ppx), " ", **(first ? ppx : ppz), " ", **(first ? ppz : ppx), " ", ***(first ? pppx : pppy));
+  std::println(which<decltype(first ? ppx : ppy)>, " ", which<decltype(first ? ppz : ppx)>, " ", which<decltype(first ? pppx : pppy)>, " ", ppx == ppy, " ", ppx != ppz);
+  volatile i32 *pv = &x;
+  std::println(which<decltype(first ? pv : py)>, " ", *(first ? pv : py));
+  return 0;
+}

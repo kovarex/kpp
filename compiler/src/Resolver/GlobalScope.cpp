@@ -3685,6 +3685,8 @@ bool GlobalScope::converts(const Ty* from, const Ty* to)
   return from && to && impl->conversionRank(from, to) < Impl::NotViable;
 }
 
+const Ty* GlobalScope::compositePointer(const Ty* a, const Ty* b) { return a && b ? impl->compositePointer(a, b) : nullptr; }
+
 std::optional<bool> GlobalScope::aggregateClass(const Ty* t) { return impl->aggregateClass(t); }
 
 bool GlobalScope::isExplicit(FunctionDecl* f, const TemplateArgs& args)
