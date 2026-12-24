@@ -1,0 +1,357 @@
+// spec: a compile server's builds after edits that take out the one use of a class template's instance whose static_assert fails, where code generation alone lays the instance out (its size asked for, a constant that holds its size, a pointer to it moved): the error goes with the use (until 2026-12-24 it stayed until the compile server started anew)
+//--- step: none of them
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 1);
+  return 0;
+}
+// expect: 8 4 1
+//--- step: the size of an instance
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", sizeof(Boxed<Pair>));
+  return 0;
+}
+// error: .kpp:9: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+//--- step: its size not asked for
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 2);
+  return 0;
+}
+// expect: 8 4 2
+//--- step: a constant of another instance that holds it
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", Limit<Pair>::SIZE);
+  return 0;
+}
+// error: .kpp:9: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+//--- step: the constant not read
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 3);
+  return 0;
+}
+// expect: 8 4 3
+//--- step: a pointer moved by it
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+i64 other(const Boxed<Pair>* p) { return i64(p + 1) - i64(p); }
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 3);
+  return 0;
+}
+// error: .kpp:9: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+//--- step: the pointer gone
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 3);
+  return 0;
+}
+// expect: 8 4 3
+//--- step: an instance whose check the checker itself decides
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", sizeof(Short<i64>));
+  return 0;
+}
+// error: .kpp:16: error: static assertion failed: T(1) != 1 || sizeof(T) <= 4 (in Short<int64>)
+//--- step: its size not asked for, a line above
+// (a line above)
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 4);
+  return 0;
+}
+// expect: 8 4 4
+//--- step: all of them
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+i64 other(const Boxed<Pair>* p) { return i64(p + 1) - i64(p); }
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", sizeof(Boxed<Pair>) + sizeof(Short<i64>) + Limit<Pair>::SIZE);
+  return 0;
+}
+// error: .kpp:9: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+// error: .kpp:16: error: static assertion failed: T(1) != 1 || sizeof(T) <= 4 (in Short<int64>)
+//--- step: none, and a limit that all keep
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 16);
+  T value = T();
+};
+
+template<typename T>
+struct Short
+{
+  static_assert(T(1) != 1 || sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 SIZE = i32(sizeof(Boxed<T>));
+};
+
+i32 main()
+{
+  std::println(sizeof(Boxed<i64>), " ", sizeof(Short<i32>), " ", 5);
+  return 0;
+}
+// expect: 8 4 5

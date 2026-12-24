@@ -1,0 +1,308 @@
+// spec: a compile server's builds after edits whose new code asks for what only codegen had asked for until then: a constant that the code before them only read, now named by a static_assert, an array's size or a template argument, and the function template's instances its initializer runs. They are taken over as codegen checked them, and the build is one from the kept program (until 2026-12-22 each such edit was a build from scratch)
+// steps: incremental
+//--- step: constants that the code only reads
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 34 68
+//--- step: one named by a static_assert
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+static_assert(LIMIT == 8);
+
+i32 main()
+{
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 34 68
+//--- step: one that runs a function template
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+static_assert(LIMIT < LARGE);
+
+i32 main()
+{
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 34 68
+//--- step: none again
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 34 68
+//--- step: an array of one
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  i32 values[LIMIT];
+  values[LIMIT - 1] = 3;
+  std::println(values[LIMIT - 1]);
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 3
+// expect: 16 34 68
+//--- step: a template argument
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(Filled<LARGE>::total(), " ", sizeof(Filled<LIMIT>));
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 136 32
+// expect: 16 34 68
+//--- step: and another
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(Filled<LARGE>::total(), " ", sizeof(Filled<i32(WIDE)>));
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 136 136
+// expect: 16 34 68
+//--- step: the function template called
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(rounded(LIMIT), " ", rounded(WIDE));
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 68
+// expect: 16 34 68
+//--- step: only read again
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 main()
+{
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 16 34 68
+//--- step: a constant made of one
+template<typename T>
+constexpr T rounded(T value)
+{
+  T all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+template<i32 count>
+struct Filled
+{
+  i32 values[count];
+  static i32 total() { i32 all = 0; for (i32 i = 0; i < count; ++i) all += i; return all; }
+};
+
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = rounded(LIMIT) + 1;
+constexpr i64 WIDE = rounded(i64(LARGE));
+
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+constexpr i32 MORE = i32(WIDE) + 1;
+static_assert(MORE == 35);
+
+i32 main()
+{
+  std::println(MORE);
+  std::println(doubled(LIMIT), " ", doubled(LARGE), " ", doubled(i32(WIDE)));
+  return 0;
+}
+// expect: 35
+// expect: 16 34 68

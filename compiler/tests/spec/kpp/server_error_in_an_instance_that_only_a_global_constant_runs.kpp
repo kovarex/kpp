@@ -1,0 +1,231 @@
+// spec: a compile server's builds where a static_assert in a function template fails after an edit, for an instance that only the evaluation of a global constant runs, through a class template's static member: the instance is checked again and its error is the build's, whether or not a walk names the constant (until 2026-12-22 the server looked for the errors of the copy it had checked before the edit, and the program built where a build from scratch fails)
+//--- step: it holds
+constexpr usize largest() { return 8; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T));
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// expect: 8 16
+//--- step: it fails for one
+constexpr usize largest() { return 4; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T));
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (8 <= 4) (in T = int64)
+//--- step: it holds again
+constexpr usize largest() { return 16; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T));
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// expect: 8 16
+//--- step: the function it runs edited
+constexpr usize largest() { return 16; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T)) + 1;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// expect: 10 18
+//--- step: it fails for both
+constexpr usize largest() { return 2; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T)) + 1;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (4 <= 2) (in T = int32)
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (8 <= 2) (in T = int64)
+//--- step: it holds, and a static_assert names one
+constexpr usize largest() { return 8; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T)) + 1;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+static_assert(LARGE == 18);
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// expect: 10 18
+//--- step: it fails for that one
+constexpr usize largest() { return 4; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T)) + 1;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+
+static_assert(LARGE == 18);
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (8 <= 4) (in T = int64)
+//--- step: nothing names it, and it fails still
+constexpr usize largest() { return 4; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T)) + 1;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (8 <= 4) (in T = int64)
+//--- step: corrected
+constexpr usize largest() { return 8; }
+
+template<typename T>
+i32 measured(T)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(sizeof(T));
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = measured(T(1)) * 2;
+};
+
+constexpr i32 LIMIT = Limit<i32>::VALUE;
+constexpr i32 LARGE = Limit<i64>::VALUE;
+
+i32 main()
+{
+  std::println(LIMIT, " ", LARGE);
+  return 0;
+}
+// expect: 8 16

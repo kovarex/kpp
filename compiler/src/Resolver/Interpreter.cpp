@@ -325,7 +325,7 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
     if (d->kind == NodeKind::VariableDecl)
       readInitializer(static_cast<const VariableDecl*>(d));
     else
-      ranBody(static_cast<const FunctionDecl*>(d));
+      ranBody(currentCopy(static_cast<const FunctionDecl*>(d)));
   };
   if (!recordingDependencies)
   {

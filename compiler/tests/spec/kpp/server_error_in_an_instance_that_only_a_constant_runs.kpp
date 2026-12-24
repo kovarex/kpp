@@ -1,0 +1,286 @@
+// spec: a compile server's builds where a static_assert in a function template fails after an edit, for an instance that only the evaluation of a static member's constant runs, and holds after the next: the errors of the instance as the edit left it (until 2026-12-22 the server looked for those of the copy it had checked before the edit, and the program built where a build from scratch fails)
+//--- step: it holds
+constexpr usize LARGEST = 8;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 9 9
+//--- step: it fails for one
+constexpr usize LARGEST = 4;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= LARGEST (8 <= 4) (in T = int64)
+//--- step: it holds again
+constexpr usize LARGEST = 8;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 9 9
+//--- step: it fails for both
+constexpr usize LARGEST = 2;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= LARGEST (4 <= 2) (in T = int32)
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= LARGEST (8 <= 2) (in T = int64)
+//--- step: it holds, a line above it
+// (a line above)
+constexpr usize LARGEST = 8;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 9 9
+//--- step: an undeclared name in the function
+// (a line above)
+constexpr usize LARGEST = 8;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * missing;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:8: error: 'missing' is not declared
+//--- step: corrected
+// (a line above)
+constexpr usize LARGEST = 8;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 13 13
+//--- step: it fails for one again
+// (a line above)
+constexpr usize LARGEST = 4;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:7: error: static assertion failed: sizeof(T) <= LARGEST (8 <= 4) (in T = int64)
+//--- step: and holds
+// (a line above)
+constexpr usize LARGEST = 16;
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= LARGEST);
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 13 13

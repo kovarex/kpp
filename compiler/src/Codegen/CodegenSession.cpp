@@ -46,6 +46,7 @@ struct CodegenSession
   std::string prefix;   // a module's first lines
   unsigned threads = 1;
   bool usable = false;  // a build of several modules without errors, its texts kept
+  std::vector<std::pair<std::string, GlobalScope::TypedInstance>> droppedInstances; // the ones whose definitions a rebuild's rounds dropped, by name
 };
 
 void CodegenSessionDeleter::operator()(CodegenSession* session) const
@@ -3312,6 +3313,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
 {
   KeptThreadsScope keptThreadsScope; // (over the rounds below and what follows them)
   session.shared->form = form;
+  session.droppedInstances.clear();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
@@ -3344,6 +3346,15 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     out.declined = "the functions made on demand that no text reaches did not end" + (unreached.empty() ? std::string() : " (" + unreached.front() + ")");
   }
   out.droppedUnreached = dropped;
+  if (rebuilt && !session.emitters.empty())
+  {
+    // (the instances that no text asks for now: what codegen typed for them goes with their definitions)
+    std::vector<GlobalScope::TypedInstance> gone;
+    for (auto& [name, instance] : session.droppedInstances)
+      if (!session.shared->requested.contains(name))
+        gone.push_back(std::move(instance));
+    session.emitters[0]->global.dropTypedInstances(gone);
+  }
   for (const std::unique_ptr<Emitter>& em : session.emitters)
     em->forgetDebugAsks();
   // The classes every module defines (the session's, made again by homeDebugClasses when this
@@ -3633,6 +3644,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (!replacedSet.count(f) && e.isProgramFunction(f))
           sameClosures.insert(e.functionName(f, {}, nullptr));
   }
+  // An instance whose template was checked again, or taken out to be made anew by its first use here (below): a class template's
+  // static member too, whose initializer is copied and typed anew for the instance, its lambdas' closures new types. Until
+  // 2026-12-22 its constructor was taken for one emitted again from the initializer it had: a new closure took a name after the
+  // old one's (`%closure.<hash>.2`), where a build from scratch has none (--verify-incremental: "what it wrote differs"; spec
+  // kpp/server_error_in_a_lambda_that_only_codegen_typed).
+  std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
+  auto sameInitializer = [&](const Shared::GlobalInit& g) { return rechecked.count(g.v) == 0; };
   // The functions whose emission raised the last build's errors (a session kept across them): emitted
   // again, so that each error is given again at its place now, or goes. Those emitted again for that
   // alone must fail again (an error that goes without a change is one that a mark of something
@@ -3754,7 +3772,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.insert(fnName).second)
       {
         globalsAgain.push_back(sh.globalInits.at(fnName));
-        sameClosures.insert(fnName); // (its initializer is the one it had)
+        if (sameInitializer(globalsAgain.back()))
+          sameClosures.insert(fnName); // (its initializer is the one it had)
       }
   }
   auto remakeChangedConstants = [&]
@@ -3797,8 +3816,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // resolver checked again.
   // So is every instance of a template one of whose instances read a change (instancesOf: the
   // resolver checked it again, or took it out to be made anew by its first use here), and a
-  // function that inlined one (its body as written is the template's).
-  std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
+  // function that inlined one (its body as written is the template's): rechecked, above.
   std::unordered_set<const FunctionDecl*> linesMoved(movedLines.begin(), movedLines.end()); // (a template's: its instances again, for their lines)
   // (and by their places: a class declared in a function template's body is the instance's copy's, whose function is a copy too)
   std::set<std::pair<const ParsedFile*, uint32_t>> linesMovedAt;
@@ -3899,12 +3917,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         const Shared::Definition& d = sh.definitions[k][i];
         if (owners.holdsOwnerOf(d) || positionsMovedIn.holdsOwnerOf(d))
           continue;
+        bool same = !d.emitted || !instanceOfEdited(d); // (its lambdas' closures are the types they were: below)
         if (d.emitted)
           positionsMovedIn.insert(d.owner);
         else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
         {
           owners.insert(d.name);
           globalsAgain.push_back(g->second);
+          same = sameInitializer(g->second);
         }
         else if (d.closure && d.owner == d.name && sh.ownCallOperators.count(d.closure))
           owners.insert(d.name); // (a call operator a constant made: emitted again on its own, as the definitions go below)
@@ -3919,7 +3939,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // closure took a name after them (`%closure.<hash>.2`) where a build from scratch has none: after a checker error in a
         // template's instance was fixed, --verify-incremental "what it wrote differs", found by the edit fuzzer (seed 109); spec
         // kpp/server_lambda_of_an_instance_fixed_after_an_error_keeps_its_closure_name)
-        if (!d.emitted || !instanceOfEdited(d))
+        if (same)
           sameClosures.insert(d.owner);
       }
   }
@@ -4664,7 +4684,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           {
             owners.insert(d.name);
             globalsAgain.push_back(g->second);
-            sameClosures.insert(d.name);
+            if (sameInitializer(g->second))
+              sameClosures.insert(d.name);
+            else if (writesLambdas(d.name))
+              oldWriters = aged = true;
           }
         }
         continue;
@@ -4975,6 +4998,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<Dropped> dropped(sh.moduleCount);
   HashedNames droppedNames;
   std::vector<const Ty*> droppedUses; // the layouts the dropped definitions used (unusedLayouts, below)
+  std::vector<uint64_t> droppedDebugTypes; // --debug-info: the debug types they named, by key (debugNamed, below)
   size_t droppedFunctions = 0;
   // The call operators emitted on demand whose writer is emitted again: emitted again on their own
   // (the writer may never make their closure itself).
@@ -5150,9 +5174,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       droppedBeyond = droppedBeyond || !unreachedNames.count(d.owner);
       droppedNames.insert(d.name);
       droppedUses.insert(droppedUses.end(), d.layouts.begin(), d.layouts.end());
+      if (sh.fullDebugInfo)
+        droppedDebugTypes.insert(droppedDebugTypes.end(), d.text.typeKeys(), d.text.typeKeys() + d.text.typeKeyCount());
       droppedFunctions += d.counted;
       if (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted)))
         releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
+      if (d.emitted && !d.emitted->args.empty())
+        session.droppedInstances.push_back({d.name, {d.emitted->f, d.emitted->args, d.emitted->classTy}});
       if (d.closure && !removedNames.count(d.owner))
       {
         // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
@@ -7183,6 +7211,112 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalLayouts.clear();
       sh.finalSizes.clear();
       sh.finalDestruction.clear();
+    }
+  }
+  // --debug-info: a build from scratch defines the classes laid out that something names to the debugger (Emitter::homeDebugClasses). So
+  // the definition of a class that only the dropped texts named goes, its layout still used (its size, a temporary), and with it
+  // what it alone named; and a class whose layout went above and is laid out again is defined again where a text that stays names it, which
+  // no emission of this build does. Until 2026-12-22 the first kept its definition and the second lost it (--verify-incremental
+  // with --debug-info: "what it wrote differs"; spec kpp/server_class_only_measured_now_has_no_debug_definition,
+  // kpp/server_polymorphic_class_instance_no_longer_used).
+  if (sh.fullDebugInfo && !(droppedDebugTypes.empty() && debugClassesDropped.empty()))
+  {
+    // Which of these classes a definition's text or a global's metadata names, itself or through the types it names and the
+    // definitions of the classes among them: from the classes back, 64 at once.
+    auto debugNamed = [&](const std::vector<uint64_t>& asked)
+    {
+      std::vector<char> named(asked.size(), 0);
+      for (size_t first = 0; first < asked.size(); first += 64)
+      {
+        const size_t count = std::min<size_t>(64, asked.size() - first);
+        uint64_t open = count == 64 ? ~uint64_t(0) : (uint64_t(1) << count) - 1; // (the ones that nothing found names yet)
+        std::unordered_map<uint64_t, uint64_t> leads, step; // the types that lead to them, each with the ones it leads to; the last step's
+        for (size_t i = 0; i < count; ++i)
+          step[asked[first + i]] |= uint64_t(1) << i;
+        auto leadsTo = [&](const uint64_t* keys, size_t n)
+        {
+          uint64_t to = 0;
+          for (size_t i = 0; i < n; ++i)
+            if (auto it = step.find(keys[i]); it != step.end())
+              to |= it->second;
+          return to;
+        };
+        while (open && !step.empty())
+        {
+          for (const auto& [key, to] : step)
+            leads[key] |= to;
+          std::atomic<uint64_t> found{0};
+          onParts(sh.moduleCount, [&](size_t k)
+          {
+            uint64_t here = 0;
+            for (const Shared::Definition& d : sh.definitions[k])
+              here |= leadsTo(d.text.typeKeys(), d.text.typeKeyCount());
+            found |= here;
+          });
+          for (const auto& [global, text] : sh.debugGlobals)
+            for (size_t at = text.find("!T"); at != std::string::npos; at = text.find("!T", at + 2))
+              if (const std::optional<uint64_t> key = debugTypeKeyAt(text, at))
+                found |= leadsTo(&*key, 1);
+          open &= ~found.load();
+          std::vector<std::vector<std::pair<uint64_t, uint64_t>>> next(Shared::debugTypeShardCount);
+          onParts(next.size(), [&](size_t s)
+          {
+            for (const auto& [key, entry] : sh.debugTypeShards[s].types)
+            {
+              uint64_t to = leadsTo(entry.text.typeKeys().data(), entry.text.typeKeys().size());
+              if (entry.type && sh.debugClassesDefined.count(key))
+                to |= leadsTo(entry.definition.typeKeys().data(), entry.definition.typeKeys().size());
+              if (to &= open; to)
+                if (auto known = leads.find(key); known != leads.end())
+                  to &= ~known->second;
+              if (to)
+                next[s].push_back({key, to});
+            }
+          });
+          step.clear();
+          for (const auto& part : next)
+            step.insert(part.begin(), part.end());
+        }
+        for (size_t i = 0; i < count; ++i)
+          named[first + i] = !(open >> i & 1);
+      }
+      return named;
+    };
+    std::vector<uint64_t> again; // (laid out again, not named by this build's emissions)
+    for (uint64_t key : debugClassesDropped)
+      if (const Shared::DebugTypeText* entry = sh.findDebugType(key);
+          entry && entry->type && entry->generation != sh.debugGeneration && !sh.debugClassesDefined.count(key) && e.laidOutClass(entry->type))
+        again.push_back(key);
+    const std::vector<char> namedStill = debugNamed(again);
+    for (size_t i = 0; i < again.size(); ++i)
+      if (namedStill[i])
+      {
+        Shared::DebugTypeShard& shard = sh.debugTypeShard(again[i]);
+        shard.types.find(again[i])->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
+        shard.classesNamed.push_back(again[i]);
+      }
+    std::unordered_set<uint64_t> through;
+    for (std::vector<uint64_t> types = std::move(droppedDebugTypes); !types.empty();)
+    {
+      std::vector<uint64_t> asked;
+      while (!types.empty())
+      {
+        const uint64_t key = types.back();
+        types.pop_back();
+        const Shared::DebugTypeText* entry = through.insert(key).second ? sh.findDebugType(key) : nullptr;
+        if (entry && !entry->type)
+          types.insert(types.end(), entry->text.typeKeys().begin(), entry->text.typeKeys().end());
+        else if (entry && entry->generation != sh.debugGeneration && sh.debugClassesDefined.count(key))
+          asked.push_back(key);
+      }
+      const std::vector<char> named = debugNamed(asked);
+      for (size_t i = 0; i < asked.size(); ++i)
+        if (!named[i])
+        {
+          const Shared::DebugTypeText* entry = sh.findDebugType(asked[i]);
+          types.insert(types.end(), entry->definition.typeKeys().begin(), entry->definition.typeKeys().end());
+          dropDebugClass(entry->type);
+        }
     }
   }
   // The polymorphic class instances that the rebuild before this one found used by no text: their member functions went above, so

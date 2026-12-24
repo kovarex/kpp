@@ -1,0 +1,191 @@
+// spec: with --debug-info, a compile server's build after an edit that leaves a class only measured, nothing naming it to the debugger any more, has no debug definition of it, nor of what it alone named, as a build from scratch has none; named again, it is defined again (until 2026-12-22 the definitions stayed)
+// steps: incremental
+//--- step: a local of it
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 main()
+{
+  Boxed boxed;
+  std::println(boxed.corner.at + boxed.more, " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 3 8
+//--- step: only measured
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 main()
+{
+  std::println(3, " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 3 8
+//--- step: a line above main
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 main()
+{
+  std::println(3, " ",
+    sizeof(Boxed));
+  return 0;
+}
+// expect: 3 8
+//--- step: a parameter of it
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 total(const Boxed& boxed)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += boxed.corner.at + boxed.more;
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(Boxed()), " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 6 8
+//--- step: a pointer to it alone
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 total(i32 value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+void show(const Boxed* shown) { (void)shown; }
+
+i32 main()
+{
+  std::println(total(3), " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 6 8
+//--- step: only measured again
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 total(i32 value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += value;
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(3), " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 6 8
+//--- step: its class of a member named
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 total(const Corner& corner)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += corner.at;
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(Corner()), " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 2 8
+//--- step: a local of it again
+struct Corner
+{
+  i32 at = 1;
+};
+
+struct Boxed
+{
+  Corner corner;
+  i32 more = 2;
+};
+
+i32 total(const Corner& corner)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += corner.at;
+  return all;
+}
+
+i32 main()
+{
+  Boxed boxed;
+  std::println(total(boxed.corner), " ", sizeof(Boxed));
+  return 0;
+}
+// expect: 2 8

@@ -1,0 +1,465 @@
+// spec: a compile server's builds after edits that take out the one use an error counts for: a call that takes a default argument, a construction that leaves a data member to its default initializer, a static member read, a generic lambda called for a type in another's initializer. The error goes with the use (until 2026-12-24 the lambda's stayed, and the program did not build until the compile server started anew)
+//--- step: none of them used
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", 1);
+  return 0;
+}
+// expect: 10 10 5 8 1
+//--- step: a default argument
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", Holder<Number>::twice());
+  return 0;
+}
+// error: .kpp:25: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+//--- step: its argument given
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", Holder<Number>::twice(Number(i64(1))));
+  return 0;
+}
+// expect: 10 10 5 8 2
+//--- step: a data member's default initializer
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", Holder<Number>().total());
+  return 0;
+}
+// error: .kpp:21: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+//--- step: the member given
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", Holder<Number>(1).total());
+  return 0;
+}
+// expect: 10 10 5 8 4
+//--- step: a static member's initializer
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", numberOf(Holder<Number>::shared));
+  return 0;
+}
+// error: .kpp:20: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+//--- step: the member not read
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", 1);
+  return 0;
+}
+// expect: 10 10 5 8 1
+//--- step: a generic lambda of one
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", Limit<Pair>::size);
+  return 0;
+}
+// error: .kpp:32: error: static assertion failed: sizeof(value) <= 8 (16 <= 8) (in T = Pair, __auto_0 = Pair)
+//--- step: the lambda's not read either, a line above
+// (a line)
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", 1);
+  return 0;
+}
+// expect: 10 10 5 8 1
+//--- step: all of them in a function nothing calls
+// (a line)
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+i64 every()
+{
+  i64 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += Holder<Number>::twice() + Holder<Number>().total() + numberOf(Holder<Number>::shared) + Limit<Pair>::size;
+  return all;
+}
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", 1);
+  return 0;
+}
+// error: .kpp:21: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: .kpp:22: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: .kpp:26: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: .kpp:33: error: static assertion failed: sizeof(value) <= 8 (16 <= 8) (in T = Pair, __auto_0 = Pair)
+//--- step: the function gone
+// (a line)
+struct Number
+{
+  i64 n;
+  implicit Number(i64 value) : n(value) {}
+  implicit Number(f64 value) : n(i64(value) + 1) {}
+};
+
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+i64 numberOf(const Number& value) { return value.n; }
+i64 numberOf(i64 value) { return value; }
+
+template<typename T>
+class Holder
+{
+public:
+  static inline T shared = 5;
+  T held = 5;
+  Holder() {}
+  Holder(i64 value) : held(T(value)) { for (i32 i = 0; i < 2; ++i) this.calls += i; }
+  i64 total() const { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(this.held) + this.calls; return all; }
+  static i64 twice(T value = 5) { i64 all = 0; for (i32 i = 0; i < 2; ++i) all += numberOf(value); return all; }
+  i64 calls = 0;
+};
+
+template<typename T>
+struct Limit
+{
+  static inline i32 size = [](auto value) { static_assert(sizeof(value) <= 8); return i32(sizeof(value)); }(T());
+};
+
+i32 main()
+{
+  std::println(Holder<i64>::twice(), " ", Holder<i64>().total(), " ", Holder<i64>::shared, " ", Limit<i64>::size, " ", 1);
+  return 0;
+}
+// expect: 10 10 5 8 1

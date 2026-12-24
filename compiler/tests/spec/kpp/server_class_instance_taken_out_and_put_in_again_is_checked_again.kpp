@@ -1,0 +1,294 @@
+// spec: a compile server's builds where an edit takes the one use of a class template's instance out, another gives its class another size, and a third puts the use in again: the class template's static_assert is checked for what the instance is now (until 2026-12-24 the answer from before was kept: the program built, SILENTLY, where a build from scratch refuses it)
+//--- step: used
+struct Pair
+{
+  i64 first = 1;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Boxed<Pair> pair;
+  all += pair.value.first;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 1
+//--- step: not used
+struct Pair
+{
+  i64 first = 1;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 2;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 2
+//--- step: not used, its class larger
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 2;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 2
+//--- step: put in again
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Boxed<Pair> pair;
+  all += pair.value.first;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// error: .kpp:9: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+//--- step: taken out
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 3;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 3
+//--- step: put in once more, a line above
+// (a line above)
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Boxed<Pair> pair;
+  all += pair.value.first;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// error: .kpp:10: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)
+//--- step: its class small again
+// (a line above)
+struct Pair
+{
+  i64 first = 1;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Boxed<Pair> pair;
+  all += pair.value.first;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 1
+//--- step: not used now
+// (a line above)
+struct Pair
+{
+  i64 first = 1;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 4;
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 4
+//--- step: by a function template
+// (a line above)
+struct Pair
+{
+  i64 first = 1;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+i64 valueOf()
+{
+  Boxed<T> boxed;
+  return boxed.value.first;
+}
+
+i64 use()
+{
+  i64 all = 0;
+  all += valueOf<Pair>();
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// expect: 0 1
+//--- step: which finds its class larger
+// (a line above)
+struct Pair
+{
+  i64 first = 1, second = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  static_assert(sizeof(T) <= 8);
+  T value = T();
+};
+
+template<typename T>
+i64 valueOf()
+{
+  Boxed<T> boxed;
+  return boxed.value.first;
+}
+
+i64 use()
+{
+  i64 all = 0;
+  all += valueOf<Pair>();
+  return all;
+}
+
+i32 main()
+{
+  Boxed<i32> small;
+  std::println(small.value, " ", use());
+  return 0;
+}
+// error: .kpp:10: error: static assertion failed: sizeof(T) <= 8 (16 <= 8) (in Boxed<Pair>)

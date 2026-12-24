@@ -1,0 +1,513 @@
+// spec: a compile server's builds while a function's body is edited that uses a class template's instance whose static_assert fails, or whose function overrides nothing: the error comes with the instance, goes with it, and comes back with it (until 2026-12-24 it stayed once the instance was gone, until an edit that was built from scratch)
+//--- step: none of them
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 1;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// expect: 0 4 1 1
+//--- step: an instance too wide for its static_assert
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Small<i64> wide;
+  all += wide.value + 1;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// error: .kpp:17: error: static assertion failed: sizeof(T) <= 4 (8 <= 4) (in Small<int64>)
+//--- step: corrected
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 2;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// expect: 0 4 1 2
+//--- step: put in again
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Small<i64> wide;
+  all += wide.value + 1;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// error: .kpp:17: error: static assertion failed: sizeof(T) <= 4 (8 <= 4) (in Small<int64>)
+//--- step: corrected again
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 2;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// expect: 0 4 1 2
+//--- step: an instance whose base has no such function
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Square<Plain> plain;
+  all += plain.value;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// error: .kpp:25: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+//--- step: corrected too
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Named<Small<i32>> other;
+  all += other.value + 3;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// expect: 0 4 1 3
+//--- step: both, and a line above
+// (a line above)
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Small<i64> wide;
+  all += wide.value + 1;
+  Square<Plain> plain;
+  all += plain.value;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// error: .kpp:18: error: static assertion failed: sizeof(T) <= 4 (8 <= 4) (in Small<int64>)
+// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+//--- step: one of them
+// (a line above)
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  Square<Plain> plain;
+  all += plain.value;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+//--- step: none again
+// (a line above)
+struct Plain
+{
+  i64 value = 1;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 sides() const { return 0; }
+  i64 value = 2;
+};
+
+template<typename T>
+struct Small
+{
+  static_assert(sizeof(T) <= 4);
+  T value = T();
+};
+
+template<typename T>
+class Square : public T
+{
+public:
+  i32 sides() const override { return 4; }
+};
+
+template<typename T>
+struct Named : public T
+{
+  using T::value;
+};
+
+i64 use()
+{
+  i64 all = 0;
+  all += 4;
+  return all;
+}
+
+i32 main()
+{
+  Small<i32> small;
+  Square<Shape> square;
+  Named<Plain> named;
+  std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
+  return 0;
+}
+// expect: 0 4 1 4

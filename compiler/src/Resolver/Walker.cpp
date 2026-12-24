@@ -3179,7 +3179,11 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   else
     inst = impl.claimInstance(f, merged, sub.thisType, producer);
   if (!producer)
+  {
+    if (inst->late && impl.rewalking.load(std::memory_order_relaxed))
+      impl.askedLate({inst, nullptr, sub.requestFile, sub.requestToken, sub.rootFile, sub.rootToken});
     return;
+  }
   RecordInto into(&inst->deps); // what typing the instance reads is its own
   FunctionDecl* copy = impl.copyInstance(f, sub.scope, merged);
   inst->body = copy;
@@ -3352,15 +3356,19 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
   Subst subst = impl.substFor(classTy);
   bool producer;
   Impl::InstanceRecord* record = impl.claimInstance(def, memberInstanceSubst(def, cls, subst), types.pointer(classTy), producer);
+  const ParsedFile* askedIn = current && file ? file : nullptr;
+  const uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
   if (!producer)
+  {
+    if (record->late && impl.rewalking.load(std::memory_order_relaxed))
+      impl.askedLate({record, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt});
     return;
+  }
   if (impl.queueMemberBodies.load(std::memory_order_relaxed))
   {
     // Queued for whichever worker is free; a walk that needs it first (a constant evaluation of
     // the member, instantiateFunction) takes it over by its queued flag, never waits for a task
     // no worker may reach (each worker could be the one waiting).
-    const ParsedFile* askedIn = current && file ? file : nullptr;
-    uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
     record->memberOf = classTy;
     record->owner.store(std::thread::id()); // no thread's until one takes it over (instantiateFunction's recursion check)
     record->queued.store(1);
@@ -3665,6 +3673,12 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
     *record = inst;
   if (!producer)
   {
+    if (inst->late && impl.rewalking.load(std::memory_order_relaxed))
+    {
+      const ParsedFile* askedIn = current && file ? file : nullptr;
+      const uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
+      impl.askedLate({inst, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt});
+    }
     if (!needReturn)
       return nullptr;
     if (inst->state.load(std::memory_order_acquire) != 2)

@@ -1,0 +1,205 @@
+// spec: a compile server's builds after edits of a function that a static_assert in a function template calls, where only codegen runs both, for a static member's constant: the instance is made anew and its error comes and goes with the edits, also where no code reads the constant any more (until 2026-12-22 the first such edit crashed the server, which took the instance out twice, and the build started over without it; and the error of a constant that no code read any more stayed until the next build from scratch)
+//--- step: it holds
+constexpr usize largest() { return 8; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 9 9
+//--- step: it fails for one
+constexpr usize largest() { return 4; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: sizeof(T) <= largest() (8 <= 4) (in T = int64, asked for at 
+//--- step: it holds again
+constexpr usize largest() { return 8; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 9 9
+//--- step: it holds, a line above it
+// (a line above)
+constexpr usize largest() { return 16; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 2;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 9 9
+//--- step: the body edited too
+// (a line above)
+constexpr usize largest() { return 8; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 13 13
+//--- step: nothing reads the one that would fail
+// (a line above)
+constexpr usize largest() { return 4; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 13
+//--- step: it is read
+// (a line above)
+constexpr usize largest() { return 4; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// error: .kpp:7: error: static assertion failed: sizeof(T) <= largest() (8 <= 4) (in T = int64, asked for at 
+//--- step: and read no more
+// (a line above)
+constexpr usize largest() { return 4; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 13
+//--- step: both hold
+// (a line above)
+constexpr usize largest() { return 8; }
+
+template<typename T>
+constexpr i32 doubled(T value)
+{
+  static_assert(sizeof(T) <= largest());
+  return i32(value) * 3;
+}
+
+template<typename T>
+struct Limit
+{
+  static constexpr i32 VALUE = doubled(T(4)) + 1;
+};
+
+i32 main()
+{
+  std::println(Limit<i64>::VALUE, " ", Limit<i32>::VALUE);
+  return 0;
+}
+// expect: 13 13

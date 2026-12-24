@@ -1,0 +1,316 @@
+// spec: a compile server's builds after edits that put in, change or take out a static_assert at the top level, in a namespace, in a class and in another file, and a `;` alone, each what a build from scratch gives (until 2026-12-22 each was one from scratch: 3 s for the game, not 0.3)
+// steps: incremental
+//--- step: the program
+constexpr i32 LIMIT = 8;
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 3;
+};
+
+namespace text
+{
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 11 4 6
+//--- file: other.kpp
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: a static_assert put in at the top level
+constexpr i32 LIMIT = 8;
+static_assert(LIMIT == 8, "the limit is eight");
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 3;
+};
+
+namespace text
+{
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 11 4 6
+//--- file: other.kpp
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: one in the namespace, one in the class, one in another file, and a `;` alone
+constexpr i32 LIMIT = 8;
+static_assert(LIMIT == 8, "the limit is eight");
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 3;
+};;
+
+namespace text
+{
+  static_assert(sizeof(Size) == 8, "a size is two numbers");
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+  static_assert(LIMIT > 4);
+
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 11 4 6
+//--- file: other.kpp
+static_assert(Size().height == 3);
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: one edited so that it fails
+constexpr i32 LIMIT = 8;
+static_assert(LIMIT == 8, "the limit is eight");
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 3;
+};;
+
+namespace text
+{
+  static_assert(sizeof(Size) == 8, "a size is two numbers");
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+  static_assert(LIMIT > 40, "too few");
+
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// error: static assertion failed: "too few" (8 > 40)
+//--- file: other.kpp
+static_assert(Size().height == 3);
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: the constant it reads edited
+constexpr i32 LIMIT = 48;
+static_assert(LIMIT == 48, "the limit is what it was");
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 3;
+};;
+
+namespace text
+{
+  static_assert(sizeof(Size) == 8, "a size is two numbers");
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+  static_assert(LIMIT > 40, "too few");
+
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 51 4 6
+//--- file: other.kpp
+static_assert(Size().height == 3);
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: the data member the other file's reads edited, which fails there
+constexpr i32 LIMIT = 48;
+static_assert(LIMIT == 48, "the limit is what it was");
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 7;
+};;
+
+namespace text
+{
+  static_assert(sizeof(Size) == 8, "a size is two numbers");
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+  static_assert(LIMIT > 40, "too few");
+
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// error: static assertion failed: Size().height == 3 (7 == 3)
+//--- file: other.kpp
+static_assert(Size().height == 3);
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: all taken out
+constexpr i32 LIMIT = 48;
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 7;
+};
+
+namespace text
+{
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 55 4 6
+//--- file: other.kpp
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: one about a layout
+constexpr i32 LIMIT = 48;
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 7;
+};
+
+namespace text
+{
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+static_assert(sizeof(Queue) == 4, "a queue is one number");
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3));
+  return 0;
+}
+// expect: 55 4 6
+//--- file: other.kpp
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+//--- step: lines and a function above it
+constexpr i32 LIMIT = 48;
+
+struct Size
+{
+  i32 width = 2;
+  i32 height = 7;
+};
+
+namespace text
+{
+  i32 count() { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+}
+
+class Queue
+{
+public:
+  i32 add(i32 value) { for (i32 i = 0; i < 1; ++i) this.sum += value; return this.sum; }
+
+  i32 sum = 0;
+};
+
+// a comment
+
+i32 tripled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+static_assert(sizeof(Queue) == 4, "a queue is one number");
+i32 main()
+{
+  Queue queue;
+  queue.add(LIMIT);
+  std::println(queue.add(Size().height), " ", text::count(), " ", doubled(3), " ", tripled(3));
+  return 0;
+}
+// expect: 55 4 6 9
+//--- file: other.kpp
+i32 doubled(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }

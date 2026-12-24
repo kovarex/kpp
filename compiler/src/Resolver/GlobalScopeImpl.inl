@@ -413,6 +413,27 @@
     }
     constCountedStale = true;
   }
+  // The copies an instance had: a compile server's edit checks one again with a new copy (recheckInstancesOf). Each copy's first one,
+  // and a first one's copy as it is now. What an evaluation ran is the instance, whichever copy it had then: the notes above and the
+  // uses of an answer kept (replayUses) name the older one, and the errors are the current one's. Until 2026-12-22 a static_assert
+  // that an edit made fail in a function which only a global constant's evaluation runs was no error in the server's build, where one
+  // from scratch has it (spec kpp/server_error_in_an_instance_that_only_a_global_constant_runs).
+  std::unordered_map<const FunctionDecl*, const FunctionDecl*> firstCopies, currentCopies;
+  const FunctionDecl* currentCopy(const FunctionDecl* f) const
+  {
+    if (currentCopies.empty())
+      return f;
+    auto first = firstCopies.find(f);
+    auto now = currentCopies.find(first == firstCopies.end() ? f : first->second);
+    return now == currentCopies.end() ? f : now->second;
+  }
+  void copyReplaced(const FunctionDecl* before, const FunctionDecl* now)
+  {
+    auto it = firstCopies.find(before);
+    const FunctionDecl* first = it == firstCopies.end() ? before : it->second;
+    firstCopies[now] = first;
+    currentCopies[first] = now;
+  }
   // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
   mutable std::unordered_set<const void*> constCounted;
   // (an emitter's add sets it without checkerErrorsMutex: an atomic, stored only when it was not set yet)
@@ -901,6 +922,7 @@
     std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
     std::atomic<int> queued{0};         // 1: its check is queued, not started; taken by whoever exchanges it to 0 first
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
+    bool constant = false;              // the copy of a constant's expression that the evaluator reads (constWalkedCopy)
     std::unique_ptr<Recheck> recheck;
     const Decl* of = nullptr; // what it is an instance of (claimInstance's f)
     // Where the program's own code asked for it in the end, through the instances that asked for one
@@ -995,37 +1017,90 @@
     instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
   }
 
+  // The instances that code generation alone asked for (late) whose checks reported errors of their own, a generic lambda's
+  // static_assert's, or left a static_assert to the code generator's layouts, which may fail there. (An instance's function's are its
+  // copy's, instanceAssertErrors, and an initializer's its check's, instanceInitializerErrors.)
+  std::vector<InstanceRecord*> lateWithErrors()
+  {
+    std::unordered_set<const void*> units;
+    {
+      std::lock_guard lock(checkerErrorsMutex);
+      for (const auto& [error, of] : checkerErrorSet)
+        units.insert(of.begin(), of.end());
+      for (const LayoutAssert& a : layoutAsserts)
+        if (a.unit)
+          units.insert(a.unit);
+    }
+    std::vector<InstanceRecord*> out;
+    if (units.empty())
+      return out;
+    for (InstanceShard& shard : instanceShards)
+    {
+      std::lock_guard lock(shard.mutex);
+      for (const auto& [key, record] : shard.map)
+        if (record->late && units.count(&record->deps))
+          out.push_back(record.get());
+    }
+    return out;
+  }
+
+  // An instance's key in instanceShards, on the stack for up to 8 arguments: f, the this type, the argument pairs sorted.
+  struct InstanceKey
+  {
+    InstanceKey(const Decl* f, const Subst& subst, const Ty* thisType)
+    {
+      size_t n = subst.pairs.size();
+      std::pair<const void*, const void*> fewPairs[8];
+      std::vector<std::pair<const void*, const void*>> manyPairs;
+      std::pair<const void*, const void*>* pairs = n <= std::size(fewPairs) ? fewPairs : (manyPairs.resize(n), manyPairs.data());
+      for (size_t i = 0; i < n; ++i)
+        pairs[i] = {subst.pairs[i].param, subst.pairs[i].type};
+      std::sort(pairs, pairs + n);
+      this->size = 16 + 16 * n;
+      this->bytes = this->size <= sizeof this->few ? this->few : (this->many.resize(this->size), this->many.data());
+      memcpy(this->bytes, &f, 8);
+      memcpy(this->bytes + 8, &thisType, 8);
+      for (size_t i = 0; i < n; ++i)
+      {
+        memcpy(this->bytes + 16 + 16 * i, &pairs[i].first, 8);
+        memcpy(this->bytes + 24 + 16 * i, &pairs[i].second, 8);
+      }
+      this->hash = PointerKeyHash()(this->view());
+    }
+    InstanceKey(const InstanceKey&) = delete;
+    std::string_view view() const { return std::string_view(this->bytes, this->size); }
+    size_t shard() const { return (this->hash >> 58) % std::size(static_cast<Impl*>(nullptr)->instanceShards); } // the top bits: the map inside buckets by the low ones
+
+    char few[16 + 16 * 8];
+    std::string many;
+    char* bytes;
+    size_t size, hash;
+  };
+
+  // The record there is of an instantiation (claimInstance's), null for none.
+  InstanceRecord* findInstance(const Decl* f, const Subst& subst, const Ty* thisType)
+  {
+    const InstanceKey key(f, subst, thisType);
+    InstanceShard& shard = instanceShards[key.shard()];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(key.view());
+    return it != shard.map.end() ? it->second.get() : nullptr;
+  }
+
   // The record of f's instantiation for subst with `this` of thisType (null: none), whatever the
   // order of subst's pairs; producer: the caller just claimed it and builds it. f: a function, or
   // a variable whose initializer is instantiated.
   InstanceRecord* claimInstance(const Decl* f, const Subst& subst, const Ty* thisType, bool& producer)
   {
-    // The key, on the stack for up to 8 arguments: f, the this type, the argument pairs sorted.
-    size_t n = subst.pairs.size();
-    std::pair<const void*, const void*> fewPairs[8];
-    std::vector<std::pair<const void*, const void*>> manyPairs;
-    std::pair<const void*, const void*>* pairs = n <= std::size(fewPairs) ? fewPairs : (manyPairs.resize(n), manyPairs.data());
-    for (size_t i = 0; i < n; ++i)
-      pairs[i] = {subst.pairs[i].param, subst.pairs[i].type};
-    std::sort(pairs, pairs + n);
-    char fewKey[16 + 16 * 8];
-    std::string manyKey;
-    size_t size = 16 + 16 * n;
-    char* key = size <= sizeof fewKey ? fewKey : (manyKey.resize(size), manyKey.data());
-    memcpy(key, &f, 8);
-    memcpy(key + 8, &thisType, 8);
-    for (size_t i = 0; i < n; ++i)
-    {
-      memcpy(key + 16 + 16 * i, &pairs[i].first, 8);
-      memcpy(key + 24 + 16 * i, &pairs[i].second, 8);
-    }
-    std::string_view keyView(key, size);
-    size_t hash = PointerKeyHash()(keyView);
+    const InstanceKey own(f, subst, thisType);
+    const char* key = own.bytes;
+    const size_t size = own.size, hash = own.hash;
+    const std::string_view keyView = own.view();
     auto found = [&](InstanceRecord* record)
     {
       producer = false;
-      if (rewalking.load(std::memory_order_relaxed) && record->late)
-        rewalkTouchedLate = true;
+      if (record->late && rewalking.load(std::memory_order_relaxed))
+        askedLate({record, nullptr});
       recordUse(USE_Instance, record);
       return record;
     };
@@ -1051,7 +1126,7 @@
       memcpy(cached->key, key, size);
       cached->record = record;
     };
-    InstanceShard& shard = instanceShards[(hash >> 58) % std::size(instanceShards)]; // the top bits: the map inside buckets by the low ones
+    InstanceShard& shard = instanceShards[own.shard()];
     std::lock_guard lock(shard.mutex);
     if (auto it = shard.map.find(keyView); it != shard.map.end())
     {
@@ -1353,7 +1428,7 @@
   std::atomic<uint64_t> instNanos{0};
   // Step 3b (the compile server's fast path): the resolve is over (what is made from now on is
   // codegen's), and a changed file's walk is being redone (what it makes or reuses of codegen's).
-  std::atomic<bool> afterResolve{false}, rewalking{false}, rewalkTouchedLate{false};
+  std::atomic<bool> afterResolve{false}, rewalking{false};
   // A rewalk's `for constexpr` whose copies of its body (copyElementBodies: one with a local class or a static) were made for
   // another number of elements than its list has now (members(T), enumerators(E) of an edited class or enumeration): a build
   // from scratch makes them anew (endRewalk).
@@ -1367,6 +1442,24 @@
   std::mutex rewalkMadeMutex;
   std::vector<const InstanceRecord*> rewalkRecords;
   std::vector<const Instantiation*> rewalkClasses;
+  // The instances that codegen alone had made and that a rewalk asked for, a function's with where it did, as the request of a new one
+  // would say it (FunctionInstanceTask): the resolve's from the rewalk's end on (takeLateAsked).
+  struct LateAsked
+  {
+    InstanceRecord* record = nullptr;
+    Instantiation* instance = nullptr; // (a class's)
+    const ParsedFile* requestFile = nullptr;
+    uint32_t requestToken = UINT32_MAX;
+    const ParsedFile* rootFile = nullptr;
+    uint32_t rootToken = UINT32_MAX;
+  };
+  std::vector<LateAsked> rewalkAskedLate; // (rewalkMadeMutex)
+  void askedLate(const LateAsked& asked)
+  {
+    std::lock_guard made(rewalkMadeMutex);
+    rewalkAskedLate.push_back(asked);
+  }
+  bool takeLateAsked(std::string& why);
   // The ones a server's edit took out of the tables (dropUnusedInstances): kept, not freed, so that no
   // address the recorded reads mention is ever another record's.
   std::vector<std::unique_ptr<Instantiation>> droppedClasses;
@@ -1462,6 +1555,7 @@
   struct InstanceNames;
   void indexAskers();
   void forgetAskers();
+  void takeOutLate(std::unordered_set<InstanceRecord*>& drop);
   std::vector<InstanceRecord*> functionInstancesAsking(const void* instance);
   bool askedByAny(const void* instance);
   bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);
@@ -1796,8 +1890,8 @@
     if (it != shard.classes.end())
     {
       producer = false;
-      if (rewalking.load(std::memory_order_relaxed) && it->second->late)
-        rewalkTouchedLate = true;
+      if (it->second->late && rewalking.load(std::memory_order_relaxed))
+        askedLate({nullptr, it->second.get()});
       recordUse(USE_ClassInstance, it->second.get());
       return it->second.get();
     }

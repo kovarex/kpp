@@ -1,0 +1,159 @@
+// spec: a compile server's builds after edits that make a constructor, an operator, a nested type, an enumeration and a member template private and public again, each what a build from scratch gives (until 2026-12-22 each was one: 3 s for the game, not 0.3)
+// steps: incremental
+//--- step: the program
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+  struct Part { i32 size = 3; };
+  enum Kind { Small = 4, Large };
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// expect: 6 3 5 4
+//--- step: the constructor private
+class Ticket
+{
+public:
+private:
+  Ticket(i32 number) : number(number) {}
+public:
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+  struct Part { i32 size = 3; };
+  enum Kind { Small = 4, Large };
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// error: Ticket
+//--- step: the operator private
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+private:
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+public:
+  struct Part { i32 size = 3; };
+  enum Kind { Small = 4, Large };
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// error: is private
+//--- step: the nested type private
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+private:
+  struct Part { i32 size = 3; };
+public:
+  enum Kind { Small = 4, Large };
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// error: is private
+//--- step: the enumeration private
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+  struct Part { i32 size = 3; };
+private:
+  enum Kind { Small = 4, Large };
+public:
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// error: is private
+//--- step: the member template private
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+  struct Part { i32 size = 3; };
+  enum Kind { Small = 4, Large };
+private:
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+public:
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// error: is private
+//--- step: all public
+class Ticket
+{
+public:
+  Ticket(i32 number) : number(number) {}
+  i32 operator+(i32 more) const { i32 all = this.number; for (i32 i = 0; i < 1; ++i) all += more; return all; }
+  struct Part { i32 size = 3; };
+  enum Kind { Small = 4, Large };
+  template<typename T>
+  T as() const { T all = T(0); for (i32 i = 0; i < 1; ++i) all += T(this.number); return all; }
+
+  i32 number = 0;
+};
+
+i32 main()
+{
+  Ticket ticket(4);
+  std::println(ticket + 2, " ", Ticket::Part().size, " ", i32(Ticket::Large), " ", ticket.as<i64>());
+  return 0;
+}
+// expect: 6 3 5 4

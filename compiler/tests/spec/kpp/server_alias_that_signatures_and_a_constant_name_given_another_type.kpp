@@ -1,0 +1,125 @@
+// spec: a compile server's builds after an edit gives an alias another type, which a function's signature, a data member and a constant name: the functions, the class and the constant are of the new type everywhere, also in a file that the edit left as it was
+//--- step: the program
+using Step = i64;
+constexpr Step STEP = 2;
+
+Step stepped(Step from)
+{
+  Step all = from;
+  for (i32 i = 0; i < 2; ++i)
+    all += STEP;
+  return all;
+}
+
+struct Walk
+{
+  Step length = 3;
+  Step twice() const { return stepped(this.length) * 2; }
+};
+
+i32 main()
+{
+  Walk walk;
+  std::println(stepped(1), " ", sizeof(stepped(1)), " ", walk.twice(), " ", sizeof(Walk), " ", sizeof(STEP), " ", measured());
+  return 0;
+}
+// expect: 5 8 14 8 8 15
+//--- file: other.kpp
+usize measured()
+{
+  Walk walk;
+  return sizeof(walk.twice()) + usize(stepped(walk.length));
+}
+//--- step: the alias of another type
+using Step = i32;
+constexpr Step STEP = 2;
+
+Step stepped(Step from)
+{
+  Step all = from;
+  for (i32 i = 0; i < 2; ++i)
+    all += STEP;
+  return all;
+}
+
+struct Walk
+{
+  Step length = 3;
+  Step twice() const { return stepped(this.length) * 2; }
+};
+
+i32 main()
+{
+  Walk walk;
+  std::println(stepped(1), " ", sizeof(stepped(1)), " ", walk.twice(), " ", sizeof(Walk), " ", sizeof(STEP), " ", measured());
+  return 0;
+}
+// expect: 5 4 14 4 4 11
+//--- file: other.kpp
+usize measured()
+{
+  Walk walk;
+  return sizeof(walk.twice()) + usize(stepped(walk.length));
+}
+//--- step: an unsigned one, the constant no more of it
+using Step = u16;
+constexpr i32 STEP = 2;
+
+Step stepped(Step from)
+{
+  Step all = from;
+  for (i32 i = 0; i < 2; ++i)
+    all += STEP;
+  return all;
+}
+
+struct Walk
+{
+  Step length = 3;
+  Step twice() const { return stepped(this.length) * 2; }
+};
+
+i32 main()
+{
+  Walk walk;
+  std::println(stepped(1), " ", sizeof(stepped(1)), " ", walk.twice(), " ", sizeof(Walk), " ", sizeof(STEP), " ", measured());
+  return 0;
+}
+// expect: 5 2 14 2 4 9
+//--- file: other.kpp
+usize measured()
+{
+  Walk walk;
+  return sizeof(walk.twice()) + usize(stepped(walk.length));
+}
+//--- step: the first one again
+using Step = i64;
+constexpr i32 STEP = 2;
+
+Step stepped(Step from)
+{
+  Step all = from;
+  for (i32 i = 0; i < 2; ++i)
+    all += STEP;
+  return all;
+}
+
+struct Walk
+{
+  Step length = 3;
+  Step twice() const { return stepped(this.length) * 2; }
+};
+
+i32 main()
+{
+  Walk walk;
+  std::println(stepped(1), " ", sizeof(stepped(1)), " ", walk.twice(), " ", sizeof(Walk), " ", sizeof(STEP), " ", measured());
+  return 0;
+}
+// expect: 5 8 14 8 4 15
+//--- file: other.kpp
+usize measured()
+{
+  Walk walk;
+  return sizeof(walk.twice()) + usize(stepped(walk.length));
+}

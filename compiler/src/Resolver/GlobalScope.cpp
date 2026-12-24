@@ -1027,7 +1027,7 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
   return out;
 }
 
-size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after)
+size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after, bool initializersToo)
 {
   // A check may look into further instances, whose checks look into others: until none is left. (So may those of the initializers
   // that constants read, which come after: an assert's own evaluation reads one.)
@@ -1042,7 +1042,7 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after)
       return std::max(from, impl->instanceChecksStanding.load()) + next.size();
     }
     const bool ends = checkClassInstances(from);
-    const bool read = impl->checkReadInitializers();
+    const bool read = initializersToo && impl->checkReadInitializers();
     const size_t more = impl->types.instancesLookedInto(from).size();
     if (!ends || (!more && !read))
       return from + more; // (what an instance without an end looks into is not checked)
@@ -1273,7 +1273,10 @@ void GlobalScope::layoutAssertFailed() { impl->layoutAssertsFail = true; }
 std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
 {
   layoutsToo = impl->layoutAssertsFail.exchange(false) || layoutsToo; // (one that failed in the build before may be gone)
-  checkInstanceStaticAsserts(0);
+  // (The initializers that constants read are checked once the edit's code is generated, as in a build from scratch: rebuildModules.
+  // Checked here, before it, one was who first asked for an instance that only its evaluation runs, and the error of a static_assert in
+  // that one named the place, "asked for at limits.kpp:13": spec kpp/server_error_in_an_instance_that_only_a_constant_runs.)
+  checkInstanceStaticAsserts(0, 0, false);
   std::vector<const Ty*> found;
   std::vector<Impl::LayoutAssert> asserts;
   {
@@ -1516,6 +1519,12 @@ void GlobalScope::copyUsed(const void* copy)
 
 void GlobalScope::forgetUsedCopies()
 {
+  // What an earlier generation alone asked for and whose check found an error of its own, or left a static_assert to the layouts, is
+  // made anew where this one asks for it: until 2026-12-22 the error of a generic lambda that a static member's initializer calls stayed
+  // when nothing named that member any more, until the compile server started anew (spec kpp/server_error_of_a_use_that_an_edit_takes_out).
+  const std::vector<Impl::InstanceRecord*> failed = impl->lateWithErrors();
+  std::unordered_set<Impl::InstanceRecord*> drop(failed.begin(), failed.end());
+  impl->takeOutLate(drop);
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->usedCopies.clear();
   impl->constCountedStale = true;
@@ -4395,8 +4404,8 @@ void GlobalScope::beginRewalk()
     std::lock_guard made(impl->rewalkMadeMutex);
     impl->rewalkRecords.clear();
     impl->rewalkClasses.clear();
+    impl->rewalkAskedLate.clear();
   }
-  impl->rewalkTouchedLate = false;
   impl->rewalkCopiesStale = false;
   impl->rewalkClosuresStale = false;
   impl->rewalking = true;
@@ -4412,12 +4421,98 @@ bool GlobalScope::endRewalk(std::string& why)
   }
   impl->rewalking = false;
   if (impl->rewalkCopiesStale)
-    why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)";
-  else if (impl->rewalkClosuresStale)
-    why = "a generic lambda names a local that has another type now";
-  else if (impl->rewalkTouchedLate)
-    why = "the new code instantiates what the old did not (or what only codegen had)";
-  return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale && !impl->rewalkClosuresStale;
+    return why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)", false;
+  if (impl->rewalkClosuresStale)
+    return why = "a generic lambda names a local that has another type now", false;
+  return impl->takeLateAsked(why);
+}
+
+// The instances that codegen alone had asked for until a walk done again did (rewalkAskedLate): the resolve's from now on, as in a build
+// from scratch, with those that their checks asked for: counted, checked again when what they read changes (not taken out for codegen to
+// make anew), and a function's asked for where the first of those walks did, in the files' order. False where that would not be what a build from
+// scratch has: an instance that codegen typed for itself, unchecked (GlobalScope::instanceBody: a virtual function that the table alone
+// names), or one with an error, which would be the checker's. Until 2026-12-22 every one of them made the build one from scratch: a
+// static_assert on a constant that the code before it had only named, an array of its size.
+bool GlobalScope::Impl::takeLateAsked(std::string& why)
+{
+  std::lock_guard made(rewalkMadeMutex);
+  if (rewalkAskedLate.empty())
+    return true;
+  auto place = [](const LateAsked& a)
+  {
+    return std::tuple(a.rootFile ? a.rootFile->index : UINT32_MAX, a.rootToken, a.requestFile ? a.requestFile->index : UINT32_MAX, a.requestToken);
+  };
+  std::sort(rewalkAskedLate.begin(), rewalkAskedLate.end(), [&](const LateAsked& a, const LateAsked& b) { return place(a) < place(b); });
+  std::vector<LateAsked> all; // (the ones the walks asked for, and then what each one's check asked for)
+  std::unordered_set<const void*> seen, units;
+  for (const LateAsked& a : rewalkAskedLate)
+    if (seen.insert(a.record ? static_cast<const void*>(a.record) : a.instance).second)
+      all.push_back(a);
+  for (size_t n = 0; n < all.size(); ++n)
+  {
+    const LateAsked a = all[n];
+    if (a.record ? a.record->state.load() != 2 || (!a.record->constant && !a.record->recheck) : a.instance->state.load() != 2)
+      return why = "the new code asks for " + (a.record ? accessName(const_cast<Decl*>(a.record->of)) : types.toString(a.instance->classTy, &symbols)) +
+                   ", which codegen typed for itself, unchecked", false;
+    Dependencies& deps = a.record ? a.record->deps : a.instance->deps;
+    units.insert(&deps);
+    std::lock_guard lock(deps.mutex);
+    for (auto& [kind, what] : deps.list.uses)
+      if (kind == USE_Instance || kind == USE_ClassInstance)
+      {
+        LateAsked b;
+        if (kind == USE_Instance)
+          b.record = static_cast<InstanceRecord*>(const_cast<void*>(what));
+        else
+          b.instance = static_cast<Instantiation*>(const_cast<void*>(what));
+        b.rootFile = a.rootFile;
+        b.rootToken = a.rootToken;
+        if ((b.record ? b.record->late : b.instance->late) && seen.insert(what).second)
+          all.push_back(b);
+      }
+  }
+  {
+    std::lock_guard lock(checkerErrorsMutex);
+    for (const auto* set : {&checkerErrorSet, &checkerWarningSet})
+      for (const auto& [error, reported] : *set)
+        for (const void* unit : reported)
+          if (unit && units.count(unit))
+            return why = "the new code asks for an instance that codegen made, which has an error: " + error.message, false;
+    for (const LateAsked& a : all)
+      if (a.record && ((a.record->body && (instanceAssertErrors.count(a.record->body) || instanceNameErrors.count(a.record->body) || instanceWarnings.count(a.record->body))) ||
+                       (a.record->lambda && instanceLambdaErrors.count(a.record->lambda))))
+        return why = "the new code asks for " + accessName(const_cast<Decl*>(a.record->of)) + ", an instance that codegen made, which has an error", false;
+  }
+  for (const LateAsked& a : all)
+    if (!a.record)
+    {
+      a.instance->late = false;
+      rewalkClasses.push_back(a.instance);
+    }
+    else
+    {
+      InstanceRecord& r = *a.record;
+      r.late = false;
+      rewalkRecords.push_back(&r);
+      if (!a.rootFile || !r.recheck || r.recheck->lambdaTy)
+        continue;
+      FunctionInstanceTask* task = r.recheck->task.get();
+      const ParsedFile*& requestFile = task ? task->requestFile : r.recheck->requestFile;
+      uint32_t& requestToken = task ? task->requestToken : r.recheck->requestToken;
+      if (a.requestFile)
+      {
+        requestFile = a.requestFile;
+        requestToken = a.requestToken;
+      }
+      (task ? task->rootFile : r.recheck->rootFile) = r.rootFile = a.rootFile;
+      (task ? task->rootToken : r.recheck->rootToken) = r.rootToken = a.rootToken;
+      r.noteAskedAt(requestFile, requestToken, r.rootFile, r.rootToken);
+    }
+  std::lock_guard lock(instanceStatsMutex);
+  for (InstanceContribution& c : instanceContributions)
+    if (c.late && seen.count(c.owner))
+      c.late = false;
+  return true;
 }
 
 namespace
@@ -5341,8 +5436,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   for (const void* r : readers)
   {
     auto* record = static_cast<Impl::InstanceRecord*>(const_cast<void*>(r));
-    if (ofRemoved(record))
-      continue; // (taken out with its template, above or by an earlier call)
+    // (taken out already: with its template, above or by an earlier call, or by the earlier call with the changed function whose copy
+    // it asked for. Until 2026-12-22 the latter was taken out once more, which crashed the server: an instance that only codegen ran,
+    // whose static_assert calls the edited function; spec kpp/server_edit_of_a_function_that_only_codegen_ran)
+    if (ofRemoved(record) || !record->key)
+      continue;
     if (record->state.load() != 2)
       ++unfinished;
     else if (record->late)
@@ -5356,61 +5454,20 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     return why = "instances read a change and cannot be checked again: " + std::to_string(unrecorded) + " with no record of how they were checked, " +
                  std::to_string(unfinished) + " unfinished (of " + std::to_string(readers.size()) + ")",
            false;
-  if (!drop.empty())
-  {
-    // The late instances whose checks used a dropped one, transitively (only late ones can: an
-    // instance of the resolve that used a late one would be late itself).
-    impl->indexAskers();
-    std::vector<Impl::InstanceRecord*> pending(drop.begin(), drop.end());
-    while (!pending.empty())
-    {
-      Impl::InstanceRecord* r = pending.back();
-      pending.pop_back();
-      for (Impl::InstanceRecord* u : impl->functionInstancesAsking(r))
-        if (u->late && drop.insert(u).second)
-          pending.push_back(u);
-    }
-    if (!impl->program)
-      impl->forgetAskers();
-    for (Impl::InstanceRecord* r : drop)
-      impl->takeOutInstance(r);
-    if (dropped)
-      *dropped += drop.size();
-    for (const Impl::InstanceRecord* r : drop)
-      oldCopyTypes(r);
-    // (and the static_asserts their copies failed, which count once the copy is emitted: the new
-    // copies check theirs)
-    std::lock_guard lock(impl->checkerErrorsMutex);
-    for (const Impl::InstanceRecord* r : drop)
-    {
-      if (r->body)
-      {
-        impl->instanceAssertErrors.erase(r->body);
-        impl->instanceNameErrors.erase(r->body);
-        impl->instanceWarnings.erase(r->body);
-        impl->forgetDefaultErrors(r->body);
-      }
-      if (r->lambda)
-        impl->instanceLambdaErrors.erase(r->lambda);
-      impl->forgetInitializerChecks(r);
-      impl->forgetConstRuns(r);
-    }
-  }
+  impl->takeOutLate(drop);
+  if (dropped)
+    *dropped += drop.size();
+  for (const Impl::InstanceRecord* r : drop)
+    oldCopyTypes(r);
   if (!removed.empty())
     impl->dropInitializerReads(removed);
   std::sort(stale.begin(), stale.end());
   stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
-  if (!drop.empty() || !stale.empty())
+  if (!stale.empty())
   {
-    std::unordered_set<const void*> old(drop.begin(), drop.end());
-    old.insert(stale.begin(), stale.end());
-    impl->forgetAnswersOf(old);
-  }
-  if (!drop.empty() || !stale.empty())
-  {
-    // Their statistics go (those checked again add their new ones).
-    std::unordered_set<const void*> old(drop.begin(), drop.end());
-    old.insert(stale.begin(), stale.end());
+    impl->forgetAnswersOf({stale.begin(), stale.end()});
+    // Their statistics go (they add their new ones).
+    std::unordered_set<const void*> old(stale.begin(), stale.end());
     std::lock_guard lock(impl->instanceStatsMutex);
     std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return old.count(c.owner) != 0; });
   }
@@ -5579,6 +5636,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       return why = "an instance of a changed template deduces another return type", false;
     if (bodyBefore && r->body)
     {
+      if (r->body != bodyBefore)
+        impl->copyReplaced(bodyBefore, r->body);
       copies[bodyBefore] = r->body;
       for (size_t i = 0; i < std::min(bodyBefore->params.size(), r->body->params.size()); ++i)
         copies[bodyBefore->params[i]] = r->body->params[i];
@@ -7256,6 +7315,67 @@ void GlobalScope::Impl::forgetAskers()
   forgottenUnits.clear();
 }
 
+// Takes the instances in drop, which codegen alone asked for (late), out of the table, with the ones whose checks used one of them (added
+// to drop), and what was made of them: codegen asks for them again and they are made anew, as in a build from scratch.
+void GlobalScope::Impl::takeOutLate(std::unordered_set<InstanceRecord*>& drop)
+{
+  if (drop.empty())
+    return;
+  // The late instances whose checks used a dropped one, transitively (only late ones can: an instance of the resolve that used a
+  // late one would be late itself).
+  indexAskers();
+  std::vector<InstanceRecord*> pending(drop.begin(), drop.end());
+  while (!pending.empty())
+  {
+    InstanceRecord* r = pending.back();
+    pending.pop_back();
+    for (InstanceRecord* u : functionInstancesAsking(r))
+      if (u->late && drop.insert(u).second)
+        pending.push_back(u);
+  }
+  if (!program)
+    forgetAskers();
+  std::unordered_set<const void*> units, records, bodies;
+  for (InstanceRecord* r : drop)
+  {
+    takeOutInstance(r);
+    units.insert(&r->deps);
+    records.insert(r);
+    bodies.insert({static_cast<const void*>(r->body), static_cast<const void*>(r->of)});
+    if (r->recheck)
+      bodies.insert(static_cast<const void*>(r->recheck->source));
+  }
+  bodies.erase(nullptr);
+  // (what their checks reported goes too: the one made again reports what it finds. Until 2026-12-22 an error in a generic lambda that
+  // only a static member's initializer calls stayed once it was corrected; spec kpp/server_error_in_a_lambda_that_only_codegen_typed)
+  forgetErrorsOf(units);
+  {
+    // (and the static_asserts their copies failed, which count once the copy is emitted: the new copies check theirs)
+    std::lock_guard lock(checkerErrorsMutex);
+    for (const InstanceRecord* r : drop)
+    {
+      if (r->body)
+      {
+        instanceAssertErrors.erase(r->body);
+        instanceNameErrors.erase(r->body);
+        instanceWarnings.erase(r->body);
+        forgetDefaultErrors(r->body);
+      }
+      if (r->lambda)
+        instanceLambdaErrors.erase(r->lambda);
+      forgetInitializerChecks(r);
+      forgetConstRuns(r);
+    }
+  }
+  // (and the answers kept of evaluations that ran them, a static member's value: codegen evaluates it again, which asks for the instance
+  // and checks it as it is now. Until 2026-12-22 a static_assert that an edit made fail in a function which only a static member's
+  // constant runs was no error in the server's build; spec kpp/server_error_in_an_instance_that_only_a_constant_runs)
+  forgetCachedAnswers([&](const CollectedUse& u)
+                      { return (u.first == USE_RanBody && bodies.count(u.second)) || (u.first == USE_Instance && records.count(u.second)); });
+  std::lock_guard lock(instanceStatsMutex);
+  std::erase_if(instanceContributions, [&](const InstanceContribution& c) { return records.count(c.owner) != 0; });
+}
+
 // The function instances in the table that ask for instance now (InstanceAskers).
 auto GlobalScope::Impl::functionInstancesAsking(const void* instance) -> std::vector<InstanceRecord*>
 {
@@ -7382,6 +7502,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     return; // nothing the old walks or their declarations asked for is gone (and no pass over every unit's uses: kovarex, 2026-11-18)
   impl->indexAskers();
   std::unordered_set<const void*> unused;
+  std::unordered_map<const void*, bool> known; // (askedFromARoot's answers)
   if (!staleUses.empty())
   {
     std::unordered_set<const void*> candidates;
@@ -7402,14 +7523,16 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         if (isInstance(kind) && candidates.insert(what).second)
           pending.push_back(what);
     }
-    std::unordered_map<const void*, bool> known;
     for (const void* p : candidates)
       if (!impl->askedFromARoot(p, known))
         unused.insert(p);
   }
   // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
-  // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request).
+  // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request). But a lambda in an instance's copy of
+  // a template (of its body, or of a default argument a call takes) is in no file, and what a walk asks for through that
+  // instance stays: until 2026-12-22 it went with each edit that walked the template's file again, codegen made it anew,
+  // and the error of a static_assert in such a lambda was missing (spec kpp/server_error_of_a_use_that_an_edit_takes_out).
   for (const ParsedFile* file : walkedFiles)
     if (auto it = impl->closuresByFile.find(file); it != impl->closuresByFile.end())
       for (auto c = it->second.begin(); c != it->second.end();)
@@ -7421,10 +7544,26 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         }
         if (auto users = impl->closureUsers.find(*c); users != impl->closureUsers.end())
         {
+          std::vector<const void*> stay;
           for (const void* instance : users->second)
             if (impl->live.count(instance))
-              unused.insert(instance);
+            {
+              if (impl->askedFromARoot(instance, known))
+                stay.push_back(instance);
+              else
+                unused.insert(instance);
+            }
+          if (!stay.empty())
+          {
+            users->second = std::move(stay);
+            ++c;
+            continue;
+          }
           impl->closureUsers.erase(users);
+        }
+        {
+          std::lock_guard taken(impl->takenOutMutex);
+          impl->takenOut.insert(*c); // (what is made of it is checked no more: checkClassInstances)
         }
         c = it->second.erase(c);
       }
@@ -7524,6 +7663,52 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       impl->instanceLambdaErrors.erase(r->lambda);
     impl->forgetInitializerChecks(r.get());
     impl->forgetConstRuns(r.get());
+  }
+  if (!impl->program)
+    impl->forgetAskers();
+}
+
+// The record of an instance as instanceBody asks for it, if there is one (impl: the GlobalScope's).
+static auto* madeInstance(GlobalScope& global, auto& impl, const GlobalScope::TypedInstance& i)
+{
+  Subst subst = toSubst(i.args);
+  const Ty* thisType = nullptr;
+  if (i.objectType)
+    thisType = impl.thisTypeOf(i.objectType);
+  else if (Decl* cls = global.owningClass(i.f))
+    thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+  return impl.findInstance(i.f, subst, thisType);
+}
+
+const FunctionDecl* GlobalScope::madeInstanceBody(const TypedInstance& instance)
+{
+  const Impl::InstanceRecord* r = instance.args.empty() ? nullptr : madeInstance(*this, *impl, instance);
+  return r && r->state.load() == 2 ? r->body : nullptr;
+}
+
+void GlobalScope::dropTypedInstances(const std::vector<TypedInstance>& instances)
+{
+  std::vector<Impl::InstanceRecord*> records;
+  for (const TypedInstance& i : instances)
+    if (!i.args.empty())
+      if (Impl::InstanceRecord* r = madeInstance(*this, *impl, i); r && r->late && !r->constant && !r->recheck && r->state.load() == 2)
+        records.push_back(r);
+  std::sort(records.begin(), records.end());
+  records.erase(std::unique(records.begin(), records.end()), records.end());
+  if (records.empty())
+    return;
+  impl->indexAskers();
+  // (one that another's typing asked for goes once that one is gone)
+  for (size_t before = 0; records.size() != before;)
+  {
+    before = records.size();
+    std::erase_if(records, [&](Impl::InstanceRecord* r)
+    {
+      if (impl->askedByAny(r))
+        return false;
+      impl->takeOutInstance(r);
+      return true;
+    });
   }
   if (!impl->program)
     impl->forgetAskers();

@@ -402,18 +402,19 @@ elsewhere it lists every root each build. Then, by what changed:
   of the two token streams mapping each kept token to its new place. Where only function bodies differ, the
   kept file takes the new text, its nodes are pointed at the new tokens (every node, a variable's alignas, a
   requires clause, a deduction guide and the mark of an `explicit` too: a literal reads its value from its token)
-  and each changed function takes its new body, so the declarations the rest of the program points at stay. The
-  errors and warnings found in the file move with its tokens, so those of a unit not done again (an instance kept
-  with its warning) say their lines now; one in a replaced body is found again by its unit, done again, or the build
-  is one from scratch. The changed functions are walked again, nothing else: each alone, from where its file's walk
-  started it (the scope, the class and the template parameters around it, which the server notes as it walks each
-  function), so an edit of one function of a file of a hundred walks one. A file is walked whole instead when an
-  initializer in it changed, a declaration in it was edited, a walk in it read a change, a changed function's walk
-  gives its signature (a deduced `auto` return), or the build prints the resolve's statistics (without `--quiet`: a
-  file's are its whole walk's). A lambda in a changed body is a new one, of another closure type: what was made for
-  the old one (a generic lambda's call operators, the one codegen made for a pointer to function, a template's
-  instance it was an argument of) is taken out once the changed functions are walked again, as when a declaration
-  holding the lambda is taken out.
+  and each changed function takes its new body (a constructor its member initializers too), so the declarations the
+  rest of the program points at stay. So does each function whose definition alone changed, of whatever kind, in a
+  file whose declarations changed too. The errors and warnings found in the file move with its tokens, so those of a
+  unit not done again (an instance kept with its warning) say their lines now; one in a replaced body is found again
+  by its unit, done again, or the build is one from scratch. The changed functions are walked again, nothing else:
+  each alone, from where its file's walk started it (the scope, the class and the template parameters around it, which
+  the server notes as it walks each function), so an edit of one function of a file of a hundred walks one. A file is
+  walked whole instead when an initializer in it changed, a declaration in it was edited, a walk in it read a change,
+  a changed function's walk gives its signature (a deduced `auto` return), or the build prints the resolve's
+  statistics (without `--quiet`: a file's are its whole walk's). A lambda in a changed body is a new one, of another
+  closure type: what was made for the old one (a generic lambda's call operators, the one codegen made for a pointer
+  to function, a template's instance it was an argument of) is taken out once the changed functions are walked again,
+  as when a declaration holding the lambda is taken out.
 - **Whole declarations:** a plain function (not virtual, special, constexpr or a friend) or a function template of a
   namespace (one defined where it is declared, its types written out) added, removed, changed in its signature or its
   template header, or made private to its file or global, a data member of a plain class added or removed, a constant
@@ -431,11 +432,20 @@ elsewhere it lists every root each build. Then, by what changed:
   in the class's table and in its derived classes', which are made anew with their layouts, and the calls through
   them are emitted again. A class's first virtual function or its last changes what the class is (a table pointer in
   its objects, a virtual destructor, its traits) and is built from scratch. An override and the virtual function it
-  overrides may come or go in one edit, in any of the files. A name that found a class taken out finds nothing then,
-  as from scratch, also where it is typed before its walk is done again (a kept file's function that returns the
-  class). A class in a class is kept when its head and its `}` are at one new class's places. An anonymous class
-  (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file does not change;
-  an edit that gives a kept one another number is a build from scratch.
+  overrides may come or go in one edit, in any of the files. A constructor, a destructor, an operator or a conversion
+  of a plain class, defined in the class (not virtual, static, constexpr, a template or a friend), may be added, taken
+  out or given another signature as a data member may: no name finds it, but what chooses one reads the class's member
+  list, so what read that is walked again and what used the class's layout is emitted again, a function that a build
+  from scratch calls or inlines otherwise now with what held it (a constructor made trivial, a copy the compiler made
+  that is written now). An operator outside a class is built from scratch. An alias (`using X = ...`), a
+  `static_assert` and a `;` alone may come and go at a namespace's or a plain class's level, and an access label in a
+  plain class: what named the alias is walked again, as is what named a member that another label is above now, and a
+  `static_assert` is checked where it stands. Under a `when`, in a template or a union, an alias that is private to
+  its file or deprecated, and a `static_assert` holding a lambda are built from scratch. A name that found a class
+  taken out finds nothing then, as from scratch, also where it is typed before its walk is done again (a kept file's
+  function that returns the class). A class in a class is kept when its head and its `}` are at one new class's
+  places. An anonymous class (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in
+  the file does not change; an edit that gives a kept one another number is a build from scratch.
 - **Enumerators:** an `enum class` of a namespace (not a template's, an explicit type, or under a `when`) whose
   enumerators an edit adds, takes out or gives other values, its head and its `}` where they were, is kept, with what
   the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed
@@ -483,31 +493,32 @@ another server's build.
 
 ### The dependency record
 
-A compile server's builds record what each unit of the front end's work read. A unit is a walk (a function's
-body, a global's initializer), a declaration's declared type, an instance's check, a class instance's check or a
-scope's bases and usings. Each records the names it looked up, found or not (a lookup in a class's scope with
-its class, any other by its symbol alone), and the declarations, scopes and instances it used; a cached answer
-keeps the reads that made it and gives them to each later asker. An edit's changed names and declarations are
-followed through the record to the units that read them, which are walked or checked again (a file walked again decides
-anew what its last walk decided: a local's type that auto deduced, the branch each `if constexpr` takes), and to the
-cached answers that read them, which are dropped; an instance only codegen made is dropped and made anew. The instances
-are checked again before the files are walked again, so that a walk that runs a function at compile time runs the copy
-of it that reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check
-typed). A declaration's declared type and the compile-time evaluator take what a
-walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
-without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
-compared with what they found before, and one that finds another declaration where such a reader took its old
-answer makes the build one from scratch. So does a generic lambda walked again that names a local of another type than
-before (`auto x = make();`, make edited): its call operator's instances have the types of the locals around it from
-the walk that made the lambda, a read that the record does not hold. So does a function walked again whose body
-declares a class or an enumeration that is made from something else now (`struct In { decltype(make()) v; };`, a base,
-an alignment, an enumerator's value): it is the same declaration, whose layout and values are kept as they were made.
-(An instance of a template, or of a generic lambda, has copies of its own of them, made anew with the instance.)
-A walk also rewrites some of the nodes it types (it packs a Text's pieces into one argument, arranges a call's
-arguments by type for its defaults, makes a cast's or an Optional's value explicit): a unit's record keeps each field
-of a file's node it rewrote as it was written, and puts it back before the unit is walked or checked again, which so
-decides anew from the code as written. Only a server's builds record, so a build in its own process pays nothing for
-it.
+A compile server's builds record what each unit of the front end's work read. A unit is a walk (a function's body, a
+global's initializer), a declaration's declared type, an instance's check, a class instance's check or a scope's bases
+and usings. Each records the names it looked up, found or not (a lookup in a class's scope with its class, any other
+by its symbol alone), and the declarations, scopes and instances it used; a cached answer keeps the reads that made it
+and gives them to each later asker. An edit's changed names and declarations are followed through the record to the
+units that read them, which are walked or checked again (a file walked again decides anew what its last walk decided:
+a local's type that auto deduced, the branch each `if constexpr` takes), and to the cached answers that read them,
+which are dropped; an instance only codegen made is dropped and made anew, and one that the edit's code asks for too
+is taken over as codegen had it checked. What a constant's evaluation ran is noted by the instance, not by the copy of
+it that was checked then, so an error the check finds in the next copy is the constant's. The instances are checked
+again before the files are walked again, so that a walk that runs a function at compile time runs the copy of it that
+reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check typed). A
+declaration's declared type and the compile-time evaluator take what a walk found for a name (the function a call in
+an array bound calls, the one a body run at compile time calls) without a lookup of their own, so the record holds no
+name of theirs for it: the walks and checks done again are compared with what they found before, and one that finds
+another declaration where such a reader took its old answer makes the build one from scratch. So does a generic lambda
+walked again that names a local of another type than before (`auto x = make();`, make edited): its call operator's
+instances have the types of the locals around it from the walk that made the lambda, a read that the record does not
+hold. So does a function walked again whose body declares a class or an enumeration that is made from something else
+now (`struct In { decltype(make()) v; };`, a base, an alignment, an enumerator's value): it is the same declaration,
+whose layout and values are kept as they were made. (An instance of a template, or of a generic lambda, has copies of
+its own of them, made anew with the instance.) A walk also rewrites some of the nodes it types (it packs a Text's
+pieces into one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value
+explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before the
+unit is walked or checked again, which so decides anew from the code as written. Only a server's builds record, so a
+build in its own process pays nothing for it.
 
 An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
 walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never
@@ -644,15 +655,14 @@ a function's declared type read a name the edit changed and a name codegen gave 
 (a class added nearer than the typedef its parameter's type names: its callers' calls name it by that name), a
 module's object is missing or was written by another build, the last build generated no code and changed what
 codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
-rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, a member
-function made for an edited function's lambda that can be a virtual function's slot (not static, a constructor or a member
-function template's instance) of a polymorphic class whose layout stays, as its vtable names it, a class an edit took out
-and made again under its name whose exception type information was made (thrown or caught, or a pointer to it: the
-handlers read its public bases there), an error's note at a statement an edit replaced, an instance with an
-error that no text reaches now, an error or a warning in an instance's copy that nothing uses now,
-a function whose definition an edit took out while its declaration stays and that a text
-still calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own type
-the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
+rebuild declines a change it cannot follow alone (a member function made for an edited function's lambda that can be a
+virtual function's slot (not static, a constructor or a member function template's instance) of a polymorphic class
+whose layout stays, as its vtable names it, a class an edit took out and made again under its name whose exception
+type information was made (thrown or caught, or a pointer to it: the handlers read its public bases there), an error's
+note at a statement an edit replaced, an instance with an error that no text reaches now, an error or a warning in an
+instance's copy that nothing uses now, a function whose definition an edit took out while its declaration stays and that a
+text still calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its
+own type the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

@@ -3162,6 +3162,7 @@
       }
       return record->init ? record->init : e;
     }
+    record->constant = true;
     RecordInto into(&record->deps); // what typing the copy reads is its own
     OwnBudget budget;
     // Whoever asks first, a static_assert too: the copy is everyone's. (One typed as a static_assert measures, which leaves a class's size

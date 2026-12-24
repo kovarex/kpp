@@ -1,0 +1,436 @@
+// spec: a compile server's builds after edits that put in, move or take out an access label (`private:`, `protected:`, `public:`): what names a data member, a function, an alias or a static constant that has another access now is checked again, a derived class's functions too, a struct with a private member is no aggregate, and nothing else is built again (until 2026-12-22 each was a build from scratch: 3 s for the game, not 0.3)
+// steps: incremental
+//--- step: the program
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// expect: 6 2 5 7 1 7
+//--- step: private: before a data member that main names
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+private:
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Counter::extra is private, named in the function main
+//--- step: it moves below that one
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+
+private:
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// expect: 6 2 5 7 1 7
+//--- step: it moves before a function, public: after it
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+private:
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+public:
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Counter::peek is private, named in the function main
+//--- step: both labels taken out
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// expect: 6 2 5 7 1 7
+//--- step: private: before the alias, public: after it
+class Counter
+{
+public:
+private:
+  using Number = i32;
+public:
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Counter::Number is private
+//--- step: the alias public again, the static constant private
+class Counter
+{
+public:
+  using Number = i32;
+private:
+  static constexpr i32 START = 5;
+public:
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Counter::START is private
+//--- step: the static function protected
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+protected:
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+public:
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.peek() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Counter::made is protected
+//--- step: protected: before what the derived class alone names, with a function put in under it
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+
+protected:
+  i32 hidden() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.count; return all; }
+
+public:
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.hidden() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// expect: 6 2 5 7 1 17
+//--- step: private: in the aggregate, which is none then
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+
+protected:
+  i32 hidden() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.count; return all; }
+
+public:
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+private:
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.hidden() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// error: Point
+//--- step: taken out
+class Counter
+{
+public:
+  using Number = i32;
+  static constexpr i32 START = 5;
+  static i32 made() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += 1; return all; }
+  i32 next() { for (i32 i = 0; i < 1; ++i) this.count += 1; return this.count; }
+  i32 peek() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.count; return all; }
+
+
+protected:
+  i32 hidden() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.count; return all; }
+
+public:
+  i32 count = This::START;
+  i32 extra = 2;
+};
+
+class Point
+{
+public:
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Clock : public Counter
+{
+public:
+  i32 both() const { return this.hidden() + this.extra; }
+};
+
+i32 sum(const Point& point) { i32 all = point.x; for (i32 i = 0; i < 1; ++i) all += point.y; return all; }
+
+i32 main()
+{
+  Counter counter;
+  counter.next();
+  std::println(counter.peek(), " ", counter.extra, " ", Counter::START, " ", Counter::Number(sum(Point{3, 4})), " ", Counter::made(), " ", Clock().both());
+  return 0;
+}
+// expect: 6 2 5 7 1 17

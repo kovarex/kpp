@@ -1,0 +1,268 @@
+// spec: a compile server's builds where a static_assert in a generic lambda, which a class template's static member's initializer calls, fails after an edit and holds after the next: the error goes with its correction (until 2026-12-22 it stayed until a build from scratch, and where the static_assert called the edited function, the edit crashed the server)
+//--- step: both hold
+constexpr usize LARGEST = 8;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 22 22
+//--- step: the first fails
+constexpr usize LARGEST = 4;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:7: error: static assertion failed: sizeof(value) <= LARGEST (8 <= 4) (in T = int64, __auto_0 = int64)
+//--- step: it holds again
+constexpr usize LARGEST = 8;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 22 22
+//--- step: the second fails
+constexpr usize LARGEST = 8;
+constexpr usize largest() { return 4; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:8: error: static assertion failed: sizeof(value) <= largest() (8 <= 4) (in T = int64, __auto_1 = int64)
+//--- step: it holds again, a line above it
+// (a line above)
+constexpr usize LARGEST = 8;
+constexpr usize largest() { return 16; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 22 22
+//--- step: both fail
+// (a line above)
+constexpr usize LARGEST = 4;
+constexpr usize largest() { return 4; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:8: error: static assertion failed: sizeof(value) <= LARGEST (8 <= 4) (in T = int64, __auto_0 = int64)
+// error: .kpp:9: error: static assertion failed: sizeof(value) <= largest() (8 <= 4) (in T = int64, __auto_1 = int64)
+//--- step: both hold again
+// (a line above)
+constexpr usize LARGEST = 16;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 2; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 22 22
+//--- step: the first edited
+// (a line above)
+constexpr usize LARGEST = 16;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 3; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 26 26
+//--- step: and failing
+// (a line above)
+constexpr usize LARGEST = 4;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 3; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// error: .kpp:8: error: static assertion failed: sizeof(value) <= LARGEST (8 <= 4) (in T = int64, __auto_0 = int64)
+//--- step: and corrected
+// (a line above)
+constexpr usize LARGEST = 8;
+constexpr usize largest() { return 8; }
+
+template<typename T>
+struct Limit
+{
+  static inline i32 VALUE = [](auto value) { static_assert(sizeof(value) <= LARGEST); return i32(value) * 3; }(T(4)) + 1;
+  static inline i32 MORE = [](auto value) { static_assert(sizeof(value) <= largest()); return i32(value) * 3; }(T(4)) + 1;
+};
+
+template<typename T>
+i32 total(T value)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < Limit<T>::VALUE + Limit<T>::MORE; ++i)
+    all += i32(value);
+  return all;
+}
+
+i32 main()
+{
+  std::println(total(i64(1)), " ", total(i32(1)));
+  return 0;
+}
+// expect: 26 26

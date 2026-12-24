@@ -1,0 +1,279 @@
+// spec: a compile server's builds while a lambda is edited that a class template's static_assert refuses, through a function template: the error goes with the closure, which nothing can name once its body is replaced, and each build is one of the edit alone
+// steps: incremental
+//--- step: a lambda that captures an integer
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 1; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([count] { return count; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// expect: 1 9
+//--- step: one that captures what has a destructor
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 1; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([text] { return text.value; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// error: .kpp:12: error: static assertion failed: std::isTriviallyDestructible<F> (in Task<
+//--- step: corrected
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 1; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([count] { return count + 1; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// expect: 1 10
+//--- step: again, a line above
+// (a line above)
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 1; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([text] { return text.value; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// error: .kpp:13: error: static assertion failed: std::isTriviallyDestructible<F> (in Task<
+//--- step: its value changed
+// (a line above)
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 1; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([text] { return text.value + 1; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// error: .kpp:13: error: static assertion failed: std::isTriviallyDestructible<F> (in Task<
+//--- step: an edit elsewhere
+// (a line above)
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 3; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([text] { return text.value + 1; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// error: .kpp:13: error: static assertion failed: std::isTriviallyDestructible<F> (in Task<
+//--- step: corrected again
+// (a line above)
+struct Text
+{
+  Text(i32 of) : value(of) {}
+  Text(const Text& other) : value(other.value + 1) {}
+  ~Text() { this.value = 0; }
+  i32 value;
+};
+
+template<typename F>
+struct Task
+{
+  static_assert(std::isTriviallyDestructible<F>);
+  i32 run() const { return this.work(); }
+  F work;
+};
+
+template<typename F>
+i32 runTask(const F& f)
+{
+  Task<F> task{f};
+  return task.run();
+}
+
+i32 other() { return runTask([] { return 3; }); }
+
+i32 use()
+{
+  i32 count = 2;
+  Text text(5);
+  return runTask([count] { return count; }) + text.value + count;
+}
+
+i32 main()
+{
+  std::println(other(), " ", use());
+  return 0;
+}
+// expect: 3 9

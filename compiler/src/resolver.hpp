@@ -515,7 +515,8 @@ public:
   // template instances' variables (Impl::checkReadInitializers), which may look into instances too. `after`: how many such calls
   // of the same build it comes after, each with asserts on layouts, which may have looked into the instances checked now
   // (`static_assert(sizeof(Row<Array<T>>) > 0);` in Row<T>): they count as instances nested in one another do.
-  size_t checkInstanceStaticAsserts(size_t from = 0, size_t after = 0);
+  // initializersToo: false, the class instances alone.
+  size_t checkInstanceStaticAsserts(size_t from = 0, size_t after = 0, bool initializersToo = true);
   bool checkClassInstances(size_t& from); // (its part for the class instances alone; false: one of them has no end)
   // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
   // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
@@ -622,9 +623,10 @@ public:
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
   // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false, with why, when
-  // the walk reused an instance codegen made (a resolve from scratch would differ; the instances it
-  // made itself are counted, rewalkCounts), or a `for constexpr`'s copies of its body are for another
-  // number of elements than its list has now. forgetWalks: the file's walks' recorded reads, before they
+  // the walk asked for an instance that codegen had typed for itself, unchecked (a resolve from scratch checks it), or a
+  // `for constexpr`'s copies of its body are for another number of elements than its list has now. An instance that codegen
+  // alone had asked for and that was checked then, or the copy of a constant that the evaluator read, is one of the walk's
+  // from there on, counted with those it made (rewalkCounts). forgetWalks: the file's walks' recorded reads, before they
   // are walked again. instancesWalksUse: the instances the file's walks requested.
   void resolveDone();
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
@@ -653,6 +655,18 @@ public:
   void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
                            bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                            std::vector<const Ty*>& droppedClasses);
+  // The function instances that codegen typed for itself (instanceBody: no walk asked for them) and whose definitions it has dropped since:
+  // taken out of the tables, but for one that something asks for. A build from scratch never makes them, and a later walk that asks for one
+  // makes it, checked. (Until 2026-12-22 they stayed, and that walk's build was one from scratch: endRewalk.)
+  struct TypedInstance
+  {
+    FunctionDecl* f;
+    TemplateArgs args;
+    const Ty* objectType;
+  };
+  void dropTypedInstances(const std::vector<TypedInstance>& instances);
+  // An instance's body, if the instance is made (null: it is not; instanceBody makes it).
+  const FunctionDecl* madeInstanceBody(const TypedInstance& instance);
   // What the last dropUnusedInstances did: the instances it took out, and the requests of their askers it looked at.
   std::pair<size_t, size_t> lastDrop() const;
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
