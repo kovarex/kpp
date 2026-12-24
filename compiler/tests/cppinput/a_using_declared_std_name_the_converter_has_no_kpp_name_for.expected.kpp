@@ -1,0 +1,38 @@
+// cppinput: a namespace's using-declaration of a std name that the converter has no kpp name for (`using std::midpoint;`) goes, and the uses of the name are the library's, `std::midpoint`, or left to their arguments in a template, beside the program's own functions of the name; the name of a function declared after `decltype(auto)` is no use of the using-declaration's (ceres' jet.h: `'midpoint' is not declared`, `decltype(auto) ::fmax(...)`)
+namespace jets
+{
+struct Jet
+{
+  f64 a;
+};
+inline Jet midpoint(const Jet& x, const Jet& y)
+{
+  return Jet{std::midpoint(x.a, y.a)};
+}
+inline bool isnan(const Jet& x) { return std::isnan(x.a); }
+template <typename L, typename R>
+  requires requires(const L& x, const R& y) { x.a + y.a; }
+inline decltype(auto) fmax(const L& x, const R& y)
+{
+  using std::isnan;
+  using std::midpoint;
+  if (isnan(x) || isnan(y))
+    return isnan(x) ? Jet{y.a} : Jet{x.a};
+  return Jet{midpoint(x, y).a * 2};
+}
+template <typename T>
+T middle(T a, T b)
+{
+  using std::midpoint;
+  return midpoint(a, b);
+}
+f64 largest(f64 a, f64 b) { return ::fmax(a, b); }
+} // namespace jets
+i32 main()
+{
+  const jets::Jet sum = fmax(jets::Jet{1}, jets::Jet{3});
+  const jets::Jet between = jets::middle(jets::Jet{1}, jets::Jet{2});
+  const f64 number = jets::middle(2.0, 4.0), more = jets::largest(1.0, 2.0);
+  std::print(std::significant(sum.a, 6), " ", std::significant(between.a, 6), " ", std::significant(number, 6), " ", std::significant(more, 6), "\n");
+  return 0;
+}
