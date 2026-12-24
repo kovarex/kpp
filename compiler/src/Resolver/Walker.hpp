@@ -1600,6 +1600,9 @@
     // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
     // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
     std::string kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth);
+    // Whether class or enumeration d has no name, or is a member of a class that has none: `struct { i32 a; } place;`, whose
+    // name is the parser's (`__anon6c1f0e2a_3`, Parser::anonymousName), which no kpp code writes.
+    bool withoutName(Decl* d);
     std::optional<std::string> scopePath(Decl* d);
     // An explicit check's error: as reportHere while converting, otherwise in template code too, a
     // template's own walk reporting it at once (the check's types are not dependent: every instance would say
