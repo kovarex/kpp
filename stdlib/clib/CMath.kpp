@@ -97,6 +97,13 @@ double frexp(T x, int* exp) { return frexp(double(x), exp); }
 template<typename A, typename B>
   requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
 double hypot(A x, B y) { return hypot(double(x), double(y)); }
+// Of three parts, C++17's, which C has not: a vector's length, its squares never too large or too small for a double on the way,
+// and infinite where a part is, as C's of two.
+double hypot(double x, double y, double z) { return hypot(hypot(x, y), z); }
+float hypot(float x, float y, float z) { return (float)hypot((double)x, (double)y, (double)z); }
+template<typename A, typename B, typename C>
+  requires isArithmetic<A> && isArithmetic<B> && isArithmetic<C> && (!isSame<A, B> || !isSame<B, C> || isIntegral<A>)
+double hypot(A x, B y, C z) { return hypot(double(x), double(y), double(z)); }
 template<typename A, typename B>
   requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
 double copysign(A magnitude, B sign) { return copysign(double(magnitude), double(sign)); }

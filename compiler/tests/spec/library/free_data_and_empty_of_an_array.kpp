@@ -1,0 +1,27 @@
+// spec: std::data and std::empty take a built-in array: its first element, which the array's own constness makes const, and false; in a constant too
+// found by converting Blender: blenlib's Span of any container, `Span(const Container &container) : data_(std::data(container))`, given a char[1024] (41 errors)
+template<typename T> struct View
+{
+  template<typename Container> View(Container &container) : items(std::data(container)), count(std::size(container)), none(std::empty(container)) {}
+  T *items;
+  usize count;
+  bool none;
+};
+constexpr i32 table[4] = {3, 5, 7, 11};
+static_assert(!std::empty(table));
+static_assert(*std::data(table) == 3);
+static_assert(std::isSame<decltype(std::data(table)), const i32 *>);
+i32 main()
+{
+  i32 numbers[3] = {1, 2, 3};
+  View<i32> view(numbers);
+  view.items[1] = 20;
+  std::data(numbers)[2] = 30;
+  std::println(view.count, " ", view.none, " ", numbers[0], " ", numbers[1], " ", numbers[2], " ", std::isSame<decltype(std::data(numbers)), i32 *>);
+  const char text[] = "abc";
+  View<const char> letters(text);
+  std::println(letters.count, " ", letters.items[1], " ", std::data("xyz")[2], " ", std::empty(""));
+  i32 grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  std::println((*std::data(grid))[2], " ", std::data(grid)[1][0]);
+  return 0;
+}
