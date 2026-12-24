@@ -1,0 +1,54 @@
+// spec: std::partition of bidirectional iterators makes at most (last - first) / 2 swaps, and asks its predicate once for each element ([alg.partitions] 4)
+// found by comparing Blender's mesh.reorder_vertices_spatial with the C++ build's: until 2026-12-24 kpp's swapped every element that satisfies the predicate after the first that does not, as for forward iterators, another order of the elements than the three C++ libraries'
+i32 swaps = 0;
+
+namespace own
+{
+struct Item
+{
+  i32 number;
+};
+void swap(Item& a, Item& b)
+{
+  i32 number = a.number;
+  a.number = b.number;
+  b.number = number;
+  ++swaps;
+}
+}
+
+template<typename Items>
+void show(Items items, i32 limit)
+{
+  i32 calls = 0;
+  swaps = 0;
+  auto middle = std::partition(items.begin(), items.end(), [&](const own::Item& item)
+  {
+    ++calls;
+    return item.number > limit;
+  });
+  i32 before = 0;
+  for (auto it = items.begin(); it != middle; ++it)
+    ++before;
+  std::print(before, " before, ", calls, " calls, ", swaps, " swaps:");
+  for (const own::Item& item : items)
+    std::print(" ", item.number);
+  std::println("");
+}
+
+i32 main()
+{
+  std::Vector<own::Item> items;
+  std::List<own::Item> list;
+  for (i32 i = 0; i < 9; ++i)
+  {
+    items.push_back(own::Item{i});
+    list.push_back(own::Item{i});
+  }
+  for (i32 limit : {-1, 2, 4, 7, 8})
+  {
+    show(items, limit);
+    show(list, limit);
+  }
+  show(std::Vector<own::Item>(), 0);
+}

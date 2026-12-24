@@ -618,20 +618,36 @@ ReverseIterator<It> makeReverseIterator(It it) { return ReverseIterator<It>(it);
 // --- Partitions (std::partition and its family) ---
 
 // The elements for which predicate is true moved before the others (unstable); returns the first of
-// the others.
+// the others. By swaps: of bidirectional iterators the first of the others with the last of those,
+// again and again, n / 2 swaps at most ([alg.partitions] 4).
 template<typename It, typename F>
 It partition(It first, It last, F predicate)
 {
   first = std::findIfNot(first, last, predicate);
   if (first == last)
     return first;
-  for (It it = std::next(first); it != last; ++it)
-    if (predicate(*it))
+  if constexpr (isBidirectionalIterator<It>)
+    while (true)
     {
-      std::iterSwap(first, it);
-      ++first;
+      do
+        if (first == --last)
+          return first;
+      while (!predicate(*last));
+      std::iterSwap(first, last);
+      first = std::findIfNot(++first, last, predicate);
+      if (first == last)
+        return first;
     }
-  return first;
+  else
+  {
+    for (It it = std::next(first); it != last; ++it)
+      if (predicate(*it))
+      {
+        std::iterSwap(first, it);
+        ++first;
+      }
+    return first;
+  }
 }
 
 // As partition, each group keeping its order (through a buffer of the range's length).
