@@ -4322,15 +4322,17 @@ constant runs or reads it, one of plain code or of an instance's copy that is us
 **A class's instance where something looks into it.** An instance of a class template is checked (its static_asserts,
 the names in its declarations and their access, its overrides, the values of its unscoped enumerations) once something
 looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has to be complete
-there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>* next;`), an argument
-of another instance, the class that std::Conditional did not choose, a member function's parameter or result. What is
-wrong in it for its arguments is no error, and a class whose declarations name further instances of itself (`typename
-Sized<List<List<T>>, 4>::Type` in List<T>) has an end. The resolver marks the type where it reads a class's definition or
-takes the arguments that its declarations are read with (TypeTable::lookInto). What the declarations of an instance look
-into is checked after it, and so on, 1024 deep at most, as clang nests instantiations: "instances of class templates are
-nested more than 1024 deep, each in what the one before declares: Row<Array<Array<...". Where a declaration alone has no
-end (`using Next = typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its instance's check meets a bound of the
-compile-time evaluation (below) and says so there; the thousands of instances it looked into on its way are not checked.
+there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>* next;`), an
+argument of another instance, the class that std::Conditional did not choose, a member function's parameter or result.
+What is wrong in it for its arguments is no error, and a class whose declarations name further instances of itself
+(`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a closure or of a class that a
+template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that holds a T): its instances'
+own are checked. The resolver marks the type where it reads a class's definition or takes the arguments that its
+declarations are read with (TypeTable::lookInto). What the declarations of an instance look into is checked after it,
+and so on, 1024 deep at most, as clang nests instantiations: "instances of class templates are nested more than 1024
+deep, each in what the one before declares: Row<Array<Array<...". Where a declaration alone has no end (`using Next =
+typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its instance's check meets a bound of the compile-time
+evaluation (below) and says so there; the thousands of instances it looked into on its way are not checked.
 
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and

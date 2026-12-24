@@ -88,8 +88,27 @@ static void clearSeen(Stmt* body)
 auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function) -> void
 {
   size_t count = elements.size();
-  // (copies made for another number of elements than the list has now: a compile server's edit changed the list, under a walk
-  // of the body again, which walks the elements past them from the body; the build is one from scratch, rewalkCopiesStale)
+  // The body is instantiated once per element (design.md 8.2). What it declares that names can reach apart from the
+  // walk (a local class or enum, a static or thread_local variable) needs nodes of each element's own; the rest is
+  // retyped in place.
+  std::vector<const void*> written; // (its classes and enumerations as written, which no element has: writtenTypes)
+  bool own = false;
+  forEachNode(f->body, [&](Node* n)
+  {
+    if ((n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl)
+      written.push_back(n);
+    own = own || (n->kind == NodeKind::VariableDecl && (static_cast<Decl*>(n)->flags & (DF_Static | DF_ThreadLocal)) &&
+                  !(static_cast<Decl*>(n)->flags & DF_Typedef));
+  });
+  if (!written.empty())
+  {
+    std::lock_guard lock(writtenTypesMutex);
+    writtenTypes.insert(written.begin(), written.end());
+  }
+  own = own || !written.empty();
+  // (copies made before: those of the loop that the code generator's own copy of the function was made from, or for another
+  // number of elements than the list has now: a compile server's edit changed the list, under a walk of the body again, which
+  // walks the elements past them from the body; the build is one from scratch, rewalkCopiesStale)
   if (!f->elementBodies.empty())
   {
     if (f->elementBodies.size() != count && rewalking.load(std::memory_order_relaxed))
@@ -98,15 +117,6 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
   }
   if (count == 0)
     return;
-  // The body is instantiated once per element (design.md 8.2). What it declares that names can reach apart from the
-  // walk (a local class or enum, a static or thread_local variable) needs nodes of each element's own; the rest is
-  // retyped in place.
-  bool own = false;
-  forEachNode(f->body, [&](Node* n)
-  {
-    own = own || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl ||
-          (n->kind == NodeKind::VariableDecl && (static_cast<Decl*>(n)->flags & (DF_Static | DF_ThreadLocal)) && !(static_cast<Decl*>(n)->flags & DF_Typedef));
-  });
   // The switch of a `u[]` in a debugValue (design.md 8.5): each alternative's own copy, typed for it, which the debugger's
   // rule reads as one case per alternative (natvis.cpp; kovarex 2026-11-23: `return this[].debugValue();`).
   if (!own && f->var && f->var->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(f->var)->name != UINT32_MAX &&
@@ -25473,6 +25483,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       uint32_t element = expansionTrail.empty() ? 0 : expansionTrail.back() + 1;
       const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance, element);
+      if (inGenericTemplate())
+      {
+        std::lock_guard lock(impl.writtenTypesMutex);
+        impl.writtenTypes.insert(lambdaTy);
+      }
       if (instance != 0)
       {
         std::lock_guard lock(impl.lambdaInstanceSubstMutex);

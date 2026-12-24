@@ -525,7 +525,7 @@ public:
   bool hasInstanceErrors();
   // A compile server's edit: no walk records which class template's instances it looks into, so one that nothing looks into any
   // more is checked with the others, and what is wrong in it may be no error of the program. The name of an instance whose
-  // check finds an error and that no walk made (hasClassInstance), of which a build from scratch alone can tell; empty when
+  // check finds an error and that no walk asks for, of which a build from scratch alone can tell; empty when
   // there is none. layoutsToo: the edit may have changed what the static_asserts left to the code generator's layouts say.
   std::string undecidedInstanceError(bool layoutsToo);
   void layoutAssertFailed(); // the code generator: one of layoutStaticAsserts() does not hold
@@ -533,10 +533,13 @@ public:
   // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
   // instance again shows).
   size_t instancesChecked() const;
-  // A compile server's edit that dropped class instances (dropUnusedInstances) and changed nothing their checks read: what their
-  // checks left to the code generator's layouts goes with them (an instance made since under the same name, of a new closure,
-  // has its own), but for one made again since. The other instances' checks keep their answers.
-  void forgetInstanceChecksOf(const std::vector<const Ty*>& dropped);
+  // A compile server's edit that changed nothing the instances' checks read: what those of the instances made of a closure, a
+  // class or an enumeration that edits took out left to the code generator's layouts goes (an instance made of the new body's
+  // closure, under the same name, has its own). The other instances' checks keep their answers.
+  void forgetChecksOfTakenOut();
+  // The nodes of code that a compile server's edit replaced or took out: the classes, enumerations and closures that they declare
+  // are out of the program.
+  void takeOut(const std::unordered_set<Node*>& nodes);
   // Whether the last reportUnusedFields' answer stands, so that a compile server's edit that changed no declaration need not
   // report again: no walk unit's record of the private fields it names changed since, and it reported none (a field's place
   // may have moved). Every report reads what every unit named and every class of the program (kovarex, 2026-11-18: 16 to 34 ms
@@ -550,6 +553,7 @@ public:
     StaticAssertDecl* decl;
     TemplateArgs args;
     std::string instance;
+    std::vector<const void*> key; // which one it is: decl and the arguments (two instances may have one name)
   };
   std::vector<LayoutStaticAssert> layoutStaticAsserts();
   // The layouts constants the front end evaluated took from its own port of the code generator's (a template argument's

@@ -1,0 +1,129 @@
+// spec: in a compile server, a static_assert on the size of a lambda's closure in a class template that only a name looks into (`typename Cell<decltype(held)>::Type`, `Cell<decltype(held)>::value`) is asked of the closure that the edited body makes, not of the one before the edit, which prints alike
+// steps: any
+// factorio: none; until 2026-12-24 the new closure was taken for the old one, and a program that the assert refuses was built, silently, in every kpp so far
+//--- step: one captured
+i32 main()
+{
+  i64 first = 1;
+  auto held = [first] { return first; };
+  typename Cell<decltype(held)>::Type number = 3;
+  std::println(number, " ", held());
+  return 0;
+}
+// expect: 3 1
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: two captured
+i32 main()
+{
+  i64 first = 1;
+  i64 second = 2;
+  auto held = [first, second] { return first + second; };
+  typename Cell<decltype(held)>::Type number = 3;
+  std::println(number, " ", held());
+  return 0;
+}
+// error: cell.kpp:4: error: static assertion failed: "too large for a cell" (16 <= 8) (in Cell<__lambda_
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: one again
+i32 main()
+{
+  i64 first = 1;
+  auto held = [first] { return first; };
+  typename Cell<decltype(held)>::Type number = 3;
+  std::println(number, " ", held());
+  return 0;
+}
+// expect: 3 1
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: two, named by the constant
+i32 main()
+{
+  i64 first = 1;
+  i64 second = 2;
+  auto held = [first, second] { return first + second; };
+  std::println(Cell<decltype(held)>::value, " ", held());
+  return 0;
+}
+// error: cell.kpp:4: error: static assertion failed: "too large for a cell" (16 <= 8) (in Cell<__lambda_
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: one, named by the constant
+i32 main()
+{
+  i64 first = 1;
+  auto held = [first] { return first; };
+  std::println(Cell<decltype(held)>::value, " ", held());
+  return 0;
+}
+// expect: 7 1
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: two again
+i32 main()
+{
+  i64 first = 1;
+  i64 second = 2;
+  auto held = [first, second] { return first + second; };
+  std::println(Cell<decltype(held)>::value, " ", held());
+  return 0;
+}
+// error: cell.kpp:4: error: static assertion failed: "too large for a cell" (16 <= 8) (in Cell<__lambda_
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};
+//--- step: one, named by its type
+i32 main()
+{
+  i64 first = 1;
+  auto held = [first] { return first; };
+  typename Cell<decltype(held)>::Type number = 3;
+  std::println(number, " ", held());
+  return 0;
+}
+// expect: 3 1
+//--- file: cell.kpp
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "too large for a cell");
+  using Type = i32;
+  static constexpr i32 value = 7;
+};

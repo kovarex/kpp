@@ -979,12 +979,17 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::vector<LayoutStaticAssert> out;
-  std::unordered_set<std::string> seen; // an instance's assert met by several walks once
+  std::set<std::vector<const void*>> seen; // an instance's assert met by several walks once
   for (const Impl::LayoutAssert& a : impl->layoutAsserts)
   {
     if (a.inFunction && !impl->used(a.inFunction))
       continue; // in a template instance's function the program does not use (copyUsed)
-    std::string key = std::to_string(reinterpret_cast<uintptr_t>(a.decl)) + "|" + a.instance;
+    // (By the instance's arguments, not by its name: `Box<one::Local>` is two instances where one's body declares Local and two
+    // instances of one are used. Until 2026-12-24 the second's assert was taken for the first's and never checked, SILENTLY;
+    // spec templates/static_assert_on_a_size_in_instances_of_one_name_is_error.)
+    std::vector<const void*> key{a.decl};
+    for (const Subst::Pair& p : a.subst.pairs)
+      key.push_back(p.type);
     if (!seen.insert(key).second)
       continue;
     LayoutStaticAssert& l = out.emplace_back();
@@ -992,9 +997,20 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
     for (const Subst::Pair& p : a.subst.pairs)
       l.args.pairs.push_back({p.param, p.type});
     l.instance = a.instance;
+    l.key = std::move(key);
   }
+  // The arguments of the function instances whose bodies declare what a's instance is made of (`Local of one<Big>`).
+  auto declaredWith = [&](const LayoutStaticAssert& a)
+  {
+    std::string names;
+    for (const auto& [param, t] : a.args.pairs)
+      if (const Subst* around = t && t->decl ? impl->instanceSubstOf(t->decl) : nullptr)
+        for (const Subst::Pair& q : around->pairs)
+          names += impl->types.toString(q.type, &impl->symbols) + ",";
+    return names;
+  };
   // (in a fixed order: checkInstanceStaticAsserts adds them from every thread)
-  std::sort(out.begin(), out.end(), [](const LayoutStaticAssert& a, const LayoutStaticAssert& b)
+  std::sort(out.begin(), out.end(), [&](const LayoutStaticAssert& a, const LayoutStaticAssert& b)
   {
     const std::string& pa = a.decl && a.decl->file ? a.decl->file->path : std::string();
     const std::string& pb = b.decl && b.decl->file ? b.decl->file->path : std::string();
@@ -1003,7 +1019,9 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
     uint32_t ta = a.decl ? a.decl->token : 0, tb = b.decl ? b.decl->token : 0;
     if (ta != tb)
       return ta < tb;
-    return a.instance < b.instance;
+    if (a.instance != b.instance)
+      return a.instance < b.instance;
+    return declaredWith(a) < declaredWith(b);
   });
   return out;
 }
@@ -1030,15 +1048,26 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after)
   }
 }
 
-auto GlobalScope::Impl::madeInFunction(const Ty* t, int depth) -> bool
+auto GlobalScope::Impl::madeOf(const Ty* t, const std::unordered_set<const Decl*>& decls, int depth) -> bool
 {
   if (!t || depth > 64)
     return false;
-  for (const Decl* d = t->kind == TyKind::Lambda ? nullptr : t->decl; d; d = d->parent)
-    if (d->kind == NodeKind::FunctionDecl)
+  return (t->decl && decls.count(t->decl)) || madeOf(t->inner, decls, depth + 1) ||
+         std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeOf(a, decls, depth + 1); });
+}
+
+auto GlobalScope::Impl::madeAsWritten(const Ty* t, int depth) -> bool
+{
+  if (!t || depth > 64)
+    return false;
+  if (t->kind == TyKind::Lambda || (t->decl && declaredInFunction(t->decl)))
+  {
+    std::shared_lock lock(writtenTypesMutex);
+    if (writtenTypes.count(t->kind == TyKind::Lambda ? static_cast<const void*>(types.unqualified(t)) : t->decl))
       return true;
-  return t->kind == TyKind::Lambda || madeInFunction(t->inner, depth + 1) ||
-         std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeInFunction(a, depth + 1); });
+  }
+  return madeAsWritten(t->inner, depth + 1) ||
+         std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeAsWritten(a, depth + 1); });
 }
 
 auto GlobalScope::Impl::shortestNamesFirst(const std::vector<const Ty*>& instances) -> std::vector<const Ty*>
@@ -1077,42 +1106,19 @@ bool GlobalScope::checkClassInstances(size_t& from)
   // they reported stands too, outside any walk (kovarex, 2026-11-18: each language-server check checked all of the
   // game's again, 0.15 s).
   from = std::max(from, impl->instanceChecksStanding.load());
-  std::vector<const Ty*> instances = impl->types.instancesLookedInto(from);
-  const size_t lookedInto = from + instances.size();
-  std::erase_if(impl->instancesToCheckAgain, [&](const Ty* t)
-  {
-    const bool again = hasClassInstance(t);
-    if (again)
-      instances.push_back(t);
-    return again;
-  });
-  // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
-  // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked. Nor is
-  // an instance made of a closure, or of a class that a function's body declares, that an edit dropped (Impl::droppedClassTypes)
-  // and none made again: until 2026-12-19 an edit that checked every instance again checked the old closure's
-  // `Box<__lambda_1a806dfe_0>` beside the new one's, and the static_assert the old one's check left to the layouts was taken for
-  // the new one's, of the same name: a new closure of 16 bytes built, SILENTLY, where a build from scratch fails
-  // (kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances). (Any other that an edit dropped may
-  // still be looked into, by its name alone: it is checked, undecidedInstanceError.)
+  const std::vector<const Ty*> instances = impl->types.instancesLookedInto(from);
+  // An instance made of a class, an enumeration or a closure that a compile server's edit took out (Impl::takenOut: `Box<Small>`
+  // of the Small that the edit adding a base to it made again, the old closure's `Box<__lambda_1a806dfe_0>` beside the new
+  // one's), which the type table keeps and a build from scratch never makes: none of it is checked. (Until 2026-12-19 the
+  // static_assert that the old closure's check left to the layouts was taken for the new one's, of the same name: a new closure
+  // of 16 bytes built, SILENTLY, where a build from scratch fails; spec
+  // kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances.) Any other that an edit dropped may still
+  // be looked into, by its name alone: it is checked (undecidedInstanceError).
   std::unordered_set<const Decl*> takenOut;
-  std::unordered_set<const Ty*> dropped;
   {
     std::lock_guard lock(impl->takenOutMutex);
     takenOut = impl->takenOut;
-    dropped = impl->droppedClassTypes;
   }
-  std::erase_if(dropped, [&](const Ty* t) { return hasClassInstance(t) || !Impl::madeInFunction(t); });
-  auto madeOfTakenOut = [&](auto& self, const Ty* t, int depth) -> bool
-  {
-    if (!t || depth > 64)
-      return false;
-    if ((t->decl && takenOut.count(t->decl)) || self(self, t->inner, depth + 1))
-      return true;
-    for (const Ty* a : t->args)
-      if (self(self, a, depth + 1))
-        return true;
-    return false;
-  };
   // What the declarations of each class template write that its instances' access is checked in, found once: most have none.
   std::unordered_map<const ClassDecl*, std::vector<Impl::WrittenPart>> written;
   if (impl->accessErrors || impl->accessWarnings)
@@ -1128,7 +1134,12 @@ bool GlobalScope::checkClassInstances(size_t& from)
   auto checkOne = [&](const Ty* cls)
   {
     if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || !cls->isKnown() || impl->types.isDependent(cls) ||
-        Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)) || dropped.count(cls))
+        Impl::mentionsUnknown(cls) || (!takenOut.empty() && Impl::madeOf(cls, takenOut)))
+      return;
+    // (`Box<decltype(f)>` of a lambda f in a function template, as the template is written: a capture of T has no type there.
+    // Until 2026-12-24 a static_assert on the size of what Box<T> holds was asked of it too: "the closure ... could not be laid
+    // out" of a right program; spec templates/static_assert_on_a_size_is_not_asked_of_a_template_s_own_types.)
+    if (impl->madeAsWritten(cls))
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
@@ -1219,25 +1230,35 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->reportWithoutEnd(*first, "too");
     }
   }
-  impl->instanceChecksStanding = lookedInto;
+  from += instances.size();
+  impl->instanceChecksStanding = from;
   impl->instancesChecked += instances.size();
-  from = lookedInto;
   return !endless && !basesEndless;
 }
 
 size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.load(); }
 
-void GlobalScope::forgetInstanceChecksOf(const std::vector<const Ty*>& dropped)
+void GlobalScope::forgetChecksOfTakenOut()
 {
-  // (One made again since, the same type, keeps what its check left. So does one of the program's own classes: until 2026-12-24 its
-  // use put back by a later edit, `Box<Big> box;`, met no check, and what its static_assert refuses was built, SILENTLY; spec
-  // kpp/server_class_instance_s_error_on_a_class_s_size_goes_with_its_last_use.)
-  std::unordered_set<const Ty*> gone;
-  for (const Ty* t : dropped)
-    if (!hasClassInstance(t) && Impl::madeInFunction(t) && gone.insert(t).second)
-      impl->instancesToCheckAgain.push_back(t);
+  std::unordered_set<const Decl*> takenOut;
+  {
+    std::lock_guard lock(impl->takenOutMutex);
+    if (impl->takenOut.size() == impl->takenOutForgotten)
+      return; // (nothing since the last call)
+    impl->takenOutForgotten = impl->takenOut.size();
+    takenOut = impl->takenOut;
+  }
   std::lock_guard lock(impl->checkerErrorsMutex);
-  std::erase_if(impl->layoutAsserts, [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && gone.count(a.instanceTy) != 0; });
+  std::erase_if(impl->layoutAsserts,
+                [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && Impl::madeOf(a.instanceTy, takenOut); });
+}
+
+void GlobalScope::takeOut(const std::unordered_set<Node*>& nodes)
+{
+  std::lock_guard lock(impl->takenOutMutex);
+  for (Node* n : nodes)
+    if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
+      impl->takenOut.insert(static_cast<const Decl*>(n));
 }
 
 bool GlobalScope::hasInstanceErrors()
@@ -1259,12 +1280,31 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
     for (const auto& [cls, errors] : impl->classInstanceErrors)
       found.push_back(cls);
     for (const Impl::LayoutAssert& a : impl->layoutAsserts)
-      if (layoutsToo && a.ofInstanceCheck && !hasClassInstance(a.instanceTy))
+      if (layoutsToo && a.ofInstanceCheck)
         asserts.push_back(a);
   }
+  // Whether a walk asks for cls, itself or through other instances (what the checks alone made is there too: `Box<T>().value` in
+  // the decltype of an alias of Inner<T> makes Box<int32> for the check of Inner<int32>).
+  std::unordered_map<const void*, bool> known;
+  auto asked = [&](const Ty* cls)
+  {
+    const void* instance = nullptr;
+    {
+      Impl::InstShard& shard = impl->instShards[(reinterpret_cast<uintptr_t>(cls) >> 4) % Impl::instShardCount];
+      std::lock_guard lock(shard.mutex);
+      if (auto it = shard.classes.find(cls); it != shard.classes.end())
+        instance = it->second.get();
+    }
+    if (!instance)
+      return false;
+    if (known.empty())
+      impl->indexAskers();
+    return impl->askedFromARoot(instance, known);
+  };
+  std::string undecided;
   for (const Ty* cls : found)
-    if (!hasClassInstance(cls))
-      return impl->types.toString(cls, &impl->symbols);
+    if (undecided.empty() && !asked(cls))
+      undecided = impl->types.toString(cls, &impl->symbols);
   // (one left to the code generator's layouts, which decide it once this build cannot be made from scratch any more: by the
   // checker's own layouts, where they say that it holds)
   std::vector<uint8_t> holds(asserts.size());
@@ -1282,15 +1322,16 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
     holds[i] = impl->constCondition(asserts[i].decl->cond, ctx, 0) == std::optional<bool>(true);
   });
   for (size_t i = 0; i < asserts.size(); ++i)
-    if (!holds[i])
-      return impl->types.toString(asserts[i].instanceTy, &impl->symbols);
-  return {};
+    if (undecided.empty() && !holds[i] && !asked(asserts[i].instanceTy))
+      undecided = impl->types.toString(asserts[i].instanceTy, &impl->symbols);
+  if (!known.empty() && !impl->program)
+    impl->forgetAskers();
+  return undecided;
 }
 
 void GlobalScope::forgetInstanceChecks()
 {
   impl->instanceChecksStanding = 0;
-  impl->instancesToCheckAgain.clear();
   // So are the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the checks
   // leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code
   // generator took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the
@@ -5149,11 +5190,14 @@ namespace
   // The classes and enumerations an instance's copy declares (its function's body, a generic lambda's call operator's), which go
   // with the copy, as a replaced body's do (BodyGraft): their names and layouts in codegen, and what was made of them. The
   // instance made again (checked again, or asked for again once taken out) is a new copy of its template's body, whose classes
-  // are new types.
-  void localTypesOfCopy(TypeTable& types, const FunctionDecl* body, Node* lambda, std::vector<const Ty*>& out)
+  // are new types. gone: them, and its lambdas' closures.
+  void localTypesOfCopy(TypeTable& types, const FunctionDecl* body, Node* lambda, std::vector<const Ty*>& out,
+                        std::vector<const Decl*>& gone)
   {
     auto localTypes = [&](Node* n)
     {
+      if (n->kind == NodeKind::EnumDecl || n->kind == NodeKind::ClassDecl)
+        gone.push_back(static_cast<const Decl*>(n));
       if (n->kind == NodeKind::EnumDecl)
         out.push_back(types.enumType(static_cast<Decl*>(n)));
       if (n->kind != NodeKind::ClassDecl)
@@ -5179,8 +5223,13 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // (--verify-incremental: "what it wrote differs"; spec kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
   auto oldCopyTypes = [&](const Impl::InstanceRecord* r)
   {
+    std::vector<const Ty*> types;
+    std::vector<const Decl*> gone;
+    localTypesOfCopy(impl->types, r->body, r->lambda, types, gone);
     if (droppedClasses)
-      localTypesOfCopy(impl->types, r->body, r->lambda, *droppedClasses);
+      droppedClasses->insert(droppedClasses->end(), types.begin(), types.end());
+    std::lock_guard lock(impl->takenOutMutex);
+    impl->takenOut.insert(gone.begin(), gone.end());
   };
   std::unordered_set<const void*> changed(sources.begin(), sources.end());
   // (an instance of a function template taken out: its record's template, or the declaration it was copied from)
@@ -6365,7 +6414,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
   // forgotten (forgetEnumerators), any other that read a change is made from scratch.
   {
-    std::vector<std::pair<const EnumDecl*, std::set<CollectedUse>>> kept; // (copied: a layout asked below may compute a type noted there)
+    // (copied: a layout asked below may compute a type noted there)
+    std::vector<std::pair<const EnumDecl*, std::set<CollectedUse>>> kept;
     {
       std::lock_guard lock(impl->enumerationReadsMutex);
       kept.assign(impl->enumerationReads.begin(), impl->enumerationReads.end());
@@ -7276,6 +7326,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   // Out of the tables (kept: their addresses stay theirs), with their statistics and errors; the
   // report's counts lose what each added (not codegen's own, which the report never counted).
   std::unordered_set<const void*> drop;
+  std::vector<const Decl*> gone;
   const size_t instancesBefore = impl->droppedInstances.size(), classesBefore = impl->droppedClasses.size();
   impl->instancesTakenOut = unusedFunctions.size() + unusedClasses.size();
   for (Impl::InstanceRecord* r : unusedFunctions)
@@ -7293,7 +7344,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
     // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
     // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
-    localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
+    localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses, gone);
     drop.insert(r);
     impl->takeOutInstance(r);
   }
@@ -7306,11 +7357,13 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     if (c->classTy)
     {
       droppedClasses.push_back(c->classTy);
-      std::lock_guard taken(impl->takenOutMutex);
-      impl->droppedClassTypes.insert(c->classTy);
     }
     drop.insert(c);
     impl->takeOutClass(c);
+  }
+  {
+    std::lock_guard lock(impl->takenOutMutex);
+    impl->takenOut.insert(gone.begin(), gone.end());
   }
   if (!drop.empty())
   {
