@@ -1,0 +1,142 @@
+// spec: docs/design.md "struct and class": two instances of a class template are two classes ([temp.type]): the code of Box<i32> names the private and protected members of a Box<f64> only as its friend, named or not (a constructor, a conversion, an operator, the destructor), from a lambda, a local class, a nested class and a friend function that it defines alike
+// factorio: none; until 2026-12-24 the code of each instance read every other's, silently
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:40: error: Box::value is private, named in Box::readsData (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:41: error: Box::total is private, named in Box::readsStatic (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:42: error: Box::isLarge is private, named in Box::calls (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:43: error: Box::counted is private, named in Box::callsStatic (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:44: error: Box::Inside is private, named in Box::namesType (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:45: error: Box::Kind is private, named in Box::namesEnumerator (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:46: error: Box::limit is protected, named in Box::readsProtected (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:47: error: Base::n is a member of a base of Box<double> that is not accessible, named in Box::readsBase (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:50: error: Box::limit is protected, named in Box::takesMember (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:55: error: Box::Box is private, named in Box::makes (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:60: error: Box::operator int32 is private, named in Box::converts (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:63: error: Box::operator< is private, named in Box::compares (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:66: error: Base is a base of Box<double> that is not accessible, converted to in Box::toBase (in T = int32, U = Box<double>)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:72: error: Box::value is private, named in Box::named (in T = int32)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:75: error: Box::isLarge is private, named in Box::inLambda (in T = int32)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:81: error: Box::value is private, named in Box::Nested::read (in T = int32)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:88: error: Box::limit is protected, named in Local::read (in T = int32)
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:92: error: Box::value is private, named in Box::friendReads, which is not the friendReads that the friend declaration
+// error: another_instance_of_a_class_template_is_another_class_is_error.kpp:120: error: Box::limit is protected, named in Crate::reads (in T = int32, U = double)
+
+class Base
+{
+public:
+  i32 n = 9;
+};
+
+template<typename T>
+class Box : private Base
+{
+public:
+  Box() {}
+
+  static Box made() { return Box(T(3), 4); }
+
+  // Its own members, of an object of the same instance: as ever.
+  bool same(const Box& other) const { return this.value == other.value && other.isLarge() && other.limit == This::total; }
+
+  template<typename U> i32 readsData(const U& other) const { return i32(other.value); }
+  template<typename U> i32 readsStatic(const U&) const { return U::total; }
+  template<typename U> i32 calls(const U& other) const { return other.isLarge() ? 1 : 2; }
+  template<typename U> i32 callsStatic(const U&) const { return U::counted(); }
+  template<typename U> i32 namesType(const U&) const { return i32(sizeof(typename U::Inside)); }
+  template<typename U> i32 namesEnumerator(const U&) const { return i32(U::Kind::Large); }
+  template<typename U> i32 readsProtected(const U& other) const { return other.limit; }
+  template<typename U> i32 readsBase(const U& other) const { return other.n; }
+  template<typename U> i32 takesMember(const U& other) const
+  {
+    i32 U::* member = &U::limit;
+    return other.*member;
+  }
+  template<typename U> i32 makes(const U&) const
+  {
+    U other(2, 3);
+    return other.open();
+  }
+  template<typename U> i32 converts(const U& other) const
+  {
+    i32 n = other;
+    return n;
+  }
+  template<typename U> i32 compares(const U& other) const { return other < other ? 1 : 2; }
+  template<typename U> i32 toBase(const U& other) const
+  {
+    const Base& base = other;
+    return base.n;
+  }
+
+  // The same of an instance that its parameter names, in a lambda, a class in it, a class in one of its functions, and a friend
+  // function that it defines.
+  i32 named(const Box<f64>& other) const { return i32(other.value); }
+  i32 inLambda(const Box<f64>& other) const
+  {
+    auto read = [&] { return other.isLarge(); };
+    return read() ? 1 : 2;
+  }
+  class Nested
+  {
+  public:
+    static i32 read(const Box<f64>& other) { return i32(other.value); }
+  };
+  static i32 inLocalClass(const Box<f64>& other)
+  {
+    class Local
+    {
+    public:
+      static i32 read(const Box<f64>& other) { return other.limit; }
+    };
+    return Local::read(other);
+  }
+  friend i32 friendReads(const Box& own, const Box<f64>& other) { return i32(own.value) + i32(other.value); }
+
+  i32 open() const { return this.limit; }
+
+protected:
+  i32 limit = 2;
+
+private:
+  class Inside {};
+  enum class Kind : u8 { Small, Large };
+
+  Box(T value, i32 limit) : limit(limit), value(value) {}
+
+  implicit operator i32() const { return this.limit; }
+  bool operator<(const Box& other) const { return this.limit < other.limit; }
+  bool isLarge() const { return this.limit > 1; }
+  static i32 counted() { return This::total; }
+
+  static i32 total = 2;
+  T value{};
+};
+
+// A class deriving from an instance reads the protected members of its own objects alone.
+template<typename T>
+class Crate : public Box<T>
+{
+public:
+  i32 own(const Crate& other) const { return other.limit; }
+  template<typename U> i32 reads(const Crate<U>& other) const { return other.limit; }
+};
+
+i32 main()
+{
+  Box<i32> box;
+  Box<f64> other;
+  i32 sum = box.same(box) ? 1 : 0; // (each of the same instance, then of the other one)
+  sum += box.readsData(box) + box.readsStatic(box) + box.calls(box) + box.callsStatic(box) + box.namesType(box);
+  sum += box.namesEnumerator(box) + box.readsProtected(box) + box.readsBase(box) + box.takesMember(box) + box.makes(box);
+  sum += box.converts(box) + box.compares(box) + box.toBase(box);
+  sum += box.readsData(other) + box.readsStatic(other) + box.calls(other) + box.callsStatic(other) + box.namesType(other);
+  sum += box.namesEnumerator(other) + box.readsProtected(other) + box.readsBase(other) + box.takesMember(other);
+  sum += box.makes(other) + box.converts(other) + box.compares(other) + box.toBase(other);
+  sum += box.named(other) + box.inLambda(other) + Box<i32>::Nested::read(other);
+  sum += Box<i32>::inLocalClass(other) + friendReads(box, other);
+  sum += other.named(other) + other.inLambda(other) + Box<f64>::Nested::read(other);
+  sum += Box<f64>::inLocalClass(other) + friendReads(other, other);
+  Crate<i32> crate;
+  Crate<f64> larger;
+  sum += crate.own(crate) + crate.reads(crate) + crate.reads(larger);
+  return sum;
+}

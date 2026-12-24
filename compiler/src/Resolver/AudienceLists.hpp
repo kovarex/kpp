@@ -39,6 +39,8 @@
     std::vector<Audience::Place> places;
   };
   CodePlace codePlaceOf(const Decl* code);
+  // The name that d is written with, its qualifier included: null for a declaration that has none of this form.
+  static const QualifiedName* qualifiedNameOf(const Decl* d);
   // The declaration of around's (a namespace's, a class's or an enumeration's; null: the file's) that the token at is in, a
   // variable with its initializer, a function with its default arguments: what is written there outside any function has
   // around for its parent. around where there is none.
@@ -47,6 +49,8 @@
   // null where it has none, or one that names nothing.
   Scope* qualifierScopeOf(Decl* d);
   static bool samePlace(const Audience::Place& a, const Audience::Place& b);
+  // Whether code is of the function or the class at the place named, or of one in it.
+  static bool placeHolds(const Audience::Place& named, const CodePlace& code);
   // Whether list a names the function or the class that code is of, or one around it.
   static bool listHolds(const Audience* a, const CodePlace& code);
   // Whether code may name what is private to list a: a holds it, or it is of a declaration private itself to a list, each

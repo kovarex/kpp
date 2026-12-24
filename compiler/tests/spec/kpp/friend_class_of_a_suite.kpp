@@ -1,0 +1,39 @@
+// spec: a class befriends a helper class or function of a suite by the suite's name with `Suite` before it, `friend class SuitePump::PumpAccessor;` (design.md 8.7), in every configuration: a friend that the program does not have lets in nobody. It lets in that one, no class of its name outside the suite. A namespace of that name without the class, as the game's converted files have it, is not in the way
+// factorio: src/Entity/PumpRailConnector.kpp
+// test:
+namespace SuitePump { }
+
+class Pump
+{
+  i32 level = 3;
+  friend class SuitePump::PumpAccessor;
+  template<u32> friend class SuitePump::Fixture;
+  friend i32 SuitePump::freely(const Pump& pump);
+  friend class SuiteNowhere::PumpAccessor;
+};
+
+suite Pump
+{
+  class PumpAccessor
+  {
+  public:
+    static i32 level(const Pump& pump) { return pump.level; }
+  };
+
+  template<u32 N>
+  class Fixture
+  {
+  public:
+    static i32 level(const Pump& pump) { return pump.level * i32(N); }
+  };
+
+  i32 freely(const Pump& pump) { return pump.level; }
+
+  test Level
+  {
+    Pump pump;
+    require(PumpAccessor::level(pump) == 3);
+    require(Fixture<2>::level(pump) == 6);
+    require(freely(pump) == 3);
+  }
+}

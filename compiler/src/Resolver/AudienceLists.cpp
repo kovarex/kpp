@@ -27,20 +27,20 @@ namespace
       return static_cast<const ClassDecl*>(d)->isClosure;
     return d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::FunctionDecl && !d->endToken && static_cast<const FunctionDecl*>(d)->body);
   }
+}
 
-  const QualifiedName* qualifiedNameOf(const Decl* d)
+auto GlobalScope::Impl::qualifiedNameOf(const Decl* d) -> const QualifiedName*
+{
+  switch (d->kind)
   {
-    switch (d->kind)
-    {
-      case NodeKind::FunctionDecl: return &static_cast<const FunctionDecl*>(d)->name;
-      case NodeKind::ClassDecl: return &static_cast<const ClassDecl*>(d)->name;
-      case NodeKind::EnumDecl: return &static_cast<const EnumDecl*>(d)->name;
-      case NodeKind::VariableDecl: return &static_cast<const VariableDecl*>(d)->name;
-      case NodeKind::DeductionGuideDecl: return &static_cast<const DeductionGuideDecl*>(d)->name;
-      case NodeKind::UsingNameDecl: return &static_cast<const UsingNameDecl*>(d)->name;
-      case NodeKind::ExplicitInstantiationDecl: return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
-      default: return nullptr;
-    }
+    case NodeKind::FunctionDecl: return &static_cast<const FunctionDecl*>(d)->name;
+    case NodeKind::ClassDecl: return &static_cast<const ClassDecl*>(d)->name;
+    case NodeKind::EnumDecl: return &static_cast<const EnumDecl*>(d)->name;
+    case NodeKind::VariableDecl: return &static_cast<const VariableDecl*>(d)->name;
+    case NodeKind::DeductionGuideDecl: return &static_cast<const DeductionGuideDecl*>(d)->name;
+    case NodeKind::UsingNameDecl: return &static_cast<const UsingNameDecl*>(d)->name;
+    case NodeKind::ExplicitInstantiationDecl: return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
+    default: return nullptr;
   }
 }
 
@@ -220,20 +220,22 @@ auto GlobalScope::Impl::samePlace(const Audience::Place& a, const Audience::Plac
   return a.home == b.home && std::equal(a.path.begin(), a.path.end(), b.path.begin(), b.path.end(), sameNamePart);
 }
 
-auto GlobalScope::Impl::listHolds(const Audience* a, const CodePlace& code) -> bool
+auto GlobalScope::Impl::placeHolds(const Audience::Place& named, const CodePlace& code) -> bool
 {
-  // (every destructor is the class's one; a lambda and an unnamed class are nobody a list names)
+  // (every destructor is the class's one; a lambda and an unnamed class are nobody that a name names)
   auto same = [](const NamePart& x, const NamePart& y)
   {
     if (x.special == 1 && y.special == 1)
       return true;
     return (x.special || x.symbol != UINT32_MAX) && sameNamePart(x, y);
   };
-  for (const Audience::Place& at : code.places)
-    for (const Audience::Place& listed : a->listed)
-      if (listed.home == at.home && listed.path.size() <= at.path.size() && std::equal(listed.path.begin(), listed.path.end(), at.path.begin(), same))
-        return true;
-  return false;
+  return std::any_of(code.places.begin(), code.places.end(), [&](const Audience::Place& at)
+                     { return named.home == at.home && named.path.size() <= at.path.size() && std::equal(named.path.begin(), named.path.end(), at.path.begin(), same); });
+}
+
+auto GlobalScope::Impl::listHolds(const Audience* a, const CodePlace& code) -> bool
+{
+  return std::any_of(a->listed.begin(), a->listed.end(), [&](const Audience::Place& listed) { return placeHolds(listed, code); });
 }
 
 auto GlobalScope::Impl::listOpenTo(const Audience* a, const CodePlace& code) -> bool

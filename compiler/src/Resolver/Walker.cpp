@@ -4854,7 +4854,7 @@ auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& na
   // that the lookup did not find in the class named itself, only in an instance's, not known)
   const bool closed = (ofEnumeration || (l.foundIn->kind == ScopeKind::Class && l.foundIn != l.namedIn)) && (!l.namedIn || impl.closesMembers(l.namedIn));
   // Only where the access may depend on it: a member that is not public, or a using-declaration's, whose own access is the
-  // class's, in a class this code is not in.
+  // class's, in a class this code is not in, or a class template, another instance of which it may name.
   auto mayDepend = [&](Decl* d)
   {
     if (d && d->kind == NodeKind::EnumeratorDecl && d->parent && d->parent->kind == NodeKind::EnumDecl)
@@ -4874,7 +4874,7 @@ auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& na
     owner = l.foundIn->owner == l.decl ? l.decl : impl.owningClassOf(l.decl->kind == NodeKind::EnumeratorDecl && l.decl->parent ? l.decl->parent : l.decl);
   if (!owner && ofEnumeration && closed && l.namedIn)
     owner = l.namedIn->owner; // (an enumeration of no class: the using-declaration's access counts)
-  if (!owner || (!closed && inCodeOf(scope, owner->ownScope)))
+  if (!owner || (!closed && inCodeOf(scope, owner->ownScope) && Impl::effectiveParams(owner).empty()))
     return;
   NamedType written{};
   written.kind = NodeKind::NamedType;
@@ -9300,7 +9300,8 @@ auto GlobalScope::Impl::Walker::writtenHere(std::vector<Scope*>& classes) -> Imp
   for (Scope* s = scope; s; s = s->parent)
     if (s->kind == ScopeKind::Class)
       classes.push_back(s);
-  return {fn, &classes, fn ? fn : locals.code};
+  Decl* const cls = activeSubst ? enclosingClassDecl(scope) : nullptr;
+  return {fn, &classes, fn ? fn : locals.code, cls ? impl.substitute(impl.selfType(cls), *activeSubst) : nullptr};
 }
 
 auto GlobalScope::Impl::Walker::argumentsRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes) -> bool
@@ -10877,7 +10878,7 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
   if (!impl.directBases(c, def, bases))
     return {};
   for (const Ty* b : bases)
-    if (impl.defaultConstructible(b, 1, def, true) == std::optional<bool>(false))
+    if (impl.defaultConstructible(b, 1, c, true) == std::optional<bool>(false))
       return "its base " + types.toString(b, &symbols) + " has none";
   for (Decl* m : membersRead(def))
   {
@@ -10908,7 +10909,7 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
       return "its const member " + name + " has no initializer";
     if (ClassDecl* md = mu->kind == TyKind::Class ? impl.classDefinition(types.unqualified(mu)) : nullptr; md && md->keyword == Kw::union_)
       continue; // (an anonymous union's members: its own rules)
-    if (impl.defaultConstructible(mt, 1, def) == std::optional<bool>(false))
+    if (impl.defaultConstructible(mt, 1, c) == std::optional<bool>(false))
       return "its member " + name + " (" + types.toString(mt, &symbols) + ") has none";
   }
   return {};
@@ -16622,7 +16623,7 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
     }
     if (f)
     {
-      const std::string closed = f->flags & DF_Delete ? std::string("a deleted") : isMember ? impl.closedPartOperator(f, t, def) : std::string();
+      const std::string closed = f->flags & DF_Delete ? std::string("a deleted") : isMember ? impl.closedPartOperator(f, t, cls) : std::string();
       if (!closed.empty())
         return "its " + name + " has " + closed + " operator" + std::string(punctuatorSpelling(implied ? P::Spaceship : by));
       const Ty* of = (f->flags & DF_Default) && f->parent ? f->parent == impl.classDefinition(t) ? t : impl.baseOfClass(t, f->parent) : nullptr;
@@ -16646,7 +16647,7 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
       std::vector<Impl::NamingClasses::Unnamed> used;
       impl.usedUnnamed(operand, lc, false, used);
       for (const Impl::NamingClasses::Unnamed& u : used)
-        if (const std::string closed = u.function ? impl.closedPartOperator(u.function, u.object, def) : std::string(); !closed.empty())
+        if (const std::string closed = u.function ? impl.closedPartOperator(u.function, u.object, cls) : std::string(); !closed.empty())
           return "its " + name + " has " + closed + " conversion function to " + types.toString(types.unqualified(lc), &impl.symbols);
       return {};
     }
@@ -17004,7 +17005,7 @@ auto GlobalScope::Impl::Walker::checkAssignmentOf(const Ty* cls, bool move, Func
   return false;
 }
 
-auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted, ClassDecl* from,
+auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted, const Ty* from,
                                                  bool isBase, std::string* unmade) -> std::string
 {
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
@@ -17086,14 +17087,14 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
       for (const Ty* b : bases)
       {
         std::string name = types.toString(types.unqualified(types.stripRef(b)), &impl.symbols);
-        if (std::string why = deletedAssignment(b, move, level + 1, "base " + name, false, def, true, unmade); !why.empty())
+        if (std::string why = deletedAssignment(b, move, level + 1, "base " + name, false, cls, true, unmade); !why.empty())
           return why;
       }
     for (Decl* m : membersRead(def))
     {
       // (an anonymous struct's members, as the class's own)
       if (ClassDecl* held = Impl::anonymousMember(m); held && held->keyword != Kw::union_)
-        if (std::string why = deletedAssignment(types.classType(m, cls->args), move, level + 1, prefix, false, def, false, unmade); !why.empty())
+        if (std::string why = deletedAssignment(types.classType(m, cls->args), move, level + 1, prefix, false, cls, false, unmade); !why.empty())
           return why;
       if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
         continue;
@@ -17108,7 +17109,7 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
       while (t->kind == TyKind::Array && t->inner)
         t = t->inner;
       if (t->kind == TyKind::Class)
-        if (std::string why = deletedAssignment(t, move, level + 1, name, false, def, false, unmade); !why.empty())
+        if (std::string why = deletedAssignment(t, move, level + 1, name, false, cls, false, unmade); !why.empty())
           return why;
     }
     return std::string();
@@ -21508,6 +21509,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         checkSpecializationConstants(c, c->name);
         checkSpecializationDeducible(c);
       }
+      // The template arguments that name a friend, `friend class List<Shut::Belt>;`: names of the class that it is in.
+      if (c->flags & DF_Friend)
+        for (const NamePart& part : c->name.parts)
+          for (Node* a : part.templateArgs)
+          {
+            walkTemplateArgument(a);
+            checkDeclaredAccess(c->parent, a);
+          }
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
       // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its
       // members' classes. Outside any other unit they are a unit of their own, the class's walk: a compile server's edit of
@@ -21525,6 +21534,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         checkDeclaredAccess(c, b.type);
       checkDeclaredAccess(c, c->alignment);
       checkDeclaredAccess(c, c->requiresClause);
+      if (impl.accessErrors && !activeSubst && !probing && !retypingElements && file && !file->isImported)
+        for (Decl* m : c->members)
+          impl.checkFriendName(m, c, nullptr, [&](uint32_t token, const std::string& message) { impl.reportCheckerError(file, token, message); });
       // A struct is a public value type (design.md "struct and class"): one deriving from a
       // polymorphic class is none (its own virtual functions the parser reports).
       if (impl.structRuleErrors && c->keyword == Kw::struct_ && c->isDefinition && !c->isClosure && !c->isTypedUnion && !activeSubst && !probing && file &&
@@ -21643,8 +21655,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // UE::Core::Private::MakeSharedRef<ObjectType, Mode>).
       Scope* qualifierScope = f->name.parts.size() > 1 ? semanticScopeFor(f, f->name) : nullptr;
       bool friendOfNamespace = (f->flags & DF_Friend) && qualifierScope && qualifierScope->kind == ScopeKind::Namespace;
+      Restore befriending(locals.befriending);
       if (f->name.parts.size() > 1 && !friendOfNamespace)
       {
+        if (f->flags & DF_Friend)
+          locals.befriending = scope;
         // (the private names it sees are its own file's, design.md 15, not its class's file's: this walk's code's)
         scope = qualifierScope;
         if (!activeSubst)
@@ -21657,8 +21672,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       for (const NamePart& part : f->name.parts)
       {
-        for (Node* arg : part.templateArgs)
-          walkTemplateArgument(arg);
+        {
+          Restore in(scope);
+          Restore granting(locals.befriending);
+          if (locals.befriending) // (a friend's name is the granting class's code, but for the type of a conversion function)
+            scope = locals.befriending, locals.befriending = nullptr;
+          for (Node* arg : part.templateArgs)
+            walkTemplateArgument(arg);
+        }
         if (part.special == 3)
           walkType(part.convType);
       }
@@ -22511,6 +22532,8 @@ auto GlobalScope::Impl::writtenThroughArguments(ClassDecl* c) -> std::vector<Wri
   add(c, c->alignment, lexicalScopeOf(c));
   for (Decl* m : membersRead(c))
   {
+    if (m && (m->flags & DF_Friend) && friendNameDepends(m, c))
+      parts.push_back({m, nullptr, nullptr, false, false});
     if (!m || (m->flags & DF_Friend) || !m->templateParams.empty() || (m->kind == NodeKind::UsingAliasDecl && (m->flags & DF_Implicit)))
       continue; // (a member template's declaration is made with each of its own instances; `super` is the base clause's)
     if (auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr)
@@ -22573,10 +22596,19 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, ClassDecl* c, c
   setUpDeclarationsWalk(w, c, subst);
   ++w.declaredTypes;
   InstanceCopier copier(instanceArena());
+  const auto report = [&](uint32_t token, const std::string& message)
+  {
+    reportCheckerError(c->file, token, message + " (in " + types.toString(cls, &symbols) + ")");
+  };
   for (const WrittenPart& part : parts)
   {
     if (part.code->when && whenMemberHolds(part.code, subst) == std::optional<bool>(false))
       continue; // (a member that this instance has not)
+    if (!part.node)
+    {
+      checkFriendName(part.code, c, cls, report);
+      continue;
+    }
     Node* written = part.node;
     w.scope = part.scope;
     const uint64_t trips = evaluationTrips;
@@ -22586,10 +22618,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, ClassDecl* c, c
       written = isTypeNode(part.node) ? static_cast<Node*>(copier.typeAlone(static_cast<Type*>(part.node)))
                                       : static_cast<Node*>(copier.expression(static_cast<Expr*>(part.node)));
       w.walkNode(written);
-      checkAccessIn(part.code, w.namingClasses, cls, written, {}, [&](uint32_t token, const std::string& message)
-      {
-        reportCheckerError(c->file, token, message + " (in " + types.toString(cls, &symbols) + ")");
-      });
+      checkAccessIn(part.code, w.namingClasses, cls, written, {}, report);
     }
     // (the type as the declaration has it: `using Next = typename Box<T>::Type;` looks into Box<T>, whether Next is used or not)
     const Ty* t = isTypeNode(written) ? convertType(static_cast<Type*>(written), w.ctx(), 1) : nullptr;
@@ -22601,7 +22630,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, ClassDecl* c, c
     if (evaluationTrips != trips && !constWhy().empty() && part.code->kind != NodeKind::StaticAssertDecl)
     {
       const std::string what = isTypeNode(written) ? "the type written here: " : "the value written here: ";
-      reportCheckerError(c->file, part.node->token, what + constWhy() + " (in " + types.toString(cls, &symbols) + ")");
+      report(part.node->token, what + constWhy());
     }
   }
 }

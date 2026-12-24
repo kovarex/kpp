@@ -55,6 +55,7 @@ struct LocalStack
     writtenIn = stack.writtenIn;
     code = stack.code;
     codeKnown = stack.codeKnown;
+    befriending = stack.befriending;
   }
   // The same code without its locals: for a name looked up past them, in a class's scope or a namespace's.
   LocalStack withoutLocals() const
@@ -107,6 +108,10 @@ struct LocalStack
   // variable, alias or enumeration whose type or value it is. Null: in no declaration, or not known here (codeKnown).
   const Decl* code = nullptr;
   bool codeKnown = true;
+  // The class whose friend declaration declares a function of another class, `friend i32 Reader::read(const Shut& s);`: a name of
+  // its parameters or its result that neither the function's class nor what is around that one has is looked up here
+  // ([basic.lookup.unqual] 10). Null: the code is of no such declaration.
+  Scope* befriending = nullptr;
   // The file whose lists' names are all seen: a list's own names are looked up so (resolveListedName), as `private(step)
   // struct State` beside `private(Belt) void step(State& state)` names a function private to another list of its file.
   const ParsedFile* listsOf = nullptr;

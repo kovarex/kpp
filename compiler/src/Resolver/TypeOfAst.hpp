@@ -394,7 +394,7 @@
   // of it, and which reaches a constructor of t's class that is not public as a friend, or a protected one of its base
   // (depth 0: the access is the walk's to judge).
   GlobalScope::ObjectCopy objectCopy(const Ty* t, GlobalScope::Given given, std::string* why = nullptr, std::vector<const Ty*>* classes = nullptr,
-                                     ClassDecl* from = nullptr, bool isBase = false, int depth = 0);
+                                     const Ty* from = nullptr, bool isBase = false, int depth = 0);
   // Whether each part of class or closure t (a base, a member, an alternative, a capture by value) that is given as partGiven
   // says makes its copy: what an implicit constructor, or one `= default`, does. Null where one is not known here.
   std::optional<bool> partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth);
@@ -402,16 +402,16 @@
   // 14), so that one of them may take it better than t's copy or move constructor. By::Constructor: that one; anything else: the
   // part cannot be made, why says so. Null: as objectCopy says, whose from, isBase, why and classes these are.
   std::optional<GlobalScope::ObjectFrom> partByTemplate(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes,
-                                                        ClassDecl* from, bool isBase);
+                                                        const Ty* from, bool isBase);
   // Whether the class's own copy or move constructor, declared or implicit, takes an object of t given so exactly: no
   // constructor template takes it better, and none is chosen where it takes it as well ([over.match.best] 2.5).
   bool ownConstructorTakes(ClassDecl* def, const Ty* t, GlobalScope::Given given);
   // Whether class from, whose implicit or defaulted function makes, assigns or ends a part of type part (isBase: its base), an
   // instance of class def, reaches the function f of that part's class.
-  bool partReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, ClassDecl* from, bool isBase);
-  // Whether the code of class from may name f, which part's class, an instance of def, does not have public: as code of def, of a
-  // friend of it or of its label's audience, a class nested in one and one that a function declares included.
-  bool classReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, ClassDecl* from);
+  bool partReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, const Ty* from, bool isBase);
+  // Whether the code of class or closure from may name f, which part's class, an instance of def, does not have public: as code of
+  // that instance, of a friend of it or of its label's audience, a class nested in one and one that a function declares included.
+  bool classReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, const Ty* from);
   // Whether the implicit copy constructor of class or closure t is T(const T&), as where each part's class has a copy
   // constructor that takes a const object, or else T(T&) ([class.copy.ctor] 7).
   bool implicitCopyTakesConst(const Ty* t, int depth = 0);
@@ -451,6 +451,7 @@
     FunctionDecl* fn;
     const std::vector<Scope*>* classes;
     const Decl* from;
+    const Ty* self; // (the instance of the innermost of those classes, where it is known)
   };
   struct ArgumentsByType;
   // Whether that code may call f, a constructor of class `of` or a conversion function of an object of it: f not deleted, and
@@ -529,20 +530,19 @@
   // forms: whether T is built from an rvalue (from a const lvalue) of itself by the constructor
   // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
   // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
-  // private one serves where t's class declares it a friend. fn and context, at depth 0: the code
-  // that copies t (a call's argument, initializes), as accessOf takes it, which reaches t's
-  // private or protected one from t's class, a class nested in it or a friend; none: from outside.
-  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
-                                            FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+  // private one serves where t's class declares it a friend. code, at depth 0: what copies t (a
+  // call's argument, initializes), which reaches t's private or protected one from t's class, a
+  // class nested in it or a friend; none: from outside.
+  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, const Ty* from = nullptr);
   // The traits themselves, where a constructor template of t's class may take the object better than its copy or move constructor.
   std::optional<bool> constructibleFromItself(const Ty* t, bool move, TraitForm form);
   // The same of an object of t that presents itself as given (a const t: as a const object).
-  std::optional<bool> constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
-                                        FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+  std::optional<bool> constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, const Ty* from = nullptr,
+                                        const WrittenIn* code = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   // isBase: t is a base of from, whose protected operator= serves it, that of a member's class does not.
-  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr, bool isBase = false);
+  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, const Ty* from = nullptr, bool isBase = false);
 
   // The implicit (or defaulted) special member of a class exists, is trivial or nothrow, when
   // every base and member's does; an assignment also needs no reference or const member, and a
@@ -632,7 +632,7 @@
   // union its first alternative (design.md 8.5: default construction builds that one).
   // constructing: the class whose implicit (or defaulted) constructor builds t, as a base (isBase) or a member, which reaches
   // t's private default constructor when t's class declares it its friend (Unreal's LowLevelTasks::FTask : FTaskBase).
-  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, ClassDecl* constructing = nullptr, bool isBase = false);
+  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, const Ty* constructing = nullptr, bool isBase = false);
   // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
   bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 
@@ -651,7 +651,7 @@
   // from: of a part, the class whose implicit destructor destroys it, which may call a protected one of its base (isBase) and
   // that of a class whose friend it is. why: set to the part that deletes it, "its member lock of type Lock has a private
   // destructor", and to nothing where its own is the reason.
-  std::optional<bool> destructible(const Ty* t, ClassDecl* from = nullptr, bool isBase = false, int depth = 0, std::string* why = nullptr);
+  std::optional<bool> destructible(const Ty* t, const Ty* from = nullptr, bool isBase = false, int depth = 0, std::string* why = nullptr);
 
   // hasUniqueObjectRepresentations ([meta.unary.prop]): trivially copyable, and two objects have the same value only with the
   // same bytes: an integer, a character, a bool, an enumeration, a pointer; a class whose bases and members are such

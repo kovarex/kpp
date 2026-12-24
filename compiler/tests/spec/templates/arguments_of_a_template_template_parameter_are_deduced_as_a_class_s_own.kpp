@@ -1,0 +1,94 @@
+// spec: [temp.deduct.type] 8, 9: `Box<T>` of a template template parameter Box deduces its arguments as a class template's own pattern does: a reference is kept, `Box<Ts*...>` and `Box<Ts&...>` take every element, and a pattern of more arguments than the instance has takes it not
+// factorio: none; until 2026-12-24 `Box<T>` took no Box<i32&>, `Box<Ts*...>` no instance of several arguments and none of none: the overload that takes anything was called instead, silently
+template<typename T>
+struct One
+{
+  i32 value = 0;
+};
+
+template<typename A, typename B = i32>
+struct Two
+{
+  i32 value = 0;
+};
+
+template<typename... Ts>
+struct Any
+{
+  i32 value = 0;
+};
+
+template<typename T>
+i32 id()
+{
+  if constexpr (std::isSame<T, i32>)
+    return 1;
+  if constexpr (std::isSame<T, const i32>)
+    return 2;
+  if constexpr (std::isSame<T, i32&>)
+    return 3;
+  if constexpr (std::isSame<T, const i32&>)
+    return 4;
+  if constexpr (std::isSame<T, char>)
+    return 5;
+  return 9;
+}
+
+template<typename... Ts>
+i32 ids()
+{
+  i32 result = 0;
+  ((result = result * 10 + id<Ts>()), ...);
+  return result;
+}
+
+template<typename X>
+i32 one(const X&) { return -1; }
+
+template<template<typename> typename Box, typename T>
+i32 one(const Box<T>&) { return id<T>(); }
+
+template<typename X>
+i32 pointers(const X&) { return -1; }
+
+template<template<typename...> typename Box, typename... Ts>
+i32 pointers(const Box<Ts*...>&) { return 1000 + ids<Ts...>(); }
+
+template<typename X>
+i32 references(const X&) { return -1; }
+
+template<template<typename...> typename Box, typename... Ts>
+i32 references(const Box<Ts&...>&) { return 1000 + ids<Ts...>(); }
+
+template<typename X>
+i32 rest(const X&) { return -1; }
+
+template<template<typename...> typename Box, typename T, typename... Ts>
+i32 rest(const Box<T, Ts...>&) { return 1000 * id<T>() + ids<Ts...>(); }
+
+template<typename X>
+i32 twice(const X&) { return -1; }
+
+template<template<typename, typename> typename Box, typename T>
+i32 twice(const Box<T, T>&) { return id<T>(); }
+
+template<typename X>
+i32 most(const X&) { return -1; }
+
+template<template<typename...> typename Box, typename... Ts>
+i32 most(const Box<Ts...>&) { return 1000 + ids<Ts...>(); }
+
+template<template<typename, typename> typename Box, typename T>
+i32 most(const Box<T, T>&) { return id<T>(); }
+
+i32 main()
+{
+  std::println(one(One<i32>()), " ", one(One<const i32>()), " ", one(One<i32&>()), " ", one(One<const i32&>()));
+  std::println(pointers(Any<>()), " ", pointers(Any<i32*>()), " ", pointers(Any<i32*, char*>()));
+  std::println(pointers(Any<i32*, char>()), " ", pointers(One<const i32*>()));
+  std::println(references(Any<>()), " ", references(Any<i32&>()), " ", references(Any<i32&, const i32&>()));
+  std::println(references(Any<i32&, char>()), " ", references(One<i32>()));
+  std::println(rest(Any<>()), " ", rest(Any<i32>()), " ", rest(Any<const i32, i32&, char>()), " ", rest(Two<char>()));
+  std::println(twice(Two<i32, i32>()), " ", twice(Two<i32>()), " ", twice(Two<char>()), " ", twice(One<i32>()));
+  std::println(most(One<i32>()), " ", most(Two<i32, i32>()), " ", most(Two<char>()), " ", most(Any<i32*, i32&, char>()));
+}

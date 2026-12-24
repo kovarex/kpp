@@ -248,6 +248,7 @@ class Span
 {
   T* items = nullptr;
   ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
+  template<typename U, ContainerSize N> friend class Span;
 
 public:
   static constexpr ContainerSize extent = Extent;

@@ -204,7 +204,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
-  template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
+  template's parameters (`Box<N>` of a constant N). A template template parameter takes a template. One of more
+  parameters than its template makes the template's class of the arguments that it takes: `S<V, A>` with S a
+  `Store<T>` is `Store<V>` (code converted from C++ names the containers with their allocator, which the library's
+  have not).
 - A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
   pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
   enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
@@ -1202,7 +1205,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
 - **Suites.** `suite Name [depends A, B] [tags t1, t2] { ... }` at namespace scope. Its other declarations (helper
   functions and classes) are in a scope of the suite's own, seen by its tests only: one named outside the suite, bare
   or through the suite's name, is "runGrid is a helper of suite TransportBelt, seen only by its tests: write the test
-  inside the suite". Dependencies are between suites only. Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
+  inside the suite". Only a friend declaration names one, through the suite's name with `Suite` before it: `friend class
+  SuitePump::PumpAccessor;` in the class that suite Pump's PumpAccessor looks into. Dependencies are between suites only.
+  Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
 - **Order.** Suites run in dependency order (Kahn's algorithm; of the suites that are ready, the first by name); the
   **tests of a suite run in the order they are declared in it**, then the tests outside suites. The runner computes
   the order when it starts, the same every run, and `--list` shows it. `--shuffle [SEED]` alone changes it: it
@@ -4048,7 +4053,22 @@ notes of the uses that friends allow, with counts. A conversion's resolve of the
   constructor: its member 'held' (Shut) has none"), and std::isCopyConstructible and the other traits say so. A list
   that makes an aggregate makes its parts, those it leaves out included, in its own code's name ([dcl.init.aggr] 5, 8).
 - **The code of a class** is that of its members, of the classes in it, and of the lambdas and local classes in all of
-  these; that of a friend, function or class, the same.
+  these; that of a friend, function or class, the same. Two instances of a class template are two classes ([temp.type]):
+  the code of `Box<i32>` names a private member of a `Box<f64>` only as its friend, which `template<typename U> friend
+  class Box;` in Box makes of every instance.
+- **A friend** is the class or function that its declaration's name finds, not another one of that name. `friend class
+  one::Helper;` is the Helper of namespace `one`, `friend class Helper;` the one of a class around or of the innermost
+  namespace, none further out, and `friend Helper;` the one that an ordinary lookup finds ([namespace.memdef] 3). A
+  friend function is the one with those parameters: `friend i32 read(const Shut& shut);` that of the innermost
+  namespace, `friend i32 Reader::read(const Shut& shut);` the member of Reader, where the names of its parameters are
+  looked up from Reader first, then from the class with the declaration ([basic.lookup.unqual] 10). Of a template
+  every instance and every specialization is a friend, or the one alone that is named (`friend class List<Belt>;`,
+  `friend i32 made<>(const Belt& belt);`): a `template<> class List<Item>` is another class than `List<Belt>`. A friend
+  function defined in a class template is the friend of the instance that it is made with. A friend that the program
+  does not have, a test's helper in a configuration without tests, lets in nobody. Where other code of a friend's name
+  is refused, the error says so: "Shut::count is private, named in Helper::read, which is not the Helper that the
+  friend declaration at Shut.kpp:4 names". The class with the declaration may name what it befriends ([class.friend]
+  9): `friend class Shut::Hidden;` is an error where `Hidden` is private to another class.
 - An explicit specialization or instantiation names private types freely in its declaration ([temp.spec.general] 6).
 
 **Hidden friends, as C++ has them.** A friend function defined in its class is a function of the class's namespace
