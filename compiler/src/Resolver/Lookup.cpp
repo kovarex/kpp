@@ -1595,7 +1595,28 @@ auto GlobalScope::Impl::lookupTypeName(const NamedType* t, Scope* context, const
   // Until 2026-11-29 "'OnUpdateFunc' is a variable, not a type" (Unreal's TraceLog; language/member_named_like_its_type).
   if (ownMemberOfItsType(l, t))
     return lookupQualified(t->name, lexicalScopeOf(l.decl->parent), locals, depth + 1, subst, elementPacks, elementIndex, wholePacks);
+  if (Decl* own = typedUnionAround(l, t))
+    if (Lookup around = lookupQualified(t->name, lexicalScopeOf(own), locals, depth + 1, subst, elementPacks, elementIndex, wholePacks); namesScope(around.decl))
+      return around;
   return l;
+}
+
+// An alternative of a typed union named like its type or like another's, `{ {Circle, Circle}, {Both, Pair<Circle, Square>} }`:
+// the union's tags and creators name no type, so in an alternative's type such a name is the type around the union. Until
+// 2026-12-24 it was the tag: "the member __alt_Circle has an unknown type".
+auto GlobalScope::Impl::typedUnionAround(const Lookup& l, const NamedType* t) -> Decl*
+{
+  if (!l.decl || !l.decl->parent || t->name.parts.size() != 1 || t->name.global)
+    return nullptr;
+  const bool tag = l.decl->kind == NodeKind::EnumeratorDecl;
+  Decl* in = tag ? l.decl->parent->parent : l.decl->kind == NodeKind::FunctionDecl ? l.decl->parent : nullptr;
+  auto* c = in && in->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(in) : nullptr;
+  if (!c || !c->tagEnum || (tag && c->tagEnum != l.decl->parent))
+    return nullptr;
+  for (const Decl* alternative : c->alternatives)
+    if (typeHolds(static_cast<const VariableDecl*>(alternative)->type, t, 0))
+      return c;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::ownMemberOfItsType(const Lookup& l, const NamedType* t) -> bool

@@ -289,6 +289,8 @@
   // Whether lookup l of the name t found a data member from within that member's own declared type (`OnUpdateFunc*
   // OnUpdateFunc`, `Box<Value> Value`), which names what is around its class instead (lookupTypeName).
   static bool ownMemberOfItsType(const Lookup& l, const NamedType* t);
+  // The typed union whose tag or creator lookup l of the name t found from within the type of one of its alternatives, or null.
+  static Decl* typedUnionAround(const Lookup& l, const NamedType* t);
 
   // The nearest namespace enclosing both a and b (the global one at worst).
   static Scope* enclosingBoth(Scope* a, Scope* b);

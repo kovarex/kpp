@@ -1,0 +1,99 @@
+// spec: design.md 8.5: a typed union's alternative may have the name of its type, `{Circle, Circle}`: in the types of the alternatives a name that is a tag's and a type's around the union is the type's, also in a template's argument and behind a pointer, in a `union enum class` with its creators, in a function and in a class template
+// found by the game's tests with the kpp of 2026-12-24, whose classes of a function name their own members before the function's types: "static assertion whose condition the compiler cannot evaluate yet"; at namespace scope "the member __alt_Circle has an unknown type" in every kpp until then
+struct Circle
+{
+  f64 radius = 1.0;
+};
+
+struct Square
+{
+  f64 side = 2.0;
+};
+
+template<typename T>
+struct Two
+{
+  T first, second;
+};
+
+union enum Shape
+{
+  { {Circle, Circle}, {Square, Square}, {Pair, Two<Circle>}, {Pointer, const Square*} }
+
+  f64 area() const
+  {
+    switch (this)
+    {
+      case Circle: return (this)[Circle].radius * 3.0;
+      case Square: return (this)[Square].side * (this)[Square].side;
+      case Pair: return (this)[Pair].first.radius + (this)[Pair].second.radius;
+      case Pointer: return (this)[Pointer]->side;
+    }
+  }
+};
+
+union enum class Scoped
+{
+  { {Circle, Circle}, {Square, Square}, {Pair, Two<Square>} }
+};
+
+template<typename T>
+struct Holder
+{
+  union enum Kept
+  {
+    { {Circle, Circle}, {Value, T}, {Pair, Two<Circle>} }
+  };
+  Kept kept;
+};
+
+i32 main()
+{
+  Shape shape;
+  shape[Circle].radius = 2.0;
+  std::print(shape.area(), " ");
+  shape = Square{3.0};
+  std::print(shape.area(), " ");
+  shape = Two<Circle>{Circle{1.5}, Circle{2.5}};
+  std::print(shape.area(), " ");
+  Square square{5.0};
+  shape[Shape::Pointer] = &square;
+  std::println(shape.area(), " ", std::isConstructible<Shape>);
+
+  Scoped scoped = Scoped::Circle(4.0);
+  std::print(scoped[Circle].radius, " ");
+  scoped = Scoped::Pair(Square{6.0}, Square{7.0});
+  std::println(scoped[Pair].second.side);
+
+  Holder<Square> holder;
+  holder.kept[Circle].radius = 8.0;
+  std::print(holder.kept[Circle].radius, " ");
+  holder.kept = Square{9.0};
+  std::println(holder.kept[Value].side);
+
+  struct Local
+  {
+    Local(i32 a, i32 b) : sum(a + b) {}
+    i32 sum;
+  };
+  struct Without
+  {
+    Without() = delete;
+    Without(i32 a) : value(a) {}
+    i32 value;
+  };
+  union enum OfLocals
+  {
+    { {Local, Local}, {Without, Without}, {Both, Two<Local>*} }
+  };
+  union enum WithoutDefault
+  {
+    { {Without, Without}, {Local, Local} }
+  };
+  static_assert(std::isConstructible<OfLocals> && !std::isConstructible<WithoutDefault>);
+  OfLocals locals = Local(10, 1);
+  std::print(locals[Local].sum, " ");
+  locals = Without(12);
+  std::println(locals[Without].value, " ", locals == OfLocals::Without);
+  return 0;
+}

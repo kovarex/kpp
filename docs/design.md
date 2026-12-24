@@ -989,12 +989,13 @@ if (p == Property::Integer) use(p[Integer]);     // p[Integer] on another tag: r
 switch (p) { case Integer: return std::toString(p[Integer]); case Text: return p[Text]; ... }
 ```
 An alternative is written `{Name, type}`, the tag first as an enum's enumerator is; `{type, Name}` is an error
-("expected the name of the alternative: an alternative is written {Name, type}"). A union may have methods. `switch
-(p)` is exhaustive, as for a kpp enum; copying, assignment and destruction follow the tag. A default-constructed
-union holds its first alternative, default-constructed. The tag's type is the nested kpp enum `Property::Tag` (so
-`tag.str()` and `Property::Tag::count` exist), and in a `union enum` the alternatives' names are in the union's
-scope, as unscoped enumerators. `u.tag()` is the `U::Tag` value held; the tag data member itself is internal. Not
-built yet: a generated `str()` of the union.
+("expected the name of the alternative: an alternative is written {Name, type}"). It may have the name of its type,
+`{Circle, Circle}`: in the alternatives' types a name that is a tag's and a type's around the union is the type's. A
+union may have methods. `switch (p)` is exhaustive, as for a kpp enum; copying, assignment and destruction follow the
+tag. A default-constructed union holds its first alternative, default-constructed. The tag's type is the nested kpp
+enum `Property::Tag` (so `tag.str()` and `Property::Tag::count` exist), and in a `union enum` the alternatives' names
+are in the union's scope, as unscoped enumerators. `u.tag()` is the `U::Tag` value held; the tag data member itself is
+internal. Not built yet: a generated `str()` of the union.
 
 *`union enum class U`*: the alternatives' names are in `U::Tag` alone, as an enum class's enumerators, so U's own
 members may take them. `U::Tag::Count` is the tag (`u[U::Tag::Count]`, `u == U::Tag::Count`, `case U::Tag::Count:`,
