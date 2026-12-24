@@ -1,0 +1,661 @@
+// spec: A type that only the walk of its declaration gives (`auto`, `decltype`), the result type of a template's instance and a constant function that calls another overload now are followed to what reads them, in a further round of walks. Until 2026-12-30 an edit that changed one of them was a build from scratch
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 2 2 2 22 2 2 3
+// expect: 22 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i16 limitOf() { return 1; }
+i16 chainOf() { return 1; }
+i16 deducedOf() { return 1; }
+i16 widthOf() { return 1; }
+using Amount = i16;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a variable that is auto
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 2 2 22 2 2 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i16 chainOf() { return 1; }
+i16 deducedOf() { return 1; }
+i16 widthOf() { return 1; }
+using Amount = i16;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: one made of another such
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 2 22 2 2 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i16 deducedOf() { return 1; }
+i16 widthOf() { return 1; }
+using Amount = i16;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a function that is auto
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 22 2 2 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i16 widthOf() { return 1; }
+using Amount = i16;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: an alias that is a decltype
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 2 2 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i16;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a constant function that calls another overload
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 4 2 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i16;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a constant that is auto
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 4 4 3
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i64;
+constexpr Step stepOf() { return 1; }
+i16 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a function template that is auto
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 4 4 4
+// expect: 22 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i64;
+constexpr Step stepOf() { return 1; }
+i64 addedOf() { return 1; }
+i16 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a data member that is a decltype
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 4 4 4
+// expect: 48 2
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i64;
+constexpr Step stepOf() { return 1; }
+i64 addedOf() { return 1; }
+i64 memberOf() { return 1; }
+using Shared = i16;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: a static constant that is auto
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 4 4 4 48 4 4 4
+// expect: 48 4
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i64;
+constexpr Step stepOf() { return 1; }
+i64 addedOf() { return 1; }
+i64 memberOf() { return 1; }
+using Shared = i64;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }
+//--- step: the first back
+i32 main()
+{
+  std::println("", readLimit(), " ", readChain(), " ", readDeduced(), " ", readWidth(1), " ", readAmount(), " ", readStep(), " ", readAdded());
+  std::println("", readMember(), " ", readShared());
+  return 0;
+}
+// expect: 2 4 4 48 4 4 4
+// expect: 48 4
+// log: incremental: a further round of walks
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i16 limitOf() { return 1; }
+i64 chainOf() { return 1; }
+i64 deducedOf() { return 1; }
+i64 widthOf() { return 1; }
+using Amount = i64;
+constexpr Amount amountOf() { return 1; }
+using Step = i64;
+constexpr Step stepOf() { return 1; }
+i64 addedOf() { return 1; }
+i64 memberOf() { return 1; }
+using Shared = i64;
+constexpr Shared sharedOf() { return 1; }
+//--- file: made.kpp
+// Each is made of a function of another file; its walk alone says what it is.
+auto limit = limitOf();
+auto second = first;
+auto first = chainOf();
+auto deduced() { return deducedOf(); }
+using Width = decltype(widthOf());
+constexpr i32 amount() { return chosen(amountOf()); }
+constexpr auto step = stepOf();
+template<typename T>
+auto added(T t) { return t + addedOf(); }
+struct Holder { decltype(memberOf()) member = 1; static constexpr auto SHARED = sharedOf(); };
+//--- file: read.kpp
+i32 readLimit() { return pick(limit); }
+i32 readChain() { return pick(second); }
+i32 readDeduced() { return pick(deduced()); }
+i32 readWidth(Width w) { return pick(w) * 10 + i32(sizeof(Width)); }
+struct Rows { u8 row[amount()] = {}; };
+i32 readAmount() { return i32(sizeof(Rows)); }
+i32 readStep()
+{
+  auto twice = step;
+  return pick(twice);
+}
+i32 readAdded() { return pick(added(i16(1))); }
+i32 readMember()
+{
+  Holder h;
+  return pick(h.member) * 10 + i32(sizeof(h));
+}
+i32 readShared() { return pick(Holder::SHARED); }

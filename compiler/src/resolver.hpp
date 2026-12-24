@@ -710,6 +710,24 @@ public:
   static void recordDependencies(bool on);
   static bool recordsDependencies();
 
+  // What the walks and checks that a compile server's edit does again decided anew of what others have, who read no change themselves:
+  // the type that a declaration's walk gives it (`auto limit = count();`), an answer the evaluator got from a body as its walk had
+  // decided it, what a lambda holds. What has one is found as the edit's own readers are (invalidateReaders), and walked and checked in
+  // a further round. (Until 2026-12-30 each made the build one from scratch: spec
+  // kpp/server_type_that_only_a_walk_gives_is_followed_to_its_readers.)
+  struct DecidedAnew
+  {
+    std::vector<std::pair<const Decl*, const Ty*>> typed; // declarations whose walks give them another type, each with the one it had
+    std::vector<const Decl*> declared;                    // those whose declared types are made with a decision made anew
+    std::vector<const Node*> ran;                         // bodies (functions, generic lambdas' copies) and constants decided anew that the evaluator ran or read
+    std::vector<const Node*> ranNow;                      // the instances' copies among them as they are now: a unit that ran one has the new answer,
+    std::unordered_set<const void*> followed;             // and old code, but for those that the round followed or made: their records
+    std::vector<const void*> told;                        // what walks told of lambdas (Impl::ToldAnswer)
+    std::vector<const void*> instances;                   // instances that deduce another return type
+    std::string why;                                      // the first of them, as the server's log names it
+    bool empty() const { return typed.empty() && declared.empty() && ran.empty() && told.empty() && instances.empty(); }
+  };
+
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
   // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false, with why, when
@@ -718,8 +736,8 @@ public:
   // alone had asked for and that was checked then, or the copy of a constant that the evaluator read, is one of the walk's
   // from there on, counted with those it made (rewalkCounts); so is one that codegen had typed for itself, unchecked, which
   // endRewalk checks as a resolve from scratch does: instancesOf and droppedClasses, as recheckInstancesOf's, of those whose
-  // copies declare something of their own. forgetWalks: the file's walks' recorded reads, before they
-  // are walked again. instancesWalksUse: the instances the file's walks requested.
+  // copies declare something of their own; what the walks tell of their lambdas otherwise than they did is added to anew. forgetWalks: the
+  // file's walks' recorded reads, before they are walked again. instancesWalksUse: the instances the file's walks requested.
   void resolveDone();
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
   // class definition that no walk unit named (Walker::recordFieldNames) is an error; the last report's errors go first.
@@ -728,8 +746,8 @@ public:
   // Checks the conditions that the parser decided by their text (ParsedFile::declarationConditions): each build's, again after an
   // edit that changed a declaration.
   void checkDeclarationConditions(const std::vector<std::unique_ptr<ParsedFile>>& files);
-  void beginRewalk();
-  bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses);
+  void beginRewalk(bool further = false); // (further: a further round of the same edit's)
+  bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew);
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
   // One function's walk, for a compile server's edit of its body alone (BodyGraft.cpp): whether its file's walk noted where it
@@ -881,15 +899,18 @@ public:
   // static ones among them, and the variables of namespaces whose declared types read them (`Mode mode;` of an
   // enumeration given another underlying type, `i32 all[SIZE];`), as if the edit had written them anew: what reads
   // their names, their types, their values or their classes' member lists read a change too, and codegen lays their
-  // classes out again, or makes their definitions anew; without it such a variable makes it false.
+  // classes out again, or makes their definitions anew; without it such a variable makes it false. anew: what the round of
+  // walks before decided anew, as if the edit had changed it.
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                          std::vector<const Decl*>* walks = nullptr, const std::vector<const Decl*>& bodies = {}, std::string* why = nullptr,
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
                          const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr,
-                         std::vector<const Ty*>* layouts = nullptr, std::vector<const Decl*>* variables = nullptr);
-  // Their declared types forgotten (with what computing them read): after their walks, typeOfDecl gives them anew, and a build
-  // that changed one is built from scratch.
+                         std::vector<const Ty*>* layouts = nullptr, std::vector<const Decl*>* variables = nullptr,
+                         const DecidedAnew* anew = nullptr);
+  // Their declared types forgotten (with what computing them read): after their walks, typeOfDecl gives them anew, and those that
+  // are not the types before are added to anew (typesStand).
   void forgetTypesFromWalks(const std::vector<const Decl*>& decls);
+  void typesStand(const std::vector<const Decl*>& typedByWalk, const std::vector<const Ty*>& before, DecidedAnew& anew);
   // After forgetWalks and forgetWalk, before the walks: the types that the evaluator's copy of a function that is no template, or of a
   // constant's initializer, gave the variables that it is a copy of, given again where the copy stands: it is not one of readers (the
   // instances that read a change) nor of a function in changed, which are checked again and give the types that they find then. The classes
@@ -901,10 +922,11 @@ public:
   // lookup of its own, so with no record of the names behind it: a declaration's declared type, which evaluates the array
   // bounds and constant template arguments in the declaration's own nodes, and the evaluator, which runs a body as its walk
   // or its instance's check decided it (for a walk's constant or `if constexpr`, a declared type's, a cached answer's).
-  // decisionsStand compares them with what the walks and checks decide now: false where one of them changed that such a
-  // computation may have read, which then holds what the old decision gave, and why says which (a build from scratch makes
-  // it anew). (Until 2026-12-08 such a computation kept the old decision's answer: a nearer function of the name a
-  // declaration's constant called, added in another file, left `using Storage = u8[usize(helper()) * 2];` its old size.)
+  // decisionsStand compares them with what the walks and checks decide now, and adds to anew each that changed and that such a
+  // computation may have read, which then holds what the old decision gave. (Until 2026-12-08 such a computation kept the old
+  // decision's answer: a nearer function of the name a declaration's constant called, added in another file, left `using Storage =
+  // u8[usize(helper()) * 2];` its old size.) False, and why, where a class or an enumeration that a walk declares is made of something
+  // else now: it keeps its type, and what is kept of that is out of date.
   struct Decisions
   {
     struct Unit
@@ -923,7 +945,8 @@ public:
   };
   // retyped: the variables whose declared types are made anew (invalidateReaders' `variables`)
   Decisions decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances, const std::vector<const Decl*>& retyped);
-  bool decisionsStand(const Decisions& before, std::string& why);
+  bool decisionsStand(const Decisions& before, DecidedAnew& anew, std::string& why);
+  std::string walkNamed(const Decl* d); // (`/sizes.kpp:4: the walk of tools::Buffer`, for the server's log)
   // The decisions a walk made in the nodes under root, as decisionsOf records them (a default argument's).
   std::vector<const void*> decisionsIn(Node* root);
   uint32_t functionSymbolOf(const FunctionDecl* f);
@@ -965,7 +988,8 @@ public:
   // unit asks for now, the walks of the files walked again aside (forgotten: walked after this), which a build from scratch
   // may not make (dropUnusedInstances takes out those that no walk reaches once the files are walked); without it such an
   // instance makes it false. removed: function templates an edit took out, whose instances are taken out of the table (none is
-  // checked again: what asks for one now finds no template), what they asked for left to the walks as unasked.
+  // checked again: what asks for one now finds no template), what they asked for left to the walks as unasked. anew: takes the
+  // instances that deduce another return type; without it such an instance makes it false.
   // Of functions, those with an instance record that copied their body, though they are no template
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
@@ -1039,7 +1063,7 @@ public:
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr,
                           std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr,
-                          const std::unordered_set<const Decl*>& removed = {});
+                          const std::unordered_set<const Decl*>& removed = {}, DecidedAnew* anew = nullptr);
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.
   ResolveStats instanceStatsAtResolveEnd();
 

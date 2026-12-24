@@ -4575,6 +4575,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return std::nullopt;
+  readInitializer(source); // (whose walk may decide it anew where nothing that this reads says so: `sizeof(T) == sizeof(made())`)
   struct InProgress
   {
     explicit InProgress(const std::vector<const void*>* key) { valuesInProgress.push_back({key, cachedLevels}); }
@@ -4750,7 +4751,10 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
   if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
     return std::nullopt;
   const std::optional<Subst> cs = conceptArguments(concept_, given, depth);
-  return cs ? constraintValue(concept_->init, concept_, *cs, depth + 1) : std::nullopt;
+  if (!cs)
+    return std::nullopt;
+  readInitializer(concept_); // (as variableInstanceValue: a constraint asks it here)
+  return constraintValue(concept_->init, concept_, *cs, depth + 1);
 }
 
 auto GlobalScope::Impl::conceptArguments(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<Subst>

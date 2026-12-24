@@ -1156,6 +1156,9 @@
     uint8_t counted = 0;               // the report's counters it added to: 1 instBodies, 2 instFunctions (a server's edit that drops it takes them off)
     uint8_t shard = 0;                 // its place in instanceShards, and its key there (null once taken out: takeOutInstance)
     const std::string* key = nullptr;
+    // Whether it is the copy of the initializer of a constant that is no template's: typed as the constant's own walk types it, from what that
+    // walk reads. (Its key has the constant and `this` alone: InstanceKey.)
+    bool ofPlainConstant() const { return constant && of && of->kind == NodeKind::VariableDecl && key && key->size() == 16; }
   };
   // The token of a kept file that was at offset when the file had had editsThen edits: lostStatsPlace when one since replaced it.
   static uint32_t tokenNow(const ParsedFile* file, uint32_t offset, uint32_t editsThen);
@@ -2197,7 +2200,7 @@
   void tellSlots(const Ty* lambdaTy, std::vector<const void*> answer);
   void tellEnvironment(const LambdaEnv& env);
   std::vector<const void*> environmentAnswers(const LocalStack& locals, LambdaExpr* l, bool& known);
-  bool toldStand(std::string& why);
+  void toldStand(DecidedAnew& anew);
   // Each unit's record of what it read, on the machine's threads: the walks' and the declared types', the instances', the class
   // instances' and the scopes' relations.
   void eachRecord(const std::function<void(Dependencies&)>& fn);

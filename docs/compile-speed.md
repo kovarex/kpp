@@ -525,14 +525,16 @@ elsewhere it lists every root each build. Then, by what changed:
   builds and destroys it. A function whose parameter has another type now has another name in the program: its code
   goes under the old name and is emitted under the new one, and what holds its address (a table of functions) is made
   anew. The name of a virtual function is in its class's tables: codegen runs in full. A data member's or a variable's
-  of a template, a union or a lambda, and one whose type its walk gives (`auto`, `decltype`), is built from scratch.
+  of a template, a union or a lambda is built from scratch. A type that a declaration's walk gives (`auto limit =
+  count();`, a `decltype`, a deduced result type) is known once that walk is done again: where it is another, what
+  read it follows in a further round of walks (the dependency record, below).
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a class
 template's or a member template's, a virtual function's other than those above), a file was added or removed, a C
-header or a `config::` value changed, a unit that read the change cannot be checked again on its own, a walk done
-again found another declaration for a name whose old answer a declared type or the compile-time evaluator had taken
-(the dependency record, below), or a `for constexpr` whose body declares a class or a static (a copy of the body for
-each element) loops over a list the edit made longer or shorter. Another option is another server's build.
+header or a `config::` value changed, a unit that read the change cannot be checked again on its own, a class or an
+enumeration that a function's body declares is made of something else once its walk is done again (the dependency
+record, below), or a `for constexpr` whose body declares a class or a static (a copy of the body for each element)
+loops over a list the edit made longer or shorter. Another option is another server's build.
 
 ### The dependency record
 
@@ -552,20 +554,23 @@ are checked in any order: a check that needs what another one gives, the body of
 of an `auto` one, has that one checked first. A declaration's declared type and the compile-time evaluator take what a
 walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls) without
 a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are compared with
-what they found before, and one that finds another declaration where such a reader took its old answer makes the build
-one from scratch. So it is with what a walk tells of a lambda: the slots of its closure, which a template that is
-given it may measure, and the types of the locals that a generic one names, for which its call operator's instances
-are typed. Whoever asks records the answer, and where a walk done again tells another while a kept unit holds the old
-one, the build is one from scratch. And so it is with a class or an enumeration that a function's body declares, which
-stays the same declaration as the walk is done again: what the walk makes it of (its members' types, sizes and
-alignments, its enumerators' values) is compared, and another makes the build one from scratch. (An instance of a
-template, or of a generic lambda, has copies of its own of them, made anew with the instance.) The copy of a
-constant's initializer that the evaluator types for itself, and that of a generic lambda it runs, is a unit of its
-own, as an instance is: its walk records what it reads whatever evaluation asked for it. A walk also rewrites some of
-the nodes it types (it packs a Text's pieces into one argument, arranges a call's arguments by type for its defaults,
-makes a cast's or an Optional's value explicit): a unit's record keeps each field of a file's node it rewrote as it
-was written, and puts it back before the unit is walked or checked again, which so decides anew from the code as
-written. Only a server's builds record, so a build in its own process pays nothing for it.
+what they found before. What one of them decides otherwise now is a change as an edit's own is: the type it gives a
+declaration (`auto`, `decltype`), the declaration it finds for a name where a declared type or the evaluator took the
+old answer, the result type that an instance deduces, and what it tells of a lambda, which whoever asks records: the
+slots of its closure, which a template that is given it may measure, and the types of the locals that a generic one
+names, for which its call operator's instances are typed. Its readers are found through the record, and a further
+round walks and checks them again, until a round decides nothing anew: `auto second = first;` takes the round after
+that of `auto first = count();`. (The server's log names the reason of each; a build that needs more than sixteen
+rounds is one from scratch.) A class or an enumeration that a function's body declares stays the same declaration as
+the walk is done again: what the walk makes it of (its members' types, sizes and alignments, its enumerators' values)
+is compared, and another makes the build one from scratch. (An instance of a template, or of a generic lambda, has
+copies of its own of them, made anew with the instance.) The copy of a constant's initializer that the evaluator types
+for itself, and that of a generic lambda it runs, is a unit of its own, as an instance is: its walk records what it
+reads whatever evaluation asked for it. A walk also rewrites some of the nodes it types (it packs a Text's pieces into
+one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value explicit): a
+unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before the unit is
+walked or checked again, which so decides anew from the code as written. Only a server's builds record, so a build in
+its own process pays nothing for it.
 
 An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
 walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never

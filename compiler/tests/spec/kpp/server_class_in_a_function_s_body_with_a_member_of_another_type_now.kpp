@@ -1,0 +1,327 @@
+// spec: An array's bound, a template argument, a constant and an `if constexpr` that run a function which measures a class declared in its own body (`struct Local { Amount n = 0; }; return i32(sizeof(Local));`) follow an edit elsewhere that makes the class's member of another type: in a plain function, a constant's lambda, a member function, by a data member, an array of them and a static member. The edit is incremental: the function is read again, and whoever ran it after it (from scratch until 2026-12-30, as an alias changed)
+// steps: incremental
+//--- step: the members are of 4 bytes
+i32 main()
+{
+  Block block;
+  std::println("", "bound ", sizeof(block), " ", sizeof(block.bytes));
+  std::println("", "argument ", Argument::value, " ", taken(Argument()));
+  std::println("", "lambda ", sizeof(Held), " ", LAMBDA_ROOM);
+  std::println("", "method ", sizeof(room));
+  std::println("", "static ", widthOf<Static>());
+  std::println("", "branch ", chosen());
+  return 0;
+}
+// expect: bound 4 4
+// expect: argument 4 5
+// expect: lambda 8 80
+// expect: method 24
+// expect: static 4
+// expect: branch 2
+//--- file: types.kpp
+using Amount = i32;
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+//--- file: measures.kpp
+constexpr i32 measured()
+{
+  struct Local { Amount n = 0; };
+  return i32(sizeof(Local));
+}
+constexpr auto measuredByLambda = []
+{
+  struct Local { Amount first = 0; Amount second = 0; };
+  return i32(sizeof(Local));
+};
+struct Table
+{
+  i32 columns = 3;
+
+  constexpr i32 measured() const
+  {
+    struct Local { Amount cells[2] = {}; };
+    return i32(sizeof(Local)) * this.columns;
+  }
+};
+constexpr i32 measuredStatic()
+{
+  struct Local { i32 a = 0; static constexpr Amount LIMIT = 5; };
+  return i32(sizeof(Local::LIMIT));
+}
+//--- file: readers.kpp
+struct Block { u8 bytes[measured()] = {}; };
+using Argument = Num<measured()>;
+i32 taken(Num<measured()> num) { return i32(sizeof(num)) + num.value; }
+struct Held { u8 bytes[measuredByLambda()] = {}; };
+constexpr i32 LAMBDA_ROOM = measuredByLambda() * 10;
+u8 room[Table().measured()] = {};
+struct Static { u8 bytes[measuredStatic()] = {}; };
+template<typename T>
+i32 widthOf() { return i32(sizeof(T)); }
+i32 chosen()
+{
+  if constexpr (measured() > 4)
+    return 1;
+  else
+    return 2;
+}
+//--- step: they are of 8 bytes
+i32 main()
+{
+  Block block;
+  std::println("", "bound ", sizeof(block), " ", sizeof(block.bytes));
+  std::println("", "argument ", Argument::value, " ", taken(Argument()));
+  std::println("", "lambda ", sizeof(Held), " ", LAMBDA_ROOM);
+  std::println("", "method ", sizeof(room));
+  std::println("", "static ", widthOf<Static>());
+  std::println("", "branch ", chosen());
+  return 0;
+}
+// expect: bound 8 8
+// expect: argument 8 9
+// expect: lambda 16 160
+// expect: method 48
+// expect: static 8
+// expect: branch 1
+//--- file: types.kpp
+using Amount = i64;
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+//--- file: measures.kpp
+constexpr i32 measured()
+{
+  struct Local { Amount n = 0; };
+  return i32(sizeof(Local));
+}
+constexpr auto measuredByLambda = []
+{
+  struct Local { Amount first = 0; Amount second = 0; };
+  return i32(sizeof(Local));
+};
+struct Table
+{
+  i32 columns = 3;
+
+  constexpr i32 measured() const
+  {
+    struct Local { Amount cells[2] = {}; };
+    return i32(sizeof(Local)) * this.columns;
+  }
+};
+constexpr i32 measuredStatic()
+{
+  struct Local { i32 a = 0; static constexpr Amount LIMIT = 5; };
+  return i32(sizeof(Local::LIMIT));
+}
+//--- file: readers.kpp
+struct Block { u8 bytes[measured()] = {}; };
+using Argument = Num<measured()>;
+i32 taken(Num<measured()> num) { return i32(sizeof(num)) + num.value; }
+struct Held { u8 bytes[measuredByLambda()] = {}; };
+constexpr i32 LAMBDA_ROOM = measuredByLambda() * 10;
+u8 room[Table().measured()] = {};
+struct Static { u8 bytes[measuredStatic()] = {}; };
+template<typename T>
+i32 widthOf() { return i32(sizeof(T)); }
+i32 chosen()
+{
+  if constexpr (measured() > 4)
+    return 1;
+  else
+    return 2;
+}
+//--- step: of 2 bytes
+i32 main()
+{
+  Block block;
+  std::println("", "bound ", sizeof(block), " ", sizeof(block.bytes));
+  std::println("", "argument ", Argument::value, " ", taken(Argument()));
+  std::println("", "lambda ", sizeof(Held), " ", LAMBDA_ROOM);
+  std::println("", "method ", sizeof(room));
+  std::println("", "static ", widthOf<Static>());
+  std::println("", "branch ", chosen());
+  return 0;
+}
+// expect: bound 2 2
+// expect: argument 2 3
+// expect: lambda 4 40
+// expect: method 12
+// expect: static 2
+// expect: branch 2
+//--- file: types.kpp
+using Amount = i16;
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+//--- file: measures.kpp
+constexpr i32 measured()
+{
+  struct Local { Amount n = 0; };
+  return i32(sizeof(Local));
+}
+constexpr auto measuredByLambda = []
+{
+  struct Local { Amount first = 0; Amount second = 0; };
+  return i32(sizeof(Local));
+};
+struct Table
+{
+  i32 columns = 3;
+
+  constexpr i32 measured() const
+  {
+    struct Local { Amount cells[2] = {}; };
+    return i32(sizeof(Local)) * this.columns;
+  }
+};
+constexpr i32 measuredStatic()
+{
+  struct Local { i32 a = 0; static constexpr Amount LIMIT = 5; };
+  return i32(sizeof(Local::LIMIT));
+}
+//--- file: readers.kpp
+struct Block { u8 bytes[measured()] = {}; };
+using Argument = Num<measured()>;
+i32 taken(Num<measured()> num) { return i32(sizeof(num)) + num.value; }
+struct Held { u8 bytes[measuredByLambda()] = {}; };
+constexpr i32 LAMBDA_ROOM = measuredByLambda() * 10;
+u8 room[Table().measured()] = {};
+struct Static { u8 bytes[measuredStatic()] = {}; };
+template<typename T>
+i32 widthOf() { return i32(sizeof(T)); }
+i32 chosen()
+{
+  if constexpr (measured() > 4)
+    return 1;
+  else
+    return 2;
+}
+//--- step: of 8 bytes again, a value of another file changed with it
+i32 main()
+{
+  Block block;
+  std::println("", "bound ", sizeof(block), " ", sizeof(block.bytes));
+  std::println("", "argument ", Argument::value, " ", taken(Argument()));
+  std::println("", "lambda ", sizeof(Held), " ", LAMBDA_ROOM);
+  std::println("", "method ", sizeof(room));
+  std::println("", "static ", widthOf<Static>());
+  std::println("", "branch ", chosen());
+  return 0;
+}
+// expect: bound 8 8
+// expect: argument 8 9
+// expect: lambda 16 1600
+// expect: method 48
+// expect: static 8
+// expect: branch 1
+//--- file: types.kpp
+using Amount = i64;
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+//--- file: measures.kpp
+constexpr i32 measured()
+{
+  struct Local { Amount n = 0; };
+  return i32(sizeof(Local));
+}
+constexpr auto measuredByLambda = []
+{
+  struct Local { Amount first = 0; Amount second = 0; };
+  return i32(sizeof(Local));
+};
+struct Table
+{
+  i32 columns = 3;
+
+  constexpr i32 measured() const
+  {
+    struct Local { Amount cells[2] = {}; };
+    return i32(sizeof(Local)) * this.columns;
+  }
+};
+constexpr i32 measuredStatic()
+{
+  struct Local { i32 a = 0; static constexpr Amount LIMIT = 5; };
+  return i32(sizeof(Local::LIMIT));
+}
+//--- file: readers.kpp
+struct Block { u8 bytes[measured()] = {}; };
+using Argument = Num<measured()>;
+i32 taken(Num<measured()> num) { return i32(sizeof(num)) + num.value; }
+struct Held { u8 bytes[measuredByLambda()] = {}; };
+constexpr i32 LAMBDA_ROOM = measuredByLambda() * 100;
+u8 room[Table().measured()] = {};
+struct Static { u8 bytes[measuredStatic()] = {}; };
+template<typename T>
+i32 widthOf() { return i32(sizeof(T)); }
+i32 chosen()
+{
+  if constexpr (measured() > 4)
+    return 1;
+  else
+    return 2;
+}
+//--- step: of 4 bytes
+i32 main()
+{
+  Block block;
+  std::println("", "bound ", sizeof(block), " ", sizeof(block.bytes));
+  std::println("", "argument ", Argument::value, " ", taken(Argument()));
+  std::println("", "lambda ", sizeof(Held), " ", LAMBDA_ROOM);
+  std::println("", "method ", sizeof(room));
+  std::println("", "static ", widthOf<Static>());
+  std::println("", "branch ", chosen());
+  return 0;
+}
+// expect: bound 4 4
+// expect: argument 4 5
+// expect: lambda 8 80
+// expect: method 24
+// expect: static 4
+// expect: branch 2
+//--- file: types.kpp
+using Amount = i32;
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+//--- file: measures.kpp
+constexpr i32 measured()
+{
+  struct Local { Amount n = 0; };
+  return i32(sizeof(Local));
+}
+constexpr auto measuredByLambda = []
+{
+  struct Local { Amount first = 0; Amount second = 0; };
+  return i32(sizeof(Local));
+};
+struct Table
+{
+  i32 columns = 3;
+
+  constexpr i32 measured() const
+  {
+    struct Local { Amount cells[2] = {}; };
+    return i32(sizeof(Local)) * this.columns;
+  }
+};
+constexpr i32 measuredStatic()
+{
+  struct Local { i32 a = 0; static constexpr Amount LIMIT = 5; };
+  return i32(sizeof(Local::LIMIT));
+}
+//--- file: readers.kpp
+struct Block { u8 bytes[measured()] = {}; };
+using Argument = Num<measured()>;
+i32 taken(Num<measured()> num) { return i32(sizeof(num)) + num.value; }
+struct Held { u8 bytes[measuredByLambda()] = {}; };
+constexpr i32 LAMBDA_ROOM = measuredByLambda() * 10;
+u8 room[Table().measured()] = {};
+struct Static { u8 bytes[measuredStatic()] = {}; };
+template<typename T>
+i32 widthOf() { return i32(sizeof(T)); }
+i32 chosen()
+{
+  if constexpr (measured() > 4)
+    return 1;
+  else
+    return 2;
+}

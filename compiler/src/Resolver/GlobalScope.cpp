@@ -2738,7 +2738,10 @@ void GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
         forget(f->name.last().convType);
       for (Decl* p : f->params)
         if (p && p->kind == NodeKind::ParamDecl)
+        {
           forget(static_cast<ParamDecl*>(p)->type);
+          p->cachedType.store(nullptr, std::memory_order_release); // (a type of its own: declaredTypeOf)
+        }
     }
     if (Dependencies* deps = d->typeDependencies.load(std::memory_order_acquire))
     {
@@ -5071,7 +5074,7 @@ void GlobalScope::resolveDone()
     membersOutsideSink = nullptr; // (codegen's reads: a layout edit runs it in full)
 }
 
-void GlobalScope::beginRewalk()
+void GlobalScope::beginRewalk(bool further)
 {
   {
     std::lock_guard lock(membersOutsideMutex);
@@ -5095,13 +5098,16 @@ void GlobalScope::beginRewalk()
     impl->lambdasWalked.clear();
   }
   impl->rewalkCopiesStale = false;
-  impl->countedNoted = false;
-  impl->countedBefore.clear();
+  if (!further)
+  {
+    impl->countedNoted = false;
+    impl->countedBefore.clear();
+  }
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses)
+bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew)
 {
   const bool checked = !impl->rewalkCopiesStale && impl->checkLateAsked(why, instancesOf, droppedClasses);
   {
@@ -5112,7 +5118,10 @@ bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instance
   impl->rewalking = false;
   if (impl->rewalkCopiesStale)
     return why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)", false;
-  return checked && impl->takeLateAsked(why) && impl->toldStand(why);
+  if (!checked || !impl->takeLateAsked(why))
+    return false;
+  impl->toldStand(anew);
+  return true;
 }
 
 namespace
@@ -6246,6 +6255,10 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
 
 namespace
 {
+  // A declaration's place in the program's order: the one that a message names of several is the first there, whichever order the units
+  // or the threads come in.
+  std::pair<uint32_t, uint32_t> programOrder(const Decl* d) { return {d && d->file ? d->file->index : UINT32_MAX, d ? d->token : UINT32_MAX}; }
+
   // The classes and enumerations an instance's copy declares (its function's body, a generic lambda's call operator's), which go
   // with the copy, as a replaced body's do (BodyGraft): their names and layouts in codegen, and what was made of them. The
   // instance made again (checked again, or asked for again once taken out) is a new copy of its template's body, whose classes
@@ -6356,7 +6369,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
 
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
                                      std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses,
-                                     std::vector<const void*>* unasked, const std::unordered_set<const Decl*>& removed)
+                                     std::vector<const void*>* unasked, const std::unordered_set<const Decl*>& removed, DecidedAnew* anew)
 {
   // The classes and enumerations of the old copies of the instances checked again or taken out go with them (localTypesOfCopy).
   // Until 2026-12-13 the polymorphic local class of a function template's instances, checked again as they read a class that a
@@ -6438,7 +6451,9 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       continue;
     if (record->state.load() != 2)
       ++unfinished;
-    else if (record->late)
+    // (the copy of a constant's initializer goes too: whoever asks next types it anew. Whether the constant is decided otherwise now, its own
+    // walk says, which read the change as well: decisionsStand. Until 2026-12-30 it made the build one from scratch.)
+    else if (record->late || record->ofPlainConstant())
       drop.insert(record);
     else if (!record->recheck)
       ++unrecorded;
@@ -6492,6 +6507,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   }
   impl->rechecking = true;
   Restore<bool> done(impl->rechecking, false);
+  const Decl* deducesAnew = nullptr; // (the first template of those whose instances deduce another return type)
   std::unordered_set<const void*> requestedBefore(askedByRemoved.begin(), askedByRemoved.end()); // the instances the old checks asked for
   // Each one's old check is taken back before the first is checked again, and one whose result another's check needs, as a constant of its
   // body runs the function, is checked before that one goes on (Impl::waitForInstance): it is what the edit leaves, whichever of the two
@@ -6583,7 +6599,13 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     bool callersRead = lambdaCall || !r->body ||
                        (r->body->returnType && Impl::astMentionsAuto(r->body->returnType) && !r->body->trailingReturn);
     if (callersRead && r->deducedReturn != deducedBefore)
-      return why = "an instance of a changed template deduces another return type", false;
+    {
+      if (!anew)
+        return why = "an instance of a changed template deduces another return type", false;
+      anew->instances.push_back(r);
+      if (r->of && (!deducesAnew || programOrder(r->of) < programOrder(deducesAnew)))
+        deducesAnew = r->of;
+    }
     if (bodyBefore && r->body)
     {
       copies[bodyBefore] = r->body;
@@ -6598,6 +6620,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     std::lock_guard lock(impl->checkerErrorsMutex);
     impl->moveConstRuns(copies);
   }
+  if (anew && !anew->instances.empty() && anew->why.empty())
+    anew->why = (deducesAnew ? walkNamed(deducesAnew) + ", an instance of which" : std::string("an instance of a changed template")) + " deduces another return type";
   // An instance the old checks asked for and nothing asks for now would not be in a build from scratch: the caller takes it out
   // once the files are walked again (unasked: dropUnusedInstances, with what only it asked for), or the build is from scratch.
   // Until 2026-12-13 every such instance made it one: taking back an edit of the game's ObjectPool::returnObject that called
@@ -6657,12 +6681,12 @@ namespace
   // Whether a variable is a data member that its class's objects hold.
   bool isDataMember(const Decl* v) { return v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & DF_Static); }
 
-  // Whether a declaration is a variable whose declared type, changed, changes what codegen makes anew: its class's layout, a data
+  // Whether a declaration is a variable of which codegen makes anew what its declared type, changed, changes: its class's layout, a data
   // member's; its definition, a static data member's or a variable's of a namespace or the top level. Of a class, one that is no
-  // template's, a union's or a lambda's; and a variable whose type is what is written there.
-  bool variableTypeFollowed(GlobalScope& global, const Decl* d)
+  // template's, a union's or a lambda's.
+  bool variableMadeAnew(GlobalScope& global, const Decl* d)
   {
-    if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_Friend)) || typeFromWalk(d) || global.isTemplateContext(const_cast<Decl*>(d)))
+    if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_Friend)) || global.isTemplateContext(const_cast<Decl*>(d)))
       return false;
     if (d->parent && d->parent->kind == NodeKind::ClassDecl)
       if (auto* c = static_cast<const ClassDecl*>(d->parent);
@@ -6674,6 +6698,17 @@ namespace
     return (!d->parent || d->parent->kind == NodeKind::NamespaceDecl || d->parent->kind == NodeKind::ClassDecl) &&
            !(d->flags & (DF_ThreadLocal | DF_Extern | DF_ExternC)) && !v->isTemplate && v->structuredBindings.empty() && !v->when && !v->builtin &&
            !v->tupleBinding && !v->name.empty() && !(v->file && v->file->isImported);
+  }
+
+  // Whether a declaration is written for template arguments (`template<> i32 sizeOf<Item>()`, `i32 Box<T>::size()`): what finds it by them
+  // reads none of its walk's decisions.
+  bool writtenForArguments(const Decl* d)
+  {
+    const QualifiedName* name = d->kind == NodeKind::ClassDecl      ? &static_cast<const ClassDecl*>(d)->name
+                                : d->kind == NodeKind::FunctionDecl ? &static_cast<const FunctionDecl*>(d)->name
+                                : d->kind == NodeKind::VariableDecl ? &static_cast<const VariableDecl*>(d)->name
+                                                                    : nullptr;
+    return name && std::any_of(name->parts.begin(), name->parts.end(), [](const NamePart& p) { return !p.templateArgs.empty(); });
   }
 
   // Whether a declaration's declared type is taken from its own walk: a `decltype(expr)` (the type
@@ -7658,7 +7693,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                                     std::vector<const Decl*>* walks, const std::vector<const Decl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
                                     const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped,
-                                    std::vector<const Ty*>* layouts, std::vector<const Decl*>* variables)
+                                    std::vector<const Ty*>* layouts, std::vector<const Decl*>* variables, const DecidedAnew* anew)
 {
   std::unordered_set<const void*> lists(classes.begin(), classes.end()); // classes whose member lists changed
   std::vector<const Scope*> relations;
@@ -7666,35 +7701,117 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     std::lock_guard lock(impl->relationScopesMutex);
     relations = impl->relationScopes;
   }
-  NameReaders names = nameReaders(changed, relations, true);
+  std::vector<ChangedName> asked = changed;
   std::unordered_set<const void*> types(decls.begin(), decls.end()); // declarations whose declared types are no more what was read
   std::unordered_set<const void*> ran(bodies.begin(), bodies.end());  // changed bodies the evaluator may have run, constants it may have read
+  std::unordered_set<const void*> ranNow;                             // copies of instances that a unit ran, walked again beside what was followed (DecidedAnew)
+  std::unordered_set<const void*> deduced;                            // instances that deduce another return type
+  std::unordered_set<const Decl*> typedAgain;                         // declarations whose declared types are made with a decision made anew
+  std::unordered_set<const void*> valuesAnew;                         // variables that are in types for their values alone
   auto fail = [&](std::string_view reason)
   {
     if (why)
       *why = reason;
     return false;
   };
-  if (!ran.empty())
+  // Why what a run of a changed body, or a read of a changed constant, gave cannot be found and made again: null where every unit that has it
+  // is recorded.
+  auto keptRun = [&](const Node* ran) -> const char*
   {
+    const bool constant = ran->kind == NodeKind::VariableDecl;
+    auto* function = ran->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(ran) : nullptr;
     std::lock_guard lock(impl->ranOutsideMutex);
-    for (const Decl* f : bodies)
+    if (impl->ranOutside.count(ran))
+      return constant ? "the evaluator read a changed constant outside any recorded unit" : "the evaluator ran a changed body outside any recorded unit";
+    // (an instance's copy, decided anew, is noted there by the function it copies: ranForKept)
+    const Node* f = ran;
+    if (auto copied = function ? impl->keptCopySources.find(function) : impl->keptCopySources.end(); copied != impl->keptCopySources.end() && copied->second)
+      f = copied->second;
+    if (impl->readByEnumerations.count(f))
+      return constant ? "an enumeration's values read a changed constant (they are kept as they were computed)"
+                      : "an enumeration's values ran a changed body (they are kept as they were computed)";
+    if (impl->readByLayouts.count(f))
+      return constant ? "a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)"
+                      : "a class's layout ran a changed body (a member's type, an alignment: layouts are kept as they were made)";
+    // (an instance's copy a layout or an enumeration's values ran, noted by its file where its function was not found beside it)
+    if (function && impl->keptCopiesUnplaced.count(function->file))
+      return "a class's layout or an enumeration's values ran a copy of a function in a changed body's file (they are kept as they were made)";
+    return nullptr;
+  };
+  for (const Decl* f : bodies)
+    if (const char* kept = keptRun(f))
+      return fail(kept);
+  // A variable whose declared type is another now, as if the edit had written it anew: its name, its value and a data member's class's member
+  // list are what readers read too.
+  std::vector<const Decl*> variablesFollowed;
+  auto followVariable = [&](const Decl* v) -> const char*
+  {
+    variablesFollowed.push_back(v);
+    asked.push_back(changedNameOf(static_cast<const VariableDecl*>(v)));
+    if (static_cast<const VariableDecl*>(v)->init && !isDataMember(v))
     {
-      if (impl->ranOutside.count(f))
-        return fail(f->kind == NodeKind::VariableDecl ? "the evaluator read a changed constant outside any recorded unit"
-                                                      : "the evaluator ran a changed body outside any recorded unit");
-      if (impl->readByEnumerations.count(f))
-        return fail(f->kind == NodeKind::VariableDecl ? "an enumeration's values read a changed constant (they are kept as they were computed)"
-                                                      : "an enumeration's values ran a changed body (they are kept as they were computed)");
-      if (impl->readByLayouts.count(f))
-        return fail(f->kind == NodeKind::VariableDecl
-                      ? "a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)"
-                      : "a class's layout ran a changed body (a member's type, an alignment: layouts are kept as they were made)");
-      // (an instance's copy a layout or an enumeration's values ran, noted by its file where its function was not found beside it)
-      if (f->kind == NodeKind::FunctionDecl && impl->keptCopiesUnplaced.count(f->file))
-        return fail("a class's layout or an enumeration's values ran a copy of a function in a changed body's file (they are kept as they were made)");
+      ran.insert(v);
+      if (const char* kept = keptRun(v))
+        return kept;
     }
+    if (isDataMember(v) && lists.insert(v->parent).second && membersReadOutsideUnits(v->parent))
+      return "a changed class's member list was read outside any recorded unit";
+    return nullptr;
+  };
+  // What the round of walks before decided anew.
+  if (anew)
+  {
+    auto named = [&](const Decl* d)
+    {
+      if (d->kind == NodeKind::FunctionDecl)
+        asked.push_back(changedNameOf(static_cast<const FunctionDecl*>(d)));
+      else if (d->kind == NodeKind::VariableDecl)
+        asked.push_back(changedNameOf(static_cast<const VariableDecl*>(d)));
+      else if (d->kind == NodeKind::UsingAliasDecl)
+        asked.push_back(changedNameOf(static_cast<const UsingAliasDecl*>(d)));
+    };
+    for (const auto& [d, before] : anew->typed)
+    {
+      const bool made = variableMadeAnew(*this, d);
+      if (writtenForArguments(d) || (!made && !typeChangeFollowed(d)) || (made && !variables))
+        return fail("a declaration typed by its walk (decltype, auto) got another type");
+      types.insert(d);
+      if (made)
+      {
+        if (const char* kept = followVariable(d))
+          return fail(kept);
+        continue;
+      }
+      named(d);
+      if (retyped && d->kind == NodeKind::FunctionDecl)
+        retyped->push_back({d, before});
+      if (d->kind == NodeKind::UsingAliasDecl)
+        impl->aliasTypesForgotten.fetch_add(1, std::memory_order_relaxed); // (aliasNameOf's table is made again)
+    }
+    for (const Decl* d : anew->declared)
+    {
+      if (writtenForArguments(d))
+        return fail("the arguments that a specialization is written for were decided anew");
+      typedAgain.insert(d);
+      if (d->kind == NodeKind::FunctionDecl) // (each parameter's type is kept apart from its function's)
+        for (const Decl* p : static_cast<const FunctionDecl*>(d)->params)
+          if (p && p->kind == NodeKind::ParamDecl)
+            typedAgain.insert(p);
+      named(d);
+    }
+    for (const Node* f : anew->ran)
+    {
+      ran.insert(f);
+      // (a concept's or a variable template's value is recorded as the declared type of it alone, as decisionsStand reads it)
+      if (f->kind == NodeKind::VariableDecl && types.insert(f).second)
+        valuesAnew.insert(f);
+      if (const char* kept = keptRun(f))
+        return fail(kept);
+    }
+    ranNow.insert(anew->ranNow.begin(), anew->ranNow.end());
+    deduced.insert(anew->instances.begin(), anew->instances.end());
   }
+  NameReaders names = nameReaders(asked, relations, true);
   // The bits of the names, bodies, lists and declared types asked for: a unit's list with none of them holds none (the types' again once
   // those that follow from the change are among them, below).
   auto bitsOf = [](uint8_t kind, const std::unordered_set<const void*>& asked)
@@ -7704,16 +7821,24 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       out |= Dependencies::bitOf(kind, what);
     return out;
   };
-  uint32_t wanted = names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_ClassMembers, lists) | bitsOf(USE_DeclaredType, types);
-  auto reads = [&](Dependencies& d)
+  auto bitsWanted = [&]
   {
-    if (!d.mayHold(wanted))
+    return names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_RanBody, ranNow) | bitsOf(USE_ClassMembers, lists) | bitsOf(USE_DeclaredType, types);
+  };
+  uint32_t wanted = 0;
+  // (a request for an instance has no bit: where instances are asked for, any list may hold one)
+  auto mayRead = [&](const Dependencies& d) { return !deduced.empty() || d.mayHold(wanted); };
+  auto reads = [&](Dependencies& d, bool ofUnit = false)
+  {
+    if (!mayRead(d))
       return false;
+    ofUnit = ofUnit && !ranNow.empty() && !anew->followed.count(&d);
     std::lock_guard lock(d.mutex);
     if (names.reads(d.list))
       return true;
     for (auto& [kind, what] : d.list.uses)
-      if ((kind == USE_DeclaredType && types.count(what)) || (kind == USE_RanBody && ran.count(what)) || (kind == USE_ClassMembers && lists.count(what)))
+      if ((kind == USE_DeclaredType && types.count(what)) || (kind == USE_RanBody && (ran.count(what) || (ofUnit && ranNow.count(what)))) ||
+          (kind == USE_ClassMembers && lists.count(what)) || (kind == USE_Instance && deduced.count(what)))
         return true;
     return false;
   };
@@ -7727,19 +7852,23 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     if (membersReadOutsideUnits(c))
       return fail(c->kind == NodeKind::EnumDecl ? "a changed enumeration's enumerators were read outside any recorded unit"
                                                 : "a changed class's member list was read outside any recorded unit");
+  if (anew)
+    lists.insert(anew->told.begin(), anew->told.end()); // (recorded as a member list read)
+  wanted = bitsWanted();
   // Whether a declared type that read a change is followed: typeChangeFollowed, or a variable's of which codegen makes anew what it
   // made. (Until 2026-12-30 a variable's was a build from scratch, 3.3 s on the game: of an enumeration given another underlying type,
   // `Mode mode;`, of an alias, of a constant that its array's bound named; spec
-  // kpp/server_data_member_of_an_enumeration_given_another_underlying_type_is_incremental.)
-  auto followed = [&](const Decl* d) { return typeChangeFollowed(d) || (variables && variableTypeFollowed(*this, d)); };
+  // kpp/server_data_member_of_an_enumeration_given_another_underlying_type_is_incremental.) One whose type its walk gives (`auto`) has a
+  // record of its own where something asked for the type before the walk (`auto second = first;` above first), and none else: its own walk
+  // says then whether it is another (typesStand).
+  auto followed = [&](const Decl* d) { return typeChangeFollowed(d) || (variables && variableMadeAnew(*this, d)); };
   // The declared types that read them, and what read those: one pass for the direct readers, then
-  // (only when there are some to follow) one for who reads what, followed from them. A variable among them is as if the edit had
-  // written it anew, its name, its value and a data member's class's member list what readers read too: again with those, until no
-  // other is found.
-  std::vector<const Decl*> variablesFollowed;
-  for (size_t followedBefore = SIZE_MAX; followedBefore != variablesFollowed.size();)
+  // (only when there are some to follow) one for who reads what, followed from them. Again with what a variable among them adds
+  // (followVariable), until no other is found.
+  bool again = true;
+  for (bool first = true; again; first = false)
   {
-    followedBefore = variablesFollowed.size();
+    again = false;
     std::lock_guard lock(impl->typeDependenciesMutex);
     std::unordered_map<const void*, std::vector<std::pair<const Decl*, Dependencies*>>> readersOf; // declaration -> declared types that read its type
     std::vector<std::pair<const Decl*, Dependencies*>> pending;
@@ -7754,13 +7883,17 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         for (size_t k = owners.size() * c / chunks, end = owners.size() * (c + 1) / chunks; k < end && !failed[c]; ++k)
         {
           auto [owner, deps] = owners[k];
-          if (!deps->mayHold(wanted))
+          if (!mayRead(*deps))
             continue;
           std::lock_guard l(deps->mutex);
           bool reads = names.reads(deps->list);
           for (auto& [kind, what] : deps->list.uses)
             if (kind == USE_DeclaredType)
               reads = reads || types.count(what);
+            else if (kind == USE_Instance)
+              reads = reads || deduced.count(what);
+            else if (kind == USE_RanBody && ranNow.count(what))
+              reads = reads || impl->declaredInFunction(owner); // (a local's, made again by its function's walk)
             else if (kind == USE_RanBody && ran.count(what))
             {
               // A changed body run, or a changed constant's value read: followed where a changed name's would be (a function's
@@ -7795,6 +7928,9 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         pending.insert(pending.end(), direct[c].begin(), direct[c].end());
       }
     }
+    if (first)
+      for (const Decl* d : typedAgain)
+        pending.push_back({d, d->typeDependencies.load(std::memory_order_acquire)});
     if (!pending.empty())
       for (auto& [owner, deps] : impl->typeDependencyOwners)
       {
@@ -7807,41 +7943,36 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     {
       auto [owner, deps] = pending.back();
       pending.pop_back();
-      if (!types.insert(owner).second)
+      if (!types.insert(owner).second && !valuesAnew.erase(owner))
         continue;
       if (!followed(owner))
         return fail("the declared type of a data member, a global or a class read a changed function or constant (a layout may change)");
       if (!typeChangeFollowed(owner))
-        variablesFollowed.push_back(owner);
+      {
+        if (const char* kept = followVariable(owner))
+          return fail(kept);
+        again = true;
+      }
       if (retyped && owner->kind == NodeKind::FunctionDecl)
         retyped->push_back({owner, owner->cachedType.load(std::memory_order_acquire)});
       if (owner->kind == NodeKind::UsingAliasDecl)
         impl->aliasTypesForgotten.fetch_add(1, std::memory_order_relaxed); // (aliasNameOf's table is made again)
       const_cast<Decl*>(owner)->cachedType.store(nullptr, std::memory_order_release);
+      if (deps)
       {
-        std::lock_guard l(deps->mutex);
-        deps->putBackRewrites();
-        deps->list = DependencyList{};
+        {
+          std::lock_guard l(deps->mutex);
+          deps->putBackRewrites();
+          deps->list = DependencyList{};
+        }
+        impl->forgetErrorsOf({deps});
       }
-      impl->forgetErrorsOf({deps});
       if (auto it = readersOf.find(owner); it != readersOf.end())
         pending.insert(pending.end(), it->second.begin(), it->second.end());
     }
-    if (variablesFollowed.size() != followedBefore)
-    {
-      std::vector<ChangedName> all = changed;
-      for (const Decl* v : variablesFollowed)
-      {
-        all.push_back(changedNameOf(static_cast<const VariableDecl*>(v)));
-        if (v->flags & DF_Constexpr)
-          ran.insert(v);
-        if (isDataMember(v) && lists.insert(v->parent).second && membersReadOutsideUnits(v->parent))
-          return fail("a changed class's member list was read outside any recorded unit");
-      }
-      names = nameReaders(all, relations, true);
-      wanted = names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_ClassMembers, lists);
-    }
-    wanted |= bitsOf(USE_DeclaredType, types);
+    if (again)
+      names = nameReaders(asked, relations, true);
+    wanted = bitsWanted();
   }
   // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
   // forgotten (forgetEnumerators), any other that read a change is made from scratch.
@@ -7878,13 +8009,13 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       Impl::InstanceShard& shard = impl->instanceShards[i];
       std::lock_guard lock(shard.mutex);
       for (auto& [key, record] : shard.map)
-        if (!failed[i] && reads(record->deps))
+        if (!failed[i] && reads(record->deps, true))
         {
           if (!instances)
             failed[i] = "an instance read a changed function's name or ran a changed body";
           // One that cannot be checked again fails the build here, before any file is walked again
           // (recheckInstancesOf would refuse it after the walks).
-          else if (record->state.load() != 2 || (!record->late && !record->recheck))
+          else if (record->state.load() != 2 || (!record->late && !record->recheck && !record->ofPlainConstant()))
             failed[i] = "an instance read a change and cannot be checked again (no record of how it was checked, or unfinished)";
           else
             reading[i].push_back(record.get()); // checked again (recheckInstancesOf)
@@ -7928,7 +8059,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   // So did one that used an instance that read it: the typed copy of an enumerator's or a constant's value, whose requires-expression its
   // own walk decided (`u8 bytes[i32(Kind::First)];`, spec kpp/server_enumerator_of_an_instance_that_reads_a_change_has_its_new_value).
   {
-    std::unordered_set<const void*> reading;
+    std::unordered_set<const void*> reading = deduced;
     if (instances)
       reading.insert(instances->begin(), instances->end());
     std::lock_guard lock(impl->layoutRecordsMutex);
@@ -7990,10 +8121,10 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     Impl::DeclDependencyShard& shard = impl->declDependencies[i];
     std::lock_guard lock(shard.mutex);
     for (auto& [key, deps] : shard.map)
-      if (reads(*deps))
+      if (reads(*deps, true) || (!typedAgain.empty() && typedAgain.count(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)))))
         reading[i].push_back(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)));
   });
-  if (!ran.empty() || !lists.empty() || !decls.empty() || names.any())
+  if (!ran.empty() || !lists.empty() || !types.empty() || !deduced.empty() || names.any())
   {
     std::unordered_set<const void*> walkedAgain;
     for (const std::vector<const Decl*>& shardReading : reading)
@@ -8009,7 +8140,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                                        (u.first == USE_RanBody && (ran.count(u.second) || walkedAgain.count(u.second))) ||
                                        (u.first == USE_DeclaredIn && (ran.count(u.second) || walkedAgain.count(u.second))) ||
                                        (u.first == USE_ClassMembers && lists.count(u.second)) ||
-                                       (u.first == USE_DeclaredType && types.count(u.second)) ||
+                                       (u.first == USE_DeclaredType && types.count(u.second)) || (u.first == USE_Instance && deduced.count(u.second)) ||
                                        (u.first == USE_MeasuredLayout && !lists.empty()); });
   }
   for (const std::vector<const Decl*>& shardReading : reading)
@@ -8647,7 +8778,7 @@ std::vector<const void*> GlobalScope::Impl::environmentAnswers(const LocalStack&
   return out;
 }
 
-bool GlobalScope::Impl::toldStand(std::string& why)
+void GlobalScope::Impl::toldStand(DecidedAnew& anew)
 {
   std::vector<const Ty*> walked;
   {
@@ -8707,12 +8838,10 @@ bool GlobalScope::Impl::toldStand(std::string& why)
     }
   });
   if (stale.empty())
-    return true;
-  // Who holds one: a unit that was not walked again, or was checked again before the walk that tells another. (The one named is the first
-  // in the program's order.)
+    return;
+  // Who holds one: a unit that was not walked again, or was checked again before the walk that tells another.
   std::mutex foundMutex;
   const Decl* found = nullptr;
-  auto at = [](const Decl* x) { return std::make_pair(x && x->file ? x->file->index : UINT32_MAX, x ? x->token : UINT32_MAX); };
   eachRecord([&](Dependencies& d)
   {
     std::lock_guard lock(d.mutex);
@@ -8720,7 +8849,7 @@ bool GlobalScope::Impl::toldStand(std::string& why)
       if (auto it = kind == USE_ClassMembers ? stale.find(what) : stale.end(); it != stale.end())
       {
         std::lock_guard l(foundMutex);
-        if (const Decl* closure = it->second->decl; !found || at(closure) < at(found))
+        if (const Decl* closure = it->second->decl; !found || programOrder(closure) < programOrder(found))
           found = closure;
       }
   });
@@ -8728,10 +8857,40 @@ bool GlobalScope::Impl::toldStand(std::string& why)
   {
     forgetCachedAnswers([&](const CollectedUse& u)
                         { return (u.first == USE_ClassMembers && stale.count(u.second)) || (u.first == USE_MeasuredLayout && closuresChanged); });
-    return true;
+    return;
   }
-  why = locationOf(found->file, found->token) + ": what this lambda holds, or a local that a generic one names, is of another type now, and an instance or a constant was made for the old one";
-  return false;
+  for (const auto& [told, lambdaTy] : stale)
+    anew.told.push_back(told);
+  if (anew.why.empty())
+    anew.why = locationOf(found->file, found->token) + ": what this lambda holds, or a local that a generic one names, is of another type now, and an instance or a constant was made for the old one";
+}
+
+std::string GlobalScope::walkNamed(const Decl* d)
+{
+  std::string name;
+  if (d->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(d)->name != UINT32_MAX)
+  {
+    if (d->parent && (d->parent->kind == NodeKind::ClassDecl || d->parent->kind == NodeKind::NamespaceDecl))
+      name = writtenName(d->parent) + "::";
+    name += impl->symbols.name(static_cast<const UsingAliasDecl*>(d)->name);
+  }
+  else
+    name = writtenName(const_cast<Decl*>(d));
+  return Impl::locationOf(d->file, d->token) + ": the walk of " + name;
+}
+
+void GlobalScope::typesStand(const std::vector<const Decl*>& typedByWalk, const std::vector<const Ty*>& before, DecidedAnew& anew)
+{
+  const Decl* first = nullptr;
+  for (size_t n = 0; n < typedByWalk.size(); ++n)
+    if (const Decl* d = typedByWalk[n]; typeOfDecl(const_cast<Decl*>(d)) != before[n])
+    {
+      anew.typed.push_back({d, before[n]});
+      if (!first || programOrder(d) < programOrder(first))
+        first = d;
+    }
+  if (first && anew.why.empty())
+    anew.why = walkNamed(first) + " gave it another type (decltype, auto)";
 }
 
 // The values of the enumerators, as the last walk found them, among what the local enumerations are made of: none, or two numbers (told
@@ -8761,28 +8920,13 @@ auto GlobalScope::Impl::ownValues(const EnumDecl* e) -> std::vector<std::pair<co
   return out;
 }
 
-bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
+bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std::string& why)
 {
-  auto named = [&](const Decl* d)
-  {
-    std::string name;
-    if (d->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(d)->name != UINT32_MAX)
-    {
-      if (d->parent && (d->parent->kind == NodeKind::ClassDecl || d->parent->kind == NodeKind::NamespaceDecl))
-        name = writtenName(d->parent) + "::";
-      name += impl->symbols.name(static_cast<const UsingAliasDecl*>(d)->name);
-    }
-    else
-      name = writtenName(const_cast<Decl*>(d));
-    return Impl::locationOf(d->file, d->token) + ": the walk of " + name;
-  };
   const std::function<bool(const Decl*, const Decl*)> replaced = [&](const Decl* a, const Decl* b)
   {
     return a && b && a->kind == NodeKind::ClassDecl && b->kind == NodeKind::ClassDecl &&
            qualifiedName(const_cast<Decl*>(a)) == qualifiedName(const_cast<Decl*>(b));
   };
-  // (the one named of several is the first in the program's order, whichever order the units or the threads come in)
-  auto at = [](const Decl* x) { return std::make_pair(x && x->file ? x->file->index : UINT32_MAX, x ? x->token : UINT32_MAX); };
   const std::function<bool(const Decl*, const Decl*)> neither = [](const Decl*, const Decl*) { return false; };
   const Decl* localAnew = nullptr; // a class or an enumeration that a walk declares, made of something else now
   for (const Decisions::Unit& u : before.units)
@@ -8796,7 +8940,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
       now.emplace(type, std::move(made));
     for (const auto& [type, made] : u.locals)
       if (auto it = now.find(type); it == now.end() || decidedAnew(made, it->second, true, neither))
-        if (!localAnew || at(type) < at(localAnew))
+        if (!localAnew || programOrder(type) < programOrder(localAnew))
           localAnew = type;
   }
   if (localAnew)
@@ -8820,7 +8964,9 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
         }
     }
   // A declared type that read a decision made anew: what its readers have may be the old one's (a type its readers' walks
-  // got before the declaration's walk was done again, or kept when no name it recorded changed).
+  // got before the declaration's walk was done again, or kept when no name it recorded changed). Not a variable's that its walk gives,
+  // which is compared with the one it had (typesStand).
+  auto comparedByType = [](const Decl* d) { return d->kind == NodeKind::VariableDecl && typeFromWalk(d) && d->templateParams.empty() && !writtenForArguments(d); };
   const Decl* declaredAnew = nullptr;
   std::unordered_map<const void*, const Decl*> ran; // a body or a constant whose decisions changed -> its walk's declaration
   for (const Decisions::Unit& u : before.units)
@@ -8831,19 +8977,27 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
     else if (Node* copy = instanceCopy(static_cast<const Impl::InstanceRecord*>(u.instance)))
       rest = decisionsUnder({copy});
     // (an edited enumeration's enumerators are compared by their values, above)
-    if (u.walk && u.walk->kind != NodeKind::EnumDecl && decidedAnew(u.declared, declared, true, replaced) &&
-        (!declaredAnew || at(u.walk) < at(declaredAnew)))
-      declaredAnew = u.walk;
+    if (u.walk && u.walk->kind != NodeKind::EnumDecl && decidedAnew(u.declared, declared, true, replaced) && !comparedByType(u.walk))
+    {
+      if (impl->declaredInFunction(u.walk)) // (a member function of a class that a walk declares)
+      {
+        if (!localAnew || programOrder(u.walk) < programOrder(localAnew))
+          localAnew = u.walk;
+        continue;
+      }
+      anew.declared.push_back(u.walk);
+      if (!declaredAnew || programOrder(u.walk) < programOrder(declaredAnew))
+        declaredAnew = u.walk;
+    }
     if (u.ran && (u.retyped || decidedAnew(u.rest, rest, false, replaced)))
       ran.emplace(u.ran, u.walk ? u.walk : static_cast<const Impl::InstanceRecord*>(u.instance)->of);
   }
   impl->addOlderCopies(ran);
-  // The instances' copies as they are now too, for the units that ran one and that the edit did not follow: a walk done again only because
-  // another in its file read the change has the new answer, and its code the old one's. Until 2026-12-24 not looked for, SILENT:
-  // `if constexpr (keeps<Item>())` below an Item that the edit gave what keeps<Item> asks for (spec
-  // kpp/server_function_beside_the_edit_follows_what_an_instance_decides).
+  // The instances' copies as they are now too, for the units that ran one and are none of these: a walk done again only because another in its
+  // file read the change has the new answer, and its code the old one's. Until 2026-12-30 not looked for, SILENT: `if constexpr (keeps<Item>())`
+  // below an Item that the edit gave what keeps<Item> asks for (spec kpp/server_function_beside_the_edit_follows_what_an_instance_decides).
   std::unordered_map<const void*, const Decl*> ranNow;
-  std::unordered_set<const Dependencies*> followed; // the records of what the edit followed or made
+  std::unordered_set<const Dependencies*> followed;
   if (!ran.empty())
     for (const Decisions::Unit& u : before.units)
     {
@@ -8857,14 +9011,16 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   if (!ranNow.empty())
   {
     std::lock_guard made(impl->rewalkMadeMutex);
-    for (const Impl::InstanceRecord* r : impl->rewalkRecords)
+    for (const Impl::InstanceRecord* r : impl->rewalkRecords) // (what they made is new)
       followed.insert(&r->deps);
   }
-  if (declaredAnew)
+  if (localAnew)
   {
-    why = named(declaredAnew) + " decided anew what its declared type evaluates (a name in an array bound or a constant template argument)";
+    why = Impl::locationOf(localAnew->file, localAnew->token) + ": this member function of a class declared in a body has another declared type now";
     return false;
   }
+  if (declaredAnew && anew.why.empty())
+    anew.why = walkNamed(declaredAnew) + " decided anew what its declared type evaluates (a name in an array bound or a constant template argument)";
   if (ran.empty())
     return true;
   // Who ran one of them (or read the constant): a walk, a declared type, an instance, a class instance or a scope's relations,
@@ -8895,7 +9051,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
       if (!walk)
         continue;
       std::lock_guard l(foundMutex);
-      if (!found || at(walk) < at(found))
+      if (!found || programOrder(walk) < programOrder(found))
         found = walk;
       read = true;
     }
@@ -8904,7 +9060,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   {
     std::lock_guard lock(impl->ranOutsideMutex);
     for (auto& [what, walk] : ran)
-      if (impl->ranOutside.count(static_cast<const Node*>(what)) && (!found || at(walk) < at(found)))
+      if (impl->ranOutside.count(static_cast<const Node*>(what)) && (!found || programOrder(walk) < programOrder(found)))
       {
         found = walk;
         read = true;
@@ -8912,9 +9068,14 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   }
   if (!read)
     return true;
-  why = found ? named(found) + " decided anew what the compile-time evaluator ran of it"
-              : std::string("a walk decided anew what the compile-time evaluator ran of it");
-  return false;
+  for (const auto& [what, walk] : ran)
+    anew.ran.push_back(static_cast<const Node*>(what));
+  for (const auto& [what, walk] : ranNow)
+    anew.ranNow.push_back(static_cast<const Node*>(what));
+  anew.followed.insert(followed.begin(), followed.end());
+  if (anew.why.empty())
+    anew.why = (found ? walkNamed(found) : std::string("a walk")) + " decided anew what the compile-time evaluator ran of it";
+  return true;
 }
 
 GlobalScope::InstantiationStats GlobalScope::rewalkCounts() const

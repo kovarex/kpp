@@ -3739,206 +3739,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       give(p);
     forEachDefinitionNode(f, give);
   };
-  GlobalScope::Decisions decisions; // what the reading walks and instances decided before they are walked and checked again
+  // What reads the edit is walked and checked again, in rounds. Where that decides something else which others have who read no change
+  // themselves (an `auto` variable gets another type, a constant's initializer calls another overload, an instance deduces another return
+  // type, a lambda holds something else: GlobalScope::DecidedAnew), a further round walks and checks again what has it, as if the edit had
+  // changed it, until one decides nothing anew. A round is complete as the one round of most edits is, and what they change for code
+  // generation adds up. (Until 2026-12-30 such a decision made the build one from scratch.)
+  GlobalScope::DecidedAnew anew; // what the round before decided anew
   // The declarations without a body whose walks read a change and whose default arguments are compared after the walks
   // (checkedDefault), with what each walk decided in them before.
   std::vector<std::pair<FunctionDecl*, std::vector<std::vector<const void*>>>> checkedAfterWalks;
-  if (!names.empty() || !constantBodies.empty())
-  {
-    if (!global.audienceListsStand())
-    {
-      logBuildNote("not incremental: a function or a class that a list of an audience names was added or taken out (private(Inserter::update, "
-                   "Belt), design.md 15)");
-      return false;
-    }
-    std::vector<const ParsedFile*> readers;
-    std::vector<const Decl*> readingWalks, retypedVariables;
-    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, memberLists,
-                                  &retyped, &kept.readingLayouts, &retypedVariables))
-    {
-      logBuildNote("not incremental: " + why);
-      return false;
-    }
-    // A variable whose declared type read a change is as one the edit wrote anew: a data member's class is laid out again (a static
-    // one's too for --debug-info, whose type of the class lists it), the definition of another goes and is made anew.
-    for (const Decl* v : retypedVariables)
-    {
-      const bool member = v->parent && v->parent->kind == NodeKind::ClassDecl, data = member && !(v->flags & DF_Static);
-      if (data || (member && kept.options.debugInfo))
-        kept.changedLayouts.push_back(v->parent);
-      if (data)
-        continue;
-      kept.removedGlobals.push_back(v);
-      kept.changedGlobals.push_back(v);
-    }
-    std::sort(kept.changedLayouts.begin(), kept.changedLayouts.end());
-    kept.changedLayouts.erase(std::unique(kept.changedLayouts.begin(), kept.changedLayouts.end()), kept.changedLayouts.end());
-    decisions = global.decisionsOf(readingWalks, readingInstances, retypedVariables);
-    for (const ParsedFile* p : readers)
-      if (p && !p->isImported)
-      {
-        rewalk.insert(p->index);
-        wholeFiles.insert(p->index);
-      }
-    // Their functions' code changes with what they read (a call bound to a new overload); a
-    // global's initializer that read one is no function codegen can emit again on its own.
-    std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
-    for (const Decl* walk : readingWalks)
-    {
-      const Decl* d = copiedFrom(walk);
-      if (!d)
-      {
-        inFull(initializerOf(walk) + " (codegen's copy of it) read a changed name");
-        continue;
-      }
-      auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
-      if (removedSet.count(d))
-        continue;
-      // An edited enumeration's own walk, of its enumerators' values and its methods: what codegen makes of the values is made
-      // again (changedEnums), and its methods are emitted again (editedEnumMethods), as they may compare with an enumerator whose value the edit
-      // changed (`this == North` after an enumerator inserted before North). Until 2026-12-18 they were not, silently (the edit
-      // fuzzer, seed 306: kpp/server_enumerator_read_by_a_method_of_its_enumeration_is_emitted_again).
-      if (editedEnums.count(d))
-      {
-        for (Decl* m : static_cast<const EnumDecl*>(d)->members)
-          if (m->kind == NodeKind::FunctionDecl && !m->builtin && static_cast<FunctionDecl*>(m)->body)
-            editedEnumMethods.push_back(static_cast<FunctionDecl*>(m));
-        continue;
-      }
-      if (f && f->body)
-      {
-        kept.changedBodies.push_back(f);
-        changedDefaults(f);
-      }
-      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
-        kept.changedGlobals.push_back(d); // (its constructor emitted again)
-      else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
-               d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
-      {
-        // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
-        // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
-        // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
-        // concept's constraint check made is compared (decisionsStand). But a specialization's arguments are in the names of
-        // its functions and static members (compared once the walks are done).
-        if (d->kind == NodeKind::ClassDecl && (d->flags & DF_Specialization))
-          specializationsReading.push_back(static_cast<const ClassDecl*>(d));
-        continue;
-      }
-      // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
-      // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
-      // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
-      // declarations of the classes deriving from it each a reason, Train::ConsistChanged the first.)
-      else if (!f || resolvedForCallers(f))
-        inFull(initializerOf(d) + " read a changed name");
-      else if (std::vector<std::vector<const void*>> decided = checkedDecisions(f); !decided.empty())
-        checkedAfterWalks.push_back({f, std::move(decided)}); // (its default arguments compared once the walks are done)
-      else if (!emittedAgain(f))
-        inFull(initializerOf(d) + " read a changed name");
-    }
-    // The index line counts the entries and scopes as the index has them now: what the functions and classes added and took
-    // out (a class's scope, and its member functions' local types').
-    kept.indexEntries += global.entryCount() - entriesBefore;
-    kept.indexScopes += global.scopeCount() - scopesBefore;
-    char line[256];
-    snprintf(line, sizeof line, "index:   %.3f s  (+%.3f s for out-of-line class definitions): %zu scopes, %zu entries\n", kept.indexTime,
-             kept.finishTime, kept.indexScopes, kept.indexEntries);
-    kept.indexLine = line;
-    if (kept.options.convertDir.empty())
-      kept.clashes = global.topLevelClashes(kept.options.threads);
-  }
-  // No declaration added or taken out: the names declared twice are the ones they were, each at the line where its
-  // declarations are now (a comment added in a struct or a function's body above them moves them). (Until 2026-12-14 they
-  // were reported at the lines they had: kpp/server_name_declared_twice_is_reported_at_its_lines_after_an_edit_moves_them.)
-  else if (kept.options.convertDir.empty() && !kept.clashes.empty())
-    kept.clashes = global.topLevelClashes(kept.options.threads);
-  // Walked again: what they read recorded anew, and nothing instantiated that a resolve from
-  // scratch would count differently.
-  // A file whose changes are function bodies alone, and nothing else read a change in it, walks those functions alone, each
-  // from where its file's walk started it (its scope, its class, the template parameters around it: GlobalScope::walksAlone),
-  // not every function of the file: an edit of one test of the game's TestInserter.kpp (2,872 lines, 100 tests) walks one.
-  // The file's statistics stay the older walk's, which only the report prints: a quiet server (an editor's, a query's; a
-  // server builds one set of arguments) prints none, and one that prints them walks the file whole.
-  std::vector<FunctionDecl*> alone;
-  std::vector<size_t> aloneFiles;
-  if (quietOutput && !getenv("KPP_DUMP_FILESTATS"))
-    for (const ChangedFile& c : changed)
-    {
-      if (wholeFiles.count(c.index))
-        continue;
-      std::vector<FunctionDecl*> functions;
-      bool eachAlone = true;
-      for (size_t k : c.changed)
-      {
-        const Body& b = c.oldBodies[k];
-        eachAlone = eachAlone && !b.v && b.f && global.walksAlone(b.f);
-        functions.push_back(b.f);
-      }
-      if (!eachAlone)
-        continue;
-      rewalk.erase(c.index);
-      aloneFiles.push_back(c.index);
-      alone.insert(alone.end(), functions.begin(), functions.end());
-    }
-  std::vector<size_t> walked(rewalk.begin(), rewalk.end());
-  if (const std::string error = global.errorOfNoUnit(); !error.empty())
-  {
-    logBuildNote("not incremental: the last build had an error that no walk reported: " + error);
-    return false;
-  }
-  // A walk takes back the errors its units reported (forgetWalks) and reports what it finds; one
-  // reported outside any unit (the index's) it cannot, and a file with one is not walked again here.
-  for (size_t index : walked)
-    if (const std::string& path = kept.parsed[index]->path; global.unitlessErrorIn(path))
-    {
-      logBuildNote("not incremental: " + path + " is walked again and has an error reported outside its walks");
-      return false;
-    }
-  // A reading walk's declaration typed by that walk (decltype, auto), and a local class's member typed by its function's: its type
-  // before, compared with what the walk gives now (changed, what read it is out of date: from scratch). (Before what the walks gave the
-  // locals is forgotten, of which such a member's type is made.)
-  std::vector<const Ty*> typesBefore;
-  for (const Decl* d : typedByWalk)
-    typesBefore.push_back(global.typeOfDecl(const_cast<Decl*>(d)));
-  std::vector<std::vector<const void*>> before(walked.size());
-  for (size_t n = 0; n < walked.size(); ++n)
-  {
-    before[n] = global.instancesWalksUse(*kept.parsed[walked[n]]);
-    if (auto it = removedUses.find(walked[n]); it != removedUses.end())
-    {
-      before[n].insert(before[n].end(), it->second.begin(), it->second.end());
-      std::sort(before[n].begin(), before[n].end());
-      before[n].erase(std::unique(before[n].begin(), before[n].end()), before[n].end());
-    }
-    global.forgetWalks(*kept.parsed[walked[n]]);
-  }
-  std::vector<std::vector<const void*>> aloneBefore(alone.size());
-  for (size_t n = 0; n < alone.size(); ++n)
-  {
-    aloneBefore[n] = global.instancesWalkUses(alone[n]);
-    global.forgetWalk(alone[n]);
-  }
-  global.forgetTypesFromWalks(typedByWalk);
-  global.giveTypesAgain(templateBodies, readingInstances);
-  global.beginRewalk();
-  // What the index told by the declared types that the edit gives functions: a build from scratch where another is right now, or where it
-  // says an error. (Until 2026-12-29 nothing asked again. `i32 Plain::size() const { ... }`, declared `Size size() const;`, was built
-  // without a message once `using Size = i32;` was u32, and after an edit that exchanged two such aliases a definition stayed static that
-  // was the other declaration's now, SILENT: spec kpp/server_definition_outside_its_class_is_matched_by_the_types_an_edit_gives.)
-  for (const auto& [f, before] : retyped)
-    if (!before || global.typeOfDecl(const_cast<Decl*>(f)) != before)
-      if (!global.matchesStand(static_cast<FunctionDecl*>(const_cast<Decl*>(f))))
-      {
-        logBuildNote("not incremental: the declared type of " + global.writtenName(const_cast<Decl*>(f)) +
-                     " is another now, by which the index matched a definition or another declaration");
-        return false;
-      }
-  // A template's changed body: its instances copied anew and checked again, their statistics
-  // replacing theirs (the kept total is made again from every instance walk's own). Before the
-  // walks: one that runs the function in the evaluator (a static_assert) runs the instance's copy,
-  // which must be the new body's (after them, it ran the old one's and kept its answer).
-  size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
-  std::vector<const Decl*> instancesOfChecked;
-  std::vector<const void*> unasked; // what the old checks asked for and no unit asks for now (taken out after the walks)
+  const std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
   // The function templates the edit took out (plainFunctionTemplate; one whose declaration changed is taken out and added): their
   // instances go, none checked again (what asked for one walks again, as it read the template's name, and asks for an instance of
   // what it finds now), and what they asked for goes once nothing asks for it (unasked).
@@ -3953,72 +3763,316 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         if (m->kind == NodeKind::FunctionDecl && !m->templateParams.empty())
           removedTemplates.insert(m);
   }
-  // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
-  // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
-  // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
-  // binds names to it (`auto [a, b] = s;`) had the old copy's binding typed with the struct taken out, and another file's
-  // static_assert running the function was "a condition the compiler cannot evaluate yet", where a build from scratch built
-  // (kpp/server_class_moved_below_a_function_a_static_assert_runs). All of them together: the new body of a template may run a function
-  // that read a change and that its old one did not run.
-  const bool rechecked = (templateBodies.empty() && removedTemplates.empty() && readingInstances.empty()) ||
-                         global.recheckInstancesOf(templateBodies, readingInstances, why, &droppedInstances, &instancesOfChecked,
-                                                   &kept.droppedClasses, &unasked, removedTemplates);
-  // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
-  // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
-  // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)
-  for (size_t index : walked)
-  {
-    ResolveStats& s = kept.stats[index];
-    s = ResolveStats{};
-    s.fileIndex = uint32_t(index);
-    s.collectWhy = kept.options.showWhy > 0;
-  }
-  std::vector<ResolveStats> aloneStats(alone.size()); // (printed by no one: the file's stay the older walk's)
-  global.resolveAll(walked.size() + alone.size(), kept.options.threads, [&](size_t n)
-  {
-    if (n >= walked.size())
-      return global.resolveFunction(alone[n - walked.size()], aloneStats[n - walked.size()]);
-    size_t index = walked[n];
-    global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, kept.stats[index]);
-  });
+  std::vector<FunctionDecl*> alone; // (the functions walked again without their files: the first round's)
+  std::vector<size_t> aloneFiles;
+  std::map<size_t, std::vector<const void*>> before; // the files walked again, each with what its old walks asked for
+  std::vector<std::vector<const void*>> aloneBefore;
+  size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
+  std::vector<const void*> unasked; // what the old checks asked for and no unit asks for now (taken out after the walks)
+  GlobalScope::InstantiationStats made{};
   auto inFileOrder = [](const Decl* a, const Decl* b)
   {
     uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;
     return fa != fb ? fa < fb : a->token < b->token;
   };
+  constexpr size_t maxRounds = 16; // (each follows a chain of such declarations by one: `auto a = b;` of an `auto b = c;`)
+  size_t round = 1;
+  for (;; ++round)
   {
-    std::set<const Decl*> seen(kept.instancesOf.begin(), kept.instancesOf.end());
-    for (const Decl* d : instancesOfChecked)
-      if (seen.insert(d).second)
+    GlobalScope::Decisions decisions; // what the reading walks and instances decided before they are walked and checked again
+    std::vector<const void*> readingNow; // (this round's of readingInstances)
+    if (!names.empty() || !constantBodies.empty() || !anew.empty())
+    {
+      if (round == 1 && !global.audienceListsStand())
+      {
+        logBuildNote("not incremental: a function or a class that a list of an audience names was added or taken out (private(Inserter::update, "
+                     "Belt), design.md 15)");
+        return false;
+      }
+      std::vector<const ParsedFile*> readers;
+      std::vector<const Decl*> readingWalks, retypedVariables;
+      if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingNow, &typedByWalk, memberLists,
+                                    &retyped, &kept.readingLayouts, &retypedVariables, &anew))
+      {
+        logBuildNote("not incremental: " + why);
+        return false;
+      }
+      // A variable whose declared type read a change is as one the edit wrote anew: a data member's class is laid out again (a static
+      // one's too for --debug-info, whose type of the class lists it), the definition of another goes and is made anew.
+      for (const Decl* v : retypedVariables)
+      {
+        const bool member = v->parent && v->parent->kind == NodeKind::ClassDecl, data = member && !(v->flags & DF_Static);
+        if (data || (member && kept.options.debugInfo))
+          kept.changedLayouts.push_back(v->parent);
+        if (data)
+          continue;
+        kept.removedGlobals.push_back(v);
+        kept.changedGlobals.push_back(v);
+      }
+      std::sort(kept.changedLayouts.begin(), kept.changedLayouts.end());
+      kept.changedLayouts.erase(std::unique(kept.changedLayouts.begin(), kept.changedLayouts.end()), kept.changedLayouts.end());
+      readingInstances.insert(readingInstances.end(), readingNow.begin(), readingNow.end());
+      decisions = global.decisionsOf(readingWalks, readingNow, retypedVariables);
+      for (const ParsedFile* p : readers)
+        if (p && !p->isImported)
+        {
+          rewalk.insert(p->index);
+          wholeFiles.insert(p->index);
+        }
+      // Their functions' code changes with what they read (a call bound to a new overload); a
+      // global's initializer that read one is no function codegen can emit again on its own.
+      for (const Decl* walk : readingWalks)
+      {
+        const Decl* d = copiedFrom(walk);
+        if (!d)
+        {
+          inFull(initializerOf(walk) + " (codegen's copy of it) read a changed name");
+          continue;
+        }
+        auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
+        if (removedSet.count(d))
+          continue;
+        // An edited enumeration's own walk, of its enumerators' values and its methods: what codegen makes of the values is made
+        // again (changedEnums), and its methods are emitted again (editedEnumMethods), as they may compare with an enumerator whose value the edit
+        // changed (`this == North` after an enumerator inserted before North). Until 2026-12-18 they were not, silently (the edit
+        // fuzzer, seed 306: kpp/server_enumerator_read_by_a_method_of_its_enumeration_is_emitted_again).
+        if (editedEnums.count(d))
+        {
+          for (Decl* m : static_cast<const EnumDecl*>(d)->members)
+            if (m->kind == NodeKind::FunctionDecl && !m->builtin && static_cast<FunctionDecl*>(m)->body)
+              editedEnumMethods.push_back(static_cast<FunctionDecl*>(m));
+          continue;
+        }
+        if (f && f->body)
+        {
+          kept.changedBodies.push_back(f);
+          changedDefaults(f);
+        }
+        else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
+          kept.changedGlobals.push_back(d); // (its constructor emitted again)
+        else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
+                 d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
+        {
+          // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
+          // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
+          // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
+          // concept's constraint check made is compared (decisionsStand). But a specialization's arguments are in the names of
+          // its functions and static members (compared once the walks are done).
+          if (d->kind == NodeKind::ClassDecl && (d->flags & DF_Specialization))
+            specializationsReading.push_back(static_cast<const ClassDecl*>(d));
+          continue;
+        }
+        // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
+        // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
+        // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
+        // declarations of the classes deriving from it each a reason, Train::ConsistChanged the first.)
+        else if (!f || resolvedForCallers(f))
+          inFull(initializerOf(d) + " read a changed name");
+        else if (std::vector<std::vector<const void*>> decided = checkedDecisions(f); !decided.empty())
+        {
+          // (its default arguments compared once the walks are done, with what the first round's walk had decided)
+          if (std::none_of(checkedAfterWalks.begin(), checkedAfterWalks.end(), [&](const auto& c) { return c.first == f; }))
+            checkedAfterWalks.push_back({f, std::move(decided)});
+        }
+        else if (!emittedAgain(f))
+          inFull(initializerOf(d) + " read a changed name");
+      }
+      if (round == 1)
+      {
+        // The index line counts the entries and scopes as the index has them now: what the functions and classes added and took
+        // out (a class's scope, and its member functions' local types').
+        kept.indexEntries += global.entryCount() - entriesBefore;
+        kept.indexScopes += global.scopeCount() - scopesBefore;
+        char line[256];
+        snprintf(line, sizeof line, "index:   %.3f s  (+%.3f s for out-of-line class definitions): %zu scopes, %zu entries\n", kept.indexTime,
+                 kept.finishTime, kept.indexScopes, kept.indexEntries);
+        kept.indexLine = line;
+        if (kept.options.convertDir.empty())
+          kept.clashes = global.topLevelClashes(kept.options.threads);
+      }
+    }
+    // No declaration added or taken out: the names declared twice are the ones they were, each at the line where its
+    // declarations are now (a comment added in a struct or a function's body above them moves them). (Until 2026-12-14 they
+    // were reported at the lines they had: kpp/server_name_declared_twice_is_reported_at_its_lines_after_an_edit_moves_them.)
+    else if (kept.options.convertDir.empty() && !kept.clashes.empty())
+      kept.clashes = global.topLevelClashes(kept.options.threads);
+    // Walked again: what they read recorded anew, and nothing instantiated that a resolve from
+    // scratch would count differently.
+    // A file whose changes are function bodies alone, and nothing else read a change in it, walks those functions alone, each
+    // from where its file's walk started it (its scope, its class, the template parameters around it: GlobalScope::walksAlone),
+    // not every function of the file: an edit of one test of the game's TestInserter.kpp (2,872 lines, 100 tests) walks one.
+    // The file's statistics stay the older walk's, which only the report prints: a quiet server (an editor's, a query's; a
+    // server builds one set of arguments) prints none, and one that prints them walks the file whole.
+    if (round == 1 && quietOutput && !getenv("KPP_DUMP_FILESTATS"))
+      for (const ChangedFile& c : changed)
+      {
+        if (wholeFiles.count(c.index))
+          continue;
+        std::vector<FunctionDecl*> functions;
+        bool eachAlone = true;
+        for (size_t k : c.changed)
+        {
+          const Body& b = c.oldBodies[k];
+          eachAlone = eachAlone && !b.v && b.f && global.walksAlone(b.f);
+          functions.push_back(b.f);
+        }
+        if (!eachAlone)
+          continue;
+        rewalk.erase(c.index);
+        aloneFiles.push_back(c.index);
+        alone.insert(alone.end(), functions.begin(), functions.end());
+      }
+    std::vector<size_t> walked(rewalk.begin(), rewalk.end());
+    if (const std::string error = global.errorOfNoUnit(); !error.empty())
+    {
+      logBuildNote("not incremental: the last build had an error that no walk reported: " + error);
+      return false;
+    }
+    // A walk takes back the errors its units reported (forgetWalks) and reports what it finds; one
+    // reported outside any unit (the index's) it cannot, and a file with one is not walked again here.
+    for (size_t index : walked)
+      if (const std::string& path = kept.parsed[index]->path; global.unitlessErrorIn(path))
+      {
+        logBuildNote("not incremental: " + path + " is walked again and has an error reported outside its walks");
+        return false;
+      }
+    // A reading walk's declaration typed by that walk (decltype, auto), and a local class's member typed by its function's: its type
+    // before, compared with what the walk gives now (changed, what read it is out of date: a further round). (Before what the walks gave the
+    // locals is forgotten, of which such a member's type is made.)
+    std::vector<const Ty*> typesBefore;
+    for (const Decl* d : typedByWalk)
+      typesBefore.push_back(global.typeOfDecl(const_cast<Decl*>(d)));
+    for (size_t index : walked)
+    {
+      std::vector<const void*>& asked = before[index];
+      const std::vector<const void*> uses = global.instancesWalksUse(*kept.parsed[index]);
+      asked.insert(asked.end(), uses.begin(), uses.end());
+      if (auto it = removedUses.find(index); round == 1 && it != removedUses.end())
+        asked.insert(asked.end(), it->second.begin(), it->second.end());
+      std::sort(asked.begin(), asked.end());
+      asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+      global.forgetWalks(*kept.parsed[index]);
+    }
+    const std::vector<FunctionDecl*> aloneNow = round == 1 ? alone : std::vector<FunctionDecl*>{};
+    for (FunctionDecl* f : aloneNow)
+    {
+      aloneBefore.push_back(global.instancesWalkUses(f));
+      global.forgetWalk(f);
+    }
+    const std::vector<FunctionDecl*> bodiesNow = round == 1 ? templateBodies : std::vector<FunctionDecl*>{};
+    global.forgetTypesFromWalks(typedByWalk);
+    global.giveTypesAgain(bodiesNow, readingNow);
+    global.beginRewalk(round > 1);
+    // What the index told by the declared types that the edit gives functions: a build from scratch where another is right now, or where
+    // it says an error. (Until 2026-12-30 nothing asked again. `i32 Plain::size() const { ... }`, declared `Size size() const;`, was
+    // built without a message once `using Size = i32;` was u32, and after an edit that exchanged two such aliases a definition stayed
+    // static that was the other declaration's now, SILENT:
+    // spec kpp/server_definition_outside_its_class_is_matched_by_the_types_an_edit_gives.)
+    for (const auto& [f, before] : retyped)
+      if (!before || global.typeOfDecl(const_cast<Decl*>(f)) != before)
+        if (!global.matchesStand(static_cast<FunctionDecl*>(const_cast<Decl*>(f))))
+        {
+          logBuildNote("not incremental: the declared type of " + global.writtenName(const_cast<Decl*>(f)) +
+                       " is another now, by which the index matched a definition or another declaration");
+          return false;
+        }
+    // A template's changed body: its instances copied anew and checked again, their statistics
+    // replacing theirs (the kept total is made again from every instance walk's own). Before the
+    // walks: one that runs the function in the evaluator (a static_assert) runs the instance's copy,
+    // which must be the new body's (after them, it ran the old one's and kept its answer).
+    std::vector<const Decl*> instancesOfChecked;
+    GlobalScope::DecidedAnew now;
+    // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
+    // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
+    // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
+    // binds names to it (`auto [a, b] = s;`) had the old copy's binding typed with the struct taken out, and another file's
+    // static_assert running the function was "a condition the compiler cannot evaluate yet", where a build from scratch built
+    // (kpp/server_class_moved_below_a_function_a_static_assert_runs). All of them together: the new body of a template may run a
+    // function that read a change and that its old one did not run.
+    const bool rechecked = (bodiesNow.empty() && (round > 1 || removedTemplates.empty()) && readingNow.empty()) ||
+                           global.recheckInstancesOf(bodiesNow, readingNow, why, &droppedInstances, &instancesOfChecked,
+                                                     &kept.droppedClasses, &unasked, removedTemplates, &now);
+    // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
+    // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
+    // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)
+    for (size_t index : walked)
+    {
+      ResolveStats& s = kept.stats[index];
+      s = ResolveStats{};
+      s.fileIndex = uint32_t(index);
+      s.collectWhy = kept.options.showWhy > 0;
+    }
+    std::vector<ResolveStats> aloneStats(aloneNow.size()); // (printed by no one: the file's stay the older walk's)
+    global.resolveAll(walked.size() + aloneNow.size(), kept.options.threads, [&](size_t n)
+    {
+      if (n >= walked.size())
+        return global.resolveFunction(aloneNow[n - walked.size()], aloneStats[n - walked.size()]);
+      size_t index = walked[n];
+      global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, kept.stats[index]);
+    });
+    {
+      std::set<const Decl*> seen(kept.instancesOf.begin(), kept.instancesOf.end());
+      for (const Decl* d : instancesOfChecked)
+        if (seen.insert(d).second)
+          kept.instancesOf.push_back(d);
+      std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
+    }
+    // Codegen emits again the functions given, those that inlined one of them, the instances of a
+    // changed template body, and every instance of a template one of whose instances read a change
+    // (instancesOf: those checked again and those taken out, which it makes anew) (rebuildLLVM).
+    std::string rewalkWhy;
+    std::vector<const Decl*> instancesOfAsked; // (those that codegen had typed for itself and the walks asked for)
+    const bool walkedSame = global.endRewalk(rewalkWhy, instancesOfAsked, kept.droppedClasses, now);
+    for (const Decl* d : instancesOfAsked)
+      if (std::find(kept.instancesOf.begin(), kept.instancesOf.end(), d) == kept.instancesOf.end())
         kept.instancesOf.push_back(d);
     std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
+    if (!walkedSame || !rechecked)
+    {
+      logBuildNote("not incremental: " + (walkedSame ? why : rewalkWhy));
+      return false;
+    }
+    const GlobalScope::InstantiationStats madeNow = global.rewalkCounts();
+    made.classes += madeNow.classes;
+    made.functions += madeNow.functions;
+    made.bodies += madeNow.bodies;
+    // What a walk or an instance's check decided otherwise than before that others have who read no change: the types that walks give, and the
+    // decisions that a declared type or the evaluator's run read without a lookup of their own (GlobalScope::Decisions).
+    global.typesStand(typedByWalk, typesBefore, now);
+    if (!global.decisionsStand(decisions, now, why))
+    {
+      logBuildNote("not incremental: " + why);
+      return false;
+    }
+    if (now.empty())
+      break;
+    if (round == maxRounds)
+    {
+      logBuildNote("not incremental: " + now.why + ", after " + std::to_string(round) + " rounds of walks");
+      return false;
+    }
+    logBuildNote("incremental: a further round of walks: " + now.why);
+    anew = std::move(now);
+    names.clear();
+    gone.clear();
+    constantBodies.clear();
+    memberLists.clear();
+    typedByWalk.clear();
+    rewalk.clear();
+    wholeFiles.clear();
   }
-  // Codegen emits again the functions given, those that inlined one of them, the instances of a
-  // changed template body, and every instance of a template one of whose instances read a change
-  // (instancesOf: those checked again and those taken out, which it makes anew) (rebuildLLVM).
-  bool typesSame = true;
-  for (size_t n = 0; n < typedByWalk.size(); ++n)
-    typesSame = typesSame && global.typeOfDecl(const_cast<Decl*>(typedByWalk[n])) == typesBefore[n];
-  std::string rewalkWhy;
-  std::vector<const Decl*> instancesOfAsked; // (those that codegen had typed for itself and the walks asked for)
-  bool walkedSame = global.endRewalk(rewalkWhy, instancesOfAsked, kept.droppedClasses);
-  for (const Decl* d : instancesOfAsked)
-    if (std::find(kept.instancesOf.begin(), kept.instancesOf.end(), d) == kept.instancesOf.end())
-      kept.instancesOf.push_back(d);
-  std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
-  // A walk's or an instance check's decision made anew that a declared type or the evaluator's run read without a lookup of
-  // its own (GlobalScope::Decisions): what read it may hold the old one's answer.
-  std::string decidedWhy;
-  bool decidedSame = global.decisionsStand(decisions, decidedWhy);
-  bool same = walkedSame && rechecked && typesSame && decidedSame;
-  if (!decidedSame)
-    why = decidedWhy;
-  if (!typesSame)
-    why = "a declaration typed by its walk (decltype, auto) got another type";
-  if ((!templateBodies.empty() || !readingInstances.empty()) && rechecked)
+  // (a variable that the edit itself put in is made as that, whichever round walked it again, and each once)
+  {
+    const std::unordered_set<const Decl*> added(kept.addedGlobals.begin(), kept.addedGlobals.end());
+    for (std::vector<const Decl*>* list : {&kept.changedGlobals, &kept.removedGlobals})
+    {
+      std::unordered_set<const Decl*> seen;
+      std::erase_if(*list, [&](const Decl* d) { return round > 1 && (added.count(d) != 0 || !seen.insert(d).second); });
+    }
+  }
+  bool same = true;
+  if (!templateBodies.empty() || !readingInstances.empty())
     kept.instanceStats = global.instanceStatsAtResolveEnd();
-  if (!walkedSame)
-    why = rewalkWhy;
   // What the old walks asked for and no one asks for now (an old lambda's closure in a template's
   // instance): taken out, as a build from scratch never makes it; the instances the rewalk made
   // counted in. The report's counts and the instances' statistics follow.
@@ -4033,39 +4087,36 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   unasked.erase(std::unique(unasked.begin(), unasked.end()), unasked.end());
   std::vector<const void*> staleUses;
   std::vector<const ParsedFile*> walkedFiles;
-  for (size_t n = 0; same && n < walked.size(); ++n)
+  for (const auto& [index, asked] : before)
   {
-    const ParsedFile& file = *kept.parsed[walked[n]];
+    const ParsedFile& file = *kept.parsed[index];
     std::vector<const void*> after = global.instancesWalksUse(file), left;
-    std::set_difference(before[n].begin(), before[n].end(), after.begin(), after.end(), std::back_inserter(staleUses));
+    std::set_difference(asked.begin(), asked.end(), after.begin(), after.end(), std::back_inserter(staleUses));
     walkedFiles.push_back(&file); // (its declarations' typing too)
     std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
     unasked = std::move(left);
   }
-  for (size_t n = 0; same && n < alone.size(); ++n)
+  for (size_t n = 0; n < alone.size(); ++n)
   {
     std::vector<const void*> after = global.instancesWalkUses(alone[n]), left;
     std::set_difference(aloneBefore[n].begin(), aloneBefore[n].end(), after.begin(), after.end(), std::back_inserter(staleUses));
     std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
     unasked = std::move(left);
   }
-  for (size_t n = 0; same && n < aloneFiles.size(); ++n)
-    walkedFiles.push_back(kept.parsed[aloneFiles[n]].get()); // (the typing of its functions' locals: those of an old body go)
+  for (size_t index : aloneFiles)
+    if (!before.count(index))
+      walkedFiles.push_back(kept.parsed[index].get()); // (the typing of its functions' locals: those of an old body go)
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
   staleUses.insert(staleUses.end(), madeOfTaken.begin(), madeOfTaken.end());
-  if (same)
-  {
-    global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
-                               kept.droppedClasses, madeOfTaken, kept.oldCopies);
-    // (what it took out and the askers it followed back to find what is still asked for: a few for an edit of one
-    // function, where until 2026-12-19 every unit's requests were followed from every walk, 0.5 to 0.65 s of an edit of a
-    // game test on 4 threads)
-    if (auto [taken, askers] = global.lastDrop(); taken || askers)
-      logBuildNote("incremental: " + std::to_string(taken) + " instance(s) no one asks for taken out, " + std::to_string(askers) +
-                   " asker(s) looked at");
-  }
-  GlobalScope::InstantiationStats made = global.rewalkCounts();
-  if (same && (made.classes || made.functions || made.bodies || !droppedTemplates.empty()))
+  global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
+                             kept.droppedClasses, madeOfTaken, kept.oldCopies);
+  // (what it took out and the askers it followed back to find what is still asked for: a few for an edit of one
+  // function, where until 2026-12-19 every unit's requests were followed from every walk, 0.5 to 0.65 s of an edit of a
+  // game test on 4 threads)
+  if (auto [taken, askers] = global.lastDrop(); taken || askers)
+    logBuildNote("incremental: " + std::to_string(taken) + " instance(s) no one asks for taken out, " + std::to_string(askers) +
+                 " asker(s) looked at");
+  if (made.classes || made.functions || made.bodies || !droppedTemplates.empty())
   {
     kept.instantiation.classes += made.classes - droppedCounts.classes;
     kept.instantiation.functions += made.functions - droppedCounts.functions;
@@ -4074,7 +4125,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // (codegen drops what it emitted for the old closures itself, rebuildLLVM: not every instance of their templates)
   }
   // A statistic's place in a replaced body (graftBodies) that no check again replaced.
-  if (same && global.instanceStatsPlaceLost(kept.instanceStats))
+  if (global.instanceStatsPlaceLost(kept.instanceStats))
   {
     same = false;
     why = "an instance's statistic names a place in a replaced body";
@@ -4156,7 +4207,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // a dropped instance changes; the class instances that the edit's walks made anew (of its new closures) are new types, made
   // since, and are checked, though their names are the old ones' (`Box<__lambda_1a806dfe_0>`). Until 2026-12-19 a dropped
   // instance checked every instance again: 0.22 s of each check after an edit of a game test's body on 4 cores (TestInserter.kpp's).
-  const bool declarationsSame = functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
+  const bool declarationsSame = round == 1 && functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
                                 readingInstances.empty() && kept.changedLayouts.empty() && kept.readingLayouts.empty() && !droppedInstances &&
                                 typedByWalk.empty() && kept.instancesOf.empty();
   // (What one of them found is looked for again too: the edit may have moved its place, or taken the instance's last use out.)
@@ -4213,7 +4264,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     fprintf(stderr, "%s\n", clash.c_str());
     codegenExit = 1;
   }
-  logBuildNote("incremental: " + std::to_string(changed.size() + functionEdits.size()) + " file(s) changed (" + std::to_string(functionEdits.size()) + " with whole functions), " + std::to_string(walked.size()) + " file(s) walked again" +
+  logBuildNote("incremental: " + std::to_string(changed.size() + functionEdits.size()) + " file(s) changed (" + std::to_string(functionEdits.size()) + " with whole functions), " + std::to_string(before.size()) + " file(s) walked again" +
                (alone.empty() ? std::string() : ", " + std::to_string(alone.size()) + " function(s) walked again without their files") +
                (readingInstances.empty() ? std::string() : ", " + std::to_string(readingInstances.size()) + " instance(s) that read a change checked again") +
                (droppedInstances ? " (" + std::to_string(droppedInstances) + " made by codegen dropped, to be made anew)" : std::string()) +
