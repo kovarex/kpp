@@ -1,0 +1,21 @@
+// spec: a class that a function template's body declares has, where another function converts or takes apart its object, the bases and the members of the instance's arguments
+// found by a test of the bases that a specialization decides ("no overload of of takes (Kept)")
+// What a function template's own class holds, as seen from outside that function: its bases, members and bindings.
+template<typename X> struct Shape { i32 whole = 1; X x; };
+template<> struct Shape<i32> { i32 whole = 10; };
+template<typename T> auto made(T given) { struct Two { T first; i32 second; }; return Two{given, 7}; }
+template<typename T> auto listed(T given) { struct Three { T a; T b; i16 c; }; return Three{given, given, 5}; }
+template<typename T> auto kept() { struct Kept : Shape<T> { i32 more = 2; }; return Kept(); }
+i32 of(const Shape<i32> &shape) { return shape.whole; }
+i32 of(const Shape<f64> &shape) { return shape.whole + 100; }
+i32 main()
+{
+  auto [a, b] = made(2.5);
+  auto [c, d] = made(i8(3));
+  std::println(a, " ", b, " ", i32(c), " ", d, " ", sizeof(a), " ", sizeof(c), " ", std::isSame<decltype(a), f64>, " ", std::isSame<decltype(c), i8>);
+  auto three = listed(1.5);
+  auto &[x, y, z] = three;
+  x += 1;
+  std::println(three.a, " ", y, " ", z, " ", sizeof(x), " ", sizeof(z));
+  std::println(of(kept<i32>()), " ", of(kept<f64>()), " ", std::isConvertible<decltype(kept<i32>()) *, Shape<i32> *>, " ", std::isConvertible<decltype(kept<i32>()) *, Shape<f64> *>, " ", std::isBaseOf<Shape<f64>, decltype(kept<f64>())>);
+}

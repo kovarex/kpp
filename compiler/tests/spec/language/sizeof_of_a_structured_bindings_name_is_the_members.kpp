@@ -1,0 +1,36 @@
+// spec: sizeof of a name that a structured binding declares is the size of the member, the element or the array it stands for, of a tuple's part too, never of the whole object
+// found by a test of classes that a function's instance returns: it was the whole object's size, silently
+struct Two { f64 first; i16 second; };
+struct Rows { i32 rows[3]; u8 last; };
+template<typename T> struct Of { T first; i16 second; };
+template<typename T> i32 inTemplate(T given)
+{
+  auto [a, b] = Of<T>{given, 7};
+  const auto &[c, d] = Of<T>{given, 7};
+  static_assert(sizeof(a) == sizeof(T) && sizeof(d) == 2);
+  static_assert(std::isSame<decltype(a), T> && std::isSame<decltype(c), const T> && std::isSame<decltype((a)), T &>);
+  return i32(sizeof(a)) * 1000 + i32(sizeof(b)) * 100 + i32(sizeof c) * 10 + i32(sizeof(d));
+}
+i32 main()
+{
+  auto [a, b] = Two{2.5, 7};
+  static_assert(std::isSame<decltype(a), f64>);
+  static_assert(sizeof(a) == 8);
+  static_assert(sizeof(b) == 2);
+  std::println(sizeof(a), " ", sizeof(b), " ", sizeof a, " ", sizeof b, " ", sizeof(a + b), " ", sizeof((b)));
+  auto [rows, last] = Rows{{1, 2, 3}, 4};
+  std::println(sizeof(rows), " ", sizeof(rows) / sizeof(rows[0]), " ", sizeof(last), " ", sizeof(rows[0]));
+  i64 both[2] = {1, 2};
+  auto &[one, two] = both;
+  std::println(sizeof(one), " ", sizeof(two), " ", one + two);
+  std::Pair<i8, f64> pair(1, 2.5);
+  auto &[small, large] = pair;
+  std::println(sizeof(small), " ", sizeof(large));
+  auto [x, y] = std::Tuple<i8, f64>(1, 2.5);
+  std::println(sizeof(x), " ", sizeof(y));
+  std::println(inTemplate(2.5), " ", inTemplate(i8(2)));
+  for (auto [k, v] : {Two{1.5, 3}})
+    std::println(sizeof(k), " ", sizeof(v));
+  auto inside = [&]() { return sizeof(a) * 10 + sizeof(b); };
+  std::println(inside());
+}
