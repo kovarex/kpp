@@ -1,0 +1,79 @@
+// spec: a member of a class that a function template declares, run at compile time, is of the function's instance: a requirement that names a constant of the function which a template parameter decides holds as at run time, a local variable has the type that the function's alias names, and so in a member of a class template, in a static member, in a constructor and in a class within the class
+// found by the Lyra thread's table of a function's names in the members of its classes, 2026-12-24; until then `requires { Num<total>::value; }` was false there, silently, and `auto c = Cell(1);` no constant
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Of { static constexpr i32 size = i32(sizeof(T)); };
+constexpr i32 total = 5;
+using Cell = i16;
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(f64) { return 4; }
+
+template<typename T> constexpr i32 byRequirement()
+{
+  constexpr i32 total = i32(sizeof(T)) + 8;
+  struct Own { constexpr i32 give() const { return requires { Num<total>::value; } ? total : 1; } };
+  return Own().give();
+}
+template<typename T> constexpr i32 byStatic()
+{
+  constexpr i32 total = i32(sizeof(T)) + 8;
+  struct Own { static constexpr i32 give() { return requires { Num<total>::value; } ? total : 1; } };
+  return Own::give();
+}
+template<typename T> constexpr i32 byConstructor()
+{
+  constexpr i32 total = i32(sizeof(T)) + 8;
+  struct Own
+  {
+    i32 value = 0;
+    constexpr Own()
+    {
+      if constexpr (requires { Num<total>::value; })
+        this.value = total;
+    }
+  };
+  return Own().value;
+}
+template<typename T> constexpr i32 byLocal()
+{
+  using Cell = T;
+  struct Own { constexpr i32 give() const { auto c = Cell(1); return pick(c); } };
+  return Own().give();
+}
+template<typename T> constexpr i32 byInner()
+{
+  using Cell = T;
+  constexpr i32 total = i32(sizeof(T)) + 8;
+  struct Own
+  {
+    struct In { constexpr i32 give() const { auto c = Cell(1); return requires { Num<total>::value; } ? total * 10 + pick(c) : pick(c); } };
+    constexpr i32 give() const { return In().give(); }
+  };
+  return Own().give();
+}
+template<typename T> struct Maker
+{
+  constexpr i32 give() const
+  {
+    using Cell = T;
+    constexpr i32 total = Of<T>::size + 8;
+    struct Own { constexpr i32 give() const { auto c = Cell(1); return requires { Num<total>::value; } ? total * 10 + pick(c) : pick(c); } };
+    return Own().give();
+  }
+};
+
+template<typename T> void show()
+{
+  std::println(Num<byRequirement<T>()>::value, " ", byRequirement<T>(), " ", Num<byStatic<T>()>::value, " ", byStatic<T>(), " ",
+               Num<byConstructor<T>()>::value, " ", byConstructor<T>(), " ", Num<byLocal<T>()>::value, " ", byLocal<T>(), " ",
+               Num<byInner<T>()>::value, " ", byInner<T>(), " ", Num<Maker<T>().give()>::value, " ", Maker<T>().give());
+}
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<f64>();
+  std::println(total, " ", pick(Cell(1)));
+  return 0;
+}

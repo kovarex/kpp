@@ -1,0 +1,70 @@
+// spec: a class that a function template declares is made at compile time with its members' default initializers, which name the function's parameters and own types
+// found by a review of the classes in Eigen's functions for Blender: `struct S { T at = T(4); };` was no constant until 2026-12-23
+template<typename T> i32 byFunction()
+{
+  struct S { constexpr i32 of() const { T made = T(5); return i32(made) + i32(sizeof(T)); } };
+  constexpr S s{};
+  constexpr i32 value = s.of();
+  return value;
+}
+template<typename T, i32 N> i32 byConstructor()
+{
+  struct S { i32 b; T c; constexpr S() : b(i32(sizeof(T)) + N), c(T(4)) {} };
+  constexpr S s;
+  return s.b * 10 + i32(s.c);
+}
+template<typename T, i32 N> i32 byDefault()
+{
+  struct S { i32 b = N; T c = T(4); };
+  constexpr S s{};
+  return s.b * 10 + i32(s.c);
+}
+template<typename T, i32 N> i32 byDefaultAndConstructor()
+{
+  struct S { i32 b = N; T c = T(4); i32 d; constexpr S(i32 given) : d(given) {} };
+  constexpr S s(7);
+  return s.b * 100 + i32(s.c) * 10 + s.d;
+}
+template<typename T, i32 N> i32 byNested()
+{
+  struct S { struct In { i32 b = N; T c = T(4); }; In in; constexpr T of() const { return T(this.in.b); } };
+  constexpr S s{};
+  constexpr T of = s.of();
+  return s.in.b * 10 + i32(s.in.c) + i32(of);
+}
+template<typename T, i32 N> i32 byLambda()
+{
+  constexpr i32 value = [] { struct S { i32 b = N; T c = T(4); }; S s; return s.b * 10 + i32(s.c); }();
+  return value;
+}
+struct Actual { enum { stride = 100 }; };
+struct Wide { enum { stride = 7 }; i64 at = 1; };
+struct Thin { enum { stride = 8 }; u8 at = 1; };
+template<typename T, i32 N> i32 byName()
+{
+  typedef T Actual;
+  constexpr i32 more = N + 1;
+  struct S { i32 at = Actual::stride; i32 size = i32(sizeof(Actual)) * more; };
+  constexpr S s{};
+  S other;
+  return (s.at * 100 + s.size) * 10000 + other.at * 100 + other.size;
+}
+template<typename T, i32 N> i32 byBase()
+{
+  struct Parent { T inherited = T(3); enum { id = N }; };
+  struct Child : Parent { u8 own = 2; };
+  constexpr Child child{};
+  constexpr i32 value = i32(child.inherited) * 10 + child.own + Child::id * 100;
+  return value;
+}
+i32 main()
+{
+  std::println(byFunction<f64>(), " ", byFunction<i16>());
+  std::println(byConstructor<f64, 2>(), " ", byConstructor<i16, 3>());
+  std::println(byDefault<f64, 2>(), " ", byDefault<i16, 3>());
+  std::println(byDefaultAndConstructor<f64, 2>(), " ", byDefaultAndConstructor<i16, 3>());
+  std::println(byNested<f64, 2>(), " ", byNested<i16, 3>());
+  std::println(byLambda<f64, 2>(), " ", byLambda<i16, 3>());
+  std::println(byName<Wide, 2>(), " ", byName<Thin, 3>());
+  std::println(byBase<f64, 2>(), " ", byBase<i16, 3>());
+}

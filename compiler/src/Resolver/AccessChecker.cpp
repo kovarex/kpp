@@ -2342,6 +2342,10 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       return v && among->isKnown() && !types.isDependent(among) ? constConverted(v, among) : v;
     }
     LocalStack enumParams(e);
+    // (a function's own: `enum { stride = Actual::InnerStride };` of its `typedef std::conditional_t<...> Actual;`, no constant
+    // until 2026-12-23)
+    if (declaredInFunction(e))
+      pushEnclosingLocals(e, enumParams);
     for (Decl* p : effectiveParams(e))
       if (p->kind == NodeKind::TemplateParamDecl)
         enumParams.push(static_cast<TemplateParamDecl*>(p)->name, p);
