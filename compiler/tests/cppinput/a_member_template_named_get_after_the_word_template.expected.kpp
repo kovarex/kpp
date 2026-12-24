@@ -1,6 +1,7 @@
 // cppinput: a member template that C++ names after `template`, `settings.template get<0>()` or `Info::template get<T>()`, is
 // the member, whose name nothing is written before: abseil's CompressedTuple and Blender's Any have a `get`, and where the
-// program has no function of the name it was written `settings.std::get<0>()`.
+// program has no function of the name it was written `settings.std::get<0>()`. Where `using std::get;` or `using namespace
+// std;` holds too, until 2026-12-23.
 
 template <typename... T>
 struct Packed
@@ -25,12 +26,26 @@ i32 first(const Settings& settings, const Settings* second) { return settings.ge
 template <typename T>
 i32 bare(const std::Tuple<T, i32>& pair) { return std::get<1>(pair); }
 
+namespace hooks
+{
+template <typename Settings>
+i32 last(const Settings& settings, const std::Tuple<i32, i32>& pair) { return settings.get<1>() * 10 + std::get<1>(pair); }
+}
+
+namespace all
+{
+template <typename Settings>
+i32 last(const Settings& settings, const std::Tuple<i32, i32>& pair) { return (&settings)->get<1>() * 10 + std::get<0>(pair); }
+}
+
 i32 main()
 {
   Packed<i32, i16> packed{{4, 6}};
   i32 byPosition = first(packed, &packed);
   i32 byType = sizeBy<Sizes, f64>();
   i32 found = bare(std::Tuple<char, i32>('a', 9));
-  std::print(byPosition, " ", byType, " ", found, "\n");
+  i32 ofUsing = hooks::last(packed, std::Tuple<i32, i32>(1, 2));
+  i32 ofDirective = all::last(packed, std::Tuple<i32, i32>(1, 2));
+  std::print(byPosition, " ", byType, " ", found, " ", ofUsing, " ", ofDirective, "\n");
   return 0;
 }
