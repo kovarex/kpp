@@ -30,10 +30,11 @@ Members:
   refers to; it is not rebound. So `tie(a, b) = pair` assigns a and b. The move assignment from a
   Tuple of the same type is noexcept when every element's assignment is (common.md).
 - `get<i>()`: element i, what the free get gives for an lvalue Tuple.
-- Comparison: `==` (equal when every element is equal to the other's), `!=`, and `<=>`, which
-  orders by the first element that differs, by its `<=>`, or its `<` where it has none; this
-  gives `<`, `>`, `<=` and `>=` (common.md, "Comparison"). A Tuple of comparable elements can be a
-  Map key.
+- Comparison with a Tuple of as many elements, of the same or other types (`tie(a, b) == tie(c, d)`
+  of const variables and of others), which copies and converts none: `==` (equal when every element
+  is equal to the other's), `!=`, and `<=>`, which orders by the first element that differs, by its
+  `<=>`, or its `<` where it has none; this gives `<`, `>`, `<=` and `>=` (common.md, "Comparison").
+  A Tuple of comparable elements can be a Map key.
 
 Class template argument deduction: `Tuple(a, b)` and `Tuple{a}` are a Tuple of the arguments'
 types, decayed (without reference and const, an array or a function as a pointer); `Tuple(pair)`

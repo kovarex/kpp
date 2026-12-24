@@ -1,0 +1,43 @@
+// spec: tuples of as many elements of other types compare: a std::tie of const variables with one of others, of numbers of several widths, of what is only moved
+// found by Blender's asset_library_service.cc, whose `std::tie(a.type, a.custom_library_index) == std::tie(b.type, b.custom_library_index)` compares a const reference's members with a copy's
+struct Only
+{
+  i32 value;
+  Only(i32 value) : value(value) {}
+  Only(Only&&) = default;
+  Only(const Only&) = delete;
+  bool operator==(const Only& other) const { return this.value == other.value; }
+  std::strong_ordering operator<=>(const Only& other) const { return this.value <=> other.value; }
+};
+
+struct Reference
+{
+  i32 type;
+  i64 index;
+};
+
+bool same(const Reference& a, Reference b)
+{
+  return std::tie(a.type, a.index) == std::tie(b.type, b.index);
+}
+
+i32 main()
+{
+  const i32 a = 1, b = 2;
+  i32 c = 1, d = 3;
+  std::println(std::tie(a, b) == std::tie(c, d), " ", std::tie(a, b) != std::tie(c, d), " ", std::tie(a, b) < std::tie(c, d), " ", std::tie(c, d) <= std::tie(a, b), " ",
+               std::tie(a, c) == std::tie(c, a));
+  std::println(same(Reference{3, 4}, Reference{3, 4}), " ", same(Reference{3, 4}, Reference{3, 5}));
+
+  // the values as they are: -1 of an i64 is not 4294967295's bits, and no element is copied
+  std::Tuple<i32, i64, u8> small{-1, 2, u8(3)};
+  std::Tuple<i64, i32, i32> wide{-1, 2, 3};
+  std::println(small == wide, " ", wide == small, " ", small < wide, " ", (small <=> std::Tuple<i64, i64, i64>{-1, 2, 4}) < 0, " ", std::Tuple<i64>{1ll << 40} > std::Tuple<i32>{7});
+  Only one{1}, two{2};
+  const Only three{1};
+  std::println(std::tie(one, two) == std::tie(three, two), " ", std::tie(one, two) < std::tie(three, one), " ", std::tie(three) == std::tie(one));
+  std::println(std::tie(one) == std::forwardAsTuple(Only{1}));
+  constexpr bool early = std::Tuple<i32, i64>{1, 2} == std::Tuple<i64, i32>{1, 2} && std::Tuple<i32, i64>{1, 2} < std::Tuple<i64, i32>{1, 3};
+  static_assert(early);
+  return 0;
+}
