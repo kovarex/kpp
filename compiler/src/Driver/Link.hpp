@@ -28,11 +28,16 @@
   // brings at its place in clang's resource directory beside kpp (lib\clang\19\lib\darwin: a release's own;
   // tools\sysroot\llvm-macos.ps1 puts it beside a build of kpp).
   std::filesystem::path macAddressSanitizerRuntime();
-  // A sanitizer's runtime for Linux, libclang_rt.SANITIZER.a (tsan, asan): LLVM 19.1.7's for x86-64, which kpp
+  // A library of clang's runtime (LLVM's compiler-rt): lib/clang/19/lib/DIRECTORY/NAME beside kpp, else in its clang's
+  // resource directory; where neither has it, kpp's own place, for an error to name.
+  std::filesystem::path clangRuntime(const std::string& directory, const std::string& name);
+  // The one for Linux, libclang_rt.NAME.a (tsan, asan, profile): LLVM 19.1.7's for x86-64, which kpp
   // brings at its place in clang's resource directory beside kpp (lib\clang\19\lib\x86_64-unknown-linux-gnu: a
   // release's own; tools\sysroot\llvm-linux.ps1 or llvm-linux.sh puts it beside a build of kpp), else its
   // clang's own (a Linux distribution's clang 19 with its compiler-rt, Ubuntu's libclang-rt-19-dev).
-  std::filesystem::path linuxSanitizerRuntime(const Options& options, const std::string& sanitizer);
+  std::filesystem::path linuxClangRuntime(const Options& options, const std::string& name);
+  // LLVM's tool of that name (llvm-objcopy, llvm-profdata), beside clang or on PATH; empty where neither has it.
+  std::filesystem::path llvmTool(const std::string& name);
 
 
   // What follows the link of an optimized ELF build with --debug-info (` && llvm-objcopy ...`): its

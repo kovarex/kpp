@@ -791,8 +791,11 @@ void runCodegen(Build& build)
   // (KPP_TEST_BROKEN_MODULE's use its definition does not dominate, tests\verifier.ps1).
   // macOS: compact unwind for the functions whose personality is kpp's, which LLVM gives only Darwin's own
   // personalities by itself, the others DWARF's FDEs (forTarget; ltoLinkFlags for a ThinLTO link's back end).
-  std::string compileFlags = functionSections ? "-ffunction-sections -fdata-sections -ffp-contract=off -fverify-intermediate-code"
-                                              : "-ffp-contract=off -fverify-intermediate-code";
+  // (with a profile, clang says which functions changed since it was made: reportProfile)
+  std::string compileFlags = options.profileUse.empty() ? "-w" : "-Wno-everything -Wbackend-plugin";
+  if (functionSections)
+    compileFlags += " -ffunction-sections -fdata-sections";
+  compileFlags += " -ffp-contract=off -fverify-intermediate-code";
   // (LLVM's reader would run the verifier once more, for debug information of older versions than kpp writes: UpgradeDebugInfo,
   // as the back end in kpp leaves it out, backend.cpp)
   if (!xcodeToolchain())
@@ -928,7 +931,7 @@ void runCodegen(Build& build)
     // directory: a snippet's object made from another directory differed from its compile there, and a compile server's
     // --verify-incremental reported the patched kept object "not what its compile gives", 2026-11-21)
     std::error_code cwdError;
-    objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
+    objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + options.profileKey + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
                        (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + (splitCoff == SplitCoff::Split ? " split-coff" : splitCoff == SplitCoff::Whole ? " split-coff-whole" : "") + (funcletLayoutCheck ? " funclet-layout-check" : "") + (unplacedVariables ? " unplaced-variables" : "") + (placesObjects ? " placed" : "") + " in " + std::filesystem::current_path(cwdError).string();
   }
   std::vector<std::string> objectCacheKeys(outputModules);
@@ -964,7 +967,7 @@ void runCodegen(Build& build)
         h = (h ^ c) * 1099511628211ull;
     for (const char* c = level; *c; ++c)
       h = (h ^ (unsigned char)*c) * 1099511628211ull;
-    for (unsigned char c : options.clangFlags)
+    for (unsigned char c : options.clangFlags + options.profileKey)
       h = (h ^ c) * 1099511628211ull;
     if (!functionSections)
       h = (h ^ 0xff) * 1099511628211ull;
@@ -1526,17 +1529,20 @@ void runCodegen(Build& build)
       }
       source = cppCompileFlags() + (options.debugInfo ? cppDebugFlags(options) : std::string()) + " \"" + cppPath + "\" -x none" + cppLinkFlags(options);
     }
-    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " " + source + " -o \"" + options.exe + "\" " +
+    // (with a profile, what clang says of the functions that changed since, as a module's compile below says it)
+    const std::string said = options.profileUse.empty() || options.deferLink ? std::string() : options.exe + ".clang.txt";
+    const std::string saying = said.empty() ? std::string() : " 2> \"" + said + "\"";
+    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " " + source + " -o \"" + options.exe + "\" " +
                           (fullLTO ? "-fuse-ld=lld " + ltoLinkFlags(options) + " " : std::string()) + linkFlags(options, wideEntry(parsed, symbols, options.target)) +
-                          splitDebugInfoCommand(options);
+                          saying + splitDebugInfoCommand(options);
     // --toolchain xcode: the module compiled by kpp's clang into an object, which Xcode's clang links (two
     // commands: the one above would link through kpp's clang).
     if (xcodeToolchain())
-      command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " -c " + source + " -o \"" + options.exe + ".o\" && \"" +
+      command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " -c " + source + " -o \"" + options.exe + ".o\"" + saying + " && \"" +
                 platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     // --emit-asm: the module compiled to assembly as the command above compiles it, or, when the link generates its
     // code (--lto full), that link writing assembly.
-    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " " + source;
+    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " " + source;
     if (asmFromLink)
       asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     else
@@ -1558,6 +1564,13 @@ void runCodegen(Build& build)
     start = Clock::now();
     int rc = host::shell(linkTemporaryFolder(options) + command);
     report("clang:   %.3f s (%s, exit %d)\n", seconds(Clock::now() - start), level, rc);
+    if (!said.empty())
+    {
+      std::error_code removed;
+      fputs(withoutProfileChanges(readWholeFile(said)).c_str(), stderr);
+      reportProfile(options, {{llPath, said}});
+      std::filesystem::remove(said, removed);
+    }
     if (rc != 0)
     {
       fprintf(stderr, "%s: error: clang failed (exit %d); its messages are above\n", llPath.c_str(), rc); // (whatever --quiet says)
@@ -1725,7 +1738,7 @@ void runCodegen(Build& build)
       std::string checkPath = objects[k] + ".verify.o";
       if (!writeFile(llPath, cg.modules[k]))
         return;
-      std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " -c \"" + llPath + "\" -o \"" +
+      std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " -c \"" + llPath + "\" -o \"" +
                             checkPath + "\"";
       bool made = host::shell(command) == 0 && readFile(checkPath, compiled);
       std::error_code ec;
@@ -1823,14 +1836,15 @@ void runCodegen(Build& build)
         return;
       }
     }
-    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + (options.viaCpp ? " " + cppCompileFlags() + (options.debugInfo ? cppDebugFlags(options) : std::string()) : std::string()) +
+    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (options.viaCpp ? " " + cppCompileFlags() + (options.debugInfo ? cppDebugFlags(options) : std::string()) : std::string()) +
                           " -c \"" + source + "\" -o \"" + objects[k] + "\" 2> \"" + errPath + "\"";
     if (int rc = host::shell(command); rc != 0)
       moduleFailed(k, rc, source, readWholeFile(errPath));
     else
     {
       std::error_code removed;
-      std::filesystem::remove(errPath, removed); // (-w: nothing in it)
+      if (options.profileUse.empty()) // (with a profile kept for reportProfile, which reads an unchanged module's too)
+        std::filesystem::remove(errPath, removed); // (-w: nothing else in it)
       moduleCompiled(k, hashText);
     }
   };
@@ -1893,6 +1907,13 @@ void runCodegen(Build& build)
     if (size_t whole = tpdeCounts.wholeModules.load())
       during += ", " + std::to_string(whole) + " module(s) whole by LLVM";
   }
+  if (!options.profileUse.empty() && !failures)
+  {
+    std::vector<ProfiledModule> profiled;
+    for (size_t k = 0; k < cg.modules.size(); ++k)
+      profiled.push_back({options.exe + "." + std::to_string(k) + ".ll", options.exe + "." + std::to_string(k) + ".clang.txt"});
+    reportProfile(options, profiled);
+  }
   // A module clang or LLVM rejected is an error of the build whatever --quiet says, with what it said
   // (its first lines): with --keep-going the link goes on without its object and reports what it
   // would have defined, which names no cause.
@@ -1943,7 +1964,7 @@ void runCodegen(Build& build)
         text = cg.modules[k];
         forTarget(text, options);
       }
-      std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " -S \"" + llPath +
+      std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " -S \"" + llPath +
                             "\" -o \"" + asmPiece + number + "\"";
       if (!writeFile(llPath, textForTarget ? cg.modules[k] : text) || host::shell(command) != 0)
         ++asmFailures;

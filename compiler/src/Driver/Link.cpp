@@ -42,7 +42,7 @@ void requireLld()
   codegenExit = 1;
 }
 
-static std::filesystem::path sanitizerRuntime(const std::string& directory, const std::string& name)
+std::filesystem::path clangRuntime(const std::string& directory, const std::string& name)
 {
   std::error_code ec;
   std::filesystem::path own = compilerPath().parent_path() / "lib" / "clang" / "19" / "lib" / directory / name;
@@ -64,21 +64,32 @@ static std::filesystem::path sanitizerRuntime(const std::string& directory, cons
   return found.empty() ? own : found.back(); // (none: kpp's own place, which the error names)
 }
 
-std::filesystem::path macAddressSanitizerRuntime()
+std::filesystem::path llvmTool(const std::string& name)
 {
-  return sanitizerRuntime("darwin", "libclang_rt.asan_osx_dynamic.dylib");
+  std::filesystem::path clang = clangPath();
+  std::error_code ec;
+  // (first where clang is itself: beside a link to it, /usr/bin/clang-19, the tool may be another LLVM's)
+  for (const std::filesystem::path& dir : {std::filesystem::canonical(clang, ec).parent_path(), clang.parent_path()})
+    if (std::filesystem::path tool = dir / (name + host::executableSuffix()); !dir.empty() && std::filesystem::is_regular_file(tool, ec))
+      return tool;
+  return host::findOnPath(name);
 }
 
-std::filesystem::path linuxSanitizerRuntime(const Options& options, const std::string& sanitizer)
+std::filesystem::path macAddressSanitizerRuntime()
+{
+  return clangRuntime("darwin", "libclang_rt.asan_osx_dynamic.dylib");
+}
+
+std::filesystem::path linuxClangRuntime(const Options& options, const std::string& name)
 {
   // (LLVM's per-target layout, lib/<triple>/libclang_rt.tsan.a, which LLVM's releases and kpp's copy have;
   // a distribution's clang may keep the older one, lib/linux/libclang_rt.tsan-<arch>.a)
-  std::filesystem::path runtime = sanitizerRuntime(options.target.triple, "libclang_rt." + sanitizer + ".a");
+  std::filesystem::path runtime = clangRuntime(options.target.triple, "libclang_rt." + name + ".a");
   std::error_code ec;
   if (!std::filesystem::is_regular_file(runtime, ec))
   {
     std::string arch = options.target.triple.substr(0, options.target.triple.find('-'));
-    if (std::filesystem::path old = sanitizerRuntime("linux", "libclang_rt." + sanitizer + "-" + arch + ".a"); std::filesystem::is_regular_file(old, ec))
+    if (std::filesystem::path old = clangRuntime("linux", "libclang_rt." + name + "-" + arch + ".a"); std::filesystem::is_regular_file(old, ec))
       return old;
   }
   return runtime;
@@ -106,7 +117,7 @@ void placeSanitizerRuntime(const Options& options)
   else if (options.target.gnu)
     for (const char* name : {"libclang_rt.asan_dynamic-x86_64.dll", "libc++.dll", "libunwind.dll"})
       runtime.push_back(clang.parent_path() / name);
-  else if (std::filesystem::path dynamic = sanitizerRuntime("windows", "clang_rt.asan_dynamic-x86_64.dll");
+  else if (std::filesystem::path dynamic = clangRuntime("windows", "clang_rt.asan_dynamic-x86_64.dll");
            std::filesystem::is_regular_file(dynamic, ec) && !std::filesystem::is_regular_file(dynamic.parent_path() / "clang_rt.asan-x86_64.lib", ec))
     runtime.push_back(dynamic);
   for (const std::filesystem::path& from : runtime)
@@ -282,23 +293,12 @@ std::string splitDebugInfoCommand(const Options& options)
   // build does until dsymutil gathers it into a .dSYM: the macOS plan's M5)
   if (!options.debugInfo || !options.optimize || options.target.windows() || options.target.mac() || options.exe.empty())
     return "";
-  std::string objcopy = std::string("llvm-objcopy") + host::executableSuffix();
-  std::filesystem::path clang = clangPath();
-  std::error_code ec;
-  std::filesystem::path tool;
-  for (const std::filesystem::path& dir : {clang.parent_path(), std::filesystem::canonical(clang, ec).parent_path()})
-    if (!dir.empty() && std::filesystem::is_regular_file(dir / objcopy, ec))
-    {
-      tool = dir / objcopy;
-      break;
-    }
-  if (tool.empty())
-    tool = host::findOnPath("llvm-objcopy");
+  std::filesystem::path tool = llvmTool("llvm-objcopy");
   if (tool.empty())
   {
     fprintf(stderr, "error: an optimized build's debug information goes into %s.debug with llvm-objcopy, which is neither beside %s nor on "
                     "PATH: install LLVM's tools (apt install llvm, dnf install llvm, pkg install llvm), or build without --debug-info\n",
-            options.exe.c_str(), clang.string().c_str());
+            options.exe.c_str(), clangPath().c_str());
     codegenExit = 1;
     return "";
   }

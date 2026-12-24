@@ -192,13 +192,15 @@ int runProject(int argc, char** argv, CompileFunction compile)
   }
   if (!badOption.empty())
     return optionError(badOption);
-  // --emit-asm FILE: FILE as the command line means it (the cell's build runs in the project's directory), and a
-  // build of its own process, whose modules are all compiled from their texts.
+  // --emit-asm FILE, --profile-generate DIR, --profile-use PATH: the path as the command line means it (the cell's build runs
+  // in the project's directory). The assembly is that of a build of its own process, whose modules are all compiled from
+  // their texts.
   for (size_t i = 0; i + 1 < request.passed.size(); ++i)
-    if (request.passed[i] == "--emit-asm")
+    if (const std::string& option = request.passed[i]; option == "--emit-asm" || option == "--profile-generate" || option == "--profile-use")
     {
+      if (option == "--emit-asm")
+        request.server = false;
       request.passed[i + 1] = fs::absolute(request.passed[i + 1]).lexically_normal().string();
-      request.server = false;
     }
   fs::current_path(root, currentPathError);
   return act(root, request, compile);

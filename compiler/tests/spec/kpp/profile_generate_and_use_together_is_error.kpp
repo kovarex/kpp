@@ -1,0 +1,5 @@
+// spec: a program that counts what it runs (`--profile-generate`) and one optimized for the counts (`--profile-use`) are two builds: both options in one are an error
+// kpp: --release --profile-generate counts --profile-use counts
+// error: --profile-generate and --profile-use are two builds
+// exit: 2
+int main() { return 0; }

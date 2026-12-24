@@ -43,6 +43,7 @@ add_executable(kpp
   src/Driver/LinePatch.cpp
   src/Driver/ModuleCompile.cpp
   src/Driver/Options.cpp
+  src/Driver/Profile.cpp
   src/Driver/Runtime.cpp
   src/convert.cpp
   src/cppwriter.cpp
