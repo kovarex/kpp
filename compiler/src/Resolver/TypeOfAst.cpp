@@ -885,7 +885,9 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         }
       }
       else
-        ok = pattern == args[i];
+        // (a constant by its value, as a class's: `VAR<LIMIT_OF<i64>>`, whose LIMIT_OF is a const i32, is VAR<8>'s. Until 2026-12-23
+        // that specialization was not taken, silently)
+        ok = sameArgumentFor(param, pattern, args[i]);
     }
     for (Decl* p : v->templateParams)
       ok = ok && m.s.find(p);
@@ -945,7 +947,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     {
       if (!types.isDependent(b.patterns[i]))
       {
-        if (b.patterns[i] != a.patterns[i])
+        if (b.patterns[i] != a.patterns[i] && !sameArgument(b.patterns[i], a.patterns[i]))
           return false;
         continue;
       }

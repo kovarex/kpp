@@ -457,6 +457,8 @@
   Expr* constOfInstance(Expr* e, const TypeContext& ctx);
   // e as a walk in ctx types it now: a copy, null where it has no type there.
   Expr* constTyped(Expr* e, const TypeContext& ctx);
+  // e where a walk has typed it, else a copy typed as a walk types it (e itself where that finds no type).
+  Expr* constWalked(Expr* e, const TypeContext& ctx);
   // An operator's node on an operand of a class or an enumeration, where no walk decided what it calls (OperatorCall) typed
   // now. Null where it has no type.
   UnaryExpr* constDecidedOperator(UnaryExpr* e, const TypeContext& ctx);

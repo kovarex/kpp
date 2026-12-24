@@ -1,0 +1,100 @@
+// spec: [temp.arg.nontype] 2, [dcl.array] 1, [expr.sizeof] 1, [expr.unary.noexcept] 2, [expr.cond] 7: a constant made of the size of a
+// spec: call's result, of what noexcept says of a call, of a conditional of two types or of an object's operator(), in a type, in an array's
+// spec: bound or in a specialization's head that stands below its use (as in another file, whichever a thread comes to first)
+i32 main()
+{
+  std::println("specializations ", Count<8>::VALUE, " ", Count<9>::VALUE, " ", Count<10>::VALUE, " ", Count<11>::VALUE, " ", Count<12>::VALUE, " ", Count<13>::VALUE);
+  std::println("partial ones ", Pair<i32, 8>::VALUE, " ", Pair<i32, 9>::VALUE, " ", Pair<i32, 10>::VALUE, " ", Pair<i32, 11>::VALUE);
+  std::println("variables ", (VARIABLE<8>), " ", (VARIABLE<9>), " ", (VARIABLE<10>), " ", (VARIABLE<11>), " ", (VARIABLE<12>), " ", (OF_TWO<i32, 8>), " ", (OF_TWO<i32, 9>));
+  std::println("functions ", result().value(), " ", decltype(noexceptResult())::VALUE, " ", decltype(commonResult())::VALUE, " ", decltype(calledResult())::VALUE);
+  std::println("parameters ", take(Num<8>()), " ", takeNoexcept(Num<9>()));
+  Holder holder;
+  std::println("members ", holder.size.value(), " ", decltype(holder.common)::VALUE, " ", sizeof(holder.bytes), " ", Derived::VALUE);
+  std::println("arrays ", sizeof(ARRAY), " ", ARRAY[7], " ", sizeof(Holder::TABLE), " ", Holder::TABLE[3], " ", sizeof(TEXT));
+  std::println("the rest ", Alias::VALUE, " ", GLOBAL.value(), " ", CONSTANT, " ", i32(Kind::Wide), " ", withDefault());
+  return 0;
+}
+
+i64 wide() { return 1; }
+i64 quiet() noexcept { return 1; }
+struct Item { i64 far() const { return 2; } };
+struct Adder { constexpr i32 operator()(i32 a, i32 b) const { return a + b; } };
+constexpr Adder ADDER = Adder{};
+template<typename T>
+constexpr i32 SIZE_OF = i32(sizeof(T));
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 VALUE = N;
+  i32 value() const { return N; }
+};
+
+template<i32 N>
+struct Count { static constexpr i32 VALUE = 1; };
+template<>
+struct Count<i32(sizeof(wide()))> { static constexpr i32 VALUE = 80; };
+template<>
+struct Count<(noexcept(quiet()) ? 9 : 90)> { static constexpr i32 VALUE = 90; };
+template<>
+struct Count<i32((true ? 3 : 2.5) / 2 * 4) + 4> { static constexpr i32 VALUE = 100; };
+template<>
+struct Count<ADDER(5, 6)> { static constexpr i32 VALUE = 110; };
+template<>
+struct Count<i32(sizeof(Item().far() + 1)) + 4> { static constexpr i32 VALUE = 120; };
+template<>
+struct Count<i32(sizeof(1.0)) + 5> { static constexpr i32 VALUE = 130; };
+
+template<typename T, i32 N>
+struct Pair { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Pair<T, i32(sizeof(wide()))> { static constexpr i32 VALUE = 80; };
+template<typename T>
+struct Pair<T, (noexcept(quiet()) ? 9 : 90)> { static constexpr i32 VALUE = 90; };
+template<typename T>
+struct Pair<T, i32((true ? 3 : 2.5) / 2 * 4) + 4> { static constexpr i32 VALUE = 100; };
+template<typename T>
+struct Pair<T, ADDER(5, 6)> { static constexpr i32 VALUE = 110; };
+
+template<i32 N>
+constexpr i32 VARIABLE = 1;
+template<>
+constexpr i32 VARIABLE<i32(sizeof(wide()))> = 80;
+template<>
+constexpr i32 VARIABLE<(noexcept(quiet()) ? 9 : 90)> = 90;
+template<>
+constexpr i32 VARIABLE<i32((true ? 3 : 2.5) / 2 * 4) + 4> = 100;
+template<>
+constexpr i32 VARIABLE<ADDER(5, 6)> = 110;
+template<>
+constexpr i32 VARIABLE<(SIZE_OF<i32> * 3)> = 120;
+template<typename T, i32 N>
+constexpr i32 OF_TWO = 1;
+template<typename T>
+constexpr i32 OF_TWO<T, i32(sizeof(wide()))> = 80;
+template<typename T>
+constexpr i32 OF_TWO<T, (noexcept(quiet()) ? 9 : 90)> = 90;
+
+Num<i32(sizeof(wide()))> result() { return Num<8>(); }
+Num<(noexcept(quiet()) ? 9 : 90)> noexceptResult() { return Num<9>(); }
+Num<i32((true ? 3 : 2.5) / 2 * 4) + 4> commonResult() { return Num<10>(); }
+Num<ADDER(5, 6)> calledResult() { return Num<11>(); }
+i32 take(Num<i32(sizeof(wide()))> n) { return n.value(); }
+i32 takeNoexcept(const Num<(noexcept(quiet()) ? 9 : 90)>& n) { return n.value(); }
+
+struct Holder
+{
+  Num<i32(sizeof(wide()))> size;
+  Num<i32((true ? 3 : 2.5) / 2 * 4) + 4> common;
+  u8 bytes[sizeof(wide()) + 1];
+  static constexpr i32 TABLE[sizeof(wide()) / 2] = {5};
+};
+i32 ARRAY[sizeof(wide())] = {1, 2};
+char TEXT[(noexcept(quiet()) ? 9 : 90)] = "text";
+struct Derived : public Num<i32(sizeof(wide()))> { };
+
+using Alias = Num<i32(sizeof(wide()))>;
+Num<ADDER(5, 6)> GLOBAL;
+constexpr i32 CONSTANT = i32(sizeof(wide())) + (noexcept(quiet()) ? 1 : 0);
+enum class Kind : u8 { Wide = u8(sizeof(wide())) };
+i32 withDefault(i32 x = i32(sizeof(wide()))) { return x; }

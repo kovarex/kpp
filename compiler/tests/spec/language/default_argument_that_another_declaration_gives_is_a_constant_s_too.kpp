@@ -1,0 +1,38 @@
+// spec: [dcl.fct.default] 4, [expr.const] 5, [expr.cond] 7: a constant's call evaluates a default argument that another declaration of the
+// spec: function gives as every other expression: a conditional has the common type of its operands, `noexcept`, `requires` and `sizeof` of a
+// spec: call decide by the call's type. Until 2026-12-24 HALF was 6 and ASKED 4, without a message, and the others were "no constant"
+i32 main()
+{
+  std::println("above them ", HALF, " ", ASKED, " ", QUIET, " ", SIZED, " ", ADDED);
+  std::println("below them ", halved(), " ", asked(), " ", quieted(), " ", sized(), " ", added());
+  std::println("constants ", HALF_BELOW, " ", ASKED_BELOW, " ", QUIET_BELOW, " ", SIZED_BELOW, " ", ADDED_BELOW);
+  return 0;
+}
+
+constexpr i32 HALF = halved();
+constexpr i32 ASKED = asked();
+constexpr i32 QUIET = quieted();
+constexpr i32 SIZED = sized();
+constexpr i32 ADDED = added();
+
+i64 wide() { return 1; }
+i64 quiet() noexcept { return 1; }
+struct Adder { constexpr i32 operator()(i32 a, i32 b) const { return a + b; } };
+constexpr Adder ADDER = Adder{};
+
+constexpr i32 halved(i32 a, i32 b = i32((true ? 3 : 2.5) / 2 * 4) + 2);
+constexpr i32 halved(i32 a = 0, i32 b) { return a + b; }
+constexpr i32 asked(i32 a, i32 b = requires { quiet(); } ? 8 : 4);
+constexpr i32 asked(i32 a = 0, i32 b) { return a + b; }
+constexpr i32 quieted(i32 a, i32 b = noexcept(quiet()) ? 8 : 4);
+constexpr i32 quieted(i32 a = 0, i32 b) { return a + b; }
+constexpr i32 sized(i32 a, i32 b = i32(sizeof(wide())));
+constexpr i32 sized(i32 a = 0, i32 b) { return a + b; }
+constexpr i32 added(i32 a, i32 b = ADDER(3, 5));
+constexpr i32 added(i32 a = 0, i32 b) { return a + b; }
+
+constexpr i32 HALF_BELOW = halved();
+constexpr i32 ASKED_BELOW = asked();
+constexpr i32 QUIET_BELOW = quieted();
+constexpr i32 SIZED_BELOW = sized();
+constexpr i32 ADDED_BELOW = added();

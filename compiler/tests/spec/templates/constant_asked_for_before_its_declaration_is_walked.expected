@@ -1,0 +1,8 @@
+specializations 80 90 100 110 120 130
+partial ones 80 90 100 110
+variables 80 90 100 110 120 80 90
+functions 8 9 10 11
+parameters 8 9
+members 8 10 9 8
+arrays 32 0 16 0 9
+the rest 8 11 9 8 8

@@ -1540,7 +1540,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // `isSigned<T> ? count - 1 : count`: only the branch taken has to be a constant. Its value
       // takes the type of the whole expression when the walk typed both branches with types
       // that hold for every instance (`flag ? -1 : 0u` is unsigned).
-      auto* c = static_cast<ConditionalExpr*>(e);
+      // (one that no walk has typed yet, typed as a walk does: its type is what its operands are converted to. Until 2026-12-23
+      // `Num<(wide ? 3 : 2.5) / 2 * 4>` of a data member's type, asked for by another file's walk before its own file's, was
+      // Num<4>, silently: spec templates/constant_asked_for_before_its_declaration_is_walked)
+      auto* c = static_cast<ConditionalExpr*>(constWalked(e, ctx));
       ConstObject operand;
       const std::optional<bool> holds = constConditionOf(c, ctx, depth, operand);
       if (!holds)
@@ -1714,8 +1717,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
     {
       // The walk's answer (canThrow); its operand is not evaluated. A template's own walk left it to the
       // arguments at hand (`noexcept(noexcept(a = b))`): a copy typed under them says.
+      // (So does one of a declaration that no walk has come to, asked for by another file's walk or a function above it. Until
+      // 2026-12-23 it was no constant: an error, or a specialization not taken, silently, as the threads' timing had it.)
       int8_t value = static_cast<NoexceptExpr*>(e)->value;
-      if (value < 0 && ctx.subst)
+      if (value < 0 && (ctx.subst || !e->ty))
       {
         Expr* typed = nullptr;
         typeOfSignatureExpression(e, ctx, &typed);
@@ -1816,11 +1821,15 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // without them (`Resolve(...)`, a char(&)[1]), so the trait was false for every concept, silently.
       // (and of a function's parameter pack in an expansion's pattern, `Numbers<sizeof(values + 1)...>`: the element's; and one
       // that the template's own walk left open, `sizeof(This::pick())` of a pick() for each kind of argument: Walker::choiceVaries)
-      if (!t && s->operand && ctx.subst && !ctx.subst->empty() &&
-          (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) ||
-           (s->operand->ty && (!s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
+      // (and one that no walk has typed yet: `template<> struct Count<sizeof(made())>`, `Num<sizeof(made())> result();`, asked for by
+      // another file's walk or a function above it. Until 2026-12-23 it was no constant: an error, or the specialization not
+      // taken, silently, as the threads' timing had it; spec templates/constant_asked_for_before_its_declaration_is_walked)
+      const bool given = ctx.subst && !ctx.subst->empty();
+      if (!t && s->operand &&
+          (!s->operand->ty || (given && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) ||
+                                         !s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
       {
-        const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, true);
+        const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, given);
         if (!typed || !typed->isKnown() || types.isDependent(typed))
           return std::nullopt; // (no constant, never the generic type)
         t = typed;
@@ -3401,6 +3410,15 @@ auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr
   return depends || mentionsBound(e, *ctx.subst) || namesElement(e, ctx) ? constTyped(e, ctx) : e;
 }
 
+auto GlobalScope::Impl::constWalked(Expr* e, const TypeContext& ctx) -> Expr*
+{
+  if (e->ty)
+    return e;
+  Expr* typed = nullptr;
+  typeOfSignatureExpression(e, ctx, &typed, nullptr, ctx.subst && !ctx.subst->empty());
+  return typed && typed->kind == e->kind ? typed : e;
+}
+
 auto GlobalScope::Impl::constTyped(Expr* e, const TypeContext& ctx) -> Expr*
 {
   Expr* typed = nullptr;
@@ -3624,6 +3642,11 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       if (!(d = callee->resolved))
         return std::nullopt;
     }
+    // (and an object's operator(), or what a constant function pointer points at. Until 2026-12-23 no constant there)
+    else if (d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !c->ty)
+      if (Expr* typed = constTyped(c, ctx); typed && static_cast<CallExpr*>(typed)->callee->kind == NodeKind::NameExpr &&
+                                            static_cast<NameExpr*>(static_cast<CallExpr*>(typed)->callee)->resolved)
+        return constCall(static_cast<CallExpr*>(typed), ctx, depth, returnPlace);
   }
   // `size_t(5)`, `uint8_t(x)`, `RenderLayer::LayerType(RenderLayer::LAST)`, `Tag(0)`, `U(2 * limit)`:
   // a type's name called with one value converts it, with none makes a zero; an alias template's too,
