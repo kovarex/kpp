@@ -4112,7 +4112,9 @@ LambdaExpr* GlobalScope::privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* b
     return nullptr;
   LambdaExpr parameters = *body;
   parameters.body = nullptr;
+  parameters.bodyFunction = nullptr;
   LambdaExpr* copy = InstanceCopier(impl->instanceArena()).lambdaInstance(withBody ? body : &parameters);
+  impl->indexLambdaInstance(copy, env.scope, toSubst(args));
   impl->typeLambdaCopy(copy, env, toSubst(args), nullptr, false);
   return copy;
 }

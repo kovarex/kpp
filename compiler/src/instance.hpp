@@ -93,6 +93,8 @@ private:
   void fix(Decl*& d) const;
   void fixReferences(Node* n);
   void rehomeKeptClosure(Decl* closure);
+  void copyBodyFunction(LambdaExpr* c);
+  Decl* instanceBody = nullptr; // The function of the body of the generic lambda's instance copied (lambdaInstance), where it has one.
 public:
   // The copy's lambdas keep the closures (and generic lambdas their template parameters) of the
   // nodes copied: a private copy of an instantiation made for re-typing it in place, or the copy

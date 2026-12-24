@@ -723,6 +723,7 @@ Expr* InstanceCopier::expr(const Expr* e)
           c->ownFunction = own;
         }
       }
+      copyBodyFunction(c);
       out = c;
       break;
     }
@@ -838,6 +839,20 @@ void InstanceCopier::rehomeKeptClosure(Decl* closure)
     closure->parent = it->second;
 }
 
+// The function that the classes and enumerations of the body of c, a lambda copied whole, are declared in
+// (LambdaExpr::bodyFunction): the copy's own, which those copied name as their parent then (fixReferences).
+void InstanceCopier::copyBodyFunction(LambdaExpr* c)
+{
+  if (!c->bodyFunction)
+    return;
+  auto* own = raw(static_cast<const FunctionDecl*>(c->bodyFunction));
+  decls[c->bodyFunction] = own;
+  own->templateParams = c->templateParams;
+  own->params = c->params;
+  own->body = c->body;
+  c->bodyFunction = own;
+}
+
 LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
 {
   for (const LambdaCapture& cap : l->captures)
@@ -850,6 +865,12 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   c->params = declList(c->params);
   c->returnType = type(c->returnType);
   c->body = stmt(c->body);
+  copyBodyFunction(c);
+  if (c->bodyFunction)
+  {
+    c->bodyFunction->attributes |= ATTR_InstanceCopy;
+    instanceBody = c->bodyFunction;
+  }
   fixReferences(c);
   return c;
 }
@@ -918,7 +939,14 @@ void InstanceCopier::fixReferences(Node* root)
         // (A using-declaration's class or function too: until 2026-12-23 it was the template's own, so that `using Base::Base;` of
         // a class in a function's instance named the class Base as the template's body declares it.)
         auto* d = static_cast<Decl*>(n);
-        fix(d->parent);
+        // What the body of a generic lambda's instance declares is declared in that instance's function, where it has one, as
+        // the body's classes are: what a variable's type names is looked up in this copy of the body, not in the lambda as
+        // written, whose class of the name is another. (Not a closure, which stays the function's around: lambdaInstance.)
+        if (instanceBody && d->parent == instanceBody->parent && d->token > instanceBody->token &&
+            !(d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isClosure))
+          d->parent = instanceBody;
+        else
+          fix(d->parent);
         for (Decl* tp : d->templateParams)
           push(tp);
         switch (n->kind)
@@ -1099,6 +1127,8 @@ void InstanceCopier::fixReferences(Node* root)
         push(l->closure);
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
+        if (l->bodyFunction)
+          fix(l->bodyFunction->parent); // (as its)
         break;
       }
       case NodeKind::BraceInitExpr:
