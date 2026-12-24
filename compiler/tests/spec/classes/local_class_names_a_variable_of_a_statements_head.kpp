@@ -1,0 +1,189 @@
+// spec: a class in the body of an if, a loop or a switch sees the variable that the statement's head declares, a condition's too, before a name of the program or of the blocks around: its member functions, bounds, member initializers and base classes, in a function, a template's instance and at compile time
+// found by the tries of local_class_names_the_enumerators_beside_it_in_a_template: until 2026-12-24 a member function of such a class read the program's Count, silently
+extern "C" i32 printf(const char* format, ...);
+
+constexpr i32 Count = 100;
+using Kind = f64;
+
+template<i32 N>
+struct Fixed
+{
+  static constexpr i32 value = N;
+};
+
+i32 plain()
+{
+  i32 sum = 0;
+  if (constexpr i32 Count = 7)
+  {
+    struct Own
+    {
+      i32 get() const { return Count; }
+    };
+    sum += Own().get();
+  }
+  while (constexpr i32 Count = 20)
+  {
+    struct Own
+    {
+      i32 held = Count;
+    };
+    sum += Own().held;
+    break;
+  }
+  for (constexpr i32 Count = 300;;)
+  {
+    struct Own : Fixed<Count>
+    {
+      i32 get() const { return This::value + Count; }
+    };
+    return sum + Own().get();
+  }
+}
+
+template<typename T>
+i32 conditions(T by)
+{
+  i32 sum = 0;
+  if (constexpr i32 Count = 7)
+  {
+    struct Own
+    {
+      i32 get() const { return Count + i32(sizeof(T)); }
+    };
+    sum = Own().get();
+  }
+  for (; constexpr i32 Count = 3;)
+  {
+    struct Own
+    {
+      i8 list[Count] = {};
+      i32 get() const { return [] { return Count * 10; }(); }
+    };
+    sum = sum * 100 + Own().get() + i32(sizeof(Own));
+    break;
+  }
+  switch (constexpr i32 Count = 5)
+  {
+    case 5:
+    {
+      struct Own
+      {
+        struct In
+        {
+          i32 get() const { return Count; }
+        };
+      };
+      sum = sum * 10 + typename Own::In().get();
+    }
+    default: {}
+  }
+  return sum * 10 + by;
+}
+
+template<typename T>
+i32 otherwise(T by)
+{
+  if (constexpr i32 Count = 7; by > 5)
+    return Count;
+  else
+  {
+    struct Own
+    {
+      i32 get() const { return Count * i32(sizeof(T)); }
+    };
+    return Own().get();
+  }
+}
+
+// A name of the blocks around, too.
+template<typename T>
+i32 hidden(T by)
+{
+  enum { First = 1, Count = 9 };
+  i32 sum = First + by;
+  if (constexpr i32 Count = 7)
+  {
+    struct Own
+    {
+      i32 get() const { return Count; }
+      Fixed<Count> list[Count];
+    };
+    sum = sum * 1000 + Own().get() * 10 + i32(sizeof(Own));
+  }
+  while (constexpr T Count = 4)
+  {
+    sum = sum * 10 + [] { return i32(Count); }();
+    break;
+  }
+  return sum * 10 + Count;
+}
+
+// What names no value of the variable: its type.
+template<typename T>
+i32 types(T by)
+{
+  i32 sum = 0;
+  T row[2] = {1, 2};
+  for (T Count : row)
+  {
+    struct Own
+    {
+      i8 list[sizeof(Count)] = {};
+      i32 get() const { return i32(sizeof(decltype(Count))); }
+    };
+    sum = sum * 100 + i32(sizeof(Own)) * 10 + Own().get();
+    (void)Count;
+  }
+  if (T Kind = by)
+  {
+    struct Own
+    {
+      decltype(Kind) held = 0;
+      i32 get() const { return i32(sizeof(Kind)); }
+    };
+    sum = sum * 100 + i32(sizeof(Own)) * 10 + Own().get();
+    (void)Kind;
+  }
+  try
+  {
+    throw T(5);
+  }
+  catch (T Count)
+  {
+    struct Own
+    {
+      i32 get() const { return i32(sizeof(Count)); }
+    };
+    sum = sum * 10 + Own().get();
+    (void)Count;
+  }
+  return sum;
+}
+
+template<typename T>
+constexpr i32 evaluated(T by)
+{
+  enum { Count = 9 };
+  i32 sum = by;
+  if (constexpr i32 Count = 7)
+  {
+    struct Own
+    {
+      constexpr i32 get() const { return Count; }
+    };
+    sum = sum * 10 + Own().get();
+  }
+  return sum * 10 + Count;
+}
+
+i32 main()
+{
+  printf("%d\n", plain());
+  printf("%d %d\n", conditions(1), conditions(i8(1)));
+  printf("%d %d\n", otherwise(1), otherwise(i8(1)));
+  printf("%d %d\n", hidden(1), hidden(i8(1)));
+  printf("%d %d\n", types(1), types(i8(1)));
+  printf("%d %d %d\n", evaluated(1), Fixed<evaluated(1)>::value, Fixed<evaluated(i8(2))>::value);
+  return 0;
+}

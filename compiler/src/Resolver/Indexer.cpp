@@ -710,14 +710,11 @@ auto GlobalScope::Impl::pushLambdaNames(LambdaExpr* l, LocalStack& out, bool var
 {
   for (Decl* p : l->templateParams)
     out.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  if (!variables)
-    return;
   for (const LambdaCapture& capture : l->captures)
-    if (capture.decl)
+    if (capture.decl && (variables || out.find(capture.symbol)))
       out.push(capture.symbol, capture.decl);
   for (Decl* p : l->params)
-    if (p && p->kind == NodeKind::ParamDecl)
-      out.push(static_cast<ParamDecl*>(p)->name, p);
+    pushNamesOf(p, out, variables);
 }
 
 auto GlobalScope::Impl::initializerLambda(FunctionDecl* f, uint32_t at) -> LambdaExpr*
@@ -760,10 +757,33 @@ auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, Local
 
 auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
 {
-  for (; d && d->kind != NodeKind::FunctionDecl; d = d->parent)
+  for (; d; d = d->parent)
     if (d->elementMark)
       return d->elementMark;
   return 0;
+}
+
+auto GlobalScope::Impl::pushNamesOf(Decl* d, LocalStack& out, bool variables) -> void
+{
+  auto push = [&](uint32_t symbol)
+  {
+    if (variables || out.find(symbol))
+      out.push(symbol, d);
+  };
+  if (!d)
+    return;
+  if (d->kind == NodeKind::ParamDecl)
+    push(static_cast<ParamDecl*>(d)->name);
+  else if (d->kind == NodeKind::TemplateParamDecl)
+    push(static_cast<TemplateParamDecl*>(d)->name);
+  else if (d->kind == NodeKind::VariableDecl)
+  {
+    auto* v = static_cast<VariableDecl*>(d);
+    if (!v->name.empty())
+      push(v->name.last().symbol);
+    for (Expr* b : v->structuredBindings)
+      push(static_cast<NameExpr*>(b)->name.parts[0].symbol);
+  }
 }
 
 auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
@@ -774,8 +794,15 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
     out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
   else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->name.parts.size() == 1)
     out.push(static_cast<ClassDecl*>(d)->name.parts[0].symbol, d); // `struct Point { float x, y; };` then `sizeof(Point)`
-  else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->name.parts.size() == 1)
-    out.push(static_cast<EnumDecl*>(d)->name.parts[0].symbol, d);
+  else if (d->kind == NodeKind::EnumDecl)
+  {
+    auto* e = static_cast<EnumDecl*>(d);
+    if (e->name.parts.size() == 1)
+      out.push(e->name.parts[0].symbol, d);
+    for (Decl* en : e->isClass ? Span<Decl*>{} : e->enumerators) // `enum { Count = 4 };`
+      if (en->kind == NodeKind::EnumeratorDecl)
+        out.push(static_cast<EnumeratorDecl*>(en)->name, en);
+  }
   else if (d->kind == NodeKind::UsingNameDecl && static_cast<UsingNameDecl*>(d)->isEnum)
     pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
   else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
@@ -803,11 +830,18 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       for (Decl* d : static_cast<DeclStmt*>(st)->decls)
         if (d->endToken && d->endToken <= at)
         {
-          if (variables && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
-            out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
-          else
+          if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef))
             pushVisibleLocalAlias(d, out);
+          else
+            pushNamesOf(d, out, variables);
         }
+  };
+  // (`if (i32 Count = ...)`: a declaration as the condition)
+  auto condition = [&](Node* c)
+  {
+    if (c && c->kind == NodeKind::DeclStmt)
+      for (Decl* d : static_cast<DeclStmt*>(c)->decls)
+        pushNamesOf(d, out, variables);
   };
   // Of statements in source order, the one `at` is in: the last that starts at or before it.
   auto enclosing = [&](std::initializer_list<Stmt*> candidates)
@@ -869,7 +903,10 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       auto* i = static_cast<IfStmt*>(s);
       declared(i->init);
       if (Stmt* branch = enclosing({i->then, i->else_}))
+      {
+        condition(i->cond);
         inner(branch);
+      }
       else
       {
         declaredLambdaBodies(i->init);
@@ -882,7 +919,10 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       auto* f = static_cast<ForStmt*>(s);
       declared(f->init);
       if (f->body && f->body->token <= at)
+      {
+        condition(f->cond);
         inner(f->body);
+      }
       else
       {
         declaredLambdaBodies(f->init);
@@ -895,7 +935,10 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* f = static_cast<RangeForStmt*>(s);
       if (f->body && f->body->token <= at)
+      {
+        pushNamesOf(f->var, out, variables);
         inner(f->body);
+      }
       else
         lambdaBodies(f->range);
       break;
@@ -921,12 +964,17 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
           break;
         }
       }
+      if (body && body->token <= at)
+        pushNamesOf(f->var, out, variables);
       inner(body);
       break;
     }
     case NodeKind::WhileStmt:
       if (Stmt* body = static_cast<WhileStmt*>(s)->body; body && body->token <= at)
+      {
+        condition(static_cast<WhileStmt*>(s)->cond);
         inner(body);
+      }
       else
         lambdaBodies(static_cast<WhileStmt*>(s)->cond);
       break;
@@ -938,6 +986,8 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* w = static_cast<SwitchStmt*>(s);
       declared(w->init);
+      if (w->body && w->body->token <= at)
+        condition(w->cond);
       if (w->body && w->body->token <= at && w->body->kind == NodeKind::BlockStmt && noImplicitFallthroughOn() && !w->cRules)
       {
         // kpp's switch, whose groups are scopes of their own (design.md "No implicit fallthrough" 4), as the walk has them
@@ -976,9 +1026,14 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* t = static_cast<TryStmt*>(s);
       Stmt* found = t->body && t->body->token <= at ? t->body : nullptr;
+      Decl* caught = nullptr;
       for (const TryStmt::Handler& h : t->handlers)
         if (h.body && h.body->token <= at)
+        {
           found = h.body;
+          caught = h.param;
+        }
+      pushNamesOf(caught, out, variables);
       inner(found);
       break;
     }
@@ -1027,8 +1082,7 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
       continue; // (a lambda's in a default argument)
     inBody = true;
     for (Decl* p : f->params)
-      if (p && p->kind == NodeKind::ParamDecl)
-        out.push(static_cast<ParamDecl*>(p)->name, p);
+      pushNamesOf(p, out, true);
     if (ofBody)
       collectVisibleLocalAliases(f->body, nested->token, out, 0, element, true);
     else
