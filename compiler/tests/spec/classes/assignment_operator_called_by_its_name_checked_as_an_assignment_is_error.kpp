@@ -1,0 +1,29 @@
+// spec: `a.operator=(b)`, `this.Base::operator=(o)` and `Base::operator=(o)` by a class's implicit assignment are checked as `a = b` is: a const object and an assignment C++ defines as deleted are errors ([class.copy.assign] 2, 7)
+// found beside Eigen's assignments: a const object was written and a const member assigned, without an error
+// error: assignment_operator_called_by_its_name_checked_as_an_assignment_is_error.kpp:12: error: Fixed is assigned by its implicit assignment, which C++ defines as deleted: its member v is const
+// error: assignment_operator_called_by_its_name_checked_as_an_assignment_is_error.kpp:13: error: Fixed is assigned by its implicit assignment, which C++ defines as deleted: its member v is const
+// error: assignment_operator_called_by_its_name_checked_as_an_assignment_is_error.kpp:17: error: assignment to a const value (const
+// error: assignment_operator_called_by_its_name_checked_as_an_assignment_is_error.kpp:23: error: Fixed is assigned by its implicit assignment, which C++ defines as deleted: its member v is const
+// error: assignment_operator_called_by_its_name_checked_as_an_assignment_is_error.kpp:27: error: assignment to a const value (const Plain)
+struct Fixed { const i32 v = 1; i32 w = 2; };
+struct Plain { i32 v = 1; };
+struct Owner : Fixed
+{
+  void take(const Owner &o) { Fixed::operator=(o); }
+  void also(const Owner &o) { this.Fixed::operator=(o); }
+};
+struct Reader : Plain
+{
+  void take(const Reader &o) const { Plain::operator=(o); }
+};
+void fixed()
+{
+  Fixed a;
+  Fixed b;
+  a.operator=(b);
+}
+void constant(const Plain &p, const Plain &q)
+{
+  p.operator=(q);
+}
+i32 main() { return 0; }

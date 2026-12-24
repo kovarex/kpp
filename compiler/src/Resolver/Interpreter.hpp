@@ -1014,6 +1014,12 @@
   // assigned. None: nothing converts o.
   std::optional<bool> constAssignConverted(const ConstPlace& place, const Ty* t, const ConstObject& o, FunctionDecl* own, const Subst& subst, int depth);
 
+  // `Base::operator=(other)`, `a.operator=(b)` (c), an assignment operator called by its name, where the walk chose the class's
+  // implicit copy or move assignment (Walker::callsImplicitAssignment) or a defaulted one: whether c is such a call, typed by a
+  // walk of its own where none has typed it yet (c is then that copy), and its value, the object's part of that class assigned.
+  bool constCallsAssignment(CallExpr*& c, const TypeContext& ctx);
+  std::optional<ConstValue> constCalledAssignment(CallExpr* c, const TypeContext& ctx, int depth);
+
   // What init, a glvalue or any other expression, gives, evaluated once: an object with its value category, its type and where it
   // is, so that what is made of it is given it there; any other value has no category. nullopt: no constant; ran: init, or a part
   // of it, ran for that, and is not to run again.

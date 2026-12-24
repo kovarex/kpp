@@ -1,0 +1,87 @@
+// spec: `using Base::operator=;` leaves a class its implicit copy and move assignment, which `a = b` of two of its objects calls where a base's operator= takes the operand no better: over a base's template taking anything and over one that needs a conversion ([class.copy.assign] 8, [over.match.best] 2.4); an operand the implicit ones do not take goes to the base's
+// found beside Eigen's assignments: `b1 = b2` called the base's `template<typename T> operator=(const T &)`, without an error
+struct Any
+{
+  i32 v = 0;
+  constexpr Any() = default;
+  constexpr Any(const Any &) = default;
+  template<typename T> constexpr Any &operator=(const T &) { this.v = i32(sizeof(T)) + 200; return this; }
+};
+struct Brought : Any
+{
+  i32 w = 0;
+  using Any::operator=;
+  constexpr Brought() = default;
+};
+struct Number
+{
+  i32 v = 0;
+  Number &operator=(i32 x) { this.v = x + 100; return this; }
+};
+struct Converting : Number
+{
+  using Number::operator=;
+  implicit operator i32() const { return this.v + 50; }
+};
+struct Holder { Brought b; i32 c = 0; };
+struct Forwarding
+{
+  i32 v = 0;
+  Forwarding() = default;
+  Forwarding(const Forwarding &) = default;
+  template<typename T> Forwarding &operator=(T &&) { this.v = i32(sizeof(T)) + 300; return this; }
+};
+struct Forwarded : Forwarding
+{
+  i32 w = 0;
+  using Forwarding::operator=;
+  Forwarded() = default;
+};
+constexpr i32 constant()
+{
+  Brought a;
+  Brought b;
+  b.v = 7;
+  b.w = 1;
+  a = b;
+  return a.v + a.w;
+}
+constexpr i32 value = constant();
+i32 main()
+{
+  Brought a;
+  Brought b;
+  b.v = 7;
+  b.w = 8;
+  a = b;
+  std::println(a.v, " ", a.w);
+  a.operator=(b.v);
+  std::println(a.v, " ", a.w);
+  a = 2.5;
+  std::println(a.v, " ", a.w);
+  Converting m;
+  Converting n;
+  n.v = 9;
+  m = n;
+  std::println(m.v);
+  m = 4;
+  std::println(m.v);
+  Holder h;
+  Holder k;
+  k.b.v = 11;
+  k.b.w = 12;
+  k.c = 13;
+  h = k;
+  std::println(h.b.v, " ", h.b.w, " ", h.c);
+  Forwarded f;
+  Forwarded g;
+  const Forwarded c;
+  g.v = 14;
+  f = g;
+  std::println(f.v, " ", f.w);
+  f = c;
+  std::println(f.v, " ", f.w);
+  i32 (*run)() = constant;
+  std::println(value, " ", run());
+  return 0;
+}

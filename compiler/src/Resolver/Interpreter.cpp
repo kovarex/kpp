@@ -3422,6 +3422,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     setCallPlaceRan(true);
     return *returnPlace ? constPartOrUnset(**returnPlace) : ran;
   }
+  if (!returnPlace && constCallsAssignment(c, ctx))
+    return constCalledAssignment(c, ctx, depth);
   if (returnPlace)
   {
     auto* named = c->callee && c->callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(c->callee) : nullptr;
@@ -7448,6 +7450,71 @@ auto GlobalScope::Impl::constAssignObject(const ConstPlace& place, const Ty* t, 
       return false;
   }
   return true;
+}
+
+auto GlobalScope::Impl::constCallsAssignment(CallExpr*& c, const TypeContext& ctx) -> bool
+{
+  auto named = [](Expr* callee) -> const QualifiedName*
+  {
+    return callee->kind == NodeKind::MemberExpr ? &static_cast<MemberExpr*>(callee)->member
+         : callee->kind == NodeKind::NameExpr   ? &static_cast<NameExpr*>(callee)->name
+                                                : nullptr;
+  };
+  const QualifiedName* name = c->callee && c->args.size() == 1 ? named(c->callee) : nullptr;
+  if (!name || name->empty() || name->last().special != 2 || P(name->last().opToken) != P::Assign)
+    return false;
+  if (!c->callee->ty)
+  {
+    Expr* typed = constTyped(c, ctx);
+    if (!typed || typed->kind != NodeKind::CallExpr || !named(static_cast<CallExpr*>(typed)->callee))
+      return false;
+    c = static_cast<CallExpr*>(typed);
+  }
+  Decl* f = c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee)->resolved : static_cast<NameExpr*>(c->callee)->resolved;
+  const Ty* ft = c->callee->ty;
+  return ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isReference() &&
+         (!f || f->kind != NodeKind::FunctionDecl || constDefaulted(static_cast<FunctionDecl*>(f)));
+}
+
+auto GlobalScope::Impl::constCalledAssignment(CallExpr* c, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  auto* m = c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee) : nullptr;
+  std::optional<ConstPlace> place;
+  if (!m || (m->base->kind == NodeKind::ThisExpr && m->op == P::Arrow))
+    place = constThisPlace(ctx);
+  else if (m->op == P::Dot)
+    place = constPlaceOf(m->base, ctx, depth + 1);
+  else if (std::optional<ConstValue> p = constValue(m->base, ctx, depth + 1))
+    place = constStoragePlace(*p, "an assignment to", depth);
+  const Ty* target = types.unqualified(types.stripRef(c->callee->ty));
+  target = target->kind == TyKind::Function ? types.unqualified(types.stripRef(target->inner)) : target;
+  if (ctx.subst && types.isDependent(target))
+    target = types.unqualified(substitute(target, *ctx.subst));
+  if (!place || !place->writable() || !place->type || target->kind != TyKind::Class || !target->isKnown() || types.isDependent(target))
+    return std::nullopt;
+  std::vector<ConstValue> values;
+  std::vector<std::optional<ConstPlace>> places;
+  std::vector<uint8_t> categories;
+  if (!constArguments(c->args, ctx, depth, values, &places, &categories) || values.size() != 1 || !values[0].isObject() || !values[0].type)
+    return std::nullopt;
+  if (!places[0] && categories[0] == 0)
+    places[0] = constMaterialize(values[0], values[0].type);
+  // The parts of the object and of the operand that are target's.
+  auto toTarget = [&](ConstPlace& p, const ConstPath& path)
+  {
+    p.path.append(path.begin(), path.end());
+    p.type = target;
+    p.bits = 0;
+  };
+  std::optional<ConstPath> own = constBasePath(place->type, target, depth + 1);
+  std::optional<ConstPath> given = constBasePath(values[0].type, target, depth + 1);
+  std::optional<ConstValue> v = !given ? std::nullopt : given->empty() ? std::optional<ConstValue>(values[0]) : constPart(values[0], *given);
+  if (!own || !v)
+    return std::nullopt;
+  toTarget(*place, *own);
+  if (places[0])
+    toTarget(*places[0], *given);
+  return constAssignObject(*place, target, *v, places[0], categories[0], depth + 1) ? constRead(*place) : std::nullopt;
 }
 
 auto GlobalScope::Impl::constAssignConverted(const ConstPlace& place, const Ty* t, const ConstObject& o, FunctionDecl* own, const Subst& subst, int depth)
@@ -15765,6 +15832,11 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
     FunctionDecl* f = chosen     ? b->calleeMember ? chosen : nullptr
                       : implicit ? nullptr
                                  : constClassOperator(target, op, {argumentType(b->rhs, rightType, types)}, subst, depth, true, object);
+    // (the class's implicit copy or move assignment, as the walk chooses it: until 2026-12-22 `a = b` ran the class's
+    // `template<class U> operator=(const U&)`, or a base's that the implicit one hides, where the program calls neither)
+    if (ClassDecl* def = f && !chosen && op == P::Assign ? classDefinition(target) : nullptr;
+        def && (!callableAssignment(def, f) || implicitAssignmentBeats(def, target, f, subst, argumentType(b->rhs, rightType, types))))
+      f = nullptr;
     ConstOperand result; // (what its operator function returns: `a += b` is a only where that is a reference to it)
     if (chosen && !f)
     {

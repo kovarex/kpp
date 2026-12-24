@@ -1,0 +1,60 @@
+// spec: `a = b` of two objects of one class in a constant calls the assignment it calls at run time: the class's implicit copy or move assignment, where the class declares a template `operator=(const T &)` or a base of it does ([class.copy.assign] 2, 8, [over.match.best] 2.4)
+// found beside Eigen's assignments: the constant's evaluation called the template, `constexpr i32 v = whole();` 200 for 5, without an error
+struct Any
+{
+  i32 v = 0;
+  constexpr Any() = default;
+  constexpr Any(const Any &) = default;
+  template<typename T> constexpr Any &operator=(const T &) { this.v = 200; return this; }
+};
+struct Hidden : Any
+{
+  i32 own = 0;
+  constexpr Hidden() = default;
+};
+struct Text
+{
+  std::String text;
+  constexpr Text(const char *t) : text(t) {}
+  template<typename T> constexpr Text &operator=(const T &) { this.text = "template"; return this; }
+};
+constexpr i32 whole()
+{
+  Any a;
+  Any b;
+  b.v = 5;
+  a = b;
+  return a.v;
+}
+constexpr i32 hidden()
+{
+  Hidden a;
+  Hidden b;
+  b.v = 6;
+  b.own = 1;
+  a = b;
+  return a.v + a.own;
+}
+constexpr i32 number()
+{
+  Any a;
+  a = 3;
+  return a.v;
+}
+constexpr i32 texts()
+{
+  Text a("one");
+  Text b("four");
+  a = b;
+  i32 same = i32(a.text.size());
+  a = 1.5;
+  return same * 10 + i32(a.text.size());
+}
+constexpr i32 constants[4] = {whole(), hidden(), number(), texts()};
+i32 main()
+{
+  std::println(constants[0], " ", constants[1], " ", constants[2], " ", constants[3]);
+  i32 (*run[4])() = {whole, hidden, number, texts};
+  std::println(run[0](), " ", run[1](), " ", run[2](), " ", run[3]());
+  return 0;
+}
