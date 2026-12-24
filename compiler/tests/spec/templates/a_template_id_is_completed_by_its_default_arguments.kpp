@@ -1,0 +1,73 @@
+// spec: [temp.arg.explicit] 4: a template-id whose written arguments and default ones make one function is that function, where no type says otherwise: given to a parameter of the template's own type, to auto and in decltype, a member's by its class template's parameters; a pointer's type deduces first ([over.over] 2)
+// found by Blender's oneTBB (concurrent_hash_map gives &This::allocate_node_default_construct<> to a parameter of a template's own type): "no overload of lookup takes ..."
+template<typename T = i32> i32 one(T v) { return i32(v) + i32(sizeof(T)); }
+template<typename T = i32, typename U = T> i32 two(T v, U u) { return i32(v) + i32(u) + i32(sizeof(U)) * 10 + i32(sizeof(T)) * 100; }
+template<i32 N = 4> i32 three() { return N; }
+struct S
+{
+  template<typename T = i32> static i32 s(T v) { return i32(v) + 10; }
+  template<typename T = i32> i32 m(T v) const { return i32(v) + 20; }
+};
+template<typename F, typename... A> i32 call(F f, A... a) { return f(a...); }
+template<typename F> i32 onObject(F f, const S &s) { return (s.*f)(5); }
+// (a table's shape: a member template of a class template, completed by the class's own parameter)
+template<typename K, typename T> struct Map
+{
+  struct Node { K k; T t; };
+  template<typename K2 = K> static Node *makeDefault(const K2 &k, const T *) { return new Node{K(k), T{}}; }
+  static Node *makeCopy(const K &k, const T *t) { return new Node{k, *t}; }
+  static Node *none(const K &, const T *) { return nullptr; }
+  template<bool insert, typename K2, typename MakeType> bool lookup(const K2 &k, const T *t, i32 *result, bool write, MakeType make)
+  {
+    Node *n = make(k, t);
+    *result = n ? i32(n->k) * 10 + i32(n->t) + i32(insert) * 100 + i32(write) * 1000 : -1;
+    delete n;
+    return insert;
+  }
+  bool insert(i32 &result, const K &key) { return this.lookup<true>(key, nullptr, &result, true, &This::makeDefault<>); }
+  template<typename K2> bool insertAs(i32 &result, const K2 &key) { return this.lookup<true>(key, nullptr, &result, false, &This::makeDefault<K2>); }
+  bool insertOf(i32 &result, const K &key, const T &t) { return this.lookup<true>(key, &t, &result, false, &This::makeCopy); }
+  bool find(i32 &result, const K &key) { return this.lookup<false>(key, nullptr, &result, false, &This::none); }
+};
+template<typename K> struct Of
+{
+  template<typename T = K> static i32 s(T v) { return i32(v) * 100 + i32(sizeof(T)); }
+  i32 a() { return call(&This::s<>, K(1)); }
+  i32 b() { return call(This::s<>, K(2)); }
+  i32 c() { return call(&This::s<i8>, i8(3)); }
+  i32 d() { auto p = &This::s<>; return p(K(4)); }
+};
+// A pointer's type deduces first.
+i32 narrow(i32 (*f)(i32)) { return f(5); }
+template<typename R, typename A> i32 of(R (*f)(A), A v) { return f(v); }
+struct Held { i32 (*f)(i64); i32 (*g)(i64, i8) = &two<>; };
+i32 (*given(bool b))(i64) { if (b) return &one<>; return one<>; }
+i32 main()
+{
+  std::println(call(&one<>, 1), " ", call(one<>, 2), " ", call(&two<i64>, i64(1), i64(2)), " ", call(three<>), " ", call(&three<7>));
+  std::println(call(&S::s<>, 1), " ", onObject(&S::m<>, S()));
+  Map<i32, i64> m;
+  i32 r = 0;
+  std::print(m.insert(r, 3));
+  std::print(" ", r);
+  std::print(" ", m.insertAs(r, i16(4)));
+  std::print(" ", r);
+  std::print(" ", m.insertOf(r, 5, 6));
+  std::print(" ", r);
+  std::print(" ", m.find(r, 5));
+  std::println(" ", r);
+  Of<i16> o;
+  std::println(o.a(), " ", o.b(), " ", o.c(), " ", o.d());
+  auto p = &one<>;
+  auto q = one<>;
+  std::println(p(5), " ", q(6), " ", std::isSame<decltype(&one<>), i32 (*)(i32)>);
+  i32 (*a)(i64) = &one<>;
+  i32 (*b)(i8, i64) = &two<>;
+  i32 (*c)(i8, i8) = &two<i8>;
+  std::println(a(1), " ", b(1, 2), " ", c(1, 2));
+  a = one<>;
+  Held h{&one<>};
+  std::println(a(2), " ", h.f(3), " ", h.g(1, 2), " ", given(true)(1), " ", given(false)(1), " ", static_cast<i32 (*)(i64)>(&one<>)(4));
+  std::println(narrow(&one<>), " ", of(&one<>, 5));
+  return 0;
+}

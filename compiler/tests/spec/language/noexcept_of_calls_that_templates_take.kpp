@@ -1,0 +1,74 @@
+// spec: [except.spec] 6: whether a call through a class's object, an index, an operator or a closure may throw is asked with the arguments that the call deduces, its default arguments among them: the function's noexcept-specifier, the copies made for its parameters and the default arguments of those left out
+// found by Blender's json (noexcept operator of a call of a function object): "does not decide a call of a function whose noexcept condition is no constant here"; and noexcept(byValue(c)) was true where c's copy may throw, silently
+struct Copying { i32 v = 1; Copying() noexcept {} Copying(const Copying &o) noexcept(false) : v(o.v) {} };
+template<typename T> void take(T &) noexcept(sizeof(T) == 4) {}
+struct Called
+{
+  template<typename T> i32 operator()(T &v) const noexcept(noexcept(take(v))) { take(v); return 1; }
+  template<typename T, typename U = T> i32 operator()(T *, U u = U()) const noexcept(sizeof(U) == 8) { return i32(u); }
+};
+struct ByValue { template<typename T> i32 operator()(T v) const noexcept { (void)v; return 1; } };
+struct Indexed
+{
+  template<typename T> i32 operator[](T v) const noexcept(sizeof(T) == 4) { return i32(v); }
+};
+struct Sum
+{
+  template<typename T> Sum &operator<<(const T &) noexcept(sizeof(T) == 4) { return this; }
+  template<typename T> Sum &operator+=(T) noexcept { return this; }
+  template<typename T> bool operator==(const T &) const noexcept(sizeof(T) == 1) { return true; }
+  template<typename T> Sum &operator=(T) noexcept(sizeof(T) == 2) { return this; }
+};
+template<typename T> struct Vec { T x; };
+template<typename T> Vec<T> operator-(const Vec<T> &v) noexcept(sizeof(T) == 4) { return {-v.x}; }
+template<typename T, typename U> Vec<T> operator*(const Vec<T> &v, U by) noexcept(noexcept(take(by))) { return {T(v.x * T(by))}; }
+template<typename T> struct Outer
+{
+  template<typename U> i32 operator()(U) const noexcept(sizeof(T) == sizeof(U)) { return 1; }
+  template<typename U> i32 operator[](U) const noexcept(sizeof(T) == sizeof(U)) { return 1; }
+  template<typename U> Outer operator+(U) const noexcept(sizeof(T) == sizeof(U)) { return this; }
+};
+struct To { template<typename T> implicit operator T() const noexcept(sizeof(T) == 4) { return T(1); } };
+struct Opening { i32 v = 1; Opening() noexcept(false) {} Opening(const Opening &o) noexcept : v(o.v) {} };
+template<typename T, typename U = T> i32 defaulted(T *, U u = U()) noexcept(sizeof(U) != 8) { return i32(sizeof(u)); }
+template<typename T> i32 bound(T *, const T &u = T()) noexcept { return i32(sizeof(u)); }
+template<typename T> i32 cast(T *, T u = T(3)) noexcept { return i32(sizeof(u)); }
+template<typename T> struct Room
+{
+  T own;
+  Room() noexcept {}
+  Room(i32, const T &given = T()) noexcept : own(given) {}
+  i32 sized(T u = T()) const noexcept { return i32(sizeof(u)); }
+  template<typename U = T> i32 put(i32, U u = U()) const noexcept { return i32(sizeof(u)); }
+};
+void one(i32) noexcept {}
+void two(i64) noexcept {}
+i32 main()
+{
+  i32 i = 1;
+  i64 l = 2;
+  Copying c;
+  Called called;
+  ByValue byValue;
+  Indexed indexed;
+  Sum sum;
+  std::println(noexcept(called(i)), " ", noexcept(called(l)), " ", noexcept(called(&i)), " ", noexcept(called(&l)), " ", noexcept(called(&i, 1.5)));
+  std::println(noexcept(byValue(i)), " ", noexcept(byValue(c)), " ", noexcept(byValue(Copying())));
+  std::println(noexcept(indexed[i]), " ", noexcept(indexed[l]));
+  std::println(noexcept(sum << i), " ", noexcept(sum << l), " ", noexcept(sum += i), " ", noexcept(sum += c), " ", noexcept(sum == 'a'), " ", noexcept(sum == i), " ", noexcept(sum = i16(1)), " ", noexcept(sum = i));
+  std::println(noexcept(-Vec<i32>{1}), " ", noexcept(-Vec<i64>{1}), " ", noexcept(Vec<i64>{1} * i), " ", noexcept(Vec<i32>{1} * l));
+  Outer<i32> outer;
+  std::println(noexcept(outer(i)), " ", noexcept(outer(l)), " ", noexcept(outer[i]), " ", noexcept(outer[l]), " ", noexcept(outer + i), " ", noexcept(outer + l));
+  std::println(noexcept(one(To())), " ", noexcept(two(To())));
+  auto lambda = [](auto x) noexcept(sizeof(x) == 4) { return x; };
+  auto asks = [](auto &x) noexcept(noexcept(take(x))) { take(x); };
+  std::println(noexcept(lambda(i)), " ", noexcept(lambda(l)), " ", noexcept(asks(i)), " ", noexcept(asks(l)));
+  std::println(std::isNothrowInvocable<Called, i32 &>, " ", std::isNothrowInvocable<Called, i64 &>, " ", std::isNothrowInvocable<Outer<i32>, i32>, " ", std::isNothrowInvocable<Outer<i32>, i64>, " ", std::isNothrowInvocable<decltype(lambda), i32>, " ", std::isNothrowInvocable<decltype(lambda), i64>);
+  std::println(requires { { called(i) } noexcept; }, " ", requires { { called(l) } noexcept; }, " ", requires { { sum << i } noexcept; }, " ", requires { { sum << l } noexcept; });
+  Opening opening;
+  Room<i32> room;
+  Room<Opening> open;
+  std::println(noexcept(defaulted(&i)), " ", noexcept(defaulted(&l)), " ", noexcept(defaulted(&opening)), " ", noexcept(defaulted(&opening, 1)), " ", noexcept(bound(&i)), " ", noexcept(bound(&opening)), " ", noexcept(cast(&l)));
+  std::println(noexcept(room.sized()), " ", noexcept(open.sized()), " ", noexcept(open.sized(opening)), " ", noexcept(room.put(1)), " ", noexcept(open.put(1)), " ", noexcept(open.put(1, 2)), " ", noexcept(Room<i32>(1)), " ", noexcept(Room<Opening>(1)));
+  return called(i) + called(&l) + byValue(c) + indexed[i] + outer(i) + outer[i] + (outer + i)(i) + i32(lambda(i)) + (sum == i) - 8;
+}

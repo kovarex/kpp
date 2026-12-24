@@ -1537,8 +1537,8 @@
       Expr* address; // the `&name` around it, or null
       Lookup set;
       Expr* argument = nullptr; // the argument as it is written, the parentheses around the name included
-      // the name names function templates alone, written without template arguments or with those that give one specialization
-      // (identifiedBy)
+      // the name names function templates alone, written without its template's arguments or some of them, or with those that give
+      // one specialization (identifiedBy)
       bool templates = false;
       bool withTemplates = false; // its plain functions come with function templates (an instance only where none has the type)
     };
@@ -2549,6 +2549,11 @@
     bool canThrow(Expr* e, std::string& unsupported);
     // What an expression calls without naming it ([except.spec] 6), for canThrow.
     bool functionThrows(FunctionDecl* f, const Subst* subst, std::string& unsupported);
+    // The arguments that a call of f gives it, which overload resolution chose for argTypes: those of its class, and its own
+    // as the call deduces them.
+    Subst chosenArguments(FunctionDecl* f, const Subst& ofClass, const std::vector<const Ty*>& argTypes);
+    // A call of an object, an index or an operator: f, the member or free function that it calls, under subst.
+    bool chosenThrows(FunctionDecl* f, const Subst& subst, Span<Expr*> args, std::string& unsupported);
     bool destroyingThrows(const Ty* t, std::string& unsupported);
     bool constructingThrows(const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth = 0, bool explicitCast = false);
     // The conversion function by which an argument of another class becomes the class u, and the type it gives; null where a
@@ -2563,8 +2568,10 @@
     bool referenceCastThrows(Expr* operand, const Ty* to, bool converts, std::string& unsupported);
     // The same of the type an argument presents (argTypesOf's: an lvalue's an lvalue reference, a prvalue's its own).
     bool givenThrows(const Ty* given, const Ty* to, bool explicitCast, std::string& unsupported, int depth);
+    // The default argument of f's parameter p, which a call of f under subst evaluates.
+    bool defaultArgumentThrows(FunctionDecl* f, ParamDecl* p, const Subst* subst, std::string& unsupported);
     // The conversions of a constructor's arguments to its parameters, and the default arguments of those left out.
-    bool parametersThrow(FunctionDecl* f, const Ty* signature, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth);
+    bool parametersThrow(FunctionDecl* f, const Subst* subst, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth);
     // A function type's parameter types, a pack's elements one each.
     std::vector<const Ty*> parameterTypes(const Ty* signature);
     // `T(args)`, `T{args}` for made, T: the object's construction and, a temporary, its destruction; a reference's binding.
