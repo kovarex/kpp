@@ -1,0 +1,9 @@
+standard 1434 3 5
+total 10 15 21
+value 14 14 constant 24 24
+reference 34 44 44 rvalue 54 54
+changing 33 byReference 33 made 14 33
+nested 34 34 loop 3434 3434
+generic 34 44 packed 384 384
+local 142 142 returned 14 14
+alias 35 member 36 cast 52 52 3

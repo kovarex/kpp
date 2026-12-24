@@ -102,5 +102,9 @@ struct QualifiedName
   // what the scopes around the class have. Bit i: the class i levels out from it, 0 the innermost. (In the padding after
   // the flags: no larger a name.)
   uint16_t laterMembers = 0;
+  // Of a name alone of a variable: the lambda around, by its token, that is not mutable and holds a copy of it, so that the
+  // name is const ([expr.prim.id.unqual] 3); UINT32_MAX where there is none. The walk notes it for whoever types an expression
+  // anew where the lambda's copies are not in sight (typeOfSignatureExpression). (In the padding too.)
+  uint32_t copiedBy = UINT32_MAX;
   Type* typeQualifier = nullptr; // `decltype(x)::member`: the parts are looked up in the class this type names.
 };
