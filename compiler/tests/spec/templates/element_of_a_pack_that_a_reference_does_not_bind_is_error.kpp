@@ -1,0 +1,44 @@
+// spec: [dcl.init.ref] 5: each element of a pack passed on (`change(args...)`) is an argument of its own: a non-const reference binds no const object, no object of another type and no temporary among them, an rvalue reference no lvalue
+// factorio: none; until 2026-12-24 a pack of two or more elements was not checked: a const object passed on to a `Shape&` was changed, silently
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:22: error: the argument for value (double&) of halve is no lvalue of its type (it is int32): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5) (in A = int32, int32)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:23: error: the argument for shape (Shape&&) of take is an lvalue of Shape: an rvalue reference binds a temporary or what move() gives, never an lvalue of its type or of a class derived from it ([dcl.init.ref] 5.4.4) (in A = int32, Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:24: error: the argument for shape (Shape&) of change is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5) (in A = int32, Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:25: error: the argument for shape (Shape&) of changeBetween is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5) (in A = int32, Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:26: error: the argument for shape (Shape&) of change is no lvalue of its type (it is Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5) (in A = Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:27: error: the argument for #2 (Shape&) of f is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5) (in F = void(int32, Shape&)*, A = int32, Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:28: error: the argument for #2 (Shape&&) of f is an lvalue of Shape: an rvalue reference binds a temporary or what move() gives, never an lvalue of its type or of a class derived from it ([dcl.init.ref] 5.4.4) (in F = void(int32, Shape&&)*, A = int32, Shape)
+// error: element_of_a_pack_that_a_reference_does_not_bind_is_error.kpp:29: error: the argument for s (Shape&) of f is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+class Shape
+{
+public:
+  i32 corners = 0;
+};
+
+void halve(i32 by, f64& value) { value = value / by; }
+void take(i32 corners, Shape&& shape) { shape.corners = corners; }
+void change(i32 corners, Shape& shape) { shape.corners = corners; }
+void changeBetween(i32 corners, Shape& shape, i32 more) { shape.corners = corners + more; }
+
+template<typename... A> void anotherType(A&... a) { halve(a...); }
+template<typename... A> void anLvalue(A&... a) { take(a...); }
+template<typename... A> void constObjects(const A&... a) { change(a...); }
+template<typename... A> void beforeOthers(const A&... a) { changeBetween(a..., 1); }
+template<typename... A> void temporaries(A... a) { change(1, A(a)...); }
+template<typename F, typename... A> void throughAPointer(F f, const A&... a) { f(a...); }
+template<typename F, typename... A> void anLvalueThroughAPointer(F f, A&... a) { f(a...); }
+template<typename F, typename... A> void throughALambda(F f, const A&... a) { f(a...); }
+
+i32 main()
+{
+  i32 n = 2;
+  i32 whole = 5;
+  Shape shape;
+  anotherType(n, whole);
+  anLvalue(n, shape);
+  constObjects(n, shape);
+  beforeOthers(n, shape);
+  temporaries(shape);
+  throughAPointer(&change, n, shape);
+  anLvalueThroughAPointer(&take, n, shape);
+  throughALambda([](i32 corners, Shape& s) { s.corners = corners; }, n, shape);
+}

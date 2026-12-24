@@ -33,9 +33,17 @@
   // that one or less ([class.virtual] 8); empty when it does. Reported in file; instance names a class template's instance f
   // is a member of.
   std::string overrideResultError(FunctionDecl* f, const Ty* self, const std::string& key, const ParsedFile* file, const std::string& instance = {});
+  // Says what is refused in a class, at a token of its file.
+  using ClassReport = std::function<void(uint32_t token, const std::string& message)>;
   // No class derives from one said `final`, nor from one whose destructor is (its own, written or not, would override
-  // that): an error at each such base of class t, def its definition; instance names a class template's instance.
-  void checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance = {});
+  // that): an error at each such base of class t, def its definition.
+  void checkFinalBases(const Ty* t, ClassDecl* def, const ClassReport& report);
+  // What the bases of class t, def its definition, make wrong in it: a final base (checkFinalBases), a member that overrides a
+  // final function, one that returns other than the function it overrides (overrideResultError), one that says `override` and
+  // overrides none or overrides and does not say so (design.md 23b). For a class that is or is in a template's instance: a
+  // class template's (GlobalScope::checkClassInstances), one that an instance's code declares (the instance's walk); the walk
+  // checks any other class's members itself (Walker::checkOverride).
+  void checkInstanceBases(const Ty* t, ClassDecl* def, const ClassReport& report);
 
   // Whether a class's bases, as its scope and its bases' scopes link them (once, without
   // arguments), leave one out: a base its arguments decide, a specialization among them, or one outside the program.
@@ -358,7 +366,9 @@
   FunctionDecl* conversionFunctionTo(const Ty* a, const Ty* target, Subst& subst, int baseDepth = 0);
   // The function type or the pointer to one that a conversion function of object gives and that takes args, as the call `object(args)`
   // calls it ([over.call.object] 2); chosen: set to that conversion function.
-  const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen = nullptr);
+  // (only: set to the type that the one such conversion gives, where the object has no other and its function does not take the
+  // arguments, for the error that says why)
+  const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen = nullptr, const Ty** only = nullptr);
 
   struct Candidate
   {
@@ -470,6 +480,24 @@
   // `template<C<X...> T>`; for a constrained pack, each element's): true for an unconstrained p,
   // nullopt when it cannot be told (an argument not known yet).
   std::optional<bool> typeConstraintHolds(TemplateParamDecl* p, Decl* owner, const Subst& s, int depth);
+
+  // Whether d, a class template or an alias template, has constraints: a constrained parameter or a requires clause.
+  bool constrainedTemplate(Decl* d);
+  // A constraint of such a template that the arguments written for it do not satisfy, or one that cannot be evaluated for them
+  // though each is known (evaluated): on its parameter param, whose argument is given, or of its requires clause (param null).
+  // named: the template and its arguments, for the message (unmetText).
+  struct UnmetConstraint
+  {
+    std::string named;
+    std::string name;
+    const TemplateParamDecl* param = nullptr;
+    const Ty* given = nullptr;
+    VariableDecl* concept_ = nullptr;
+    bool evaluated = true;
+  };
+  // The first one of the template that t names under ctx, l being what t names: the name does not form then ([temp.names] 8).
+  std::optional<UnmetConstraint> unmetConstraint(NamedType* t, const Lookup& l, const TypeContext& ctx, int depth);
+  std::string unmetText(const UnmetConstraint& unmet);
 
   // Whether f has associated constraints: a requires clause or a constrained template parameter.
   bool constrained(const FunctionDecl* f);

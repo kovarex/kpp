@@ -556,8 +556,24 @@
   // template's instance too (`template<Box<2> B>`, C++20 [temp.param] 6; until 2026-12-07 a type
   // parameter constrained by Box<2>, and a call giving it an object did not resolve), and a class
   // template named without arguments, a placeholder for a deduced class type (`template<FixedString S>`).
-  void classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings)
+  // around: the parameter whose own list p is in, for a template template parameter's (siblings: those of that list).
+  void classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings, const std::vector<Decl*>& around = {})
   {
+    // `template<template<typename, Kind K> typename Store>`: K as a parameter of any template is told. (Until 2026-12-24 none
+    // was, and nothing asked.)
+    if (!p->innerParams.empty())
+    {
+      std::vector<Decl*> outer = around;
+      for (Decl* sibling : siblings)
+      {
+        if (sibling == p)
+          break;
+        outer.push_back(sibling);
+      }
+      for (Decl* inner : p->innerParams)
+        classifyTemplateParam(static_cast<TemplateParamDecl*>(inner), scope, p->innerParams, outer);
+      return;
+    }
     if (!p->isType || !p->valueType || p->valueType->kind != NodeKind::NamedType)
       return;
     const QualifiedName& name = static_cast<NamedType*>(p->valueType)->name;
@@ -565,17 +581,21 @@
       return;
     // `template<typename T, T V>`: an earlier type parameter of the same list.
     if (name.parts.size() == 1 && !name.last().hasTemplateArgs)
-      for (Decl* sibling : siblings)
+    {
+      auto names = [&](Decl* earlier)
       {
-        if (sibling == p)
-          break;
-        auto* s = static_cast<TemplateParamDecl*>(sibling);
-        if (s->isType && s->name == name.parts[0].symbol)
-        {
-          p->isType = false;
-          return;
-        }
+        auto* s = static_cast<TemplateParamDecl*>(earlier);
+        return s->isType && s->name == name.parts[0].symbol;
+      };
+      bool ofEarlier = std::any_of(around.begin(), around.end(), names);
+      for (size_t i = 0; i < siblings.size() && siblings[i] != p; ++i)
+        ofEarlier |= names(siblings[i]);
+      if (ofEarlier)
+      {
+        p->isType = false;
+        return;
       }
+    }
     const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
     Lookup l = lookupQualified(name, scope, &ofParameter, 0);
     Decl* d = l.decl;

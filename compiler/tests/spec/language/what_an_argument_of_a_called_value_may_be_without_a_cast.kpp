@@ -1,0 +1,71 @@
+// spec: docs/design.md "Explicit by default": what a call of a lambda, through a pointer to a function or by an object's operator() takes without a cast: what a marked constructor or conversion function makes, a list whose braces do not name its type, a derived object for its base, a temporary for a const reference, a function's name or a lambda for a pointer to a function, nullptr for a pointer; its arguments written out or a pack's
+// factorio: none; a guard: 96 lines of the game give such a call a list without its type's name
+class Marked
+{
+public:
+  i32 v = 0;
+  implicit Marked(i32 n) : v(n) {}
+  Marked(i32 tens, i32 ones) : v(tens * 10 + ones) {}
+};
+
+class From
+{
+public:
+  implicit operator i32() const { return 5; }
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+class Shape
+{
+public:
+  i32 corners = 3;
+};
+
+class Square : public Shape
+{
+public:
+  Square() { this.corners = 4; }
+};
+
+class Called
+{
+public:
+  i32 operator()(Marked m, const Shape& s = Shape()) const { return m.v * 10 + s.corners; }
+};
+
+i32 twice(i32 n) { return n * 2; }
+f64 twice(f64 n) { return n * 2; }
+i32 named(Marked m) { return m.v; }
+
+template<typename F, typename... Args>
+auto pass(F f, Args&&... args) { return f(std::forward<Args>(args)...); }
+
+i32 main()
+{
+  auto number = [](Marked m) { return m.v; };
+  std::println("marked ", number(5), " ", number({6}), " ", number({1, 2}), " ", number(Marked(3, 4)));
+  auto sum = [](Point p) { return p.x + p.y; };
+  std::println("list ", sum({3, 4}), " ", sum({3}), " ", sum({}));
+  auto corners = [](const Shape& s) { return s.corners; };
+  auto copied = [](Shape s) { return s.corners; };
+  std::println("base ", corners(Square()), " ", corners(Shape()), " ", corners({7}), " ", copied(Square()));
+  auto length = [](const std::String& text) { return text.size(); };
+  std::println("text ", length("four"), " ", length({}));
+  auto applied = [](i32 (*f)(i32), i32 n) { return f(n); };
+  std::println("function ", applied(&twice, 4), " ", applied(twice, 5), " ", applied([](i32 n) { return n + 1; }, 6));
+  auto pointed = [](const i32* p) { return p ? *p : -1; };
+  i32 n = 8;
+  std::println("pointer ", pointed(&n), " ", pointed(nullptr));
+  auto wide = [](i64 a, f64 b) { return f64(a) + b; };
+  std::println("number ", wide(n, 2), " ", wide(From(), 1.5f));
+  i32 (*pointer)(Marked) = &named;
+  std::println("by a pointer ", pointer(7), " ", pointer({8}), " ", (*pointer)({1, 2}));
+  std::println("by an object ", Called()(5), " ", Called()({1, 2}, Square()), " ", Called()({6}));
+  auto three = [](i64 a, const Shape& s, Marked m) { return a * 1000 + s.corners * 100 + m.v; };
+  std::println("a pack ", pass(number, 9), " ", pass(three, n, Square(), 11), " ", pass(three, From(), Shape(), Marked(1, 2)));
+}

@@ -1,0 +1,117 @@
+// spec: [temp.arg.template] 1, 3: the argument for a template template parameter is a template whose parameters are of the kinds that the parameter asks for: a type, an instance, a template of a constant where one of a type is asked for, one with a parameter too many is an error, also in an instance and for a function template's written argument
+// factorio: none; until 2026-12-24 anything was taken, silently: `Helper<Num, i32>` was a class whose constant had no value, `nothing<i32>()` called the function
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:95: error: a template argument for Helper's Box, a template template parameter, is Num, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:96: error: a template argument for Counted's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:97: error: a template argument for Counted's Box, a template template parameter, is OfKind, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:98: error: a template argument for Single's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:99: error: a template argument for Single's Box, a template template parameter, is int32, no template ([temp.arg.template] 1): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:100: error: a template argument for Single's Box, a template template parameter, is One<int32>, no template ([temp.arg.template] 1): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:101: error: a template argument for Single's Box, a template template parameter, is Two<int32, int32>, no template ([temp.arg.template] 1): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:102: error: a template argument for Deeper's Box, a template template parameter, is One, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:103: error: a template argument for Single's Box, a template template parameter, is Deep, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:104: error: a template argument for Many's Boxes, a template template parameter, is Deep, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:105: error: a template argument for Helper's Box, a template template parameter, is Num, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:106: error: a template argument for Single's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:107: error: a template argument for Made's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:108: error: a template argument for sized's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:114: error: a template argument for Single's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it (in Box = Two)
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:109: error: codegen does not support a call that did not resolve yet (in ofAFunction())
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:110: error: codegen does not support a call that did not resolve yet (in ofAFunctionAType())
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:111: error: codegen does not support a call that did not resolve yet (in ofAFunctionAnInstance())
+template<typename A, typename B>
+struct Two
+{
+  i32 value = 0;
+};
+
+template<typename A>
+struct One
+{
+  i32 value = 0;
+};
+
+template<typename A, i32 N>
+struct Num
+{
+  i32 value = 0;
+};
+
+enum class Kind { First, Second };
+
+template<typename A, Kind K>
+struct OfKind
+{
+  i32 value = 0;
+};
+
+template<template<typename> typename Box>
+struct Deep
+{
+  i32 value = 0;
+};
+
+template<template<typename, typename> typename Box, typename V>
+struct Helper
+{
+  Box<V, V> box;
+};
+
+template<template<typename> typename Box, typename V>
+struct Single
+{
+  Box<V> box;
+};
+
+template<template<typename, i32> typename Box>
+struct Counted
+{
+  Box<f64, 3> box;
+};
+
+template<template<template<typename> typename> typename Box>
+struct Deeper
+{
+  i32 value = 0;
+};
+
+template<template<typename> typename... Boxes>
+struct Many
+{
+  i32 value = 0;
+};
+
+template<template<typename> typename Box, typename V>
+using Made = Box<V>;
+
+template<template<typename> typename Box>
+constexpr i32 sized = sizeof(Box<i64>);
+
+template<template<typename, typename> typename Box>
+i32 nothing() { return 1; }
+
+template<typename V>
+using Pair = Two<V, V>;
+
+i32 aConstantForAType() { return Helper<Num, i32>().box.value; }
+i32 aTypeForAConstant() { return Counted<Two>().box.value; }
+i32 anEnumerationForANumber() { return Counted<OfKind>().box.value; }
+i32 oneTooMany() { return Single<Two, i32>().box.value; }
+i32 aType() { return sizeof(Single<i32, i32>); }
+i32 anInstance() { return sizeof(Single<One<i32>, i32>); }
+i32 anInstanceOfAnAlias() { return sizeof(Single<Pair<i32>, i32>); }
+i32 aTemplateOfAType() { return Deeper<One>().value; }
+i32 aTemplateOfATemplate() { return Single<Deep, i32>().box.value; }
+i32 aTemplateOfATemplateInTheList() { return sizeof(Many<One, Deep>); }
+i32 neverUsed() { return sizeof(Helper<Num, i32>*); }
+i32 inATrait() { return std::isSame<Single<Two, i32>, i32> ? 1 : 2; }
+i32 ofAnAlias() { return sizeof(Made<Two, i32>); }
+i32 ofAVariable() { return sized<Two>; }
+i32 ofAFunction() { return nothing<Num>(); }
+i32 ofAFunctionAType() { return nothing<i32>(); }
+i32 ofAFunctionAnInstance() { return nothing<Two<i32, i32>>(); }
+
+template<template<typename, typename> typename Box>
+i32 passedOn() { return Single<Box, i32>().box.value; }
+i32 inAnInstance() { return passedOn<Two>(); }
+
+i32 main() { return 0; }

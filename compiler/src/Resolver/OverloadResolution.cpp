@@ -181,7 +181,7 @@ auto GlobalScope::Impl::overrideResultError(FunctionDecl* f, const Ty* self, con
   return {};
 }
 
-auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance) -> void
+auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const ClassReport& report) -> void
 {
   if (!t || !def || !def->file || def->file->isImported || def->bases.empty())
     return;
@@ -214,11 +214,64 @@ auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::
             closed = m;
       if (!closed)
         continue;
-      std::string name = !instance.empty() ? instance : def->name.empty() ? std::string("this class") : namePartText(def->name.last());
-      reportCheckerError(def->file, b.type->token, name + " derives from " + types.toString(e, &symbols) +
-                                                       (closed == bd ? ", which is final (" : ", whose destructor is final (") +
-                                                       placeFrom(def->file, closed->file, closed->token) + "): remove that `final`, or derive from another class");
+      std::string name = !t->args.empty() ? types.toString(t, &symbols) : def->name.empty() ? std::string("this class") : namePartText(def->name.last());
+      report(b.type->token, name + " derives from " + types.toString(e, &symbols) +
+                                (closed == bd ? ", which is final (" : ", whose destructor is final (") +
+                                placeFrom(def->file, closed->file, closed->token) + "): remove that `final`, or derive from another class");
     }
+  }
+}
+
+auto GlobalScope::Impl::checkInstanceBases(const Ty* t, ClassDecl* def, const ClassReport& report) -> void
+{
+  checkFinalBases(t, def, report);
+  // Only a class with a virtual function, its own or a base's, or a member that says `override` (of nothing, a mixin over a
+  // plain base) has anything to check: most (Vector<int>) have neither, and the check's overrideKey types each member (0.7 s
+  // of a game build on one thread, B's profile 2026-11-07).
+  bool anySays = false;
+  for (Decl* m : membersRead(def))
+    anySays = anySays || (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Override | DF_Final)));
+  if (!anySays && polymorphicClass(t) != std::optional<bool>(true))
+    return;
+  const std::string instance = types.toString(t, &symbols);
+  for (Decl* m : membersRead(def))
+  {
+    if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty() || (m->flags & (DF_Static | DF_Constructor)))
+      continue;
+    auto* f = static_cast<FunctionDecl*>(m);
+    const std::string key = overrideKey(f, t);
+    // (none overrides a base's final function, [class.virtual] 4, as Walker::checkOverride says of a class's own)
+    const Ty* finalBase = nullptr;
+    if (FunctionDecl* closed = finalOverridden(t, key, &finalBase))
+    {
+      report(m->token, finalOverrideMessage(f, closed, finalBase, def->file, instance));
+      continue;
+    }
+    // (an override returns what the function it overrides returns, or a covariant pointer or reference, as Walker::checkOverride
+    // says of a class's own)
+    if (m->flags & (DF_Override | DF_Final))
+      if (const std::string error = overrideResultError(f, t, key, def->file, instance); !error.empty())
+      {
+        report(m->token, error);
+        continue;
+      }
+    if ((m->flags & DF_Destructor) && !(m->flags & DF_Override))
+      continue; // (a destructor need not say it, Q5, but one that does overrides)
+    const bool says = (m->flags & (DF_Override | DF_Final)) != 0;
+    if (says && !(m->flags & DF_Override))
+      continue; // (`final` alone may end a new virtual function)
+    const std::optional<bool> overrides = overridesVirtual(t, key, 0);
+    if (!overrides || *overrides == says)
+      continue;
+    const NamePart& n = f->name.last();
+    const std::string name = (m->flags & DF_Destructor) ? std::string("the destructor") : n.special ? std::string("this operator") : debugName(n.symbol);
+    // (an instance whose base is its parameter overrides or not by that argument: a mixin over a plain base)
+    uint32_t overrideToken = UINT32_MAX;
+    const std::string old = spelledTokens(def->file, m->token, declaratorEnd(def->file, m->token, &overrideToken));
+    if (says)
+      report(overrideToken != UINT32_MAX ? overrideToken : m->token, name + " says override and overrides no virtual function in " + instance + ": remove `override`");
+    else
+      report(m->token, name + " overrides a virtual function in " + instance + ": write `" + old + " override`, not `" + old + "`");
   }
 }
 
@@ -2082,7 +2135,7 @@ auto GlobalScope::Impl::namedFunctionType(Decl* d, const Ty* t, const Subst* sub
                        (f->refQualifier == FunctionDecl::RefQualifier::LValue ? TypeTable::MemberLValue : 0) |
                        (f->refQualifier == FunctionDecl::RefQualifier::RValue ? TypeTable::MemberRValue : 0);
   t = types.withMemberQualifiers(t, qualifiers);
-  return (f->flags & DF_Noexcept) && isNoexcept(f, subst) == std::optional<bool>(true) ? types.withNoexcept(t, true) : t;
+  return isNoexcept(f, subst) == std::optional<bool>(true) ? types.withNoexcept(t, true) : t;
 }
 
 auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const Ty* self, std::string& key, int depth)
@@ -3416,7 +3469,7 @@ auto GlobalScope::Impl::conversionFunctionTo(const Ty* a, const Ty* target, Subs
 // what a conversion function of it gives, a pointer or a reference to a function: the type (as the
 // conversion gives it) of the one whose parameters take them best; null for none. A surrogate never
 // beats a call operator that takes them (the object's conversion is the worse), so these are asked after.
-auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen) -> const Ty*
+auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen, const Ty** only) -> const Ty*
 {
   ambiguous = false;
   bool constObject = isConstObject(types.stripRef(object));
@@ -3479,6 +3532,8 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
     else if (better == worse)
       ambiguous = true;
   }
+  if (only)
+    *only = !best && given.size() == 1 ? given[0].first : nullptr;
   return best;
 }
 
@@ -4522,6 +4577,108 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
       return v;
   }
   return true;
+}
+
+auto GlobalScope::Impl::constrainedTemplate(Decl* d) -> bool
+{
+  if (!d || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::UsingAliasDecl))
+    return false;
+  return (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->requiresClause) ||
+         std::any_of(d->templateParams.begin(), d->templateParams.end(), [&](Decl* p) { return typeConstraintOf(static_cast<TemplateParamDecl*>(p), d); });
+}
+
+auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const TypeContext& ctx, int depth) -> std::optional<UnmetConstraint>
+{
+  Span<Decl*> params;
+  size_t enclosing = 0;
+  Decl* def = t->name.last().hasTemplateArgs ? argumentsTemplate(t, l, ctx.locals, params, enclosing) : nullptr;
+  if (!constrainedTemplate(def))
+    return std::nullopt;
+  // The template's parameters with the arguments that the name gives them.
+  Subst s;
+  UnmetConstraint unmet;
+  if (def->kind == NodeKind::UsingAliasDecl)
+  {
+    AliasUse use;
+    TypeContext asking = ctx;
+    asking.aliasUse = &use;
+    convertType(t, asking, depth + 1);
+    if (use.alias != def || !use.known)
+      return std::nullopt;
+    s = std::move(use.subst);
+    for (Decl* p : params)
+      if (const Ty* a = s.find(p))
+        unmet.named += (unmet.named.empty() ? "" : ", ") + types.toString(a, &symbols);
+    unmet.name = debugName(static_cast<UsingAliasDecl*>(def)->name);
+    unmet.named = unmet.name + "<" + unmet.named + ">";
+  }
+  else
+  {
+    const Ty* ty = convertType(t, ctx, depth + 1);
+    if (!ty || ty->kind != TyKind::Class || types.isDependent(ty) || mentionsUnknown(ty))
+      return std::nullopt;
+    // (a partial or explicit specialization's type names its own: `template<> class S<String>` has none, its arguments the
+    // primary's String)
+    const Ty* shown = ty;
+    if (ty->decl == def)
+      s = substFor(ty);
+    else
+    {
+      std::optional<std::vector<const Ty*>> found = primaryArgumentsOf(ty, def, 0);
+      if (!found || found->empty())
+        return std::nullopt;
+      std::vector<const Ty*>& args = *found;
+      shown = types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
+      for (size_t i = 0; i < params.size() && i < args.size(); ++i) // (a member template's: the enclosing instance's arguments first)
+      {
+        auto* tp = static_cast<TemplateParamDecl*>(params[i]);
+        if (tp->isPack && i + 1 == params.size()) // (an enclosing template's pack is one argument, a Pack)
+        {
+          s.pairs.push_back({tp, types.pack(Span<const Ty*>{args.data() + i, uint32_t(args.size() - i)})});
+          break;
+        }
+        s.pairs.push_back({tp, args[i]});
+      }
+    }
+    unmet.name = debugName(static_cast<ClassDecl*>(def)->name.last().symbol);
+    unmet.named = types.toString(shown, &symbols);
+  }
+  auto undecided = [&](const Ty* a) { return !a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a); };
+  for (Decl* p : def->templateParams)
+  {
+    auto* tp = static_cast<TemplateParamDecl*>(p);
+    unmet.concept_ = typeConstraintOf(tp, def);
+    if (!unmet.concept_)
+      continue;
+    const std::optional<bool> holds = typeConstraintHolds(tp, def, s, depth);
+    unmet.given = s.find(tp);
+    if (holds ? *holds : undecided(unmet.given))
+      continue;
+    unmet.param = tp;
+    unmet.evaluated = holds.has_value();
+    return unmet;
+  }
+  // Its requires clause (`template<class T> requires (sizeof(T) <= 4) struct S`), conjoined after the parameters' constraints
+  // ([temp.constr.decl] 3).
+  Expr* clause = def->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(def)->requiresClause : nullptr;
+  if (!clause)
+    return std::nullopt;
+  const std::optional<bool> holds = constraintValue(clause, def, s);
+  if (holds ? *holds : std::any_of(s.pairs.begin(), s.pairs.end(), [&](const Subst::Pair& p) { return undecided(p.type); }))
+    return std::nullopt;
+  unmet.evaluated = holds.has_value();
+  return unmet;
+}
+
+auto GlobalScope::Impl::unmetText(const UnmetConstraint& unmet) -> std::string
+{
+  if (!unmet.param)
+    return unmet.named + ": the requires clause of " + unmet.name + (unmet.evaluated ? " is not satisfied" : " cannot be evaluated");
+  const std::string param(unmet.param->name == UINT32_MAX ? std::string_view("its parameter") : symbols.name(unmet.param->name));
+  const std::string of = unmet.concept_->name.empty() ? std::string("its concept") : debugName(unmet.concept_->name.last().symbol);
+  const std::string given = types.toString(unmet.given, &symbols);
+  return unmet.named + (unmet.evaluated ? ": " + param + " = " + given + " does not satisfy " + of
+                                        : ": the constraint " + of + " on " + param + " cannot be evaluated for " + given);
 }
 
 auto GlobalScope::Impl::constrained(const FunctionDecl* f) -> bool
@@ -5785,8 +5942,11 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size() && i < packAt; ++i)
   {
     const Ty* pt = substitute(ft->args[i], deduced);
-    if (!pt || !pt->isKnown() || dependsOn(pt, f->templateParams) || conversionRank(argTypes[i], pt) >= NotViable)
-      return {}; // (an argument its parameter does not take: another reason)
+    if (!pt || !pt->isKnown() || dependsOn(pt, f->templateParams) || types.isDependent(pt) || mentionsUnknown(pt))
+      return {};
+    if (conversionRank(argTypes[i], pt) >= NotViable)
+      return "with " + with + ", argument " + std::to_string(i + 1) + " (" + types.toString(types.stripRef(argTypes[i]), &symbols) + ") does not convert to " +
+             types.toString(pt, &symbols);
   }
   if (!constraintsHold(f, deduced))
   {

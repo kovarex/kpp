@@ -1,0 +1,159 @@
+// spec: a class declared in a function template, in a lambda there or in a member function of a class template is checked against its bases in each instance as any class is: no final base, its parameter's neither, no final function or destructor overridden, an override's result, an `override` of nothing, one that is missing (design.md 23b); a class nested in it too
+// factorio: none; until 2026-12-24 nothing checked such a class, silently: it derived from a `final` class, overrode a final function and said `override` of nothing
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:43: error: Local derives from Closed, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:50: error: Local derives from Closed, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:60: error: last in Local overrides Base's, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:71: error: last in Local overrides Base's, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:82: error: other says override and overrides no virtual function in Local: remove `override` (in T = int32)
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:93: error: id in Local returns int64 and overrides Base::id, which returns int32
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:104: error: id overrides a virtual function in Local: write `i32 id() const override`, not `i32 id() const` (in T = Base)
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:112: error: Local derives from ClosedDestructor, whose destructor is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:122: error: Inner derives from Closed, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:133: error: Local derives from Closed, which is final
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:147: error: Local derives from Closed, which is final
+class Closed final
+{
+public:
+  i32 n = 1;
+};
+
+class Base
+{
+public:
+  virtual i32 id() const { return 1; }
+  virtual i32 last() const final { return 2; }
+  virtual ~Base() {}
+};
+
+class ClosedDestructor : public Base
+{
+public:
+  virtual ~ClosedDestructor() final {}
+};
+
+class Plain
+{
+public:
+  i32 id() const { return 4; }
+};
+
+template<typename T>
+i32 derivesFromClosed()
+{
+  class Local : public Closed {};
+  return Local().n;
+}
+
+template<typename T>
+i32 derivesFromItsParameter()
+{
+  class Local : public T {};
+  return sizeof(Local) > 0 ? 1 : 0;
+}
+
+template<typename T>
+i32 overridesFinal()
+{
+  class Local : public Base
+  {
+  public:
+    i32 last() const { return 3; }
+  };
+  return Local().last();
+}
+
+template<typename T>
+i32 saysOverrideOfFinal()
+{
+  class Local : public Base
+  {
+  public:
+    i32 last() const override { return 3; }
+  };
+  return Local().last();
+}
+
+template<typename T>
+i32 overridesNothing()
+{
+  class Local : public Base
+  {
+  public:
+    i32 other() const override { return 3; }
+  };
+  return Local().other();
+}
+
+template<typename T>
+i32 returnsAnotherType()
+{
+  class Local : public Base
+  {
+  public:
+    T id() const override { return 3; }
+  };
+  return i32(Local().id());
+}
+
+template<typename T>
+i32 leavesOverrideOut()
+{
+  class Local : public T
+  {
+  public:
+    i32 id() const { return 3; }
+  };
+  return Local().id();
+}
+
+template<typename T>
+i32 overridesFinalDestructor()
+{
+  class Local : public ClosedDestructor {};
+  return Local().id();
+}
+
+template<typename T>
+i32 nested()
+{
+  class Local
+  {
+  public:
+    class Inner : public Closed {};
+    Inner inner;
+  };
+  return Local().inner.n;
+}
+
+template<typename T>
+i32 inLambda()
+{
+  auto make = []()
+  {
+    class Local : public Closed {};
+    return Local().n;
+  };
+  return make();
+}
+
+template<typename T>
+class Box
+{
+public:
+  T value{};
+
+  i32 read() const
+  {
+    class Local : public Closed {};
+    return Local().n;
+  }
+};
+
+i32 main()
+{
+  i32 sum = derivesFromClosed<i32>() + derivesFromItsParameter<Closed>() + derivesFromItsParameter<Base>() + derivesFromItsParameter<Plain>();
+  sum = sum + overridesFinal<i32>() + saysOverrideOfFinal<i32>() + overridesNothing<i32>();
+  sum = sum + returnsAnotherType<i32>() + returnsAnotherType<i64>();
+  sum = sum + leavesOverrideOut<Plain>() + leavesOverrideOut<Base>() + overridesFinalDestructor<i32>();
+  return sum + nested<i32>() + inLambda<i32>() + Box<i32>().read();
+}

@@ -1,0 +1,156 @@
+// spec: the template arguments of an object that a call makes (`Small<300>()`) are checked as those of a type's name are, wherever it is made
+// factorio: none; until 2026-12-24 nothing checked them, silently: `Small<300>().size()` was a Small<44>'s 44 and `Box<3>()` a Box of the type 3, where `Small<300>{}` and `Box<3>{}` were errors
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:84: error: the partial specializations of Pick<int32, int32> are ambiguous: Pick<T, int32>
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:113: error: a template argument for Box's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:114: error: a template argument for Small's N, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:115: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:116: error: Box takes 1 template argument, 2 given
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:117: error: Pair takes 2 template arguments, 1 given
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:118: error: Plain is not a template: it takes no template arguments, 1 given
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:119: error: Four<int64>: the requires clause of Four is not satisfied
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:120: error: Brief<double>: T = double does not satisfy Short
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:121: error: BriefBox<double>: T = double does not satisfy Short
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:122: error: the partial specializations of Pick<int32, int32> are ambiguous: Pick<T, int32>
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:123: error: a template argument for Holder's T, a template template parameter, is Small, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:124: error: a template argument for Inner's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:127: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:128: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:129: error: a template argument narrows 302 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:130: error: a template argument for Box's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:130: error: a template argument narrows 303 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:131: error: Four<uint64>: the requires clause of Four is not satisfied
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:132: error: Four<uint8>: the requires clause of Four is not satisfied
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:133: error: Brief<int64>: T = int64 does not satisfy Short
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:134: error: a template argument narrows 304 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:135: error: a template argument narrows 305 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:136: error: a template argument narrows 306 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:137: error: a template argument narrows 307 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:138: error: a template argument narrows 308 to uint8, adding's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:141: error: Four<int64>: the requires clause of Four is not satisfied
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:142: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:147: error: Brief<double>: T = double does not satisfy Short
+// error: wrong_template_argument_of_an_object_made_by_a_call_is_error.kpp:148: error: BriefBox<double>: T = double does not satisfy Short
+
+struct Plain
+{
+  i32 value = 1;
+};
+
+template<typename T>
+struct Box
+{
+  i32 value = 1;
+};
+
+template<typename T, typename U>
+struct Pair
+{
+  i32 value = 1;
+};
+
+template<u8 N>
+struct Small
+{
+  constexpr i32 size() const { return N; }
+
+  i32 value = 1;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+struct Four
+{
+  i32 value = 1;
+};
+
+template<typename T>
+concept Short = sizeof(T) <= 4;
+
+template<Short T>
+struct Brief
+{
+  i32 value = 1;
+};
+
+template<Short T>
+using BriefBox = Box<T>;
+
+template<typename T, typename U>
+struct Pick
+{
+  i32 value = 1;
+};
+
+template<typename T>
+struct Pick<T, i32>
+{
+  i32 value = 2;
+};
+
+template<typename U>
+struct Pick<i32, U>
+{
+  i32 value = 3;
+};
+
+template<template<typename> typename T>
+struct Holder
+{
+  i32 value = 1;
+};
+
+struct Outer
+{
+  template<typename T>
+  struct Inner
+  {
+    i32 value = 1;
+  };
+};
+
+template<u8 N>
+constexpr auto adding = [](i32 n) { return n + N; };
+
+i32 aValueForAType() { return Box<3>().value; }
+i32 aTypeForAValue() { return Small<i32>().value; }
+i32 tooLargeAValue() { return Small<300>().size(); }
+i32 oneTooMany() { return Box<i32, i32>().value; }
+i32 oneTooFew() { return Pair<i32>().value; }
+i32 ofNoTemplate() { return Plain<i32>().value; }
+i32 refusedByARequiresClause() { return Four<i64>().value; }
+i32 refusedByAConcept() { return Brief<f64>().value; }
+i32 refusedByAnAlias() { return BriefBox<f64>().value; }
+i32 ofTwoSpecializations() { return Pick<i32, i32>().value; }
+i32 aTemplateOfAnotherKind() { return Holder<Small>().value; }
+i32 ofAMember() { return Outer::Inner<3>().value; }
+
+// Wherever the object is made.
+i32 inACondition() { return Small<300>().size() > 50 ? 1 : 0; }
+i32 inALambda() { return [] { return Small<301>().size(); }(); }
+i32 inACapture() { return [size = Small<302>().size()] { return size; }(); }
+i32 givenToACall() { return i32(Small<303>().size()) + Box<4>().value; }
+i32 inADecltype() { return i32(sizeof(decltype(Four<u64>()))); }
+i32 inANoexcept() { return noexcept(Four<u8>()) ? 1 : 0; }
+void alone() { Brief<i64>(); }
+i32 asADefault(i32 size = Small<304>().size()) { return size; }
+constexpr i32 CONSTANT = Small<305>().size();
+struct Member { i32 size = Small<306>().size(); };
+struct Static { static constexpr i32 SIZE = Small<307>().size(); };
+i32 aCalledVariable() { return adding<308>(1); }
+
+// In an instance of a template, whose arguments make them wrong.
+template<typename T> i32 inATemplate() { return Four<T>().value; }
+template<i32 N> i32 inAnother() { return Small<N>().size(); }
+
+template<typename T>
+struct InAClass
+{
+  i32 get() const { return Brief<T>().value; }
+  i32 made = BriefBox<T>().value;
+};
+
+i32 instances() { return inATemplate<i64>() + inAnother<300>() + InAClass<f64>().get(); }
+
+i32 right() { return Box<i32>().value + Small<200>().size() + Four<f32>().value + Brief<u8>().value + BriefBox<i32>().value; }
+i32 rightInstances() { return inATemplate<i32>() + inAnother<255>() + InAClass<f32>().get(); }
+
+i32 main() { return right() + rightInstances(); }

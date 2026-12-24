@@ -1,0 +1,95 @@
+// spec: an operator= or a copy written `= default` throws exactly where the assignment of a base or a member does ([except.spec] 11): so says noexcept(a = b), the call by its name and the type of its address, for an instance of a template by its arguments
+// factorio: none; until 2026-12-24 noexcept(a = b) was false for every operator= written `= default` that did not say noexcept itself, silently, so what asks it (std::moveIfNoexcept, a noexcept(noexcept(a = b)) of the program's own) took the slower way
+class Quiet
+{
+public:
+  i32 x = 0;
+  Quiet() = default;
+  Quiet& operator=(const Quiet&) = default;
+};
+
+class Loud
+{
+public:
+  i32 x = 0;
+  Loud() = default;
+  Loud(const Loud& other) : x(other.x) {}
+  Loud& operator=(const Loud& other)
+  {
+    this.x = other.x;
+    return this;
+  }
+};
+
+class HoldsLoud
+{
+public:
+  Loud loud;
+  Quiet quiet;
+  HoldsLoud() = default;
+  HoldsLoud& operator=(const HoldsLoud&) = default;
+};
+
+class HoldsQuiet : public Quiet
+{
+public:
+  Quiet quiet[2];
+  std::UniquePtr<i32> owned;
+  HoldsQuiet() = default;
+  HoldsQuiet& operator=(HoldsQuiet&&) = default;
+};
+
+class SaysNo
+{
+public:
+  i32 x = 0;
+  SaysNo() = default;
+  SaysNo& operator=(const SaysNo&) noexcept(false) = default;
+};
+
+class SaysYes
+{
+public:
+  Loud loud;
+  SaysYes() = default;
+  SaysYes& operator=(const SaysYes&) noexcept = default;
+};
+
+class Virtual
+{
+public:
+  i32 x = 0;
+  Virtual() = default;
+  virtual Virtual& operator=(const Virtual&) = default;
+  virtual ~Virtual() {}
+};
+
+template<typename T>
+class Box
+{
+public:
+  T value{};
+  Box() = default;
+  Box& operator=(const Box&) = default;
+};
+
+template<typename T>
+bool assigns() { T a; T b; return noexcept(a = b); }
+
+template<typename T>
+bool moves() { T a; T b; return noexcept(a = std::move(b)); }
+
+i32 main()
+{
+  std::println("quiet ", assigns<Quiet>(), " ", moves<Quiet>());
+  std::println("loud ", assigns<Loud>(), " holds ", assigns<HoldsLoud>(), " ", moves<HoldsQuiet>());
+  std::println("says ", assigns<SaysNo>(), " ", assigns<SaysYes>());
+  std::println("virtual ", assigns<Virtual>());
+  std::println("box ", assigns<Box<i32>>(), " ", moves<Box<i32>>(), " ", assigns<Box<Loud>>(), " ", moves<Box<Loud>>());
+  std::println("box box ", assigns<Box<Box<Quiet>>>(), " ", assigns<Box<Box<Loud>>>());
+  Quiet q;
+  HoldsLoud h;
+  std::println("by its name ", noexcept(q.operator=(q)), " ", noexcept(h.operator=(h)));
+  std::println("its type ", std::isSame<decltype(&Quiet::operator=), Quiet& (Quiet::*)(const Quiet&) noexcept>, " ",
+               std::isSame<decltype(&HoldsLoud::operator=), HoldsLoud& (HoldsLoud::*)(const HoldsLoud&)>);
+}

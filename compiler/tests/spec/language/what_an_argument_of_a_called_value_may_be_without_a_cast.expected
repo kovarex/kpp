@@ -1,0 +1,10 @@
+marked 5 6 12 34
+list 7 3 0
+base 4 3 7 4
+text 4 0
+function 8 10 7
+pointer 8 -1
+number 10 6.5
+by a pointer 7 8 12
+by an object 53 124 63
+a pack 9 8411 5312

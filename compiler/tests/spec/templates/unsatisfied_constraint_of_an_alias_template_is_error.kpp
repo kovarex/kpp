@@ -1,0 +1,80 @@
+// spec: an alias template's constrained parameters are checked for the arguments written, as a class template's are
+// factorio: none; until 2026-12-24 nothing checked them: `ShortBox<i64>` was a Box<i64>, silently
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:50: error: ShortBox<int64>: T = int64 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:51: error: ShortBox<double>: T = double does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:52: error: ShortBox<uint64>: T = uint64 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:53: error: ShortBox<void*>: T = void* does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:54: error: ShortBox<int64>: T = int64 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:55: error: ShortBox<int64>: T = int64 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:56: error: Alike<int32, int64>: U = int64 does not satisfy SizeOf
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:57: error: Defaulted<int32, int64>: U = int64 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:58: error: All<int32, int64, uint8>: Ts = int32, int64, uint8 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:59: error: OfAValue<3>: N = 3 does not satisfy Short
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:60: error: Like<int32>: U = int32 does not satisfy SizeOf
+// error: unsatisfied_constraint_of_an_alias_template_is_error.kpp:65: error: ShortBox<int64>: T = int64 does not satisfy Short
+
+template<typename T>
+concept Short = sizeof(T) <= 4;
+
+template<typename T, typename U>
+concept SizeOf = sizeof(T) == sizeof(U);
+
+template<typename T>
+struct Box
+{
+  i32 value = 1;
+};
+
+template<Short T>
+using ShortBox = Box<T>;
+
+template<typename T, SizeOf<T> U>
+using Alike = Box<T>;
+
+template<typename T, Short U = i64>
+using Defaulted = Box<T>;
+
+template<Short... Ts>
+using All = Box<i32>;
+
+template<Short auto N>
+using OfAValue = Box<i32>;
+
+template<typename T>
+struct Holder
+{
+  template<SizeOf<T> U>
+  using Like = Box<U>;
+};
+
+i32 aVariable() { ShortBox<i64> box; return box.value; }
+i32 aPointer(ShortBox<f64>* box) { return box ? 1 : 0; }
+i32 braces() { return ShortBox<u64>{}.value; }
+i32 aCall() { return ShortBox<void*>().value; }
+i32 anArgument() { return Box<ShortBox<i64>>{}.value; }
+i32 aSize() { return i32(sizeof(ShortBox<i64>)); }
+i32 ofTwo() { Alike<i32, i64> box; return box.value; }
+i32 aDefault() { Defaulted<i32> box; return box.value; }
+i32 anElement() { All<i32, i64, u8> box; return box.value; }
+i32 aValue() { OfAValue<3ll> box; return box.value; }
+i32 aMember() { Holder<i64>::Like<i32> box; return box.value; }
+
+template<typename T>
+i32 inATemplate()
+{
+  ShortBox<T> box;
+  return box.value;
+}
+
+i32 instance() { return inATemplate<i64>(); }
+
+i32 main()
+{
+  ShortBox<i32> box;
+  Alike<i32, u32> alike;
+  Defaulted<i32, u8> defaulted;
+  All<i32, u8> all;
+  OfAValue<3> value;
+  Holder<i64>::Like<u64> like;
+  return box.value + alike.value + defaulted.value + all.value + value.value + like.value + inATemplate<i32>();
+}

@@ -144,7 +144,11 @@ auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, co
       }
       QualifiedName upTo = named->name;
       upTo.parts.count = uint32_t(p + 1);
-      Decl* d = throughUsing(lookupQualified(upTo, scope, own, 0).decl, 0);
+      const Lookup l = lookupQualified(upTo, scope, own, 0);
+      Decl* d = throughUsing(l.decl, 0);
+      Decl* primary = d && d == l.decl && d->kind == NodeKind::ClassDecl && l.overloads ? primaryOf(*l.overloads) : nullptr;
+      if (constrainedTemplate(primary ? primary : d))
+        found |= WRITES_Forming; // (`Four<T>` of a T that Four's constraints refuse, constraintsForm)
       if (d && d->kind == NodeKind::TemplateParamDecl)
         found |= WRITES_Forming; // (`Op<T>` of a template template parameter: an alias template may be its argument)
       else if (d && !d->templateParams.empty() && !static_cast<TemplateParamDecl*>(d->templateParams[d->templateParams.size() - 1])->isPack &&
@@ -309,6 +313,26 @@ auto GlobalScope::Impl::expansionsFit(NamedType* named, size_t part, const TypeC
   return !given || (*given >= requiredArguments(def, params, enclosing) && *given <= params.size() - enclosing);
 }
 
+auto GlobalScope::Impl::constraintsForm(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
+{
+  if (!named->name.parts[part].hasTemplateArgs)
+    return Formed::Yes;
+  NamedType upTo{};
+  upTo.kind = NodeKind::NamedType;
+  upTo.token = named->token;
+  upTo.name = named->name;
+  upTo.name.parts.count = uint32_t(part + 1);
+  const Lookup l = lookupQualified(upTo.name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  const std::optional<UnmetConstraint> unmet = unmetConstraint(&upTo, l, ctx, depth + 1);
+  if (!unmet)
+    return Formed::Yes;
+  if (note && unmet->evaluated)
+    note->why = unmetText(*unmet);
+  else if (note)
+    note->undecided = named;
+  return unmet->evaluated ? Formed::No : Formed::Undecided;
+}
+
 auto GlobalScope::Impl::aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
 {
   // (A class template's member may be another one in a specialization, which the conversion finds.)
@@ -397,6 +421,8 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
       for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
         if (!expansionsFit(named, p, ctx, depth))
           return Formed::No;
+      for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
+        all = std::min(all, constraintsForm(named, p, ctx, depth, note));
       for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
         if (UsingAliasDecl* u = aliasTemplateAt(named->name, named->token, p, ctx, depth))
         {
@@ -1262,7 +1288,7 @@ auto GlobalScope::Impl::isExplicit(FunctionDecl* f, const Subst* subst) -> bool
 auto GlobalScope::Impl::isNoexcept(FunctionDecl* f, const Subst* subst) -> std::optional<bool>
 {
   if (!(f->flags & DF_Noexcept))
-    return false;
+    return defaultedWhereDeclared(f) ? defaultedNothrow(f, subst) : std::optional<bool>(false);
   if (!f->noexceptCondition)
     return true;
   DeclContext dc;

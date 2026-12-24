@@ -1,0 +1,20 @@
+quiet true true
+loud false false
+said true true
+holds loud false false
+holds said true true
+says no false false
+says yes true true
+box i32 true true
+box loud false false
+box box said true true
+friend box i32 true true
+friend box loud false false
+below i32 true true
+below loud false false
+ordered true true true true
+ordered loud true false false false
+order i32 true true true true
+order loud true false false false
+turned round true true
+turned round false false

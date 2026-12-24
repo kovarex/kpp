@@ -1057,56 +1057,7 @@ bool GlobalScope::checkClassInstances(size_t& from)
     if (c->file && !c->file->isImported)
     {
       Impl::TokenScope tokenScope(c->file->tokens, c->file->text);
-      if (!c->bases.empty())
-        impl->checkFinalBases(cls, c, impl->types.toString(cls, &impl->symbols));
-      // Only an instance with a virtual function, its own or a base's, or a member that says `override` (of
-      // nothing, a mixin over a plain base) has anything to check: most (Vector<int>) have neither, and the
-      // check's overrideKey types each member (0.7 s of a game build on one thread, B's profile 2026-11-07).
-      bool anySays = false;
-      for (Decl* m : membersRead(c))
-        anySays = anySays || (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Override | DF_Final)));
-      bool check = anySays || impl->polymorphicClass(cls) == std::optional<bool>(true);
-      for (Decl* m : membersRead(c))
-        if (check && m->kind == NodeKind::FunctionDecl && m->templateParams.empty() && !(m->flags & (DF_Static | DF_Constructor)))
-        {
-          std::string key = impl->overrideKey(static_cast<FunctionDecl*>(m), cls);
-          // (none overrides a base's final function, [class.virtual] 4, as Walker::checkOverride says of a class's own)
-          const Ty* finalBase = nullptr;
-          if (FunctionDecl* closed = impl->finalOverridden(cls, key, &finalBase))
-          {
-            impl->reportCheckerError(c->file, m->token,
-                                     impl->finalOverrideMessage(static_cast<FunctionDecl*>(m), closed, finalBase, c->file, impl->types.toString(cls, &impl->symbols)));
-            continue;
-          }
-          // (an override returns what the function it overrides returns, or a covariant pointer or reference, as Walker::checkOverride
-          // says of a class's own)
-          if (m->flags & (DF_Override | DF_Final))
-            if (std::string error = impl->overrideResultError(static_cast<FunctionDecl*>(m), cls, key, c->file, impl->types.toString(cls, &impl->symbols));
-                !error.empty())
-            {
-              impl->reportCheckerError(c->file, m->token, error);
-              continue;
-            }
-          if ((m->flags & DF_Destructor) && !(m->flags & DF_Override))
-            continue; // (a destructor need not say it, Q5, but one that does overrides)
-          bool says = (m->flags & (DF_Override | DF_Final)) != 0;
-          if (says && !(m->flags & DF_Override))
-            continue; // (`final` alone may end a new virtual function)
-          std::optional<bool> overrides = impl->overridesVirtual(cls, key, 0);
-          if (!overrides || *overrides == says)
-            continue;
-          const NamePart& n = static_cast<FunctionDecl*>(m)->name.last();
-          std::string name = (m->flags & DF_Destructor) ? std::string("the destructor") : n.special ? std::string("this operator") : impl->debugName(n.symbol);
-          // (an instance whose base is its parameter overrides or not by that argument: a mixin over a plain base)
-          uint32_t overrideToken = UINT32_MAX;
-          std::string old = Impl::spelledTokens(c->file, m->token, Impl::declaratorEnd(c->file, m->token, &overrideToken));
-          std::string instance = impl->types.toString(cls, &impl->symbols);
-          if (says)
-            impl->reportCheckerError(c->file, overrideToken != UINT32_MAX ? overrideToken : m->token,
-                                     name + " says override and overrides no virtual function in " + instance + ": remove `override`");
-          else
-            impl->reportCheckerError(c->file, m->token, name + " overrides a virtual function in " + instance + ": write `" + old + " override`, not `" + old + "`");
-        }
+      impl->checkInstanceBases(cls, c, [&](uint32_t token, const std::string& message) { impl->reportCheckerError(c->file, token, message); });
     }
     // An unscoped enumeration of the instance with a fixed underlying type, which C++ makes with its class: the values
     // its arguments give are values of that type (a scoped one is made where it is used: the evaluator's).

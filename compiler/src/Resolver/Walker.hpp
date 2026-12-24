@@ -510,6 +510,8 @@
     // two types by two arguments (`refConv(1, 2.0)` for `template<class T> int refConv(const T&, T)`): the checker's
     // error, where it was codegen's "a call that did not resolve". Only where it is sure. objectTy: a member's object,
     // whose class names the function in the error (null for a function's call).
+    // The name of a function called in such a message: `take`, `operator()`.
+    std::string calledText(const NamePart& name) const;
     void reportDeductionConflict(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const NamePart& name,
                                  const Ty* objectTy, uint32_t token);
     // A call no candidate takes, a function template among them, each for a reason Impl::candidateRejection knows: a
@@ -746,11 +748,16 @@
     ArgumentKind typeReadingKind(Type* t, ValueName& named);
     ArgumentKind nameKind(const NamedType* t, ValueName& named);
 
-    // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
-    // class template's constrained parameter checked for the arguments written, as C++ checks it
-    // where the specialization is named ([temp.names] 8); one its argument does not satisfy is a
-    // compile error (it was instantiated as if unconstrained).
-    void checkClassConstraints(NamedType* t, const Lookup& l);
+    // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a class template's or an alias
+    // template's constraints checked for the arguments written, as C++ checks them where the specialization is named
+    // ([temp.names] 8); one that they do not satisfy is a compile error (Impl::unmetConstraint).
+    void checkTemplateConstraints(NamedType* t, const Lookup& l);
+    // All of these of the name t of a class, alias or variable template, which l found.
+    void checkTemplateArguments(NamedType* t, const Lookup& l);
+    // The same of a name in an expression, which l found: a variable template's (`typeVar<i32, i32>`), and a class's or an
+    // alias's that a call makes an object of (`Small<300>()`, `Four<i64>()`). (Until 2026-12-24 a call's were not checked:
+    // Small<300>() was a Small<44>, silently, where the type's name in `Small<300>{}` was an error.)
+    void checkNamedArguments(const NameExpr* e, const Lookup& l);
 
     // `S<Box<int>, int>` with `S<T, int>` and `S<Box<T>, U>` both matching and neither more
     // specialized: ambiguous, a compile error as C++ has it ([temp.spec.partial.match] 1); the first
@@ -1472,7 +1479,8 @@
     // Whether f takes the template arguments written for it, with the call's arguments args: no more of them than it has
     // parameters, each of its parameter's kind, and each constant one its parameter's type can hold (narrowed says which cannot).
     // s takes them.
-    bool takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed);
+    // more: set where a template template parameter of f asks for more parameters than the template written has (templateFits).
+    bool takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed, bool* more = nullptr);
     // The function templates of name l that take them, each function once.
     std::vector<FunctionDecl*> templatesTaking(const Lookup& l, const NamePart& written);
     // The one of them whose template arguments are all given, those not written by their defaults: the function template
@@ -1627,15 +1635,30 @@
     // many values as elements at most, and the rest value-initialized. An error for what does not fit.
     void checkParenthesizedArray(Span<Expr*> args, const Ty* array, uint32_t token);
 
-    // Each argument of a call of f (fnTy: its type), the single plain candidate whose parameters the arguments do not
-    // fit (pickOverload chose none), that is a class where its parameter is a scalar, checked (checkClassToScalar). Not
-    // for a function template's call, nor one with an expansion among its arguments.
+    // What a call calls, as the checks of its arguments read it: the parameters declared (none of a function's type alone, a
+    // pointer's), the function's type, whether the call decides its parameters' types (a function template's), and whether it is
+    // a function's value (a closure, a pointer to a function, an object by its operator()): the braces of its arguments need
+    // name no type.
+    struct Called
+    {
+      Span<Decl*> params;
+      const Ty* type = nullptr;
+      bool deduced = false;
+      bool value = false;
+    };
+    static Called called(FunctionDecl* f, const Ty* fnTy) { return f ? Called{f->params, fnTy, !f->templateParams.empty()} : Called{}; }
     // The type of a call of a single plain function whose arguments the checker found no conversion for: the function's
     // result, the arguments' errors their own (the checks beside it, or codegen's as it converts them), so that a call
     // around it picks by it. Unknown, it took an overload of another type (`std::println(take(t))` in an instance: "passing
     // int32 where a pointer is expected"). Null in a probe or a substitution, where such a call is no well-formed one.
     const Ty* singleCandidateResult(FunctionDecl* f, const Subst* subst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call);
-    void checkScalarArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, bool ambiguousOnly = false);
+    // Each argument of a call of to, its one candidate, whose parameters they do not fit (pickOverload chose none), that is a
+    // class where its parameter is a scalar, checked (checkClassToScalar). Not for a function template's call.
+    void checkScalarArguments(const Called& to, const Span<Expr*>& args, bool ambiguousOnly = false);
+    void checkScalarArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, bool ambiguousOnly = false)
+    {
+      checkScalarArguments(called(f, fnTy), args, ambiguousOnly);
+    }
     // The same call's arguments for its reference parameters (checkReferenceBindings), f named by
     // callee if given (`sink(d)` of a class's operator()).
     void checkReferenceArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, const std::string& callee = {});
@@ -1738,8 +1761,12 @@
     void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false, bool named = false);
     // One element, of type given, for the part target that it initializes.
     void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false, bool named = false);
-    // Each argument of a call of f (fnTy: its type) for a class parameter, checked (checkExplicitCopy).
-    void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args);
+    // Each argument of a call of to for a class parameter, checked (checkExplicitCopy).
+    void checkExplicitArguments(const Called& to, const Span<Expr*>& args);
+    void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args) { checkExplicitArguments(called(f, fnTy), args); }
+    // What the call c of a function's value (a closure, a pointer to a function, an object's conversion to one) passes to it, its
+    // one candidate, callee its name in the messages: checked as a call of a named function is.
+    void checkValueArguments(const std::string& callee, Called to, CallExpr* c);
     // Explicit by default (design.md "Explicit by default"), its errors. A constructor's or conversion
     // operator's plain `explicit` ("remove `explicit`") and `explicit(cond)` ("write `implicit(...)`, not
     // `explicit(cond)`", the condition turned round), at the word.
@@ -1747,13 +1774,13 @@
     // A kpp enum's constructor (kovarex, 2026-11-11): one taking a single number or enumeration value, which would never
     // run (`E(x)` of one is the enum's conversion), and one with member initializers (an enum has no members) are errors.
     void checkEnumConstructor(FunctionDecl* f);
-    // A function argument's outermost braces that name no type, of a call of f (fnTy: its type): `draw({1, 0, 0})`,
+    // A function argument's outermost braces that name no type, of a call of to: `draw({1, 0, 0})`,
     // "write `Color{1, 0, 0}`, not `{1, 0, 0}`", whatever they reach (a constructor, an aggregate, a container,
     // `{}`); not for an InitializerList parameter, nor one a template parameter would be deduced from (no C++
-    // either). refused: set at the arguments reported.
+    // either). refused: gathers the arguments reported.
     // delegated: f is a constructor that the walked one delegates to (`: Range({}, last)`), whose parameters' types a fix may
     // write as its class template does (spelledInItsTemplate).
-    void checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused = nullptr, bool delegated = false);
+    void checkBracedArguments(const Called& to, const Span<Expr*>& args, std::vector<const Expr*>* refused = nullptr, bool delegated = false);
     // The same for function template f's parameters whose type is its own template parameter's, which
     // checkBracedArguments leaves: under s, the call's arguments deduced and the defaults filled in
     // (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"). fnTy: f's type before s.
@@ -2018,7 +2045,7 @@
     // the call has the result type found there. The deduced arguments are recorded on the call
     // for the code generator, as for function templates. Written arguments (`f.operator()<T>(x)`)
     // come first, the parameters deduce the rest.
-    const Ty* genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written = nullptr);
+    const Ty* genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee);
 
     // Result of calling a value of type t: function pointers, lambdas, functors (written: the
     // template arguments of an explicit `operator()<...>`).
@@ -2074,6 +2101,37 @@
     // alternatives' values, why one of those may not be called. level 0 is the
     // compared class; above it, prefix names the member whose class is compared by its own defaulted ==.
     std::string deletedComparison(P op, const Ty* cls, uint32_t token, int level = 0, const std::string& prefix = {});
+
+    // What a defaulted comparison of two objects of class cls (def) compares, in its order: the bases and the members, or the
+    // values of a typed union's alternatives. False where a part's type is not known here.
+    struct ComparedPart
+    {
+      const Ty* type = nullptr;
+      const Decl* declared = nullptr; // the member, the alternative's tag (null: a base)
+    };
+    bool comparedParts(const Ty* cls, ClassDecl* def, std::vector<ComparedPart>& parts);
+    // The class that declares f, a member of an object of class t or a friend that takes it: t or a base of it (null: neither).
+    const Ty* declaringClass(const FunctionDecl* f, const Ty* t);
+
+    // What compares such a part, of type t (an array's elements), by the operator by, == or <=> (or <): the built-in operator of
+    // a scalar, an operator function (under subst; implied: the == that its defaulted <=>, function, implies), the values of a
+    // typed union's alternatives or the parts of a struct with its implicit == (ByParts), == and then < where there is no <=>
+    // (Separately), the built-in operator on what t converts to (Converted, to converted), or nothing.
+    struct PartComparison
+    {
+      enum class By { BuiltIn, Function, Alternatives, Parts, Separately, Converted, Nothing } by = By::BuiltIn;
+      const Ty* type = nullptr; // t or its element, without cv-qualifiers
+      FunctionDecl* function = nullptr;
+      Subst subst;
+      bool member = false;
+      bool implied = false;
+      const Ty* converted = nullptr;
+    };
+    PartComparison partComparison(P by, const Ty* t, uint32_t token);
+
+    // Whether the defaulted comparison op, == or <=>, of two objects of class cls may throw: as what compares its parts may
+    // ([except.spec] 11).
+    bool comparisonThrows(P op, const Ty* cls, uint32_t token, std::string& unsupported, int level = 0);
 
     // Whether `lhs op rhs`, a comparison, is a rewritten candidate over operator f, which the lookup
     // found: `(lhs <=> rhs) op 0` or the reversed `0 op (rhs <=> lhs)` for a relational operator,

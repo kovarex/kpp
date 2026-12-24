@@ -1,0 +1,8 @@
+quiet true true
+loud false holds false true
+says false true
+virtual true
+box true true false false
+box box true false
+by its name true false
+its type true true
