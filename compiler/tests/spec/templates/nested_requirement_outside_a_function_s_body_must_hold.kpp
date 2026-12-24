@@ -1,0 +1,225 @@
+// spec: a nested requirement and the constraint on a requirement's result must hold wherever the requires-expression is written, outside a function's body too: in an array's bound, a constant's value, a default argument, an enumerator's value, a type of a template (a data member's, a function's result, a base, an alias); and it is decided there for the arguments
+// Until 2026-12-24 neither was asked outside a function's body, silently: GLOBAL below was true, and Kinds<Item> held ten numbers, not nine.
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  i32 value = 3;
+
+  using Hidden = i32;
+  void hidden() const noexcept {}
+};
+struct Without
+{
+  i32 value = 3;
+};
+// a data member's type
+template<typename T>
+struct Cell
+{
+  typename Pick<requires (const T& t) { t.hidden(); }>::Type n = {};
+};
+// an alias in a class template
+template<typename T>
+struct ByAlias
+{
+  using Kind = typename Pick<requires (const T& t) { t.hidden(); }>::Type;
+  Kind n = {};
+};
+// an alias template
+template<typename T>
+using KindOf = typename Pick<requires (const T& t) { t.hidden(); }>::Type;
+// a base
+template<bool B>
+struct Base
+{
+  i32 value = 1;
+};
+template<>
+struct Base<true>
+{
+  i64 value = 2;
+};
+template<typename T>
+struct Derived : public Base<requires (const T& t) { t.hidden(); }>
+{
+};
+// an array's bound
+template<typename T>
+struct Bound
+{
+  i32 values[requires (const T& t) { t.hidden(); } ? 4 : 2] = {};
+};
+// a function's result and parameter
+template<typename T>
+typename Pick<requires (const T& t) { t.hidden(); }>::Type resultOf(const T& t)
+{
+  return i32(t.value);
+}
+template<typename T>
+i32 parameterOf(const T& t, typename Pick<requires (const T& u) { u.hidden(); }>::Type n)
+{
+  return i32(sizeof(n)) + t.value - 3;
+}
+// a default template argument
+template<typename T, bool HIDES = requires (const T& t) { t.hidden(); }>
+struct ByDefault
+{
+  typename Pick<HIDES>::Type n = {};
+};
+template<typename T, typename U = typename Pick<requires (const T& t) { t.hidden(); }>::Type>
+struct ByDefaultType
+{
+  U n = {};
+};
+// a local in a function template
+template<typename T>
+i32 localOf(const T& t)
+{
+  typename Pick<requires (const T& u) { u.hidden(); }>::Type n = t.value;
+  return i32(sizeof(n));
+}
+// one that names a local
+template<typename T>
+i32 namesLocal(const T& t)
+{
+  T copy = t;
+  typename Pick<requires { copy.hidden(); }>::Type n = copy.value;
+  return i32(sizeof(n));
+}
+// a parameter named in the result
+template<typename T>
+typename Pick<requires (const T& u) { u.hidden(); }>::Type& refersTo(typename Pick<requires (const T& u) { u.hidden(); }>::Type& n, const T&)
+{
+  return n;
+}
+// a static_assert of a class template
+template<typename T>
+struct Asserts
+{
+  static_assert(requires (const T& t) { t.hidden(); } || sizeof(T) == 4);
+  static_assert(!requires (const T& t) { t.missing(); });
+  i32 n = 0;
+};
+// an enumerator
+template<typename T>
+struct Enumerates
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 7 : 5 };
+};
+// a bit-field-like alignment
+template<typename T>
+struct alignas(requires (const T& t) { t.hidden(); } ? 16 : 4) Aligned
+{
+  i32 n = 0;
+};
+// a member function's result
+template<typename T>
+struct Method
+{
+  T value = T();
+
+  typename Pick<requires (const T& t) { t.hidden(); }>::Type get() const { return this.value.value; }
+};
+// a default argument
+template<typename T>
+i32 defaulted(const T& t, bool hides = requires (const T& u) { u.hidden(); })
+{
+  return hides ? 8 : 4 + t.value - 3;
+}
+// a member template, a nested class
+template<typename T>
+struct Outer
+{
+  template<typename U>
+  struct Inner
+  {
+    typename Pick<requires (const T& t, const U& u) { t.hidden(); u + 1; }>::Type n = {};
+  };
+  struct Plain
+  {
+    typename Pick<!requires (const T& t) { t.hidden(); }>::Type n = {};
+  };
+};
+// a type requirement, one with noexcept, one whose result has a constraint, a nested one
+template<typename T>
+concept Big = sizeof(T) == 8;
+template<typename T>
+concept Nothing = std::isSame<T, void>;
+template<typename T>
+struct Kinds
+{
+  i32 ofType[requires { typename T::Hidden; } ? 2 : 1] = {};
+  i32 ofNoexcept[requires (const T& t) { { t.hidden() } noexcept; } ? 2 : 1] = {};
+  i32 ofResult[requires (const T& t) { { t.hidden() } -> Nothing; } ? 2 : 1] = {};
+  i32 ofNested[requires { requires sizeof(T) == 4; } ? 2 : 1] = {};
+  i32 ofBig[requires { requires Big<T>; } ? 2 : 1] = {};
+};
+// requirements whose own type is none of the parameters', a part of which depends on them
+i32 half(i32 x) { return x / 2; }
+template<typename T>
+struct Parts
+{
+  u8 ofArgument[requires (const T& t) { half(t + 1); } ? 2 : 1] = {};
+  u8 ofCast[requires (const T& t) { i32(t + 1); } ? 2 : 1] = {};
+  u8 ofVoid[requires (const T& t) { (void)(t + 1); } ? 2 : 1] = {};
+  u8 ofSize[requires (const T& t) { sizeof(t + 1); } ? 2 : 1] = {};
+  u8 ofNoexcept[requires (const T& t) { noexcept(t + 1); } ? 2 : 1] = {};
+  u8 ofCondition[requires (const T& t) { (t + 1) ? 1 : 2; } ? 2 : 1] = {};
+  u8 ofNew[requires (const T& t) { new i32(t + 1); } ? 2 : 1] = {};
+  u8 ofBraces[requires (const T& t) { Without{ t + 1 }; } ? 2 : 1] = {};
+};
+// in no template, outside a function's body: a nested requirement and a result's constraint, which held there whatever they say
+struct Plain
+{
+  u8 ofNested[requires { requires sizeof(Item) == 8; } ? 2 : 1] = {};
+  u8 ofConcept[requires { requires Big<Item>; } ? 2 : 1] = {};
+  u8 ofResult[requires (const Item& t) { { t.value } -> Big; } ? 2 : 1] = {};
+};
+constexpr bool GLOBAL = requires { requires sizeof(Item) == 8; };
+i32 byDefault(i32 n = requires { requires sizeof(Item) == 8; } ? 2 : 1) { return n; }
+enum class Kind
+{
+  First = requires { requires Big<Item>; } ? 2 : 1
+};
+template<typename T>
+struct Constant
+{
+  static constexpr bool VALUE = requires { requires Big<T>; };
+};
+i32 main()
+{
+  Item item;
+  Without without;
+  std::println("", "member ", i32(sizeof(Cell<Item>)), " ", i32(sizeof(Cell<Without>)));
+  std::println("", "alias ", i32(sizeof(ByAlias<Item>)), " ", i32(sizeof(ByAlias<Without>)));
+  std::println("", "alias template ", i32(sizeof(KindOf<Item>)), " ", i32(sizeof(KindOf<Without>)));
+  std::println("", "base ", i32(sizeof(Derived<Item>)), " ", i32(sizeof(Derived<Without>)));
+  std::println("", "bound ", i32(sizeof(Bound<Item>)), " ", i32(sizeof(Bound<Without>)));
+  std::println("", "result ", i32(sizeof(resultOf(item))), " ", i32(sizeof(resultOf(without))));
+  std::println("", "parameter ", parameterOf(item, 1), " ", parameterOf(without, 1));
+  std::println("", "default ", i32(sizeof(ByDefault<Item>)), " ", i32(sizeof(ByDefault<Without>)));
+  std::println("", "default type ", i32(sizeof(ByDefaultType<Item>)), " ", i32(sizeof(ByDefaultType<Without>)));
+  std::println("", "local ", localOf(item), " ", localOf(without));
+  std::println("", "names local ", namesLocal(item), " ", namesLocal(without));
+  std::println("", "asserts ", Asserts<Item>().n, " ", Asserts<Without>().n);
+  std::println("", "enumerator ", i32(Enumerates<Item>::Kind::First), " ", i32(Enumerates<Without>::Kind::First));
+  std::println("", "aligned ", i32(alignof(Aligned<Item>)), " ", i32(alignof(Aligned<Without>)));
+  std::println("", "method ", i32(sizeof(Method<Item>().get())), " ", i32(sizeof(Method<Without>().get())));
+  std::println("", "member template ", i32(sizeof(Outer<Item>::Inner<i32>)), " ", i32(sizeof(Outer<Item>::Inner<Item>)), " ", i32(sizeof(Outer<Without>::Inner<i32>)));
+  std::println("", "nested class ", i32(sizeof(Outer<Item>::Plain)), " ", i32(sizeof(Outer<Without>::Plain)));
+  std::println("", "kinds ", i32(sizeof(Kinds<Item>) / 4), " ", i32(sizeof(Kinds<Without>) / 4), " ", i32(sizeof(Kinds<Item>::ofType) / 4), " ", i32(sizeof(Kinds<Item>::ofNoexcept) / 4),
+               " ", i32(sizeof(Kinds<Item>::ofResult) / 4), " ", i32(sizeof(Kinds<Without>::ofNested) / 4));
+  std::println("", "parts ", i32(sizeof(Parts<i32>)), " ", i32(sizeof(Parts<Item>)));
+  std::println("", "plain ", i32(sizeof(Plain)), " ", GLOBAL, " ", byDefault(), " ", i32(Kind::First), " ", Constant<Item>::VALUE, " ", Constant<f64>::VALUE);
+  std::println("", "default argument ", defaulted(item), " ", defaulted(without));
+  return 0;
+}

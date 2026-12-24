@@ -25964,7 +25964,6 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           satisfied = false;
       }
       std::vector<const Ty*> resultTypes;
-      bool dependent = false;
       for (size_t i = 0; i < r->requirements.size(); ++i)
       {
         Expr* copy = copier.expression(r->requirements[i]);
@@ -25984,7 +25983,6 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (throws || !unsupported.empty())
             satisfied = false;
         }
-        dependent = dependent || (ty && impl.types.isDependent(ty));
         resultTypes.push_back(ty ? argumentType(copy, ty, impl.types) : nullptr);
       }
       // The compound requirements' result constraints name concepts (reportConstraintNotConcept), in the walk that reports
@@ -25997,14 +25995,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             probe.walkType(copy);
             reportConstraintNotConcept(file ? file : probedFile, copy, false);
           }
-      // The compound requirements' result constraints and the nested requirements (requirementsExtraHold).
-      if (satisfied && !dependent && (!r->nested.empty() || std::any_of(r->resultConstraints.begin(), r->resultConstraints.end(), [](Type* t) { return t != nullptr; })))
+      // The compound requirements' result constraints and the nested requirements (requirementsExtraHold): asked by the function whose
+      // body this is, and elsewhere (a data member's array bound, a constant's initializer, a default argument) by the declaration it is
+      // written in. Until 2026-12-23 they were not asked there and held, silently: `u8 n[requires { requires sizeof(T) == 8; } ? 2 : 1];`.
+      if (satisfied && !inGenericTemplate() && (!r->nested.empty() || std::any_of(r->resultConstraints.begin(), r->resultConstraints.end(), [](Type* t) { return t != nullptr; })))
       {
-        Decl* owner = bodyOf ? static_cast<Decl*>(bodyOf) : nullptr;
         Subst none;
-        if (owner)
-          if (std::optional<bool> extra = impl.requirementsExtraHold(r, resultTypes, owner, activeSubst ? *activeSubst : none); extra && !*extra)
-            satisfied = false;
+        if (code)
+          satisfied = impl.requirementsExtraHold(r, resultTypes, code, activeSubst ? *activeSubst : none).value_or(true);
       }
       // A nested requirement (`requires flag<T>;`), which requirementsExtraHold evaluates: its names, for the same errors.
       if (probe.undeclaredSink)

@@ -1,0 +1,21 @@
+member 8 4
+alias 8 4
+alias template 8 4
+base 8 4
+bound 16 8
+result 8 4
+parameter 8 4
+default 8 4
+default type 8 4
+local 8 4
+names local 8 4
+asserts 0 0
+enumerator 7 5
+aligned 16 4
+method 8 4
+member template 8 4 4
+nested class 4 8
+kinds 9 6 2 2 2 2
+parts 16 8
+plain 3 false 1 1 false true
+default argument 8 4
