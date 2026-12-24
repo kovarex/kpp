@@ -2498,7 +2498,9 @@ by one, again at every upstream update.
   class's file, a global's initializer, a constant expression), beside the global ones, as C++ overloads a source
   file's static operator with those its headers declare. Another file's is no candidate, unless the operand is a class
   or enum private to that file too, as a function's argument-dependent lookup has it: a library template's instance
-  sorts a private class by its file's private operator<.
+  sorts a private class by its file's private operator<. An operator that a private using-declaration or using-directive
+  brings in (`private using units::operator+;`) is no operator of the file's: it is found where the lookup from the code
+  gets that far.
   - An instance made in a file does not see that file's private operator for a global class, where C++ finds a source
     file's static operator from a point of instantiation in its translation unit ([temp.dep.candidate]): the instance
     is one for the program, made from its template's file, and its call is an error ("no operator< between const Shown
@@ -4665,15 +4667,23 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   `i32 Box::size() const {...}` of a class of namespace `tools` stands in `tools` or a namespace around it, written with
   the names from there on (`tools::Box::size`), and a `::name` in the global namespace alone. Elsewhere it is an error:
   "tools::twice is defined in namespace shapes, which is not around tools".
-- **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
-  of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
-  enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its
-  bases and of a class instance's type arguments, the global namespace included, and the hidden friends of the
-  associated classes ("struct and class"). A file's `private` functions join, as ordinary lookup has them (section
-  15). The functions found both ways are one overload set. It does not apply when ordinary lookup finds a class
-  member, a local or something other than a function. Without it the converter would have to invent a qualification
-  for each unqualified call that C++ resolves so (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from
-  namespace TimeUtil), a language rule hidden in the converter.
+- **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions of
+  its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost enclosing
+  namespace of each argument's class or enumeration (through pointers, references, arrays, functions and pointers to
+  members), with the one around it where it is an inline one, of its bases and of a class instance's type arguments, the
+  global namespace included, and the hidden friends of the associated classes ("struct and class"). What a
+  using-declaration of such a namespace names is its own; what a using-directive there nominates is not, nor what a
+  namespace around it declares. A file's `private` functions join, as ordinary lookup has them (section 15), for a class
+  private to the file too. The functions found both ways are one overload set. It does not apply when ordinary lookup
+  finds a class member, a local or something other than a function. Without it the converter would have to invent a
+  qualification for each unqualified call that C++ resolves so (`shortNumberFormat(time,
+  StringUtil::Compactness::Loose)` from namespace TimeUtil), a language rule hidden in the converter.
+- **An operator's free functions, as in C++.** An operator of a class or an enumeration finds the free functions of its
+  name that argument-dependent lookup finds and those that a call of the name written in its place finds past the
+  members of the classes around it ([over.match.oper] 3.2): those that a block's `using one::operator+;` or `using
+  namespace one;` brings in, from there to the end of the block, else those of the innermost namespace around the code
+  that has the name, with what its using-declarations and using-directives bring there. A member of the name hides none
+  of them. They are ranked together, with the members of the left operand's class and the built-in operators.
 - **A range-for's begin and end.** Over a class with both as members, `for (T x : range)` calls `range.begin()` and
   `range.end()`; over any other it calls the free functions `begin(range)` and `end(range)` that argument-dependent
   lookup finds, as C++ does ([stmt.ranged] 1). Where that finds none that takes the range, it calls those that a call

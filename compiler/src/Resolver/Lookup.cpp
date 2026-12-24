@@ -2421,9 +2421,18 @@ auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& o
   while (s && s->kind != ScopeKind::Namespace)
     s = s->parent;
   // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
-  // a namespace with a hashOf of its own, or from std.)
-  if (s && std::find(out.begin(), out.end(), s) == out.end())
-    out.push_back(s);
+  // a namespace with a hashOf of its own, or from std.) A class private to a file or an audience (design.md 15) is in the
+  // names those have in a namespace, and in that namespace; an inline namespace's is in the one around it too
+  // ([basic.lookup.argdep] 3). Until 2026-12-24 the innermost of the scopes alone: `show(key)` of a `private struct Key` and of a
+  // class of an inline namespace did not find the namespace's functions.
+  for (bool more = true; s && more; s = s->parent)
+    if (s->kind == ScopeKind::Namespace)
+    {
+      if (std::find(out.begin(), out.end(), s) == out.end())
+        out.push_back(s);
+      more = s->privateTo || s->audience ||
+             (s->parent && std::find(s->parent->inlineScopes.begin(), s->parent->inlineScopes.end(), s) != s->parent->inlineScopes.end());
+    }
   if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
     unnamed->push_back(u);
   if (t->kind == TyKind::Class)
@@ -2660,6 +2669,113 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
   return out;
 }
 
+auto GlobalScope::Impl::associatedFunctions(uint32_t symbol, Scope* ns, const ParsedFile* file, const std::vector<const NamespaceDecl*>& unnamed,
+                                            const std::vector<Entry>** privateOnly) -> Lookup
+{
+  // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
+  // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
+  // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
+  // global one takes better the walk's error (privateOnly, Walker::reportPrivateTakenOver).
+  Scope* in = ns;
+  if (ns == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
+    if (Scope* own = filePrivateScopeIn(file, ns); own && own->find(symbol))
+      in = own;
+  // (then its packages' and its library's, design.md 15, the narrowest first; another audience's are no candidates)
+  if (in == ns)
+    eachAudienceScopeIn(file, ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
+  Lookup found;
+  if (!lookupInScope(in, symbol, found, 0, false))
+    return Lookup{};
+  // (the namespace's `using ::count;`: the functions it names. Until 2026-12-22 they were no candidates, so that another
+  // namespace's function was called, silently: language/call_finds_functions_of_an_associated_namespaces_using_declaration)
+  found = withNamespaceUsings(found, 0);
+  if (!found.decl || found.decl->kind != NodeKind::FunctionDecl ||
+      !keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
+    return Lookup{};
+  if (privateOnly && !*privateOnly)
+    *privateOnly = ofSeveralAudiences(found.overloads);
+  if (in != ns)
+    if (Lookup both = privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
+    {
+      if (privateOnly && !*privateOnly)
+        *privateOnly = both.overloads;
+      found = both;
+    }
+  return found;
+}
+
+auto GlobalScope::Impl::functionsAround(uint32_t symbol, Scope* scope, const LocalStack* locals, const std::vector<Entry>** privateOnly) -> Lookup
+{
+  auto namespaceOf = [](Scope* s) // (a member of the name is no free function, and hides none)
+  {
+    while (s && s->kind != ScopeKind::Namespace)
+      s = s->parent;
+    return s;
+  };
+  // (the file whose private names the search sees, which the code's scope tells where locals do not: a namespace's is every file's)
+  LocalStack code = LocalStack::unknown();
+  if (!locals || !locals->writtenIn)
+  {
+    if (locals)
+      code = *locals;
+    code.writtenIn = privateFileFor(scope, locals);
+    locals = &code;
+  }
+  Lookup l = withNamespaceUsings(lookupUnqualified(symbol, namespaceOf(scope), locals, 0), 0);
+  // (a function that a false `when` leaves out hides none)
+  for (Scope* s = !l.decl && l.absent && l.foundIn ? namespaceOf(l.foundIn->parent) : nullptr; s && !l.decl; s = namespaceOf(s->parent))
+    if (Lookup further; lookupInScope(s, symbol, further, 0))
+      l = withNamespaceUsings(further, 0);
+  if (privateOnly)
+    *privateOnly = ofSeveralAudiences(l.overloads);
+  if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
+    if (Lookup both = privateBesideGlobals(l, symbol, 0); both.overloads != l.overloads)
+    {
+      if (privateOnly)
+        *privateOnly = both.overloads;
+      l = both;
+    }
+  return l;
+}
+
+auto GlobalScope::Impl::FreeCandidates::add(const Lookup& look) -> void
+{
+  if (!look.overloads)
+  {
+    if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
+      all.push_back(Entry{look.decl, nullptr});
+    return;
+  }
+  if (std::find(sets.begin(), sets.end(), look.overloads) != sets.end())
+    return;
+  sets.push_back(look.overloads);
+  for (const Entry& e : *look.overloads)
+    if (e.decl && e.decl->kind == NodeKind::FunctionDecl && seen.insert(e.decl).second)
+      all.push_back(e);
+}
+
+auto GlobalScope::Impl::freeCandidates(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, const LocalStack* locals) -> FreeCandidates
+{
+  FreeCandidates out;
+  std::vector<Scope*> namespaces;
+  std::vector<const NamespaceDecl*> unnamed;
+  for (const Ty* a : argTypes)
+    associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
+  const ParsedFile* file = privateFileFor(scope, locals);
+  for (Scope* ns : namespaces)
+    out.add(associatedFunctions(symbol, ns, file, unnamed));
+  out.add(functionsAround(symbol, scope, locals));
+  // The file's private operators (design.md 15), where neither finds them: from a function in a namespace that declares one of
+  // its own. (Until 2026-12-01 none of them, "no operator==", and another file's of a class of that file:
+  // kpp/private_operators_of_two_files.) What the file's top level brings in by a using-declaration is no operator of the
+  // file's: it is found where the lookup gets that far.
+  Scope* own = file ? file->privateScope : nullptr;
+  if (Lookup look; own && lookupInScope(own, symbol, look, 0, false))
+    out.add(look);
+  hideGlobalsRedeclared(out.all, own);
+  return out;
+}
+
 auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope,
                                                        const LocalStack* locals, Subst& friendArgs, InstanceArgs& instances,
                                                        const std::vector<Entry>** privateOnly) -> void
@@ -2668,42 +2784,15 @@ auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbo
   std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
     associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
+  const ParsedFile* file = privateFileFor(scope, locals);
   // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
   const Scope* ordinary = l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) ? l.foundIn->parent : l.foundIn;
   for (Scope* ns : namespaces)
   {
     if (ns == ordinary)
       continue;
-    // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
-    // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
-    // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
-    // global one takes better the walk's error (privateOnly, Walker::reportPrivateTakenOver).
-    Scope* in = ns;
-    if (ns == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
-      if (Scope* own = filePrivateScopeIn(privateFileFor(scope, locals), ns); own && own->find(symbol))
-        in = own;
-    // (then its packages' and its library's, design.md 15, the narrowest first; another audience's are no candidates)
-    if (in == ns)
-      eachAudienceScopeIn(privateFileFor(scope, locals), ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
-    Lookup found;
-    if (!lookupInScope(in, symbol, found, 0, false))
-      continue;
-    // (the namespace's `using ::count;`: the functions it names. Until 2026-12-22 they were no candidates, so that another
-    // namespace's function was called, silently: language/call_finds_functions_of_an_associated_namespaces_using_declaration)
-    found = withNamespaceUsings(found, 0);
-    if (!found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
-        !keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
-      continue;
-    if (privateOnly && !*privateOnly)
-      *privateOnly = ofSeveralAudiences(found.overloads);
-    if (in != ns)
-      if (Lookup both = privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
-      {
-        if (privateOnly && !*privateOnly)
-          *privateOnly = both.overloads;
-        found = both;
-      }
-    l = l.found == Found::No ? found : mergeOverloads(l, found);
+    if (Lookup found = associatedFunctions(symbol, ns, file, unnamed, privateOnly); found.decl)
+      l = l.found == Found::No ? found : mergeOverloads(l, found);
   }
   // (what the namespaces declare private to a list of functions and classes, for its code: beside the others' of the name)
   for (Scope* ns : namespaces)
@@ -2762,19 +2851,7 @@ auto GlobalScope::Impl::rangeFunction(uint32_t symbol, const Ty* range, Scope* s
     if (!around)
       addArgumentDependentCandidates(l, symbol, argTypes, scope, &code, friendArgs, instances, &privateOnly);
     else
-    {
-      Scope* ns = scope;
-      while (ns && ns->kind != ScopeKind::Namespace)
-        ns = ns->parent; // (a member of the name is no free function)
-      l = withNamespaceUsings(lookupUnqualified(symbol, ns, &code, 0), 0);
-      privateOnly = ofSeveralAudiences(l.overloads);
-      if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
-        if (Lookup both = privateBesideGlobals(l, symbol, 0); both.overloads != l.overloads)
-        {
-          privateOnly = both.overloads;
-          l = both;
-        }
-    }
+      l = functionsAround(symbol, scope, &code, &privateOnly);
     if (!l.decl || l.decl->kind != NodeKind::FunctionDecl)
       continue;
     EntrySubsts entrySubsts;
@@ -2903,13 +2980,16 @@ auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Look
   if (!merged)
   {
     merged = std::make_unique<std::vector<Entry>>(*a.overloads);
-    merged->insert(merged->end(), b.overloads->begin(), b.overloads->end());
     // (of several audiences where one of the two is: those a block's `using ::count;` names beside another's)
-    std::vector<uint8_t> level;
-    for (const Lookup* one : {&a, &b})
+    std::vector<uint8_t> level = audienceLevels(a.overloads);
+    const std::vector<uint8_t> levels = audienceLevels(b.overloads);
+    for (size_t i = 0; i < b.overloads->size(); ++i)
     {
-      const std::vector<uint8_t> levels = audienceLevels(one->overloads);
-      level.insert(level.end(), levels.begin(), levels.end());
+      const Entry& e = (*b.overloads)[i]; // (one function by two ways, through an inline namespace and as its own, is one candidate)
+      if (std::any_of(a.overloads->begin(), a.overloads->end(), [&](const Entry& n) { return n.decl == e.decl; }))
+        continue;
+      merged->push_back(e);
+      level.push_back(levels[i]);
     }
     if (std::any_of(level.begin(), level.end(), [&](uint8_t of) { return of != noLevel; }))
     {

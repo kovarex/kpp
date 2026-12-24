@@ -1557,7 +1557,7 @@ auto codegen::Emitter::iteratorOperator(P op, const Ty* iterator, Node* at) -> I
       global.deduceArgs(found.function, {}, found.args);
     return found;
   }
-  found.function = global.findFreeOperator(uint32_t(op), operand, nullptr, currentFunction);
+  found.function = freeOperator(op, operand, nullptr, at);
   if (!found.function)
     fail(at, "a range-for over iterators of " + types.toString(iterator, &symbols) + ", which no " + operatorName(op) + " takes, neither a member nor a free one");
   found.in = friendClass(found.function, {operand}, at);

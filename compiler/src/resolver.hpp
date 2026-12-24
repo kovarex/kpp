@@ -1415,9 +1415,10 @@ public:
   // ambiguous, when given: two of them were equally good, or the context's type is not one (null returned).
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast = false, const Ty** foundIn = nullptr,
                                  TemplateArgs* opArgs = nullptr, bool contextualBool = true, bool* ambiguous = nullptr);
-  // The free function `operator<punctuator>(lhs[, rhs])` visible from context (the namespaces of
-  // the operand classes and enums and context's own), chosen by overload ranking; null if none.
-  FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
+  // The free function `operator<punctuator>(lhs[, rhs])` that context's code finds (the operands' namespaces' and those its own
+  // scopes have), chosen by overload ranking; null if none. at: the token where the operator stands, in a body whose blocks
+  // may bring operators in (Emitter::usingsAround); UINT32_MAX: none of them does.
+  FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context, uint32_t at = UINT32_MAX);
   // Whether a value of type from (an lvalue as a reference to its type) converts implicitly to to.
   bool converts(const Ty* from, const Ty* to);
   // The composite pointer type of two pointers ([expr.type] 3), which a comparison and a conditional of them have; null for none.
@@ -1498,7 +1499,7 @@ public:
   // The user's free operator for `lhs op rhs` with an enumeration operand (`Flags operator|(Flags,
   // Flags)`), which wins over the built-in one; null when the built-in applies. The resolver types
   // the expression by the same rule.
-  FunctionDecl* enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
+  FunctionDecl* enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context, uint32_t at = UINT32_MAX);
   // Whether free operator f takes `lhs op rhs` strictly better than member operator member, which
   // C++ ranks together with the free ones ([over.match.oper]) and the resolver too: no worse for
   // either operand, better for one, where a member that lhs's class inherits converts it to the base ([over.match.funcs]
@@ -1538,9 +1539,9 @@ private:
                             bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
   // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
   void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements = false, bool keepBranches = false);
-  // The free function named symbol for these argument types, looked up from the namespaces of the
-  // argument classes and enums and from context's (findFreeOperator, findFreeFunction).
-  FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context);
+  // The free function named symbol that context's code finds for these argument types (findFreeOperator, findFreeFunction;
+  // Impl::freeCandidates and the hidden friends).
+  FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context, uint32_t at = UINT32_MAX);
 public:
   // Resolves `count` files with resolveOne(i) on `threads` workers, which take the class instances'
   // member bodies as tasks when they run out of files (queued by the files' walks instead of

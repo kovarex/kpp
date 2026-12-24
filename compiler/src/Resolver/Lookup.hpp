@@ -149,11 +149,9 @@
   // file with any private name, or a private using-directive, and its template in another were none of each other, silently.
   bool specializes(ClassDecl* c, Decl* primary);
 
-  // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
-  // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
-  // (lexicalScopeOf), where a file's private names (design.md 15) stand for the global scope they hide
-  // unless d is private to that file, as a function's argument-dependent lookup has it
-  // (associatedNamespaces): another file's private operator is no candidate for d.
+  // The scope around the class or enum d that argument-dependent lookup starts from (associatedNamespaces): the one it is
+  // declared in (lexicalScopeOf), where a file's private names (design.md 15) stand for the global scope they hide unless d is
+  // private to that file: another file's private operator is no candidate for d.
   Scope* operandScopeOf(Decl* d);
 
   // Takes from all the global functions that a function private to own's file (own: that file's private
@@ -323,8 +321,8 @@
   static bool isOwnAlias(const Decl* found, const Type* written);
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
-  // enumeration's innermost enclosing namespace, the global one too, and those of a class
-  // instance's type arguments. unnamed: the unnamed namespaces (not inline) among them, which kpp has
+  // enumeration's innermost enclosing namespace, the global one too (around a private class's names, and around an inline
+  // one, the next), and those of a class instance's type arguments. unnamed: the unnamed namespaces (not inline) among them, which kpp has
   // in the namespace around each (Indexer), for keepArgumentDependent.
   void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr,
                             std::vector<const NamespaceDecl*>* unnamed = nullptr);
@@ -398,6 +396,39 @@
   // friends are candidates with their class's arguments there (InstanceArgs), subst the ones they share.
   Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
                             InstanceArgs* instances = nullptr);
+
+  // The functions of the name that argument-dependent lookup finds in ns, a namespace associated with an argument's type
+  // (associatedNamespaces; unnamed: the arguments' unnamed ones), for file's code: its own private ones there first (design.md
+  // 15), then its packages' and its library's, beside the namespace's, those that a using-declaration there names among them
+  // and never those that a using-directive there nominates ([basic.lookup.argdep] 4). No declaration: none. privateOnly: as
+  // addArgumentDependentCandidates'.
+  Lookup associatedFunctions(uint32_t symbol, Scope* ns, const ParsedFile* file, const std::vector<const NamespaceDecl*>& unnamed,
+                             const std::vector<Entry>** privateOnly = nullptr);
+
+  // The functions that an unqualified lookup of the name finds from the code at scope past every class's members, as an
+  // operator's is looked up ([over.match.oper] 3.2) and a range-for's begin: those that a using-declaration of the blocks
+  // around the code names (locals), else those of the innermost namespace around it that has the name, its own, those of its
+  // using-declarations and those that its using-directives and the blocks' nominate, each file's private ones beside them.
+  // privateOnly: as addArgumentDependentCandidates'.
+  Lookup functionsAround(uint32_t symbol, Scope* scope, const LocalStack* locals, const std::vector<Entry>** privateOnly = nullptr);
+
+  // The free functions of an operator's name that are candidates for operands of these types in the code at scope (locals:
+  // whose code it is, and what its blocks declare), but for the operands' classes' hidden friends (hiddenFriendLookup): what
+  // argument-dependent lookup finds and what ordinary lookup finds, ranked together as C++ ranks them ([over.match.oper] 3), and
+  // the private operators of the code's file, wherever in it the code is (design.md 15). The walk (operatorFunction), the
+  // evaluator (constFreeCandidates) and codegen (GlobalScope::findFree) have them from here. Until 2026-12-24 each looked for
+  // them on its own, from each class operand's scope and the code's outwards to the first namespace with an operator of that
+  // name. So `out << node` of a Node* printed its address beside the operator<<(Out&, const Node*) of Node's namespace, and one that a
+  // block's using-directive or using-declaration brings in was passed over, silently both; and an operator of a namespace around the
+  // operand's, or behind a using-directive of it, was called where C++ takes the built-in one.
+  struct FreeCandidates
+  {
+    std::vector<Entry> all;
+    std::unordered_set<Decl*> seen;
+    std::vector<const std::vector<Entry>*> sets; // (whose functions are in all already)
+    void add(const Lookup& look); // look's functions, each once
+  };
+  FreeCandidates freeCandidates(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, const LocalStack* locals);
 
   // l, the lookup of an unqualified call's name in the code at scope (locals: whose code it is), with the functions of the
   // name that the namespaces associated with the argument types declare (associatedNamespaces) added, those the code sees

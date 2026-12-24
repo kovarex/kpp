@@ -1726,12 +1726,12 @@ void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens
 TypeTable& GlobalScope::types() { return impl->types; }
 
 
-FunctionDecl* GlobalScope::findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context)
+FunctionDecl* GlobalScope::findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context, uint32_t at)
 {
   std::vector<const Ty*> argTypes{lhs};
   if (rhs)
     argTypes.push_back(rhs);
-  FunctionDecl* f = findFree(impl->opSymbols[punctuator], argTypes, context);
+  FunctionDecl* f = findFree(impl->opSymbols[punctuator], argTypes, context, at);
   if (!f)
     return nullptr;
   // None when the built-in operator on the operands' conversions is the better (the resolver's
@@ -1764,7 +1764,7 @@ bool GlobalScope::isLibraryClass(const Ty* t, std::string_view name)
   return t && t->kind == TyKind::Class && t->decl && t->decl == impl->libraryDecl(name, NodeKind::ClassDecl);
 }
 
-FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context)
+FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context, uint32_t at)
 {
   // The arguments' classes' friend functions are candidates beside the namespaces' (hiddenFriendClass
   // gives the class instance of the one chosen); those of several instances of one class template each with its
@@ -1796,67 +1796,29 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
                              each && substs.size() == candidates.size() ? &substs : nullptr);
   };
-  std::vector<Scope*> places;
-  std::vector<const NamespaceDecl*> unnamed;
-  for (const Ty* a : argTypes)
-    if (const Ty* t = a ? impl->types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
-    {
-      places.push_back(impl->operandScopeOf(t->decl));
-      impl->associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
-    }
-  size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
-  places.push_back(impl->lexicalScopeOf(context));
-  // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
-  // privateScopeFor: an out-of-line member's file, not its class's): they alone (operatorFunction).
-  Scope* own = context && context->file ? context->file->privateScope : nullptr;
-  const size_t ownPlace = places.size();
-  if (own)
-    places.push_back(own);
-  // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
-  // lookup's: from each place the innermost scope declaring the name, and the friends (the walker's
-  // operatorFunction does the same: language/operator_from_every_associated_namespace).
-  std::vector<Entry> all;
-  std::unordered_set<Decl*> seen;
-  auto add = [&](const Lookup& look) {
-    if (look.overloads)
-    {
-      for (const Entry& e : *look.overloads)
-        if (e.decl && e.decl->kind == NodeKind::FunctionDecl && seen.insert(e.decl).second)
-          all.push_back(e);
-    }
-    else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
-      all.push_back(Entry{look.decl, nullptr});
-    allInstances.entry.resize(all.size(), -1);
-  };
-  for (size_t i = 0; i < places.size(); ++i)
-    for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
-    {
-      if (s->kind == ScopeKind::Class)
-        continue; // members are not free operators, and do not hide them
-      Lookup look;
-      if (!impl->lookupInScope(s, symbol, look, 0))
-        continue;
-      look = impl->withNamespaceUsings(look, 0); // (a namespace's `using ::operator==;`: the functions it names)
-      if (i < argumentDependent && !impl->keepArgumentDependent(look, unnamed))
-        continue; // (an unnamed namespace's functions alone, which argument-dependent lookup does not see)
-      if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
-        add(look);
-      break;
-    }
-  impl->hideGlobalsRedeclared(all, own);
-  allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
+  Impl::DeclContext code;
+  code.scope = impl->lexicalScopeOf(context);
+  code.params = LocalStack(context);
+  if (context && at != UINT32_MAX)
+    impl->declContextFor(context, code, at);
+  Impl::FreeCandidates found = impl->freeCandidates(symbol, argTypes, code.scope, &code.params);
+  std::vector<Entry>& all = found.all;
+  allInstances.entry.resize(all.size(), -1); // (none of them a friend)
   if (friends.decl && !friendInstances.empty())
   {
     // (each instance's friends, one declaration as often as the instances have it)
     for (size_t i = 0; i < friends.overloads->size(); ++i)
-      if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !seen.count(e.decl))
+      if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !found.seen.count(e.decl))
       {
         all.push_back(e);
         allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
       }
   }
   else if (friends.decl)
-    add(friends);
+  {
+    found.add(friends);
+    allInstances.entry.resize(all.size(), -1);
+  }
   if (all.empty())
     return nullptr;
   Lookup merged;
@@ -2355,9 +2317,9 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   return out;
 }
 
-FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context)
+FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context, uint32_t at)
 {
-  FunctionDecl* f = findFreeOperator(punctuator, lhs, rhs, context);
+  FunctionDecl* f = findFreeOperator(punctuator, lhs, rhs, context, at);
   return lhs && rhs && impl->enumOperatorCall(f, P(punctuator), {lhs, rhs}) == Impl::EnumOperatorCall::Function ? f : nullptr;
 }
 
