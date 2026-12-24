@@ -1,0 +1,128 @@
+// spec: An edit elsewhere after which a typed union holds all its alternatives in place, `union enum Cell : u8 inline(room(decltype(level())(1)))`, makes
+// spec: its globals constant data, as a build from scratch has them: an array, a static member and a function's static variable, which are
+// spec: built when the program runs as long as one of the alternatives lies on the heap. Until 2026-12-24 they stayed built so.
+//--- step: the bytes do not fit into the union: its objects are built and destroyed
+i32 main()
+{
+  std::println("", sum(), " ", Board::first[Cell::Count], " ", i32(sizeof(Cell)));
+  return 0;
+}
+// expect: 118 40 16
+//--- file: level.kpp
+i32 level() { return 1; }
+//--- file: cell.kpp
+constexpr i32 room(i32) { return 4; }
+constexpr i32 room(i64) { return 8; }
+union enum Cell : u8 inline(room(decltype(level())(1))) { { {Count, i32}, {Bytes, std::Array<u8, 6>} } };
+//--- file: cells.kpp
+Cell cells[3] = {5, 6, 7};
+struct Board { static Cell first; };
+Cell Board::first = 40;
+i32 sum()
+{
+  static Cell last = 100;
+  i32 all = last[Cell::Count];
+  for (const Cell& cell : cells)
+    all += cell[Cell::Count];
+  return all;
+}
+//--- step: they fit now, and the objects are constant data
+i32 main()
+{
+  std::println("", sum(), " ", Board::first[Cell::Count], " ", i32(sizeof(Cell)));
+  return 0;
+}
+// expect: 118 40 12
+//--- file: level.kpp
+i64 level() { return 1; }
+//--- file: cell.kpp
+constexpr i32 room(i32) { return 4; }
+constexpr i32 room(i64) { return 8; }
+union enum Cell : u8 inline(room(decltype(level())(1))) { { {Count, i32}, {Bytes, std::Array<u8, 6>} } };
+//--- file: cells.kpp
+Cell cells[3] = {5, 6, 7};
+struct Board { static Cell first; };
+Cell Board::first = 40;
+i32 sum()
+{
+  static Cell last = 100;
+  i32 all = last[Cell::Count];
+  for (const Cell& cell : cells)
+    all += cell[Cell::Count];
+  return all;
+}
+//--- step: they do not again
+i32 main()
+{
+  std::println("", sum(), " ", Board::first[Cell::Count], " ", i32(sizeof(Cell)));
+  return 0;
+}
+// expect: 118 40 16
+//--- file: level.kpp
+i32 level() { return 1; }
+//--- file: cell.kpp
+constexpr i32 room(i32) { return 4; }
+constexpr i32 room(i64) { return 8; }
+union enum Cell : u8 inline(room(decltype(level())(1))) { { {Count, i32}, {Bytes, std::Array<u8, 6>} } };
+//--- file: cells.kpp
+Cell cells[3] = {5, 6, 7};
+struct Board { static Cell first; };
+Cell Board::first = 40;
+i32 sum()
+{
+  static Cell last = 100;
+  i32 all = last[Cell::Count];
+  for (const Cell& cell : cells)
+    all += cell[Cell::Count];
+  return all;
+}
+//--- step: they do, and a value is another
+i32 main()
+{
+  std::println("", sum(), " ", Board::first[Cell::Count], " ", i32(sizeof(Cell)));
+  return 0;
+}
+// expect: 119 40 12
+//--- file: level.kpp
+i64 level() { return 1; }
+//--- file: cell.kpp
+constexpr i32 room(i32) { return 4; }
+constexpr i32 room(i64) { return 8; }
+union enum Cell : u8 inline(room(decltype(level())(1))) { { {Count, i32}, {Bytes, std::Array<u8, 6>} } };
+//--- file: cells.kpp
+Cell cells[3] = {5, 6, 8};
+struct Board { static Cell first; };
+Cell Board::first = 40;
+i32 sum()
+{
+  static Cell last = 100;
+  i32 all = last[Cell::Count];
+  for (const Cell& cell : cells)
+    all += cell[Cell::Count];
+  return all;
+}
+//--- step: a value alone is another
+i32 main()
+{
+  std::println("", sum(), " ", Board::first[Cell::Count], " ", i32(sizeof(Cell)));
+  return 0;
+}
+// expect: 120 40 12
+//--- file: level.kpp
+i64 level() { return 1; }
+//--- file: cell.kpp
+constexpr i32 room(i32) { return 4; }
+constexpr i32 room(i64) { return 8; }
+union enum Cell : u8 inline(room(decltype(level())(1))) { { {Count, i32}, {Bytes, std::Array<u8, 6>} } };
+//--- file: cells.kpp
+Cell cells[3] = {5, 6, 9};
+struct Board { static Cell first; };
+Cell Board::first = 40;
+i32 sum()
+{
+  static Cell last = 100;
+  i32 all = last[Cell::Count];
+  for (const Cell& cell : cells)
+    all += cell[Cell::Count];
+  return all;
+}

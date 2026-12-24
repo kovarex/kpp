@@ -732,8 +732,9 @@ namespace codegen
     // The thunks of pointers to virtual member functions, which read a slot of the object's vtable (`@"pmf.Both.Both::more()"`,
     // made once for the program: Emitter::memberFunctionThunk), each with the class whose table gave the slot: a compile
     // server's rebuild that lays that class out again drops the thunk, its slot may have moved, and the code emitted again
-    // writes it anew (rebuildModules). Under the shared lock.
-    NameKeyMap<const Ty*> slotThunks;
+    // writes it anew (rebuildModules). Under the shared lock. So is the function that destroys an array of static storage
+    // (`@"kpp.dtor.Item[2]"`, Emitter::destructorThunk), which has its elements' class's offsets in it.
+    NameKeyMap<const Ty*> layoutThunks;
     std::string exceptionTypeinfo;                       // typeinfo of the library's Exception, once seen
     std::string exceptionMessageOffset = "0"; // where the message is in an Exception, after its vtable pointer
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small
@@ -1046,6 +1047,7 @@ namespace codegen
       SpinMutex mutex;
       std::unordered_map<uint64_t, DebugTypeText> types;
       std::vector<uint64_t> classesNamed;
+      std::unordered_map<uint64_t, const Ty*> arrays; // (of classes, whose size changes with their layouts: rebuildModules)
     };
     static constexpr size_t debugTypeShardCount = 64;
     DebugTypeShard debugTypeShards[debugTypeShardCount];

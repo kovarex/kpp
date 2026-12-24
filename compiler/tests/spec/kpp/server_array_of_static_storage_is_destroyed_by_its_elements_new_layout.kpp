@@ -1,0 +1,276 @@
+// spec: An array of static storage, of a function, a namespace or a thread, is destroyed at the end by a function made once for its type,
+// spec: `Item[2]`, which has the places of Item's members in it. Until 2026-12-23 a compile server's build that laid Item out again kept that
+// spec: function: the destructor of a member ran on the bytes where the member had been, without a message, until the next full build
+// steps: incremental in debug builds
+//--- step: the program
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 3 3 3 3
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i32 a = 3;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}
+//--- step: a member put before the one with a destructor
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 3 3 3 3
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i32 a = 3;
+  i64 more = 9;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}
+//--- step: another type of the member before it
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 4 4 4 4
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i64 a = 4;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 3 3 3 3
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i32 a = 3;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}
+//--- step: a member put before the destructor's in its own class
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 3 3 3 3
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i64 k = 5;
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i32 a = 3;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}
+//--- step: as it was again
+i32 main()
+{
+  std::println("", shelf[1].a, " ", ofFunction(), " ", ofThread(), " ", rows());
+  return 0;
+}
+// expect: 3 3 3 3
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+// expect: held 1
+//--- file: types.kpp
+struct Held
+{
+  i32 h = 1;
+  ~Held() { std::println("held ", this.h); }
+};
+struct Item
+{
+  i32 a = 3;
+  Held held;
+};
+//--- file: arrays.kpp
+Item shelf[2];
+i32 ofFunction()
+{
+  static Item kept[2];
+  return i32(kept[1].a);
+}
+i32 ofThread()
+{
+  thread_local Item mine[2];
+  return i32(mine[1].a);
+}
+i32 rows()
+{
+  static Item kept[2][2];
+  return i32(kept[1][0].a);
+}

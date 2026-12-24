@@ -268,7 +268,14 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
     return "null";
   // (an array's: `thread_local Tracked pair[2];` destroyed at its thread's exit)
   std::string name = isClass(t) ? "@kpp.dtor." + structFor(t, at).name.substr(8) : "@\"kpp.dtor." + types.toString(t, &symbols) + "\"";
+  const Ty* element = t;
+  while (element->kind == TyKind::Array)
+    element = element->inner;
+  if (!isClass(t))
+    element = canonicalClass(element, at);
   auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!isClass(t))
+    sh.layoutThunks[name] = element;
   if (!claimSharedHelper(name, lock))
     return name;
   FunctionState saved = saveState();

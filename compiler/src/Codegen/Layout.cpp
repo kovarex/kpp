@@ -1868,7 +1868,7 @@ auto codegen::Emitter::memberFunctionThunk(const Ty* cls, const Ty* owner, const
   {
     const Ty* slotClass = canonicalClass(owner, at); // (slotOf's: its layout's table gave the slot)
     auto lock = sharedLock();
-    sh.slotThunks[name] = slotClass;
+    sh.layoutThunks[name] = slotClass;
   }
   return name;
 }

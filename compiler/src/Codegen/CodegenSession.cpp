@@ -3355,11 +3355,13 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
 // noted taken back, and taken as globalForOnce takes it, a fold to a number, a bool or a floating value of the global's scalar
 // type, an object of numbers alone (pureData: its text made from the value), a null or a string literal for a pointer. An
 // object naming other globals, functions or strings is not asked for (its text is made under the shared lock, claiming what it
-// names), nor is a thread_local, an object built first for its vtable pointers, a member of a class template's instance, or
-// constant data's destruction alone (GlobalBuild::ExitOnly). A variable template's object is one where its value has any.
+// names), nor is a thread_local that needs destroying (built by each thread, constant or not), an object built first for its vtable
+// pointers, a member of a class template's instance, or constant data's destruction alone (GlobalBuild::ExitOnly). A variable
+// template's object is one where its value has any. (Until 2026-12-23 nor was any thread_local: `thread_local Item kept;` was still
+// built at its first use after an edit took Item's constructor out.)
 static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
 {
-  if (g.perThread || g.build == Shared::GlobalBuild::ExitOnly || g.startupAt || !g.t || g.t->isReference())
+  if (g.build == Shared::GlobalBuild::ExitOnly || g.startupAt || !g.t || g.t->isReference())
     return false;
   VariableDecl* v = g.v;
   const bool instance = !g.args.empty(); // (a variable template's object)
@@ -3372,10 +3374,11 @@ static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
   size_t errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size(), hiddenBefore = e.hiddenErrors;
   try
   {
+    const bool eachThread = g.perThread && e.needsDestruction(g.t, g.at);
     bool layoutFailed = false;
-    if (instance)
+    if (instance && !eachThread)
       constant = e.global.variableTemplateValueFor(v, g.args, e.foldHooks(g.at, layoutFailed)).has_value();
-    else
+    else if (!eachThread)
       e.preEvaluateGlobal(v, g.at, nullptr, pre);
   }
   catch (Emitter::Unsupported&)
@@ -4298,7 +4301,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.declareLines.erase(helper);
     sh.emittedShared.erase(helper);
     sh.describedDestructors.erase(helper);
-    sh.slotThunks.erase(helper);
+    sh.layoutThunks.erase(helper);
   };
   // The shared definitions' entries that a build keeps, before any of this one's (a dropped helper made again for a class that is
   // laid out before the functions are emitted, for a constant that measured it, is one of this build's). (Those of the shared
@@ -4489,8 +4492,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // address (slotOf noted the layout) writes it anew. (Until 2026-12-15 it stayed with its old slot, silently: `&Both::more`
     // called Both's `own`, the function before it, once an override of Second's `twice` was added to Both before them;
     // kpp/server_pointer_to_a_virtual_member_function_follows_its_slot.)
-    for (auto& [name, slotClass] : sh.slotThunks)
-      if (auto it = sh.structs.find(slotClass); it != sh.structs.end() && droppedLayouts.count(&it->second))
+    // So does the function that destroys an array of static storage, named by the array's type. (Until 2026-12-23 it stayed, SILENT:
+    // `static Item kept[2];` was destroyed at the offsets that Item's members had before the edit; spec
+    // kpp/server_array_of_static_storage_is_destroyed_by_its_elements_new_layout.)
+    for (auto& [name, laidOut] : sh.layoutThunks)
+      if (auto it = sh.structs.find(laidOut); it != sh.structs.end() && droppedLayouts.count(&it->second))
         if (auto done = sh.emittedShared.find(name); done != sh.emittedShared.end() && done->second)
           droppedHelpers.push_back(name);
     // The shared declarations' lines that name one. (Until 2026-12-22 a global of a changed class, or of one that holds it, was
@@ -5788,7 +5794,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // declares none) goes with its layout, below (a class taken out whole, an instance no one asks for now): a build from scratch
   // has none, and a later use writes it again (Shared::emittedShared). Its home module is assembled again without it. False when
   // it is in every module's shared definitions (a build of one module: codegen in full). So does a pointer to a virtual member
-  // function's thunk whose slot's table is laid out again (Shared::slotThunks), and an edited enumeration's generated function
+  // function's thunk whose slot's table is laid out again (Shared::layoutThunks), and an edited enumeration's generated function
   // (changedEnums, below; its text dropped goes to droppedText). (forgotten: its name was released before, and may be taken again.)
   auto dropDestructorHelper = [&](const std::string& helper, std::string* droppedText = nullptr, bool forgotten = false)
   {
@@ -7746,11 +7752,31 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           unnamed.push_back(ct);
           asked.push_back(debugClassKey(ct));
         }
+      // (And the arrays of one, whose own debug types hold their sizes: that of `X kept[2];`, which no emission of this build may ask for,
+      // is made again where a text still names it. Until 2026-12-23 it kept the old size, which Windows' debug information gives.)
+      std::unordered_set<const Ty*> laidOutAgain;
+      for (const Ty* key : droppedKeys)
+        if (sh.structs.count(key))
+          laidOutAgain.insert(e.types.unqualified(key));
+      for (const Shared::DebugTypeShard& shard : sh.debugTypeShards)
+        for (const auto& [key, array] : shard.arrays)
+        {
+          const Ty* element = array;
+          while (element->kind == TyKind::Array)
+            element = element->inner;
+          if (laidOutAgain.count(e.types.unqualified(element)))
+          {
+            unnamed.push_back(array);
+            asked.push_back(key);
+          }
+        }
       const std::vector<char> named = debugNamed(asked);
       for (size_t i = 0; i < asked.size(); ++i)
-        if (named[i])
+        if (named[i] && unnamed[i]->kind == TyKind::Array)
+          e.debugType(unnamed[i]);
+        else if (named[i])
           nameAgain(unnamed[i]);
-        else
+        else if (unnamed[i]->kind != TyKind::Array)
           droppedDebugTypes.push_back(asked[i]);
     }
     std::vector<std::string> remaining;

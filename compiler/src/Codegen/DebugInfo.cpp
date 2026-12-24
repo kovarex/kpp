@@ -122,9 +122,14 @@ auto codegen::Emitter::debugType(const Ty* t) -> std::string
       shard.classesNamed.push_back(key);
   }
   std::string text = debugTypeText(t, spelling);
+  const Ty* element = t;
+  while (element->kind == TyKind::Array)
+    element = element->inner;
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
   made.text = std::move(text);
+  if (t->kind == TyKind::Array && element->kind == TyKind::Class)
+    shard.arrays[key] = t;
   if (const Ty* before = std::exchange(made.type, isClass ? t : nullptr); before && before != made.type)
     sh.debugClassRetyped = true;
   return debugTypesAsked[t] = placeholder;

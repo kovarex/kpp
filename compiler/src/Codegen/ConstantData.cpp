@@ -1021,8 +1021,9 @@ auto codegen::Emitter::pureData(const Ty* t, Node* at, int depth) -> bool
     {
       if (!isClass(t) || types.isDependent(t))
         return false;
+      // (a union's text is its active member's bytes, which name nothing: unionConstant; its field is the storage)
       const StructInfo& info = structFor(t, at);
-      if (info.polymorphic || info.isUnion)
+      if (info.polymorphic)
         return false;
       for (const Ty* field : info.fieldTypes)
         if (!pureData(field, at, depth + 1))
