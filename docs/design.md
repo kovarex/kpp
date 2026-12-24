@@ -5265,15 +5265,16 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
   the upper bits); every definition extends its narrow result, so that a C caller of a kpp function, through a
   pointer too, reads it right; no definition counts on its narrow parameters being extended.
 - **Function types of C's calling convention.** A kpp function passes a struct by value as a pointer to a copy; a C
-  function as its target's C does. A function type that takes or returns a class by value is of C's convention when
-  it is a C function's (an imported header's, or extern "C" in kpp), or a C header spells it (a typedef's, a field's,
-  a parameter's function pointer). A call through a pointer to one is lowered as a direct C call is (codegen's
-  callIndirectC), and it is another type than the function pointer type kpp code writes with the same signature: no
-  conversion between the two, either way ("a pointer (extern C int32(S8)*) does not convert to int32(S8)*"), where
-  the call would pass the struct as the function does not take it. kpp code holds such a pointer by `auto`,
-  `decltype` or the header's typedef, and passes it to its own functions and templates. A signature that passes no
-  struct by value is one type for both conventions. No syntax is added: the type prints as `extern C int32(S8)`,
-  without quotes, since a type's printed form is part of codegen's quoted LLVM names.
+  function as its target's C does. A function type that takes or returns a class by value is of C's convention when it
+  is a C function's (an imported header's, or extern "C" in kpp), a C header spells it (a typedef's, a field's, a
+  parameter's function pointer), or it is written inside `extern "C"` in kpp ([dcl.link] 5: `extern "C" { using Callback
+  = i32 (*)(S8); }`). A call through a pointer to one is lowered as a direct C call is (codegen's callIndirectC), and it
+  is another type than the function pointer type kpp code writes elsewhere with the same signature: no conversion
+  between the two, either way ("a pointer (extern C int32(S8)*) does not convert to int32(S8)*"), where the call would
+  pass the struct as the function does not take it. kpp code holds such a pointer by `auto`, `decltype`, the header's
+  typedef or its own inside `extern "C"`, and passes it to its own functions and templates. A signature that passes no
+  struct by value is one type for both conventions. No syntax is added: the type prints as `extern C int32(S8)`, without
+  quotes, since a type's printed form is part of codegen's quoted LLVM names.
 - **A kpp function's result slot and argument copies are `noalias`.** kpp's own convention is a pointer to a copy
   and a result slot; a definition's slot and each class argument's copy carry `noalias` (a copy also `nocapture`),
   `dereferenceable` and the class's `align`, as clang's `sret` and `-fpass-by-value-is-noalias` give C++'s: both are
