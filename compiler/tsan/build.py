@@ -1,10 +1,11 @@
-"""Builds ThreadSanitizer's runtime for Windows x86-64 (windows-gnu): LLVM's core (third_party/tsan) with kpp's Windows
+"""Builds ThreadSanitizer's runtime for Windows x86-64: LLVM's core (third_party/tsan) with kpp's Windows
 part (the .cpp files beside this one), as one static library.
 
   python compiler/tsan/build.py --clang CLANG [--out DIR]
 
-CLANG is llvm-mingw's clang 19 (a kpp release's bin/clang.exe), with llvm-ar beside it. Prints the library's path, which
-KPP_TSAN_WINDOWS takes (docs/build.md, "Sanitizers")."""
+The library is for CLANG's own target: windows-gnu with llvm-mingw's clang 19 (a kpp release's bin/clang.exe), msvc with
+Visual Studio's (VC/Tools/Llvm/x64/bin/clang.exe). Prints the library's path, which KPP_TSAN_WINDOWS takes (docs/build.md,
+"Sanitizers")."""
 import argparse
 import concurrent.futures
 import os
@@ -27,24 +28,38 @@ SOURCES = ([LIB / 'tsan' / 'rtl' / f'tsan_{name}.cpp' for name in TSAN.split()] 
 
 # -fms-extensions: LLVM's own flag for MinGW (__pragma, __declspec). -fno-builtin: internal_memset must not become a call
 # of memset. Static locals and pure virtual functions must not ask for a C++ runtime: a kpp program links none.
-FLAGS = ['--target=x86_64-w64-windows-gnu', '-std=c++17', '-O2', '-g', '-msse4.2', '-fms-extensions', '-fno-builtin',
+FLAGS = ['-std=c++17', '-O2', '-g', '-msse4.2', '-fms-extensions', '-fno-builtin',
          '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics', '-fno-stack-protector', '-funwind-tables', '-Wall',
          '-Werror', '-Wno-unused-function', '-Wno-format', '-Wno-gnu', '-Wno-unknown-pragmas', '-DSANITIZER_GO=0',
          '-DSANITIZER_DEBUG=0', '-DTSAN_CONTAINS_UBSAN=0', '-DWINVER=0x0A00', '-D_WIN32_WINNT=0x0A00',
          f'-I{LIB}', f'-I{LIB / "tsan" / "rtl"}', f'-I{HERE}']
 
 
+def is_msvc(clang):
+    return 'windows-msvc' in subprocess.run([clang, '-print-target-triple'], check=True, capture_output=True, text=True).stdout
+
+
+def output_of(clang):
+    """Where the runtime for CLANG's target goes when --out does not say it."""
+    return HERE.parent / 'build' / 'tsan' / ('msvc' if is_msvc(clang) else 'windows-gnu')
+
+
+def library_in(out, clang):
+    return out / ('kpp_tsan-x86_64.lib' if is_msvc(clang) else 'libkpp_tsan-x86_64.a')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--clang', required=True, type=pathlib.Path)
-    parser.add_argument('--out', type=pathlib.Path, default=HERE.parent / 'build' / 'tsan')
+    parser.add_argument('--out', type=pathlib.Path)
     arguments = parser.parse_args()
-    out = arguments.out.resolve()
+    clang = arguments.clang
+    out = (arguments.out or output_of(clang)).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     def compile(source):
         target = out / (source.stem + '.o')
-        run = subprocess.run([arguments.clang, *FLAGS, '-MD', '-c', source, '-o', target], capture_output=True, text=True)
+        run = subprocess.run([clang, *FLAGS, '-MD', '-c', source, '-o', target], capture_output=True, text=True)
         return target, run.returncode, run.stderr
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -54,10 +69,11 @@ def main():
     if any(code for _, code, _ in results):
         return 1
 
-    library = out / 'libkpp_tsan-x86_64-w64-windows-gnu.a'
+    library = library_in(out, clang)
     library.unlink(missing_ok=True) # (llvm-ar adds to an archive that is there, a removed source's object with it)
-    archiver = arguments.clang.with_name('llvm-ar.exe')
-    if subprocess.run([archiver, 'rcs', library, *(target for target, _, _ in results)]).returncode:
+    archive = ([clang.with_name('llvm-lib.exe'), '/nologo', f'/out:{library}'] if is_msvc(clang) else
+               [clang.with_name('llvm-ar.exe'), 'rcs', library])
+    if subprocess.run([*archive, *(target for target, _, _ in results)]).returncode:
         return 1
     print(library.as_posix())
     return 0

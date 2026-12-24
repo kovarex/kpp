@@ -241,7 +241,7 @@ not by an LLVM pass), so kpp has its own.
   another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
 - Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program, and the runtime `python
-  compiler/tsan/build.py --clang CLANG` builds for windows-gnu (LLVM's core, compiler/third_party/tsan, with kpp's part
+  compiler/tsan/build.py --clang CLANG` builds for CLANG's target, windows-gnu or msvc (LLVM's core, compiler/third_party/tsan, with kpp's part
   for Windows, compiler/tsan) reports the data races of kpp code's threads, ordered by the standard library's locks,
   condition variables, atomics and joins. A thread kpp code did not start (a thread pool's) is known from the first
   kpp function it runs, and nothing orders it after the one that caused it. The heap is the C library's: a block kpp code
@@ -264,7 +264,8 @@ not by an LLVM pass), so kpp has its own.
   catch the exception or `longjmp` over kpp's functions. A destructor an exception runs is before that: a report's stack
   of an access in it has the functions already left between it and its caller. `--via-cpp` is refused beside it. A C function the runtime wraps
   (Driver/ThreadSanitizer.cpp's table) is named `kpp_tsan_NAME` in the modules, called or its address taken, since
-  nothing intercepts it in the running program.
+  nothing intercepts it in the running program. For msvc the runtime destroys a thread's `thread_local` variables from a
+  fiber-local slot's callback, as windows-gnu does: the Visual C++ runtime does it under the loader's lock, which a report needs.
 - macOS arm64: ASan is a dylib only, LLVM 19.1.7's `libclang_rt.asan_osx_dynamic.dylib`, which no clang kpp builds
   with has, so kpp brings it at its place in clang's resource directory beside itself, `lib\clang\19\lib\darwin\` (a
   release's own; in a build of kpp `tools\sysroot\llvm-macos.ps1` puts it there: the one file taken from LLVM's macOS

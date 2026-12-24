@@ -7,7 +7,7 @@ namespace driver
 // The C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
 static const std::vector<std::string_view> wrappedFunctions = {
   // compiler/tsan/threads.cpp
-  "CreateThread", "WaitForSingleObject",
+  "CreateThread", "WaitForSingleObject", "__tlregdtor",
   // compiler/tsan/heap.cpp
   "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup", "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
   // compiler/tsan/locks.cpp

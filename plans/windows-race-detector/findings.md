@@ -179,6 +179,20 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - **Lock order reports**: none in the game, its `deadlock:ThreadPool` suppression removed too. They cost no noise there and a
   snippet shows that they work, so they stay on.
 
+## Visual Studio's toolchain (step 8)
+
+- `build.py --clang` builds for that clang's own target. Visual Studio 2022's clang 19.1.5 and 2026's 22.1.3 compile the runtime;
+  llvm-mingw's cannot build it for msvc (no Visual Studio headers). One change in LLVM's sources was needed to compile:
+  `sanitizer_internal_defs.h` takes clang for cl there.
+- **The one real difference: where `thread_local` destructors run.** kpp registers them with `__tlregdtor` for msvc, whose TLS
+  callback runs under the loader's lock (windows-gnu: a fiber-local callback, without it). A `free` there waited for a slot
+  whose owner was loading dbghelp.dll for a report: `reports_while_threads_end` hung in about half its runs (stacks seen).
+  `kpp_tsan___tlregdtor` (threads.cpp) uses a fiber-local slot, but for the main thread, whose destructors `exit()` runs.
+  C++ code linked in keeps the Visual C++ runtime's way, but it calls none of the detector.
+- DbgHelp names `__tsan_thread_start_func` whole with the runtime's debug information, with an underscore less without it.
+- The runtime exports its interface, so link.exe wrote an import library beside each program: kpp passes `/NOIMPLIB` as for ASan.
+- clang evaluates a call's arguments from the last to the first for msvc: two C tests relied on the other order.
+
 ## kpp makes it easier than C++
 
 - Locks, condition variables and threads of the standard library go through `stdlib/platform/PlatformWindows.kpp`.

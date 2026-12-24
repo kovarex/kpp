@@ -224,7 +224,7 @@ typedef u64 tid_t;
   extern "C++" SANITIZER_INTERFACE_ATTRIBUTE SANITIZER_WEAK_ATTRIBUTE NOINLINE
 
 // Platform-specific defs.
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && !defined(__clang__)  // kpp: clang for msvc is clang.
 # define ALWAYS_INLINE __forceinline
 // FIXME(timurrrr): do we need this on Windows?
 # define ALIAS(x)

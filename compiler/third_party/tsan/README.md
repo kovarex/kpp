@@ -24,7 +24,8 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
   - lib/tsan/rtl/tsan_rtl_report.cpp: a stack ends at `main` or `wmain`, or where the runtime starts a thread, however many
     frames of the C library's start are below.
   - lib/sanitizer_common/sanitizer_internal_defs.h: `SANITIZER_WEAK_DEFAULT_IMPL` is weak on Windows too, so that a program
-    can define `__tsan_on_report` and the others.
+    can define `__tsan_on_report` and the others. For msvc clang gets clang's definitions (`THREADLOCAL`, `LIKELY`), not
+    cl's: with `__declspec(thread)` tsan_rtl.h does not compile.
   - lib/sanitizer_common/sanitizer_symbolizer_win.cpp: a stack has the functions inlined at an address too
     (`AddInlinedFrames`, symbols.cpp).
   - lib/sanitizer_common/sanitizer_flag_parser.cpp: the colon after a drive's letter does not end an option's value.

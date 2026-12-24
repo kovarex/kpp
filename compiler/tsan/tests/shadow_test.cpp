@@ -1,6 +1,7 @@
 // The runtime's layout, and a reset while other threads touch the shadow memory.
 #define WIN32_LEAN_AND_MEAN
 #define NOGDI
+#define NOMINMAX
 #include <windows.h>
 #include <stdio.h>
 

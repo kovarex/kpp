@@ -3,7 +3,7 @@ specification's snippets it is ready for, whose own runner has no such runtime.
 
   python compiler/tsan/test.py --clang CLANG --kpp KPP [--starts N]
 
-CLANG is as build.py's, KPP a kpp.exe. --starts: how many times each kpp program runs in each configuration (100)."""
+CLANG is as build.py's, whose target is the one tested; KPP a kpp.exe. --starts: how many times each kpp program runs in each configuration (100)."""
 import argparse
 import concurrent.futures
 import os
@@ -15,7 +15,7 @@ import sys
 import build
 
 TESTS = build.HERE / 'tests'
-INSTRUMENT = ['--target=x86_64-w64-windows-gnu', '-O1', '-Wall', '-Werror', '-Xclang', '-fsanitize=thread', '-mllvm',
+INSTRUMENT = ['-O1', '-Wall', '-Werror', '-Xclang', '-fsanitize=thread', '-mllvm',
               '-tsan-handle-cxx-exceptions=0']
 LIBRARIES = ['-lpsapi', '-ldbghelp']
 
@@ -117,11 +117,12 @@ def main():
     parser.add_argument('--kpp', required=True, type=pathlib.Path)
     parser.add_argument('--starts', type=int, default=100)
     arguments = parser.parse_args()
-    out = build.HERE.parent / 'build' / 'tsan'
+    out = build.output_of(arguments.clang)
     if subprocess.run([sys.executable, build.HERE / 'build.py', '--clang', arguments.clang, '--out', out],
                       stdout=subprocess.DEVNULL).returncode:
         return 1
-    library = out / 'libkpp_tsan-x86_64-w64-windows-gnu.a'
+    library = build.library_in(out, arguments.clang)
+    target = 'windows' if build.is_msvc(arguments.clang) else 'windows-gnu'
     programs = out / 'tests'
     programs.mkdir(exist_ok=True)
 
@@ -173,9 +174,8 @@ def main():
             c_library = []
             if source.with_suffix('.c').exists():
                 c_library = ['--lib', programs / (source.stem + '.o')]
-                subprocess.run([arguments.clang, '--target=x86_64-w64-windows-gnu', '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]],
-                               check=True)
-            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, *c_library,
+                subprocess.run([arguments.clang, '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]], check=True)
+            subprocess.run([arguments.kpp, '--target', target, '--sanitize', 'thread', *mode, *c_library,
                             *(['--tests'] if is_test else []), '--exe', program, source], check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)

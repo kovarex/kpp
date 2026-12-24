@@ -132,7 +132,8 @@ int main(int count, char** arguments)
   numbers[99999] = 7;
   printf("%d %d %d\n", sum, numbers[9], numbers[99999]);
   numbers = kpp_tsan_realloc(numbers, 2 * sizeof(int));
-  printf("%d %d\n", numbers[1], kpp_tsan_realloc(numbers, 0) == NULL);
+  int second = numbers[1]; // (clang evaluates a call's arguments from the last to the first for msvc)
+  printf("%d %d\n", second, kpp_tsan_realloc(numbers, 0) == NULL);
   int* aligned = kpp_tsan__aligned_malloc(100, 256);
   aligned[24] = 5;
   aligned = kpp_tsan__aligned_realloc(aligned, 100000, 256);
@@ -148,7 +149,8 @@ int main(int count, char** arguments)
 
   SetLastError(42);
   kpp_tsan_free(kpp_tsan_malloc(1000000));
-  printf("%lu %d %d\n", GetLastError(), kpp_tsan_malloc((size_t)-100) == NULL, kpp_tsan_calloc((size_t)1 << 62, 8) == NULL);
+  DWORD error = GetLastError();
+  printf("%lu %d %d\n", error, kpp_tsan_malloc((size_t)-100) == NULL, kpp_tsan_calloc((size_t)1 << 62, 8) == NULL);
 
   // Blocks of one side freed by the other, over and over at the same addresses.
   for (int i = 0; i < 1000; ++i)

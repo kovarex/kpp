@@ -47,7 +47,17 @@ static Mutex endsMutex;               // of threadEnds, and held while ended thr
 alignas(ThreadEnds) static char threadEndsPlace[sizeof(ThreadEnds)];
 static ThreadEnds* threadEnds;
 
-void attachMainThread() { set_cur_thread(reinterpret_cast<ThreadState*>(mainThread)); }
+// msvc: runs the destructors of an ending thread's thread_local variables (kpp_tsan___tlregdtor).
+static DWORD threadLocalsSlot;
+
+static void NTAPI destroyThreadLocals(void* function) { reinterpret_cast<void (*)()>(function)(); }
+
+void attachMainThread()
+{
+  set_cur_thread(reinterpret_cast<ThreadState*>(mainThread));
+  // (before the C library has a slot of its own: slots end in their order, and a destructor may use the C library)
+  threadLocalsSlot = FlsAlloc(destroyThreadLocals);
+}
 
 static ThreadEnds& ends()
 {
@@ -248,4 +258,22 @@ SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForSingleObject(HANDLE handle, 
   SetLastError(error);
   return result;
 }
+
+#ifdef _MSC_VER
+int __tlregdtor(void (*function)());
+
+// The Visual C++ runtime runs a thread's thread_local destructors in its TLS callback, under the loader's lock: one that
+// waited there for a lock of the runtime's stopped the program when that lock's holder was loading dbghelp.dll for a
+// report. A fiber-local slot's callback runs before, without the loader's lock. The main thread's stay with exit(), which
+// runs them before the statics' destructors and without that lock.
+SANITIZER_INTERFACE_ATTRIBUTE int kpp_tsan___tlregdtor(void (*function)())
+{
+  if (currentThread() == reinterpret_cast<ThreadState*>(mainThread))
+    return __tlregdtor(function);
+  // (each module of kpp's registers the one function, which runs all of the thread's destructors)
+  void* const registered = FlsGetValue(threadLocalsSlot);
+  CHECK(!registered || registered == reinterpret_cast<void*>(function));
+  return FlsSetValue(threadLocalsSlot, reinterpret_cast<void*>(function)) ? 0 : -1;
+}
+#endif
 }

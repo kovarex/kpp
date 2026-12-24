@@ -110,6 +110,10 @@ void* kpp_tsan_CreateThread(void* attributes, u64 stackSize, void* start, void* 
 }
 __declspec(dllimport) u32 WaitForSingleObject(void* handle, u32 milliseconds);
 u32 kpp_tsan_WaitForSingleObject(void* handle, u32 milliseconds) { return WaitForSingleObject(handle, milliseconds); }
+#ifdef _MSC_VER
+int __tlregdtor(void (*function)(void));
+int kpp_tsan___tlregdtor(void (*function)(void)) { return __tlregdtor(function); }
+#endif
 
 void* malloc(u64 size);
 void* kpp_tsan_malloc(u64 size) { ++wrappedAllocations; return malloc(size); }

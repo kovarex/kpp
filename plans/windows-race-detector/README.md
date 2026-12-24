@@ -19,7 +19,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | 5 | [Heap](steps/05-heap.md) | 4 | done for windows-gnu on Windows 10 |
 | 6 | [Exceptions](steps/06-exceptions.md) | 4 | done for windows-gnu on Windows 10 |
 | 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | done for windows-gnu on Windows 10; not compared with a Linux run |
-| 8 | [Ship it](steps/08-ship.md) | 7 | not started |
+| 8 | [Ship it](steps/08-ship.md) | 7 | partly done: the runtime builds for msvc and passes the same snippets (item 3); items 1, 2 and 4 to 6 are left |
 | 9 | [Wider coverage](steps/09-wider-coverage.md) | 8 | not started |
 
 **Milestone 1** (steps 1 to 5): `sanitize_thread_data_race_is_reported.kpp` reports its race on Windows, and
