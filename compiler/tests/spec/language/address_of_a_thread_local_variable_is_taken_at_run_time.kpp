@@ -1,0 +1,31 @@
+// spec: a global or static local initialized with a thread_local variable's address has that of the thread that runs its initializer, C++ [expr.const] 13, [basic.start.dynamic]
+// found by a probe beside Blender's casted addresses: the pointer was the place where the program's file keeps the variable's first value
+thread_local i32 counter = 6;
+thread_local i32 many[] = {1, 2, 3};
+struct Holds
+{
+  i32* of;
+  i32 n;
+};
+i32* const own = &counter;
+i32* const element = &many[1];
+i32* first = many;
+Holds holds[] = {{&counter, 4}, {&many[2], 5}};
+i32& bound = counter;
+
+// The address of the thread's that runs the declaration first
+i32* firstAsker()
+{
+  static i32* const where = &counter;
+  return where;
+}
+
+i32 main()
+{
+  counter = 7;
+  std::println(own == &counter, ' ', element == many + 1, ' ', first == many, ' ', holds[0].of == &counter, ' ', holds[1].of == &many[2], ' ', &bound == &counter);
+  std::println(*own, ' ', *element, ' ', *first, ' ', *holds[0].of, ' ', *holds[1].of, ' ', bound);
+  std::Thread other([] { std::println(own == &counter, ' ', *own, ' ', counter, ' ', firstAsker() == &counter, ' ', *firstAsker()); });
+  other.join();
+  return 0;
+}

@@ -1,0 +1,26 @@
+// spec: a constexpr pointer holds neither an address cast to another pointer type nor that of a thread_local variable, C++ [expr.const] 5 and 13
+// found by a probe beside Blender's casted addresses, which are constant data where nothing asks for a constant
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:15: error: the constexpr variable of is no constant: a pointer to counter in the result, a thread_local variable, whose address is no constant
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:17: error: the constexpr variable own is no constant: a pointer to counter in the result, a thread_local variable, whose address is no constant
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:18: error: the constexpr variable handler is no constant: the compiler cannot evaluate `(Handler)&twice`
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:19: error: the constexpr variable bytes is no constant: the compiler cannot evaluate `reinterpret_cast<const u8*>(&number)`
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:20: error: the constexpr variable fixed is no constant: the compiler cannot evaluate `(i32*)16`
+// error: a_constexpr_pointer_that_a_cast_or_a_thread_makes_is_an_error.kpp:24: error: the constexpr variable local is no constant: the compiler cannot evaluate `(Handler)&twice`
+using Handler = void (*)();
+thread_local i32 counter = 6;
+i32 number = 5;
+i32 twice(i32 x) { return 2 * x; }
+struct Holds
+{
+  static constexpr const i32* of = &counter;
+};
+constexpr i32* own = &counter;
+constexpr Handler handler = (Handler)&twice;
+constexpr const u8* bytes = reinterpret_cast<const u8*>(&number);
+constexpr i32* fixed = (i32*)16;
+
+i32 main()
+{
+  static constexpr Handler local = (Handler)&twice;
+  return *own + *Holds::of + (handler == local) + bytes[0] + (fixed != nullptr);
+}

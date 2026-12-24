@@ -29,6 +29,12 @@ auto GlobalScope::Impl::constHooks() -> const ConstHooks*&
   return hooks;
 }
 
+auto GlobalScope::Impl::constStaticData() -> bool
+{
+  const ConstHooks* hooks = constHooks();
+  return hooks && hooks->data && hooks->mode == ConstMode::Fold && !constRequired && cachedLevels == 0;
+}
+
 auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
@@ -822,6 +828,14 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
   const Ty* vt = v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
   if (v.isPointer() && vt && vt->kind == TyKind::Pointer && vt->inner && types.unqualified(vt->inner) == want)
     return ConstValue::pointer(t, v.parts, v.i);
+  if (v.isCast() && vt && vt->kind == TyKind::Pointer && vt->inner)
+  {
+    // (`(Handler)&slot` given to a member of that type: the same pointer, as a const one, a void* or one without its noexcept)
+    const Ty* have = types.unqualified(vt->inner);
+    const bool function = want->kind == TyKind::Function && have->kind == TyKind::Function && (!want->isNoexcept() || have->isNoexcept()) &&
+                          types.withNoexcept(have, false) == types.withNoexcept(want, false);
+    return have == want || want->kind == TyKind::Void || function ? std::optional(ConstValue::cast(t, v.parts->front())) : std::nullopt;
+  }
   // A lambda with nothing in its brackets as a pointer to function ([expr.prim.lambda.closure] 8, a constant since C++17):
   // the address of the function the code generator makes of it (lambdaThunk), a target of no declaration owned by the
   // closure type, with the arguments of the template instance that made the closure, if one did (constClosure). Until
@@ -886,6 +900,26 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
   if (v.isObject() && vt && vt->kind == TyKind::Array && vt->inner && types.unqualified(vt->inner) == want)
     return ConstValue::pointer(t, v.parts, 0);
   return std::nullopt;
+}
+
+auto GlobalScope::Impl::constCastPointer(const ConstValue& v, const Ty* t) -> std::optional<ConstValue>
+{
+  // Until 2026-12-23 no value, so that a table of handlers (`{"open", (Handler)&open}`: every table of Python's methods, oneTBB's
+  // of the functions it looks for in a library) was filled at startup, and a global made before it read zeros.
+  const Ty* to = t && !t->isReference() ? types.unqualified(t) : nullptr;
+  if (!constStaticData() || !to || to->kind != TyKind::Pointer || !to->inner)
+    return std::nullopt;
+  const Ty* array = v.isObject() && v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  const ConstValue from = v.isCast()                                                ? v.parts->front()
+                        : array && array->kind == TyKind::Array && array->inner ? ConstValue::pointer(types.pointer(array->inner), v.parts, 0)
+                                                                                    : v;
+  const bool pointer = from.isPointer() || (from.isAddress() && from.target && !from.target->storage);
+  if (!pointer && !(from.kind == ConstValue::Kind::Int && from.i != 0))
+    return std::nullopt; // (an object of the evaluation itself, a class's object)
+  const Ty* own = pointer && from.type ? types.unqualified(types.stripRef(from.type)) : nullptr;
+  if (own && own->kind == TyKind::Pointer && own->inner && types.unqualified(own->inner) == types.unqualified(to->inner))
+    return constPointerTo(from, to); // (cast back to its own type)
+  return ConstValue::cast(to, from);
 }
 
 auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t) -> std::optional<ConstValue>
@@ -4969,7 +5003,8 @@ auto GlobalScope::Impl::constCastOf(Expr* e, const Ty* t, const TypeContext& ctx
   if (own && own->kind == TyKind::Class && t && !t->isReference() && types.unqualified(t)->isScalar())
     return constScalarFrom(*given, t, depth, true);
   constTemporary(e, given->value);
-  return constConverted(given->value, t);
+  std::optional<ConstValue> made = constConverted(given->value, t);
+  return made ? made : constCastPointer(given->value, t);
 }
 
 auto GlobalScope::Impl::constScalarInit(const Ty* t, Expr* init, bool direct, const TypeContext& ctx, int depth) -> std::optional<std::optional<ConstValue>>
@@ -9333,9 +9368,10 @@ auto GlobalScope::Impl::constAutomatic(const Decl* d) -> bool
 
 auto GlobalScope::Impl::constHeldAutomatic(const ConstValue& v, int depth) -> const Decl*
 {
-  if (v.isAddress() && v.target && !v.target->storage && constAutomatic(v.target->decl))
-    return v.target->decl;
-  if ((v.isObject() || v.isPointer()) && v.parts && depth < maxNestedLevels)
+  const Decl* named = v.isAddress() && v.target && !v.target->storage ? v.target->decl : nullptr;
+  if (named && (constAutomatic(named) || (named->kind == NodeKind::VariableDecl && (named->flags & DF_ThreadLocal))))
+    return named;
+  if ((v.isObject() || v.isPointer() || v.isCast()) && v.parts && depth < maxNestedLevels)
     for (const ConstValue& part : *v.parts)
       if (const Decl* d = constHeldAutomatic(part, depth + 1))
         return d;
@@ -9502,6 +9538,10 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         constAutomaticNamed() = true;
         return local;
       }
+      // Until 2026-12-23 the address of a thread_local variable was a constant: `i32* const p = &counter;` held where the program's
+      // file keeps its first value, a crash at the first use, and a constexpr one was no error.
+      if (d->flags & DF_ThreadLocal)
+        constAutomaticNamed() = true;
       ConstDesignated a;
       a.target.decl = d;
       a.target.owner = constInstanceOf(d, n->name, ctx, depth);
@@ -11924,7 +11964,7 @@ auto GlobalScope::Impl::constHeldStorage(const ConstValue& v, int depth) -> cons
     const ConstStorage* found = constStorageOf(v.target->storage);
     return found ? found : &unknown;
   }
-  if ((v.isObject() || v.isPointer()) && v.parts && depth < maxNestedLevels)
+  if ((v.isObject() || v.isPointer() || v.isCast()) && v.parts && depth < maxNestedLevels)
     for (const ConstValue& part : *v.parts)
       if (const ConstStorage* s = constHeldStorage(part, depth + 1))
         return s;
@@ -15066,7 +15106,8 @@ auto GlobalScope::Impl::keptCallKey(FunctionDecl* f, const std::vector<ConstValu
   key.push_back((exactLayoutOnly ? 1 : 0) |
                 (!hooks ? 0
                         : 2 | (hooks->mode == ConstMode::Required || constRequired ? 4 : 0) | (hooks->underlying ? 8 : 0) | (hooks->layout ? 16 : 0) |
-                              (hooks->offset ? 32 : 0) | (hooks->ran ? 64 : 0) | (hooks->read ? 128 : 0) | (hooks->variable ? 256 : 0)));
+                              (hooks->offset ? 32 : 0) | (hooks->ran ? 64 : 0) | (hooks->read ? 128 : 0) | (hooks->variable ? 256 : 0) |
+                              (constStaticData() ? 512 : 0)));
   if (fctx.subst)
     for (const Subst::Pair& p : fctx.subst->pairs)
     {
@@ -15184,6 +15225,8 @@ auto GlobalScope::Impl::keptCallKeyOf(const ConstValue& v, std::vector<uint64_t>
         key.push_back(i);
       return true;
     }
+    case ConstValue::Kind::Cast:
+      return parts();
   }
   return false;
 }
@@ -15209,6 +15252,7 @@ auto GlobalScope::Impl::keptCallResult(const ConstValue& v, int depth) -> bool
   switch (v.kind)
   {
     case ConstValue::Kind::Pointer:
+    case ConstValue::Kind::Cast:
       return false;
     case ConstValue::Kind::Address:
     case ConstValue::Kind::MemberPointer:
