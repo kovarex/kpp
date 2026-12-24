@@ -427,7 +427,7 @@ struct CLibrary
   std::String name;
   std::Vector<std::String> sources;   // files, or directories: every .c, .cc and .cpp under them, and in a
                                       // build for macOS every .m and .mm (Objective-C, Objective-C++)
-  std::Vector<std::String> excluded;  // files under those directories left out
+  std::Vector<std::String> excluded;  // files, or directories, under those directories left out
   std::Vector<std::String> includes;  // its include directories
   std::Vector<std::String> defines;   // NAME or NAME=VALUE
   std::Vector<std::String> prebuilt;  // .lib files used as they are, instead of sources

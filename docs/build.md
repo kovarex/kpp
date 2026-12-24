@@ -960,7 +960,8 @@ void build(Project& project)
   `-fsanitize=address`).
 - **A library's entries are a short list:** sources, excludes, includes, defines, prebuilt libraries, resources, the
   C++ standard, a precompiled or a prefix header and `objcArc`. It has no free-form flag, so its build stays readable
-  and the registry (library-registry.md, "C dependencies") can take the same list.
+  and the registry (library-registry.md, "C dependencies") can take the same list. `source` and `exclude` take a file or
+  a directory, for every source below it; an `exclude` of something that does not exist is an error.
 - **Other platforms.** A program built for another platform (its `--target`, build.kpp's or the command line's) has
   its C libraries built for that platform: clang for the target's triple with the target's sysroot (the program's
   `--sysroot`, else the one beside kpp), `-c -O2 -DNDEBUG -w -fno-stack-protector`, ELF objects and an archive
