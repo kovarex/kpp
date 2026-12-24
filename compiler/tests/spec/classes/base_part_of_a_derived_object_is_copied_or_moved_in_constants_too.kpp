@@ -1,0 +1,157 @@
+// spec: an object of a class made from one of a class derived from it is made by its copy or move constructor of the base part ([class.copy.ctor], [over.best.ics] 6), written, defaulted or implicit, whatever makes it; a constant expression gives what the program does
+// factorio: none; until 2026-12-22 the base part was taken bit by bit in constants, no constructor run, silently
+struct Log
+{
+  constexpr void add(i32 value) { this.digest = (this.digest * 31 + value) % 1000000007; }
+
+  i64 digest = 7;
+};
+
+struct Part
+{
+  constexpr Part(Log* log, i32 number) : log(log), number(number) {}
+  constexpr Part(const Part& other) : log(other.log), number(other.number + 100) { this.log->add(1000 + this.number); }
+
+  constexpr Part(Part&& other) : log(other.log), number(other.number + 300)
+  {
+    this.log->add(3000 + this.number);
+    other.number = 0;
+  }
+
+  constexpr ~Part() { this.log->add(5000 + this.number); }
+
+  Log* log = nullptr;
+  i32 number = 0;
+};
+
+struct Plain
+{
+  Part held;
+};
+
+struct Said
+{
+  constexpr Said(Log* log, i32 number) : held(log, number) {}
+  constexpr Said(const Said&) = default;
+  constexpr Said(Said&&) = default;
+
+  Part held;
+};
+
+struct FromPlain : Plain
+{
+  constexpr FromPlain(Log* log, i32 number) : Plain(Part(log, number)) {}
+};
+
+struct FromSaid : Said
+{
+  constexpr FromSaid(Log* log, i32 number) : Said(log, number) {}
+};
+
+template<typename Base>
+struct Around
+{
+  Base part;
+};
+
+template<typename Base>
+constexpr i32 numberOf(const Base& base) { return base.held.number; }
+template<typename Base, typename Derived>
+constexpr Base copyOf(Derived& derived) { return derived; }
+template<typename Base, typename Derived>
+constexpr Base movedOf(Derived& derived) { return std::move(derived); }
+
+constexpr i32 WAYS = 14;
+
+template<typename Base, typename Derived>
+constexpr i32 numberMade(i32 way, Log& log)
+{
+  Derived derived(&log, 1);
+  const Derived fixed(&log, 2);
+  switch (way)
+  {
+    case 0:
+      Base t = derived;
+      return t.held.number;
+    case 1:
+      Base t(fixed);
+      return t.held.number;
+    case 2:
+      Base t{std::move(derived)};
+      return t.held.number * 10 + derived.held.number;
+    case 3:
+      Base* t = new Base(derived);
+      const i32 number = t->held.number;
+      delete t;
+      return number;
+    case 4:
+      return static_cast<Base>(std::move(derived)).held.number;
+    case 5:
+      Around<Base> t{fixed};
+      return t.part.held.number;
+    case 6:
+      Around<Base> t{std::move(derived)};
+      return t.part.held.number;
+    case 7:
+      Base t[2] = {std::move(derived), fixed};
+      return t[0].held.number * 1000 + t[1].held.number;
+    case 8:
+      Base t = copyOf<Base, Derived>(derived);
+      return t.held.number;
+    case 9:
+      Base t = movedOf<Base, Derived>(derived);
+      return t.held.number;
+    case 10:
+      Base t = Derived(&log, 7);
+      return t.held.number;
+    case 11:
+      return Base(Derived(&log, 8)).held.number;
+    case 12:
+      Around<Base> t{Derived(&log, 9)};
+      return t.part.held.number;
+    default:
+      return numberOf<Base>(derived);
+  }
+}
+
+struct Answer
+{
+  i32 number = 0;
+  i64 digest = 0;
+};
+
+template<typename Base, typename Derived>
+constexpr Answer answer(i32 way)
+{
+  Log log;
+  Answer made;
+  made.number = numberMade<Base, Derived>(way, log);
+  made.digest = log.digest;
+  return made;
+}
+
+template<typename Base, typename Derived>
+constexpr std::Array<Answer, WAYS> all()
+{
+  std::Array<Answer, WAYS> made;
+  for (i32 way = 0; way < WAYS; ++way)
+    made[usize(way)] = answer<Base, Derived>(way);
+  return made;
+}
+
+constexpr std::Array<Answer, WAYS> PLAIN = all<Plain, FromPlain>();
+constexpr std::Array<Answer, WAYS> SAID = all<Said, FromSaid>();
+
+i32 main()
+{
+  for (i32 way = 0; way < WAYS; ++way)
+  {
+    const Answer plain = answer<Plain, FromPlain>(way);
+    const Answer said = answer<Said, FromSaid>(way);
+    const Answer& constant = PLAIN[usize(way)];
+    const Answer& saidConstant = SAID[usize(way)];
+    std::println(way, " ", plain.number, " ", plain.digest, " ", constant.number, " ", constant.digest);
+    std::println(way, " ", said.number, " ", said.digest, " ", saidConstant.number, " ", saidConstant.digest);
+  }
+  return 0;
+}

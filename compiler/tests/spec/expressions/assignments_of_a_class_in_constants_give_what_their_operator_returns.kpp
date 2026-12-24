@@ -1,0 +1,142 @@
+// spec: in a constant expression, as in the program, `a += b`, `a = b`, `++a` and `a++` of a class are the calls of the operators it declares: their result is what the operator returns, by reference that object itself, by value an object of its own, and `b` is given to it as its category says, an lvalue copied into a parameter by value and an object that ends moved ([over.ass], [over.inc])
+// factorio: none; until 2026-12-22 the result was the left operand whatever the operator returned, or no constant, and `b` was not copied, silently
+struct Log
+{
+  constexpr void add(i32 value) { this.sum = (this.sum + value * value) % 1000003; } // (whatever the order they end in)
+
+  i32 sum = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+  constexpr Text(const Text& other) : log(other.log), next(other.next), length(other.length + 100) { this.log->add(this.length); }
+
+  constexpr Text(Text&& other) : log(other.log), next(other.next), length(other.length + 300)
+  {
+    this.log->add(this.length);
+    other.length = 0;
+  }
+
+  constexpr ~Text() { this.log->add(this.length + 5000); }
+  constexpr Text& operator=(const Text&) = default;
+
+  constexpr Text& operator+=(Text other) &
+  {
+    this.length = this.length * 2 + other.length;
+    return this;
+  }
+
+  constexpr i32 operator+=(const Text& other) && { return this.length = this.length * 3 + other.length; }
+
+  constexpr Text operator-=(const Text& other)
+  {
+    this.length = this.length * 4 + other.length;
+    return Text(this.log, this.length + 1);
+  }
+
+  constexpr Text& operator*=(Text&& other)
+  {
+    this.length = this.length * 5 + other.length;
+    other.length = 1;
+    return *this.next;
+  }
+
+  template<typename T>
+  constexpr auto& operator/=(const T& other)
+  {
+    this.length = this.length * 6 + other.length;
+    return this.length;
+  }
+
+  constexpr const Text& operator++()
+  {
+    ++this.length;
+    return this;
+  }
+
+  constexpr i32 operator++(int) { return this.length++; }
+
+  Log* log = nullptr;
+  Text* next = nullptr;
+  i32 length = 0;
+};
+
+constexpr void operator%=(Text& a, Text b) { a.length = a.length * 7 + b.length; }
+constexpr i32 kind(Text& text) { return ++text.length; }
+constexpr i32 kind(const Text& text) { return text.length + 10000; }
+constexpr i32 kind(Text&& text) { return text.length + 20000; }
+
+constexpr i32 run(i32 way, Log& log)
+{
+  i32 result = 0;
+  Text one(&log, 1);
+  Text two(&log, 2);
+  Text three(&log, 3);
+  one.next = &three;
+  switch (way)
+  {
+    case 0:
+      result = kind(one += two);
+    case 1:
+      result = kind((one += two) += std::move(three));
+    case 2:
+      result = std::move(one) += two;
+    case 3:
+      result = kind(one -= two);
+    case 4:
+      result = (one -= two).length;
+    case 5:
+      result = kind(one *= std::move(two));
+    case 6:
+      (one *= std::move(two)) = two;
+    case 7:
+      (one /= two) += 5;
+      result = (one /= two);
+    case 8:
+      result = kind(++one);
+    case 9:
+      result = one++ * 10 + 1;
+    case 10:
+      one %= two;
+      one %= Text(&log, 4);
+    case 11:
+      auto made = (one += two);
+      auto moved = (one -= two);
+      auto& refers = (one += two);
+      refers.length = made.length + moved.length;
+    case 12:
+      one += (two += three);
+      one = two = three;
+    case 13:
+      Text list[2] = {one += two, one -= two};
+      result = list[0].length * 3 + list[1].length;
+    default:
+      auto change = [&]() -> decltype(auto) { return (one += two); };
+      change().length = 9;
+  }
+  return ((result * 31 + one.length) * 31 + two.length * 7 + three.length) % 1000003;
+}
+
+constexpr i32 made(i32 way)
+{
+  Log log;
+  const i32 result = run(way, log);
+  return (result * 31 + log.sum) % 1000003;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 15>());
+  return 0;
+}

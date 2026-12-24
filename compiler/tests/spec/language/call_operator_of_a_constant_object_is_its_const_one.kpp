@@ -1,0 +1,80 @@
+// spec: a member that is called is part of the object it is called through: in a const member function `this.part(1)` runs the `operator()` that is const, as `this.part[1]` and `this.part.call()` run the const ones, and through a mutable object the one that is not ([expr.ref] 6, [over.call.object])
+// factorio: none; until 2026-12-22 the call ran the one that is not const, which could change a const object, silently
+struct Counter
+{
+  constexpr i32 operator()(i32 step) { return this.count = this.count + step; }
+  constexpr i32 operator()(i32 step) const { return 1000 + this.count + step; }
+  constexpr i32 operator[](i32 step) { return this.count = this.count + step; }
+  constexpr i32 operator[](i32 step) const { return 1000 + this.count + step; }
+
+  i32 count = 0;
+};
+
+struct Shared
+{
+  Counter counter;
+  mutable Counter cache;
+};
+
+struct Owner
+{
+  constexpr i32 called() { return this.part(1) + this.parts[1](2); }
+  constexpr i32 called() const { return this.part(1) + this.parts[1](2); }
+  constexpr i32 indexed() const { return this.part[1] + this.parts[1][2]; }
+  constexpr i32 inside() const { return this.shared.counter(3) + this.shared.cache(4); }
+  constexpr i32 throughPointer() const { return (*this.pointer)(5); }
+  constexpr i32 throughReference() const { return this.reference(6); }
+
+  Counter part;
+  Counter parts[2];
+  Shared shared;
+  Counter* pointer = nullptr;
+  Counter& reference;
+};
+
+template<typename T>
+constexpr i32 called(T& object)
+{
+  i32 sum = object.part(1);
+  sum = sum * 3 + (object.part)(1);
+  return sum * 3 + (&object)->part(1);
+}
+
+constexpr i32 inClosure(Counter counter)
+{
+  auto constant = [counter] { return counter(1); };
+  auto changing = [counter]() mutable { return counter(1); };
+  return constant() + changing();
+}
+
+constexpr i32 answers()
+{
+  Counter other;
+  Owner owner{.pointer = &other, .reference = other};
+  const Owner& constant = owner;
+  i32 sum = constant.called();
+  sum = sum * 3 + constant.indexed();
+  sum = sum * 3 + constant.inside();
+  sum = sum * 3 + constant.throughPointer();
+  sum = sum * 3 + constant.throughReference();
+  sum = sum * 3 + called(constant);
+  sum = sum * 3 + owner.part.count + owner.parts[1].count + owner.shared.counter.count; // nothing changed yet
+  sum = sum * 3 + owner.shared.cache.count + other.count;
+  sum = sum * 3 + owner.called();
+  sum = sum * 3 + called(owner);
+  sum = sum * 3 + inClosure(other);
+  return sum * 10 + owner.part.count;
+}
+
+constexpr i32 CONSTANT = answers();
+
+i32 main()
+{
+  std::println(CONSTANT, " ", answers());
+  Counter other;
+  const Owner owner{.pointer = &other, .reference = other};
+  std::println(owner.called(), " ", owner.indexed(), " ", owner.inside(), " ", owner.throughPointer());
+  std::println(owner.throughReference(), " ", called(owner), " ", owner.part.count, " ", owner.shared.cache.count);
+  std::println(other.count, " ", inClosure(other));
+  return 0;
+}

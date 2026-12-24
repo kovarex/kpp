@@ -1,0 +1,130 @@
+// spec: a constructor whose first parameter is a reference to its own class, its others all with default arguments, is a copy or move constructor ([class.copy.ctor] 1), and makes every copy and move: a variable's, an argument's, a result's, a member's and a base's of an implicit one, an array element's, a capture's and one of `new`, at compile time as at run time
+// factorio: none; until 2026-12-22 all but `Tile t(a);` copied the object member by member, silently
+struct Tile
+{
+  constexpr Tile(i32 number) : number(number) {}
+  constexpr Tile(const Tile& other, i32 add = 100) : number(other.number + add) {}
+  constexpr Tile(Tile&& other, i32 add = 200, bool empties = true) : number(other.number + add)
+  {
+    if (empties)
+      other.number = 0;
+  }
+
+  i32 number = 0;
+};
+
+struct Pair
+{
+  Tile left;
+  Tile right;
+};
+
+struct Marked : Tile
+{
+  constexpr Marked(i32 number) : Tile(number) {}
+};
+
+struct Kept
+{
+  constexpr Kept(const Tile& tile) : tile(tile) {}
+
+  Tile tile;
+};
+
+constexpr i32 WAYS = 16;
+
+constexpr i32 numberOf(Tile tile) { return tile.number; }
+constexpr Tile copyOf(const Tile& tile) { return tile; }
+
+constexpr i32 run(i32 way)
+{
+  Tile a(1);
+  if (way == 0)
+  {
+    Tile t = a;
+    return t.number * 1000 + a.number;
+  }
+  if (way == 1)
+  {
+    Tile t = std::move(a);
+    return t.number * 1000 + a.number;
+  }
+  if (way == 2)
+  {
+    Tile t{a};
+    return t.number;
+  }
+  if (way == 3)
+    return numberOf(a);
+  if (way == 4)
+    return numberOf(std::move(a)) * 1000 + a.number;
+  if (way == 5)
+    return copyOf(a).number;
+  Pair pair{Tile(3), Tile(4)};
+  if (way == 6)
+  {
+    Pair t = pair;
+    return t.left.number * 1000 + t.right.number;
+  }
+  if (way == 7)
+  {
+    Pair t = std::move(pair);
+    return t.left.number * 1000 + t.right.number + pair.left.number;
+  }
+  if (way == 8)
+  {
+    Pair t{a, std::move(a)};
+    return t.left.number * 1000 + t.right.number;
+  }
+  Marked marked(5);
+  if (way == 9)
+  {
+    Marked t = marked;
+    return t.number;
+  }
+  if (way == 10)
+  {
+    Tile t = std::move(marked);
+    return t.number * 1000 + marked.number;
+  }
+  if (way == 11)
+    return Kept(a).tile.number;
+  if (way == 12)
+  {
+    Tile tiles[2] = {a, std::move(a)};
+    return tiles[0].number * 1000 + tiles[1].number;
+  }
+  if (way == 13)
+  {
+    auto f = [a] { return a.number; };
+    auto g = f;
+    return f() * 1000 + g();
+  }
+  if (way == 14)
+  {
+    auto* t = new Tile(a);
+    const i32 number = t->number;
+    delete t;
+    return number;
+  }
+  auto [left, right] = pair;
+  return left.number * 1000 + right.number;
+}
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> numbers = {};
+  for (i32 way = 0; way < WAYS; ++way)
+    numbers[way] = run(way);
+  return numbers;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  const std::Array<i32, WAYS> numbers = all();
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", numbers[way], " ", CONSTANTS[way]);
+  return 0;
+}

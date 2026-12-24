@@ -1,0 +1,57 @@
+// spec: a class that holds an array of objects with virtual functions is copied and moved element by element, each of its own class
+// factorio: none; until 2026-12-22 the back end refused it: "use of undefined value '@vtable.Shape'"
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) {}
+  virtual i32 area() const { return this.size; }
+
+  std::String name = "shape";
+  i32 size = 0;
+};
+
+class Square : public Shape
+{
+public:
+  Square() : Shape(2) {}
+  virtual i32 area() const override { return this.size * this.size; }
+};
+
+struct Board
+{
+  Square squares[9];
+  std::String text = "board";
+};
+
+struct Game
+{
+  Board first;
+  Board second;
+};
+
+i32 areaOfCopy(const Board& board)
+{
+  Board copy = board;
+  const Shape& shape = copy.squares[8];
+  return shape.area();
+}
+
+i32 areaOfMoved(Game game)
+{
+  Game moved = std::move(game);
+  const Shape& shape = moved.second.squares[4];
+  return shape.area();
+}
+
+i32 main()
+{
+  Game game;
+  game.second.squares[4].size = 5;
+  std::println(areaOfCopy(game.first), " ", areaOfMoved(game));
+  std::Vector<Board> boards;
+  boards.push_back(game.first);
+  boards.push_back(game.second);
+  const Shape& shape = boards[1].squares[4];
+  std::println(shape.area(), " ", boards[1].squares[4].name, " ", boards[0].text);
+  return 0;
+}

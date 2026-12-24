@@ -1,0 +1,78 @@
+// spec: `[&held = value]` declares `auto& held = value` ([expr.prim.lambda.capture] 6), so of a const object, or of a copy that a lambda around it holds as const, a reference to const, a pack's `[&... held = values]` as well
+// factorio: none; until 2026-12-22 it was one to an object that is not const: what the lambda called took `Text&`, and writing through it changed the constant, silently
+struct Text
+{
+  i32 length = 3;
+};
+
+constexpr i32 kindOf(Text&) { return 1; }
+constexpr i32 kindOf(const Text&) { return 2; }
+
+const Text GLOBAL;
+
+struct Holder
+{
+  constexpr i32 kinds() { return [&held = this.text] { return kindOf(held); }(); }
+  constexpr i32 kinds() const { return [&held = this.text] { return kindOf(held); }(); }
+
+  Text text;
+};
+
+template<typename... Ts>
+constexpr i32 kindsOf(Ts&... values)
+{
+  return [&... held = values] { return ((kindOf(held) * 10) + ...); }();
+}
+
+constexpr i32 seen(i32 way, const Text parameter)
+{
+  const Text fixed;
+  Text changing;
+  const Text& named = changing;
+  const Holder holder;
+  Holder own;
+  switch (way)
+  {
+    case 0:
+      return [&held = fixed] { return kindOf(held); }();
+    case 1:
+      return [&held = changing] { return kindOf(held); }();
+    case 2:
+      return [&held = named] { return kindOf(held); }();
+    case 3:
+      return [&held = parameter](auto) { return kindOf(held); }(0);
+    case 4:
+      return [&held = holder.text] { return kindOf(held); }() * 10 + [&held = own.text] { return kindOf(held); }();
+    case 5:
+      return holder.kinds() * 10 + own.kinds();
+    case 6:
+      return [changing] { return [&held = changing] { return kindOf(held); }(); }();
+    case 7:
+      return [changing]() mutable { return [&held = changing] { return kindOf(held); }(); }();
+    case 8:
+      return kindsOf(changing, fixed) + kindsOf(fixed, named);
+    default:
+      [&held = changing] { held.length = 9; }();
+      return changing.length;
+  }
+}
+
+constexpr i32 WAYS = 10;
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> made;
+  for (i32 way = 0; way < WAYS; ++way)
+    made[usize(way)] = seen(way, Text());
+  return made;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  std::println([&held = GLOBAL] { return kindOf(held); }());
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", seen(way, Text()), " ", CONSTANTS[usize(way)]);
+  return 0;
+}

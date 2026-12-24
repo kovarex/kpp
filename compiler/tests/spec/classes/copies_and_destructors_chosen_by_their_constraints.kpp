@@ -1,0 +1,78 @@
+// spec: of a class template's copy constructors, move constructors and destructors with a requires clause, the eligible ones are those whose constraints the instance satisfies, and of two of one kind the more constrained is the one ([class.copy.ctor], [class.dtor] 4, [special] 6), wherever the instance is copied, moved or destroyed
+// factorio: none; until 2026-12-22 the one written last was run, whatever its constraints, silently
+template<typename T>
+concept Small = sizeof(T) <= 4;
+template<typename T>
+concept Tiny = Small<T> && sizeof(T) == 1;
+
+template<typename T>
+struct Box
+{
+  constexpr Box(i32* log, i32 number) : log(log), number(number) {}
+  constexpr Box(const Box& other) requires Small<T> : log(other.log), number(other.number + 100) {}
+  constexpr Box(const Box& other) requires Tiny<T> : log(other.log), number(other.number + 200) {}
+  constexpr Box(const Box& other) : log(other.log), number(other.number + 300) {}
+  constexpr Box(Box&& other) requires (!Small<T>) : log(other.log), number(other.number + 400) {}
+  constexpr ~Box() requires Tiny<T> { *this.log = *this.log * 10 + 1; }
+  constexpr ~Box() { *this.log = *this.log * 10 + 3; }
+  constexpr ~Box() requires Small<T> { *this.log = *this.log * 10 + 2; }
+
+  i32* log = nullptr;
+  i32 number = 0;
+};
+
+template<typename T>
+struct Around
+{
+  Box<T> held;
+};
+
+template<typename T>
+constexpr i32 numberOf(Box<T> box) { return box.number; }
+
+struct Answer
+{
+  i32 copied = 0;
+  i32 moved = 0;
+  i32 given = 0;
+  i32 around = 0;
+  i32 destroyed = 0;
+};
+
+template<typename T>
+constexpr Answer run()
+{
+  Answer answer;
+  {
+    Box<T> box(&answer.destroyed, 1);
+    Box<T> copy = box;
+    Box<T> moved = std::move(box);
+    Around<T> around{Box<T>(&answer.destroyed, 2)};
+    Around<T> other = around;
+    answer.copied = copy.number;
+    answer.moved = moved.number;
+    answer.given = numberOf<T>(box);
+    answer.around = other.held.number;
+  }
+  return answer;
+}
+
+template<typename T>
+constexpr Answer ANSWER = run<T>();
+
+template<typename T>
+void show()
+{
+  const Answer a = run<T>();
+  const Answer& c = ANSWER<T>;
+  std::println(a.copied, " ", a.moved, " ", a.given, " ", a.around, " ", a.destroyed);
+  std::println(c.copied, " ", c.moved, " ", c.given, " ", c.around, " ", c.destroyed);
+}
+
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<i64>();
+  return 0;
+}
