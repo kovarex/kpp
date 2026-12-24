@@ -3039,8 +3039,11 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
 
     const ConstHooks* saved = Impl::constHooks();
   };
+  if (!file)
+    file = context ? context->file : nullptr;
+  const bool inContext = context && file == context->file;
   typename Impl::DeclContext dc;
-  impl->declContextFor(context, dc);
+  impl->declContextFor(context, dc, inContext ? e->token : UINT32_MAX);
   if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
   if (context && context->kind == NodeKind::EnumDecl)
@@ -3051,30 +3054,8 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
   for (const Subst::Pair& p : s.pairs)
     if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  if (!file)
-    file = context ? context->file : nullptr;
-  if (context && context->kind == NodeKind::FunctionDecl && file == context->file)
-  {
-    if (Stmt* body = static_cast<FunctionDecl*>(context)->body; body && body->token < e->token && (!context->endToken || e->token < context->endToken))
-      impl->collectVisibleLocalAliases(body, e->token, dc.params, 0, Impl::elementMarkAround(context));
-    else
-      impl->collectInitializerLambdaAliases(static_cast<FunctionDecl*>(context), e->token, dc.params, Impl::elementMarkAround(context));
-  }
-  if (context && file == context->file)
-  {
-    // In a lambda's body (the closure as the context): the function around it (its body, or its constructor initializer
-    // the lambda is in), then the body.
-    for (Decl* p = context->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(context)->isClosure ? context->parent : nullptr; p; p = p->parent)
-      if (p->kind == NodeKind::FunctionDecl)
-      {
-        if (Stmt* body = static_cast<FunctionDecl*>(p)->body; body && body->token < e->token && (!p->endToken || e->token < p->endToken))
-          impl->collectVisibleLocalAliases(body, e->token, dc.params, 0, Impl::elementMarkAround(context));
-        else
-          impl->collectInitializerLambdaAliases(static_cast<FunctionDecl*>(p), e->token, dc.params, Impl::elementMarkAround(context));
-        break;
-      }
-    impl->collectLambdaBodyAliases(context, e->token, dc.params);
-  }
+  if (inContext)
+    impl->collectLambdaBodyAliases(context, e->token, dc.params); // (in a lambda's body, the closure as the context)
   typename Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   typename Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   if (!args.elementPacks.empty())
@@ -3194,8 +3175,14 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 template<typename Use>
 auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use)
 {
+  // What the functions around t declare before it is in sight there too (`nl::min()` after `using nl = Limits<T1>;`,
+  // `List::forEach` after `using List = TypeList<int, Small>;`, a lambda's parameter `const Layers::value_type&` with `using
+  // Layers = ...;` in the function around the lambda), as the walk had it as locals, and hides any other declaration of the
+  // name (the library's List): each function's outside what a class in it declares. Until 2026-12-23 all of them were
+  // searched before the classes' own: `using Item = Box<T>; struct Deeper : Item {};` in a class of a function that has an
+  // `Item` too had the function's for a base, "a base class whose type is unknown".
   Impl::DeclContext dc;
-  impl->declContextFor(context, dc);
+  impl->declContextFor(context, dc, t ? t->token : UINT32_MAX);
   // A type written inside a class (`super` in `using super::super;`, the base initializer of an
   // inherited constructor): its members and the injected names of its bases are in scope.
   if (inClass && context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
@@ -3208,26 +3195,8 @@ auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& 
   for (const Subst::Pair& p : s.pairs)
     if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  // A type written in the function's body (`nl::min()` after `using nl = Limits<T1>;`, `List::forEach`
-  // after `using List = TypeList<int, Small>;`): the body's aliases in scope there, which the walk
-  // had as locals and which hide any other declaration of their name (the library's List).
-  // Those of the functions it is nested in too (a lambda's parameter `const Layers::value_type&`
-  // with `using Layers = ...;` in the function around the lambda), outermost first, so that an
-  // inner alias hides an outer one of its name.
   if (t)
-  {
-    // (A constructor's also when t is in a lambda of its initializers, which are before its body.)
-    std::vector<FunctionDecl*> around;
-    for (Decl* p = context; p; p = p->parent)
-      if (p->kind == NodeKind::FunctionDecl)
-        around.push_back(static_cast<FunctionDecl*>(p));
-    for (size_t i = around.size(); i-- > 0;)
-      if (Stmt* body = around[i]->body; body && body->token < t->token && (!around[i]->endToken || t->token < around[i]->endToken))
-        impl->collectVisibleLocalAliases(body, t->token, dc.params, 0, Impl::elementMarkAround(context));
-      else
-        impl->collectInitializerLambdaAliases(around[i], t->token, dc.params, Impl::elementMarkAround(context));
     impl->collectLambdaBodyAliases(context, t->token, dc.params); // innermost: they hide the function's
-  }
   ParsedFile* file = context ? context->file : nullptr;
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
@@ -3302,7 +3271,7 @@ Decl* GlobalScope::primaryTemplateOf(ClassDecl* spec)
 std::optional<bool> GlobalScope::typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args)
 {
   Impl::DeclContext dc;
-  impl->declContextFor(context, dc);
+  impl->declContextFor(context, dc, e->token);
   const NamePart* trait = impl->boolTraitPart(e->name, dc.scope, &dc.params, 0);
   if (!trait)
     return std::nullopt;

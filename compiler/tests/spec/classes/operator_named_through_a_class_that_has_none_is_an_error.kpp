@@ -1,0 +1,49 @@
+// spec: an operator named through a class, a namespace or alone that declares none of it is an error, as any other name's: `Base::operator+(other)`, `&Plain::operator-`, `operator/(a, b)`
+// found by Eigen's assignment of blocks made small: naming an operator that the class does not have ended the compiler
+// error: Plain has no member 'operator*'
+// error: Plain has no member 'operator/'
+// error: Plain has no member 'operator%'
+// error: Only is only declared (no definition in the program): it has no member 'operator+'
+// error: Id<float> has no member 'operator<<'
+// error: Id is a class template: its member is named through an instance, Id<...>::operator>>
+// error: 'math::operator&' is not declared
+// error: 'operator|' is not declared
+// error: '::operator^' is not declared
+template<typename X, bool wide = true> struct Impl { i32 v = 0; };
+template<typename X> struct Impl<X, true> { i32 w = 0; };
+template<typename X> struct Block : Impl<X>
+{
+  typedef Impl<X> Base;
+  i32 one(const Block &other) { return Base::operator+(other); }
+};
+template<typename X> struct Second : Impl<X>
+{
+  typedef Impl<X> Base;
+  i32 one() { return i32(&Base::operator- == nullptr); }
+};
+struct Plain
+{
+  i32 value = 1;
+  i32 one(const Plain &other) { return Plain::operator*(other); }
+};
+struct Only;
+template<typename T> struct Id { T v = {}; };
+namespace math { struct V { i32 x = 1; }; }
+enum class Kind { a };
+i32 member(const Plain &a) { return a.operator/(a); }
+i32 address() { return i32(&Plain::operator% == nullptr); }
+i32 ofIncomplete(const Plain &a) { return Only::operator+(a); }
+i32 ofInstance(const Plain &a) { return Id<f32>::operator<<(a); }
+i32 ofTemplate(const Plain &a) { return Id::operator>>(a); }
+i32 ofNamespace(const math::V &a) { return math::operator&(a, a); }
+i32 alone(const math::V &a) { return operator|(a, a); }
+i32 atTop(const math::V &a) { return ::operator^(a, a); }
+template<typename T> i32 inTemplate(const T &a) { return T::operator~(a); }
+template<typename T> i32 aloneInTemplate(const T &a) { return operator!(a); }
+i32 main()
+{
+  Block<i32> a;
+  Second<i32> b;
+  Plain c;
+  return a.one(a) + b.one() + c.one(c) + inTemplate(c) + aloneInTemplate(c);
+}

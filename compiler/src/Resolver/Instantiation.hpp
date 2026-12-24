@@ -464,7 +464,9 @@
     LocalStack params = LocalStack::unknown();
     Scope* scope;
   };
-  void declContextFor(Decl* d, DeclContext& out);
+  // (at: a token of d's code whose names are asked for, so that what the functions around it, d too when it is one, declare
+  // before it is in sight as well)
+  void declContextFor(Decl* d, DeclContext& out, uint32_t at = UINT32_MAX);
   // The class (or the kpp enum) whose member f, defined outside it, is: what f's parameters and body are in. Null for a
   // function defined in its class and for a namespace's.
   Scope* classAroundCode(FunctionDecl* f);

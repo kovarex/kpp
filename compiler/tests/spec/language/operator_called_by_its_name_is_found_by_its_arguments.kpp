@@ -1,0 +1,38 @@
+// spec: an operator called by its name, `operator+(a, b)`, is looked up as any function is: in the namespaces of its arguments too, a class's friends among them ([basic.lookup.argdep])
+// found by a test of operators named through their classes: `operator+(a, b)` of a namespace's class was "a call that did not resolve"
+namespace math
+{
+  struct V
+  {
+    i32 x = 1;
+    constexpr V operator*(i32 by) const { return V{this.x * by}; }
+    friend constexpr V operator/(V a, i32 by) { return V{a.x / by}; }
+  };
+  constexpr V operator+(V a, V b) { return V{a.x + b.x}; }
+  constexpr V operator-(V a) { return V{-a.x}; }
+  constexpr bool operator==(V a, V b) { return a.x == b.x; }
+}
+template<typename T> struct Box
+{
+  T x = {};
+  friend constexpr Box operator+(Box a, Box b) { return Box{T(a.x + b.x)}; }
+};
+template<typename T> constexpr T sum(T a, T b) { return operator+(a, b); }
+struct Global { i32 x = 1; };
+constexpr Global operator+(Global a, Global b) { return Global{a.x + b.x + 100}; }
+i32 main()
+{
+  math::V a{30};
+  math::V b{4};
+  math::V c = operator+(a, b);
+  math::V d = operator-(c);
+  math::V e = math::operator+(c, d);
+  std::println(c.x, " ", d.x, " ", e.x, " ", operator==(a, a), " ", operator==(a, b));
+  std::println(operator/(a, 2).x, " ", a.operator*(3).x, " ", a.math::V::operator*(4).x);
+  std::println(sum(a, b).x, " ", sum(Box<i16>{1}, Box<i16>{2}).x, " ", sum(Global{}, Global{}).x, " ", operator+(Global{}, Global{}).x, " ", ::operator+(Global{}, Global{}).x);
+  constexpr math::V k = operator+(math::V{1}, operator-(math::V{8}));
+  constexpr math::V m = operator/(math::V{80}, 4);
+  constexpr i32 n = sum(Box<i32>{4}, Box<i32>{5}).x;
+  static_assert(operator==(math::V{3}, math::V{3}));
+  std::println(k.x, " ", m.x, " ", n);
+}
