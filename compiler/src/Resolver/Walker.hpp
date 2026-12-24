@@ -2757,11 +2757,9 @@
     {
       if (inst->state.load(std::memory_order_acquire) != 2)
       {
-        if (inst->owner == std::this_thread::get_id())
+        if (!waitBuilt(inst->state, inst->owner))
           return nullptr; // the lambda calling itself through a capture
         ++instWaits;
-        for (int seen = inst->state.load(std::memory_order_acquire); seen != 2; seen = inst->state.load(std::memory_order_acquire))
-          inst->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
       }
       if (body)
         *body = inst->lambda;
@@ -3165,13 +3163,8 @@
     InstanceRecord* record = claimInstance(key, s, nullptr, producer);
     if (!producer)
     {
-      if (record->state.load(std::memory_order_acquire) != 2)
-      {
-        if (record->owner == std::this_thread::get_id())
-          return e; // (its own expression, while this thread types the copy)
-        for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
-          record->state.wait(seen, std::memory_order_acquire);
-      }
+      if (!waitBuilt(record->state, record->owner))
+        return e; // (its own expression, while this thread types the copy)
       return record->init ? record->init : e;
     }
     record->constant = true;

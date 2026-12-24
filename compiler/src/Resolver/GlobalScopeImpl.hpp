@@ -31,6 +31,7 @@
 #include <tuple>
 #include <thread>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 #if defined(_WIN32)
@@ -50,6 +51,47 @@ inline void markBuilt(std::atomic<int>& state)
   state.store(2, std::memory_order_release);
   std::atomic_thread_fence(std::memory_order_seq_cst);
   state.notify_all();
+}
+
+// The wait for such a state, which the thread builder is building. False, at once, where the wait would never end: that thread
+// waits itself, or a thread it waits for does, for what this one builds. The asker answers then as it answers a thread that asks
+// for what it is building itself, which is what one thread alone meets here. Until 2026-12-24 it waited: `auto even(i32 n)` and
+// `auto odd(i32 n)` that call each other, their results asked for by two files at the same time, and the build never ended, for
+// a small program of four files 7 times in 60 (spec language/functions_that_deduce_their_results_from_each_other).
+inline bool waitBuilt(const std::atomic<int>& state, const std::atomic<std::thread::id>& builder)
+{
+  if (state.load(std::memory_order_acquire) == 2)
+    return true;
+  struct Wait
+  {
+    const std::atomic<int>* state;
+    const std::atomic<std::thread::id>* builder;
+  };
+  static std::mutex mutex;
+  static std::unordered_map<std::thread::id, Wait> waits; // what each waiting thread waits for
+  const std::thread::id self = std::this_thread::get_id();
+  {
+    // (A waiting thread waits for one state, which one thread builds: the way from here ends at a thread that works, or here.
+    // The last thread of such a circle finds it, as the others have told what they wait for.)
+    std::lock_guard lock(mutex);
+    Wait next{&state, &builder};
+    while (next.state->load(std::memory_order_acquire) != 2)
+    {
+      const std::thread::id by = next.builder->load(std::memory_order_acquire);
+      if (by == self)
+        return false;
+      auto it = waits.find(by);
+      if (it == waits.end())
+        break;
+      next = it->second;
+    }
+    waits[self] = {&state, &builder};
+  }
+  for (int seen = state.load(std::memory_order_acquire); seen != 2; seen = state.load(std::memory_order_acquire))
+    state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
+  std::lock_guard lock(mutex);
+  waits.erase(self);
+  return true;
 }
 
 enum class ScopeKind : uint8_t { Namespace, Class, Enum };

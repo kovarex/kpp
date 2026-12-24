@@ -991,14 +991,9 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     markBuilt(cls->baseState);
     return;
   }
-  // Another thread is resolving; if it is us (a cycle through aliases), give up on bases.
-  if (cls->baseResolver == std::this_thread::get_id())
-  {
+  // Another thread is resolving; if it is us (a cycle through aliases), or it waits for us, give up on bases.
+  if (!waitBuilt(cls->baseState, cls->baseResolver))
     ++lookupCuts;
-    return;
-  }
-  for (int seen = cls->baseState.load(std::memory_order_acquire); seen != 2; seen = cls->baseState.load(std::memory_order_acquire))
-    cls->baseState.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
 }
 
 auto GlobalScope::Impl::breakBaseCycles(const std::unordered_set<Scope*>& scopes) -> void

@@ -3718,11 +3718,9 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         checkDemandedMember(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(inst->of)), inst->memberOf, inst); // a member a use queued (demandMember)
         return inst->deducedReturn;
       }
-      if (inst->owner.load() == std::this_thread::get_id())
+      if (!waitBuilt(inst->state, inst->owner))
         return nullptr; // Recursive auto function (a queued check is no thread's: taken over by another, it is waited for).
       ++impl.instWaits;
-      for (int seen = inst->state.load(std::memory_order_acquire); seen != 2; seen = inst->state.load(std::memory_order_acquire))
-        inst->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
     }
     return inst->deducedReturn;
   }

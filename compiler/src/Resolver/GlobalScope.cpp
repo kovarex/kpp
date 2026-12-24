@@ -3758,9 +3758,7 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   InstanceRecord* record = claimInstance(f, subst, thisType, producer);
   if (!producer)
   {
-    if (record->owner != std::this_thread::get_id()) // (else asked for again while being typed: what exists so far)
-      for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
-        record->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
+    waitBuilt(record->state, record->owner); // (asked for again while being typed: what exists so far)
     return record;
   }
   RecordInto into(&record->deps); // what typing the instance reads is its own
@@ -4232,10 +4230,8 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     into.emplace(&record->deps);
   if (!producer)
   {
-    if (record->state.load(std::memory_order_acquire) != 2 && record->owner != std::this_thread::get_id())
-      for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
-        record->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
-    if (checked && lambda && record->init && record->state.load(std::memory_order_acquire) == 2)
+    const bool built = waitBuilt(record->state, record->owner);
+    if (checked && lambda && record->init && built)
       check(record->init); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
   }

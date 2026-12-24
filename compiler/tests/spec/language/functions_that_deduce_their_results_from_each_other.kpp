@@ -1,0 +1,64 @@
+// spec: Functions with a deduced result (`auto`) may call each other: the result of each is what its first return statement gives. So may
+// spec: function templates and lambdas, and it does not matter which files ask for them, nor in which order kpp comes to them.
+// spec: (Until 2026-12-24 a build could wait for ever: the thread that had begun with even<3> waited for the type of odd<3>, and the one
+// spec: that had begun with odd<3> for the type of even<3>. Which one a build began with was up to its threads, 9 of 60 builds of a
+// spec: program with one such pair never ended; here three files ask for 48 pairs and as many rings of three.)
+i32 main()
+{
+  std::println("", even<0>(7), " ", odd<0>(7), " ", one<0>(7), " ", two<0>(7), " ", three<0>(7));
+  std::println("", EVEN(7), " ", ODD(7));
+  std::println("", evens(4), " ", odds(4), " ", ones(4), " ", twos(4));
+  return 0;
+}
+
+// The N of each pair makes it a pair of its own.
+template<i32 N>
+auto even(i32 n)
+{
+  if (n <= 0)
+    return n == 0;
+  return odd<N>(n - 1);
+}
+
+template<i32 N>
+auto one(i32 n)
+{
+  if (n <= 0)
+    return i64(1);
+  return two<N>(n - 1);
+}
+
+constexpr auto EVEN = [](i32 n)
+{
+  if (n <= 0)
+    return n == 0;
+  return ODD(n - 1);
+};
+
+i32 evens(i32 n)
+{
+  i32 sum = 0;
+  sum += i32(even<0>(n)) + i32(odd<1>(n)) + i32(even<2>(n)) + i32(even<3>(n)) + i32(odd<4>(n)) + i32(even<5>(n));
+  sum += i32(even<6>(n)) + i32(odd<7>(n)) + i32(even<8>(n)) + i32(even<9>(n)) + i32(odd<10>(n)) + i32(even<11>(n));
+  sum += i32(even<12>(n)) + i32(odd<13>(n)) + i32(even<14>(n)) + i32(even<15>(n)) + i32(odd<16>(n)) + i32(even<17>(n));
+  sum += i32(even<18>(n)) + i32(odd<19>(n)) + i32(even<20>(n)) + i32(even<21>(n)) + i32(odd<22>(n)) + i32(even<23>(n));
+  sum += i32(even<24>(n)) + i32(odd<25>(n)) + i32(even<26>(n)) + i32(even<27>(n)) + i32(odd<28>(n)) + i32(even<29>(n));
+  sum += i32(even<30>(n)) + i32(odd<31>(n)) + i32(even<32>(n)) + i32(even<33>(n)) + i32(odd<34>(n)) + i32(even<35>(n));
+  sum += i32(even<36>(n)) + i32(odd<37>(n)) + i32(even<38>(n)) + i32(even<39>(n)) + i32(odd<40>(n)) + i32(even<41>(n));
+  sum += i32(even<42>(n)) + i32(odd<43>(n)) + i32(even<44>(n)) + i32(even<45>(n)) + i32(odd<46>(n)) + i32(even<47>(n));
+  return sum;
+}
+
+i32 ones(i32 n)
+{
+  i32 sum = 0;
+  sum += i32(one<0>(n)) + i32(two<1>(n)) + i32(three<2>(n)) + i32(one<3>(n)) + i32(two<4>(n)) + i32(three<5>(n));
+  sum += i32(one<6>(n)) + i32(two<7>(n)) + i32(three<8>(n)) + i32(one<9>(n)) + i32(two<10>(n)) + i32(three<11>(n));
+  sum += i32(one<12>(n)) + i32(two<13>(n)) + i32(three<14>(n)) + i32(one<15>(n)) + i32(two<16>(n)) + i32(three<17>(n));
+  sum += i32(one<18>(n)) + i32(two<19>(n)) + i32(three<20>(n)) + i32(one<21>(n)) + i32(two<22>(n)) + i32(three<23>(n));
+  sum += i32(one<24>(n)) + i32(two<25>(n)) + i32(three<26>(n)) + i32(one<27>(n)) + i32(two<28>(n)) + i32(three<29>(n));
+  sum += i32(one<30>(n)) + i32(two<31>(n)) + i32(three<32>(n)) + i32(one<33>(n)) + i32(two<34>(n)) + i32(three<35>(n));
+  sum += i32(one<36>(n)) + i32(two<37>(n)) + i32(three<38>(n)) + i32(one<39>(n)) + i32(two<40>(n)) + i32(three<41>(n));
+  sum += i32(one<42>(n)) + i32(two<43>(n)) + i32(three<44>(n)) + i32(one<45>(n)) + i32(two<46>(n)) + i32(three<47>(n));
+  return sum;
+}

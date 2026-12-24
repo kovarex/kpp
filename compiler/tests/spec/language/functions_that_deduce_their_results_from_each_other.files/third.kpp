@@ -1,0 +1,21 @@
+template<i32 N>
+auto three(i32 n)
+{
+  if (n <= 0)
+    return i64(3);
+  return one<N>(n - 1);
+}
+
+i32 twos(i32 n)
+{
+  i32 sum = 0;
+  sum += i32(three<0>(n)) + i32(one<1>(n)) + i32(two<2>(n)) + i32(three<3>(n)) + i32(one<4>(n)) + i32(two<5>(n));
+  sum += i32(three<6>(n)) + i32(one<7>(n)) + i32(two<8>(n)) + i32(three<9>(n)) + i32(one<10>(n)) + i32(two<11>(n));
+  sum += i32(three<12>(n)) + i32(one<13>(n)) + i32(two<14>(n)) + i32(three<15>(n)) + i32(one<16>(n)) + i32(two<17>(n));
+  sum += i32(three<18>(n)) + i32(one<19>(n)) + i32(two<20>(n)) + i32(three<21>(n)) + i32(one<22>(n)) + i32(two<23>(n));
+  sum += i32(three<24>(n)) + i32(one<25>(n)) + i32(two<26>(n)) + i32(three<27>(n)) + i32(one<28>(n)) + i32(two<29>(n));
+  sum += i32(three<30>(n)) + i32(one<31>(n)) + i32(two<32>(n)) + i32(three<33>(n)) + i32(one<34>(n)) + i32(two<35>(n));
+  sum += i32(three<36>(n)) + i32(one<37>(n)) + i32(two<38>(n)) + i32(three<39>(n)) + i32(one<40>(n)) + i32(two<41>(n));
+  sum += i32(three<42>(n)) + i32(one<43>(n)) + i32(two<44>(n)) + i32(three<45>(n)) + i32(one<46>(n)) + i32(two<47>(n));
+  return sum;
+}

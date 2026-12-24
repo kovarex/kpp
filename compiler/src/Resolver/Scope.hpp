@@ -184,7 +184,7 @@ struct Scope
   // Whether a base or a using-declaration of the class, or of one it derives from, is not public (GlobalScope::Impl::closesMembers):
   // 0 not asked yet, 1 none is, 2 one is or may be.
   std::atomic<uint8_t> closedMembers{0};
-  std::thread::id baseResolver;
+  std::atomic<std::thread::id> baseResolver; // who resolves them
   std::vector<UsingDirectiveDecl*> usingDirectives;
   std::vector<Scope*> usingScopes;
   // A namespace's named inline namespaces ([namespace.def] 7): their names are its names too, for

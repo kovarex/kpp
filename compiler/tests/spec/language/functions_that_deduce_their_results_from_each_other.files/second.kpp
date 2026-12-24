@@ -1,0 +1,36 @@
+template<i32 N>
+auto odd(i32 n)
+{
+  if (n <= 0)
+    return n != 0;
+  return even<N>(n - 1);
+}
+
+template<i32 N>
+auto two(i32 n)
+{
+  if (n <= 0)
+    return i64(2);
+  return three<N>(n - 1);
+}
+
+constexpr auto ODD = [](i32 n)
+{
+  if (n <= 0)
+    return n != 0;
+  return EVEN(n - 1);
+};
+
+i32 odds(i32 n)
+{
+  i32 sum = 0;
+  sum += i32(odd<0>(n)) + i32(even<1>(n)) + i32(odd<2>(n)) + i32(odd<3>(n)) + i32(even<4>(n)) + i32(odd<5>(n));
+  sum += i32(odd<6>(n)) + i32(even<7>(n)) + i32(odd<8>(n)) + i32(odd<9>(n)) + i32(even<10>(n)) + i32(odd<11>(n));
+  sum += i32(odd<12>(n)) + i32(even<13>(n)) + i32(odd<14>(n)) + i32(odd<15>(n)) + i32(even<16>(n)) + i32(odd<17>(n));
+  sum += i32(odd<18>(n)) + i32(even<19>(n)) + i32(odd<20>(n)) + i32(odd<21>(n)) + i32(even<22>(n)) + i32(odd<23>(n));
+  sum += i32(odd<24>(n)) + i32(even<25>(n)) + i32(odd<26>(n)) + i32(odd<27>(n)) + i32(even<28>(n)) + i32(odd<29>(n));
+  sum += i32(odd<30>(n)) + i32(even<31>(n)) + i32(odd<32>(n)) + i32(odd<33>(n)) + i32(even<34>(n)) + i32(odd<35>(n));
+  sum += i32(odd<36>(n)) + i32(even<37>(n)) + i32(odd<38>(n)) + i32(odd<39>(n)) + i32(even<40>(n)) + i32(odd<41>(n));
+  sum += i32(odd<42>(n)) + i32(even<43>(n)) + i32(odd<44>(n)) + i32(odd<45>(n)) + i32(even<46>(n)) + i32(odd<47>(n));
+  return sum;
+}
