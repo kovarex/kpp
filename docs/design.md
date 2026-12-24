@@ -2725,6 +2725,14 @@ by one, again at every upstream update.
   unit's namespace before another file's. One in a function's body stays, its namespace written whole where a directive
   that goes finds it, and so is the first namespace of a using-declaration's name (`using lib::limits::most;`). The
   namespace is written after `::` where the code is in a namespace, a class or a template that declares its first name.
+  An operator in an expression cannot be qualified: one that the directive alone finds is named by a private
+  using-declaration where the directive was, `private using shader::operator<<;`. That is an operator which the
+  translation unit declares in the directive's namespace, or in one whose names it finds there, whose operands do not
+  bring it (none of its parameters is of a class or an enumeration of the operator's namespace, of a class derived from
+  one, or of a template's instance for one), and which an expression in the code that the directive reaches writes. In a
+  namespace inside the one around both, a second using-declaration names that one's operators, which C++ finds beside
+  the directive's; where a namespace on the way there declares the operator, it hides the directive's in C++ too, and
+  none is written.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where

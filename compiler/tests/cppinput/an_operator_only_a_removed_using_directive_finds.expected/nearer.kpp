@@ -1,0 +1,32 @@
+// In a namespace inside the one around both, C++ finds the directive's operators beside those of the one around.
+namespace lib::deep
+{
+  private using lib::shader::operator-;
+  private using lib::operator-;
+
+  private i32 sum()
+  {
+    base::Vec a{7}, b{4};
+    return (a - b).x * 10 + (-b).x;
+  }
+}
+
+// An operator of the namespace itself hides both.
+namespace lib::own
+{
+struct Mark
+{
+  i32 x = 9;
+};
+Out& operator<<(Out& out, const Mark& mark) { return out << mark.x; }
+
+private i32 marked()
+{
+  Out out;
+  out << Line << Mark();
+  return out.written;
+}
+}
+
+i32 lib::nearer() { return deep::sum(); }
+i32 lib::hidden() { return own::marked(); }

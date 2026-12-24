@@ -1,0 +1,8 @@
+i32 lib::plain()
+{
+  Out out;
+  out << Line << 3;
+  return out.written;
+}
+
+i32 main() { return lib::drawn() == 81 && lib::nearer() == 26 && lib::hidden() == 29 && lib::plain() == 23 ? 0 : 1; }

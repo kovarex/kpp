@@ -1,0 +1,51 @@
+namespace base
+{
+struct Vec
+{
+  i32 x = 0;
+};
+}
+
+namespace lib
+{
+enum Kind
+{
+  Point = 1,
+  Line = 2
+};
+struct Size
+{
+  i32 x = 0;
+};
+struct Out
+{
+  i32 written = 0;
+};
+inline Out& operator<<(Out& out, i32 x)
+{
+  out.written = 10 * out.written + x;
+  return out;
+}
+inline base::Vec operator-(const base::Vec& a, const base::Vec& b) { return {a.x - b.x}; }
+
+namespace shader
+{
+// No argument finds these: Out, Kind and Size are lib's, Vec is base's.
+inline Out& operator<<(Out& out, Kind kind)
+{
+  out.written = 10 * out.written + i32(kind) + 5;
+  return out;
+}
+inline bool operator==(const Size& a, const Size& b) { return a.x / 10 == b.x / 10; }
+inline base::Vec operator-(const base::Vec& a) { return {-a.x}; }
+// (one that no file writes)
+inline Size operator%(const Size& a, i32 b) { return {a.x % b}; }
+
+// Its class finds this one.
+struct Name
+{
+  i32 letters = 4;
+};
+inline Size operator*(const Name& name, i32 x) { return {name.letters * x}; }
+}
+}
