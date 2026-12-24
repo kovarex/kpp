@@ -1,0 +1,31 @@
+// cppinput: overloads whose parameters differ in the library's types alone, defined out of their namespace: each definition gets the default arguments of its own declaration (OpenImageIO's Strutil::split; the converter, which reads none of the library, gave one definition those of both and the other none)
+namespace text
+{
+i32 uses()
+{
+  put(std::Vector<i32>{1, 2, 3});
+  put(std::Vector<std::String>{"a", "b"});
+  put(std::Vector<std::String>{"c", "d"}, "-");
+  return lengthOf(std::String("abc")) * 1000 + lengthOf(std::Vector<i32>{4, 5});
+}
+} // namespace text
+i32 text::lengthOf(std::Vector<i32> value, i32 more = 10) { return i32(value.size()) + more; }
+i32 text::lengthOf(std::String value, i32 more = 1) { return i32(value.size()) + more; }
+void text::put(const std::Vector<std::String>& values, const char* separator = "; ")
+{
+  for (const std::String& v : values)
+    std::print(v, separator);
+  std::print("\n");
+}
+void text::put(const std::Vector<i32>& values, const char* separator = " ")
+{
+  for (i32 v : values)
+    std::print(v, separator);
+  std::print("\n");
+}
+i32 main()
+{
+  const i32 all = text::uses();
+  std::print(all, "\n");
+  return 0;
+}

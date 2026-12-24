@@ -4178,6 +4178,21 @@
       return std::string::npos;
     }
 
+    // C's <math.h> classifications, whose bare calls cMathNames writes `std::` before.
+    static bool cMathClassification(std::string_view name)
+    {
+      static const std::set<std::string_view> names = {"isnan", "isinf", "isfinite", "signbit"};
+      return names.count(name) != 0;
+    }
+    // Keeps the bare call of one at token i as it is written, which finds a function of the program's by the scopes around it
+    // or an argument: cMathNames passes over the name after leftBare. Until 2026-12-22 `using std::isnan; return isnan(x);` of
+    // a function template was `std::isnan(x)` for ceres' Jet too.
+    static constexpr char leftBare = '\x18';
+    void keepBare(uint32_t i)
+    {
+      if (cMathClassification(spelling(i)))
+        replace(toks[i].offset, toks[i].length, leftBare + std::string(spelling(i)));
+    }
     // C's <math.h> classifications, macros C writes bare (Lua's .c files, converted as C++ too), are the library's
     // functions (std::isnan: core/Math.kpp). C's math functions stay C's, bare: std::sqrt is C++'s overloads, a float
     // one for a float (cMathArgumentsInText).
@@ -4187,6 +4202,15 @@
       for (size_t i = 0; i < text.size();)
       {
         char c = text[i];
+        if (c == leftBare)
+        {
+          size_t j = i + 1;
+          while (j < text.size() && isIdentChar(text[j]))
+            ++j;
+          out.append(text, i + 1, j - i - 1);
+          i = j;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
         {
           size_t j = i + 1;
@@ -4218,14 +4242,13 @@
         bool member = !out.empty() && (out.back() == '.' || out.back() == ':' || (out.back() == '>' && out.size() > 1 && out[out.size() - 2] == '-'));
         size_t after = text.find_first_not_of(" \t", j);
         // (not a declaration's name, after its type)
-        static const std::set<std::string> math = {"isnan", "isinf", "isfinite", "signbit"};
         size_t last = out.find_last_not_of(" \t");
         size_t wordStart = last;
         while (wordStart != std::string::npos && wordStart > 0 && isIdentChar(out[wordStart - 1]))
           --wordStart;
         bool declared = last != std::string::npos && isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
                         out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0;
-        if (!member && !declared && after != std::string::npos && text[after] == '(' && math.count(word))
+        if (!member && !declared && after != std::string::npos && text[after] == '(' && cMathClassification(word))
           out += "std::";
         out += word;
         i = j;
@@ -5611,6 +5634,7 @@
       if (!mayFindByArgument(name, i) || !stdUsingWrittenAt(name, toks[i].offset, scope))
         return false;
       counts.add("bare calls of the library's functions left bare, as an argument may find one of the program's");
+      keepBare(i);
       return true;
     }
     // Whether a using-declaration of the library's function of the name holds at offset (stdUsingHoldsAt), or one that the

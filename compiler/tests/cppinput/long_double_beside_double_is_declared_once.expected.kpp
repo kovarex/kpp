@@ -1,0 +1,65 @@
+// cppinput: what a file declares for `long double` beside `double` is one declaration in kpp, whose `long double` is `double`:
+// the one for `double` stays, wherever each stands (Eigen's NumTraits, mini and maxi, abseil's `uint128::operator long
+// double() const`, lemon's Tolerance, yaml-cpp's convert). Until 2026-12-22 both were written: a second specialization was
+// ignored without a word, or LLVM refused two functions of one name.
+
+template <typename T>
+struct Traits
+{
+  static i32 kind() { return 0; }
+};
+template <>
+struct Traits<f32>
+{
+  static i32 kind() { return 1; }
+};
+template <> struct Traits< f64 > { static i32 kind() { return 2; } };
+
+template <typename T, i32 N>
+struct Map
+{
+  enum { value = N };
+};
+template <i32 N>
+struct Map<f64, N>
+{
+  enum { value = N * 10 };
+};
+
+template <typename T>
+struct Tolerance
+{
+  static T epsilon() { return def; }
+  static T def;
+};
+template <typename T> T Tolerance<T>::def = 1;
+template <> f64 Tolerance<f64>::def = 1.5;
+
+template <typename T>
+i32 size_of(const T &x) { return i32(x); }
+template <>
+inline i32 size_of(const f64 &x) { return i32(x) + 10; }
+
+class Wide
+{
+public:
+  Wide() = delete;
+  Wide(f64 value) : value(value) {}
+  operator f64() const;
+  void set(f64 given);
+  static f64 twice(f64 x) { return x * 2; }
+  f64 value;
+};
+implicit Wide::operator f64() const { return this->value; }
+void Wide::set(f64 given) { this->value = given; }
+inline f64 half(f64 x) { return x / 2; }
+
+i32 main()
+{
+  Wide wide(2.0);
+  wide.set(4.0);
+  std::print(Traits<f32>::kind(), " ", Traits<f64>::kind(), " ", i32(Map<f64, 2>::value), "\n");
+  std::print(std::significant(Tolerance<f64>::epsilon(), 6), " ", std::significant(Tolerance<f32>::epsilon(), 6), "\n");
+  std::print(size_of(2.0), " ", std::significant(f64(wide), 6), " ", std::significant(Wide::twice(1.5), 6), " ", std::significant(half(5.0), 6), "\n");
+  return 0;
+}

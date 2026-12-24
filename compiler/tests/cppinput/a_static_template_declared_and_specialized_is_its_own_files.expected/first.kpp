@@ -1,0 +1,14 @@
+// cppinput: a `static` function template that its file only declares and specializes keeps its declaration, so that the specializations are its own: another file's template of its name and type is another entity (blenlib's delaunay test; the declaration was removed for the other file's definition, whose specializations they became, silently)
+template <typename T>
+f64 to_double(const T v);
+template <>
+f64 to_double<f32>(const f32 v) { return v * 2; }
+template <>
+f64 to_double<f64>(const f64 v) { return v; }
+f64 first(f64 v) { return to_double(v) * 10 + to_double(1.0f); }
+i32 main()
+{
+  const f64 a = first(1.5), b = second(1.5);
+  std::print(std::significant(a, 6), " ", std::significant(b, 6), "\n");
+  return 0;
+}

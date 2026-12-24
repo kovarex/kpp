@@ -1,0 +1,3 @@
+private template <typename T>
+f64 to_double(const T v) { return f64(v) * 100; }
+f64 second(f64 v) { return to_double(v) + to_double(1.0f); }

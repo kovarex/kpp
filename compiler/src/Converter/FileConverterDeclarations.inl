@@ -708,6 +708,19 @@
               // {...}`, Unreal's UnrealNames.cpp): the declaration is the template they specialize, kept (it went, and
               // `HashName<Sensitivity>(InName)` was a call of no template).
               bool specializedOnly = def && def != f && !f->templateParams.empty() && (def->flags & DF_Specialization) && def->templateParams.empty();
+              // A static one too that its translation unit does not define, whatever defines one of its name and type elsewhere
+              // (`template<typename T> static T math_abs(const T v);` beside `template<> double math_abs(const double v) {...}`
+              // in Blender's test of delaunay_2d.cc, which has a template of its own of the name). Until 2026-12-22 it went, and
+              // the specialization was the other file's template's.
+              if (!specializedOnly && def && def->file != f->file && !f->templateParams.empty() && !isHeader() && inputOfParsed &&
+                  namespaceFunctionDecls && ((f->flags & DF_Static) || staticByMacro(f)))
+                if (auto named = namespaceFunctionDecls->find(prefix + nameText(f->name, symbols)); named != namespaceFunctionDecls->end())
+                  specializedOnly = std::none_of(named->second.begin(), named->second.end(), [&](const FunctionDecl* g)
+                  {
+                    auto of = inputOfParsed->find(g->file);
+                    return g->body && !(g->flags & DF_Specialization) && g->templateParams.size() == f->templateParams.size() &&
+                           g->params.size() == f->params.size() && of != inputOfParsed->end() && unitReads(uint32_t(of->second));
+                  });
               if (specializedOnly)
                 counts.add("function templates only specialized kept");
               else if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
