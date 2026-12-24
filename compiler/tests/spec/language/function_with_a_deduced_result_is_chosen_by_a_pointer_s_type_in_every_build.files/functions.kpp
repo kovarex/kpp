@@ -1,0 +1,25 @@
+constexpr i32 slowly(i32 rounds)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < rounds; ++i)
+    sum = (sum + i) % 1000;
+  return sum;
+}
+static_assert(slowly(60000) >= 0);
+constexpr auto give(i32 x) { return i64(x) + 1; }
+constexpr auto give(f64 x) { return i32(x * 2); }
+struct Holder
+{
+  i32 base = 10;
+  constexpr auto pick(i32 x) const { return i64(x) + this.base; }
+  constexpr auto pick(f64 x) const { return i32(x * 4); }
+  static constexpr auto made(i32 x) { return i64(x) * 3; }
+  static constexpr auto made(f64 x) { return i32(x * 8); }
+};
+template<typename T>
+struct Box
+{
+  static constexpr auto size(i32 x) { return i64(sizeof(T)) + x; }
+  static constexpr auto size(f64 x) { return i32(x); }
+};
+constexpr auto only(i32 x) { return i64(x) + 7; }

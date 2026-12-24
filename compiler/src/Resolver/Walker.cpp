@@ -4843,9 +4843,9 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
         if (!bound())
           impl.fillDefaultTemplateArgs(f, s);
         if (bound())
-          return impl.namedFunctionType(f, impl.declaredTypeOf(f, &s, 0), &s);
+          return impl.namedType(f, &s);
       }
-      return impl.namedFunctionType(f, impl.declaredTypeOf(d, args, 0), args);
+      return impl.namedType(f, args);
     }
     case NodeKind::ClassDecl:
     case NodeKind::EnumDecl:
@@ -5919,13 +5919,13 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
           if (!bound())
             impl.fillDefaultTemplateArgs(f, both);
           if (bound())
-            return memberThroughThis(l, impl.namedFunctionType(f, impl.declaredTypeOf(f, &both, 0), &both), e);
+            return memberThroughThis(l, impl.namedType(f, &both), e);
         }
         // `Bits<u64>::value<i8>` of `template<typename U> static constexpr U value`: its own arguments beside the instance's.
         // Until 2026-12-22 the instance's alone, "a local of unknown type" for `auto x = Bits<u64>::value<i8>;`.
         if (l.decl->kind == NodeKind::VariableDecl && e->name.last().hasTemplateArgs && !l.decl->templateParams.empty())
           return memberThroughThis(l, typeOfResolvedName(l, e->name.last(), e, &s), e);
-        return memberThroughThis(l, impl.namedFunctionType(l.decl, impl.declaredTypeOf(l.decl, &s, 0), &s), e);
+        return memberThroughThis(l, impl.namedType(l.decl, &s), e);
       }
     // `Fast::Enum::True` with an enum declared in a class template: that instance's enumerator.
     if (q->kind == TyKind::Enum)
@@ -8246,10 +8246,10 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(uint32_t token, const NamePa
   std::vector<std::string> candidates;
   for (FunctionDecl* f : tied)
   {
-    const Ty* ft = impl.declaredTypeOf(f, classSubst, 0);
+    const Ty* ft = impl.settledFunctionType(f, classSubst);
     // (a function template's type names its own parameters: `int32(T)` beside `int32(T&)` is
     // as ambiguous, C++'s partial ordering finding neither more specialised)
-    if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
+    if (!ft || (impl.dependentParameters(ft) && f->templateParams.empty()))
       return false;
     candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
   }
@@ -8297,8 +8297,8 @@ auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, co
   std::vector<std::string> candidates;
   for (FunctionDecl* f : tied)
   {
-    const Ty* ft = impl.declaredTypeOf(f, classSubst, 0);
-    if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
+    const Ty* ft = impl.settledFunctionType(f, classSubst);
+    if (!ft || (impl.dependentParameters(ft) && f->templateParams.empty()))
       return;
     candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
   }
@@ -10193,7 +10193,7 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
             std::none_of(functions.begin(), functions.end(), [&](FunctionDecl* f) { return impl.sameFunction(f, static_cast<FunctionDecl*>(e.decl)); }))
         {
           FunctionDecl* f = functions.emplace_back(static_cast<FunctionDecl*>(e.decl));
-          const Ty* ft = impl.declaredTypeOf(f, nullptr, 0);
+          const Ty* ft = impl.settledFunctionType(f, nullptr);
           places.push_back((ft ? types.toString(ft, &symbols) + " at " : std::string()) + Impl::placeFrom(file, f->file, f->token));
         }
     std::sort(places.begin(), places.end());
@@ -10255,7 +10255,7 @@ auto GlobalScope::Impl::Walker::chosenOfSet(const OverloadSetArgument& set, cons
     {
       Subst qs = argumentsOfEntry(set, e.decl);
       const Subst* args = qs.empty() ? activeSubst : &qs;
-      const Ty* t = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, args, 0), args);
+      const Ty* t = impl.namedType(e.decl, args);
       if (t != target && !impl.losesNoexcept(t, target))
         continue;
       matching.push_back({static_cast<FunctionDecl*>(e.decl), args ? *args : Subst{}});
@@ -10334,7 +10334,7 @@ auto GlobalScope::Impl::Walker::takesCallSets(FunctionDecl* f, Subst& s) -> bool
             continue;
           const Subst ofClass = argumentsOfEntry(set, e.decl);
           const Subst* args = ofClass.empty() ? activeSubst : &ofClass;
-          const Ty* fnTy = impl.declaredTypeOf(e.decl, args, 0);
+          const Ty* fnTy = impl.settledFunctionType(static_cast<FunctionDecl*>(e.decl), args);
           if (!fnTy || fnTy->kind != TyKind::Function || !fnTy->isKnown() || types.isDependent(fnTy) ||
               impl.constrainedAway(static_cast<FunctionDecl*>(e.decl), args ? *args : Subst{}))
             continue;
@@ -13407,7 +13407,7 @@ auto GlobalScope::Impl::Walker::checkExplicitArguments(const Called& to, const S
         if (!ambiguityAlone)
           checkConverts(given[i], params[i], from[i]->token, from[i], false);
       }
-  if (ambiguityAlone || to.deduced || types.isDependent(to.type))
+  if (ambiguityAlone || to.deduced || impl.dependentParameters(to.type))
     return;
   for (size_t i = 0; i < from.size() && from[i] && i < params.size(); ++i)
     if (given[i] && given[i]->kind != TyKind::Pack)
@@ -13431,7 +13431,7 @@ auto GlobalScope::Impl::Walker::checkListArgument(BraceInitExpr* list, const Ty*
 
 auto GlobalScope::Impl::Walker::checkScalarArguments(const Called& to, const Span<Expr*>& args, bool ambiguousOnly) -> void
 {
-  if ((probing && !asksAccess) || to.deduced || !to.type || to.type->kind != TyKind::Function || types.isDependent(to.type))
+  if ((probing && !asksAccess) || to.deduced || !to.type || to.type->kind != TyKind::Function || impl.dependentParameters(to.type))
     return;
   std::vector<Expr*> from;
   const std::vector<const Ty*> given = argTypesOf(args, &from);
@@ -13466,7 +13466,7 @@ auto GlobalScope::Impl::Walker::singleCandidateResult(FunctionDecl* f, const Sub
 {
   if (probing || substituting || !f || !f->templateParams.empty() || f->isTemplate)
     return nullptr;
-  const Ty* fnTy = impl.declaredTypeOf(f, subst, 0);
+  const Ty* fnTy = impl.settledFunctionType(f, subst);
   if (!fnTy || fnTy->kind != TyKind::Function || !fnTy->inner || !fnTy->inner->isKnown() || types.isDependent(fnTy->inner) ||
       impl.containsAuto(fnTy->inner) || Impl::mentionsUnknown(fnTy->inner))
     return nullptr;

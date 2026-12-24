@@ -1000,7 +1000,7 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
   if (!arrow.decl || arrow.decl->kind != NodeKind::FunctionDecl)
     return nullptr;
   Subst subst = memberSubst(t, arrow.foundIn, 0);
-  const Ty* ft = declaredTypeOf(arrow.decl, subst.empty() ? nullptr : &subst, 0);
+  const Ty* ft = settledFunctionType(static_cast<FunctionDecl*>(arrow.decl), subst.empty() ? nullptr : &subst);
   if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || containsAuto(ft->inner))
     return nullptr;
   return arrowObject(ft->inner, depth + 1);
@@ -1409,7 +1409,7 @@ auto GlobalScope::Impl::closesConvertedUncached(const Ty* t, int depth) -> bool
     if (m->access == Access::Private || m->access == Access::Protected)
       return true;
     // (a template's gives the very type that is asked for, which the asker judges)
-    const Ty* fn = m->templateParams.empty() ? declaredTypeOf(m, args.empty() ? nullptr : &args, 0) : nullptr;
+    const Ty* fn = m->templateParams.empty() ? settledFunctionType(static_cast<FunctionDecl*>(m), args.empty() ? nullptr : &args) : nullptr;
     if (fn && fn->kind == TyKind::Function && closesUses(fn->inner))
       return true;
   }
@@ -1493,7 +1493,7 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
     if (!how.function)
       return;
     how.by = By::Conversion;
-    const Ty* fn = declaredTypeOf(how.function, args.pairs.empty() ? nullptr : &args, 0);
+    const Ty* fn = settledFunctionType(how.function, args.pairs.empty() ? nullptr : &args);
     how.result = fn && fn->kind == TyKind::Function ? fn->inner : nullptr;
   }
   switch (how.by)

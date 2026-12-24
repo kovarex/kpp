@@ -1,0 +1,33 @@
+// spec: Of the functions of one name, a pointer's type chooses the one that its body gives that type (`i64 (*p)(i32) = &give;` for an `auto
+// spec: give(i32)` that returns an i64), whichever file's checks come first: here the functions' come late, behind a slow static_assert.
+// spec: Until 2026-12-24 such a function had no type to be chosen by while its body had not been checked, and these were errors in the
+// spec: builds where that came later ("`give` names several functions … and none of them is a int64(int32)", "the function template
+// spec: through without its argument F").
+template<typename R>
+constexpr i32 called(R (*f)(i32), i32 x) { return i32(f(x)) * 10 + i32(sizeof(R)); }
+template<i64 (*F)(i32)>
+constexpr i32 through() { return i32(F(5)); }
+template<auto F>
+constexpr i32 deduced() { return i32(F(5)) * 10 + i32(sizeof(F(5))); }
+template<i64 (Holder::*F)(i32) const>
+constexpr i32 throughMember() { return i32((Holder().*F)(5)); }
+constexpr i32 take(i64 (*f)(i32)) { return i32(f(20)); }
+constexpr i32 take(i32 (*f)(i32, i32)) { return f(1, 1); }
+struct Held
+{
+  i64 (*f)(i32) = &give;
+};
+constexpr i64 (*KEPT)(i32) = &give;
+i32 main()
+{
+  i64 (*p)(i32) = &give;
+  i32 (*q)(f64) = give;
+  std::println("", "pointers ", p(1), " ", q(1.5), " ", static_cast<i64 (*)(i32)>(&give)(3), " ", KEPT(4), " ", Held().f(5));
+  std::println("", "arguments ", take(&give), " ", called(&give, 4), " ", called(give, 4));
+  std::println("", "template arguments ", through<&give>(), " ", through<&only>(), " ", deduced<&only>());
+  i64 (Holder::*m)(i32) const = &Holder::pick;
+  i64 (*s)(i32) = &Holder::made;
+  i64 (*t)(i32) = &Box<i16>::size;
+  std::println("", "members ", (Holder().*m)(1), " ", s(2), " ", t(3), " ", throughMember<&Holder::pick>());
+  return 0;
+}

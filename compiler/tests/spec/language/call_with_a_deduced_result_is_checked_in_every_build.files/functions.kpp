@@ -1,0 +1,29 @@
+constexpr i32 slowly(i32 rounds)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < rounds; ++i)
+    sum = (sum + i) % 1000;
+  return sum;
+}
+static_assert(slowly(60000) >= 0);
+constexpr auto pick(f64 x) { return i32(x); }
+constexpr auto pick(i64 x) { return i32(x); }
+struct Pair
+{
+  i32 first = 1;
+  constexpr auto operator+(i64 x) const { return this.first + i32(x); }
+  constexpr auto operator+(f64 x) const { return this.first + i32(x); }
+};
+struct Money
+{
+  i32 cents = 0;
+  constexpr Money(i32 cents) { this.cents = cents; }
+};
+constexpr auto paid(const Money& m) { return m.cents; }
+constexpr auto half(f64 x) { return x / 2; }
+struct Both
+{
+  implicit constexpr operator i32() const { return 1; }
+  implicit constexpr operator f32() const { return 2.0f; }
+};
+constexpr auto length(i64 x) { return x; }

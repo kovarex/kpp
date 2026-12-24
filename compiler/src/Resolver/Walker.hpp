@@ -2922,6 +2922,29 @@
     return w.instantiateFunction(f, subst, true);
   }
 
+  // f's type under subst, with the result that its body gives where it is declared with `auto`: through the function's one instance,
+  // whoever asks first, as a call's result is (returnTypeOfCall). For what reads the result, or names it in a message: declaredTypeOf
+  // has `auto(...)` until a walk has reached the body, and the result's type from then on (dependentParameters).
+  const Ty* settledFunctionType(FunctionDecl* f, const Subst* subst, int depth = 0)
+  {
+    const Ty* t = declaredTypeOf(f, subst, depth);
+    if (!t || t->kind != TyKind::Function || !containsAuto(t->inner))
+      return t;
+    const Ty* r = deducedReturnOf(f, subst ? *subst : Subst{});
+    return r && r->isKnown() && !containsAuto(r) ? types.functionLike(t, r, t->args) : t;
+  }
+
+  // d's type under subst as its name has it, a function's settled one with its const, `&` and noexcept (namedFunctionType): what `&d`
+  // points to, and what a pointer's or a parameter's type chooses among the functions of a name by. Until 2026-12-24 such a function
+  // had no type to be chosen by while its body was not walked: `i64 (*p)(i32) = &give;` of an `auto give(i32)` beside a give(f64)
+  // was "`give` names several functions", by which file was walked first (spec
+  // language/function_with_a_deduced_result_is_chosen_by_a_pointer_s_type_in_every_build).
+  const Ty* namedType(Decl* d, const Subst* subst, int depth = 0)
+  {
+    const Ty* t = d->kind == NodeKind::FunctionDecl ? settledFunctionType(static_cast<FunctionDecl*>(d), subst, depth) : declaredTypeOf(d, subst, depth);
+    return namedFunctionType(d, t, subst);
+  }
+
   // What is computed while it lives, for a thread's last answers below to keep: how much deeper it nested
   // (cachedNestingFits), and whether every asker is given it (CachedEvaluation's conditions), at no step of its budget.
   struct AnswerNesting

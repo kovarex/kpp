@@ -9563,7 +9563,11 @@ auto GlobalScope::Impl::constTargetType(const ConstTarget& t, int depth) -> cons
     for (const auto& [param, arg] : t.args)
       s.pairs.push_back({param, arg});
   }
-  const Ty* declared = d ? declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1) : nullptr;
+  // (a function's: `auto`, `decltype(auto)`: with the result that the instance's body gives, as the code generator types the instance,
+  // typeOfDeclIn; until 2026-11-30 the address of such an instance was no constant, its type's result still `auto`)
+  const Ty* declared = !d                                      ? nullptr
+                       : d->kind == NodeKind::FunctionDecl ? settledFunctionType(static_cast<FunctionDecl*>(d), s.empty() ? nullptr : &s, depth + 1)
+                                                           : declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1);
   return declared && declared->isKnown() && !types.isDependent(declared) ? declared : nullptr;
 }
 
@@ -10033,19 +10037,6 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
       target.args[i].second = values.pairs[i].type;
   }
   const Ty* ft = constTargetType(target, depth);
-  // `auto`, `decltype(auto)`: the result the instance's body deduces, as the code generator types the instance
-  // (typeOfDeclIn); until 2026-11-30 the address of such an instance was no constant, its type's result still `auto`.
-  if (!ft)
-  {
-    Subst s = target.owner ? substFor(target.owner) : Subst{};
-    for (const auto& [param, arg] : target.args)
-      s.pairs.push_back({param, arg});
-    const Ty* declared = declaredTypeOf(f, s.empty() ? nullptr : &s, depth + 1);
-    if (declared && declared->kind == TyKind::Function && declared->inner && containsAuto(declared->inner))
-      if (const Ty* r = deducedReturnOf(f, s); r && r->isKnown() && !containsAuto(r) && !types.isDependent(r))
-        if (const Ty* typed = types.functionLike(declared, r, declared->args); typed->isKnown() && !types.isDependent(typed))
-          ft = typed;
-  }
   if (!ft || ft->kind != TyKind::Function)
     return std::nullopt;
   {
@@ -10168,7 +10159,9 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
       if (!target.owner && effectiveParams(d->parent).empty())
         target.owner = selfType(d->parent);
       Subst s = target.owner ? substFor(target.owner) : Subst{};
-      const Ty* member = target.owner ? declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1) : nullptr;
+      const Ty* member = !target.owner                             ? nullptr
+                         : d->kind == NodeKind::FunctionDecl ? settledFunctionType(static_cast<FunctionDecl*>(d), s.empty() ? nullptr : &s, depth + 1)
+                                                             : declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1);
       if (!member || !member->isKnown() || types.isDependent(member))
         return std::nullopt;
       return ConstValue::address(types.memberPointer(member, target.owner), std::move(target), ConstValue::Kind::MemberPointer);
@@ -11201,8 +11194,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   FunctionDecl* def = f->body ? f : constDefinition(f);
   if (!def || !def->body || def->params.size() != f->params.size() || !f->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
-  const Ty* ft = declaredTypeOf(f, nullptr, 0);
-  const Ty* returned = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
+  const Ty* returned = constResultType(f, Subst{});
   const bool refers = result && returned && returned->isReference() && returned->inner;
   if (result)
     *result = ConstOperand{std::nullopt, uint8_t(!refers ? 0 : returned->kind == TyKind::RRef ? 2 : 1)};
@@ -17070,10 +17062,10 @@ auto GlobalScope::Impl::constDescriptorValue(MemberExpr* m, const TypeContext& c
 
 auto GlobalScope::Impl::methodDescriptor(FunctionDecl* f, const Ty* cls, const Subst* s) -> const Ty*
 {
-  const Ty* t = declaredTypeOf(f, s, 0);
+  const Ty* t = namedType(f, s);
   if (!t || t->kind != TyKind::Function)
     return nullptr;
-  return types.member(types.memberPointer(namedFunctionType(f, t, s), cls), f, cls);
+  return types.member(types.memberPointer(t, cls), f, cls);
 }
 
 auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, std::vector<const Ty*>& out, int depth) -> bool

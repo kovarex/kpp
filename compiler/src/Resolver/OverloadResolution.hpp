@@ -60,6 +60,14 @@
   // with a member function's qualifiers (declaredTypeOf's signature has neither: calls, overrides and
   // redeclarations compare that).
   const Ty* namedFunctionType(Decl* d, const Ty* t, const Subst* subst);
+  // Whether a parameter of the function type ft depends on a template's parameters. The candidates of a call or an operator, and a
+  // call's arguments, are judged by this, never by types.isDependent(ft): the type of a function whose body gives its result
+  // (`auto pick(f64 x) { ... }`) is `auto(f64)`, a dependent one, until a walk has reached that body. Until 2026-12-24 such an
+  // operator was no candidate, and such a call was not checked, by which file was walked first: `Mode::Low < Mode::High` beside
+  // `auto operator<=>(Mode, Mode)` was the built-in `<` in some builds, SILENT, and a call that an `auto` function and another one
+  // take equally well called the first (specs language/operator_with_a_deduced_result_is_a_candidate_in_every_build and
+  // language/call_with_a_deduced_result_is_checked_in_every_build).
+  bool dependentParameters(const Ty* ft) const;
 
   // A noexcept virtual function of t's bases that f, a member of self, overrides; null when none is. key: f's
   // overrideKey, made once a base function of f's name is found (empty until then: most have none).

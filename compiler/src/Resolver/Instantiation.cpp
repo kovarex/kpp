@@ -1346,9 +1346,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
       return e.decl && e.decl->kind == NodeKind::FunctionDecl && sameFunction(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(e.decl));
     });
   if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty())
-    if (const Ty* t = declaredTypeOf(l.decl, of, depth + 1); t && t->kind == TyKind::Function)
+    if (const Ty* named = namedType(l.decl, of, depth + 1); named && named->kind == TyKind::Function)
     {
-      const Ty* named = namedFunctionType(l.decl, t, of);
       if (l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl && !(l.decl->flags & DF_Static))
       {
         const Ty* cls = selfType(l.decl->parent);
@@ -1378,7 +1377,7 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   // (sizeof(T) == 4) beside one requires (sizeof(T) != 4) called the wrong one, silently.)
   std::vector<FunctionOfTarget> matching;
   for (Decl* f : candidates)
-    if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, of, depth + 1), of); (t == wanted || losesNoexcept(t, wanted)) && pointedTo(f))
+    if (const Ty* t = namedType(f, of, depth + 1); (t == wanted || losesNoexcept(t, wanted)) && pointedTo(f))
       matching.push_back({static_cast<FunctionDecl*>(f), own});
   bool several = false;
   const size_t best = chooseForTarget(matching, wanted->args.size(), nullptr, several);
@@ -1759,7 +1758,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         std::vector<FunctionOfTarget> matching;
         std::vector<const Ty*> typed;
         for (Decl* f : candidates)
-          if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, &s, depth + 1), &s); !wanted || t == wanted || losesNoexcept(t, wanted))
+          if (const Ty* t = namedType(f, &s, depth + 1); !wanted || t == wanted || losesNoexcept(t, wanted))
           {
             matching.push_back({static_cast<FunctionDecl*>(f), s});
             typed.push_back(wanted ? wanted : t);
@@ -2692,7 +2691,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
           call.decl && call.decl->kind == NodeKind::FunctionDecl && (!call.overloads || call.overloads->size() == 1) && call.decl->templateParams.empty())
       {
         Subst classArgs = memberSubst(a, call.foundIn, 0);
-        callee = declaredTypeOf(call.decl, classArgs.empty() ? nullptr : &classArgs, 0);
+        callee = settledFunctionType(static_cast<FunctionDecl*>(call.decl), classArgs.empty() ? nullptr : &classArgs);
       }
     if (callee && (callee->kind == TyKind::Lambda || callee->kind == TyKind::Function) && callee->inner && callee->inner->isKnown() &&
         !types.isDependent(callee) && !mentionsUnknown(callee))
@@ -3956,8 +3955,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         {
           // `sizeof(channels[0])` of a class object: what its operator[] returns for that index (as `channels[0]` written
           // as an expression would call), without the reference; no constant (an error) where the operator is a template,
-          // the index's type is not known among operators that take different ones, a const object has no const one, or
-          // the result is deduced (until 2026-11-30 every class was no constant: imgui's `sizeof(_Channels[0])`).
+          // the index's type is not known among operators that take different ones, or a const object has no const one
+          // (until 2026-11-30 every class was no constant: imgui's `sizeof(_Channels[0])`).
           auto subscriptOf = [&](const Ty* object, Expr* index) -> const Ty* {
             Subst subst;
             const Ty* given = index && index->ty && index->ty->isKnown() ? argumentType(index, index->ty, types) : nullptr;
@@ -3966,7 +3965,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               constPlaceMember(object, opSymbols[uint32_t(P::LBracket)], 1, !object->isConst, subst, depth + 1, nullptr, &indexType);
             if (!f || !f->templateParams.empty() || (object->isConst && !(f->flags & DF_Const)))
               return types.unknown();
-            const Ty* ft = declaredTypeOf(f, subst.empty() ? nullptr : &subst, depth + 1);
+            const Ty* ft = settledFunctionType(f, subst.empty() ? nullptr : &subst, depth + 1);
             if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || types.isDependent(ft->inner))
               return types.unknown();
             return types.stripRef(ft->inner);

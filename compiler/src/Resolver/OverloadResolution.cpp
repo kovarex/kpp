@@ -2153,6 +2153,11 @@ auto GlobalScope::Impl::namedFunctionType(Decl* d, const Ty* t, const Subst* sub
   return isNoexcept(f, subst) == std::optional<bool>(true) ? types.withNoexcept(t, true) : t;
 }
 
+auto GlobalScope::Impl::dependentParameters(const Ty* ft) const -> bool
+{
+  return std::any_of(ft->args.begin(), ft->args.end(), [&](const Ty* p) { return !p || types.isDependent(p); });
+}
+
 auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const Ty* self, std::string& key, int depth)
   -> FunctionDecl*
 {
@@ -7776,7 +7781,7 @@ auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst,
         return {};
   }
   const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
-  if (!ft || ft->kind != TyKind::Function || types.isDependent(ft) || mentionsUnknown(ft) || ft->args.size() < (member ? 0u : 1u) + (rhs ? 1u : 0u))
+  if (!ft || ft->kind != TyKind::Function || dependentParameters(ft) || mentionsUnknown(ft) || ft->args.size() < (member ? 0u : 1u) + (rhs ? 1u : 0u))
     return {};
   const Ty* objectParam = nullptr;
   std::vector<int> ranks{member ? operatorObjectRank(f, lhs, &objectParam) : std::max(1, conversionRank(lhs, ft->args[0])) - 1};

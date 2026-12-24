@@ -1,0 +1,23 @@
+constexpr i32 slowly(i32 rounds)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < rounds; ++i)
+    sum = (sum + i) % 1000;
+  return sum;
+}
+static_assert(slowly(60000) >= 0);
+enum class Level : u8 { Low, High };
+constexpr auto operator<=>(Level a, Level b) { return i32(b) <=> i32(a); }
+enum class Flag : u8 { Off, On };
+constexpr auto operator==(Flag, Flag) { return true; }
+enum class Unit : u8 { Meter, Mile };
+constexpr auto operator<(Unit, Unit) { return true; }
+struct Near
+{
+  constexpr auto operator==(i64) const { return true; }
+};
+struct Far
+{
+  implicit constexpr operator i64() const { return 1; }
+  constexpr auto operator==(const Near&) const { return false; }
+};

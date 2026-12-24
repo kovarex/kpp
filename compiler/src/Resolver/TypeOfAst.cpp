@@ -4977,7 +4977,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       {
         const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
         const Ty* bt = base->templateParams.empty() ? declaredTypeOf(base, nullptr, 0) : nullptr;
-        if (!bt || bt->kind != TyKind::Function || types.isDependent(bt))
+        if (!bt || bt->kind != TyKind::Function || dependentParameters(bt))
           return false;
         for (size_t i = 0; i < ownCount; ++i)
         {
@@ -5041,7 +5041,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       return false;
     if (result)
     {
-      const Ty* ft = declaredTypeOf(chosen, s.pairs.empty() ? nullptr : &s, 0);
+      const Ty* ft = settledFunctionType(chosen, s.pairs.empty() ? nullptr : &s);
       *result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
     }
     return true;
@@ -5145,7 +5145,7 @@ auto GlobalScope::Impl::dereferencedObject(const Ty* object) -> std::optional<co
   }
   if (!star)
     return nullptr;
-  const Ty* type = declaredTypeOf(star, args.empty() ? nullptr : &args, 0);
+  const Ty* type = settledFunctionType(star, args.empty() ? nullptr : &args);
   if (!type || type->kind != TyKind::Function || !type->inner || !type->inner->isKnown() || types.isDependent(type->inner))
     return std::nullopt;
   return type->inner;

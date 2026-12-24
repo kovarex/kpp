@@ -1,0 +1,19 @@
+// spec: An operator whose body gives its result (`auto operator<=>(Level, Level)`) is a candidate as one whose result is written, whichever
+// spec: file's checks come first: here the operators' come late, behind a slow static_assert. Until 2026-12-24 such an operator was left out
+// spec: wherever its body had not been checked yet, silently: `Level::Low < Level::High` compared the values, `!=` did beside an own `==`,
+// spec: and `Near() == Far()` called the operator that takes a conversion, all by which file was checked first.
+template<typename T>
+i32 inTemplate(T low, T high)
+{
+  return i32(low < high) * 10 + i32(high < low);
+}
+constexpr bool LESS = Level::Low < Level::High;
+i32 main()
+{
+  std::println("", "three-way ", Level::Low < Level::High, " ", Level::High < Level::Low, " ", Level::Low >= Level::High);
+  std::println("", "in a constant ", LESS, ", in a template ", inTemplate(Level::Low, Level::High));
+  std::println("", "equal ", Flag::Off == Flag::On, " ", Flag::Off != Flag::On);
+  std::println("", "less ", Unit::Mile < Unit::Meter);
+  std::println("", "reversed ", Near() == Far(), " ", Far() == Near());
+  return 0;
+}

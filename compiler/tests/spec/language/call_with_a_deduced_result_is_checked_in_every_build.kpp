@@ -1,0 +1,18 @@
+// spec: A call or an operator is checked against a function whose body gives its result (`auto pick(f64 x) { ... }`) as against one whose
+// spec: result is written, whichever file's checks come first: here the functions' come late, behind a slow static_assert. Until 2026-12-24
+// spec: the checks left such a function out while its body had not been checked: of these calls the first two called one of the functions
+// spec: that fit equally well, silently, the third made a Money by its explicit constructor, and the others were the code generator's errors.
+// error: call_with_a_deduced_result_is_checked_in_every_build.kpp:12: error: the call of pick with (int32) is ambiguous between int32(double) 
+// error: call_with_a_deduced_result_is_checked_in_every_build.kpp:13: error: the operator + on Pair and int32 is ambiguous between int32(double) 
+// error: call_with_a_deduced_result_is_checked_in_every_build.kpp:14: error: copy-initialising Money from int32 by its constructor, which converts only when marked implicit
+// error: call_with_a_deduced_result_is_checked_in_every_build.kpp:15: error: a pointer (const char*) does not convert to double
+// error: call_with_a_deduced_result_is_checked_in_every_build.kpp:16: error: the conversion of Both to int64 is ambiguous
+i32 main()
+{
+  i32 sum = pick(3);
+  sum += Pair() + 3;
+  sum += paid(5);
+  sum += i32(half("text"));
+  sum += i32(length(Both()));
+  return sum;
+}
