@@ -1,7 +1,7 @@
-// spec: a C header's macro of a literal zero (X11's `#define None 0L`, OpenXR's XR_NULL_HANDLE, `0` outside C++) beside a pointer, `window != None`, is the error a constant 0 given for a pointer is, "an integer 0 is no pointer: write nullptr" (design.md, "The core language"), not the walk's error of a built-in operator that C++ lacks (expressions/built_in_operator_cpp_lacks_for_scalar_operands_is_error, where `p == ZERO` of kpp's own constant is one): C++ reads the macro's literal where it is written, which is a null pointer constant there
+// spec: a C header's macro of a literal zero (X11's `#define None 0L`, OpenXR's XR_NULL_HANDLE, `0` outside C++) beside a pointer, `window != None`, is the error at its name that a constant 0 given for a pointer is, "an integer 0, `None`, is no pointer: write nullptr" (design.md, "The core language"), not the walk's error of a built-in operator that C++ lacks (expressions/built_in_operator_cpp_lacks_for_scalar_operands_is_error, where `p == ZERO` of kpp's own constant is one): C++ reads the macro's literal where it is written, which is a null pointer constant there
 // found in Blender's GHOST (23 comparisons with None and XR_NULL_HANDLE) when the walk began to refuse a pointer beside an integer
-// error: c_header_zero_macro_compared_with_a_pointer.kpp:7: error: an integer 0 is no pointer: write nullptr (design.md, "The core language") (in closed(HandleRecord*))
-// error: c_header_zero_macro_compared_with_a_pointer.kpp:8: error: an integer 0 is no pointer: write nullptr (design.md, "The core language") (in empty(HandleRecord*))
+// error: c_header_zero_macro_compared_with_a_pointer.kpp:7: error: an integer 0, `NO_HANDLE`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_header_zero_macro_compared_with_a_pointer.kpp:8: error: an integer 0, `NO_WINDOW`, is no pointer: write nullptr (design.md, "The core language")
 extern "C" import "c_header_zero_macro_compared_with_a_pointer.h";
 
 bool closed(Handle h) { return h == NO_HANDLE; }

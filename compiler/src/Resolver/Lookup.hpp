@@ -6,6 +6,10 @@
   // position in the file.
   static bool declaredBefore(const Decl* a, const Decl* b);
 
+  // A constant's declaration spelled token by token, when it reads no name but its own (literals,
+  // keywords, punctuation: nothing in it means something else in another file), or nothing.
+  static std::vector<std::string> constantSpelling(const Decl* d);
+
   // Puts what the parallel index phase appended in declaration order: the entries of each name
   // (so that pick() and overload ties do not depend on which thread got there first), the
   // using-directives, `using enum`s and out-of-line members. orderOnly does only that, which a second

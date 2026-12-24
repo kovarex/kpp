@@ -5312,9 +5312,10 @@ auto GlobalScope::Impl::Walker::noteBaseConstructor(const FunctionDecl::CtorInit
     noteUnnamed(at, used);
     return;
   }
-  const std::vector<bool> nulls = nullConstantsOf(init.args, given.size());
+  std::vector<bool> nulls;
   const Ty* inheritedFrom = nullptr;
-  FunctionDecl* chosen = listed ? listed : impl.chooseConstructor(base, given, nulls.empty() ? nullptr : &nulls, &inheritedFrom);
+  bool ambiguous = false;
+  FunctionDecl* chosen = listed ? listed : constructorTaking(base, init.args, given, nulls, &inheritedFrom, &ambiguous);
   noteCalled(at, chosen, object, base);
   if (!listed)
     noteConstructorArguments(base, chosen, inheritedFrom, init.args);
@@ -8646,26 +8647,9 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
     }
     return f;
   };
-  // The arguments that are the literal 0, a null pointer for a pointer parameter.
-  std::vector<bool> nullConstants;
-  bool anyNull = false;
-  for (Expr* a : callArgs)
-  {
-    Expr* x = a;
-    while (x && x->kind == NodeKind::ParenExpr)
-      x = static_cast<ParenExpr*>(x)->inner;
-    bool zero = false;
-    if (x && x->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(x)->literalKind == TokenKind::Number)
-    {
-      std::string_view text = spelling(static_cast<LiteralExpr*>(x));
-      zero = isZeroLiteral(text);
-    }
-    else if (x && x->kind == NodeKind::NameExpr)
-      zero = nullPointerConstant(x); // (a C header's macro of 0: `inflateInit2(&stream, Z_NULL)`)
-    nullConstants.push_back(zero);
-    anyNull = anyNull || zero;
-  }
-  const std::vector<bool>* nulls = anyNull ? &nullConstants : nullptr;
+  // The arguments that are the literal 0, a null pointer for a pointer parameter, and those that are a C header's constant of
+  // one too, integers: a null pointer only where no candidate takes them as such (`inflateInit2(&stream, Z_NULL)`).
+  const std::vector<bool> nullConstants = nullConstantsOf(callArgs, callArgs.size(), false);
   // The arguments that are bit-fields promoting by their width (`unsigned u3 : 3` to int): their
   // conversion to that type ranks as a promotion ([conv.prom] 5, [over.ics.scs]).
   std::vector<const Ty*> promotions;
@@ -8677,8 +8661,18 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
     anyPromotion = anyPromotion || promoted;
   }
   const std::vector<const Ty*>* bitFields = anyPromotion ? &promotions : nullptr;
+  using Binding = std::function<bool(FunctionDecl*, Subst&)>;
+  auto choose = [&](const Binding* bind, const Binding* takes)
+  {
+    FunctionDecl* f = impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, bind, nullConstants.empty() ? nullptr : &nullConstants, tied,
+                                       bitFields, perCandidate, &chosen, takes);
+    if (!f && !ambiguous)
+      if (const std::vector<bool> withNamed = nullConstantsOf(callArgs, callArgs.size(), true); withNamed != nullConstants)
+        f = impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, bind, &withNamed, tied, bitFields, perCandidate, &chosen, takes);
+    return answer(f);
+  };
   if (!namePart && !callSets)
-    return answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, nullptr, nulls, tied, bitFields, perCandidate, &chosen));
+    return choose(nullptr, nullptr);
   // The explicit template arguments (`load<bool>()`): a candidate with fewer parameters than
   // the list names (`typeIndex<T, Tail...>` with Tail known), and no pack to take the rest,
   // is not one, nor one whose parameter is of another kind than its argument. An overload set
@@ -8697,7 +8691,7 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
   auto givesTemplate = [](const Decl* p) { return !static_cast<const TemplateParamDecl*>(p)->innerParams.empty(); };
   const bool exact = written && candidates.size() > 1 && std::any_of(candidates.begin(), candidates.end(), [&](FunctionDecl* f)
                      { return std::any_of(f->templateParams.begin(), f->templateParams.end(), givesTemplate) && asksForMore(f) == false; });
-  std::function<bool(FunctionDecl*, Subst&)> bind = [&](FunctionDecl* f, Subst& s)
+  Binding bind = [&](FunctionDecl* f, Subst& s)
   {
     if (written && namePart->templateArgs.empty() && f->templateParams.empty() && !(f->flags & DF_Constructor))
       return false; // `f<>(1)`: a template, its arguments all deduced; never a plain f
@@ -8730,9 +8724,8 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
   // typename FSimpleDelegate::template TMethodPtr<UserClass, VarTypes...>, VarTypes...)` and the one taking a TConstMethodPtr,
   // `OnMouseCaptureEnd(this, &SColorPicker::HandleInteractiveChangeEnd)` calls the first, no function of the name being
   // const; until 2026-12-22 the call was ambiguous, "names several functions")
-  std::function<bool(FunctionDecl*, Subst&)> takes = [&](FunctionDecl* f, Subst& s) { return takesCallSets(f, s); };
-  FunctionDecl* picked = answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, &bind, nulls, tied, bitFields, perCandidate, &chosen,
-                                                 callSets ? &takes : nullptr));
+  Binding takes = [&](FunctionDecl* f, Subst& s) { return takesCallSets(f, s); };
+  FunctionDecl* picked = choose(&bind, callSets ? &takes : nullptr);
   if (!picked && !ambiguous && !firstNarrowing.message.empty())
     reportCheck(firstNarrowing.token, firstNarrowing.message);
   return picked;
@@ -9776,9 +9769,9 @@ auto GlobalScope::Impl::Walker::listedParts(const Ty* t, Span<Expr*> elements, c
     if (from.by != By::Nothing)
       return {};
   }
-  const std::vector<bool> nulls = nullConstantsOf(elements, n);
+  std::vector<bool> nulls;
   const Ty* inheritedFrom = nullptr;
-  FunctionDecl* chosen = impl.chooseConstructor(t, values.types, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
+  FunctionDecl* chosen = constructorTaking(t, elements, values.types, nulls, &inheritedFrom, &ambiguous);
   if (ambiguous)
     return {};
   return chosen ? constructorParts(chosen, inheritedFrom ? inheritedFrom : t, values) : memberParts(def, t, values);
@@ -11062,10 +11055,10 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   // (the literal 0 a null pointer for a constructor taking a pointer, as code generation chooses it, and then the error a
   // literal 0 for a pointer is, as a function's argument. Until 2026-12-20 "no constructor of Wrap takes (int32, int32)"
   // for `Wrap a(0, 1);` of a Wrap(const i32*, i32), which the nullptr pass, fix-null.py, could not rewrite.)
-  std::vector<bool> nulls = nullConstantsOf(args, argTypes.size());
+  std::vector<bool> nulls;
   const Ty* inheritedFrom = nullptr;
   bool ambiguous = false;
-  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
+  FunctionDecl* chosen = constructorTaking(c, args, argTypes, nulls, &inheritedFrom, &ambiguous);
   if (chosen && !ambiguous)
   {
     if (argTypes.size() > 1 && !ofBase)
@@ -11477,9 +11470,9 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
                          " is taken as well by more than one of its InitializerList constructors (ambiguous)");
     return;
   }
-  std::vector<bool> nulls = nullConstantsOf(elements, argTypes.size()); // (the literal 0: checkConstruction)
+  std::vector<bool> nulls; // (the literal 0: checkConstruction)
   bool ambiguous = false;
-  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
+  FunctionDecl* chosen = constructorTaking(c, elements, argTypes, nulls, &inheritedFrom, &ambiguous);
   if (ambiguous)
   {
     reportCheck(token, "the construction of " + types.toString(c, &symbols) + " from (" + impl.listedArguments(elements, argTypes) +
@@ -20800,7 +20793,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
   return false;
 }
 
-auto GlobalScope::Impl::Walker::nullConstantsOf(Span<Expr*> args, size_t count) -> std::vector<bool>
+auto GlobalScope::Impl::Walker::nullConstantsOf(Span<Expr*> args, size_t count, bool named) -> std::vector<bool>
 {
   std::vector<bool> out;
   if (args.size() != count)
@@ -20808,12 +20801,28 @@ auto GlobalScope::Impl::Walker::nullConstantsOf(Span<Expr*> args, size_t count) 
   bool any = false;
   for (Expr* a : args)
   {
-    out.push_back(nullPointerConstant(a));
+    while (a && a->kind == NodeKind::ParenExpr)
+      a = static_cast<ParenExpr*>(a)->inner;
+    out.push_back((named || (a && a->kind == NodeKind::LiteralExpr)) && nullPointerConstant(a));
     any = any || out.back();
   }
   if (!any)
     out.clear();
   return out;
+}
+
+auto GlobalScope::Impl::Walker::constructorTaking(const Ty* c, Span<Expr*> args, const std::vector<const Ty*>& argTypes, std::vector<bool>& nulls,
+                                                  const Ty** inheritedFrom, bool* ambiguous) -> FunctionDecl*
+{
+  nulls = nullConstantsOf(args, argTypes.size(), false);
+  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nulls.empty() ? nullptr : &nulls, inheritedFrom, false, ambiguous);
+  if (chosen || *ambiguous)
+    return chosen;
+  std::vector<bool> withNamed = nullConstantsOf(args, argTypes.size(), true);
+  if (withNamed == nulls)
+    return nullptr;
+  nulls = std::move(withNamed);
+  return impl.chooseConstructor(c, argTypes, &nulls, inheritedFrom, false, ambiguous);
 }
 
 auto GlobalScope::Impl::Walker::noteConstructorZeroNulls(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, Span<Expr*> args,

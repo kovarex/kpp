@@ -1,0 +1,76 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with a constant written alike in two files, which is one variable (design.md, "One global scope, so clashes are errors"): its value edited in both, the first file's taken out and put back, the second's taken out
+// found making such a constant one global (2026-12-22): the declaration that defines it for both files is the first's, which an edit may take out
+// kpp: --modules 1
+//--- step: the program
+i32 main()
+{
+  std::println(first(), " ", second(), " ", firstAddress() == secondAddress());
+  return 0;
+}
+// expect: 1.5 2.5 true
+//--- file: first.kpp
+constexpr auto halfOf = 0.5;
+f64 first() { return halfOf + 1; }
+const f64 *firstAddress() { return &halfOf; }
+//--- file: second.kpp
+constexpr auto halfOf = 0.5;
+f64 second() { return halfOf + 2; }
+const f64 *secondAddress() { return &halfOf; }
+//--- step: another value in both
+i32 main()
+{
+  std::println(first(), " ", second(), " ", firstAddress() == secondAddress());
+  return 0;
+}
+// expect: 1.25 2.25 true
+//--- file: first.kpp
+constexpr auto halfOf = 0.25;
+f64 first() { return halfOf + 1; }
+const f64 *firstAddress() { return &halfOf; }
+//--- file: second.kpp
+constexpr auto halfOf = 0.25;
+f64 second() { return halfOf + 2; }
+const f64 *secondAddress() { return &halfOf; }
+//--- step: the first file's taken out
+i32 main()
+{
+  std::println(first(), " ", second(), " ", firstAddress() == secondAddress());
+  return 0;
+}
+// expect: 1.25 2.25 true
+//--- file: first.kpp
+f64 first() { return halfOf + 1; }
+const f64 *firstAddress() { return &halfOf; }
+//--- file: second.kpp
+constexpr auto halfOf = 0.25;
+f64 second() { return halfOf + 2; }
+const f64 *secondAddress() { return &halfOf; }
+//--- step: the first file's back, the second's taken out
+i32 main()
+{
+  std::println(first(), " ", second(), " ", firstAddress() == secondAddress());
+  return 0;
+}
+// expect: 1.25 2.25 true
+//--- file: first.kpp
+constexpr auto halfOf = 0.25;
+f64 first() { return halfOf + 1; }
+const f64 *firstAddress() { return &halfOf; }
+//--- file: second.kpp
+f64 second() { return halfOf + 2; }
+const f64 *secondAddress() { return &halfOf; }
+//--- step: both again
+i32 main()
+{
+  std::println(first(), " ", second(), " ", firstAddress() == secondAddress());
+  return 0;
+}
+// expect: 1.25 2.25 true
+//--- file: first.kpp
+constexpr auto halfOf = 0.25;
+f64 first() { return halfOf + 1; }
+const f64 *firstAddress() { return &halfOf; }
+//--- file: second.kpp
+constexpr auto halfOf = 0.25;
+f64 second() { return halfOf + 2; }
+const f64 *secondAddress() { return &halfOf; }

@@ -2340,7 +2340,8 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     unsupported(at, "passing a class (" + types.toString(a.ty, &symbols) + ") where a scalar is expected");
   if (pt && a.ty->kind == TyKind::Pointer && (pt->kind == TyKind::Int || pt->kind == TyKind::Char || pt->kind == TyKind::Enum))
     unsupported(at, "passing a pointer (" + types.toString(a.ty, &symbols) + ") where " + types.toString(pt, &symbols) + " is expected");
-  if (pt && pt->kind == TyKind::Pointer && (a.ty->kind == TyKind::Int || a.ty->kind == TyKind::Char || a.ty->kind == TyKind::Enum))
+  // (a constant 0 is convert's, whose error says to write nullptr, and which makes a null pointer under --zero-null-warnings)
+  if (pt && pt->kind == TyKind::Pointer && ((a.ty->kind == TyKind::Int && a.text != "0") || a.ty->kind == TyKind::Char || a.ty->kind == TyKind::Enum))
     unsupported(at, "passing " + types.toString(a.ty, &symbols) + " where a pointer is expected");
   if (pt)
     a = convert(a, pt, at);

@@ -1,0 +1,18 @@
+// spec: a constant written alike in two files, `const auto halfF = (0.5f);` of two libraries' macros, is one variable (design.md 16): code of both files, a template's instance of each in one module too, reads and refers to one global, at one address
+// found in Blender: Cycles, the sky model and mikktspace each define M_PI_F; a module whose code took both files' defined the global twice, which LLVM refused ("redefinition of global '@M_PI_F'")
+// kpp: --modules 1
+const auto halfF = (0.5f);
+const auto limitCount = 40;
+namespace limits { const auto most = 7; }
+
+template<typename T> T largerHere(T x) { return std::max(halfF, x); }
+f32 largerOfFloats(f32 x) { return std::max(halfF, x); }
+const i32 *limitHere() { return &limitCount; }
+const i32 *mostHere() { return &limits::most; }
+
+i32 main()
+{
+  std::println(largerHere(0.25f), " ", largerThere(0.75f), " ", largerOfFloats(0.1f), " ", largerOfFloatsThere(2.0f));
+  std::println(*limitHere() + *limitThere(), " ", limitHere() == limitThere(), " ", *mostHere() + *mostThere(), " ", mostHere() == mostThere());
+  return 0;
+}

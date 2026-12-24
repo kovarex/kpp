@@ -1033,6 +1033,14 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     noteStartupRead(v, classTy, mine->second);
     return mine->second;
   }
+  // A constant written alike in two files is one global, which its first declaration defines (GlobalScope::definitionOf; a
+  // class's member has its definition outside the class for one, and the member's own global).
+  if (!classTy && !(v->parent && v->parent->kind == NodeKind::ClassDecl))
+    if (VariableDecl* first = variableDefinition(v); first != v)
+    {
+      std::string name = globalFor(first, at, nullptr);
+      return globalCache.emplace(std::pair<Decl*, const Ty*>{v, nullptr}, std::move(name)).first->second;
+    }
   // Defined for good by another emitter (or by this one): its published answer, without the shared
   // lock, which a global's definition holds (the emitters' first uses of each global queued behind
   // the startup globals' definitions).

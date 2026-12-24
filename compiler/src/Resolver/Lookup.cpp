@@ -10,6 +10,44 @@ auto GlobalScope::Impl::declaredBefore(const Decl* a, const Decl* b) -> bool
   return (a ? a->token : 0) < (b ? b->token : 0);
 }
 
+auto GlobalScope::Impl::constantSpelling(const Decl* d) -> std::vector<std::string>
+{
+  std::vector<std::string> out;
+  if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef) || !d->file->tokens || static_cast<const VariableDecl*>(d)->name.parts.size() != 1)
+    return std::vector<std::string>{};
+  const std::vector<Token>& tokens = *d->file->tokens;
+  uint32_t own = static_cast<const VariableDecl*>(d)->name.last().symbol;
+  bool constant = false;
+  int depth = 0;
+  std::string buffer;
+  for (uint32_t t = d->token; t < tokens.size(); ++t)
+  {
+    const Token& token = tokens[t];
+    if (token.getKind() == TokenKind::End || (token.getKind() == TokenKind::Identifier && token.id != own) || (depth == 0 && token.is(P::Comma)))
+      return std::vector<std::string>{};
+    constant = constant || token.is(Kw::const_) || token.is(Kw::constexpr_);
+    depth += token.is(P::LParen) || token.is(P::LBracket) || token.is(P::LBrace);
+    depth -= token.is(P::RParen) || token.is(P::RBracket) || token.is(P::RBrace);
+    if (depth == 0 && token.is(P::Semi))
+    {
+      // (an imported header's macro constant of an int's value, `const int TRUE = 1;` from windef.h, is spelled as
+      // a program's `const auto TRUE = 1;` would be, which is its type: the converted AllowWindowsPlatformTypes.h's)
+      if (constant && d->file->isImported && out.size() >= 5 && out[0] == "const" && out[1] == "int" && out[3] == "=")
+      {
+        bool intLiteral = true;
+        for (size_t k = 4; k < out.size(); ++k)
+          intLiteral = intLiteral && (out[k] == "(" || out[k] == ")" || out[k] == "-" ||
+                                      (!out[k].empty() && isdigit((unsigned char)out[k][0]) && out[k].find_first_not_of("0123456789") == std::string::npos));
+        if (intLiteral)
+          out[1] = "auto";
+      }
+      return constant ? out : std::vector<std::string>{};
+    }
+    out.push_back(std::string(tokenSpelling(d->file->text, token, buffer)));
+  }
+  return std::vector<std::string>{};
+}
+
 auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly) -> void
 {
   if (entries.size() > 1)
@@ -31,8 +69,18 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
         definition = static_cast<VariableDecl*>(e.decl);
     if (definition)
       for (const Entry& e : entries)
-        if (e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init)
+      {
+        if (!e.decl || e.decl == definition || e.decl->kind != NodeKind::VariableDecl)
+          continue;
+        // One constant written alike in two files (`const auto M_PI_F = 3.1415927f;` of two libraries' macros) is one
+        // variable too, the first's (topLevelClashes: a second one that is not alike is an error). Until 2026-12-22 a module
+        // whose code read both defined it twice, which LLVM refused.
+        bool same = (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init;
+        if (std::vector<std::string> written; !same && !(written = constantSpelling(e.decl)).empty())
+          same = written == constantSpelling(definition);
+        if (same)
           variableDefinitions[e.decl] = definition;
+      }
     // `extern "C" TValue* index2addr(lua_State*, int);` then `TValue* index2addr(...) {...}`:
     // a later declaration of a function declared extern "C" with the same parameter types
     // (finishIndex compares them) is that function, with its C linkage (as C++ has it). So is
