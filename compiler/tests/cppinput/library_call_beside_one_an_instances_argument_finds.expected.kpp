@@ -1,0 +1,128 @@
+// cppinput: a call of a function of std's by its bare name whose argument is of a template's type: C++ looks for the name in
+// the namespace of each instance's argument too, and there the program has functions of its own (ceres' sqrt of a Jet, Eigen's
+// swap of a matrix). The call stays bare, below a `using std::NAME;` in a block around it: the source's, one that a macro
+// writes, or one that the conversion writes. Until 2026-12-22 it was written std::sqrt(x) for every instance: an error where
+// the library's takes no such argument, and, silently, std::swap, std::max and std::end where it does. A call whose arguments
+// are known stays the library's or the program's.
+
+namespace jets
+{
+struct Jet
+{
+  f64 a;
+  bool operator<(const Jet& other) const { return this->a < other.a; }
+};
+inline Jet sqrt(const Jet& x) { return Jet{x.a + 100}; }
+inline Jet cos(const Jet& x) { return Jet{x.a + 200}; }
+inline Jet hypot(const Jet& x, const Jet& y) { return Jet{x.a * 100 + y.a}; }
+inline const Jet& max(const Jet& x, const Jet& y) { return x.a < y.a ? x : y; }
+inline void swap(Jet& x, Jet& y)
+{
+  const f64 t = x.a;
+  x.a = y.a + 1000;
+  y.a = t + 1000;
+}
+class Box
+{
+public:
+  Box() = delete;
+  Box(i32 side) : side(side) {}
+  i32 side;
+  friend i32 abs(const Box& box) { return box.side * 3; }
+};
+struct Row
+{
+  i32 cells[4];
+};
+inline const i32* begin(const Row& row) { return row.cells; }
+inline const i32* end(const Row& row) { return row.cells + 3; }
+}
+
+namespace numbers
+{
+f64 hypot(f64 x) { return x; } // (hides C's from the calls below, not std's)
+
+template<typename T> T sqrt(const T& x)
+{
+  using std::sqrt;;
+  return sqrt(x);
+}
+template<typename T> T root(const T& x)
+{
+  using std::sqrt;
+  if (x < T{0})
+  {
+    return x;
+  }
+  return sqrt(x);
+}
+template<typename T> T cosine(const T& x) { using std::cos; return cos(x); }
+template<typename T> T length(const T& x, const T& y)
+{
+  using ::hypot;
+  return hypot(x, y);
+}
+template<typename T> void exchange(T& a, T& b)
+{
+  using std::swap;
+  swap(a, b);
+}
+template<typename T> T larger(const T& a, const T& b)
+{
+  using std::max;
+  const f64 known = std::max(1.5, 2.5);
+  return known > 2 ? max(a, b) : a;
+}
+template<typename T> i32 size(const T& x)
+{
+  using std::abs;
+  return abs(x);
+}
+template<typename Cells> i32 sum(const Cells& cells)
+{
+  using std::begin;
+  using std::end;
+  i32 all = 0;
+  for (auto cell = begin(cells); cell != end(cells); ++cell)
+    all += *cell;
+  return all;
+}
+template<typename T> struct Holder
+{
+  T value;
+  T rooted() const
+  {
+    using std::sqrt;
+    return sqrt(this->value);
+  }
+};
+f64 plain(f64 x) { return std::sqrt(x); }
+}
+
+i32 main()
+{
+  using jets::Jet;
+  const f64 four = numbers::sqrt(4.0), jetFour = numbers::sqrt(Jet{4}).a;
+  std::print(std::significant(four, 6), " ", std::significant(jetFour, 6), "\n");
+  const f64 nine = numbers::root(9.0), jetNine = numbers::root(Jet{9}).a;
+  std::print(std::significant(nine, 6), " ", std::significant(jetNine, 6), "\n");
+  const f64 one = numbers::cosine(0.0), jetOne = numbers::cosine(Jet{1}).a;
+  std::print(std::significant(one, 6), " ", std::significant(jetOne, 6), "\n");
+  const f64 five = numbers::length(3.0, 4.0), jetFive = numbers::length(Jet{3}, Jet{4}).a;
+  std::print(std::significant(five, 6), " ", std::significant(jetFive, 6), "\n");
+  f64 a = 1, b = 2;
+  numbers::exchange(a, b);
+  Jet c{1}, d{2};
+  numbers::exchange(c, d);
+  std::print(std::significant(a, 6), " ", std::significant(b, 6), " ", std::significant(c.a, 6), " ", std::significant(d.a, 6), "\n");
+  const f64 large = numbers::larger(1.0, 2.0), jetLarge = numbers::larger(Jet{1}, Jet{2}).a;
+  std::print(std::significant(large, 6), " ", std::significant(jetLarge, 6), "\n");
+  const i32 less = numbers::size(-3), boxSize = numbers::size(jets::Box(5));
+  std::print(less, " ", boxSize, "\n");
+  const i32 cells[4] = {1, 2, 3, 4};
+  const i32 all = numbers::sum(cells), rowSum = numbers::sum(jets::Row{{1, 2, 3, 4}});
+  std::print(all, " ", rowSum, "\n");
+  const f64 held = numbers::Holder<f64>{16}.rooted(), jetHeld = numbers::Holder<Jet>{Jet{16}}.rooted().a;
+  std::print(std::significant(held, 6), " ", std::significant(jetHeld, 6), " ", std::significant(numbers::plain(25), 6), "\n");
+  return 0;
+}

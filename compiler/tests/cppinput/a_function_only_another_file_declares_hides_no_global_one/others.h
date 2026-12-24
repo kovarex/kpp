@@ -4,6 +4,7 @@ namespace lib
 {
 int widthOf(double value);
 int abs(double value);
+Handle cosh(const Handle& handle);
 const char* nameOf(int value);
 int hashOf(const Handle& handle);
 int markOf(int value);

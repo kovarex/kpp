@@ -2163,7 +2163,7 @@
           counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them written std's in a macro's text");
         }
         else if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
-            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true))
+            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true, beforeColons))
         {
           out.append(s, written, start - written);
           out += via->key;
@@ -6086,8 +6086,19 @@
             used.last = t.offset;
             used.lastEnd = end < toks.size() ? toks[end].offset : UINT32_MAX;
             used.end = std::max(used.end, end);
-            removeWholeLine(t.offset, endOffset(stdName + 1));
-            counts.add("using-declarations of std names removed");
+            // (Kept in a function's block where a call below it may find a function of the program by an argument, as C++
+            // looks for one: leftToArguments.)
+            bool kept = false;
+            if (spelling(i + 1) == "std" && known->second == "std::" + name &&
+                std::any_of(bodyBlocks.begin(), bodyBlocks.end(), [&](const BodyBlock& b) { return b.begin < t.offset && t.offset < b.end; }))
+              for (uint32_t k = stdName + 2; k < end && !kept; ++k)
+                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && mayFindByArgument(name, k);
+            if (kept)
+              keptStdUsings.push_back({name, t.offset, used.lastEnd});
+            else
+              removeWholeLine(t.offset, endOffset(stdName + 1));
+            counts.add(kept ? "using-declarations of std names kept, for calls that may find a function of the program by an argument"
+                            : "using-declarations of std names removed");
             i = stdName + 1;
             continue;
           }
@@ -6164,11 +6175,15 @@
             {
               if (shadowedAt(used->second.kppName, t.offset))
               {
+                if (leftToArguments(std::string(spelling(i)), i, "::"))
+                  continue;
                 replace(t.offset, t.length, "::" + used->second.kppName);
                 counts.add("std names of using-declarations with no kpp name qualified as global");
               }
               continue;
             }
+            if (used->second.kppName == "std::" + std::string(spelling(i)) && leftToArguments(std::string(spelling(i)), i, "std::"))
+              continue;
             replace(t.offset, t.length, used->second.kppName);
             counts.add("std names of using-declarations renamed");
             continue;
@@ -6196,18 +6211,21 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && !directiveRanges.empty() && !(i > 0 && (toks[i - 1].is(P::ColonColon) || afterMemberArrow(i))) &&
-            !memberAccessAt(i) && !offsetofMemberAt(i) &&
+            !memberAccessAt(i) && !offsetofMemberAt(i) && !(toks[i + 1].is(P::LParen) && spelling(i) == "assert") && // (C's macro, below)
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
         {
           // A name a using-directive finds: qualified where the directive goes, and where a global
           // class, alias or variable of the name would be found beside it, the library's or the
           // program's (Lua's `Token` beside MathExpressions' in its tests: C++ never had both in one
           // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`),
-          // nor offsetof's member; a class's name after its class-key where it is a use (`struct Brush *`).
+          // nor offsetof's member; a class's name after its class-key where it is a use (`struct Brush *`). Nor `assert(x)`,
+          // which the preprocessor takes before any lookup: Blender's shader tool has an enumerator `assert` beside its uses, and
+          // until 2026-12-22 they were `metadata::assert(x)`, a call of the number.
           std::string name(spelling(i));
-          if (const DirectiveRange* via = directiveFinding(name, t.offset, directiveNameAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)), true);
+          const bool beforeColons = directiveNameAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+          if (const DirectiveRange* via = directiveFinding(name, t.offset, beforeColons, true);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
-              !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
+              !declaredCloser(name, t.offset, via->at, true, beforeColons) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
               !declarationTypeQualifiers.count(i) && !enumeratorTokens.count(i)) // (qualified so above; an enumerator's own name)
           {
             insert(t.offset, writtenAt(via->key, t.offset));
@@ -6332,9 +6350,7 @@
           // std::abs, which takes none; cppinput bare_call_of_a_program_function_named_as_cmath), nor where C++ finds the
           // program's function of the name by an argument (argumentFoundFunction: until 2026-12-12 written std::, which
           // took the argument through its conversion silently; cppinput call_found_by_its_argument_stays_the_programs).
-          static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
-                                                           "sin", "cos", "atan2", "lround", "nextafter"};
-          if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset, true) &&
+          if (!in.c && cMathWrittenStd().count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset, true) &&
               !programFunctionFoundAt(std::string(spelling(i)), t.offset))
           {
             if (argumentFoundFunction(std::string(spelling(i)), i))
@@ -6342,6 +6358,8 @@
               counts.add("bare <cmath> calls of the program's function found by an argument left bare");
               continue;
             }
+            if (leftToArguments(std::string(spelling(i)), i, "std::"))
+              continue;
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");
             continue;
@@ -6361,6 +6379,8 @@
           bool getOf = name == "get" && toks[i + 1].is(P::Less);
           if ((call || getOf) && !programFunctionFoundAt(name, t.offset) && !argumentFoundFunction(name, i))
           {
+            if (leftToArguments(name, i, "std::"))
+              continue;
             insert(t.offset, "std::");
             counts.add("bare calls of the library's functions found by their argument written std::");
             continue;
@@ -6567,6 +6587,9 @@
         {
           const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
+          // (a call that may find a function of the program by an argument beside the library's: leftToArguments)
+          if (auto known = n == i ? stdNames.find(name) : stdNames.end(); known != stdNames.end() && known->second == "std::" + name && leftToArguments(name, i, "std::"))
+            continue;
           if (qualifiedOther != UINT32_MAX)
             counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them converted as the library's");
           else if (!qualifiedStd && streamBaseNameAt(i))
@@ -7036,24 +7059,10 @@
           if (alias != stdNames.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
             // `std::make_unsigned<T>::type`: the trait's type, which is the library's MakeUnsigned<T>
-            // (what std::make_unsigned_t<T> converts to).
-            uint32_t j = n + 2;
-            for (int depth = 0; j < toks.size(); ++j)
-            {
-              if (toks[j].is(P::Less))
-                ++depth;
-              else if (toks[j].is(P::Greater) || toks[j].is(P::Shr))
-              {
-                if (depth == 0)
-                  break;
-                depth -= toks[j].is(P::Shr) ? 2 : 1;
-                if (depth < 0)
-                  break;
-              }
-              else if (toks[j].is(P::Semi) || toks[j].getKind() == TokenKind::End)
-                break;
-            }
-            if (j + 2 < toks.size() && toks[j + 1].is(P::ColonColon) && spelling(j + 2) == "type")
+            // (what std::make_unsigned_t<T> converts to). `std::conditional<sizeof(A) < sizeof(B), A, B>::type` too, whose
+            // `::type` stayed until 2026-12-22, a member of the type itself (Eigen, TBB).
+            uint32_t j = templateArgumentsEnd(n + 1);
+            if (j != UINT32_MAX && j + 2 < toks.size() && toks[j + 1].is(P::ColonColon) && spelling(j + 2) == "type")
             {
               to = alias->second;
               it = alias;

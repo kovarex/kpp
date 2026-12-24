@@ -2,6 +2,7 @@
 // that another file declares in a namespace around the call hides the global one that C++ calls: others.h's
 // lib::widthOf(double) took widthOf(3), silently. Such a call is written with the scope C++ finds its function in.
 #include "lib.h"
+#include <cmath>
 #include <cstring>
 #include <stdlib.h>
 int sizeOf(int value);
@@ -35,6 +36,8 @@ int check()
     return 4;
   if (abs(-3) != 3) // C's
     return 5;
+  if (cosh(0.0) != 1) // C's, which the library has too
+    return 15;
   if (sizeOf(3) != 7) // the static function of the name is its own file's: left as written
     return 6;
   Box box{3};

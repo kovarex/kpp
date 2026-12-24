@@ -1,0 +1,28 @@
+// cppinput: `std::Conditional<sizeof(A) < sizeof(B), A, B>::type` is the trait's type as `std::Conditional<Less, A, B>`
+// is: a `<` after a parenthesis, a number or a `>` compares, and opens no template arguments, and what stands in
+// parentheses closes none. Until 2026-12-22 these kept their `::type`, a member of the type itself (Eigen's
+// CompressedStorage, TBB's flow_graph.h).
+
+template <typename Index, typename StorageIndex>
+struct Smaller
+{
+  typedef std::Conditional<static_cast<usize>((std::Limits<Index>::max)()) <
+                                        static_cast<usize>((std::Limits<StorageIndex>::max)()),
+                                    Index, StorageIndex> type;
+};
+template <typename A, typename B>
+struct Aligned
+{
+  using type = std::Conditional<alignof(A) < alignof(B), B, A>;
+};
+template <i32 N, typename A, typename B>
+using Few = std::Conditional<3 < N, A, std::Conditional<(N > 1), B, char>>;
+
+i32 main()
+{
+  const i32 smaller = i32(sizeof(Smaller<i64, i32>::type)), other = i32(sizeof(Smaller<i16, i32>::type));
+  const i32 aligned = i32(sizeof(Aligned<i16, f64>::type));
+  const i32 many = i32(sizeof(Few<4, f64, i32>)), two = i32(sizeof(Few<2, f64, i32>)), one = i32(sizeof(Few<1, f64, i32>));
+  std::print(smaller, " ", other, " ", aligned, " ", many, " ", two, " ", one, "\n");
+  return 0;
+}

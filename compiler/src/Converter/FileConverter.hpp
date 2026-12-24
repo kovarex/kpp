@@ -102,10 +102,18 @@
     };
     // Whether another converted file includes this one (a source included by another: its macros are that file's too).
     bool includedElsewhere = false;
-    // The `>` (or `>>`) that ends the template arguments whose `<` is token k; UINT32_MAX where none does.
+    // The `>` (or `>>`) that ends the template arguments whose `<` is token k; UINT32_MAX where none does. A `<` after a
+    // parenthesis, a bracket, a brace, a number or a `>` compares (`sizeof(A) < sizeof(B)`): no name of a template ends there.
     uint32_t templateArgumentsEnd(uint32_t k) const
     {
+      const uint32_t first = k;
       int angle = 0, nested = 0;
+      auto compares = [&](uint32_t at)
+      {
+        const Token& before = toks[at - 1];
+        return at > first && (before.is(P::RParen) || before.is(P::RBracket) || before.is(P::RBrace) || before.is(P::Greater) || before.is(P::Shr) ||
+                              before.getKind() == TokenKind::Number);
+      };
       for (; k < toks.size(); ++k)
       {
         const Token& t = toks[k];
@@ -117,7 +125,7 @@
             return UINT32_MAX;
         }
         else if (nested == 0 && t.is(P::Less))
-          ++angle;
+          angle += !compares(k);
         else if (nested == 0 && t.is(P::Greater) && --angle == 0)
           return k;
         else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
@@ -1088,11 +1096,13 @@
     // the directive's beside it as ambiguous). Without unit, as kpp finds it, before a name it would
     // write `::`: every file's. With `at`, the level a directive's names are found at, before a global
     // one there: a namespace around that level is no closer (metadata's float3 in blender::gpu::shader,
-    // not blender's).
-    bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
+    // not blender's). Before `::` (beforeColons) only what is a namespace or a type ([basic.lookup.qual] 1): the
+    // `metadata::Source &metadata;` of a class of Blender's shader tool names blender::gpu::shader::metadata, which a
+    // using-directive finds, and until 2026-12-22 its own member hid the namespace, left as written, a type kpp did not know.
+    bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false, bool beforeColons = false) const
     {
       for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &friendNames})
-        if (auto l = locals->find(name); l != locals->end())
+        if (auto l = locals->find(name); l != locals->end() && (!beforeColons || locals == &localTypeNames || locals == &localClassMembers))
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
               return true;
@@ -1102,10 +1112,11 @@
         if (r.begin <= offset && offset < r.end && r.key.compare(0, at.size(), at) == 0)
         {
           auto it = scopeNames->find(r.key);
-          if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)))
+          if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)) && (!beforeColons || typeNamedIn(r.key, name)))
             return true;
           for (const std::string& key : inlineNamespacesOf(r.key))
-            if (auto own = scopeNames->find(key); own != scopeNames->end() && own->second.count(name) && (!unit || unitDeclares(key, name)))
+            if (auto own = scopeNames->find(key); own != scopeNames->end() && own->second.count(name) && (!unit || unitDeclares(key, name)) &&
+                                                  (!beforeColons || typeNamedIn(key, name)))
               return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
           // class it names is the directive's namespace's either way. A longer name is not it:
@@ -1118,7 +1129,7 @@
           if (it == scopeNames->end() && !ownName)
             for (const DirectiveRange& d : directiveRanges)
               if (d.begin <= offset && offset < d.end)
-                if (auto via = scopeNames->find(d.key + r.key); via != scopeNames->end() && via->second.count(name))
+                if (auto via = scopeNames->find(d.key + r.key); via != scopeNames->end() && via->second.count(name) && (!beforeColons || typeNamedIn(d.key + r.key, name)))
                   return true;
         }
       return false;
@@ -5473,6 +5484,93 @@
         default: return typeKnownFor(name, plainTypeOf(e));
       }
     }
+    // The names of the program's functions that an argument may find ([basic.lookup.argdep]): those a namespace or, as a
+    // friend, a class declares with a parameter of a class or an enumeration (convertToKpp).
+    const std::set<std::string>* argumentFunctionNames = nullptr;
+    // Whether the bare call of name at token i may find a function of the program by an argument whose type the conversion
+    // does not know (argumentKnownFor), one of a template's parameters above all, which each instance looks up anew.
+    bool mayFindByArgument(const std::string& name, uint32_t i)
+    {
+      if (in.c || !argumentFunctionNames || !argumentFunctionNames->count(name))
+        return false;
+      auto call = bareCallAt.find(i);
+      return call != bareCallAt.end() &&
+             std::any_of(call->second->args.begin(), call->second->args.end(), [&](Expr* a) { return !argumentKnownFor(name, a); });
+    }
+    // The using-declarations of the library's names that stay in a function's block for such calls: the name, where it is
+    // written, and where its block ends.
+    struct KeptStdUsing
+    {
+      std::string name;
+      uint32_t begin, end;
+    };
+    std::vector<KeptStdUsing> keptStdUsings;
+    // Whether text has a `using std::NAME`, name being NAME.
+    static bool hasStdUsing(std::string_view text, std::string_view name)
+    {
+      for (size_t at = text.find("using"); at != std::string_view::npos; at = text.find("using", at + 1))
+      {
+        size_t next = at + 5;
+        bool found = at == 0 || !isIdentChar(text[at - 1]);
+        for (std::string_view word : {std::string_view("std"), std::string_view("::"), name})
+        {
+          while (next < text.size() && isspace((unsigned char)text[next]))
+            ++next;
+          found = found && text.substr(next, word.size()) == word;
+          next = std::min(next + word.size(), text.size());
+        }
+        if (found && (next == text.size() || !isIdentChar(text[next])))
+          return true;
+      }
+      return false;
+    }
+    // Whether the text that the conversion writes has a `using std::NAME;` before offset in a block around it, name being
+    // NAME: one of those kept, or one that a function-like macro's use writes (Eigen's `EIGEN_USING_STD(sqrt);`).
+    bool stdUsingHoldsAt(const std::string& name, uint32_t offset)
+    {
+      if (std::any_of(keptStdUsings.begin(), keptStdUsings.end(), [&](const KeptStdUsing& k) { return k.name == name && k.begin < offset && offset < k.end; }))
+        return true;
+      for (const LocalMacroUse& use : localMacroUses)
+      {
+        if (use.begin >= offset)
+          break;
+        if (use.macro->body.find("using") == std::string::npos)
+          continue;
+        uint32_t end = UINT32_MAX;
+        for (const BodyBlock& b : bodyBlocks)
+          if (b.begin < use.begin && use.begin < b.end)
+            end = std::min(end, b.end);
+        if (end == UINT32_MAX || offset > end)
+          continue;
+        std::vector<std::string> args;
+        for (auto [from, to] : use.args)
+          args.emplace_back(text.substr(from, to - from));
+        if (hasStdUsing(expandMacro(*use.macro, args, use.begin), name))
+          return true;
+      }
+      return false;
+    }
+    // Leaves the bare call of name at token i, the library's as far as the conversion knows, to its arguments where one may
+    // find a function of the program (mayFindByArgument): C++ takes the better of that and the library's, `using std::sqrt;
+    // return sqrt(x);` in a function template ceres' own sqrt of a Jet where x is one. The library's is found beside it by
+    // the using-declaration that holds there, else by one that the conversion writes in the call's block (scope: `std::`, or
+    // `::` for a function with no name of the library's). False where the call stands in no block, a member's initializer:
+    // it is the library's then. (Until 2026-12-22 every such call was written `std::sqrt(x)`: "a call that did not resolve"
+    // for such an instance, and, silently, the library's swap where the class's namespace has one of its own.)
+    bool leftToArguments(const std::string& name, uint32_t i, const std::string& scope)
+    {
+      if (!mayFindByArgument(name, i))
+        return false;
+      if (!stdUsingHoldsAt(name, toks[i].offset))
+      {
+        const BodyBlock* block = blockForUsing(name, toks[i].offset);
+        if (!block)
+          return false;
+        hiddenFunctionUsings.push_back({*block, name, scope, true});
+      }
+      counts.add("bare calls of the library's functions left bare, as an argument may find one of the program's");
+      return true;
+    }
     // The scopes C++ looks a bare name written at offset up in, from the innermost namespace around it outwards, as
     // ScopeNames keys: a member function's class's namespaces, where its definition stands elsewhere, else those of the
     // namespace blocks and qualified definitions around it (classes among them, which declare no name in a namespace).
@@ -5516,6 +5614,13 @@
         if (p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->name == UINT32_MAX && static_cast<const NamespaceDecl*>(p)->nested.empty())
           return false;
       return true;
+    }
+    // The functions of <cmath> whose bare calls the token pass writes with `std::`.
+    static const std::set<std::string_view>& cMathWrittenStd()
+    {
+      static const std::set<std::string_view> names = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
+                                                       "sin", "cos", "atan2", "lround", "nextafter"};
+      return names;
     }
     // What C++ finds of an unqualified name (hiddenNameFinding).
     struct HiddenName
@@ -5667,8 +5772,14 @@
               return std::nullopt;
       out.hiding = std::move(before);
       const bool program = (globalFunctionFiles && globalFunctionFiles->count(name)) || globalNamed(name);
-      if (found.empty() && !out.library && !program && cStandardLibraryName(name) && !stdNames.count(name))
-        found.insert("::"); // (C's)
+      // (C's, but for a name that the token pass writes as the library's, `sqrt(x)`, and <math.h>'s macros, which are functions
+      // in C++. Until 2026-12-22 one that the library has under the same name was left bare: `cosh(x)` in ceres::internal,
+      // beside ceres' own cosh(const Jet<T, N>&) of a header that the file does not read, was "a call that did not resolve".)
+      static const std::set<std::string_view> macros = {"isfinite", "isinf", "isnan", "isnormal", "signbit"};
+      auto library = stdNames.find(name);
+      if (found.empty() && !out.library && !program && cStandardLibraryName(name) &&
+          (library == stdNames.end() || (library->second == "std::" + name && !cMathWrittenStd().count(name) && !macros.count(name))))
+        found.insert("::");
       // (a global class, alias or variable that this file's translation unit declares, before one that its namespace declares
       // further down)
       if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name) &&
@@ -6026,11 +6137,13 @@
           innermost = &b;
       return innermost;
     }
-    // The using-declarations that bare calls need in their blocks to call what C++ does (hiddenFunctionFinding).
+    // The using-declarations that bare calls need in their blocks to call what C++ does (hiddenFunctionFinding), and
+    // those of the library's functions beside one that an argument may find (leftToArguments).
     struct HiddenFunctionUsing
     {
       BodyBlock block;
       std::string name, scope;
+      bool library = false;
     };
     std::vector<HiddenFunctionUsing> hiddenFunctionUsings;
     // Writes them, each at its block's start, on a line of its own where the block's first statement has one. A block
@@ -6060,7 +6173,8 @@
         }
         else
           insert(after, " " + declaration + (toks[first].offset == after ? " " : ""));
-        counts.add("using-declarations written in blocks, of functions hidden by a declaration that only another file has");
+        counts.add(u.library ? "using-declarations written in blocks, of the library's functions beside one that an argument may find"
+                             : "using-declarations written in blocks, of functions hidden by a declaration that only another file has");
       }
     }
     // The bare calls whose function in C++ the conversion does not know (HiddenFunction::Found::Unknown), by their offsets:
