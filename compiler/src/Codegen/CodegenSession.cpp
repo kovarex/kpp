@@ -794,21 +794,72 @@ unsigned codegenEditPieces(const CodegenSession& session)
   return session.shared ? unsigned(session.shared->editFiles.size()) : 0;
 }
 
-void addEditPieces(CodegenSession& session, const std::vector<std::string>& paths, std::vector<std::string>& added)
+size_t addEditPieces(CodegenSession& session, const std::vector<std::string>& paths, std::vector<std::string>& pieces)
 {
   if (!session.shared || !session.shared->splitPieces)
-    return;
+    return 0;
   Shared& sh = *session.shared;
+  size_t added = 0;
   for (const std::string& path : paths)
     for (auto& [file, module] : sh.fileModule)
       if (file->path == path && !sh.editPieceOfFile.count(file))
       {
-        sh.editPieceOfFile[file] = unsigned(sh.editFiles.size());
-        sh.editFiles.push_back(file);
+        const size_t e = size_t(std::find(sh.editFiles.begin(), sh.editFiles.end(), nullptr) - sh.editFiles.begin());
+        if (e == sh.editFiles.size())
+        {
+          sh.editFiles.push_back(nullptr);
+          pieces.push_back(std::string());
+        }
+        sh.editFiles[e] = file;
+        pieces[e] = path;
+        sh.editPieceOfFile[file] = unsigned(e);
         sh.editModulesNow.push_back(module);
-        added.push_back(path);
+        ++added;
         break;
       }
+  return added;
+}
+
+// The module of each of the program's files, in their list's order, as the division says: a file it has not takes the one of the file
+// before it (the first ones: of the first that it has), which the division has from now on.
+static std::vector<unsigned> modulesOfFiles(const std::vector<std::unique_ptr<ParsedFile>>& files, FileModules& division)
+{
+  constexpr unsigned none = ~0u;
+  std::vector<unsigned> modules(files.size(), none);
+  for (size_t i = 0; i < files.size(); ++i)
+    if (auto it = division.moduleOf.find(files[i]->path); it != division.moduleOf.end())
+      modules[i] = it->second;
+  auto first = std::find_if(modules.begin(), modules.end(), [](unsigned module) { return module != none; });
+  unsigned last = first == modules.end() ? 0 : *first;
+  for (size_t i = 0; i < files.size(); ++i)
+    if (modules[i] != none)
+      last = modules[i];
+    else
+      modules[i] = division.moduleOf[files[i]->path] = last;
+  return modules;
+}
+
+bool fileModulesNow(CodegenSession& session, const std::vector<std::unique_ptr<ParsedFile>>& files, FileModules& division)
+{
+  if (!session.shared || division.moduleOf.empty())
+    return false;
+  Shared& sh = *session.shared;
+  const std::vector<unsigned> modules = modulesOfFiles(files, division);
+  if (division.moduleOf.size() > division.files + std::max<size_t>(16, division.files / 8))
+    return false;
+  std::unordered_map<ParsedFile*, unsigned> now;
+  now.reserve(files.size());
+  for (size_t i = 0; i < files.size(); ++i)
+    now.emplace(files[i].get(), modules[i]);
+  for (const ParsedFile*& file : sh.editFiles)
+    if (file && !now.count(const_cast<ParsedFile*>(file)))
+    {
+      sh.editPieceOfFile.erase(file);
+      file = nullptr;
+      sh.editModulesNow.push_back(0); // (an empty piece is module 0's: Shared::editModule)
+    }
+  sh.fileModule = std::move(now);
+  return true;
 }
 
 // The edit pieces of module k (Shared::editFiles): their output modules.
@@ -2661,18 +2712,28 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
                        "target triple = \"" + sh.target.triple + "\"\n"
                        "attributes #0 = { memory(inaccessiblemem: readwrite) }\n\n";
   // The files are in the order of their paths, and a module takes as many as follow one another as another module: those of a
-  // directory name one another's functions and types most.
+  // directory name one another's functions and types most. (A compile server's: as it divided them before, FileModules.)
+  FileModules* division = options.fileModules;
+  std::vector<unsigned> divided;
+  if (division && !division->moduleOf.empty())
+    divided = modulesOfFiles(files, *division);
+  else if (division)
+    division->files = files.size();
   for (size_t i = 0; i < files.size(); ++i)
-    sh.fileModule[files[i].get()] = sh.importableModules + unsigned(i * (sh.moduleCount - sh.importableModules) / files.size());
+  {
+    const unsigned module = !divided.empty() ? divided[i] : sh.importableModules + unsigned(i * (sh.moduleCount - sh.importableModules) / files.size());
+    sh.fileModule[files[i].get()] = module;
+    if (division && divided.empty())
+      division->moduleOf[files[i]->path] = module;
+  }
   if (sh.splitPieces)
     for (const std::string& path : options.editPieces)
-      for (const std::unique_ptr<ParsedFile>& file : files)
-        if (file->path == path && !sh.editPieceOfFile.count(file.get()))
-        {
-          sh.editPieceOfFile[file.get()] = unsigned(sh.editFiles.size());
-          sh.editFiles.push_back(file.get());
-          break;
-        }
+    {
+      auto file = std::find_if(files.begin(), files.end(), [&](const std::unique_ptr<ParsedFile>& f) { return f->path == path && !sh.editPieceOfFile.count(f.get()); });
+      if (file != files.end())
+        sh.editPieceOfFile[file->get()] = unsigned(sh.editFiles.size());
+      sh.editFiles.push_back(file != files.end() ? file->get() : nullptr); // (none: a file that left the program, its piece empty)
+    }
   // One emitter per thread; the first one also finishes the runtime and assembles the modules.
   threads = std::max(1u, threads);
   std::vector<std::unique_ptr<Emitter>> emitters;
@@ -2777,7 +2838,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       {
         auto [v, instance] = instanceStartupGlobals[j];
         sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"",
-                                         Shared::Startup{files[i]->index, written.decl, nullptr, ""});
+                                         Shared::Startup{files[i].get(), written.decl, nullptr, ""});
       }
     }
   // The static data members specialized for an instance, `template <> i32 Registry<i64>::loaded = first();`: globals of

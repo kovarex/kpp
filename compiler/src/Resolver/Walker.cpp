@@ -879,7 +879,7 @@ auto GlobalScope::Impl::Walker::countUnresolved(const QualifiedName& name, uint3
     return;
   }
   ++stats.unresolvedSymbols[key];
-  stats.unresolvedFirst.emplace(key, ResolveStats::Where{stats.fileIndex, token});
+  stats.unresolvedFirst.emplace(key, ResolveStats::Where{stats.file, token});
 }
 
 auto GlobalScope::Impl::Walker::checkNotLibrary(const QualifiedName& name, uint32_t token) -> void
@@ -3697,7 +3697,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   // fix read a token past the end of that file's tokens (OpenTTD's base_media_func.h, BaseMedia's members).
   const ParsedFile* bodyFile = f->file && f->file->tokens && f->file != sub.file ? f->file : sub.file;
   ResolveStats mine;
-  mine.fileIndex = bodyFile != sub.file ? bodyFile->index : sub.stats.fileIndex;
+  mine.file = bodyFile != sub.file ? bodyFile : sub.stats.file;
   mine.collectWhy = sub.stats.collectWhy;
   Walker member(impl, mine, LocalStack(f), bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
   member.file = bodyFile;
@@ -3731,7 +3731,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
     r->requestToken = member.requestToken;
     r->rootFile = member.rootFile;
     r->rootToken = member.rootToken;
-    r->fileIndex = mine.fileIndex;
+    r->statsFile = mine.file;
     r->collectWhy = mine.collectWhy;
     inst->recheck = std::move(r);
     inst->noteAskedAt(member.requestFile, member.requestToken, member.rootFile, member.rootToken);
@@ -9197,7 +9197,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     {
       ++stats.membersNotFound;
       ++stats.missingMembers[symbol];
-      stats.missingMembersFirst.emplace(symbol, ResolveStats::Where{stats.fileIndex, token});
+      stats.missingMembersFirst.emplace(symbol, ResolveStats::Where{stats.file, token});
       // (`a.operator=(b)` names the implicit assignment, which no class declares)
       if (!probing && !Impl::mentionsUnknown(t) && symbols.name(symbol) != "operator=")
       {
@@ -24799,7 +24799,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           if (!probesSharedNodes())
             typeVariable(v, deduced);
         }
-        else if ((activeSubst && !activeSubst->empty()) || !d->file || d->file->index == stats.fileIndex)
+        else if ((activeSubst && !activeSubst->empty()) || !d->file || d->file == stats.file)
           ++stats.unknownAuto; // once, by its own file's walk (or its instance's): a global walked for another file's statistics may come before or not
       }
       // A constexpr variable is a context that needs its constant: checked where its type is

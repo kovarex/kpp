@@ -2215,8 +2215,9 @@ static std::filesystem::path importCache()
   return cache;
 }
 
-// An import's text lexed and parsed in C mode, as the program's file number index.
-static std::unique_ptr<ParsedFile> parseImport(const SourceFile& source, LexResult& lexed, SymbolTable& symbols, size_t index, unsigned threads)
+// An import's text lexed and parsed in C mode, as the program's file number index (tag: ParsedFile::lambdaTag).
+static std::unique_ptr<ParsedFile> parseImport(const SourceFile& source, LexResult& lexed, SymbolTable& symbols, size_t index, uint32_t tag,
+                                               unsigned threads)
 {
   lexed = lexInChunks(source.text, symbols, threads);
   // A C name that is a C++ keyword (Xlib's `int class;` in Visual and XVisualInfo, its XColormapEvent's `int new;`,
@@ -2227,12 +2228,13 @@ static std::unique_ptr<ParsedFile> parseImport(const SourceFile& source, LexResu
   auto parsed = std::make_unique<ParsedFile>();
   parsed->path = source.path.string();
   parsed->index = uint32_t(index);
+  parsed->lambdaTag = tag;
   parsed->isImported = true;
   parseFile(lexed.tokens, source.text, symbols, *parsed, Dialect::C, nullptr);
   return parsed;
 }
 
-EarlyImport::EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols)
+EarlyImport::EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols, uint32_t tag)
 {
   constexpr size_t LARGE = 8 << 20; // bytes of sources: a few dozen ms of lexing and parsing
   size_t bytes = 0;
@@ -2251,7 +2253,7 @@ EarlyImport::EarlyImport(const std::vector<SourceFile>& files, const Options& op
   char name[32];
   snprintf(name, sizeof name, "%016llx.last", (unsigned long long)hash);
   notedIn = importCache() / name;
-  thread = std::thread([this, &symbols, index = files.size(), threads = std::min(options.threads, 4u)]
+  thread = std::thread([this, &symbols, tag, index = files.size(), threads = std::min(options.threads, 4u)]
   {
     noted = readWholeFile(notedIn);
     std::filesystem::path cached = importCache() / (noted + ".i");
@@ -2261,7 +2263,7 @@ EarlyImport::EarlyImport(const std::vector<SourceFile>& files, const Options& op
     source.path = "<imported C headers>";
     source.text = readWholeFile(cached);
     source.text.reserve(source.text.size() + 1);
-    parsed = parseImport(source, lexed, symbols, index, threads);
+    parsed = parseImport(source, lexed, symbols, index, tag, threads);
   });
 }
 
@@ -2297,7 +2299,7 @@ void EarlyImport::note(const std::string& key) const
 }
 
 void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexed, std::vector<std::unique_ptr<ParsedFile>>& parsed,
-                    SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside)
+                    SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside, uint32_t tag)
 {
   // A place in the program's files, as a message names it.
   auto placeOf = [&](size_t file, uint32_t offset)
@@ -2609,7 +2611,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     source.text.reserve(source.text.size() + 1);
     files.push_back(std::move(source));
     lexed.emplace_back();
-    parsed.push_back(parseImport(files.back(), lexed.back(), symbols, files.size() - 1, options.threads));
+    parsed.push_back(parseImport(files.back(), lexed.back(), symbols, files.size() - 1, tag, options.threads));
   }
   if (beside)
     beside->note(hex);

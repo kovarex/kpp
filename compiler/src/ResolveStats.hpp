@@ -45,7 +45,7 @@ private:
 
 struct ResolveStats
 {
-  struct Where { uint32_t file; uint32_t token; };
+  struct Where { const ParsedFile* file = nullptr; uint32_t token = 0; };
   struct WhySite { const ParsedFile* file; uint32_t token; uint32_t count; };
 
   void add(const ResolveStats& o);
@@ -58,7 +58,7 @@ struct ResolveStats
   uint64_t unresolvedMacroLike = 0;    // ALL_CAPS identifiers: almost always macros.
   LazyMap<uint32_t, uint32_t> unresolvedSymbols; // symbol -> count
   LazyMap<uint32_t, Where> unresolvedFirst; // symbol -> first occurrence
-  uint32_t fileIndex = 0; // Set by the driver before resolving, so first occurrences can be reported.
+  const ParsedFile* file = nullptr; // Whose tokens its places are. Set before the walk, so first occurrences can be reported.
 
   // Member accesses `a.b` / `a->b` / `this->b`, bound through the type of the object.
   uint64_t membersBound = 0, membersDependent = 0, membersUnknownBase = 0, membersNotFound = 0;

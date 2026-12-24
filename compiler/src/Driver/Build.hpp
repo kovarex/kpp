@@ -53,7 +53,7 @@
     std::unique_ptr<GlobalScope> global;
     std::vector<ResolveStats> stats;
     std::vector<int> fileLibrary; // (files[i]'s: its options.libraryRoots entry, -1 for the program's; the files the driver adds are the program's)
-    std::vector<uint32_t> lambdaTags; // (files[i]'s: what names its lambdas' closures, ParsedFile::lambdaTag; lambdaTags)
+    std::vector<uint32_t> lambdaTags; // (files[i]'s: what names its lambdas' closures, ParsedFile::lambdaTag; lambdaTags; and the C import's)
     std::vector<PackageOf> packages; // files[i]'s code package (packages.hpp): an audience (design.md 15), and --packages' listing
     // What the reports print that a later build of the kept program cannot recompute.
     std::string importsLine, indexLine;
@@ -108,6 +108,7 @@
     // gives each a program piece of its own (runCodegen's serverEditPieces).
     std::vector<std::string> editedFiles;
     size_t firstEditPiece = size_t(-1); // the output module of the first edit piece (runCodegen)
+    bool filesMoved = false; // files joined the program or left it since codegen's kept session was made or last heard of them (runCodegen)
     // The last link that this program's builds left to the project's build (--defer-link): its command, arguments and
     // environment, and the time EXE.link.command was written, which another build of the same outputs writes too. And whether
     // an object changed since. A build that changes none of it leaves no link to do (runCodegen).

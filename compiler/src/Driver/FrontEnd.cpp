@@ -44,19 +44,29 @@ static void findTypesNamed(const std::unordered_set<uint32_t>& asked, const Symb
     }
 }
 
-size_t checkConfigEnumerations(Build& build)
+static size_t printed(const std::vector<std::string>& errors)
 {
-  if (build.configDeclared.empty())
-    return 0;
+  for (const std::string& error : errors)
+    fprintf(stderr, "%s\n", error.c_str());
+  return errors.size();
+}
+
+size_t checkConfigEnumerations(Build& build) { return printed(configEnumerationErrors(build, build.configDeclared)); }
+
+std::vector<std::string> configEnumerationErrors(const Build& build, const std::map<std::string, ConfigDeclared>& declared)
+{
+  std::vector<std::string> errors;
+  if (declared.empty())
+    return errors;
   SymbolTable& symbols = *build.symbols;
   // The constants' types by their own names. Of a program of 4,600 files, the qualified name of every class and enumeration was
   // made until 2026-12-29, on one thread.
   std::unordered_set<uint32_t> asked;
-  for (const auto& [name, source] : build.configDeclared)
+  for (const auto& [name, source] : declared)
     if (const std::string& type = source.declaration.type; source.declaration.kind == "enum" && build.options.configValues.count(name))
       asked.insert(symbols.intern(type.substr(type.rfind(':') + 1)));
   if (asked.empty())
-    return 0;
+    return errors;
   std::map<std::string, std::vector<std::string>> enumerations; // qualified name: its enumerators
   std::set<std::string> classes;
   // Each file's, then all in the files' order.
@@ -74,8 +84,7 @@ size_t checkConfigEnumerations(Build& build)
         for (std::vector<std::string>& names = enumerations[name]; const Decl* x : static_cast<const EnumDecl*>(d)->enumerators)
           if (x && x->kind == NodeKind::EnumeratorDecl)
             names.push_back(std::string(symbols.name(static_cast<const EnumeratorDecl*>(x)->name)));
-  size_t errors = 0;
-  for (const auto& [name, source] : build.configDeclared)
+  for (const auto& [name, source] : declared)
   {
     const ConfigDeclaration& d = source.declaration;
     auto value = build.options.configValues.find(name);
@@ -89,33 +98,30 @@ size_t checkConfigEnumerations(Build& build)
       problem = d.type + " has no enumerator " + value->second.text;
     if (problem.empty())
       continue;
-    ++errors;
-    fprintf(stderr, "%s: error: config::%s: %s\n", sourceLocation(source.path, d.line, d.column).c_str(), name.c_str(), problem.c_str());
+    errors.push_back(sourceLocation(source.path, d.line, d.column) + ": error: config::" + name + ": " + problem);
   }
   return errors;
 }
 
-size_t checkTestSuites(Build& build)
+size_t checkTestSuites(Build& build) { return printed(testSuiteErrors(build)); }
+
+std::vector<std::string> testSuiteErrors(const Build& build)
 {
   struct Place
   {
     size_t file;
     uint32_t token;
   };
-  std::vector<std::unique_ptr<ParsedFile>>& parsed = build.parsed;
+  const std::vector<std::unique_ptr<ParsedFile>>& parsed = build.parsed;
   SymbolTable& symbols = *build.symbols;
-  size_t errors = 0;
+  std::vector<std::string> errors;
   auto where = [&](const Place& p)
   {
     const std::string& text = build.files[p.file].text;
     const Token& t = build.lexed[p.file].tokens[std::min<size_t>(p.token, build.lexed[p.file].tokens.size() - 1)];
     return sourceLocation(build.files[p.file].path.string(), lineOf(text, t.offset), columnOf(text, t.offset));
   };
-  auto report = [&](const Place& p, const std::string& message)
-  {
-    fprintf(stderr, "%s: error: %s\n", where(p).c_str(), message.c_str());
-    ++errors;
-  };
+  auto report = [&](const Place& p, const std::string& message) { errors.push_back(where(p) + ": error: " + message); };
   // Each suite by name, in file order; its dependencies' names.
   std::map<std::string, std::pair<Place, const ParsedFile::TestSuite*>> suites;
   for (size_t f = 0; f < parsed.size(); ++f)
@@ -316,6 +322,50 @@ std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, Symbo
   return errors;
 }
 
+std::unique_ptr<ParsedFile> newParsedFile(const Build& build, size_t i, const Options& options, SymbolTable& symbols)
+{
+  auto file = std::make_unique<ParsedFile>();
+  file->path = build.files[i].path.string();
+  file->index = uint32_t(i);
+  file->lambdaTag = i < build.lambdaTags.size() ? build.lambdaTags[i] : 0;
+  if (i < build.packages.size()) // (the driver's own sources are in no package)
+  {
+    const PackageOf& of = build.packages[i];
+    file->package = of.under.empty() ? of.rootName : of.rootName + "/" + of.under;
+    file->packageRoot = of.rootDir.generic_string();
+  }
+  const std::string library = options.libraryRoot.string();
+  file->isLibrary = !library.empty() && file->path.compare(0, library.size(), library) == 0;
+  // The standard library is the scoped library std (design.md 16), but for C's names, which clib/ declares.
+  if (file->isLibrary)
+  {
+    std::string_view inside = std::string_view(file->path).substr(library.size());
+    while (!inside.empty() && (inside[0] == '/' || inside[0] == '\\'))
+      inside.remove_prefix(1);
+    if (!(inside.starts_with("clib") && inside.size() > 4 && (inside[4] == '/' || inside[4] == '\\')))
+    {
+      file->library = "std";
+      file->libraryScope = symbols.intern("std");
+    }
+  }
+  // `this` is the object (design.md 23d): --this-reference is accepted and changes nothing; --this-pointer gives the program's own
+  // files C++'s pointer, for the warnings that convert from it (the standard library and the sources the driver writes, the test
+  // runner's, have the only meaning: kpp/test_runner_beside_this_pointer)
+  file->thisReference = !options.thisPointer || file->isLibrary || isGeneratedSource(file->path);
+  if (i < build.fileLibrary.size() && build.fileLibrary[i] >= 0)
+  {
+    const Options::LibraryRoot& root = options.libraryRoots[size_t(build.fileLibrary[i])];
+    file->library = root.name;
+    if (root.scoped)
+      file->libraryScope = symbols.intern(root.name);
+    // (--this-reference-library: a library written in kpp beside a program that --this-pointer reads)
+    if (std::ranges::find(options.thisReferenceLibraries, root.name) != options.thisReferenceLibraries.end())
+      file->thisReference = true;
+  }
+  file->cSource = options.cSources && isCSource(build.files[i].path);
+  return file;
+}
+
 void runParse(Build& build)
 {
   using Clock = std::chrono::steady_clock;
@@ -335,45 +385,7 @@ void runParse(Build& build)
     auto start = Clock::now();
     parallelFor(files.size(), options.threads, [&](size_t i)
     {
-      parsed[i] = std::make_unique<ParsedFile>();
-      parsed[i]->path = files[i].path.string();
-      parsed[i]->index = uint32_t(i);
-      parsed[i]->lambdaTag = i < build.lambdaTags.size() ? build.lambdaTags[i] : 0;
-      if (i < build.packages.size()) // (the driver's own sources are in no package)
-      {
-        const PackageOf& of = build.packages[i];
-        parsed[i]->package = of.under.empty() ? of.rootName : of.rootName + "/" + of.under;
-        parsed[i]->packageRoot = of.rootDir.generic_string();
-      }
-      std::string library = options.libraryRoot.string();
-      parsed[i]->isLibrary = !library.empty() && parsed[i]->path.compare(0, library.size(), library) == 0;
-      // The standard library is the scoped library std (design.md 16), but for C's names, which clib/ declares.
-      if (parsed[i]->isLibrary)
-      {
-        std::string_view inside = std::string_view(parsed[i]->path).substr(library.size());
-        while (!inside.empty() && (inside[0] == '/' || inside[0] == '\\'))
-          inside.remove_prefix(1);
-        if (!(inside.starts_with("clib") && inside.size() > 4 && (inside[4] == '/' || inside[4] == '\\')))
-        {
-          parsed[i]->library = "std";
-          parsed[i]->libraryScope = symbols.intern("std");
-        }
-      }
-      // `this` is the object (design.md 23d): --this-reference is accepted and changes nothing; --this-pointer gives the program's own
-      // files C++'s pointer, for the warnings that convert from it (the standard library and the sources the driver writes, the test
-      // runner's, have the only meaning: kpp/test_runner_beside_this_pointer)
-      parsed[i]->thisReference = !options.thisPointer || parsed[i]->isLibrary || isGeneratedSource(parsed[i]->path);
-      if (i < build.fileLibrary.size() && build.fileLibrary[i] >= 0)
-      {
-        const Options::LibraryRoot& root = options.libraryRoots[size_t(build.fileLibrary[i])];
-        parsed[i]->library = root.name;
-        if (root.scoped)
-          parsed[i]->libraryScope = symbols.intern(root.name);
-        // (--this-reference-library: a library written in kpp beside a program that --this-pointer reads)
-        if (std::ranges::find(options.thisReferenceLibraries, root.name) != options.thisReferenceLibraries.end())
-          parsed[i]->thisReference = true;
-      }
-      parsed[i]->cSource = options.cSources && isCSource(files[i].path);
+      parsed[i] = newParsedFile(build, i, options, symbols);
       if (dialectOfPath(parsed[i]->path) == Dialect::Cpp)
         setCppMacros(*parsed[i], i, options);
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
@@ -392,7 +404,8 @@ void runParse(Build& build)
       }
   }
   lastImportsLine.clear();
-  importCHeaders(files, lexed, parsed, symbols, options, build.importToolchain.get(), build.earlyImport.get());
+  importCHeaders(files, lexed, parsed, symbols, options, build.importToolchain.get(), build.earlyImport.get(),
+                 files.size() < build.lambdaTags.size() ? build.lambdaTags[files.size()] : 0);
   build.importToolchain.reset(); // (joined: it read the files)
   build.earlyImport.reset();
   build.importsLine = lastImportsLine;
@@ -542,7 +555,7 @@ void runResolve(Build& build)
   start = Clock::now();
   for (size_t i = 0; i < stats.size(); ++i)
   {
-    stats[i].fileIndex = uint32_t(i);
+    stats[i].file = parsed[i].get();
     stats[i].collectWhy = options.showWhy > 0;
   }
   // Class instances' member bodies as tasks, taken by the workers that run out of files
@@ -659,17 +672,21 @@ void reportResolve(Build& build)
     report("dependencies: %zu walks, %zu declared types, %zu instances, %zu class instances, %zu scopes' relations; %zu names and %zu uses recorded\n",
            deps.walks, deps.declaredTypes, deps.instances, deps.classInstances, deps.scopes, deps.names, deps.uses);
   }
+  auto placeOf = [&](const ResolveStats::Where& w) -> std::string
+  {
+    if (!w.file)
+      return "?";
+    const SourceFile& file = files[w.file->index];
+    const std::vector<Token>& tokens = lexed[w.file->index].tokens;
+    return file.path.string() + ":" + std::to_string(lineOf(file.text, tokens[std::min<size_t>(w.token, tokens.size() - 1)].offset));
+  };
   std::vector<std::pair<uint32_t, uint32_t>> missing(total.missingMembers.begin(), total.missingMembers.end());
   std::sort(missing.begin(), missing.end(), [&](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : symbols.name(a.first) < symbols.name(b.first); }); // ties by name: symbol ids depend on the threads
   if (!missing.empty() && options.showUnresolved > 0)
     report("  most common members not found in a known class:\n");
   for (size_t i = 0; i < missing.size() && int(i) < options.showUnresolved / 2; ++i)
-  {
-    ResolveStats::Where w = total.missingMembersFirst[missing[i].first];
-    const Token& t = lexed[w.file].tokens[std::min<size_t>(w.token, lexed[w.file].tokens.size() - 1)];
-    report("    %6u  %-28.*s first at %s:%u\n", missing[i].second, int(symbols.name(missing[i].first).size()),
-           symbols.name(missing[i].first).data(), files[w.file].path.string().c_str(), lineOf(files[w.file].text, t.offset));
-  }
+    report("    %6u  %-28.*s first at %s\n", missing[i].second, int(symbols.name(missing[i].first).size()),
+           symbols.name(missing[i].first).data(), placeOf(total.missingMembersFirst[missing[i].first]).c_str());
   std::vector<std::pair<uint32_t, uint32_t>> unknownBase(total.unknownBaseMembers.begin(), total.unknownBaseMembers.end());
   std::sort(unknownBase.begin(), unknownBase.end(), [&](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : symbols.name(a.first) < symbols.name(b.first); }); // ties by name: symbol ids depend on the threads
   if (!unknownBase.empty() && options.showUnresolved > 0)
@@ -777,12 +794,8 @@ void reportResolve(Build& build)
     reportAccessWarnings(build); // over the C++ the conversion read, its friends still declared
   }
   for (size_t i = 0; i < top.size() && int(i) < options.showUnresolved; ++i)
-  {
-    ResolveStats::Where w = total.unresolvedFirst[top[i].first];
-    const Token& t = lexed[w.file].tokens[std::min<size_t>(w.token, lexed[w.file].tokens.size() - 1)];
-    report("    %6u  %-28.*s first at %s:%u\n", top[i].second, int(symbols.name(top[i].first).size()),
-           symbols.name(top[i].first).data(), files[w.file].path.string().c_str(), lineOf(files[w.file].text, t.offset));
-  }
+    report("    %6u  %-28.*s first at %s\n", top[i].second, int(symbols.name(top[i].first).size()),
+           symbols.name(top[i].first).data(), placeOf(total.unresolvedFirst[top[i].first]).c_str());
   // Done: end the process without freeing what it built. The destructors of the syntax trees,
   // the types, the instances and the IR text cost about 5 s on the full game (docs/compile-speed.md,
   // "A clean build"), and the operating system takes the memory back at once. Everything the run

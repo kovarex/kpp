@@ -297,7 +297,7 @@ namespace codegen
     // added and removed (Emitter::ctorsText).
     struct Startup
     {
-      uint32_t file;
+      const ParsedFile* file; // (null: before every file's)
       const Decl* at;
       const Decl* member;
       std::string function;
@@ -305,6 +305,7 @@ namespace codegen
       // startup functions run before it (ctorsText).
       std::vector<std::string> after;
 
+      uint32_t filePlace() const { return this->file ? this->file->index : 0; } // (as the files are ordered now)
       uint32_t place() const { return this->at ? this->at->token : 0; }
       uint32_t memberPlace() const { return this->member ? this->member->token : 0; }
     };
@@ -823,7 +824,8 @@ namespace codegen
     // Edit pieces (CodegenOptions::editPieces): output module 2M + e is the program piece of editFiles[e]'s program
     // functions, which their module's program piece leaves out (programPieceText's edit); their definitions stay in their
     // module's texts. editModulesNow: the modules a file of which got a piece since the last rebuildLLVM (addEditPieces), which
-    // it assembles again.
+    // it assembles again. A null file is one that left the program (fileModulesNow): its piece, empty, is module 0's, until
+    // another file takes its place.
     std::vector<const ParsedFile*> editFiles;
     std::unordered_map<const ParsedFile*, unsigned> editPieceOfFile;
     std::vector<unsigned> editModulesNow;

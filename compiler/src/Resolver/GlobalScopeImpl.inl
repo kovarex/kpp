@@ -1118,7 +1118,7 @@
       uint32_t requestToken = UINT32_MAX;
       const ParsedFile* rootFile = nullptr; // Walker::rootFile
       uint32_t rootToken = UINT32_MAX;
-      uint32_t fileIndex = 0;
+      const ParsedFile* statsFile = nullptr; // (ResolveStats::file)
       bool collectWhy = false;
       const Ty* lambdaTy = nullptr; // a generic lambda's call operator: its closure type (subst: its own arguments)
       // Where it was asked for (requestFile's token and rootFile's, a function instance's those of its task): each token's offset, and
@@ -2136,6 +2136,10 @@
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported
+    // (its file's as they are now: an edit of a function beside the lambda's gives the file others, and the walk that wrote this is not
+    // done again)
+    const std::vector<Token>& tokensNow() const { return file && file->tokens ? *file->tokens : *tokens; }
+    std::string_view textNow() const { return file && file->tokens ? file->text : text; }
     int depth = 0;
     const Ty* type = nullptr; // the lambda's, a generic one's, and what the walk gave the locals it names (environmentAnswers)
     std::vector<const void*> answers;

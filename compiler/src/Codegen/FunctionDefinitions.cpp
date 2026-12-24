@@ -988,7 +988,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     {
       auto lock = sharedLock();
       if (sh.startupFunctions.insert(currentFunctionName).second) // (once: a server's build emits it again)
-        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original->constructorAttribute ? nullptr : original,
+        startups.push_back(Shared::Startup{original->file, original->constructorAttribute ? nullptr : original,
                                            original->constructorAttribute ? original : nullptr, currentFunctionName});
     }
   }

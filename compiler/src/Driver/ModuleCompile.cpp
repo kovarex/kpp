@@ -608,6 +608,14 @@ static std::vector<std::string>& serverEditPieces()
 }
 constexpr size_t maxEditPieces = 64;
 
+// A compile server's division of the program's files into modules (FileModules), as its last build in full made it and the files
+// that joined the program since.
+static FileModules& serverFileModules()
+{
+  static FileModules division;
+  return division;
+}
+
 #ifdef KPP_WITH_TPDE
 // The module of an empty edit piece, whose object is room in the executable for a file that will be edited (runCodegen's rooms):
 // one function that nothing calls, with a handler and debug information, as an edit piece has them.
@@ -689,10 +697,19 @@ void runCodegen(Build& build)
   // 1.60 to 1.91 s with 64 modules, 1.39 to 1.51 with 128, 1.28 to 1.41 with 256 (its clean build
   // 11.6, 11.4 and 14.5 s). A release build has two
   // (more made its ThinLTO link slower).
+  // (A compile server's build that goes on from codegen's kept session has as many as that, and its files in the modules they had;
+  // --verify-incremental's build from scratch, which replayDisabled tells, has the division of the build it is compared with.)
+  FileModules& division = serverFileModules();
+  const bool goesOn = build.rebuildCodegen && build.codegen, divided = servingBuild() && (goesOn || replayDisabled());
+  if (!divided)
+    division = {};
   unsigned perThread = options.optimize ? 2 : 4;
   unsigned modules = options.modules ? options.modules : unsigned(std::min<size_t>(parsed.size(), perThread * std::max(1u, options.threads)));
+  if (division.modules)
+    modules = division.modules;
   if (!options.emitLLVM.empty())
     modules = 1;
+  division.modules = modules;
   auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
   {
     for (char& c : path)
@@ -742,32 +759,43 @@ void runCodegen(Build& build)
   global.setCodeGenerated(true);
   build.codegenBehind = false;
   const unsigned pieceModules = codegenOutputModules(modules, options.debug, options.optimize); // (a debug build's modules in two pieces each)
-  // A compile server's debug build in pieces: the files it edited have a program piece each (serverEditPieces), the program's
-  // files alone (one taken out goes), and a file edited now gets one (its module assembled again without it).
+  // A compile server's debug build in pieces: the files it edited have a program piece each (serverEditPieces), and a file edited
+  // now gets one (its module assembled again without it). One that left the program keeps its place, its piece empty, until another
+  // takes it: a build in full has the program's files alone. (Until 2026-12-30 its place went at once, those after it moved, and
+  // codegen ran in full.)
   const bool editPieces = pieceModules != modules && servingBuild() && !options.exe.empty() && !options.check && options.emitLLVM.empty();
   std::vector<std::string>& edits = serverEditPieces();
+  auto hasFile = [&](const std::string& path) { return std::any_of(parsed.begin(), parsed.end(), [&](const std::unique_ptr<ParsedFile>& p) { return p->path == path; }); };
+  auto leaveOutGone = [&] { std::erase_if(edits, [&](const std::string& path) { return !hasFile(path); }); };
   if (!editPieces)
     edits.clear();
-  else
-    std::erase_if(edits, [&](const std::string& path)
-    {
-      return std::none_of(parsed.begin(), parsed.end(), [&](const std::unique_ptr<ParsedFile>& p) { return p->path == path; });
-    });
+  else if (!divided)
+    leaveOutGone();
   const unsigned keptEdits = build.codegen ? codegenEditPieces(*build.codegen) : 0;
   build.firstEditPiece = editPieces ? pieceModules : size_t(-1);
-  if (build.rebuildCodegen && build.codegen && build.moduleBytes.size() == pieceModules + keptEdits && keptEdits == (editPieces ? edits.size() : 0))
+  bool filesKnown = true; // (by the kept session, which hears of the ones that joined the program or left it)
+  if (goesOn && build.filesMoved)
+  {
+    filesKnown = fileModulesNow(*build.codegen, parsed, division);
+    if (!filesKnown)
+      logBuildNote("codegen in full: so many files joined the program that it is divided into modules anew");
+    for (std::string& path : edits)
+      if (!hasFile(path))
+        path.clear(); // (its place is free)
+  }
+  build.filesMoved = false;
+  if (goesOn && filesKnown && build.moduleBytes.size() == pieceModules + keptEdits && keptEdits == (editPieces ? edits.size() : 0))
   {
     if (editPieces)
     {
-      std::vector<std::string> wanted, added;
+      std::vector<std::string> wanted;
+      const size_t have = edits.size() - size_t(std::count(edits.begin(), edits.end(), std::string()));
       for (const std::string& path : build.editedFiles)
-        if (edits.size() + wanted.size() < maxEditPieces && std::find(edits.begin(), edits.end(), path) == edits.end() &&
+        if (have + wanted.size() < maxEditPieces && std::find(edits.begin(), edits.end(), path) == edits.end() &&
             std::find(wanted.begin(), wanted.end(), path) == wanted.end())
           wanted.push_back(path);
-      addEditPieces(*build.codegen, wanted, added);
-      edits.insert(edits.end(), added.begin(), added.end());
-      if (!added.empty())
-        logBuildNote("codegen: " + std::to_string(added.size()) + " file(s) given a program piece of their own, " + std::to_string(edits.size()) + " in all");
+      if (size_t added = addEditPieces(*build.codegen, wanted, edits))
+        logBuildNote("codegen: " + std::to_string(added) + " file(s) given a program piece of their own, " + std::to_string(have + added) + " in all");
     }
     cg = rebuildLLVM(*build.codegen, build.changedBodies, build.movedLines, build.movedPositions, build.replacedBodies, build.replacedLambdas,
                      build.addedFunctions, build.removedFunctions, build.changedLayouts, build.readingLayouts, build.instancesOf, build.changedGlobals, build.removedGlobals, build.addedGlobals,
@@ -785,6 +813,11 @@ void runCodegen(Build& build)
   }
   build.rebuildCodegen = false;
   build.editedFiles.clear();
+  if (goesOn && !rebuilt) // (a build in full: divided anew, into as many modules)
+  {
+    division.moduleOf.clear();
+    leaveOutGone();
+  }
   const unsigned outputModules = pieceModules + unsigned(editPieces ? edits.size() : 0);
   // The objects, EXE.k.o for output module k, and what compiles them: declared before codegen, as
   // step 4's P2 compiles a debug build's program pieces while codegen emits the instances.
@@ -1266,6 +1299,7 @@ void runCodegen(Build& build)
                                   .optimize = options.optimize != 0, // (resolved to 0 or 1 by now)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
+                                  .fileModules = servingBuild() ? &division : nullptr,
                                   .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
                                   .form = moduleFormFor(options, tpde)};
     global.forgetUsedCopies(); // (a compile server's earlier builds': what this generation uses counts)

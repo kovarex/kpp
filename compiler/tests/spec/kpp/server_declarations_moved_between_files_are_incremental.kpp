@@ -1,0 +1,203 @@
+// spec: A class, an enumeration or an alias that one edit takes out of a file and puts into another is followed by a compile server's build, edited or not: what names it is walked again. Until 2026-12-30 such a build read the whole program again, as each file was looked at by itself, and beside the kept text of the other one the name was declared twice
+// steps: incremental
+//--- step: the first build
+i32 main()
+{
+  std::println("used ", used(3));
+  return 0;
+}
+// expect: used 23
+//--- file: one.kpp
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 0; }
+};
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const override { return this.side * this.side; }
+private:
+  i32 side = 0;
+};
+enum class Kind : u8 { Small = 3, Large };
+using Size = i64;
+//--- file: two.kpp
+template<Kind K>
+i32 weight()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < i32(K); ++i)
+    sum += i;
+  return sum;
+}
+//--- file: user.kpp
+i32 used(i32 side)
+{
+  const Square square(side);
+  const Shape& shape = square;
+  return shape.area() + weight<Kind::Large>() + i32(sizeof(Size));
+}
+//--- step: a class, an enumeration and an alias moved to another file
+i32 main()
+{
+  std::println("used ", used(3));
+  return 0;
+}
+// expect: used 23
+//--- file: one.kpp
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 0; }
+};
+//--- file: two.kpp
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const override { return this.side * this.side; }
+private:
+  i32 side = 0;
+};
+enum class Kind : u8 { Small = 3, Large };
+using Size = i64;
+template<Kind K>
+i32 weight()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < i32(K); ++i)
+    sum += i;
+  return sum;
+}
+//--- file: user.kpp
+i32 used(i32 side)
+{
+  const Square square(side);
+  const Shape& shape = square;
+  return shape.area() + weight<Kind::Large>() + i32(sizeof(Size));
+}
+//--- step: moved back, the class and the enumeration edited
+i32 main()
+{
+  std::println("used ", used(3));
+  return 0;
+}
+// expect: used 132
+//--- file: one.kpp
+enum class Kind : u8 { Small = 5, Large };
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 0; }
+};
+using Size = i64;
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const override { return this.side * this.side + 100; }
+private:
+  i32 side = 0;
+};
+//--- file: two.kpp
+template<Kind K>
+i32 weight()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < i32(K); ++i)
+    sum += i;
+  return sum;
+}
+//--- file: user.kpp
+i32 used(i32 side)
+{
+  const Square square(side);
+  const Shape& shape = square;
+  return shape.area() + weight<Kind::Large>() + i32(sizeof(Size));
+}
+//--- step: the class into the file that uses it, the template before the enumeration it is written with
+i32 main()
+{
+  std::println("used ", used(3));
+  return 0;
+}
+// expect: used 23
+//--- file: one.kpp
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 0; }
+};
+template<Kind K>
+i32 weight()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < i32(K); ++i)
+    sum += i;
+  return sum;
+}
+//--- file: two.kpp
+using Size = i64;
+enum class Kind : u8 { Small = 3, Large };
+//--- file: user.kpp
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const override { return this.side * this.side; }
+private:
+  i32 side = 0;
+};
+i32 used(i32 side)
+{
+  const Square square(side);
+  const Shape& shape = square;
+  return shape.area() + weight<Kind::Large>() + i32(sizeof(Size));
+}
+//--- step: the class moved on, with another layout
+i32 main()
+{
+  std::println("used ", used(3));
+  return 0;
+}
+// expect: used 24
+//--- file: one.kpp
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 0; }
+};
+template<Kind K>
+i32 weight()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < i32(K); ++i)
+    sum += i;
+  return sum;
+}
+//--- file: two.kpp
+using Size = i64;
+enum class Kind : u8 { Small = 3, Large };
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const override { return this.side + this.extra; }
+private:
+  i32 side = 0;
+  i32 extra = 7;
+};
+//--- file: user.kpp
+i32 used(i32 side)
+{
+  const Square square(side);
+  const Shape& shape = square;
+  return shape.area() + weight<Kind::Large>() + i32(sizeof(Size));
+}

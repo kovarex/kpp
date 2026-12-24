@@ -1,0 +1,279 @@
+// spec: A source file added, renamed or taken out between two builds of a compile server is taken in as an edit of the program. An added one gets its place in the sorted list of the program's files with nothing in it, and its text is an edit that puts its declarations in; one taken out loses its declarations the same way, then its place. Until 2026-12-30 each of these builds read the whole program again
+// steps: incremental
+//--- step: the first build
+i32 main()
+{
+  std::println("total ", total());
+  return 0;
+}
+// expect: start one
+// expect: total 2
+//--- file: one.kpp
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total() { return own(first); }
+//--- step: a file added before the others, which another file uses from now on
+i32 main()
+{
+  std::println("total ", total());
+  return 0;
+}
+// log: 1 file(s) joined the program
+// expect: start added
+// expect: start one
+// expect: total 105
+//--- file: added.kpp
+enum class Level : u8 { Low = 2, High };
+constexpr i32 LIMIT = 10;
+class Added : public Counted
+{
+public:
+  Added(i32 value) : value(value) {}
+  i32 count() const override { return own(this.value) + i32(Level::High); }
+private:
+  i32 value = 0;
+};
+private i32 own(i32 x)
+{
+  auto more = [&x](i32 y) { return x * y; };
+  return more(LIMIT);
+}
+i32 before = shown("added", LIMIT);
+//--- file: one.kpp
+class Counted
+{
+public:
+  virtual ~Counted() {}
+  virtual i32 count() const { return 0; }
+};
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total()
+{
+  const Added added(before);
+  const Counted& counted = added;
+  return own(first) + counted.count();
+}
+//--- step: a function, a constant and an enumeration of it edited
+i32 main()
+{
+  std::println("total ", total());
+  return 0;
+}
+// expect: start added
+// expect: start one
+// expect: total 407
+//--- file: added.kpp
+enum class Level : u8 { Low = 2, Middle, High };
+constexpr i32 LIMIT = 20;
+class Added : public Counted
+{
+public:
+  Added(i32 value) : value(value) {}
+  i32 count() const override { return own(this.value) + i32(Level::High); }
+private:
+  i32 value = 0;
+};
+private i32 own(i32 x)
+{
+  auto more = [&x](i32 y) { return x * y + 1; };
+  return more(LIMIT);
+}
+i32 before = shown("added", LIMIT);
+//--- file: one.kpp
+class Counted
+{
+public:
+  virtual ~Counted() {}
+  virtual i32 count() const { return 0; }
+};
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total()
+{
+  const Added added(before);
+  const Counted& counted = added;
+  return own(first) + counted.count();
+}
+//--- step: the file renamed, to the last place: its variable is built after the others
+i32 main()
+{
+  std::println("total ", total());
+  return 0;
+}
+// log: 1 file(s) joined the program, 1 file(s) left it
+// expect: start one
+// expect: start added
+// expect: total 407
+//--- file: one.kpp
+class Counted
+{
+public:
+  virtual ~Counted() {}
+  virtual i32 count() const { return 0; }
+};
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total()
+{
+  const Added added(before);
+  const Counted& counted = added;
+  return own(first) + counted.count();
+}
+//--- file: written_last.kpp
+enum class Level : u8 { Low = 2, Middle, High };
+constexpr i32 LIMIT = 20;
+class Added : public Counted
+{
+public:
+  Added(i32 value) : value(value) {}
+  i32 count() const override { return own(this.value) + i32(Level::High); }
+private:
+  i32 value = 0;
+};
+private i32 own(i32 x)
+{
+  auto more = [&x](i32 y) { return x * y + 1; };
+  return more(LIMIT);
+}
+i32 before = shown("added", LIMIT);
+//--- step: a second file added, with a function of a name that others have
+i32 main()
+{
+  std::println("total ", total(), " ", total(2));
+  return 0;
+}
+// log: 1 file(s) joined the program
+// expect: start one
+// expect: start added
+// expect: total 407 1002
+//--- file: more.kpp
+private i32 own(i32 x) { return x + 1000; }
+i32 total(i32 x) { return own(x); }
+//--- file: one.kpp
+class Counted
+{
+public:
+  virtual ~Counted() {}
+  virtual i32 count() const { return 0; }
+};
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total()
+{
+  const Added added(before);
+  const Counted& counted = added;
+  return own(first) + counted.count();
+}
+//--- file: written_last.kpp
+enum class Level : u8 { Low = 2, Middle, High };
+constexpr i32 LIMIT = 20;
+class Added : public Counted
+{
+public:
+  Added(i32 value) : value(value) {}
+  i32 count() const override { return own(this.value) + i32(Level::High); }
+private:
+  i32 value = 0;
+};
+private i32 own(i32 x)
+{
+  auto more = [&x](i32 y) { return x * y + 1; };
+  return more(LIMIT);
+}
+i32 before = shown("added", LIMIT);
+//--- step: the first of them taken out, whose names are still used
+i32 main()
+{
+  std::println("total ", total(), " ", total(2));
+  return 0;
+}
+// log: 1 file(s) left it
+// error: one.kpp:16: error: 'Added' is not declared
+// error: one.kpp:16: error: 'before' is not declared
+//--- file: more.kpp
+private i32 own(i32 x) { return x + 1000; }
+i32 total(i32 x) { return own(x); }
+//--- file: one.kpp
+class Counted
+{
+public:
+  virtual ~Counted() {}
+  virtual i32 count() const { return 0; }
+};
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total()
+{
+  const Added added(before);
+  const Counted& counted = added;
+  return own(first) + counted.count();
+}
+//--- step: no longer used
+i32 main()
+{
+  std::println("total ", total(), " ", total(2));
+  return 0;
+}
+// expect: start one
+// expect: total 2 1002
+//--- file: more.kpp
+private i32 own(i32 x) { return x + 1000; }
+i32 total(i32 x) { return own(x); }
+//--- file: one.kpp
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total() { return own(first); }
+//--- step: the other one taken out too
+i32 main()
+{
+  std::println("total ", total());
+  return 0;
+}
+// log: 1 file(s) left it
+// expect: start one
+// expect: total 2
+//--- file: one.kpp
+i32 shown(const char* text, i32 value)
+{
+  std::println("start ", text);
+  return value;
+}
+i32 first = shown("one", 1);
+private i32 own(i32 x) { return x + 1; }
+i32 total() { return own(first); }

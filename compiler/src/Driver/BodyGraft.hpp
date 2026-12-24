@@ -142,6 +142,19 @@
     std::vector<EnumEdit> enumEdits;
     // Aliases, static_asserts and a `;` alone, taken out and put in, each with its kept namespace or class (null: the top level).
     std::vector<std::pair<Decl*, Decl*>> removedAside, addedAside;
+    // Blocks of namespaces (a suite's too) taken out and put in, an outer one before those in it, each with the block it is in, a kept
+    // one or one put in (null: the top level). What they declare is among the declarations taken out and put in.
+    std::vector<std::pair<NamespaceDecl*, Decl*>> removedNamespaces, addedNamespaces;
+    // The names of the classes, enumerations and aliases put in, each with the kept namespace or class it is in (null: the top level)
+    // and what the log says where something else there has it: looked at once every file's edit is known, as another file's may take
+    // out what had it (namesPutInStand).
+    struct AddedName
+    {
+      Decl* container;
+      uint32_t name;
+      const char* elsewhere;
+    };
+    std::vector<AddedName> addedNames;
     // Where the edit put in, moved or took out an access label (`private:`), the classes it keeps, with the new parse's: a member's
     // access is its label's. The kept members that have another one now (graftFunctions), with their class.
     std::vector<std::pair<ClassDecl*, ClassDecl*>> classes;
@@ -256,9 +269,14 @@
 
 
   // Takes the removed functions out of the kept file and its index, points what it keeps at the
-  // new tokens, and grafts the added functions in (indexed, attached as finishIndex attaches them).
+  // new tokens, and grafts the added functions in, which indexGrafted indexes once every file's are.
   // False (the kept build is then unusable) when that needs what only a whole index gives.
   bool graftFunctions(Build& kept, FunctionChange& c, std::string& why);
+
+
+  // Indexes what the edits of every file put in, attached as finishIndex attaches it: the types before the functions, whichever file
+  // has them (a function template's `template<Kind K>` is a constant or a constrained type by what Kind names). False as graftFunctions.
+  bool indexGrafted(Build& kept, std::deque<FunctionChange>& edits, std::string& why);
 
 
   // The kept build again with the files' new texts, when they changed inside eligible function
@@ -266,7 +284,8 @@
   // codegen as a build from scratch runs them. False when the request is no such build: it is built
   // from scratch then (keptChanged: the kept build was changed on the way, and is dropped; textBroken: only the errors of a
   // file's new text, a brace never closed, kept it from being followed, and the kept build is as it was).
-  // headersSame: the C import's headers are as the kept build read them (lastImportStamps). textsKept: the files whose texts
-  // (and paths) are the kept build's as they were (Build::textsKept), not compared again.
-  bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::vector<uint8_t>& textsKept, double collectTime, bool headersSame,
-                        bool& keptChanged, bool& textBroken);
+  // headersSame: the C import's headers are as the kept build read them (lastImportStamps). now: the request's build, whose files are
+  // read (those of its textsKept are the kept build's, not compared again) and, where a file joined the program or left it, named
+  // (Build::lambdaTags, packages). keptAt: each of the program's files' place in the kept build's list, size_t(-1) for one that joined.
+  bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt, double collectTime, bool headersSame, bool& keptChanged,
+                        bool& textBroken);

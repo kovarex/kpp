@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 // The COFF section an assert's line is in (--debug-info on Windows, Emitter::lineOperand): `.kpplin$` and an FNV hash of its
@@ -123,6 +124,16 @@ enum class ModuleForm : uint8_t
   Both,
 };
 
+// Which module each of the program's files has its functions in, by the files' paths. An even division of their list moves files from one
+// module to the next at every module's end when a file joins the program or leaves it, so a compile server keeps the one that it made: a
+// file that joins takes the module of the one before it in the list, and one that left has its module again when it comes back.
+struct FileModules
+{
+  unsigned modules = 0; // how many there are, the build's (0: none made yet)
+  size_t files = 0;     // how many files were divided evenly
+  std::unordered_map<std::string, unsigned> moduleOf;
+};
+
 // What a build asks of codegen (generateLLVM), each by its name (J's refactoring list, item 14: the
 // entry took them as nine positional parameters, seven of them bools).
 struct CodegenOptions
@@ -171,8 +182,11 @@ struct CodegenOptions
   // functions have an output module of their own, after the instance pieces (2M + e, in this order), so that an edit of one
   // compiles a small object, not its module's whole program piece (kovarex, 2026-11-22: a body edit of a game test built in
   // 2.6 s, "it should be sub 2 seconds"; its program piece took 0.7 s to compile, and its object 0.5 s more of the link).
-  // A path no file of the program has is left out.
+  // A path no file of the program has (none: the file that had the place left the program) is an empty piece, so that the ones
+  // after it keep their places.
   std::vector<std::string> editPieces;
+  // The division a compile server keeps (null: the even one, made for this build alone); one without files is made here.
+  FileModules* fileModules = nullptr;
   // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
   // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
   bool foldInstances = false;
@@ -193,10 +207,15 @@ CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, Glob
 unsigned codegenOutputModules(unsigned moduleCount, bool debug, bool optimize);
 
 // A kept session's edit pieces (CodegenOptions::editPieces): how many it has, and the files (by their paths) it gives one
-// each from its next rebuildLLVM on, which assembles their modules again (none in a session without pieces). The paths it
-// added are appended to added.
+// each from its next rebuildLLVM on, which assembles their modules again (none in a session without pieces). Each takes the place
+// of a file that left the program, or one after the last; pieces: the paths by their places. How many it added.
 unsigned codegenEditPieces(const CodegenSession& session);
-void addEditPieces(CodegenSession& session, const std::vector<std::string>& paths, std::vector<std::string>& added);
+size_t addEditPieces(CodegenSession& session, const std::vector<std::string>& paths, std::vector<std::string>& pieces);
+
+// The program's files as they are now, before a kept session's next rebuildLLVM, where some joined the program or left it since the
+// session was made or last heard of them: one that joined gets a module (FileModules), and the edit piece of one that left is empty.
+// False when so many joined that the program is better divided anew: it is generated in full then.
+bool fileModulesNow(CodegenSession& session, const std::vector<std::unique_ptr<ParsedFile>>& files, FileModules& division);
 
 // An incremental build after the resolver checked the changed bodies again (its steps 3b and 4):
 // emits again the functions whose declarations got new bodies (or were walked again), emits the

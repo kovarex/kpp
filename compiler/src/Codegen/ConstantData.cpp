@@ -1658,7 +1658,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     Restore<std::optional<Shared::Startup>> startupRestore(startupAt);
     bool first = builtFirst && !threadLocal && !startupAt;
     if (first)
-      startupAt = Shared::Startup{0, nullptr, nullptr, std::string()};
+      startupAt = Shared::Startup{nullptr, nullptr, nullptr, std::string()};
     emitGlobalConstructor(v, name, st, value, at, threadLocal, def, first ? Shared::GlobalBuild::BuildOnly : Shared::GlobalBuild::BuildAndExit);
     if (first)
       startupAt.reset();

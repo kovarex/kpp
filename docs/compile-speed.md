@@ -482,6 +482,24 @@ elsewhere it lists every root each build. Then, by what changed:
   declarations of a C function and default arguments split over two declarations), a template's constant parameter
   (`template<X N>`) and a cast (`(X) - 1`) told by its name. A full specialization that is for other arguments then
   (`template<> struct Row<X>`) names its functions by them, and codegen is done in full.
+- **Namespaces:** a namespace's block is kept where its head and its `}` are at one new block's places. Any other is
+  taken out with what it declares, and a new one that none is kept as is put in with what it declares, so a namespace
+  may be put in around declarations, renamed, divided into two blocks or moved to another file; what looked for a name
+  in it is walked again. A namespace goes when no file has a block of it left. A test suite is such a block, and what
+  a build asks of all suites together (two of one name, a `depends` on none) is asked again. An unnamed or an inline
+  namespace, one under a `when`, one at the top level of a scoped library's file, and one that comes or goes whole
+  while a file, a class or another namespace reads all its names (`using namespace X;`, a base class in it) are built
+  from scratch.
+- **A source file added, taken out or renamed:** what the server keeps is numbered by the files' places in the
+  program's sorted list. An added file gets its place with nothing in it, as if it had stood there empty from the
+  first build on, and its text is an edit of that empty file: its declarations are put in as above. One taken out
+  loses its declarations the same way, then its place. A renamed file is one taken out and one added. The files' edits
+  are looked at together, so that a class, an enumeration, an alias or a function may move from one file to another in
+  one edit; a name declared twice after it is an error or a build from scratch. An added file's functions go to the
+  output module of the file before it in the list; once the files taken out since the last division outnumber an
+  eighth of the program's (and 16), the files are divided among the modules anew, with codegen in full. A file that
+  declares what cannot be put in, or imports a C header, is a build from scratch, and so is a file that comes or goes
+  with `--coverage`.
 - **Enumerators:** an `enum class` of a namespace (not a template's, an explicit type, or under a `when`) whose
   enumerators an edit adds, takes out or gives other values, its head and its `}` where they were, is kept, with what
   the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed
@@ -530,11 +548,11 @@ elsewhere it lists every root each build. Then, by what changed:
   read it follows in a further round of walks (the dependency record, below).
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a class
-template's or a member template's, a virtual function's other than those above), a file was added or removed, a C
-header or a `config::` value changed, a unit that read the change cannot be checked again on its own, a class or an
-enumeration that a function's body declares is made of something else once its walk is done again (the dependency
-record, below), or a `for constexpr` whose body declares a class or a static (a copy of the body for each element)
-loops over a list the edit made longer or shorter. Another option is another server's build.
+template's or a member template's, a virtual function's other than those above), a C header or a `config::` value
+changed, a unit that read the change cannot be checked again on its own, a class or an enumeration that a function's
+body declares is made of something else once its walk is done again (the dependency record, below), or a `for
+constexpr` whose body declares a class or a static (a copy of the body for each element) loops over a list the edit
+made longer or shorter. Another option is another server's build.
 
 ### The dependency record
 

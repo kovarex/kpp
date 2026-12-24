@@ -51,7 +51,7 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
   if (const DeclWalk* dw = t.declWalk.get())
   {
     auto local = std::make_unique<ResolveStats>();
-    local->fileIndex = dw->into->fileIndex;
+    local->file = dw->into->file;
     local->collectWhy = dw->into->collectWhy;
     Walker w(*this, *local, dw->locals, *dw->file->tokens, dw->file->text);
     w.file = dw->file;

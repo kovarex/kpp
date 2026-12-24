@@ -136,7 +136,8 @@
   // 0.14 s of a program of 4,600 files whose headers declare 93,000 names.
   struct EarlyImport
   {
-    EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols);
+    // (tag: importCHeaders')
+    EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols, uint32_t tag);
     ~EarlyImport();
     EarlyImport(const EarlyImport&) = delete;
     EarlyImport& operator=(const EarlyImport&) = delete;
@@ -180,6 +181,7 @@
                                   std::vector<std::string>& names);
 
 
-  // (early: the toolchain asked for beside the lexing and the parsing, or null; beside: the import made there, or null)
+  // (early: the toolchain asked for beside the lexing and the parsing, or null; beside: the import made there, or null; tag: what names
+  // the import's nameless declarations, ParsedFile::lambdaTag)
   void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexed, std::vector<std::unique_ptr<ParsedFile>>& parsed,
-                      SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside);
+                      SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside, uint32_t tag);

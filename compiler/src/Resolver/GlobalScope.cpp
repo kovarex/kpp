@@ -185,6 +185,13 @@ void GlobalScope::indexFile(ParsedFile& file, size_t count)
   }
 }
 
+void GlobalScope::unindexFile(const ParsedFile& file)
+{
+  auto ofFile = [&](const auto& listed) { return listed.first == &file; };
+  std::erase_if(impl->privateScopes, ofFile);
+  std::erase_if(impl->namespacePrivateScopes, ofFile);
+}
+
 // Whether class c, defined outside the class template it is a member of (qualifier: its name's, as written, found to be
 // the class scope `in`), has the template's header and none of its own: `template<typename Value> class
 // SparseArray<Value>::IndexValue { ... }` (re2's sparse_array.h), whose qualifier gives the header's parameters in order
@@ -5876,7 +5883,7 @@ void GlobalScope::forEachInstanceRoot(const std::function<void(Node* copy, const
   }
 }
 
-void GlobalScope::forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile* file, const std::function<void(uint32_t& token)>& visit)
+void GlobalScope::forEachInstanceStatsPlace(const ParsedFile* file, const std::function<void(uint32_t& token)>& visit)
 {
   std::lock_guard lock(impl->instanceStatsMutex);
   for (Impl::InstanceContribution& c : impl->instanceContributions)
@@ -5884,10 +5891,10 @@ void GlobalScope::forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile
     if (!c.places)
       continue;
     for (auto& [symbol, where] : c.stats->unresolvedFirst)
-      if (where.file == fileIndex)
+      if (where.file == file)
         visit(where.token);
     for (auto& [symbol, where] : c.stats->missingMembersFirst)
-      if (where.file == fileIndex)
+      if (where.file == file)
         visit(where.token);
     for (auto& [key, site] : c.stats->why)
       if (site.file == file)
@@ -6308,7 +6315,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
     r->rootFile = rc.rootFile;
     r->rootToken = rc.rootToken;
     ResolveStats mine;
-    mine.fileIndex = rc.fileIndex;
+    mine.file = rc.statsFile;
     mine.collectWhy = rc.collectWhy;
     Walker member(*this, mine, LocalStack(rc.source), *rc.file->tokens, rc.file->text);
     member.file = rc.file;
@@ -6347,7 +6354,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
       return failed("a generic lambda's instance whose lambda is gone");
     RecordInto into(&r->deps);
     ResolveStats stats;
-    stats.fileIndex = env.file->index;
+    stats.file = env.file;
     runLambdaInstance(r, env, rc.subst, &stats);
   }
   else
@@ -7356,6 +7363,8 @@ bool GlobalScope::declaredOnlyBy(const Decl* container, uint32_t symbol, const s
   return true;
 }
 
+const Scope* GlobalScope::scopeOfNames(const Decl* container) const { return containerScope(const_cast<Decl*>(container), impl->root); }
+
 bool GlobalScope::namedByElaborated(uint32_t symbol) const { return impl->elaboratedSymbols.count(symbol) != 0; }
 
 bool GlobalScope::audienceListsStand()
@@ -7509,6 +7518,116 @@ bool GlobalScope::indexEnums(const std::vector<EnumDecl*>& added)
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
   return whole;
+}
+
+void GlobalScope::indexNamespaces(const std::vector<NamespaceDecl*>& added, std::vector<uint32_t>& names)
+{
+  if (added.empty())
+    return;
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> made;
+  NotedEntries noting(&made);
+  for (NamespaceDecl* ns : added) // (an outer one before those in it)
+  {
+    impl->indexDecl(ns, containerScope(ns->parent, impl->root));
+    if (!ns->parent)
+      impl->programNamespaces.push_back(ns);
+  }
+  std::sort(impl->programNamespaces.begin(), impl->programNamespaces.end(), // (as finishIndex leaves them)
+            [](const NamespaceDecl* a, const NamespaceDecl* b) { return std::make_pair(a->file->index, a->token) < std::make_pair(b->file->index, b->token); });
+  for (auto& [scope, symbol] : made)
+    names.push_back(symbol);
+}
+
+bool GlobalScope::unindexNamespaces(const std::vector<NamespaceDecl*>& gone, const std::vector<std::unique_ptr<ParsedFile>>& files,
+                                    std::vector<uint32_t>& names)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  const std::unordered_set<const Decl*> blocks(gone.begin(), gone.end());
+  std::erase_if(impl->programNamespaces, [&](const NamespaceDecl* ns) { return blocks.count(ns) != 0; });
+  std::unordered_map<const Scope*, NamespaceDecl*> opened; // the scopes that a block opens, itself or around it -> its first block
+  auto open = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (Decl* d : decls)
+      if (d && d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* ns = static_cast<NamespaceDecl*>(d);
+        for (const Scope* s = ns->ownScope; s && s != &impl->root; s = s->parent)
+          if (NamespaceDecl*& first = opened.emplace(s, nullptr).first->second; !first && s == ns->ownScope)
+            first = ns;
+        self(self, ns->decls);
+      }
+  };
+  for (const auto& file : files)
+    if (file)
+      open(open, file->decls);
+  std::vector<Scope*> last;
+  std::unordered_set<const Scope*> seen;
+  auto depth = [](const Scope* s)
+  {
+    size_t n = 0;
+    for (; s; s = s->parent)
+      ++n;
+    return n;
+  };
+  auto entryOf = [&](Scope* s, auto&& visit) // (its entry in the namespace around it)
+  {
+    Scope::Shard& shard = s->parent->shardFor(s->name);
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.map.find(s->name); it != shard.map.end())
+      visit(shard, it);
+  };
+  for (const NamespaceDecl* ns : gone)
+    for (Scope* s = ns->ownScope; s && s != &impl->root && !s->library; s = s->parent)
+    {
+      if (!seen.insert(s).second)
+        continue;
+      auto it = opened.find(s);
+      if (it == opened.end())
+        last.push_back(s);
+      else if (it->second && blocks.count(s->owner))
+      {
+        s->owner = it->second;
+        entryOf(s, [&](Scope::Shard&, auto listed)
+        {
+          for (Entry& e : listed->second)
+            if (e.scope == s)
+              e.decl = s->owner;
+        });
+      }
+    }
+  std::stable_sort(last.begin(), last.end(), [&](const Scope* a, const Scope* b) { return depth(a) > depth(b); });
+  for (Scope* s : last)
+  {
+    for (uint32_t i = 0; i < s->shardCount; ++i)
+      for (const auto& [symbol, entries] : s->shards[i].map)
+        if (!entries.empty())
+          return false;
+    entryOf(s, [&](Scope::Shard& shard, auto listed)
+    {
+      std::erase_if(listed->second, [&](const Entry& e) { return e.scope == s; });
+      if (listed->second.empty())
+        shard.map.erase(listed);
+    });
+    --impl->scopes;
+    names.push_back(s->name);
+  }
+  if (!last.empty())
+  {
+    std::erase_if(impl->namespaces, [&](const Scope* s) { return std::find(last.begin(), last.end(), s) != last.end(); });
+    for (const Scope* s : last) // (the definitions placed in one are gone with it)
+    {
+      impl->placeReads.erase(s);
+      impl->recentPlaceReads.erase(s);
+    }
+    // (no relations of theirs are asked for again: unindexType)
+    std::lock_guard lock(impl->relationScopesMutex);
+    std::erase_if(impl->relationScopes, [&](const Scope* s) { return std::find(last.begin(), last.end(), s) != last.end(); });
+  }
+  impl->forgetMergedOverloads();
+  return true;
 }
 
 bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)

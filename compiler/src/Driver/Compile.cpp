@@ -32,6 +32,32 @@ namespace
     return tags;
   }
 
+  // Where each of paths is among the first count of files, size_t(-1) for one that is not there: two listings of one program, in the
+  // same order but for the files that joined it or left it between them.
+  std::vector<size_t> placesIn(const std::vector<std::filesystem::path>& paths, const std::vector<SourceFile>& files, size_t count)
+  {
+    std::vector<size_t> places(paths.size(), size_t(-1));
+    std::unordered_map<std::filesystem::path::string_type, size_t> rest; // (files' own from the first difference on)
+    size_t next = 0;
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      if (next < count && files[next].path.native() == paths[i].native())
+      {
+        places[i] = next++;
+        continue;
+      }
+      if (rest.empty())
+        for (size_t k = next; k < count; ++k)
+          rest.emplace(files[k].path.native(), k);
+      if (auto it = rest.find(paths[i].native()); it != rest.end())
+      {
+        places[i] = it->second;
+        next = it->second + 1;
+      }
+    }
+    return places;
+  }
+
   // A listed file's path under the root it was listed from (collectFiles).
   std::string pathUnder(const std::filesystem::path& path, const std::filesystem::path& root)
   {
@@ -580,6 +606,9 @@ int compile(int argc, char** argv)
   // (--verify-incremental's build from scratch reads every file.) Such a text is copied for a build in full alone
   // (takeKeptTexts): an incremental one takes none, and the game's are 48 MB in 4,600 files.
   const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && !options.packages && keptBuild ? keptBuild.get() : nullptr;
+  // Each file's place in the kept build's list, size_t(-1) for one that joined the program since: that one and the ones that left it
+  // move those after them.
+  const std::vector<size_t> keptAt = last ? placesIn(paths, last->files, last->stamps.size()) : std::vector<size_t>(paths.size(), size_t(-1));
   // The kept build beside a build of a text with errors that it cannot follow (below), and its lastImportStamps.
   std::unique_ptr<Build> beforeError;
   std::string beforeErrorImports;
@@ -591,9 +620,9 @@ int compile(int argc, char** argv)
     bool overlaid = hasFileOverlay(paths[i]);
     if (overlaid)
       stamps[i] = FileStamp{};
-    if (last && !overlaid && stamps[i].time && i < last->stamps.size() && last->stamps[i] == stamps[i] && last->files[i].path == paths[i])
+    if (last && !overlaid && stamps[i].time && keptAt[i] != size_t(-1) && last->stamps[keptAt[i]] == stamps[i])
     {
-      hashes[i] = last->textHashes[i];
+      hashes[i] = last->textHashes[keptAt[i]];
       build->textsKept[i] = 1;
     }
     else
@@ -611,7 +640,7 @@ int compile(int argc, char** argv)
     parallelFor(paths.size(), options.threads, [&](size_t i)
     {
       if (build->textsKept[i])
-        files[i].text = last->files[i].text;
+        files[i].text = last->files[keptAt[i]].text;
     });
   };
   build->stamps = stamps;
@@ -943,10 +972,11 @@ int compile(int argc, char** argv)
     // config:: constants declared in source with their defaults (config.cpp), read before any file is
     // parsed: the parser's declaration-scope if constexpr, when and requires read their values.
     std::map<std::string, ConfigDeclared> declared;
-    if (last)
-      for (const auto& [file, found] : last->configFound)
-        if (file < paths.size() && build->textsKept[file])
-          build->configFound.insert({file, found});
+    if (last && !last->configFound.empty())
+      for (size_t i = 0; i < paths.size(); ++i)
+        if (build->textsKept[i])
+          if (auto found = last->configFound.find(keptAt[i]); found != last->configFound.end())
+            build->configFound.insert({i, found->second});
     if (!configDeclarations(files, paths.size(), build->textsKept, build->fileLibrary, options, build->configFound, declared))
       return 1;
     SourceFile config;
@@ -978,6 +1008,30 @@ int compile(int argc, char** argv)
       }
     }
   }
+  // What names each file's lambdas' closures: the path under the root after "std/" for the standard library's, "<library>/"
+  // for a library's and the root directory's own name for the program's; a file given alone by its file name, and the files
+  // the driver adds by their own ("<config>"), the C import's too. And each file's code package: its root's directory and the
+  // directory under it (design.md "Code packages"). (Once a build, by the first that asks: an incremental one asks where a file
+  // joined the program or left it.)
+  auto nameFiles = [&]
+  {
+    if (!build->lambdaTags.empty())
+      return;
+    std::vector<std::string> names(files.size());
+    build->packages.resize(paths.size());
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      const ListedRoot& root = listedRoots[pathRoot[i]];
+      std::string under = root.alone ? paths[i].filename().generic_string() : pathUnder(paths[i], root.root);
+      size_t slash = under.rfind('/');
+      build->packages[i] = {root.directory, root.name, slash == std::string::npos ? std::string() : under.substr(0, slash)};
+      names[i] = root.prefix + under;
+    }
+    for (size_t i = paths.size(); i < files.size(); ++i)
+      names[i] = files[i].path.generic_string();
+    names.push_back("<imported C headers>");
+    build->lambdaTags = lambdaTags(names);
+  };
   // A compile server's build whose every input is as the previous one's (docs/compile-speed.md,
   // "What an edit builds again"): the previous build's output again.
   if (servingBuild() && options.convertDir.empty() && !options.packages) // (--packages prints what the front end read: a build of its own)
@@ -1055,8 +1109,12 @@ int compile(int argc, char** argv)
     // that changed (other counts of --profile-use are another compile of every module).
     if (keptBuild && keptBuild->options.profileKey == options.profileKey && !replayDisabled() && options.repeat == 1 && !options.dumpTokens && options.parse && !options.packages) // (--verify-incremental's build is from scratch)
     {
-      bool keptChanged = false, textBroken = false;
-      if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged, textBroken))
+      bool keptChanged = false, textBroken = false, sameFiles = paths.size() == keptBuild->stamps.size();
+      for (size_t i = 0; i < paths.size() && sameFiles; ++i)
+        sameFiles = keptAt[i] == i;
+      if (!sameFiles)
+        nameFiles();
+      if (incrementalBuild(*keptBuild, *build, keptAt, seconds(Clock::now() - startCollect), headersSame, keptChanged, textBroken))
       {
         keptBuild->stamps = std::move(build->stamps); // (its texts are this build's now)
         keptBuild->textHashes = std::move(build->textHashes);
@@ -1084,25 +1142,7 @@ int compile(int argc, char** argv)
       std::thread([old = std::move(keptBuild)]() mutable { old.reset(); }).detach();
     lastImportStamps.clear(); // this build's, if it imports any
   }
-  // What names each file's lambdas' closures: the path under the root after "std/" for the standard library's, "<library>/"
-  // for a library's and the root directory's own name for the program's; a file given alone by its file name, and the files
-  // the driver adds by their own ("<config>"). And each file's code package: its root's directory and the directory under it
-  // (design.md "Code packages").
-  {
-    std::vector<std::string> names(files.size());
-    build->packages.resize(paths.size());
-    for (size_t i = 0; i < paths.size(); ++i)
-    {
-      const ListedRoot& root = listedRoots[pathRoot[i]];
-      std::string under = root.alone ? paths[i].filename().generic_string() : pathUnder(paths[i], root.root);
-      size_t slash = under.rfind('/');
-      build->packages[i] = {root.directory, root.name, slash == std::string::npos ? std::string() : under.substr(0, slash)};
-      names[i] = root.prefix + under;
-    }
-    for (size_t i = paths.size(); i < files.size(); ++i)
-      names[i] = files[i].path.generic_string();
-    build->lambdaTags = lambdaTags(names);
-  }
+  nameFiles();
   // Converting, the front end lexes the C++ sources with the #if branches the converter drops
   // blanked, so that its rewrites reach the branches that are written out (offsets are unchanged:
   // tokens still index files[i].text).
@@ -1268,7 +1308,7 @@ int compile(int argc, char** argv)
     build->symbols = std::make_unique<SymbolTable>();
     SymbolTable& symbols = *build->symbols;
     if (options.parse && options.repeat == 1 && options.convertDir.empty() && !options.dumpTokens)
-      build->earlyImport = std::make_unique<EarlyImport>(files, options, symbols);
+      build->earlyImport = std::make_unique<EarlyImport>(files, options, symbols, build->lambdaTags.back());
     std::vector<FileStats> stats(files.size());
     build->lexed.assign(files.size(), LexResult{});
     std::vector<LexResult>& results = build->lexed;

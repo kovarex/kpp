@@ -15,10 +15,11 @@ void ResolveStats::add(const ResolveStats& o)
   unresolvedMacroLike += o.unresolvedMacroLike;
   for (const auto& [symbol, count] : o.unresolvedSymbols)
     unresolvedSymbols[symbol] += count;
-  auto earliest = [](LazyMap<uint32_t, Where>& into, uint32_t symbol, const Where& where)
+  auto place = [](const Where& w) { return std::make_pair(w.file ? w.file->index : 0, w.token); };
+  auto earliest = [&](LazyMap<uint32_t, Where>& into, uint32_t symbol, const Where& where)
   {
     auto [it, inserted] = into.emplace(symbol, where);
-    if (!inserted && std::make_pair(where.file, where.token) < std::make_pair(it->second.file, it->second.token))
+    if (!inserted && place(where) < place(it->second))
       it->second = where; // the earliest occurrence, whatever order the statistics are added in
   };
   for (const auto& [symbol, where] : o.unresolvedFirst)

@@ -714,7 +714,7 @@
       ResolveStats local;
       // The places it records are the template's file's tokens (a statistic's "first at" names them):
       // that file's, not the requester's.
-      local.fileIndex = file->index;
+      local.file = file;
       local.collectWhy = stats.collectWhy;
       Walker sub(impl, local, LocalStack(templ), *file->tokens, file->text);
       sub.file = file;
@@ -3032,10 +3032,10 @@
     ResolveStats local;
     if (statsInto)
     {
-      local.fileIndex = env.file ? env.file->index : statsInto->fileIndex; // the lambda's file's tokens are what it records
+      local.file = env.file ? env.file : statsInto->file; // the lambda's file's tokens are what it records
       local.collectWhy = statsInto->collectWhy;
     }
-    Walker sub(*this, local, env.locals, *env.tokens, env.text);
+    Walker sub(*this, local, env.locals, env.tokensNow(), env.textNow());
     sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
@@ -3104,7 +3104,7 @@
   void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& args, const TemplateArgs* element, bool keepBranches)
   {
     ResolveStats scratch;
-    Walker sub(*this, scratch, env.locals, *env.tokens, env.text);
+    Walker sub(*this, scratch, env.locals, env.tokensNow(), env.textNow());
     if (!l->templateParams.empty()) // (else the walk of the function or initializer around it has checked it)
       sub.file = env.file;
     sub.scope = env.scope;

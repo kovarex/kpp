@@ -1,0 +1,234 @@
+// spec: A namespace put in around declarations, renamed, divided into two blocks, moved to another file or taken out is followed by a compile server's build with what it declares: what names it, or a declaration of it, is walked again. Until 2026-12-30 each of these builds read the whole program again
+// steps: incremental
+//--- step: at the top level
+i32 main()
+{
+  std::println("level ", level(2), ", item ", (Item(1) + Item(2)).value, ", mode ", i32(Mode::Fast));
+  return 0;
+}
+// expect: level 7, item 4, mode 2
+//--- file: one.kpp
+constexpr i32 OFFSET = 1;
+
+i32 level(i32 x)
+{
+  i32 sum = OFFSET;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum;
+}
+
+class Item
+{
+public:
+  Item(i32 value) : value(value) {}
+  Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+  i32 value = 0;
+};
+
+enum class Mode : u8 { Slow = 1, Fast };
+//--- step: in a namespace, which this edit puts in around them
+i32 main()
+{
+  std::println("level ", tools::level(2), ", item ", (tools::Item(1) + tools::Item(2)).value, ", mode ", i32(tools::Mode::Fast));
+  return 0;
+}
+// expect: level 7, item 4, mode 2
+//--- file: one.kpp
+namespace tools
+{
+  constexpr i32 OFFSET = 1;
+
+  i32 level(i32 x)
+  {
+    i32 sum = OFFSET;
+    for (i32 i = 0; i < 3; ++i)
+      sum += x;
+    return sum;
+  }
+
+  class Item
+  {
+  public:
+    Item(i32 value) : value(value) {}
+    Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+    i32 value = 0;
+  };
+
+  enum class Mode : u8 { Slow = 1, Fast };
+}
+//--- step: a constant and a function in it edited
+i32 main()
+{
+  std::println("level ", tools::level(2), ", item ", (tools::Item(1) + tools::Item(2)).value, ", mode ", i32(tools::Mode::Fast));
+  return 0;
+}
+// expect: level 22, item 13, mode 2
+//--- file: one.kpp
+namespace tools
+{
+  constexpr i32 OFFSET = 10;
+
+  i32 level(i32 x)
+  {
+    i32 sum = OFFSET;
+    for (i32 i = 0; i < 3; ++i)
+      sum += x * 2;
+    return sum;
+  }
+
+  class Item
+  {
+  public:
+    Item(i32 value) : value(value) {}
+    Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+    i32 value = 0;
+  };
+
+  enum class Mode : u8 { Slow = 1, Fast };
+}
+//--- step: the namespace renamed, with what names it
+i32 main()
+{
+  std::println("level ", helpers::level(2), ", item ", (helpers::Item(1) + helpers::Item(2)).value, ", mode ", i32(helpers::Mode::Fast));
+  return 0;
+}
+// expect: level 16, item 13, mode 2
+//--- file: one.kpp
+namespace helpers
+{
+  constexpr i32 OFFSET = 10;
+
+  i32 level(i32 x)
+  {
+    i32 sum = OFFSET;
+    for (i32 i = 0; i < 3; ++i)
+      sum += x;
+    return sum;
+  }
+
+  class Item
+  {
+  public:
+    Item(i32 value) : value(value) {}
+    Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+    i32 value = 0;
+  };
+
+  enum class Mode : u8 { Slow = 1, Fast };
+}
+//--- step: in two blocks, and in a second file with a namespace in it
+i32 main()
+{
+  std::println("level ", helpers::level(2), ", item ", (helpers::Item(1) + helpers::Item(2)).value, ", mode ", i32(helpers::Mode::Fast));
+  std::println("inner ", helpers::inner::kept(1));
+  return 0;
+}
+// expect: level 16, item 13, mode 2
+// expect: inner 101
+//--- file: one.kpp
+namespace helpers
+{
+  constexpr i32 OFFSET = 10;
+
+  i32 level(i32 x)
+  {
+    i32 sum = OFFSET;
+    for (i32 i = 0; i < 3; ++i)
+      sum += x;
+    return sum;
+  }
+}
+namespace helpers
+{
+  class Item
+  {
+  public:
+    Item(i32 value) : value(value) {}
+    Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+    i32 value = 0;
+  };
+
+  enum class Mode : u8 { Slow = 1, Fast };
+}
+//--- file: two.kpp
+namespace helpers
+{
+  namespace inner
+  {
+    i32 kept(i32 x) { return x + 100; }
+  }
+}
+//--- step: the first file's blocks taken out: the second file's holds all of it, its inner one written after its name
+i32 main()
+{
+  std::println("level ", helpers::level(2), ", item ", (helpers::Item(1) + helpers::Item(2)).value, ", mode ", i32(helpers::Mode::Fast));
+  std::println("inner ", helpers::inner::kept(1));
+  return 0;
+}
+// expect: level 26, item 23, mode 2
+// expect: inner 101
+//--- file: two.kpp
+namespace helpers::inner
+{
+  i32 kept(i32 x) { return x + 100; }
+}
+namespace helpers
+{
+  constexpr i32 OFFSET = 20;
+
+  i32 level(i32 x)
+  {
+    i32 sum = OFFSET;
+    for (i32 i = 0; i < 3; ++i)
+      sum += x;
+    return sum;
+  }
+
+  class Item
+  {
+  public:
+    Item(i32 value) : value(value) {}
+    Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+    i32 value = 0;
+  };
+
+  enum class Mode : u8 { Slow = 1, Fast };
+}
+//--- step: its last block taken out, which main still names
+i32 main()
+{
+  std::println("level ", helpers::level(2), ", item ", (helpers::Item(1) + helpers::Item(2)).value, ", mode ", i32(helpers::Mode::Fast));
+  return 0;
+}
+// error: .kpp:3: error: 'helpers' is not declared
+//--- file: two.kpp
+i32 kept(i32 x) { return x + 100; }
+//--- step: at the top level again
+i32 main()
+{
+  std::println("level ", level(2), ", item ", (Item(1) + Item(2)).value, ", mode ", i32(Mode::Fast));
+  return 0;
+}
+// expect: level 8, item 5, mode 2
+//--- file: two.kpp
+i32 kept(i32 x) { return x + 100; }
+constexpr i32 OFFSET = 2;
+
+i32 level(i32 x)
+{
+  i32 sum = OFFSET;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum;
+}
+
+class Item
+{
+public:
+  Item(i32 value) : value(value) {}
+  Item operator+(const Item& other) const { return Item(this.value + other.value + OFFSET); }
+  i32 value = 0;
+};
+
+enum class Mode : u8 { Slow = 1, Fast };

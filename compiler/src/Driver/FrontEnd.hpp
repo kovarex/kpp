@@ -4,13 +4,15 @@
   // A config:: constant of an enumeration type (config.cpp takes any other name for one: `config Mode
   // m = Mode::Fast;`): when the parsed program declares its type as a class, or as an enumeration
   // without that enumerator, an error at its declaration, not at <config>'s constant. A type it does
-  // not find (an alias, a template's) is the resolver's. The number of errors.
+  // not find (an alias, a template's) is the resolver's. Their messages; checkConfigEnumerations prints them and gives their number.
+  std::vector<std::string> configEnumerationErrors(const Build& build, const std::map<std::string, ConfigDeclared>& declared);
   size_t checkConfigEnumerations(Build& build);
 
 
   // The test suites across the program's files (design.md 8.7; ParsedFile::testSuites, a --tests
   // build's): two suites of one name, two tests of one name in a suite, a depends naming no suite,
-  // suites that depend on each other in a cycle. Each an error, on stderr; their number.
+  // suites that depend on each other in a cycle. Their messages; checkTestSuites prints them and gives their number.
+  std::vector<std::string> testSuiteErrors(const Build& build);
   size_t checkTestSuites(Build& build);
 
 
@@ -31,6 +33,11 @@
   // sizes"): each one written outside an extern "C" declaration, the C headers and the standard
   // library is a warning naming kpp's type (u32, i64 ...). No error: the exit code stays.
   void warnCTypeNames(const std::vector<SourceFile>& files, const std::vector<LexResult>& lexed, const std::vector<std::unique_ptr<ParsedFile>>& parsed);
+
+
+  // The ParsedFile of build's file i before its parse, with what the parser and the resolver know of a file beside its text: its place,
+  // what names its lambdas and its private entities, its code package and library, and what `this` is in it.
+  std::unique_ptr<ParsedFile> newParsedFile(const Build& build, size_t i, const Options& options, SymbolTable& symbols);
 
 
   void runParse(Build& build);

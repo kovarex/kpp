@@ -685,6 +685,9 @@ public:
   std::optional<std::pair<int64_t, int64_t>> fieldSizeAndAlign(const Ty* t);
 
   size_t scopeCount() const;
+
+  // A file that left the program, its declarations unindexed before (an edit to an empty text): what the index lists of it goes.
+  void unindexFile(const ParsedFile& file);
   size_t entryCount() const;
   size_t typeCount() const;
   // The types that mention no unknown one (TypeTable::sizeWithoutUnknown): the report's, deterministic.
@@ -841,6 +844,12 @@ public:
   // The same for an enumeration or an explicit type of a namespace or of a class (BodyGraft's wholeEnum), with its enumerators.
   void unindexEnum(EnumDecl* e);
   bool indexEnums(const std::vector<EnumDecl*>& added);
+  // Blocks of namespaces put in or taken out (step 4), what they declare put in and taken out by itself: indexNamespaces makes their
+  // scopes where no block had opened them, unindexNamespaces takes out those that no block of the program's files opens any more (false
+  // where one still holds a declaration, written outside it: `i32 a::get() {...}`). names: the names of the ones made, and gone.
+  void indexNamespaces(const std::vector<NamespaceDecl*>& added, std::vector<uint32_t>& names);
+  bool unindexNamespaces(const std::vector<NamespaceDecl*>& gone, const std::vector<std::unique_ptr<ParsedFile>>& files,
+                         std::vector<uint32_t>& names);
   // An enumeration's enumerators edited (step 4: BodyGraft's plainEnum, kept whole): unindexEnumerator takes one out of its
   // scope (with what its value's walk read), indexEnumerators puts the new ones in it, and forgetEnumerators forgets what was
   // kept of them (their values, the declared type of its values, `E[count]`), as a build from scratch never computed it.
@@ -870,6 +879,8 @@ public:
   // Whether every declaration of a name in a namespace (its scope's entries; container null: the global namespace) is one of
   // those given: a class added or removed whole whose name nothing else there declares (a forward declaration, a clash).
   bool declaredOnlyBy(const Decl* container, uint32_t symbol, const std::unordered_set<const Decl*>& decls);
+  // The scope of the names a namespace or a class declares (null: the top level), one for every block of a namespace.
+  const Scope* scopeOfNames(const Decl* container) const;
   // Whether an elaborated type specifier outside a function body names the symbol (`class Cache* getCache();`), which may
   // declare the class (finishIndex): a class of the name taken out is a change a build from scratch decides.
   bool namedByElaborated(uint32_t symbol) const;
@@ -1896,7 +1907,7 @@ public:
   // is false: enough of them to have others help (queueInstances, with their number).
   bool typeQueuedInstances(size_t most = SIZE_MAX);
   // The places in a file each instance walk's own statistics name ("first at"), to move with its tokens.
-  void forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile* file, const std::function<void(uint32_t& token)>& visit);
+  void forEachInstanceStatsPlace(const ParsedFile* file, const std::function<void(uint32_t& token)>& visit);
   // The token a compile server's edit gives such a place in a body it replaced (no token of the new text is it): an
   // instance of the body's template is checked again and its statistics with it, so none is left after that unless
   // some walk not checked again named it (instanceStatsPlaceLost; the build is then one from scratch).
