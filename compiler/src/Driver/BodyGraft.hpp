@@ -176,10 +176,12 @@
 
   // Whether a class can come or go whole with what reads its name found (its name's readers, the declared types that read it,
   // the instances made for it): one written `class X ... { ... };` in a namespace (a fixture test's, parseTest), no template,
-  // union, typed union or explicit type, not private to its file, no friend, nested type, static or deprecated member, and
-  // every member function defined in it (no out-of-line definition to attach) with no template, deduced type or friend. Not
-  // one written with a qualified name, `class First::Resolver { ... };`, another class's nested class: the index makes its
-  // name the last part and its parent First (GlobalScope::finishIndex), so a kept one is told by its parent, not its container.
+  // union, typed union or explicit type, not private to its file. What it declares comes and goes with it: its data and static
+  // members, its functions and function templates, defined in it (no out-of-line definition to attach), its friends, and its
+  // nested types, each a class or an enumeration that can (wholeEnum). None of them deprecated, none an anonymous class, a class
+  // template or a `using enum`. Not one written with a qualified name, `class First::Resolver { ... };`, another class's nested
+  // class: the index makes its name the last part and its parent First (GlobalScope::finishIndex), so a kept one is told by its
+  // parent, not its container.
   bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens);
 
 

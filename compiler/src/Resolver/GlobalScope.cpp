@@ -5763,6 +5763,11 @@ namespace
   }
 }
 
+std::vector<FunctionDecl*> GlobalScope::outOfLineDefinitions(const Decl* type)
+{
+  return type && type->ownScope ? type->ownScope->outOfLineMembers : std::vector<FunctionDecl*>{};
+}
+
 void GlobalScope::forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit)
 {
   // (the shards scanned on every thread, the full game's in a body edit; the copies visited in the
@@ -7308,28 +7313,25 @@ static bool declaresAlias(const ClassDecl* c)
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   impl->aliasesVersion += declaresAlias(c);
-  impl->unindexType(c, c->name.parts.size() == 1 ? c->name.parts[0].symbol : UINT32_MAX, c->members);
+  impl->unindexType(c, c->name.parts.size() == 1 ? c->name.parts[0].symbol : UINT32_MAX);
 }
 
-void GlobalScope::unindexEnum(EnumDecl* e)
-{
-  impl->unindexType(e, e->name.parts.size() == 1 ? e->name.parts[0].symbol : UINT32_MAX, e->members);
-  for (const Decl* en : e->enumerators)
-    if (en)
-    {
-      impl->forgetUnitsOf(en);
-      impl->forgetTyping(en);
-    }
-}
+void GlobalScope::unindexEnum(EnumDecl* e) { impl->unindexType(e, e->name.parts.size() == 1 ? e->name.parts[0].symbol : UINT32_MAX); }
 
-void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol, Span<Decl*> members)
+void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol)
 {
   ++indexVersion;
   forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  // (its scope and the entries in it, those of what its members' bodies declare, and its name in its namespace)
+  // (its scope and the entries in it, those of the types declared in it and of what a function's body in it declares, and its name in
+  // its namespace)
   IndexedIn indexed;
-  if (d->ownScope)
-    indexed.add(d->ownScope, 0);
+  auto scopeGoes = [&](const Decl* type)
+  {
+    if (type->ownScope && type->ownScope->owner == type)
+      indexed.add(type->ownScope, 0);
+  };
+  scopeGoes(d);
+  forEachMember(d, scopeGoes);
   indexed.addLocalTypes(d);
   if (symbol != UINT32_MAX)
     takeOutEntry(d, symbol);
@@ -7340,12 +7342,11 @@ void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol, Span<Decl*> member
   // asked for was taken first: GlobalScope::instancesUsedBy.)
   forgetUnitsOf(d);
   forgetTyping(d);
-  for (Decl* m : members)
-    if (m)
-    {
-      forgetUnitsOf(m);
-      forgetTyping(m);
-    }
+  forEachMember(d, [&](const Decl* m)
+  {
+    forgetUnitsOf(m);
+    forgetTyping(m);
+  });
   forgetMergedOverloads();
 }
 
@@ -7443,6 +7444,11 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   NotedEntries noting(&names);
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
+  // (its function templates' and its lambdas' template parameters, those of the types in it too, as finishIndex tells a parsed file's)
+  for (ClassDecl* c : added)
+    if (c->ownScope)
+      impl->collectTemplateParamNames({c->ownScope}, 1);
+  impl->classifyOpenParams();
   for (ClassDecl* c : added)
     impl->indexLambdasIn(c);
   std::vector<FunctionDecl*> attached;

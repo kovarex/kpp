@@ -1,0 +1,302 @@
+// spec: A plain class put in, given another head, moved to another file, replaced by a struct of its name or taken out is an edit that a compile server's build follows whatever it declares: friends, static functions, constants and data, constexpr and `auto` functions, nested classes, enumerations and aliases, member templates. Until 2026-12-30 each of these builds read the whole program again
+// steps: incremental
+//--- step: the program without it
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  return 0;
+}
+// expect: no recipe, pages 7
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+//--- step: the class put in, with what uses it
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  std::println("cooked ", cooked(4), ", count ", Recipe::count(), ", most ", MOST, ", sweet ", Recipe::Kind::Cake.sweet(), ", same ", Recipe::Step() == Recipe::Step());
+  return 0;
+}
+// expect: no recipe, pages 7
+// expect: cooked 136, count 16, most 3, sweet true, same true
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+class Recipe
+{
+public:
+  enum class Kind : u8
+  {
+    { Soup = 1, Cake = 2 }
+    bool sweet() const { return this == Kind::Cake; }
+  };
+  struct Step
+  {
+    Kind kind = Kind::Soup;
+    i32 minutes = 5;
+    friend bool operator==(const Step& a, const Step& b) { return i32(a.kind) == i32(b.kind) && a.minutes == b.minutes; }
+  };
+  using Steps = std::Vector<Step>;
+  static constexpr i32 LIMIT = 3;
+  static constexpr i32 most(i32 x) { return x > This::LIMIT ? This::LIMIT : x; }
+  static i32 made = 0;
+  static i32 count()
+  {
+    i32 sum = This::made;
+    for (i32 i = 0; i < 3; ++i)
+      sum += This::most(i) * 5;
+    return sum;
+  }
+  Recipe(i32 people) : people(people) { ++This::made; }
+  friend class Reader;
+  friend i32 served(const Recipe& recipe) { return recipe.people * 5; }
+  void add(const Step& step) { this.steps.push_back(step); }
+  auto longest() const
+  {
+    i64 minutes = 0;
+    for (const Step& step : this.steps)
+      if (step.minutes > minutes)
+        minutes = step.minutes;
+    return minutes;
+  }
+  template<typename T>
+  T scaled(T x) const { return x * T(this.people) + T(This::LIMIT); }
+private:
+  i32 people = 1;
+  Steps steps;
+};
+//--- file: book.kpp
+class Reader
+{
+public:
+  static i32 read(const Recipe& recipe) { return recipe.people + i32(recipe.steps.size()); }
+};
+constexpr i32 MOST = Recipe::most(9);
+i32 cooked(i32 people)
+{
+  Recipe recipe(people);
+  recipe.add(Recipe::Step());
+  recipe.add(Recipe::Step{Recipe::Kind::Cake, 40});
+  i32 rows[Recipe::LIMIT];
+  return Reader::read(recipe) + served(recipe) + i32(recipe.longest()) + recipe.scaled(2) + i32(recipe.scaled(i64(3))) + i32(sizeof(rows)) + i32(sizeof(Recipe));
+}
+//--- step: another head, and other numbers in each of its parts
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  std::println("cooked ", cooked(4), ", count ", Recipe::count(), ", most ", MOST, ", sweet ", Recipe::Kind::Cake.sweet(), ", same ", Recipe::Step() == Recipe::Step());
+  return 0;
+}
+// expect: no recipe, pages 7
+// expect: cooked 162, count 31, most 4, sweet true, same true
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+class Recipe : public Named
+{
+public:
+  enum class Kind : u8
+  {
+    { Soup = 1, Cake = 6 }
+    bool sweet() const { return this == Kind::Cake; }
+  };
+  struct Step
+  {
+    Kind kind = Kind::Soup;
+    i32 minutes = 10;
+    friend bool operator==(const Step& a, const Step& b) { return i32(a.kind) == i32(b.kind) && a.minutes == b.minutes; }
+  };
+  using Steps = std::Vector<Step>;
+  static constexpr i32 LIMIT = 4;
+  static constexpr i32 most(i32 x) { return x > This::LIMIT ? This::LIMIT : x; }
+  static i32 made = 0;
+  static i32 count()
+  {
+    i32 sum = This::made;
+    for (i32 i = 0; i < 3; ++i)
+      sum += This::most(i) * 10;
+    return sum;
+  }
+  Recipe(i32 people) : people(people) { ++This::made; }
+  friend class Reader;
+  friend i32 served(const Recipe& recipe) { return recipe.people * 10; }
+  void add(const Step& step) { this.steps.push_back(step); }
+  auto longest() const
+  {
+    i64 minutes = 0;
+    for (const Step& step : this.steps)
+      if (step.minutes > minutes)
+        minutes = step.minutes;
+    return minutes;
+  }
+  template<typename T>
+  T scaled(T x) const { return x * T(this.people) + T(This::LIMIT); }
+private:
+  i32 people = 1;
+  Steps steps;
+};
+//--- file: book.kpp
+class Reader
+{
+public:
+  static i32 read(const Recipe& recipe) { return recipe.people + i32(recipe.steps.size()); }
+};
+constexpr i32 MOST = Recipe::most(9);
+i32 cooked(i32 people)
+{
+  Recipe recipe(people);
+  recipe.add(Recipe::Step());
+  recipe.add(Recipe::Step{Recipe::Kind::Cake, 40});
+  i32 rows[Recipe::LIMIT];
+  return Reader::read(recipe) + served(recipe) + i32(recipe.longest()) + recipe.scaled(2) + i32(recipe.scaled(i64(3))) + i32(sizeof(rows)) + i32(sizeof(Recipe));
+}
+//--- step: taken out, while its users stay
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  return 0;
+}
+// error: book.kpp:4: error: 'Recipe' is not declared
+// error: book.kpp:6: error: 'Recipe' is not declared
+// error: book.kpp:9: error: 'Recipe' is not declared
+// error: book.kpp:10: error: 'Recipe' is not declared
+// error: book.kpp:11: error: 'Recipe' is not declared
+// error: book.kpp:12: error: 'Recipe' is not declared
+// error: book.kpp:13: error: 'Recipe' is not declared
+// error: book.kpp:13: error: 'served' is not declared
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+//--- file: book.kpp
+class Reader
+{
+public:
+  static i32 read(const Recipe& recipe) { return recipe.people + i32(recipe.steps.size()); }
+};
+constexpr i32 MOST = Recipe::most(9);
+i32 cooked(i32 people)
+{
+  Recipe recipe(people);
+  recipe.add(Recipe::Step());
+  recipe.add(Recipe::Step{Recipe::Kind::Cake, 40});
+  i32 rows[Recipe::LIMIT];
+  return Reader::read(recipe) + served(recipe) + i32(recipe.longest()) + recipe.scaled(2) + i32(recipe.scaled(i64(3))) + i32(sizeof(rows)) + i32(sizeof(Recipe));
+}
+//--- step: put in again, in another file
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  std::println("cooked ", cooked(4), ", count ", Recipe::count(), ", most ", MOST, ", sweet ", Recipe::Kind::Cake.sweet(), ", same ", Recipe::Step() == Recipe::Step());
+  return 0;
+}
+// expect: no recipe, pages 7
+// expect: cooked 136, count 16, most 3, sweet true, same true
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+//--- file: book.kpp
+class Reader
+{
+public:
+  static i32 read(const Recipe& recipe) { return recipe.people + i32(recipe.steps.size()); }
+};
+constexpr i32 MOST = Recipe::most(9);
+i32 cooked(i32 people)
+{
+  Recipe recipe(people);
+  recipe.add(Recipe::Step());
+  recipe.add(Recipe::Step{Recipe::Kind::Cake, 40});
+  i32 rows[Recipe::LIMIT];
+  return Reader::read(recipe) + served(recipe) + i32(recipe.longest()) + recipe.scaled(2) + i32(recipe.scaled(i64(3))) + i32(sizeof(rows)) + i32(sizeof(Recipe));
+}
+//--- file: recipe.kpp
+class Recipe
+{
+public:
+  enum class Kind : u8
+  {
+    { Soup = 1, Cake = 2 }
+    bool sweet() const { return this == Kind::Cake; }
+  };
+  struct Step
+  {
+    Kind kind = Kind::Soup;
+    i32 minutes = 5;
+    friend bool operator==(const Step& a, const Step& b) { return i32(a.kind) == i32(b.kind) && a.minutes == b.minutes; }
+  };
+  using Steps = std::Vector<Step>;
+  static constexpr i32 LIMIT = 3;
+  static constexpr i32 most(i32 x) { return x > This::LIMIT ? This::LIMIT : x; }
+  static i32 made = 0;
+  static i32 count()
+  {
+    i32 sum = This::made;
+    for (i32 i = 0; i < 3; ++i)
+      sum += This::most(i) * 5;
+    return sum;
+  }
+  Recipe(i32 people) : people(people) { ++This::made; }
+  friend class Reader;
+  friend i32 served(const Recipe& recipe) { return recipe.people * 5; }
+  void add(const Step& step) { this.steps.push_back(step); }
+  auto longest() const
+  {
+    i64 minutes = 0;
+    for (const Step& step : this.steps)
+      if (step.minutes > minutes)
+        minutes = step.minutes;
+    return minutes;
+  }
+  template<typename T>
+  T scaled(T x) const { return x * T(this.people) + T(This::LIMIT); }
+private:
+  i32 people = 1;
+  Steps steps;
+};
+//--- step: a struct instead of it
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  std::println("count ", Recipe::count(), ", size ", i32(sizeof(Recipe)), ", minutes ", i32(Recipe().steps[1].minutes));
+  return 0;
+}
+// expect: no recipe, pages 7
+// expect: count 200, size 4, minutes 2
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};
+//--- file: recipe.kpp
+struct Recipe
+{
+  struct Step
+  {
+    i16 minutes = 2;
+  };
+  static constexpr i32 LIMIT = 2;
+  static i32 count() { return This::LIMIT * 100; }
+  Step steps[This::LIMIT];
+};
+//--- step: taken out with its users
+i32 main()
+{
+  std::println("no recipe, pages ", Named().pages);
+  return 0;
+}
+// expect: no recipe, pages 7
+//--- file: kept.kpp
+struct Named
+{
+  i32 pages = 7;
+};

@@ -1094,6 +1094,26 @@ uint32_t ParsedFile::offsetNow(uint32_t offset, size_t editsThen) const
   return offset;
 }
 
+void forEachMember(const Decl* type, const std::function<void(Decl*)>& each)
+{
+  auto eachOf = [&](Span<Decl*> list)
+  {
+    for (Decl* m : list)
+      if (m)
+      {
+        each(m);
+        forEachMember(m, each);
+      }
+  };
+  if (type->kind == NodeKind::ClassDecl)
+    eachOf(static_cast<const ClassDecl*>(type)->members);
+  else if (type->kind == NodeKind::EnumDecl)
+  {
+    eachOf(static_cast<const EnumDecl*>(type)->enumerators);
+    eachOf(static_cast<const EnumDecl*>(type)->members);
+  }
+}
+
 void remapNodeTokens(Node* n, const std::function<uint32_t(uint32_t)>& remap)
 {
   n->token = remap(n->token);

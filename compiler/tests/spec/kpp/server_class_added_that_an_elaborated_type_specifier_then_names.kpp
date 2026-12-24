@@ -20,7 +20,7 @@ int main()
   return 0;
 }
 // expect: true true
-// log: an added class's name is an elaborated type specifier's
+// log: an added class's name or one in it is an elaborated type specifier's
 //--- file: tools.kpp
 namespace tools
 {

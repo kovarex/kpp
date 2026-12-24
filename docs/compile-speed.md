@@ -443,39 +443,43 @@ elsewhere it lists every root each build. Then, by what changed:
   template header, or made private to its file or global, a data member of a plain class added or removed, a `static
   constexpr` member of one added or removed (its type written out, one to its declaration, and an initializer that
   declares nothing), a variable of a namespace or the top level added, removed or given another type (not a
-  `thread_local` or an `extern` one; one to its declaration, with nothing declared in it), a plain class added or
-  removed whole (a test with a fixture is one), and an `enum class` or an explicit type (`using Id = explicit u32;`,
-  `class Id : explicit u32 { ... };`) of a namespace, the top level or a plain class are taken out of the index and
-  put in (a file's private name: its file's private scope), and what read their names is walked again (the dependency
-  record): a call that an added template takes, and what asked for an instance of a template taken out, whose
-  instances go with it. A variable put in that a build from scratch builds at the program's start is built there, in
-  its place among the others, whether or not code names it. So is an override in a plain class (not pure, final or a
-  destructor, of virtual functions none of which is pure or a template's), defined in its class or outside it in the
-  class's file, which also changes its class's tables as a layout edit does: the class and every class holding it are
-  laid out again and their tables made anew, and what the compile-time evaluator ran of the functions it overrides, or
-  of it, is walked again, with the code that inlined them or holds a constant they made. So is a virtual function a
-  plain class introduces (`virtual` without `override`, not pure, final or a destructor) in a class that a base or a
-  virtual function the edit leaves makes polymorphic: its slot moves the slots after it, in the class's table and in
-  its derived classes', which are made anew with their layouts, and the calls through them are emitted again. A
-  class's first virtual function or its last changes what the class is (a table pointer in its objects, a virtual
-  destructor, its traits) and is built from scratch. An override and the virtual function it overrides may come or go
-  in one edit, in any of the files. An enumeration or an explicit type with another underlying type is the old one
-  taken out and the new one put in: it is another type, and what named it is walked again; so is one that a class
-  declares whose enumerators changed. One private to its file, deprecated or under a `when`, a template's, and one
-  with a friend or a function whose type its body gives are built from scratch. A constructor, a destructor, an
-  operator or a conversion of a plain class, defined in the class (not virtual, static, constexpr, a template or a
-  friend), may be added, taken out or given another signature as a data member may: no name finds it, but what chooses
-  one reads the class's member list, so what read that is walked again and what used the class's layout is emitted
-  again, a function that a build from scratch calls or inlines otherwise now with what held it (a constructor made
-  trivial, a copy the compiler made that is written now). An operator outside a class is built from scratch. An alias
-  (`using X = ...`), a `static_assert` and a `;` alone may come and go at a namespace's or a plain class's level, and
-  an access label in a plain class: what named the alias is walked again, as is what named a member that another label
-  is above now, and a `static_assert` is checked where it stands. Under a `when`, in a template or a union, an alias
-  that is private to its file or deprecated, and a `static_assert` holding a lambda are built from scratch. A name
-  that found a class taken out finds nothing then, as from scratch, also where it is typed before its walk is done
-  again (a kept file's function that returns the class). A class in a class is kept when its head and its `}` are at
-  one new class's places. An anonymous class (`struct { ... } inner;`) is named by its number in its file, which an
-  edit elsewhere in the file does not change; an edit that gives a kept one another number is a build from scratch.
+  `thread_local` or an `extern` one; one to its declaration, with nothing declared in it), a class of a namespace or
+  the top level added or removed whole with all it declares (its data and static members, functions, member templates,
+  friends, aliases, and nested classes and enumerations; a test with a fixture is one), and an `enum class` or an
+  explicit type (`using Id = explicit u32;`, `class Id : explicit u32 { ... };`) of a namespace, the top level or a
+  plain class are taken out of the index and put in (a file's private name: its file's private scope), and what read
+  their names is walked again (the dependency record): a call that an added template takes, and what asked for an
+  instance of a template taken out, whose instances go with it. A variable put in that a build from scratch builds at
+  the program's start is built there, in its place among the others, whether or not code names it. So is an override
+  in a plain class (not pure, final or a destructor, of virtual functions none of which is pure or a template's),
+  defined in its class or outside it in the class's file, which also changes its class's tables as a layout edit does:
+  the class and every class holding it are laid out again and their tables made anew, and what the compile-time
+  evaluator ran of the functions it overrides, or of it, is walked again, with the code that inlined them or holds a
+  constant they made. So is a virtual function a plain class introduces (`virtual` without `override`, not pure, final
+  or a destructor) in a class that a base or a virtual function the edit leaves makes polymorphic: its slot moves the
+  slots after it, in the class's table and in its derived classes', which are made anew with their layouts, and the
+  calls through them are emitted again. A class's first virtual function or its last changes what the class is (a
+  table pointer in its objects, a virtual destructor, its traits) and is built from scratch. An override and the
+  virtual function it overrides may come or go in one edit, in any of the files. An enumeration or an explicit type
+  with another underlying type is the old one taken out and the new one put in: it is another type, and what named it
+  is walked again; so is one that a class declares whose enumerators changed. One private to its file, deprecated or
+  under a `when`, a template's, and one with a friend or a function whose type its body gives are built from scratch.
+  A constructor, a destructor, an operator or a conversion of a plain class, defined in the class (not virtual,
+  static, constexpr, a template or a friend), may be added, taken out or given another signature as a data member may:
+  no name finds it, but what chooses one reads the class's member list, so what read that is walked again and what
+  used the class's layout is emitted again, a function that a build from scratch calls or inlines otherwise now with
+  what held it (a constructor made trivial, a copy the compiler made that is written now). An operator outside a class
+  is built from scratch. An alias (`using X = ...`), a `static_assert` and a `;` alone may come and go at a
+  namespace's or a plain class's level, and an access label in a plain class: what named the alias is walked again, as
+  is what named a member that another label is above now, and a `static_assert` is checked where it stands. Under a
+  `when`, in a template or a union, an alias that is private to its file or deprecated, and a `static_assert` holding
+  a lambda are built from scratch. A class that is a template or a union, or has one nested in it, one that is private
+  to its file, and one with an anonymous class, a `using enum`, a `thread_local` or a deprecated member, or a member
+  defined outside it are built from scratch when they come or go whole. A name that found a class taken out finds
+  nothing then, as from scratch, also where it is typed before its walk is done again (a kept file's function that
+  returns the class). A class in a class is kept when its head and its `}` are at one new class's places. An anonymous
+  class (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file does not
+  change; an edit that gives a kept one another number is a build from scratch.
 - **An alias that names something else:** what the index settled by it is settled anew, in a build from scratch, where
   the edit makes it another: a definition placed by the alias outside its class, enumeration or namespace
   (`i32 X::size() const { ... }`), one matched with its declaration by the types that the alias gives (so with two
