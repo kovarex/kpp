@@ -137,6 +137,8 @@
     const Subst* expansionWhole = nullptr;
     // The packs that the innermost such expansion expands (forEachElement).
     const std::vector<Decl*>* expandedPacks = nullptr;
+    // The classes and enumerations that the lambdas in the patterns around declare, the first of each lambda (forEachElement).
+    std::vector<Decl*> classesOfElements;
     // The elements the patterns around the walk are typed for, the outermost first: typeOfExpansion's, and the code
     // generator's element (elementIndex) where its pattern is typed once. A lambda there is a closure of its own for
     // each ([temp.variadic] 5), its type told apart by them (TypeTable::lambda's element, the instance's hash): the same

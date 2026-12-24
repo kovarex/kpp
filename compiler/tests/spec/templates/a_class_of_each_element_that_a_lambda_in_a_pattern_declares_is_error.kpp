@@ -1,0 +1,47 @@
+// spec: a lambda in the pattern of a `...` is another lambda for each element ([temp.variadic] 8, [expr.prim.lambda.closure] 1), and a class or an enumeration that it declares is each one's own; that is not supported yet, so it is an error, whatever the class names, for no other element may get the first one's members, size, static variables or type
+// found 2026-12-24 with a table of the classes that lambdas declare: every element had the first one's class, silently: member's `sizeof(Own)` were 111 for 148, ranged 888, variable counted 123 for 111, and identity said that the types are one
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:22: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:23: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:24: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:25: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:26: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ns = 1, 2, 3)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:27: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:28: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:29: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:30: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:31: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:33: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:34: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:35: error: Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64)
+// error: a_class_of_each_element_that_a_lambda_in_a_pattern_declares_is_error.kpp:39: error: Row::Own is declared in a lambda in the pattern of a `...`: one of its own for each element is not supported yet: declare it outside of the lambda (in Ts = int8, int32, int64, Us = int32)
+constexpr i32 digits(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+template<typename A, typename B> struct Same { static constexpr i32 value = 0; };
+template<typename A> struct Same<A, A> { static constexpr i32 value = 1; };
+template<typename A, typename B, typename C> i32 same(A, B, C) { return digits(Same<A, B>::value, Same<B, C>::value, Same<A, C>::value); }
+
+template<typename... Ts> i32 member() { return digits([] { struct Own { Ts y; }; return i32(sizeof(Own)); }()...); }
+template<typename... Ts> i32 fold() { i32 n = 0; ((n = n * 10 + [] { struct Own { Ts y; }; return i32(sizeof(Own)); }()), ...); return n; }
+template<typename... Ts> i32 enumeration() { return digits([] { enum Own : Ts { a = sizeof(Ts) }; return i32(sizeof(Own)); }()...); }
+template<typename... Ts> i32 enumerator() { return digits([] { enum class Own : i64 { a = sizeof(Ts) }; return i32(Own::a); }()...); }
+template<i32... Ns> i32 number() { return digits([] { struct Own { u8 y[Ns]; }; return i32(sizeof(Own)); }()...); }
+template<typename... Ts> i32 alias() { return digits([] { using X = Ts; struct Own { X y; }; return i32(sizeof(Own)); }()...); }
+template<typename... Ts> i32 ranged() { return digits([] { i32 r = 0; Ts all[1] = {}; for (auto x : all) { struct Own { decltype(x) y; }; r = i32(sizeof(Own)) + 0 * i32(x); } return r; }()...); }
+template<typename... Ts> i32 parameter(Ts... x) { return digits([x] { struct Own { decltype(x) y; }; return i32(sizeof(Own)) + 0 * i32(x); }()...); }
+template<typename... Ts> i32 captured() { return digits([n = Ts(1)] { struct Own { decltype(n) y; }; return i32(sizeof(Own)) + 0 * i32(n); }()...); }
+template<typename... Ts> i32 nested() { return digits([] { return [] { struct Own { Ts y; }; return i32(sizeof(Own)); }(); }()...); }
+// A static variable of each class's own function, and the types themselves, which differ though they are written alike.
+template<typename... Ts> i32 variable() { return digits([] { struct Own { static i32 next() { static i32 n = 0; return ++n; } }; return Own::next() + 0 * i32(sizeof(Ts)); }()...); }
+template<typename... Ts> i32 identity() { return same([] { struct Own { i32 y; }; Own o{i32(sizeof(Ts))}; return o; }()...); }
+template<typename... Ts> constexpr i32 constant = digits([] { struct Own { Ts y; }; return i32(sizeof(Own)); }()...);
+// In the pattern of an inner `...` of one element, for each element of the outer one.
+template<typename... Ts> struct Row
+{
+  template<typename... Us> static i32 both() { return digits((([] { struct Own { Us y; }; return i32(sizeof(Own)); }() + ...) + i32(sizeof(Ts)))...); }
+};
+
+i32 main()
+{
+  return member<i8, i32, i64>() + fold<i8, i32, i64>() + enumeration<i8, i32, i64>() + enumerator<i8, i32, i64>() + number<1, 2, 3>() + alias<i8, i32, i64>() +
+         ranged<i8, i32, i64>() + parameter(i8(1), 2, i64(3)) + captured<i8, i32, i64>() + nested<i8, i32, i64>() + variable<i8, i32, i64>() +
+         identity<i8, i32, i64>() + Row<i8, i32, i64>::both<i32>() + constant<i8, i32, i64>;
+}
