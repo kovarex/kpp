@@ -860,7 +860,7 @@ void runCodegen(Build& build)
   const bool tpdeAsked = backendChoice && std::string(backendChoice) == "tpde";
   if (tpdeAsked && !tpdeBackend())
   {
-    fprintf(stderr, "error: KPP_BACKEND=tpde: this kpp was built without TPDE (CMake's KPP_LLVM_DIR on Linux x86-64 builds it in)\n");
+    fprintf(stderr, "error: KPP_BACKEND=tpde: this kpp was built without TPDE (CMake's KPP_LLVM_DIR builds it in on x86-64)\n");
     codegenExit = 1;
     return;
   }
