@@ -1667,15 +1667,8 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
   // capture's error alone.
   for (LambdaExpr* l : lambdas)
     for (const LambdaCapture& c : l->captures)
-      if (!c.isThis && !c.init && c.symbol != UINT32_MAX)
-      {
-        for (VariableDecl* v : locals)
-          if (!v->name.empty() && v->name.last().symbol == c.symbol)
-            ++uses[v].reads;
-        for (Decl* p : f->params)
-          if (static_cast<ParamDecl*>(p)->name == c.symbol)
-            ++uses[p].reads;
-      }
+      if (c.variable)
+        ++uses[c.variable].reads;
   for (VariableDecl* v : locals)
   {
     if (v->name.empty() || v->name.last().symbol == UINT32_MAX || (v->attributes & ATTR_MaybeUnused) || v->when || condition.count(v) ||
@@ -1764,25 +1757,17 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
       if (c.isThis || c.init || c.isPack || c.symbol == UINT32_MAX || named.count(c.symbol))
         continue;
       // By copy, a class whose copy or ending does something keeps that alive (a SharedPtr): used by being there. (A
-      // range-for's variable too, `for (TSharedPtr<FTask>& Task : Tasks)`, which is no DeclStmt's: Unreal's task tests
-      // capture each Task to keep it alive, and the check said to remove it, which would end the task's last reference.)
+      // parameter's too and a structured binding's, until 2026-12-23 refused, and a range-for's variable, `for
+      // (TSharedPtr<FTask>& Task : Tasks)`: Unreal's task tests capture each Task to keep it alive, and the check said to
+      // remove it, which would end the task's last reference.)
       bool kept = false;
-      auto keeps = [&](Decl* d, bool element)
+      if (!c.byRef && c.variable)
       {
-        if (!d || d->kind != NodeKind::VariableDecl)
-          return;
-        auto* v = static_cast<VariableDecl*>(d);
-        if (!v->name.empty() && v->name.last().symbol == c.symbol)
-        {
-          const Ty* t = v->cachedType.load(std::memory_order_acquire);
-          kept = kept || !t || !plain(element ? types.stripRef(t) : t, 0); // (the element a reference variable names)
-        }
-      };
-      if (!c.byRef)
-      {
-        for (VariableDecl* v : locals)
-          keeps(v, false);
-        forEachNodeExcept(f, [&](Node* n) { if (n->kind == NodeKind::RangeForStmt) keeps(static_cast<RangeForStmt*>(n)->var, true); }, ownBody);
+        auto* v = c.variable->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(c.variable) : nullptr;
+        const Ty* t = v && !v->structuredBindings.empty() ? bindingType(v, c.symbol) : c.variable->cachedType.load(std::memory_order_acquire);
+        if (!t)
+          t = impl.declaredTypeOf(c.variable, nullptr, 0);
+        kept = !t || !t->isKnown() || types.isDependent(t) || impl.containsAuto(t) || !plain(types.stripRef(t), 0); // (what a reference names)
       }
       if (!kept)
         report(l->token, "the lambda captures " + std::string(symbols.name(c.symbol)) + " and never uses it: remove it from the captures");
@@ -25168,7 +25153,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         environment = locals;
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
-      for (const LambdaCapture& cap : l->captures)
+      for (LambdaCapture& cap : l->captures)
       {
         if (cap.decl)
         {
@@ -25176,10 +25161,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (auto* v = cap.decl->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(cap.decl) : nullptr; v && cap.byRef && v->init && v->init->ty)
             checkReferenceInitialized(symbols.name(cap.symbol), types.lref(types.stripRef(v->init->ty)), v->init, v->init->ty, v->type, v->bracedInit); // `[&text = make()]`
         }
-        else if (Decl* captured = cap.isThis ? nullptr : locals.find(cap.symbol); captured && captured->when)
+        else if (Decl* captured = cap.isThis ? nullptr : locals.find(cap.symbol))
         {
-          bool undecided = false;
-          whenUse(cap.symbol, l->token, captured, undecided); // (design.md 19: a use of the local)
+          const bool isVariable = captured->kind == NodeKind::ParamDecl || (captured->kind == NodeKind::VariableDecl && !(captured->flags & DF_Typedef));
+          cap.variable = isVariable ? captured : nullptr;
+          if (bool undecided = false; captured->when)
+            whenUse(cap.symbol, l->token, captured, undecided); // (design.md 19: a use of the local)
         }
         // `[&args]` of a parameter pack is one element of it, the lambda a part of an expansion's pattern; outside one
         // the pack is not expanded ([temp.variadic] 5), as a name of it would not be. Until 2026-12-02 the parser

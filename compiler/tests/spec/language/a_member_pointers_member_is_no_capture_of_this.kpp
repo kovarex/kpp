@@ -1,0 +1,39 @@
+// spec: &Class::member in a lambda's body is no use of the object ([expr.prim.id] 3): a lambda with [=] beside it captures no this, its size is that of what it holds; clang and g++ print the same
+// found by writing the snippet of a lambda's captures
+struct Item
+{
+  i32 value;
+  i32 other;
+
+  constexpr i32 twice() const { return this.value * 2; }
+};
+
+i32 run(i32 given)
+{
+  Item item{given, 7};
+  auto of = [&] { return item.*(&Item::value) + (item.*(&Item::twice))(); };
+  auto copied = [=] { return item.*(&Item::other); };
+  auto none = [=]
+  {
+    i32 Item::*member = &Item::other;
+    return member == &Item::value;
+  };
+  std::println(sizeof(of), " ", sizeof(copied), " ", sizeof(none));
+  return of() + copied() * 100 + i32(none());
+}
+
+constexpr i32 atCompileTime(i32 given)
+{
+  Item item{given, 7};
+  auto of = [&] { return item.*(&Item::value) + (item.*(&Item::twice))(); };
+  auto copied = [=] { return item.*(&Item::other); };
+  return of() + copied() * 100;
+}
+
+static_assert(atCompileTime(4) == 712);
+
+i32 main()
+{
+  std::println(run(3), " ", atCompileTime(5));
+  return 0;
+}
