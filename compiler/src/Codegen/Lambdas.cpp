@@ -1013,6 +1013,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       constContext = nullptr;
   }
   resetFunctionState();
+  if (!args) // (its nodes are among those of the code around it)
+    elementRewrites = saved.elementRewrites;
   if (sh.debugInfo && debuggerSpellingDiffers(name) && name == info.functionName)
   {
     // (its name in the debugger's spelling: as closureFor makes the IR name)
