@@ -7638,9 +7638,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // reaches. An entry of another kind, or one whose name the text defines otherwise: codegen in full. Until 2026-12-22 that
   // was every first use of such a constant, and every type with another line than the last of its name (a lambda of more than
   // 48 bytes handed to a std::Function where none was, a variable added to a lambda's captures).
+  // (a shared function alone too, of a build that has them in every module: from 2026-12-22 to 2026-12-23 its text went lost where
+  // nothing else was added, and the build failed: "use of undefined value '@pmf.Shape.Shape::area()'", the first pointer to a
+  // virtual function taken in a release build; spec kpp/server_first_pointer_to_a_virtual_function_in_a_release_build)
   std::vector<unsigned> declarationModules;
   bool declarationsAgain = false;
-  if (!sh.decls.entries.empty() || !sh.globalsGone.empty())
+  if (!sh.decls.entries.empty() || !sh.globalsGone.empty() || sh.shared.entries.size() > sharedEntriesBefore)
   {
     DeclarationChanges changes(sh);
     std::vector<std::string> firstUses; // (those that take codegen in full)

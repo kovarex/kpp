@@ -1,0 +1,92 @@
+// spec: the program's first pointer to a virtual function, `&Shape::area`, put in by an edit of a release build: the function that it
+// calls the virtual one through is among the definitions that every module shares, so each module that names it has it. From 2026-12-22
+// until 2026-12-23 the edit failed: "use of undefined value '@pmf.Shape.Shape::area() const'".
+// kpp: --release
+//--- step: called directly
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 1; }
+};
+
+class Square : public Shape
+{
+public:
+  i32 area() const override { return this.side * this.side; }
+
+private:
+  i32 side = 3;
+};
+
+i32 areaOf(const Shape& shape)
+{
+  return shape.area();
+}
+
+i32 main()
+{
+  Square square;
+  std::println("", areaOf(square));
+  return 0;
+}
+// expect: 9
+//--- step: through a pointer to it
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 1; }
+};
+
+class Square : public Shape
+{
+public:
+  i32 area() const override { return this.side * this.side; }
+
+private:
+  i32 side = 3;
+};
+
+i32 areaOf(const Shape& shape)
+{
+  i32 (Shape::*area)() const = &Shape::area;
+  return 1 + (shape.*area)();
+}
+
+i32 main()
+{
+  Square square;
+  std::println("", areaOf(square));
+  return 0;
+}
+// expect: 10
+//--- step: called directly again
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 1; }
+};
+
+class Square : public Shape
+{
+public:
+  i32 area() const override { return this.side * this.side; }
+
+private:
+  i32 side = 3;
+};
+
+i32 areaOf(const Shape& shape)
+{
+  return 2 + shape.area();
+}
+
+i32 main()
+{
+  Square square;
+  std::println("", areaOf(square));
+  return 0;
+}
+// expect: 11
