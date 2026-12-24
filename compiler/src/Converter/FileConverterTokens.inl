@@ -1324,6 +1324,45 @@
       size_t last = before.find_last_not_of(" \t\n");
       return last != std::string::npos && strchr("(,?=&|!+-*/%<>^~[", before[last]);
     }
+    // The `)` of an `assert(...)` at token i that stands where an expression does in the file's own text, as the rescan's in a
+    // macro's expansion, or UINT32_MAX: `(assert(n > 0), n)`, `assert(n > 0), ++n;`, and Blender's `static_cast<float *>
+    // BM_ELEM_CD_GET_VOID_P(v, offset)`, whose macro, `(BLI_assert(offset != -1), (void *)(...))`, is written out for the
+    // parse, which wants the cast's parentheses. Until 2026-12-24 it stayed, "'assert' is not declared".
+    uint32_t assertInExpressionEnd(uint32_t i) const
+    {
+      if (i == 0 || !toks[i + 1].is(P::LParen) || toks[i].getKind() != TokenKind::Identifier || spelling(i) != "assert")
+        return UINT32_MAX;
+      uint32_t close = i + 1;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LParen))
+          ++depth;
+        else if (toks[close].is(P::RParen) && --depth == 0)
+          break;
+      if (close + 1 >= toks.size())
+        return UINT32_MAX;
+      if (toks[close + 1].is(P::Comma))
+        return close;
+      const Token& before = toks[i - 1];
+      for (P p : {P::LParen, P::Comma, P::Question, P::Assign, P::AndAnd, P::OrOr})
+        if (before.is(p))
+          return close;
+      if (!before.is(P::Colon))
+        return UINT32_MAX;
+      int depth = 0; // (`n ? assert(a) : assert(b);`, no `case 1: assert(n);`)
+      for (uint32_t k = i - 1; k-- > 0;)
+        if (toks[k].is(P::RParen) || toks[k].is(P::RBracket))
+          ++depth;
+        else if (toks[k].is(P::LParen) || toks[k].is(P::LBracket))
+        {
+          if (depth-- == 0)
+            break;
+        }
+        else if (depth == 0 && toks[k].is(P::Question))
+          return close;
+        else if (depth == 0 && (toks[k].is(P::Semi) || toks[k].is(P::LBrace) || toks[k].is(P::RBrace) || toks[k].is(P::Colon)))
+          break;
+      return UINT32_MAX;
+    }
     // A macro's expansion rescanned as C rescans it (C11 6.10.3.4), as it is written; replaced is the macro's name.
     std::string rescanMacros(std::string result, uint32_t useOffset, const std::string& replaced = std::string())
     {
@@ -5564,6 +5603,13 @@
       for (uint32_t i = 0; i + 2 < toks.size(); ++i)
       {
         const Token& t = toks[i];
+        if (uint32_t close = assertInExpressionEnd(i); close != UINT32_MAX)
+        {
+          insert(t.offset, "([&] { ");
+          insert(endOffset(close), "; }())");
+          counts.add("asserts in expressions put in lambdas");
+          continue;
+        }
         if (!in.c && t.is(P::Amp) && i > 0)
         {
           // `(state & std::ios::failbit) == 0` and `!= 0`: a stream's flags (FormatFlags, IoState, OpenMode) are a `flags`

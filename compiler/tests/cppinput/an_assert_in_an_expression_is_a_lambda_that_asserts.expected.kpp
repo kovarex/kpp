@@ -1,0 +1,40 @@
+// cppinput: an assert where an expression stands: kpp's is a statement, so the converter writes a lambda that asserts, called there. Until 2026-12-24 only
+// one that a macro's expansion brought was written so. One of the file's own text stayed, which kpp refuses: a comma expression's, a for's step's, a
+// conditional's; and so did one in a macro's comma expression that gives a named cast its parentheses, which is written out for the parse (Blender's
+// `static_cast<float *> BM_ELEM_CD_GET_VOID_P(v, offset)`). An assert that is a statement stays one.
+
+private i32 sum(char *p, i32 at)
+{
+  i32 *a = static_cast<i32 *> (([&] { assert(at != -1); }()), (void *)((char *)(p) + (at)));
+  i32 *b = static_cast<i32 *>((([&] { assert(at != -1); }()), (void *)((char *)(p) + (at))));
+  i32 *c = (i32 *)(([&] { assert(at != -1); }()), (void *)((char *)(p) + (at)));
+  i32 *d = static_cast<i32 *> (([&] { assert(at != -1); }()) , (void *)((char *)(p) + (at)));
+  return *a + *b + *c + *d;
+}
+
+private i32 plain(i32 x)
+{
+  i32 y = (([&] { assert(x > 0); }()), x);
+  i32 z = x > 1 ? (([&] { assert(x > 0); }()), 1) : 2;
+  for (i32 i = (([&] { assert(x > 0); }()), 0); i < 2; ([&] { assert(i < 2); }()), i++)
+    y += i;
+  (([&] { assert(x > 0); }()), y)++;
+  ([&] { assert(x > 0); }()), y++;
+  x > 1 ? ([&] { assert(y > 0); }()) : ([&] { assert(y < 0); }());
+  if (x)
+    assert(x > 0);
+  else
+    assert(x == 0);
+  switch (x) {
+    case 4: assert(y == 7);
+    default: assert(y > x);
+  }
+  return y + z + (([&] { assert(x > 0); }()), x);
+}
+
+i32 main()
+{
+  i32 values[2] = {1, 2};
+  std::print(sum((char *)values, 4), " ", plain(4), "\n");
+  return 0;
+}

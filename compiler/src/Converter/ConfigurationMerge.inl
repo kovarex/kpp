@@ -506,14 +506,82 @@ namespace
   std::string_view codeStart(std::string_view item);
   bool definesType(std::string_view item);
 
+  // Whether a text ends where a statement has to follow: after the `)` of an if's, a loop's or a switch's condition, an
+  // `else` or a `do` (statementAfter's cases but those between statements).
+  bool statementWanted(std::string_view before)
+  {
+    char last = lastCodeChar(before);
+    return last != 0 && !strchr(";{}:", last) && statementAfter(before);
+  }
+
+  // Whether an item's text before a `{` outside brackets sets a value there, so that the braces are a list's or a lambda's
+  // and the item ends with its `;` alone: Blender's readfile.cc, `static const Array<std::string, INDEX_ID_MAX>
+  // id_alloc_names = [] { ... }();` in an `#ifndef NDEBUG`, which was cut at the lambda's `}` until 2026-12-24
+  // (`if constexpr (config::debug) { (); }`). Not a template header's default (`template<typename T = i32>`), a comparison
+  // or the name of an operator function.
+  bool setsValueBefore(std::string_view head)
+  {
+    head = codeStart(head);
+    while (head.substr(0, 8) == "template" && (head.size() == 8 || !isIdentChar(head[8])))
+    {
+      size_t k = head.find('<');
+      if (k == std::string_view::npos)
+        break;
+      for (int depth = 0; k < head.size(); ++k)
+        if (head[k] == '<' || head[k] == '(')
+          ++depth;
+        else if ((head[k] == '>' || head[k] == ')') && --depth == 0)
+          break;
+      if (k >= head.size())
+        return false;
+      head = codeStart(head.substr(k + 1));
+    }
+    int depth = 0;
+    for (size_t k = 0; k < head.size(); ++k)
+    {
+      if (size_t end = commentEnd(head, k); end != std::string_view::npos)
+      {
+        k = end - 1;
+        continue;
+      }
+      char c = head[k];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(head, k)))
+      {
+        for (++k; k < head.size() && head[k] != c; ++k)
+          k += head[k] == '\\';
+        continue;
+      }
+      if (c == '(' || c == '[' || c == '{')
+        ++depth;
+      else if (c == ')' || c == ']' || c == '}')
+        --depth;
+      if (c != '=' || depth != 0)
+        continue;
+      if (k + 1 < head.size() && head[k + 1] == '=')
+      {
+        ++k; // (`==`)
+        continue;
+      }
+      size_t sign = k;
+      while (sign > 0 && strchr("=<>!+-*/%&|^", head[sign - 1]))
+        --sign;
+      std::string_view signs = head.substr(sign, k - sign);
+      size_t last = sign == 0 ? std::string_view::npos : head.find_last_not_of(" \t\r\n", sign - 1);
+      bool operatorName = last != std::string_view::npos && last >= 7 && head.substr(last - 7, 8) == "operator";
+      if (!operatorName && signs != "<" && signs != ">" && signs != "!" && signs != "=")
+        return true;
+    }
+    return false;
+  }
+
   // The items of a group's text where declarations and statements stand: each a statement or a
   // declaration, ending with its `;` at depth 0 or with the `}` that closes a body at depth 0 (one
-  // followed by `;`, `else`, `while`, `catch` or a name, `struct S {...} s;`, runs on). Comments and
-  // blank lines before an item are its own.
+  // followed by `;`, `else`, `while`, `catch` or a name, `struct S {...} s;`, runs on, and so does a
+  // value's, `x = [] {...}();`: setsValueBefore). Comments and blank lines before an item are its own.
   std::vector<std::string> groupItems(const std::string& text)
   {
     std::vector<std::string> items;
-    size_t start = 0;
+    size_t start = 0, open = 0; // (the last `{` outside brackets)
     int depth = 0;
     auto nextCode = [&](size_t i)
     {
@@ -553,13 +621,15 @@ namespace
         ++i;
         continue;
       }
+      if (c == '{' && depth == 0)
+        open = i;
       if (c == '(' || c == '[' || c == '{')
         ++depth;
       else if (c == ')' || c == ']' || c == '}')
         --depth;
       ++i;
       bool end = depth == 0 && c == ';';
-      if (depth == 0 && c == '}')
+      if (depth == 0 && c == '}' && !setsValueBefore(std::string_view(text).substr(start, open - start)))
       {
         size_t n = nextCode(i);
         auto word = [&](std::string_view w)
@@ -1873,7 +1943,19 @@ namespace
         continue;
       }
       if (!wholeStatements && mergeParts(d.parts, r.parts, f ? &f->parts : nullptr, inner, file, report, firstDimension, keepMarks))
+      {
+        // (a use of a statement macro that is nothing in every configuration, ThorVG's `if (ret) TVGERR(...);`, whose `;`
+        // the conversion left after its marks: `{}` where it is an if's, an else's or a loop's statement, as the conversion
+        // of one configuration writes it; kpp refuses `if (ret) ;`)
+        const MarkedPart* next = i + 1 < debug.size() && debug[i + 1].group.empty() ? &debug[i + 1] : nullptr;
+        size_t semicolon = next && !keepMarks && blankText(inner) ? next->text.find_first_not_of(" \t") : std::string::npos;
+        if (semicolon != std::string::npos && next->text[semicolon] == ';' && statementWanted(out + merged))
+        {
+          inner = "{}";
+          skipSemicolon = semicolon;
+        }
         merged += keepMarks ? markedLike(d, inner) : inner;
+      }
       else if (auto choice = report.choices.find(file + " " + d.group); !keepMarks && choice != report.choices.end())
       {
         merged += flattened(choice->second == "release" ? r.parts : choice->second == "final" && f ? f->parts : d.parts);
