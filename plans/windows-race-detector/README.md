@@ -13,7 +13,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 |---|---|---|---|
 | 0 | [Linux baseline](steps/00-linux-baseline.md) (optional) | | not started |
 | 1 | [Instrument Windows builds](steps/01-instrumentation.md) | | done; code in handlers and cleanups is miscompiled until step 6 |
-| 2 | [Build the runtime](steps/02-runtime.md) | | not started |
+| 2 | [Build the runtime](steps/02-runtime.md) | | done for windows-gnu; stops at the shadow memory |
 | 3 | [Shadow memory](steps/03-shadow-memory.md) | 2 | not started; a layout is drafted |
 | 4 | [Threads and locks](steps/04-threads-and-locks.md) | 1, 2, 3 | not started |
 | 5 | [Heap](steps/05-heap.md) | 4 | not started |
@@ -42,6 +42,6 @@ steps 2 and 3, so a dead end shows early.
 | Decision | Recommendation | Decided |
 |---|---|---|
 | Does a partial detector go by `--sanitize thread`? `docs/design.md` says Linux only, and that a sanitizer kpp cannot give is an error | Yes, with its limits documented; needs kovarex's agreement before step 8 | |
-| Vendor TSan's sources, or download them when building a release? | Vendor, as rpmalloc and TPDE are | |
+| Vendor TSan's sources, or download them when building a release? | Vendor, as rpmalloc and TPDE are | vendored: compiler/third_party/tsan |
 | Which toolchain first? | windows-gnu, the bundled default; msvc in step 8 | |
 | Do step 0 first? | Yes, if a Linux machine or WSL is at hand: it shows how many races there are to find | |

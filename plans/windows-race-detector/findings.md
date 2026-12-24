@@ -43,6 +43,36 @@ compiler-rt sources and Go's master branch.
     (cdfdb06c9155); Go carries the patch.
   - A heap block in a report is looked up in TSan's own allocator, so blocks from the system's heap need another way.
 
+## What building the runtime showed (step 2)
+
+- **LLVM's C++ side compiles for windows-gnu nearly unchanged**: in 51 files one place needed a change (`memprof_fd`), plus
+  `-fms-extensions`, LLVM's own flag for MinGW. `local_head`'s fix is the second and last patch. `SANITIZER_GO=1` is not
+  needed.
+- LLVM's files for POSIX were missing a dozen functions, in `compiler/tsan/windows.cpp`. An optimized build also asks for
+  the pass's functions kpp never calls (`volatile_`, `read_write`): they stop the program.
+- `__tsan_init` runs through flags, allocator, platform and interceptor set-up, debug and release, and stops at the shadow
+  memory. Nothing past that has run: no access, thread start, report or `__tsan_memcpy`.
+- Not written, each stopping the program with a message unless said otherwise:
+
+| Function in windows.cpp | Step |
+|---|---|
+| `InitializeShadowMemory` | 3 |
+| `ImitateTlsWrite` (asked for only when a thread's start gives a TLS range) | 4 |
+| The background thread (`memory_limit_mb`, `flush_memory_ms`): LLVM's `internal_start_thread` does nothing on Windows | 4 |
+| `JavaHeapBlock`: a report's heap block; prints a note and goes on, so that step 4's reports work | 5 |
+| `WriteMemoryProfile`, `called_from_lib` suppressions, `ignore_noninstrumented_modules` | 7 |
+
+- For step 3: the layout in use is still Linux's `Mapping48AddressSpace`. TSan's own allocator (`tsan_mman.cpp`, unchanged,
+  with no block of the program in it) takes its fixed addresses from `kHeapMemBeg` there: keep them out of the shadow.
+  `ReleaseMemoryPagesToOS` tries `VirtualFree(MEM_RELEASE)` first, so a range that starts where a reservation does gives
+  back the whole reservation (read, not run).
+- For step 4: the entry points take `cur_thread()`, which is null in a thread the runtime was not told of, so its first
+  instrumented access crashes (read, not run). `__tsan_memcpy`, `memmove` and `memset` only copy there.
+- For step 5: `OnUserAlloc` and `OnUserFree` (`tsan_mman.cpp`) record a block in any heap, and `JavaHeapBlock` is where a
+  report asks for a block outside TSan's allocator: LLVM's code needs no change for either.
+- For step 7: LLVM's `InstallDeadlySignalHandlers` does nothing on Windows, so a crash prints no TSan stack.
+- For step 8: LLVM's interface functions are dllexport, so an instrumented executable has 243 exports. msvc was not tried.
+
 ## Where a Windows process has its memory
 
 Six runs (three per toolchain): globals at `7ff6...` to `7ff7...`, heap at `014a...` to `02c6...` (twelve digits),
@@ -66,7 +96,6 @@ overlap. System DLL addresses were not printed: the address taken was the progra
 
 ## Not checked
 
-- Whether the C++ side of the runtime compiles for Windows, and how much of it needs changes.
 - Whether anything outside kpp's control takes the shadow's addresses before the runtime reserves them.
 - Speed and memory of a real program.
 

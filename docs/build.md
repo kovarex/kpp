@@ -240,8 +240,10 @@ not by an LLVM pass), so kpp has its own.
   `__tsan_vptr_read`/`__tsan_vptr_update`: a destructor's store of the pointer the object already has is no race with
   another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
-- Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program and has no runtime to link, so it refuses
-  `--sanitize thread` unless the environment variable `KPP_TSAN_WINDOWS` names a runtime library, which the link takes by
+- Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program, and the runtime `python
+  compiler/tsan/build.py --clang CLANG` builds for windows-gnu (LLVM's core, compiler/third_party/tsan, with kpp's part
+  for Windows, compiler/tsan/windows.cpp) links with it but stops it at its start with a message, for want of the shadow
+  memory. So kpp refuses `--sanitize thread` unless the environment variable `KPP_TSAN_WINDOWS` names a runtime library, which the link takes by
   its path, or is `none` (the program brings one). clang's driver refuses the sanitizer for Windows, so the modules'
   compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`: a function an exception
   leaves does not call `__tsan_func_exit`, and the code of a handler or a cleanup is wrong once an exception runs it
