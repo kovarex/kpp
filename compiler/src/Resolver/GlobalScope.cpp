@@ -1158,6 +1158,8 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->checkInstanceUsingDeclarations(cls, c);
     if (auto it = written.find(c); it != written.end() && !it->second.empty())
       impl->checkInstanceDeclarations(cls, c, it->second);
+    if (c->file && !c->file->isImported && Impl::isGivenTemplates(c))
+      impl->checkGivenTemplates(cls, c);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);
@@ -2758,6 +2760,7 @@ std::string GlobalScope::writtenName(Decl* d)
         return q.empty() ? std::string("(unnamed)") : std::string(impl->symbols.name(q.last().symbol));
       }
       case NodeKind::EnumeratorDecl: return std::string(impl->symbols.name(static_cast<EnumeratorDecl*>(x)->name));
+      case NodeKind::UsingAliasDecl: return std::string(impl->symbols.name(static_cast<UsingAliasDecl*>(x)->name));
       default: return "?";
     }
   };

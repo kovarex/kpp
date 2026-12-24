@@ -179,7 +179,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     a call (`Box<i32, i32>()`) as one made with braces, and so is every other wrong argument below: "Pair takes 2
     template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes at least 1 template
     argument, 0 given". A default written on another declaration of the template counts; a
-    nested class template's count is its own parameters', not its enclosing template's. Template arguments for a
+    nested class template's count is its own parameters', not its enclosing template's. A template template parameter is
+    held to its own list in the template, and in an instance to what the template bound to it needs at least, in the
+    class's declarations and in the functions that are used: "Made, here Entry, takes 2 template arguments, 1 given"
+    (those too many are left out, below). Template arguments for a
     class or an alias that is no template are an error too: "Plain is not a template: it takes no template arguments,
     1 given". An alias's own name in its type is what is around the alias (`using Option = Option<T>;`).
   - A type name nothing declares anywhere in a template is an error in the template's own walk, used or not, as in
@@ -218,7 +221,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   pattern (`const Box<T, N>&`) that asks for another does not match. A parameter that asks for more than its template
   has makes the template's class of the arguments that it takes: `S<V, A>` with S a `Store<T>` is `Store<V>` (code
   converted from C++ names the containers with their allocator, which the library's have not). A pattern does not
-  match so, and a function that asks for more is called only where no other takes the template.
+  match so, and a function that asks for more is called only where no other takes the template. The default arguments
+  of the parameter's own list complete what it is applied to (`C<i8>` of `template<typename T, typename U = i32> class C`
+  is C<i8, i32>), before those of the template bound to it.
 - A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
   pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
   enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,

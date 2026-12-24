@@ -419,6 +419,11 @@
   // Base<T>::value;`): an error where the class the qualifier names under cls's arguments has no such member
   // (Walker::checkUsingDeclaredMember).
   void checkInstanceUsingDeclarations(const Ty* cls, ClassDecl* c);
+  // The types in the declarations of c, a class template's class, that apply a template that its instance cls is given (`Made<T>`
+  // with a template template parameter Made): an error where that template needs more arguments (Walker::checkTemplateArgumentCount;
+  // those too many are left out, appliedTemplate). isGivenTemplates: whether c has such a parameter.
+  void checkGivenTemplates(const Ty* cls, ClassDecl* c);
+  static bool isGivenTemplates(ClassDecl* c);
   // Whether the enumerator after one of value before (as type u holds it) with no value written, before plus one, is
   // past u's greatest value; shown: that value.
   static bool enumeratorPastType(const Ty* u, int64_t before, std::string& shown);

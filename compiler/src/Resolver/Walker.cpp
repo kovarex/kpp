@@ -4279,7 +4279,7 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params;
   size_t enclosing = 0; // (an enclosing class template's, first)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, params, enclosing);
+  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, enclosing);
   if (!def)
     return;
   if (params.empty())
@@ -4297,23 +4297,31 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
   // `X<Args...>`: as many as the pack has, which an instance knows. (Until 2026-12-23 no instance counted them: a `Row<Args...>` of
   // three arguments for Row's two was a class of its own, silently.)
   const bool expanded = std::any_of(last.templateArgs.begin(), last.templateArgs.end(), [](const Node* a) { return a && a->kind == NodeKind::PackType; });
+  // (as many as the template that a template template parameter is bound to takes, which an instance knows too)
+  const bool applied = found.decl->kind == NodeKind::TemplateParamDecl && def != found.decl;
   const std::optional<size_t> count = impl.writtenArguments(last, ctx(), 0);
   if (!count)
     return;
-  const size_t given = *count;
+  size_t given = *count;
+  if (applied) // (with the parameter's own defaults, `C<i8>` of `template<typename T, typename U = i32> class C`: Impl::appendOwnDefaults)
+    for (const Span<Decl*>& own = static_cast<TemplateParamDecl*>(found.decl)->innerParams;
+         given < own.size() && static_cast<TemplateParamDecl*>(own[given])->defaultArg;)
+      ++given;
   // Too few as too many ([temp.arg] 4): one of its own parameters after those given with no default argument, on this
   // declaration or on another of the template (`template<class T, class U = int> struct Def;`, templateDefaultHolder),
   // and no pack. Until 2026-11-10 only too many was an error, and `Pair<int>` of `template<class T, class U> struct Pair`
   // codegen's "the layout of Pair<int32>: the member b has an unknown type".
   const size_t required = impl.requiredArguments(def, params, enclosing);
   size_t most = params.size() - enclosing;
-  if (given >= required && (pack || given <= most))
+  if (given >= required && (pack || applied || given <= most)) // (more than a given template takes: Impl::appliedTemplate)
     return;
   std::string takes = pack ? "at least " + std::to_string(required) : required == most ? std::to_string(most)
                                                                                        : std::to_string(required) + " to " + std::to_string(most);
   bool one = takes == "1" || takes == "at least 1";
-  std::string message = impl.debugName(last.symbol) + " takes " + takes + " template argument" + (one ? "" : "s") + ", " + std::to_string(given) + " given";
-  if (expanded)
+  std::string message = impl.debugName(last.symbol) + (applied ? ", here " + impl.outer->writtenName(def) + "," : "") + " takes " + takes + " template argument" +
+                        (one ? "" : "s") + ", " + std::to_string(given) + " given" +
+                        (given > *count ? " with the defaults of " + impl.debugName(last.symbol) + "'s own list" : "");
+  if (expanded || applied)
     reportCheck(t->token, message);
   else
     impl.reportCheckerError(file, t->token, message);
@@ -4326,7 +4334,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     return;
   Span<Decl*> params;
   size_t first = 0; // (an enclosing class template's: not written here)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, params, first);
+  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, first);
   if (!def)
     return;
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
@@ -4438,7 +4446,7 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
     return false;
   Span<Decl*> params;
   size_t at = 0; // (an enclosing class template's parameters first: not written here)
-  if (!impl.argumentsTemplate(t, found, &locals, params, at))
+  if (!impl.argumentsTemplate(t, found, &locals, activeSubst, params, at))
     return false;
   bool reported = false;
   for (Node* written : last.templateArgs)
@@ -23148,6 +23156,47 @@ auto GlobalScope::Impl::checkInstanceUsingDeclarations(const Ty* cls, ClassDecl*
         checkAccessIn(u, w.namingClasses, cls, u, {}, [&](uint32_t token, const std::string& message) { w.reportInInstance(token, message); });
       }
     }
+}
+
+auto GlobalScope::Impl::isGivenTemplates(ClassDecl* c) -> bool
+{
+  const Span<Decl*> params = effectiveParams(c);
+  return std::any_of(params.begin(), params.end(), [](Decl* p) { return !static_cast<TemplateParamDecl*>(p)->innerParams.empty(); });
+}
+
+auto GlobalScope::Impl::checkGivenTemplates(const Ty* cls, ClassDecl* c) -> void
+{
+  // A template that the instance is given, applied to its arguments ([temp.arg] 4): `using Held = Made<T>;` with Made an Entry<K,
+  // V>. Its functions' bodies and initializers are walked where they are used, its classes checked as instances of their own.
+  // Until 2026-12-24 Made<T> was a class whose V is no type, an error only where its layout was needed.
+  Subst subst = substFor(cls);
+  if (!c->file || !c->file->tokens ||
+      std::any_of(subst.pairs.begin(), subst.pairs.end(), [](const Subst::Pair& p) { return !p.type || mentionsUnknown(p.type); }) ||
+      std::none_of(subst.pairs.begin(), subst.pairs.end(), [](const Subst::Pair& p)
+                   { return p.param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(p.param)->innerParams.empty(); }))
+    return;
+  ResolveStats scratch;
+  Walker w(*this, scratch, LocalStack(c), *c->file->tokens, c->file->text);
+  setUpDeclarationsWalk(w, c, subst);
+  w.file = c->file;
+  w.instanceDeclarations = true;
+  auto check = [&](Node* n)
+  {
+    if (n->kind != NodeKind::NamedType)
+      return;
+    auto* t = static_cast<NamedType*>(n);
+    if (t->name.parts.size() != 1 || !t->name.last().hasTemplateArgs)
+      return;
+    if (Lookup l = w.lookupHere(t->name); l.decl && l.decl->kind == NodeKind::TemplateParamDecl)
+      w.checkTemplateArgumentCount(t, l);
+  };
+  auto elsewhere = [](Node* n) { return n->kind == NodeKind::ClassDecl || uint8_t(n->kind) >= uint8_t(NodeKind::BlockStmt); };
+  for (const ClassDecl::Base& b : c->bases)
+    if (b.type)
+      forEachNodeExcept(b.type, check, elsewhere);
+  for (Decl* m : membersRead(c))
+    if (m->kind != NodeKind::ClassDecl)
+      forEachNodeExcept(m, check, elsewhere);
 }
 
 auto GlobalScope::Impl::Walker::checkUsingNamesSomething(const UsingNameDecl* u, const Lookup& l) -> void

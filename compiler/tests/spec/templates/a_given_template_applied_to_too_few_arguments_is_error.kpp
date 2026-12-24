@@ -1,0 +1,79 @@
+// spec: a template that a template template parameter is bound to needs an argument for each of its parameters that has no default ([temp.arg] 4): an instance that applies it to fewer is an error where it is written once something looks into the instance (an object of it does, a pointer to it does not), in a class's declarations, a base, a function's signature or its body, the arguments written one by one or by a pack, for a class template as for an alias template; the template itself is held to the parameter's own list. In a requires-expression such a type is a requirement that does not hold; one of more arguments than the template takes does (docs/design.md 3 leaves them out)
+// found beside nlohmann's json in Blender (2026-12-24), whose `ArrayType<basic_json, AllocatorType<basic_json>>` has one too many: until then neither was counted, and `Made<i32>` with an Entry<K, V> was a class whose V is no type, an error only where its layout was needed
+// error: a_given_template_applied_to_too_few_arguments_is_error.kpp:30: error: Made, here Entry, takes 2 template arguments, 1 given
+// error: a_given_template_applied_to_too_few_arguments_is_error.kpp:34: error: Of, here Entry, takes 2 template arguments, 1 given
+// error: a_given_template_applied_to_too_few_arguments_is_error.kpp:41: error: Of, here Turned, takes 2 template arguments, 1 given
+// error: a_given_template_applied_to_too_few_arguments_is_error.kpp:47: error: Of, here Entry, takes 2 template arguments, 1 given
+// error: a_given_template_applied_to_too_few_arguments_is_error.kpp:54: error: One takes 1 template argument, 2 given
+template<typename T>
+struct Pool
+{
+  T* first = nullptr;
+};
+
+template<typename K, typename V>
+struct Entry
+{
+  K key = K();
+  V value = V();
+};
+
+template<typename T>
+using Pointer = T*;
+
+template<typename V, typename K>
+using Turned = Entry<K, V>;
+
+template<template<typename...> class Made, typename... Ts>
+struct Apply
+{
+  Made<Ts...>* made = nullptr;
+};
+
+template<template<typename...> class Of>
+struct Derived : Of<i32>
+{
+};
+
+template<template<typename...> class Of>
+struct Taker
+{
+  void take(Of<i32> one) { (void)one; }
+};
+
+template<template<typename...> class Of>
+i32 size()
+{
+  Of<i32> one;
+  return i32(sizeof(one));
+}
+
+template<template<typename> class One>
+struct Itself
+{
+  One<i32, i8>* all = nullptr;
+};
+
+template<template<typename...> class Made, typename... Ts>
+constexpr bool forms = requires { typename Made<Ts...>; };
+static_assert(forms<Entry, i32, i8> && !forms<Entry, i32> && forms<Entry, i32, i8, i16>);
+static_assert(forms<Turned, i32, i8> && !forms<Turned, i32>);
+static_assert(forms<Pointer, i32> && forms<Pointer, i32, i8> && !forms<Pointer>);
+static_assert(forms<std::Vector, i32> && forms<std::Vector, i32, Pool<i32>> && !forms<std::Vector>);
+
+i32 sizes() { return size<std::Vector>() + size<Entry>(); }
+
+i32 main()
+{
+  Apply<Entry, i32, i8> two;
+  Apply<Entry, i32> one;
+  Derived<Pool> derived;
+  derived.first = nullptr;
+  Derived<Entry> wrong;
+  (void)wrong;
+  Taker<Pool> taker;
+  taker.take(Pool<i32>{});
+  Taker<Turned> none;
+  (void)none;
+  return two.made || one.made ? 1 : sizes();
+}

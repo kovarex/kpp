@@ -1,0 +1,54 @@
+// spec: the default arguments that a template template parameter's own list has ([temp.param] 14) are those of what it is applied to in its template, before the bound template's: `C<i8>` of `template<typename T, typename U = i32> class C` is Pair<i8, i32> of a Pair without defaults and Own<i8, i32> of an Own whose second parameter defaults to int64, in a member, a function's body, a deduced parameter and a partial specialization, for an alias template too; a default may name the parameters before it, the template's and the list's
+// found 2026-12-24 beside nlohmann's json (its `ArrayType<basic_json, AllocatorType<basic_json>>`): the parameter's defaults were not read: Own<i8> was completed by its own, silently, and Pair<i8> had a member of an unknown type
+template<typename A, typename B> struct Pair { A a = A(); B b = B(); };
+template<typename A, typename B = i64> struct Own { A a = A(); B b = B(); };
+template<typename A, typename B = i64> using Swapped = Pair<B, A>;
+
+template<template<typename T, typename U = i32> class C>
+struct Holder
+{
+  C<i8> value;
+  static i32 bytes()
+  {
+    C<i8> local;
+    return i32(sizeof(local));
+  }
+};
+
+template<template<typename T, typename U = i32> class C>
+i32 bytes()
+{
+  C<i8> local;
+  return i32(sizeof(local));
+}
+
+template<template<typename T, typename U = i32> class C, typename V>
+i32 taken(const C<V>& given)
+{
+  return i32(sizeof(given));
+}
+
+template<typename T, template<typename U, typename V = T, typename W = U> class C>
+struct Named
+{
+  C<i8> value;
+};
+template<typename A, typename B, typename C> struct Three { A a = A(); B b = B(); C c = C(); };
+
+template<typename T> struct IsPlain { static constexpr i32 value = 0; };
+template<template<typename T, typename U = i32> class C, typename V> struct IsPlain<C<V>> { static constexpr i32 value = i32(sizeof(V)); };
+
+i32 main()
+{
+  Holder<Pair> pair;
+  Holder<Own> own;
+  Holder<Swapped> swapped;
+  std::println(sizeof(pair), " ", sizeof(own), " ", sizeof(swapped));
+  std::println(Holder<Pair>::bytes(), " ", Holder<Own>::bytes(), " ", Holder<Swapped>::bytes());
+  std::println(bytes<Pair>(), " ", bytes<Own>(), " ", bytes<Swapped>());
+  std::println(taken(Pair<i8, i32>{}), " ", taken(Own<i16, i32>{}));
+  Named<i64, Three> three;
+  std::println(sizeof(three.value), " ", sizeof(three.value.b), " ", sizeof(three.value.c));
+  std::println(IsPlain<Pair<i8, i32>>::value, " ", IsPlain<Own<i16, i32>>::value, " ", IsPlain<Own<i16>>::value);
+  return 0;
+}
