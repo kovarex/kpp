@@ -1411,6 +1411,9 @@
   // Keeps the function whose run makes l's closure, of type closure, for a constant that holds the lambda's function
   // (closureMakers): l has nothing in its brackets and is written in an instance of a template.
   void noteClosureMaker(const LambdaExpr* l, const Ty* closure);
+  // The arguments of the template's instance that a closure of this type is made in, by which its lambda's body names the
+  // template's parameters: none outside a template, and where the type does not tell (closuresOfSeveral).
+  std::optional<Subst> closureArguments(const Ty* closure);
   // A closure called: the lambda's body run where it is written, its captures bound by name (a copy
   // read only, one by reference referring to its object), its parameters to the arguments.
   // at: where the closure is (a local), whose captures by copy the body changes there.
