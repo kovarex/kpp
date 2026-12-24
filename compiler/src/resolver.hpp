@@ -824,6 +824,10 @@ public:
   // The lambdas with a template parameter list of such a body, its declarations the kept function's: their constant
   // parameters of a named type told from type parameters, as finishIndex tells a parsed file's (ParsedFile::templateLambdas).
   void classifyLambdaTemplateParams(const std::vector<LambdaExpr*>& lambdas);
+  // The `(HANDLE) -1` in what a compile server's edit put into file, each with the declaration it is in (null: the file's top
+  // level): a cast where HANDLE is a type, told once every name is indexed, as finishIndex tells a parsed file's
+  // (ParsedFile::castCandidates).
+  void decideCasts(const ParsedFile& file, const std::vector<std::pair<BinaryExpr*, Decl*>>& casts);
   std::vector<FunctionDecl*> outOfLineDefinitions(const Decl* cls); // the out-of-line member definitions attached to a class
   // Step 4, a template's body changed: its instances (function instances, class instances' members)
   // copied from the new body and checked again, their statistics replacing theirs; false when one

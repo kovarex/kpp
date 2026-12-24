@@ -24,6 +24,7 @@
     std::unique_ptr<ParsedFile> parsed;
     std::vector<Body> oldBodies, newBodies;
     std::vector<size_t> changed;
+    std::vector<std::pair<BinaryExpr*, Decl*>> casts; // the `(HANDLE) -1` put in (castsPutIn, by graftBodies)
   };
 
 
@@ -101,8 +102,7 @@
   // node it keeps is pointed at the new tokens (through a diff of the two versions), and each
   // changed function takes its new body from the new parse, whose arena the kept build keeps. The
   // declaration objects, which the rest of the program points at, stay. False (the kept build is
-  // then unusable) when a new body needs what only indexing the whole file gives (a `(name) op x`
-  // cast to rewrite) or a kept node's token has no place in the new version.
+  // then unusable) when a kept node's token has no place in the new version.
   bool graftBodies(Build& kept, ChangedFile& c, std::string& why);
 
 
@@ -144,6 +144,7 @@
     // access is its label's. The kept members that have another one now (graftFunctions), with their class.
     std::vector<std::pair<ClassDecl*, ClassDecl*>> classes;
     std::vector<std::pair<Decl*, ClassDecl*>> accessChanged;
+    std::vector<std::pair<BinaryExpr*, Decl*>> casts; // the `(HANDLE) -1` put in (castsPutIn, by graftFunctions)
   };
 
 

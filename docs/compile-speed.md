@@ -404,17 +404,18 @@ elsewhere it lists every root each build. Then, by what changed:
   requires clause, a deduction guide and the mark of an `explicit` too: a literal reads its value from its token)
   and each changed function takes its new body (a constructor its member initializers too), so the declarations the
   rest of the program points at stay. So does each function whose definition alone changed, of whatever kind, in a
-  file whose declarations changed too. The errors and warnings found in the file move with its tokens, so those of a
-  unit not done again (an instance kept with its warning) say their lines now; one in a replaced body is found again
-  by its unit, done again, or the build is one from scratch. The changed functions are walked again, nothing else:
-  each alone, from where its file's walk started it (the scope, the class and the template parameters around it, which
-  the server notes as it walks each function), so an edit of one function of a file of a hundred walks one. A file is
-  walked whole instead when an initializer in it changed, a declaration in it was edited, a walk in it read a change,
-  a changed function's walk gives its signature (a deduced `auto` return), or the build prints the resolve's
-  statistics (without `--quiet`: a file's are its whole walk's). A lambda in a changed body is a new one, of another
-  closure type: what was made for the old one (a generic lambda's call operators, the one codegen made for a pointer
-  to function, a template's instance it was an argument of) is taken out once the changed functions are walked again,
-  as when a declaration holding the lambda is taken out.
+  file whose declarations changed too. A cast in new code that only the resolver tells from a subtraction (`(Small)
+  -x`, where `Small` is a type) is told where it stands, once every file has its new text. The errors and warnings
+  found in the file move with its tokens, so those of a unit not done again (an instance kept with its warning) say
+  their lines now; one in a replaced body is found again by its unit, done again, or the build is one from scratch.
+  The changed functions are walked again, nothing else: each alone, from where its file's walk started it (the scope,
+  the class and the template parameters around it, which the server notes as it walks each function), so an edit of
+  one function of a file of a hundred walks one. A file is walked whole instead when an initializer in it changed, a
+  declaration in it was edited, a walk in it read a change, a changed function's walk gives its signature (a deduced
+  `auto` return), or the build prints the resolve's statistics (without `--quiet`: a file's are its whole walk's). A
+  lambda in a changed body is a new one, of another closure type: what was made for the old one (a generic lambda's
+  call operators, the one codegen made for a pointer to function, a template's instance it was an argument of) is
+  taken out once the changed functions are walked again, as when a declaration holding the lambda is taken out.
 - **Whole declarations:** a plain function (not virtual, special, constexpr or a friend) or a function template of a
   namespace (one defined where it is declared, its types written out) added, removed, changed in its signature or its
   template header, or made private to its file or global, a data member of a plain class added or removed, a constant

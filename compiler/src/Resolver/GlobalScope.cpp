@@ -6575,6 +6575,12 @@ void GlobalScope::classifyLambdaTemplateParams(const std::vector<LambdaExpr*>& l
     impl->classifyLambdaTemplateParams(l);
 }
 
+void GlobalScope::decideCasts(const ParsedFile& file, const std::vector<std::pair<BinaryExpr*, Decl*>>& casts)
+{
+  for (auto& [b, where] : casts)
+    impl->castFromBinary(file, b, where);
+}
+
 std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName>& changed)
 {
   std::vector<const Scope*> relations;

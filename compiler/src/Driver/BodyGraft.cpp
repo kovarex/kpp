@@ -943,6 +943,19 @@ static void moveStatisticsPlaces(Build& kept, size_t i, const std::vector<uint32
   kept.global->forEachInstanceStatsPlace(uint32_t(i), file, moved);
 }
 
+// What an edit put in, the new parse's tokens from first to last, may hold a cast that only the resolver tells from a subtraction, `(HANDLE)
+// -1` (ParsedFile::castCandidates): each with the declaration it is in now, which is `in`, a kept one, where the new parse has it in a
+// declaration that starts before first (the function whose body this is, the class or the namespace around it; null: the top level), for
+// GlobalScope::decideCasts once every file's names are indexed. Until 2026-12-23 an edit of a function that holds one anywhere was a build from
+// scratch, and a data member put in with one in its initializer was an error: "taking the address of Small" (spec
+// kpp/server_cast_of_a_signed_operand_in_new_code_is_incremental).
+static void castsPutIn(const ParsedFile& parsed, uint32_t first, uint32_t last, Decl* in, std::vector<std::pair<BinaryExpr*, Decl*>>& casts)
+{
+  for (auto& [b, where] : parsed.castCandidates)
+    if (b->token >= first && b->token <= last)
+      casts.push_back({b, where && where->token >= first ? where : in});
+}
+
 bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
 {
   size_t i = c.index;
@@ -988,11 +1001,11 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   }
   if (!remapKeptFile(kept, file, map, replaced, stale, *c.parsed, why))
     return false;
-  for (auto& [b, where] : c.parsed->castCandidates)
-    if (where && (where->kind == NodeKind::FunctionDecl || where->kind == NodeKind::VariableDecl))
-      for (size_t k : c.changed)
-        if (where == c.newBodies[k].f || where == c.newBodies[k].v)
-          return why = "a new body or initializer has a cast to rewrite", false;
+  for (size_t k : c.changed)
+  {
+    const Body &was = c.oldBodies[k], &now = c.newBodies[k];
+    castsPutIn(*c.parsed, now.open, now.close, was.v ? was.v->parent : was.f, c.casts);
+  }
   // The new initializers, their nodes now the kept file's (a literal's spelling and a decltype's walk read its tokens). The
   // variables' readers are found by their names and by what the evaluator read (BodyGraft's incremental build).
   for (size_t k : c.changed)
@@ -1985,17 +1998,12 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     };
     auto candidatesOf = [&](const std::vector<const DeclaredFunction*>& list, const std::vector<Token>& tokens, bool fresh)
     {
-      std::unordered_set<const Node*> casts; // (a new body with a cast to rewrite: as graftBodies, a build from scratch)
-      if (fresh)
-        for (auto& [b, where] : out.parsed->castCandidates)
-          casts.insert(where);
       std::vector<Candidate> candidates;
       for (const DeclaredFunction* d : list)
       {
         Candidate c{d, d->container, declarationStart(tokens, d->f), {}};
         bool unclosed = false;
-        if (d->f->builtin || casts.count(d->f) || !bodyOf(d->f, tokens, d->templated, c.body, unclosed) || !c.body.eligible ||
-            d->f->endToken != c.body.close + 1)
+        if (d->f->builtin || !bodyOf(d->f, tokens, d->templated, c.body, unclosed) || !c.body.eligible || d->f->endToken != c.body.close + 1)
           continue;
         if (fresh && d->container)
         {
@@ -2186,10 +2194,6 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     }
     out.added.push_back({d->f, keptContainer});
   }
-  for (auto& [b, where] : out.parsed->castCandidates)
-    for (const DeclaredFunction* d : added)
-      if (where == d->f)
-        return why = "an added function has a cast to rewrite", false;
   // An elaborated type specifier (`class Cache* getCache();`, ParsedFile::elaboratedNames) declares its class where the lookup from
   // it finds none and its namespace has nothing of the name (GlobalScope::finishIndex, declareElaborated), which only a whole index
   // decides: one in a declaration added or taken out is built whole, and so is a function of a namespace added or taken out that
@@ -2277,10 +2281,6 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     }
     out.removedMembers.push_back({d->v, static_cast<ClassDecl*>(d->container)});
   }
-  for (auto& [b, where] : out.parsed->castCandidates)
-    for (const DeclaredMember* d : addedMembers)
-      if (where == d->v)
-        return why = "an added data member has a cast to rewrite", false;
   std::unordered_set<const Decl*> removedSet; // (the classes and aliases taken out: a name one of them had may be another's now)
   for (const DeclaredClass* d : removedClasses)
     removedSet.insert(d->c);
@@ -2346,9 +2346,6 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         return why = "an added class's name is an elaborated type specifier's, which may name it instead of what it named or declared", false;
       for (Decl* m : d->c->members)
       {
-        for (auto& [b, where] : out.parsed->castCandidates)
-          if (where == m)
-            return why = "an added class has a cast to rewrite", false;
         if (std::find(out.parsed->splitDefaults.begin(), out.parsed->splitDefaults.end(), m) != out.parsed->splitDefaults.end())
           return why = "an added class has a member function with some of its default arguments", false;
       }
@@ -2468,7 +2465,24 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   if (!remapKeptFile(kept, file, c.map, dropped, stale, *c.parsed, why))
     return false;
   for (auto& [was, now] : c.bodies)
+  {
+    castsPutIn(*c.parsed, now.open, now.close, was.f, c.casts);
     graftDefinition(kept, file, was.f, now.f);
+  }
+  auto castsOf = [&](const Decl* d, Decl* container) { castsPutIn(*c.parsed, d->token, d->endToken, container, c.casts); };
+  for (auto& [f, container] : c.added)
+    castsOf(f, container);
+  for (auto& [v, container] : c.addedMembers)
+    castsOf(v, container);
+  for (auto& [v, container] : c.addedConstants)
+    castsOf(v, container);
+  for (auto& [cls, container] : c.addedClasses)
+    castsOf(cls, container);
+  for (auto& [d, container] : c.addedAside)
+    castsOf(d, container);
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    for (const EnumeratorDecl* en : edit.added)
+      castsOf(en, edit.enumeration);
   // The added functions: the kept file's, members of the kept declarations.
   std::unordered_map<Decl*, std::vector<Decl*>> into;
   std::vector<FunctionDecl*> added;
@@ -3171,6 +3185,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       kept.changedEnums.push_back(edit.enumeration);
     }
   }
+  // (every file's names are indexed now, and nothing of the new text is typed yet)
+  for (const ChangedFile& c : changed)
+    global.decideCasts(*kept.parsed[c.index], c.casts);
+  for (const FunctionChange& c : functionEdits)
+    global.decideCasts(*kept.parsed[c.index], c.casts);
   for (FunctionChange& c : functionEdits)
     for (auto& [f, container] : c.added)
       if (!followOverride(f, false))
