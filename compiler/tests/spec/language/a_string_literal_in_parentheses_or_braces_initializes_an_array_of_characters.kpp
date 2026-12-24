@@ -1,0 +1,73 @@
+// spec: a string literal in braces or in parentheses initializes an array of characters whole, as without them (C++ [dcl.init.string] 1, [dcl.init.general] 16.3): a constructor's `text{"abc"}` and `text("abc")` of a member, of a union's and of an anonymous union's, `char text[8]("abc")` of a local, `char text[]("abc")` with the literal's length; each row of a two-dimensional array; at run time and in a constant
+// found 2026-12-23: in parentheses it was "an array's element of type char is initialized from a value of type const char[4], which does not convert to it".
+struct Parentheses
+{
+  char text[6];
+  constexpr Parentheses() : text("abc") { }
+};
+struct Braces
+{
+  char text[6];
+  constexpr Braces() : text{"abcd"} { }
+};
+struct Rows
+{
+  char rows[2][4];
+  constexpr Rows() : rows{"ab", "cd"} { }
+};
+struct Letters
+{
+  char text[6];
+  constexpr Letters() : text('a', 'b') { }
+};
+struct Wide
+{
+  char16_t text[4];
+  Wide() : text(u"ab") { }
+};
+template<typename T, i32 N> struct Of
+{
+  T text[N];
+  constexpr Of() : text("abc") { }
+  constexpr Of(i32) : text{"ab"} { }
+};
+union Either
+{
+  char text[8];
+  i64 number;
+  Either() : text("abc") { }
+  Either(i32) : text{"abcd"} { }
+};
+struct Anonymous
+{
+  union
+  {
+    char text[8];
+    i64 number;
+  };
+  Anonymous() : text("xyz") { }
+  Anonymous(i32) : text{"wxyz"} { }
+};
+template<i32 N> constexpr i32 sum(const char (&text)[N]) { i32 r = N; for (char c : text) r = r * 3 + (c ? i32(c) - 96 : 0); return r; }
+constexpr i32 locals()
+{
+  char a[6]("abc");
+  char b[]("abc");
+  char c[]{"abcd"};
+  char d[6] = {"ab"};
+  return sum(a) + sum(b) * 2 + sum(c) * 3 + sum(d) * 5;
+}
+
+constexpr i32 constants[] = {sum(Parentheses().text), sum(Braces().text), sum(Rows().rows[0]), sum(Rows().rows[1]), sum(Letters().text), sum(Of<char, 5>().text), sum(Of<char, 5>(1).text), locals()};
+i32 main()
+{
+  const i32 atRunTime[] = {sum(Parentheses().text), sum(Braces().text), sum(Rows().rows[0]), sum(Rows().rows[1]), sum(Letters().text), sum(Of<char, 5>().text), sum(Of<char, 5>(1).text), locals()};
+  for (i32 i = 0; i < 8; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  const Either either, other(1);
+  const Anonymous anonymous, another(1);
+  std::println(&either.text[0], " ", &other.text[0], " ", &anonymous.text[0], " ", &another.text[0]);
+  const Wide wide;
+  std::println(i32(wide.text[0]), " ", i32(wide.text[1]), " ", i32(wide.text[2]), i32(wide.text[3]));
+  return 0;
+}

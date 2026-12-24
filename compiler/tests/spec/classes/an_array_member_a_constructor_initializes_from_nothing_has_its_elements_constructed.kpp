@@ -1,0 +1,113 @@
+// spec: a constructor's `cells{}`, `cells()` and `cells{values...}` of a pack without elements value-initialize an array member (C++ [dcl.init.aggr] 5, [dcl.init.general] 9): each element's default constructor runs, or its default member initializers do: for a class with a constructor, an aggregate, a class with virtual functions, a two-dimensional array, a member of a union and of an anonymous struct, and in a constant
+// found 2026-12-23 beside Unreal's TStaticArray: every element stayed zero, silently, with no constructor run (and its destructor run), where `cells{one}` constructed the ones that it left out.
+struct Counted
+{
+  static i32 made;
+  static i32 gone;
+  i32 n;
+  Counted() : n(3) { ++Counted::made; }
+  ~Counted() { ++Counted::gone; }
+};
+i32 Counted::made = 0;
+i32 Counted::gone = 0;
+struct Number
+{
+  i32 n = 7;
+  constexpr Number() { }
+  constexpr implicit Number(i32 n) : n(n) { }
+};
+struct Point
+{
+  i32 x;
+  i32 y = 8;
+};
+struct Line
+{
+  Number from;
+  Point to;
+};
+class Shape
+{
+public:
+  virtual i32 sides() const { return 4; }
+  virtual ~Shape() { }
+};
+template<typename T, i32 N> struct Braces
+{
+  T cells[N];
+  constexpr Braces() : cells{} { }
+};
+template<typename T, i32 N> struct Parentheses
+{
+  T cells[N];
+  constexpr Parentheses() : cells() { }
+};
+template<typename T, i32 N> struct Pack
+{
+  T cells[N];
+  template<typename... Ts> constexpr Pack(const Ts&... ts) : cells{ts...} { }
+};
+struct Plain
+{
+  Number cells[3];
+  i32 k;
+  Plain() : cells{}, k(1) { }
+  Plain(i32 k) : Plain() { this.k = k; }
+};
+struct Rows
+{
+  Number cells[2][2];
+  Rows() : cells{} { }
+};
+union Either
+{
+  Number cells[2];
+  i32 k;
+  Either() : cells{} { }
+};
+struct Anonymous
+{
+  union
+  {
+    Number cells[2];
+    i32 k;
+  };
+  struct
+  {
+    Point points[2];
+    i32 m;
+  };
+  Anonymous() : cells(), points{}, m(2) { }
+};
+template<i32 N> constexpr i32 sum(const Number (&cells)[N]) { i32 s = 0; for (const Number& c : cells) s = s * 10 + c.n; return s; }
+template<i32 N> constexpr i32 sum(const Point (&cells)[N]) { i32 s = 0; for (const Point& c : cells) s = s * 100 + c.x * 10 + c.y; return s; }
+template<i32 N> constexpr i32 sum(const Line (&cells)[N]) { i32 s = 0; for (const Line& c : cells) s = s * 100 + c.from.n * 10 + c.to.y; return s; }
+template<typename T> constexpr i32 of() { return sum(T().cells); }
+
+constexpr i32 constants[] = {of<Braces<Number, 3>>(), of<Parentheses<Number, 3>>(), of<Pack<Number, 3>>(), of<Braces<Point, 2>>(), of<Parentheses<Point, 2>>(), of<Pack<Point, 2>>(),
+                             of<Braces<Line, 2>>(), of<Parentheses<Line, 2>>(), of<Pack<Line, 2>>()};
+i32 main()
+{
+  const i32 atRunTime[] = {of<Braces<Number, 3>>(), of<Parentheses<Number, 3>>(), of<Pack<Number, 3>>(), of<Braces<Point, 2>>(), of<Parentheses<Point, 2>>(), of<Pack<Point, 2>>(),
+                           of<Braces<Line, 2>>(), of<Parentheses<Line, 2>>(), of<Pack<Line, 2>>()};
+  for (i32 i = 0; i < 9; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  {
+    const Braces<Counted, 2> braces;
+    const Parentheses<Counted, 3> parentheses;
+    std::println(braces.cells[1].n, parentheses.cells[2].n, " ", Counted::made, " ", Counted::gone);
+  }
+  std::println(Counted::made, " ", Counted::gone);
+  const Braces<Shape, 2> shapes;
+  const Shape& last = shapes.cells[1];
+  std::println(last.sides());
+  const Plain plain(5);
+  const Rows rows;
+  const Either either;
+  const Anonymous anonymous;
+  std::println(sum(Pack<Number, 3>(1, 2).cells), " ", sum(plain.cells), plain.k, " ", sum(rows.cells[1]), " ", sum(either.cells), " ", sum(anonymous.cells), " ", sum(anonymous.points), anonymous.m);
+  const Braces<i32, 2> numbers;
+  const Parentheses<i32*, 2> pointers;
+  std::println(numbers.cells[1], " ", pointers.cells[1] == nullptr);
+  return 0;
+}
