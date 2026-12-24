@@ -4102,7 +4102,6 @@ void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const S
 void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init)
 {
   setUpInitializerWalk(w, v, subst);
-  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
   if (!w.retypingElements)
     indexLambdaBodies(init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(init);

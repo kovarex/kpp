@@ -2074,10 +2074,6 @@
     // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
     // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
     LambdaExpr* lambdaCopy = nullptr;
-    // A walk with no file of its own, whose errors go nowhere (GlobalScope::instanceInitializer's typing of an instance's
-    // copy): the file its generic lambdas' call operators are walked in for each call, where their errors count once code
-    // generation emits them (lambdaCopy).
-    const ParsedFile* lambdaFile = nullptr;
     // A template instance's own parameter whose default argument is walked (walkParam, from walkDecl): the argument's errors,
     // counting where a call of the instance uses it (reportInInstance; GlobalScope::copyUsed), as C++ instantiates a
     // default argument there alone, not with its function.
@@ -2858,9 +2854,7 @@
   {
     ResolveStats scratch;
     Walker sub(*this, scratch, env.locals, *env.tokens, env.text);
-    if (l->templateParams.empty())
-      sub.lambdaFile = env.file; // (the walk of the function or initializer around it has checked it)
-    else
+    if (!l->templateParams.empty()) // (else the walk of the function or initializer around it has checked it)
       sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;

@@ -25649,7 +25649,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // call operator's instances are typed alike whichever walk recorded the closure last)
         env.tokens = &tokens;
         env.text = text;
-        env.file = file ? file : lambdaFile;
+        // (where what is wrong in its call operator for a call is said, whoever's walk typed the lambda. Until 2026-12-24 the walk's own
+        // file, and a copy of a constant's initializer that the evaluator reads (constWalkedCopy) is walked with none: `narrowed(3.5)` of
+        // `inline constexpr auto narrowed = [](const auto& t) { return i32{t}; };` was no error where the file of the call was walked
+        // before the constant's, silently: spec templates/error_in_a_constant_s_generic_lambda_is_one_in_every_build)
+        env.file = l->closure->file;
         env.depth = instantiationDepth;
         env.type = lambdaTy;
         if (generic && recordingDependencies)

@@ -1,0 +1,14 @@
+// spec: what is wrong in the body of a constant's generic lambda for a call is an error in every build, whichever file is walked first: the constants' file, whose head takes long to check, is walked after the calls' (until 2026-12-24 such a build dropped what the checker found there: `narrowed(3.5)` built, silently, and `level(Bad())` was an error of the code generator's own, so that one build in four said another error than the others)
+// error: z_constants.kpp:10: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in __auto_0 = double)
+// error: z_constants.kpp:16: error: Bad has no member 'level' (in __auto_1 = Bad)
+struct Bad
+{
+  i32 number = 1;
+};
+i32 first() { return narrowed(3.5); }
+i32 second() { return level(Bad()); }
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", narrowed(3));
+  return 0;
+}
