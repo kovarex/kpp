@@ -1,7 +1,7 @@
-// spec: a function argument's braces in a class template's code, whose instances give them a type each: where one instance's type is no name a fix can write (a class local to a function), no fix fits the line, as where two instances' fixes differ (explicit_by_default_braced_argument_types_is_error), for the other instance's fix alone names its own type, wrong for the first. Found in Unreal's GeometryCore: TFastWindingTree<TriangleMeshType>'s `FastWindingCache.Init({ .bValid = false }, CacheSize)` was written TFastWindingTree<FDynamicMesh3>::FWNInfo{ .bValid = false }, that instance's fix given as every instance's, and so failed to build for TFastWindingTree<FHullMeshWrapper>, whose mesh is a struct of a function in ConvexDecomposition3.cpp
+// spec: a function argument's braces in a class template's code, whose instances give them a type each: where one instance's type is no name a fix can write (a class local to a function), no fix fits the line, as where two instances' fixes differ (explicit_by_default_braced_argument_types_is_error), for the other instance's fix alone names its own type, wrong for the first. Found in Unreal's GeometryCore, with braces of a class that the template declares, which its code's own name for the class names in every instance (braces_of_a_class_templates_own_class_are_named_as_it_names_it_is_error)
 // kpp: --no-std
-// error: explicit_by_default_braced_argument_in_a_template_whose_instance_has_no_fix_is_error.kpp:28: error: the braces of a function argument name their type, here Tree<Mesh>::Info{ .valid = false }, another in another instance, so no fix fits the line (design.md "Explicit by default")
-// error: explicit_by_default_braced_argument_in_a_template_whose_instance_has_no_fix_is_error.kpp:28: error: the braces of a function argument name their type: Info<Hull>{...} (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_in_a_template_whose_instance_has_no_fix_is_error.kpp:22: error: the braces of a function argument name their type, here Mesh{ .valid = false }, another in another instance, so no fix fits the line (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_in_a_template_whose_instance_has_no_fix_is_error.kpp:22: error: the braces of a function argument name their type: Hull{...} (design.md "Explicit by default")
 template<typename T> struct List
 {
   T items[4];
@@ -17,19 +17,14 @@ template<typename T> struct List
 
 template<typename M> struct Tree
 {
-  struct Info
-  {
-    bool valid = true;
-    i32 depth = 0;
-  };
-
-  List<Info> cache;
+  List<M> cache;
 
   void build() { this.cache.fill({ .valid = false }, 2); }
 };
 
 struct Mesh
 {
+  bool valid = true;
   i32 vertices = 3;
 };
 
@@ -37,6 +32,7 @@ i32 hullCount()
 {
   struct Hull
   {
+    bool valid = true;
     i32 points = 4;
   };
 
