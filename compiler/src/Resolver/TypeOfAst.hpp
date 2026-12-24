@@ -117,6 +117,16 @@
   // element (an expansion's pattern), the element of a pack it expands; bound otherwise.
   static const Ty* elementOf(const Decl* d, const Ty* bound, const TypeContext& ctx);
 
+  // Lookup.hpp's lookups of a name and of a type's name, written in ctx's code.
+  Lookup lookupQualified(const QualifiedName& name, const TypeContext& ctx, int depth)
+  {
+    return lookupQualified(name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
+  }
+  Lookup lookupTypeName(const NamedType* t, const TypeContext& ctx, int depth)
+  {
+    return lookupTypeName(t, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
+  }
+
   // A written template argument that names only types that exist under ctx's substitution,
   // the arguments of an alias template included: `VoidT<T::force_memcpy_save>` is void for any T
   // but well-formed only for a T with that member (the detection idiom's substitution failure).

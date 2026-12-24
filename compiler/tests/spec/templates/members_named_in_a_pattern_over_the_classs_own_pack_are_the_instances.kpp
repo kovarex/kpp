@@ -1,0 +1,63 @@
+// spec: an enumeration, an alias, a base and a static member of a class template named in the pattern of an expansion over the template's own pack are the instance's, with the pack whole, and a specialization for one element has no part in them, at compile time as at run time. Until 2026-12-23 an enumerator (`enum { count = sizeof...(Ts) };`) had no value there
+template<typename... Ts> struct Base
+{
+  static constexpr i32 inBase = i32(sizeof...(Ts));
+  enum { baseCount = sizeof...(Ts) };
+  using BaseSelf = Base<Ts...>;
+  struct Held { i32 of[sizeof...(Ts)]; };
+  static constexpr i32 lengths(const i32 (&)[sizeof...(Ts)]) { return i32(sizeof...(Ts)); }
+};
+template<typename T> struct Base<T>
+{
+  static constexpr i32 inBase = 1000;
+  enum { baseCount = 1000 };
+  using BaseSelf = Base<T>;
+  struct Held { i32 of[7]; };
+  static constexpr i32 lengths(const i32 (&)[1]) { return 1000; }
+};
+template<typename... Ts> struct Row : Base<Ts...>
+{
+  enum { count = sizeof...(Ts) };
+  enum class Kind : u8 { last = sizeof...(Ts) };
+  using Same = Row<Ts...>;
+  using Parent = Base<Ts...>;
+  static constexpr i32 table[sizeof...(Ts)] = {i32(sizeof(Ts))...};
+  static constexpr i32 widths(const i32 (&)[sizeof...(Ts)]) { return i32(sizeof...(Ts)); }
+  static constexpr i32 a(Ts... ts) { return (0 + ... + (i32(ts) * count)); }
+  static constexpr i32 b(Ts... ts) { return (0 + ... + (i32(ts) * i32(Kind::last))); }
+  static constexpr i32 c(Ts... ts) { return (0 + ... + (i32(ts) * This::inBase)); }
+  static constexpr i32 d(Ts... ts) { return (0 + ... + (i32(ts) * Parent::inBase)); }
+  static constexpr i32 e(Ts... ts) { return (0 + ... + (i32(ts) * This::baseCount)); }
+  static constexpr i32 f(Ts... ts) { return (0 + ... + (i32(ts) * i32(sizeof(This::table) / 4))); }
+  static constexpr i32 g(Ts... ts) { return (0 + ... + (i32(ts) * This::widths(This::table))); }
+  static constexpr i32 h(Ts... ts) { return (0 + ... + (i32(ts) * This::lengths(This::table))); }
+  static constexpr i32 i(Ts... ts) { return (0 + ... + (i32(ts) * i32(sizeof(typename Same::Held) / 4))); }
+  static constexpr i32 j(Ts... ts) { return (0 + ... + (i32(ts) * i32(sizeof(typename Parent::Held) / 4))); }
+  static constexpr i32 k(Ts... ts) { return (0 + ... + (i32(ts) * Same::Parent::BaseSelf::inBase)); }
+  static constexpr i32 l(Ts... ts) { return (0 + ... + (i32(ts) * This::baseCountOf<Same>())); }
+  template<typename T> static constexpr i32 baseCountOf() { return T::baseCount; }
+  static constexpr i32 m(Ts... ts)
+  {
+    using Here = Row<Ts...>;
+    using Below = typename Here::Parent;
+    constexpr i32 n = Here::inBase;
+    enum { local = sizeof...(Ts) };
+    return (0 + ... + (i32(ts) * (Here::inBase + Below::inBase + n + local)));
+  }
+};
+i32 main()
+{
+  using R = Row<i32, f64, u8>;
+  constexpr i32 v[] = {R::a(1, 2.0, 3), R::b(1, 2.0, 3), R::c(1, 2.0, 3), R::d(1, 2.0, 3), R::e(1, 2.0, 3), R::f(1, 2.0, 3), R::g(1, 2.0, 3),
+                       R::h(1, 2.0, 3), R::i(1, 2.0, 3), R::j(1, 2.0, 3), R::k(1, 2.0, 3), R::l(1, 2.0, 3), R::m(1, 2.0, 3)};
+  for (i32 x : v)
+    std::print(x, " ");
+  std::println("|");
+  i32 one = 1;
+  f64 two = 2;
+  u8 three = 3;
+  std::println(R::a(one, two, three), " ", R::b(one, two, three), " ", R::c(one, two, three), " ", R::d(one, two, three), " ", R::e(one, two, three), " ",
+               R::f(one, two, three), " ", R::g(one, two, three), " ", R::h(one, two, three), " ", R::i(one, two, three), " ", R::j(one, two, three), " ",
+               R::k(one, two, three), " ", R::l(one, two, three), " ", R::m(one, two, three), " |");
+  return 0;
+}

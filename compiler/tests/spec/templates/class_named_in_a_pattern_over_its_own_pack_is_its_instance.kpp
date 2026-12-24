@@ -1,0 +1,49 @@
+// spec: in the pattern of an expansion over a class template's own pack, the class's name, its members, its nested classes and `this` are the instance's, with the pack whole ([temp.variadic] 5, [temp.local] 1), at compile time as at run time. Until 2026-12-23 a parameter pack written `Always<Is>... sizes` in a constexpr constructor made a class of each one element, whose static assertions failed
+template<i32> using Always = i32;
+template<typename... Ts> struct Count
+{
+  using Same = Count<Ts...>;
+  static constexpr i32 number = i32(sizeof...(Ts));
+  static constexpr i32 count() { return i32(sizeof...(Ts)); }
+  constexpr i32 size() const { return i32(sizeof...(Ts)); }
+  struct Inner { static constexpr i32 number = i32(sizeof...(Ts)) * 10; i32 held = i32(sizeof...(Ts)); };
+  static constexpr i32 byFunction(Ts... ts) { return (0 + ... + (i32(ts) * This::count())); }
+  static constexpr i32 byConstant(Ts... ts) { return (0 + ... + (i32(ts) * This::number)); }
+  constexpr i32 byMember(Ts... ts) const { return (0 + ... + (i32(ts) * this.size())); }
+  static constexpr i32 byInner(Ts... ts) { return (0 + ... + (i32(ts) * Inner::number)); }
+  static constexpr i32 byInnerObject(Ts... ts) { return (0 + ... + (i32(ts) * Inner{}.held)); }
+  static constexpr i32 byAlias(Ts... ts) { return (0 + ... + (i32(ts) * Same::number)); }
+  static constexpr i32 byWritten(Ts... ts) { return (0 + ... + (i32(ts) * Count<Ts...>::number)); }
+  static constexpr i32 bySize(Ts... ts) { return (0 + ... + (i32(ts) * i32(sizeof...(Ts)))); }
+  static constexpr i32 byTrait(Ts... ts) { return (0 + ... + (i32(ts) * (std::isSame<Same, Count<Ts...>> ? 2 : 100))); }
+  constexpr i32 byThis(Ts... ts) const { return (0 + ... + (i32(ts) * (std::isSame<decltype(this), const Count<Ts...> &> ? 3 : 100))); }
+};
+template<i32... Is> struct Places
+{
+  i32 at[sizeof...(Is)];
+  static constexpr i32 number = i32(sizeof...(Is));
+  static_assert(This::number == 3, "an instance of one element");
+  constexpr Places(Always<Is>... v) : at{(v * This::number + Is)...} {}
+  constexpr i32 total() const { return (0 + ... + (this.at[Is] * This::number)); }
+};
+i32 main()
+{
+  using C = Count<i32, f64, u8>;
+  constexpr C c{};
+  constexpr i32 v[] = {C::byFunction(1, 2.0, 3), C::byConstant(1, 2.0, 3), c.byMember(1, 2.0, 3), C::byInner(1, 2.0, 3), C::byInnerObject(1, 2.0, 3),
+                       C::byAlias(1, 2.0, 3), C::byWritten(1, 2.0, 3), C::bySize(1, 2.0, 3), C::byTrait(1, 2.0, 3), c.byThis(1, 2.0, 3)};
+  for (i32 x : v)
+    std::print(x, " ");
+  std::println("|");
+  i32 one = 1;
+  f64 two = 2;
+  u8 three = 3;
+  std::println(C::byFunction(one, two, three), " ", C::byConstant(one, two, three), " ", c.byMember(one, two, three), " ", C::byInner(one, two, three), " ",
+               C::byInnerObject(one, two, three), " ", C::byAlias(one, two, three), " ", C::byWritten(one, two, three), " ", C::bySize(one, two, three), " ",
+               C::byTrait(one, two, three), " ", c.byThis(one, two, three), " |");
+  constexpr Places<0, 1, 2> p(4, 5, 6);
+  constexpr i32 all = p.total();
+  Places<0, 1, 2> q(one, 5, 6);
+  std::println(p.at[0], " ", p.at[1], " ", p.at[2], " ", all, " ", q.at[0], " ", q.at[1], " ", q.total());
+  return 0;
+}

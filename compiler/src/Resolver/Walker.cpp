@@ -3946,7 +3946,7 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
 {
   if (t->name.empty())
     return;
-  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
   reportAmbiguity(l, t->name, t->token);
   noteImplicitMember(t, t->name, l, false); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
   bareMemberRule(t, t->name, l, false); // (the lookup gave the global already: what is left is the error)
@@ -4569,7 +4569,7 @@ auto GlobalScope::Impl::Walker::nameKind(const NamedType* t, ValueName& named) -
   if ((name.parts.size() == 1 && impl.builtinByName(name.parts[0].symbol)) || impl.typeTraitPart(name, scope, &locals, 0))
     return ArgumentKind::Type; // `uint32_t`, `RemoveConst<T>`
   // (as a type name is found: `Box<Value> Value;` names the Value around its class, `This` the class)
-  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
   if (l.found == Found::No || l.ambiguousWith || !l.decl)
     return ArgumentKind::Unsure;
   // (a template parameter's own name is found dependent in its instances too, a name through one is known there only)
@@ -4730,7 +4730,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
     case NodeKind::EnumeratorDecl:
       if (const Ty* among = locals.enumeratorValuesOf ? impl.typeAmongItsOwn(d, ctx(), args, 0) : nullptr)
         return among;
-      return impl.declaredTypeOf(d, args, 0); // (of this instance's enum in a class template)
+      return declaredHere(d); // (of this instance's enum in a class template)
     case NodeKind::FunctionDecl:
     {
       // `getOrCreate<Expression, const NoiseExpression&>` as a value: the function template
@@ -13612,7 +13612,7 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
   if (!named || !named->sizeofOperand)
     return nullptr;
-  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
   Decl* d = l.ambiguousWith ? nullptr : l.decl;
   if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
     return nullptr;
@@ -13657,7 +13657,7 @@ auto GlobalScope::Impl::Walker::onlyCallReading(FunctionType* f) -> bool
     auto* named = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
     if (!named || named->name.empty())
       return false;
-    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
     Decl* d = l.ambiguousWith ? nullptr : l.decl;
     if (!d)
       return false;
@@ -25571,7 +25571,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (s->kind == ScopeKind::Class)
           context.push_back(s);
       Decl* const cls = activeSubst ? enclosingClassDecl(scope) : nullptr;
-      const Ty* const self = cls && cls->kind == NodeKind::ClassDecl ? impl.substitute(impl.selfType(cls), *activeSubst) : nullptr;
+      const Ty* const self = cls && cls->kind == NodeKind::ClassDecl ? ofThisInstance(impl.selfType(cls)) : nullptr;
       auto accessible = [&](Node* copy) { return impl.namesOnlyAccessible(copy, fn, context, self, probe.namingClasses, code); };
       InstanceCopier copier(impl.instanceArena());
       bool satisfied = true;

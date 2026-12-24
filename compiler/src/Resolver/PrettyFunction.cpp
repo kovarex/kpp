@@ -648,7 +648,7 @@ auto GlobalScope::Impl::Walker::prettyFunctionText(const NameofExpr* n, std::str
   bool isVirtual = (f->flags & (DF_Virtual | DF_Override | DF_Final)) || (declaration && (declaration->flags & (DF_Virtual | DF_Override | DF_Final)));
   if (cls && !isVirtual && (f->flags & DF_Destructor))
   {
-    const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
+    const Ty* self = ofThisInstance(impl.selfType(cls));
     std::optional<bool> polymorphic = self ? impl.polymorphicClass(self) : std::nullopt;
     if (!polymorphic)
       return failed("a destructor whose class the walk does not know");
