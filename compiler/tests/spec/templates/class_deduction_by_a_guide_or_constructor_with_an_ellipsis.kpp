@@ -1,0 +1,41 @@
+// spec: class template argument deduction takes a guide or a constructor whose parameters end in C's `...` ([over.match.class.deduct] 1): it takes what the parameters before it leave, by the conversion that is worse than any other ([over.ics.rank] 2), and no list ([over.ics.list] 11)
+// found by a table of guides compared with clang's and g++'s: until 2026-12-28 one was no candidate where its `...` had an argument to take, so `Holder(5, 2.5)` had no class, and `requires { take({1, 2}); }` held for a function take(...)
+extern "C" i32 printf(const char* format, ...);
+
+template<i32 N>
+struct Chosen
+{
+  static constexpr i32 which = N;
+  template<typename... Args> Chosen(Args&&...) {}
+};
+
+Chosen(...) -> Chosen<1>;
+Chosen(i32) -> Chosen<2>;
+template<typename T> Chosen(T*, ...) -> Chosen<3>;
+
+template<typename T>
+struct Holder
+{
+  T held;
+  Holder(T value, ...) : held(value) {}
+};
+
+struct ByEllipsis
+{
+  static void take(...) {}
+};
+
+template<typename T> concept TakesAList = requires { T::take({1, 2}); };
+template<typename T> concept TakesTwo = requires { T::take(1, 2); };
+static_assert(TakesTwo<ByEllipsis>);
+static_assert(!TakesAList<ByEllipsis>);
+
+i32 main()
+{
+  printf("%d %d %d\n", decltype(Chosen(1))::which, decltype(Chosen(2.5))::which, decltype(Chosen("text"))::which);
+  printf("%d %d %d\n", decltype(Chosen())::which, decltype(Chosen(1, 2))::which, decltype(Chosen("text", 2))::which);
+  Holder number(5, 2.5);
+  Holder text("text");
+  printf("%d %s\n", number.held, text.held);
+  return 0;
+}

@@ -695,7 +695,7 @@ void GlobalScope::finishIndex()
     for (Decl* p : f->templateParams)
       impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, f->templateParams);
     f->isTemplate = g->isTemplate;
-    f->flags = g->flags & DF_Explicit;
+    f->flags = g->flags & (DF_Explicit | DF_Variadic);
     f->name = g->name;
     f->params = g->params;
     // Its parameters belong to it, as a function's do (the parser's finishFunction): their types name its template

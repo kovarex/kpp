@@ -2244,7 +2244,7 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
     if (conversionRank(argTypes[i], pt, depth + 1) >= NotViable)
       return false;
   }
-  return true;
+  return !(f->flags & DF_Variadic) || ellipsisTakes(argTypes, ft->args.size());
 }
 
 auto GlobalScope::Impl::bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s) -> void
@@ -8061,7 +8061,9 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       {
         // The C ellipsis (`f(...)`, `printf(const char*, ...)`): an ellipsis conversion, worse than
         // any standard or user-defined one ([over.ics.rank] 2), so `f(FromInt)` beats `f(...)`
-        // given an int; a pack's element not known yet stays a conversion.
+        // given an int, and none for a list ([over.ics.list] 11); a pack's element not known yet stays a conversion.
+        if ((f->flags & DF_Variadic) && argTypes[i] && argTypes[i]->isBraceList())
+          ok = false;
         c.ranks.push_back((f->flags & DF_Variadic) ? 6 : 3);
         c.params.push_back(nullptr);
         continue;

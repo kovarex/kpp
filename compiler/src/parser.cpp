@@ -4326,6 +4326,7 @@ namespace
             Declarator d;
             d.name = name;
             parseFunctionSuffix(d);
+            g->flags |= d.flags & DF_Variadic;
             g->params = d.params;
             g->target = d.trailingReturn;
             if (!g->target)

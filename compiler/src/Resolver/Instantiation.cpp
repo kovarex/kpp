@@ -2855,7 +2855,15 @@ auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) 
     else if (!pd->defaultValue)
       ++required;
   }
-  return count >= required && (pack || count <= f->params.size());
+  return count >= required && (pack || (f->flags & DF_Variadic) || count <= f->params.size());
+}
+
+auto GlobalScope::Impl::ellipsisTakes(const std::vector<const Ty*>& argTypes, size_t first) -> bool
+{
+  for (size_t i = first; i < argTypes.size(); ++i)
+    if (argTypes[i] && argTypes[i]->isBraceList())
+      return false;
+  return true;
 }
 
 auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const DeductionCandidate& b, const std::vector<const Ty*>& argTypes) -> bool
@@ -2866,10 +2874,11 @@ auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const Deduc
   // where until 2026-12-02 the second, the more specialized, did: OpenTTD's `std::span span{collection}` of a TypedIndexContainer
   // was a span of const elements, silently.
   bool aBetter = false;
+  // (null: C's `...`)
+  auto taking = [](const DeductionCandidate& c, size_t i) { return i < c.type->args.size() ? c.type->args[i] : nullptr; };
   for (size_t i = 0; i < a.ranks.size() && i < b.ranks.size(); ++i)
   {
-    const int order = conversionOrder(argTypes[i], i < a.type->args.size() ? a.type->args[i] : nullptr, a.ranks[i],
-                                         i < b.type->args.size() ? b.type->args[i] : nullptr, b.ranks[i]);
+    const int order = conversionOrder(argTypes[i], taking(a, i), a.ranks[i], taking(b, i), b.ranks[i]);
     if (order > 0)
       return false;
     aBetter = aBetter || order < 0;
@@ -2982,7 +2991,12 @@ auto GlobalScope::Impl::candidateTakes(DeductionCandidate& c, const std::vector<
     if (c.ranks.back() >= NotViable)
       return false;
   }
-  return true;
+  // `template<typename T> G(T, ...) -> G<T>;`: C's `...` takes what the parameters leave, by the conversion that is worse than
+  // any other, as a call's (chooseAmong).
+  if (!c.f || !(c.f->flags & DF_Variadic))
+    return true;
+  c.ranks.resize(std::max(c.ranks.size(), argTypes.size()), 6);
+  return ellipsisTakes(argTypes, c.type->args.size());
 }
 
 auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> bool

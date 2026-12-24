@@ -455,8 +455,10 @@
   // The second form takes the name's lookup and its last part as written.
   bool deducesClassArgs(Type* written, Scope* scope, const LocalStack* locals, const Subst* subst, int depth);
   static bool deducesClassArgs(const Lookup& l, const NamePart& last);
-  // Whether a function's parameters can take this many arguments (defaults and a pack counted).
+  // Whether a function's parameters can take this many arguments (defaults, a pack and C's `...` counted).
   static bool takesArgumentCount(const FunctionDecl* f, size_t count);
+  // Whether C's `...` takes the arguments from `first` on: a list is given to none ([over.ics.list] 11).
+  static bool ellipsisTakes(const std::vector<const Ty*>& argTypes, size_t first);
 
   // A candidate of class template argument deduction that takes the arguments: a guide, a constructor as the guide that
   // it stands for ([over.match.class.deduct] 1), or, f null, the copy of an object of a class that derives from an instance of
