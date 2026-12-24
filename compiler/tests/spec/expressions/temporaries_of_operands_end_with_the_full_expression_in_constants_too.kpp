@@ -1,0 +1,105 @@
+// spec: an object an operand makes is a temporary of its full expression, which ends in the reverse order the temporaries were made in, in a constant expression as in the program: the operands of an operator a class declares, of one called by the result of another, a temporary's own operator, what a conditional or a comma gives ([class.temporary] 4, [intro.execution])
+// factorio: none; until 2026-12-22 some ended with the operator, or where the operand was read, silently
+struct Log
+{
+  constexpr void add(i32 what) { this.digest = (this.digest * 31 + what) % 1000003; }
+
+  i32 digest = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) { this.log->add(length); }
+  constexpr Text(const Text& other) : log(other.log), length(other.length + 100) { this.log->add(this.length); }
+  constexpr Text(Text&& other) : log(other.log), length(other.length + 200) { this.log->add(this.length); }
+  constexpr ~Text() { this.log->add(this.length + 5000); }
+  constexpr Text operator<<(const Text& other) const { return Text(this.log, this.length * 3 + other.length); }
+  constexpr i32 operator[](const Text& other) const { return this.length * 7 + other.length; }
+  constexpr Text operator-() const { return Text(this.log, this.length + 40); }
+
+  constexpr const Text& operator>>(const Text& other) const
+  {
+    this.log->add(other.length);
+    return this;
+  }
+
+  constexpr Text& operator=(const Text& other)
+  {
+    this.length = other.length;
+    this.log->add(this.length + 9000);
+    return this;
+  }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+constexpr i32 read(const Text& text)
+{
+  text.log->add(7000);
+  return text.length;
+}
+
+constexpr i32 run(i32 way, Log& log, bool first)
+{
+  Text one(&log, 1);
+  Text two(&log, 2);
+  switch (way)
+  {
+    case 0:
+      return (Text(&log, 3) << Text(&log, 4)).length;
+    case 1:
+      return (Text(&log, 3) << Text(&log, 4) << Text(&log, 5)).length;
+    case 2:
+      return read(Text(&log, 3) << (one << Text(&log, 4)));
+    case 3:
+      return (Text(&log, 3) >> Text(&log, 4)).length;
+    case 4:
+      return Text(&log, 3)[Text(&log, 4)];
+    case 5:
+      return (-Text(&log, 3)).length;
+    case 6:
+      return (-(first ? Text(&log, 3) : Text(&log, 4)) << one).length;
+    case 7:
+      return ((Text(&log, 3), one) << two).length;
+    case 8:
+      return first && (Text(&log, 3) << one).length > 5 ? read(two) : 0;
+    case 9:
+      one = Text(&log, 3) << two;
+      return read(one);
+    case 10:
+      one = two = Text(&log, 3);
+      return read(one) * 10 + read(two);
+    case 11:
+      const Text& refers = Text(&log, 3) << Text(&log, 4);
+      return read(refers);
+    default:
+      i32 sum = 0;
+      for (i32 i = 0; i < read(Text(&log, 3)) && read(-one) > 0; ++i)
+        sum = sum * 3 + (one << Text(&log, i)).length;
+      return sum;
+  }
+}
+
+constexpr i32 made(i32 way)
+{
+  Log log;
+  const i32 result = run(way, log, true);
+  return (result * 31 + log.digest) % 1000003;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 13>());
+  return 0;
+}

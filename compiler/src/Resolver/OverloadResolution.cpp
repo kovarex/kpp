@@ -463,7 +463,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
       SpecialMembers declared = specialMembersOf(def, p);
       // (the implicit move constructor beside the implicit copy one: none where the class declares a copy or move
       // assignment or a destructor, [class.copy.ctor] 8)
-      bool implicitMove = !declared.copyAssign && !declared.copyAssignNonConst && !declared.moveAssign && !declared.destructor;
+      bool implicitMove = !declared.copyAssignDeclared && !declared.moveAssignDeclared && !declared.destructor;
       bool movable = argTypes[0]->kind != TyKind::LRef && !types.stripRef(argTypes[0])->isConst; // (a non-const rvalue)
       // How f takes the value beside the implicit copy or move: 1 worse, 0 as well, -1 better or not known here.
       auto besideImplicit = [&](FunctionDecl* f)
@@ -508,7 +508,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
           return 1; // a base of the class, farther from the value's class
         return isBaseClass(p, to) ? -1 : 0; // between the two classes, nearer; or no relative of the class
       };
-      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor)
+      if (!declared.copyCtorDeclared && !declared.moveCtorDeclared)
       {
         if (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), [&](FunctionDecl* f) { return besideImplicit(f) == 1; })
                       : besideImplicit(chosen) == 1)
@@ -1122,8 +1122,8 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
       if (f->params.empty())
         continue;
       const Ty* first = declaredTypeOf(f->params[0], &bs, 0);
-      if (f->params.size() == 1 && first && types.unqualified(types.stripRef(first)) == bt)
-        continue; // the base's copy or move constructor is not inherited
+      if (elems.size() == 1 && first && types.unqualified(types.stripRef(first)) == bt)
+        continue; // the base's copy or move constructor, given the base alone, is not inherited ([over.match.funcs] 8)
       if (constructorTakes(f, elems, bs, depth))
         return 4;
     }
@@ -2575,7 +2575,7 @@ auto GlobalScope::Impl::namedReturnCandidate(const Stmt* body, std::string* why)
 
 auto GlobalScope::Impl::constNamedReturn(const Stmt* body, const Ty* result, const TypeContext& ctx, int depth) -> const VariableDecl*
 {
-  if (!body || !result || result->isReference() || types.unqualified(result)->kind != TyKind::Class)
+  if (!body || !isObjectType(result))
     return nullptr;
   VariableDecl* candidate = nullptr;
   if (constEvaluating() > 0)
@@ -2590,7 +2590,9 @@ auto GlobalScope::Impl::constNamedReturn(const Stmt* body, const Ty* result, con
   if (!candidate)
     return nullptr;
   const Ty* vt = declaredTypeOf(candidate, ctx.subst, depth + 1);
-  if (!vt || vt->isVolatile || vt->kind != TyKind::Class || types.unqualified(vt) != types.unqualified(result))
+  if (vt && containsAuto(vt))
+    vt = constDeducedType(candidate, vt); // (`auto made = Text("a"); return made;`)
+  if (!vt || vt->isVolatile || (types.unqualified(vt) != types.unqualified(result) && !constSameLambda(vt, result)) || vt->isReference())
     return nullptr;
   return candidate;
 }
@@ -3514,6 +3516,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
   probe.substituting = substituting;
   probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
+  probe.apart = true;
   if (objectType)
     probe.thisType = types.pointer(objectType);
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
@@ -6271,11 +6274,10 @@ auto GlobalScope::Impl::implicitAssignmentBeats(ClassDecl* def, const Ty* self, 
   // End<i32>&)` is End<i32>'s copy assignment, and End<u8>'s implicit one beats it for an End<u8> (the game's
   // WireDragSource, BasicWireEnd's instance beside WireEnd and PersistentWireEnd, whose `a = b` kpp sent through a
   // temporary WireEnd until 2026-11-30: classes/implicit_assignment_of_an_instance_beats_assignments_from_other_instances).
-  if (!def || !self || !f || !rhs || f->parent != def || f->params.size() != 1 ||
-      (f->templateParams.empty() && selfParameter(f->params[0], def) && !namesAnotherInstance(f->params[0], self)))
+  if (!def || !self || !f || !rhs || f->parent != def || f->params.size() != 1 || (f->templateParams.empty() && selfParameter(f->params[0], def, self)))
     return false;
-  SpecialMembers special = specialMembersOf(def, nullptr, self);
-  if (special.copyAssign || special.copyAssignNonConst || !rhs->isKnown() || types.isDependent(rhs))
+  const SpecialMembers special = specialMembersOf(def, self);
+  if (special.copyAssignDeclared || !rhs->isKnown() || types.isDependent(rhs))
     return false;
   Subst deduced = subst;
   if (!f->templateParams.empty())
@@ -6295,7 +6297,7 @@ auto GlobalScope::Impl::implicitAssignmentBeats(ClassDecl* def, const Ty* self, 
     param = types.lref(types.qualified(types.unqualified(param), true, false));
   // The implicit one's parameter: `T&&` for an rvalue where the class has the move assignment, else `const T&`.
   const Ty* own = types.unqualified(types.stripRef(self));
-  bool implicitMove = !special.copyCtor && !special.copyCtorNonConst && !special.moveCtor && !special.moveAssign && !special.destructor;
+  bool implicitMove = !special.copyCtorDeclared && !special.moveCtorDeclared && !special.moveAssignDeclared && !special.destructor;
   const Ty* implicitParam = rhs->kind != TyKind::LRef && implicitMove ? types.rref(own) : types.lref(types.qualified(own, true, false));
   int implicitRank = conversionRank(rhs, implicitParam, 0);
   if (implicitRank >= NotViable)

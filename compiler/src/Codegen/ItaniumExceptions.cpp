@@ -357,7 +357,7 @@ auto codegen::Emitter::emitThrow(ThrowExpr* t) -> void
     // try block lies between the throw and m's scope (m declared inside the innermost try's body that
     // holds the throw, or outside every try). Until 2026-11-08 a copy.
     const Ty* movable = nullptr;
-    if (isClass(ty) && implicitlyMovableLocal(t->operand, movable) && classKey(movable) == classKey(ty))
+    if (isAggregate(ty) && implicitlyMovableLocal(t->operand, movable) && classKey(movable) == classKey(ty))
     {
       Expr* e = t->operand;
       while (e->kind == NodeKind::ParenExpr)
@@ -374,8 +374,8 @@ auto codegen::Emitter::emitThrow(ThrowExpr* t) -> void
     else
       movable = nullptr;
     if (movable)
-      moveConstruct(obj, lvalue(t->operand), ty, t);
-    else if (isClass(ty))
+      constructFromLocal(obj, t->operand, ty, t);
+    else if (isAggregate(ty))
       initializeFrom(obj, ty, t->operand, t);
     else
       store(convert(rvalue(t->operand), ty, t), obj, ty, t);
@@ -551,7 +551,8 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
       else if (isClass(pt))
       {
         std::string copy = newObjectSlot(pt, h.param);
-        copyConstruct(copy, obj, pt, h.param);
+        constructFromPlace(copy, pt, obj, types.unqualified(pt), h.param, true); // (an lvalue, not const: [except.handle] 14)
+        destroyTemps();
         locals[h.param] = {copy, pt, false};
         if (needsDestruction(pt, h.param))
           scopes.back().push_back({copy, pt});

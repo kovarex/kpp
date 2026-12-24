@@ -1,0 +1,165 @@
+// spec: in a constant expression, as in the program, an operator a class declares runs on the object its operand names, evaluated once, however it is named (an element, a pointer stepped past it, a call's or an operator's reference result, a conditional, an assignment), the const one where that object is const, and a number an operator gives by reference is that number ([over.match.oper] 2)
+// factorio: none; until 2026-12-22 many of them ran on a copy, ran twice or ran the one that is not const, silently, or were no constant
+struct Op
+{
+  constexpr Op(i32 count) : count(count) {}
+  constexpr i32& operator*() { return this.change(1); }
+  constexpr i32 operator*() const { return this.count * 1000 + 1; }
+  constexpr i32& operator[](i32 by) { return this.change(by); }
+  constexpr i32 operator[](i32 by) const { return this.count * 1000 + by; }
+  constexpr i32 operator-() { return this.change(4); }
+  constexpr i32 operator-() const { return this.count * 1000 + 4; }
+  constexpr i32 operator+(i32 by) { return this.change(by); }
+  constexpr i32 operator+(i32 by) const { return this.count * 1000 + by; }
+
+  constexpr Op& operator+=(i32 by)
+  {
+    this.change(by);
+    return this;
+  }
+
+  constexpr Op& operator++()
+  {
+    this.change(5);
+    return this;
+  }
+
+  constexpr Op operator++(int)
+  {
+    Op before = this;
+    this.change(6);
+    return before;
+  }
+
+  constexpr i32& change(i32 by) { return this.count = this.count * 3 + by; }
+
+  i32 count = 0;
+};
+
+struct Handle
+{
+  constexpr Op* operator->()
+  {
+    ++this.used;
+    return this.op;
+  }
+
+  constexpr Op& operator*()
+  {
+    ++this.used;
+    return *this.op;
+  }
+
+  Op* op = nullptr;
+  i32 used = 0;
+};
+
+struct Holder
+{
+  constexpr Op& get()
+  {
+    ++this.asked;
+    return this.op;
+  }
+
+  Op op = Op(2);
+  const Op fixed = Op(3);
+  i32 asked = 0;
+};
+
+constexpr Op& pick(Op& op) { return op; }
+constexpr void double_(i32& number) { number = number * 2; }
+
+constexpr i32 made(i32 way, bool first)
+{
+  Op one(1);
+  Op two(2);
+  Op several[3] = {Op(3), Op(4), Op(5)};
+  Holder holder;
+  Handle handle{&one};
+  i32 list[3] = {10, 20, 30};
+  i32 at = 0;
+  i32 total = 0;
+  switch (way)
+  {
+    case 0:
+      total = *several[at++];
+      total = total * 10 + several[at++][2];
+    case 1:
+      Op* it = &several[0];
+      total = **it++;
+      total = total * 10 + -*it++;
+      total = total * 10 + **it;
+    case 2:
+      total = (one = two)[1];
+      total = total * 10 + ((first ? one : two) + 3);
+    case 3:
+      total = -holder.get();
+      holder.get() += 2;
+      ++holder.get();
+      total = total * 10 + holder.get()++.count;
+    case 4:
+      total += handle->count;
+      total += handle->change(2);
+      total += (*handle)[1];
+      list[handle->count & 1] += 7;
+    case 5:
+      ++ ++one;
+      (one += 1) += 2;
+      (one += 1)[3] = 9;
+      total = *(one += 4);
+    case 6:
+      *pick(one) = 5;
+      double_(pick(one)[1]);
+      double_(*one);
+      i32& refers = one[2];
+      refers = refers + 3;
+      total = *&(*one);
+    case 7:
+      std::Vector<Op> ops(2, Op(1));
+      ops[1] += 3;
+      total = ops.back()[1] * 10 + (*ops.begin() + 1);
+    case 8:
+      std::Optional<Op> maybe = Op(6);
+      ++*maybe;
+      maybe.value() += 1;
+      total = -*maybe;
+    case 9:
+      auto [a, b] = std::Pair<Op, Op>(Op(7), Op(8));
+      total = *a + -b;
+      total = total * 10 + a.count + b.count;
+    case 10:
+      const Op fixed(9);
+      const Op& refers = one;
+      total = *fixed + fixed[1] + -fixed + (fixed + 2) + *refers + -holder.fixed;
+    case 11:
+      total = list[*one & 1];
+      total = total * 10 + (*one > 4 ? *two : 0);
+      total = total * 10 + std::max(*two, *one);
+    default:
+      while (*one < 100)
+        ++at;
+      total = Op(5)[1] * 10 + *Op(6);
+  }
+  for (i32 number : {one.count, two.count, several[0].count, several[1].count, several[2].count, holder.op.count})
+    total = (total * 7 + number) % 1000003;
+  for (i32 number : {holder.asked, handle.used, list[0], list[1], at})
+    total = (total * 7 + number) % 1000003;
+  return total;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way, true);
+  std::println(way, " ", CONSTANT, " ", made(way, true));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 13>());
+  return 0;
+}

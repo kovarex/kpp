@@ -1,0 +1,120 @@
+// spec: a closure returned or thrown by its name that is not made in the result's place is moved ([class.copy.elision] 3), what it holds of a const variable copied, and copied where the variable outlives the `try` around the `throw`; made in the result's place it is neither
+// factorio: none; until 2026-12-22 one returned was copied, in constants bit by bit, silently, and one made in a loop was moved into the result
+struct Part
+{
+  constexpr Part(i32 number) : number(number) {}
+  constexpr Part(const Part& other) : number(other.number + 100) {}
+  constexpr Part(Part&& other) : number(other.number + 1000) { other.number = 0; }
+
+  i32 number = 0;
+};
+
+constexpr auto oneOfTwo(i32 number, bool first)
+{
+  Part part(number);
+  const Part fixed(number + 1);
+  auto f = [part, fixed] { return part.number * 10000 + fixed.number; };
+  auto g = f;
+  if (first)
+    return f;
+  return g;
+}
+
+template<typename F>
+constexpr F parameter(F f) { return f; }
+
+template<typename F>
+constexpr F reference(F&& f) { return f; }
+
+constexpr auto held(i32 number)
+{
+  return [f = oneOfTwo(number, true)]() mutable
+  {
+    auto g = std::move(f);
+    if (g() > 100000000)
+      return f;
+    return g;
+  };
+}
+
+auto madeInPlace(i32 number)
+{
+  Part part(number);
+  auto f = [part = std::move(part)] { return part.number; };
+  return f;
+}
+
+auto ofALoop(i32 number)
+{
+  while (true)
+  {
+    auto f = [part = Part(number)] { return part.number; };
+    if (number > 3)
+      return f;
+    ++number;
+  }
+}
+
+i32 thrownInside()
+{
+  auto type = [part = Part(1)] { return part.number; };
+  try
+  {
+    auto f = std::move(type);
+    throw f;
+  }
+  catch (decltype(type)& caught)
+  {
+    return caught();
+  }
+}
+
+i32 thrownFromOutside()
+{
+  auto f = [part = Part(1)] { return part.number; };
+  try
+  {
+    throw f;
+  }
+  catch (decltype(f)& caught)
+  {
+    return caught() * 10000 + f();
+  }
+}
+
+constexpr i32 WAYS = 5;
+
+constexpr i32 returned(i32 way)
+{
+  switch (way)
+  {
+    case 0:
+      return oneOfTwo(1, true)();
+    case 1:
+      return oneOfTwo(1, false)();
+    case 2:
+      return parameter(oneOfTwo(1, true))();
+    case 3:
+      return reference(oneOfTwo(1, false))();
+    default:
+      return held(1)()();
+  }
+}
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> made;
+  for (i32 way = 0; way < WAYS; ++way)
+    made[usize(way)] = returned(way);
+  return made;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", returned(way), " ", CONSTANTS[usize(way)]);
+  std::println(madeInPlace(1)(), " ", ofALoop(1)(), " ", thrownInside(), " ", thrownFromOutside());
+  return 0;
+}

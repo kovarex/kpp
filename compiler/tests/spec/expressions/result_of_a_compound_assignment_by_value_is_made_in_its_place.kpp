@@ -1,0 +1,97 @@
+// spec: what a class's own `operator+=` returns by value is made where the expression's value goes, a variable, a parameter, a member, a result, however the operand on the left is written: a prvalue is not copied or moved ([dcl.init.general] 16.6.1, [over.match.oper])
+// factorio: none; until 2026-12-24 it was moved once more unless the left operand was a plain name (`Sum c = a.self() += b;`), silently
+struct Counts
+{
+  i32 copies = 0;
+  i32 moves = 0;
+  i32 ends = 0;
+};
+
+struct Sum
+{
+  constexpr Sum(Counts* counts, i32 value) : counts(counts), value(value) {}
+  constexpr Sum(const Sum& other) : counts(other.counts), value(other.value) { ++this.counts->copies; }
+  constexpr Sum(Sum&& other) : counts(other.counts), value(other.value) { ++this.counts->moves; }
+  constexpr ~Sum() { ++this.counts->ends; }
+
+  constexpr Sum& self() { return this; }
+  constexpr Sum operator+=(i32 more) { return Sum(this.counts, this.value += more); }
+  constexpr Sum operator<<=(i32 by) { return Sum(this.counts, this.value <<= by); }
+
+  Counts* counts;
+  i32 value;
+};
+
+struct Holder
+{
+  constexpr Holder(Sum& sum) : held(sum.self() += 5) {}
+
+  Sum held;
+};
+
+constexpr i32 taken(Sum sum) { return sum.value; }
+constexpr Sum returned(Sum& sum) { return sum.self() += 6; }
+constexpr Sum returnedThroughPointer(Sum* sum) { return *sum <<= 1; }
+
+constexpr i32 made(i32 way, Counts& counts)
+{
+  Sum sum(&counts, 1);
+  Sum* pointer = &sum;
+  Sum several[2] = {Sum(&counts, 2), Sum(&counts, 3)};
+  i32 at = 0;
+  switch (way)
+  {
+    case 0:
+      Sum named = sum += 1;
+      return named.value;
+    case 1:
+      Sum called = sum.self() += 2;
+      return called.value;
+    case 2:
+      Sum throughPointer = *pointer += 3;
+      return throughPointer.value;
+    case 3:
+      Sum ofElement = several[at++] <<= 2;
+      return ofElement.value + at;
+    case 4:
+      auto inParentheses = (sum.self() += 4);
+      return inParentheses.value;
+    case 5:
+      Holder holder(sum);
+      return holder.held.value;
+    case 6:
+      return taken(sum.self() += 7) + taken(pointer->self() <<= 3);
+    case 7:
+      Sum result = returned(sum);
+      return result.value + returnedThroughPointer(pointer).value;
+    case 8:
+      const Sum& bound = pointer->self() += 8;
+      return bound.value;
+    default:
+      return (sum.self() += 9).value;
+  }
+}
+
+template<i32 way>
+constexpr i32 answer()
+{
+  Counts counts;
+  const i32 value = made(way, counts);
+  return value * 1000 + counts.copies * 100 + counts.moves * 10 + counts.ends;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = answer<way>();
+  std::println(way, " ", CONSTANT, " ", answer<way>());
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 10>());
+  return 0;
+}

@@ -1,0 +1,48 @@
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:43:31: called from here
+failed: Copies.Declared
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:44:29: called from here
+failed: Copies.Direct
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:45:31: called from here
+failed: Copies.Argument
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:46:50: called from here
+failed: Copies.New
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:47:40: called from here
+failed: Copies.Captured
+test_called_from_copies.kpp:19:49: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:48:32: called from here
+failed: Copies.MovedFrom
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:49:23: called from here
+failed: Copies.Part
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:50:28: called from here
+failed: Copies.ManyParts
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:51:33: called from here
+failed: Copies.ManyPartsAgain
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:52:65: called from here
+failed: Copies.Element
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:38:39: called from here
+test_called_from_copies.kpp:53:33: called from here
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:53:54: called from here
+failed: Copies.Alternative
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:38:39: called from here
+test_called_from_copies.kpp:54:41: called from here
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:54:74: called from here
+failed: Copies.AlternativeAssigned
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+test_called_from_copies.kpp:55:65: called from here
+failed: Copies.Closure
+test_called_from_copies.kpp:10:54: check failed: this.value != 1 (1 != 1)
+failed: Copies.Library
+14 tests, 14 failed (root failures: Copies.Declared, Copies.Direct, Copies.Argument, Copies.New, Copies.Captured, Copies.MovedFrom, Copies.Part, Copies.ManyParts, Copies.ManyPartsAgain, Copies.Element, Copies.Alternative, Copies.AlternativeAssigned, Copies.Closure, Copies.Library)

@@ -15,10 +15,14 @@
     size_t aliasIndex = 0;
     ConstPath aliasPath;
     uint8_t aliasBits = 0; // a structured binding of a bit field: its width, which a write through it fits to
+    // The part is a mutable member's (ConstPlace::mutablePart), which the reference names as not const: written through it
+    // though the object around it is const (`Part& part = fixed.changing;`).
+    bool aliasMutable = false;
     // A function parameter pack (`Args&&... args`): value's parts are its elements, read only one
     // at a time, by a pack expansion (constExpand). packPlaces: where each element's argument is
     // (env null: nowhere the run holds), which a reference element refers to.
     bool pack = false;
+    bool constCopies = false; // (a pack that a lambda holds copies of which is not mutable: LocalStack::Item)
     std::vector<ConstPlace> packPlaces;
     bool packElement = false; // one element of a pack, over the pack while a pattern runs (constExpand)
     // Its address was taken (`&x`): the serial an Address names it by (constStorage).
@@ -293,6 +297,16 @@
   // The types of the non-static data members, with the class's template arguments substituted;
   // false when one is not known.
   bool fieldTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out);
+  // What an object of class t holds beside its bases: its data members, a `when` one where its condition holds, an anonymous
+  // struct or union, of its own type, and a typed union's alternatives. False where one is not known here.
+  struct DataMember
+  {
+    const Ty* type;
+    const Decl* member;
+  };
+  bool dataMembers(const Ty* t, ClassDecl* def, std::vector<DataMember>& out);
+  // directBases' types (bases: how many), then dataMembers'.
+  bool subobjectTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, size_t* bases = nullptr);
 
   // What an override has to match: the name, the parameter types under the class's template
   // arguments, const. Every destructor overrides every other.
@@ -321,35 +335,71 @@
   bool pureNames(const Ty* t, std::unordered_set<std::string>& names, int depth = 0);
 
   // The copy and move constructors and assignment operators a class declares (none of them is a
-  // template), and whether it declares a destructor: what decides its implicit ones.
+  // template), and whether it declares a destructor: what decides its implicit ones. A copy or move
+  // constructor may have further parameters, each with a default argument ([class.copy.ctor] 1, 2).
   struct SpecialMembers
   {
     FunctionDecl* copyCtor = nullptr;         // C(const C&)
     FunctionDecl* copyCtorNonConst = nullptr; // C(C&)
-    FunctionDecl* moveCtor = nullptr;         // C(C&&)
+    FunctionDecl* moveCtor = nullptr;         // C(C&&), or C(const C&&) where it is the only one
+    FunctionDecl* moveCtorConst = nullptr;    // C(const C&&), which takes a const object too
     FunctionDecl* copyAssign = nullptr;       // operator=(const C&) or operator=(C)
     FunctionDecl* copyAssignNonConst = nullptr;
-    FunctionDecl* moveAssign = nullptr;       // operator=(C&&)
+    FunctionDecl* moveAssign = nullptr;       // operator=(C&&), or operator=(const C&&) where it is the only one
     bool destructor = false;
+    bool copyTied = false;         // the class has two C(const C&), neither the better: its copy is ambiguous
+    bool copyNonConstTied = false; // and two C(C&)
+    bool moveTied = false;         // and two C(C&&), or C(const C&&) where moveCtor is one
+    bool moveConstTied = false;    // and two C(const C&&)
+    // Whether the class declares one, whatever requires clauses its arguments satisfy: it has then no implicit one, nor the
+    // others that a declared one suppresses or deletes ([class.copy.ctor] 6, 8, [class.copy.assign] 2, 4).
+    bool copyCtorDeclared = false;
+    bool copyCtorConstDeclared = false; // a C(const C&)
+    bool moveCtorDeclared = false;
+    bool copyAssignDeclared = false;
+    bool moveAssignDeclared = false;
   };
   enum class TraitForm { Plain, Trivially, Nothrow };
 
-  // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`; 0 not.
-  int selfParameter(Decl* p, ClassDecl* def);
-  // Whether a parameter that selfParameter takes for the class names an instance of its template other than of
-  // (`const End<i32>&` in End<T>, for End<u8>): a copy or move one of that instance only, not of of's.
-  bool namesAnotherInstance(Decl* p, const Ty* of);
+  // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`, 5 `const C&&`; 0 not. The class by
+  // any name: its own, `This`, an alias. of: the instance of the class template def that it must be (`const End<i32>&` in
+  // End<T> is End<i32>'s own, no other instance's); null: the template as it is written.
+  int selfParameter(Decl* p, ClassDecl* def, const Ty* of = nullptr);
   // A constructor that is never a conversion: a default one (callable with no argument), a copy or a move one.
   bool neverConversion(FunctionDecl* f);
 
   // of: the class type def defines, whose arguments decide its members' requires clauses: one they fail is none of its
-  // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits).
-  // instance: the instance of def's template whose own special members are asked for, whatever their requires
-  // clauses: none whose parameter names another instance (namesAnotherInstance).
-  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr, const Ty* instance = nullptr);
-  // The destructor of class def's type `of`: the first whose requires clause its arguments satisfy (a prospective
-  // destructor is selected so, [class.dtor] 4), or null where it declares none. Until 2026-11-30 the traits took any
-  // destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
+  // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits), and of two
+  // alike that they satisfy, the more constrained is ([over.match.best.general] 2.6).
+  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr);
+  // GlobalScope::objectCopy. from: the class whose implicit or defaulted constructor makes the t, a base (isBase) or a member
+  // of it, and which reaches a constructor of t's class that is not public as a friend, or a protected one of its base
+  // (depth 0: the access is the walk's to judge).
+  GlobalScope::ObjectCopy objectCopy(const Ty* t, GlobalScope::Given given, std::string* why = nullptr, std::vector<const Ty*>* classes = nullptr,
+                                     ClassDecl* from = nullptr, bool isBase = false, int depth = 0);
+  // Whether each part of class or closure t (a base, a member, an alternative, a capture by value) that is given as partGiven
+  // says makes its copy: what an implicit constructor, or one `= default`, does. Null where one is not known here.
+  std::optional<bool> partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth);
+  // Whether the implicit copy constructor of class or closure t is T(const T&), as where each part's class has a copy
+  // constructor that takes a const object, or else T(T&) ([class.copy.ctor] 7).
+  bool implicitCopyTakesConst(const Ty* t, int depth = 0);
+  // What an implicit constructor makes t of: arrays as their element, references left out. False where one is not known here.
+  struct ObjectPart
+  {
+    GlobalScope::Given given(GlobalScope::Given whole) const { return GlobalScope::partGiven(whole, constant, member && (member->flags & DF_Mutable)); }
+
+    const Ty* type;     // no reference, no array, unqualified
+    bool constant;      // declared const
+    const Decl* member; // null: a base or a capture
+    const Ty* declared; // as it is declared
+  };
+  bool objectParts(const Ty* t, std::vector<ObjectPart>& out);
+  // Whether function f of a class, given a's arguments, is chosen over function g, which takes what it takes: f is the more
+  // constrained ([over.match.best.general] 2.6).
+  bool chosenByConstraints(FunctionDecl* f, FunctionDecl* g, const Subst& args);
+  // The destructor of class def's type `of`: of those whose requires clauses its arguments satisfy the most constrained (a
+  // prospective destructor is selected so, [class.dtor] 4), or null where it declares none. Until 2026-11-30 the traits took
+  // any destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
   // destructible, nor trivially copyable, silently (spec classes/constrained_special_members_of_a_class_template).
   FunctionDecl* eligibleDestructor(ClassDecl* def, const Ty* of);
 
@@ -415,6 +465,14 @@
   // private or protected one from t's class, a class nested in it or a friend; none: from outside.
   std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
                                             FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+  // The same of an object of t that presents itself as given (a const t: as a const object).
+  std::optional<bool> constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
+                                        FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+
+  // Whether a t, a class, is built from an object of it (or of a class derived from it) that presents itself as from (a
+  // reference for an lvalue and an xvalue): by its copy or move constructor, as from outside of the class. A `C(C&)` of its
+  // own takes an lvalue that is no const object ([over.ics.rank] 3.2.6).
+  std::optional<bool> constructibleFromObject(const Ty* t, const Ty* from);
 
   // A by-value parameter of class type param whose argument, of type arg (an lvalue reference for an lvalue, an rvalue
   // reference for an xvalue, the class for a prvalue), is copied or moved into it by a constructor C++ refuses there:
@@ -453,12 +511,12 @@
   // their types: what each was made from (the Walker's LambdaExpr).
   std::mutex closuresOfElementsMutex;
   std::unordered_map<const Ty*, GlobalScope::LambdaNames> closuresOfElements;
-  // The type that a closure holds of variable d captured by copy (init: an init-capture's initializer), as the walk of the
-  // function around the lambda left it: its declared type, or what its initializer or the lambda's body gives it. Null: untold.
-  const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names);
   // The variable `[symbol]` of lambda l captures: of those its body names (used, lambdaNames), else the
   // one local of the name declared before the lambda in the function around it; null if none or several.
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
+  // GlobalScope::capturedType, GlobalScope::capturedBindingType.
+  const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy);
+  const Ty* capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy);
   // GlobalScope::closureValueParts.
   std::optional<std::vector<GlobalScope::ClosurePart>> closureValueParts(const Ty* lambdaTy);
   // A closure's slots, its fields as the code generator lays them out in its order (Codegen/Lambdas.cpp, captureList):
@@ -552,6 +610,8 @@
   // subst: the arguments of the class template instance e is written in, whose constant parameters e may name (`T
   // value{Invalid}`).
   std::optional<bool> initializerNothrow(Expr* e, const Ty* part, const Subst* subst = nullptr);
+  // Whether evaluating the parameter's default argument for a call never throws, subst: the class's arguments.
+  std::optional<bool> defaultArgumentNothrow(ParamDecl* p, const Subst* subst);
   // initializerNothrow of a class part (or an array of classes): an aggregate's list member by
   // member (aggregateInitializerNothrow), else the constructor overload resolution chooses, noexcept
   // with scalar arguments to scalar parameters.
