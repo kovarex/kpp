@@ -4513,14 +4513,21 @@
     // floating value's is C's %f, six decimals (`0.100000`), where kpp's toString is the shortest
     // text (docs/stdlib/text.md), so toString(fixed(x, 6)), the fixed inside the call's own
     // parentheses; the rest's is toStringAsStd(x) (overrides/added/CommonUtil/ToStringAsStd.kpp),
-    // which picks among those by the type the compiler knows.
+    // which picks among those by the type the compiler knows. A call without `std::` is the library's too where a
+    // using-declaration, a using-directive or another namespace brings the name: where the rename has written
+    // `std::toString` for it. (Until 2026-12-24 only `std::to_string` was read: Blender's Mantaflow says `using
+    // std::to_string;`, and its scripts got a time step of 0.104166664 where C++ gives them 0.104167.)
     void stdToString(CallExpr* call)
     {
       if (in.c || call->args.size() != 1 || call->callee->kind != NodeKind::NameExpr)
         return;
       const QualifiedName& name = static_cast<NameExpr*>(call->callee)->name;
-      if (name.parts.size() != 2 || name.parts[0].symbol == UINT32_MAX || name.parts[1].symbol == UINT32_MAX ||
-          symbols.name(name.parts[0].symbol) != "std" || symbols.name(name.parts[1].symbol) != "to_string")
+      if (name.empty() || name.last().symbol == UINT32_MAX || symbols.name(name.last().symbol) != "to_string")
+        return;
+      uint32_t first = firstTokenOf(call->callee);
+      auto rename = std::find_if(edits.begin(), edits.end(),
+                                 [&](const Edit& e) { return e.offset == toks[first].offset && e.length && e.text == "std::toString"; });
+      if (rename == edits.end() && !(name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "std"))
         return;
       char kind = toStringKind(plainTypeOf(call->args[0]));
       if (kind == 'i')
@@ -4528,7 +4535,6 @@
         counts.add("std::to_string of an integer written toString(x)");
         return;
       }
-      uint32_t first = firstTokenOf(call->callee);
       uint32_t open = first;
       while (open < toks.size() && !toks[open].is(P::LParen))
         ++open;
@@ -4545,15 +4551,13 @@
         counts.add("std::to_string of a floating value written toString(fixed(x, 6))");
         return;
       }
-      // (the std:: rename's edit, `std::toString`, gets the game's name)
-      for (Edit& e : edits)
-        if (e.offset == toks[first].offset && e.length && e.text == "std::toString")
-        {
-          e.text = "toStringAsStd";
-          counts.add("std::to_string of a bool, char, enumeration or unknown type written toStringAsStd(x)");
-          return;
-        }
-      todo(toks[first].offset, "std::to_string without the std:: rename's edit");
+      if (rename == edits.end())
+      {
+        todo(toks[first].offset, "std::to_string without the std:: rename's edit");
+        return;
+      }
+      rename->text = "toStringAsStd"; // (the program's name for the library's)
+      counts.add("std::to_string of a bool, char, enumeration or unknown type written toStringAsStd(x)");
     }
     // C: whether the name at token i is a macro where it is used, the file's own object-like one, a header's the
     // conversion writes out or a function-like one: a call of it is the macro's, not of the C library's function of
