@@ -1,0 +1,73 @@
+// spec: [temp.variadic] 5, 10: a fold or an expansion whose pattern has a requires-expression asks it for each element, in a function, a constant, an if constexpr, a requires clause, a concept, a variable template and a class; clang's output
+// found by reading: until 2026-12-22 "a fold expression that expands no parameter pack" and "no constant"
+struct Has
+{
+  constexpr i32 f() const { return 1; }
+};
+struct Not {};
+
+template<typename... Ts> i32 branch()
+{
+  if constexpr ((requires(Ts x) { x.f(); } && ...))
+    return 1;
+  else
+    return 0;
+}
+template<typename... Ts> i32 count()
+{
+  constexpr i32 n = ((requires(Ts x) { x.f(); } ? 1 : 0) + ... + 0);
+  return n;
+}
+template<typename... Ts> requires (requires(Ts x) { x.f(); } && ...) i32 pick(Ts...) { return 1; }
+template<typename... Ts> i32 pick(Ts...) { return 0; }
+
+template<typename... Ts> constexpr bool all = (requires(Ts x) { x.f(); } && ...);
+template<typename... Ts> concept AllHave = (requires(Ts x) { x.f(); } && ...);
+template<typename... Ts> struct Every
+{
+  static constexpr i32 count = ((requires(Ts t) { t.f(); } ? 1 : 0) + ... + 0);
+  template<typename... Us> static constexpr i32 both() { return ((requires(Ts t, Us u) { t.f(); u.f(); } ? 1 : 0) + ... + 0); }
+};
+
+template<typename... As> i32 branchOf(As... args)
+{
+  (void)sizeof...(args);
+  if constexpr ((requires { args.f(); } && ...))
+    return 1;
+  else
+    return 0;
+}
+template<typename... As> i32 countOf(As... args) { return ((requires { args.f(); } ? 1 : 0) + ... + 0); }
+template<typename T, typename... Us> constexpr i32 beside(T t, Us... us) { return ((requires { t.f(); us.f(); } ? 1 : 0) + ... + 0); }
+template<typename... As> i32 inEach(As... args)
+{
+  i32 n = 0;
+  ([&] {
+    if constexpr (requires { args.f(); })
+      n = n * 10 + args.f();
+    else
+      n = n * 10 + 5;
+  }(), ...);
+  return n;
+}
+template<typename... Ts> i32 listed()
+{
+  i32 n = 0;
+  for (bool b : {requires(Ts x) { x.f(); }..., false})
+    n = n * 10 + i32(b) + 1;
+  return n;
+}
+template<typename... Ts> i32 adds() { return ((requires(Ts x) { x + 1; } ? 1 : 0) + ...) * 10 + i32((requires(Ts x) { x + 1; } || ...)); }
+
+i32 main()
+{
+  std::println(branch<Not, Has>(), branch<Has, Not>(), branch<Has, Has>(), branch<Not, Not>(), " ", count<Not, Has>(), count<Has, Not>(), count<Has, Has>(), count<Not, Not>());
+  std::println(pick(Not(), Has()), pick(Has(), Not()), pick(Has(), Has()), pick(Not(), Not()));
+  std::println(all<Not, Has>, " ", all<Has, Not>, " ", all<Has, Has>, " ", AllHave<Not, Has>, " ", AllHave<Has, Not>, " ", AllHave<Has, Has>);
+  std::println(Every<Has, Not, Has>::count, " ", Every<Not, Not>::count, " ", Every<Has, Not>::both<Has, Has>(), " ", Every<Has, Has>::both<Has, Has>());
+  std::println(branchOf(Not(), Has()), branchOf(Has(), Not()), branchOf(Has(), Has()), " ", countOf(Not(), Has()), countOf(Has(), Not()), countOf(Has(), Has()), countOf(Not(), Not()));
+  constexpr i32 n = beside(Has(), Has(), Not(), Has());
+  std::println(n, " ", beside(Not(), Has()), " ", inEach(Not(), Has()), " ", inEach(Has(), Not()), " ", inEach(Has(), Has()));
+  std::println(listed<Has, Not, Has>(), " ", listed<Not, Has>(), " ", adds<i32, Not, f32>(), " ", adds<Not, Has>());
+  return 0;
+}

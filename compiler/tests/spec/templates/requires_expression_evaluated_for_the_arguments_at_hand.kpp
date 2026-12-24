@@ -1,0 +1,50 @@
+// spec: [expr.prim.req.general] 1, 5: a requires-expression is a constant of the arguments it is evaluated for, wherever a constant is written: a default template argument, a template argument in a type, an alias and a base, an array's bound, a default argument, a noexcept-specifier, an enumerator, a member's initializer and a constant in a function; clang's output
+// found by reading (Blender's folds over what is no call): until 2026-12-22 `template<typename T, bool B = requires(T t) { t.f(); }>` had B false for every T, and so the argument, the bound and the noexcept-specifier, silently: their value was what a walk had left in the node, and none had walked it
+struct Has
+{
+  constexpr i32 f() const { return 1; }
+};
+struct Not {};
+
+template<bool B> struct Flag { static constexpr bool value = B; };
+template<typename T, bool B = requires(T t) { t.f(); }> struct Defaulted { static constexpr bool value = B; };
+template<typename T> struct Members
+{
+  Flag<requires(T t) { t.f(); }> flag;
+  i32 table[requires(T t) { t.f(); } ? 2 : 5];
+};
+template<typename T> using Asked = Flag<requires(T t) { t.f(); }>;
+template<typename T> struct Derived : Flag<requires(T t) { t.f(); }> {};
+template<typename T> struct Kept
+{
+  static constexpr bool has = requires(T t) { t.f(); };
+  enum { V = requires(T t) { t.f(); } ? 3 : 4 };
+};
+template<typename T> i32 defaulted(T, i32 v = requires(T t) { t.f(); } ? 6 : 7) { return v; }
+template<typename T> void quiet(T x) noexcept(requires { x.f(); }) { (void)x; }
+template<typename T, i32 N = requires(T t) { t.f(); } ? 8 : 9> i32 deduced(T) { return N; }
+
+template<typename T> i32 inside(T x)
+{
+  constexpr bool a = requires { x.f(); };
+  static constexpr bool b = requires(T t) { t.f(); };
+  enum { C = requires { x.f(); } ? 1 : 2 };
+  i32 table[requires { x.f(); } ? 3 : 4];
+  Flag<requires { x.f(); }> flag;
+  using Own = T;
+  using Other = Flag<requires(Own t) { t.f(); }>;
+  auto each = [&](auto y) { return i32(requires { y.f(); }) * 10 + i32(requires { x.f(); }) + i32(Flag<requires { y.f(); }>::value) * 100; };
+  return i32(a) * 1000000 + i32(b) * 100000 + i32(C) * 10000 + i32(sizeof(table)) * 100 + i32(flag.value) * 10 + i32(Other::value) + each(Has()) + each(Not());
+}
+
+i32 main()
+{
+  std::println(Defaulted<Has>::value, " ", Defaulted<Not>::value, " ", Defaulted<Has, false>::value);
+  std::println(Members<Has>().flag.value, " ", Members<Not>().flag.value, " ", sizeof(Members<Has>().table), " ", sizeof(Members<Not>().table));
+  std::println(Asked<Has>::value, " ", Asked<Not>::value, " ", Derived<Has>::value, " ", Derived<Not>::value);
+  std::println(Kept<Has>::has, " ", Kept<Not>::has, " ", i32(Kept<Has>::V), " ", i32(Kept<Not>::V));
+  std::println(defaulted(Has()), " ", defaulted(Not()), " ", deduced(Has()), " ", deduced(Not()));
+  std::println(noexcept(quiet(Has())), " ", noexcept(quiet(Not())), " ", inside(Has()), " ", inside(Not()));
+  std::println(Flag<requires(Has h) { h.f(); }>::value, " ", Defaulted<Flag<true>>::value);
+  return 0;
+}
