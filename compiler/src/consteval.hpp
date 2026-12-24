@@ -117,6 +117,10 @@ struct ConstHooks
   // reads (InitializerRead), a generic lambda's body that it runs for a call's arguments: what is wrong in it counts then, as in
   // an instance's function that the evaluation runs (ran).
   std::function<void(const void* copy)> used;
+  // What is evaluated is the data of a global or of a static local that needs no constant expression (none constexpr): there a
+  // pointer cast to another type is a value (ConstValue's Cast), in place before any startup code runs, as g++ and clang++
+  // have it.
+  bool data = false;
 };
 
 // The operator of a unary or binary expression (its op and isKeyword), `and`, `not` and `bitor`

@@ -32,6 +32,8 @@
 
     // layoutFailed: set when a layout the evaluation needs fails (it has reported itself).
     ConstHooks foldHooks(Node* at, bool& layoutFailed);
+    // The same for the data of a global or a static local (ConstHooks::data, where it needs no constant expression).
+    ConstHooks dataHooks(Node* at, bool& layoutFailed);
 
     // The initializer being evaluated is one C++ requires to be a constant (a constexpr variable's, a static
     // const integral member's in its class): the evaluation's mode is Required there, a signed overflow failing

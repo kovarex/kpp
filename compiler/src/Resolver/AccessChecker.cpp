@@ -3052,7 +3052,8 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
   }
   if (form != CastForm::Reinterpret)
     constTemporary(operand, v); // (`(void)make()`)
-  return constConverted(v, t);
+  std::optional<ConstValue> made = constConverted(v, t);
+  return made ? made : constCastPointer(*v, t);
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool
