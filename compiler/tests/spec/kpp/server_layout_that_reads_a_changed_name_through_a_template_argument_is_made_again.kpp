@@ -1,0 +1,563 @@
+// spec: a class template's instance is laid out anew when what its members' types read of its argument alone changes: what
+// `decltype(T::made())` is, an alias of T, a function that a requires-expression asks for, whether T is trivially destructible, a name
+// that T finds in its base. Until 2026-12-23 the instance kept its size and its members' places, silently wrong code.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 8 8 8 8 8 23456 4
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: a function gives another type
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 16 8 8 8 8 23456 4
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i32;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: an alias of another type
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 16 16 8 8 8 23456 8
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: a function that a requires-expression asks for
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 16 16 16 8 8 23456 8
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+  void hidden() const {}
+
+  i32 value = 3;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: a data member with a destructor
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 16 16 16 16 8 23456 8
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+  void hidden() const {}
+
+  i32 value = 3;
+  std::String name;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: an alias nearer than the base's
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 16 16 16 16 16 23456 8
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i64;
+  using Weight = i64;
+  static i64 made() { return 1; }
+  void hidden() const {}
+
+  i32 value = 3;
+  std::String name;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", sizeof(Made<Item>), " ", sizeof(Named<Item>), " ", sizeof(Asked<Item>), " ", sizeof(Destroyed<Item>), " ",
+               sizeof(Based<Item>), " ", last(Made<Item>(), Named<Item>(), Asked<Item>(), Destroyed<Item>(), Based<Item>()), " ",
+               Named<Item>().size());
+  return 0;
+}
+// expect: 8 8 8 8 8 23456 4
+//--- file: item.kpp
+struct Thing
+{
+  using Weight = i32;
+};
+struct Item : public Thing
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: holders.kpp
+template<bool WIDE>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename X>
+struct Held
+{
+  X held = 1;
+};
+
+// Each reads Item through T alone.
+template<typename T>
+struct Made
+{
+  decltype(T::made()) one = 1;
+  i32 last = 2;
+};
+template<typename T>
+struct Named
+{
+  i32 size() const { return i32(sizeof(This::shared)); }
+
+  static inline typename T::Count shared = 1;
+  typename T::Count one = 1;
+  i32 last = 3;
+};
+template<typename T>
+struct Asked
+{
+  typename Pick<HIDES<T>>::Type one = 1;
+  i32 last = 4;
+};
+template<typename T>
+struct Destroyed
+{
+  typename Pick<!std::isTriviallyDestructible<T>>::Type one = 1;
+  i32 last = 5;
+};
+template<typename T>
+struct Based : public Held<typename T::Weight>
+{
+  i32 last = 6;
+};
+//--- file: last.kpp
+i32 last(const Made<Item>& made, const Named<Item>& named, const Asked<Item>& asked, const Destroyed<Item>& destroyed,
+         const Based<Item>& based)
+{
+  return made.last * 10000 + named.last * 1000 + asked.last * 100 + destroyed.last * 10 + based.last;
+}

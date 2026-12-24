@@ -720,6 +720,11 @@ auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, cons
 // substitution gives its pattern alone: `u8 bytes[sizeof(n)]` and `static_assert(sizeof(n) == 4)` in it were "no constant".
 auto GlobalScope::Impl::sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const TypeContext& ctx, int depth) -> const Ty*
 {
+  // `sizeof(buffer<5>)`: a variable template's for these arguments. (Until 2026-12-23 constExpr alone took it so, and the walk of the
+  // function that measures one read nothing of its type: spec kpp/server_variable_template_s_type_reads_a_changed_name.)
+  if (d->kind == NodeKind::VariableDecl && !d->templateParams.empty() && named->name.last().hasTemplateArgs)
+    return variableTemplateType(static_cast<VariableDecl*>(d), named->name.last(), ctx, nullptr,
+                                subst == ctx.subst || subst == substOf(d, ctx) ? nullptr : subst);
   if (const Ty* among = typeAmongItsOwn(d, ctx, subst, depth))
     return among;
   const Ty* t = declaredTypeOf(d, subst, depth);

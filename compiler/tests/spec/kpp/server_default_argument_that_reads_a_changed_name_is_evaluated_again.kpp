@@ -1,0 +1,179 @@
+// spec: a function that leaves a default argument out holds its value, so an edit of what the default reads, `decltype(T::made())`, has the
+// function's code made again, though it names nothing of the edit itself. Until 2026-12-23 it kept the old value, silently.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", shelfSize(), " ", twice(), " ", boxWidth(), " ", itemWidth(), " ", ownWidth(), " ", lambdaWidth());
+  return 0;
+}
+// expect: 4 8 4 4 4 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+template<typename T>
+struct Shelf
+{
+  i32 size(i32 n = i32(sizeof(decltype(T::made())))) const { return n; }
+  i32 twice() const { return this.size() * 2; }
+};
+template<typename T>
+struct Box
+{
+  Box(i32 width = i32(sizeof(typename T::Count))) : width(width) {}
+
+  i32 width;
+};
+template<typename T>
+i32 widthFor(i32 n = i32(sizeof(decltype(T::made())))) { return n; }
+i32 width(i32 n = i32(sizeof(decltype(Item::made())))) { return n; }
+i32 lambdaWidth()
+{
+  auto of = [](i32 n = i32(sizeof(decltype(Item::made())))) -> i32 { return n; };
+  return of();
+}
+//--- file: callers.kpp
+// (each leaves the argument out, and names nothing that changes)
+i32 shelfSize() { return Shelf<Item>().size(); }
+i32 twice() { return Shelf<Item>().twice(); }
+i32 boxWidth() { return Box<Item>().width; }
+i32 itemWidth() { return widthFor<Item>(); }
+i32 ownWidth() { return width(); }
+//--- step: a function gives another type
+i32 main()
+{
+  std::println("", shelfSize(), " ", twice(), " ", boxWidth(), " ", itemWidth(), " ", ownWidth(), " ", lambdaWidth());
+  return 0;
+}
+// expect: 8 16 4 8 8 8
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+template<typename T>
+struct Shelf
+{
+  i32 size(i32 n = i32(sizeof(decltype(T::made())))) const { return n; }
+  i32 twice() const { return this.size() * 2; }
+};
+template<typename T>
+struct Box
+{
+  Box(i32 width = i32(sizeof(typename T::Count))) : width(width) {}
+
+  i32 width;
+};
+template<typename T>
+i32 widthFor(i32 n = i32(sizeof(decltype(T::made())))) { return n; }
+i32 width(i32 n = i32(sizeof(decltype(Item::made())))) { return n; }
+i32 lambdaWidth()
+{
+  auto of = [](i32 n = i32(sizeof(decltype(Item::made())))) -> i32 { return n; };
+  return of();
+}
+//--- file: callers.kpp
+// (each leaves the argument out, and names nothing that changes)
+i32 shelfSize() { return Shelf<Item>().size(); }
+i32 twice() { return Shelf<Item>().twice(); }
+i32 boxWidth() { return Box<Item>().width; }
+i32 itemWidth() { return widthFor<Item>(); }
+i32 ownWidth() { return width(); }
+//--- step: an alias of another type
+i32 main()
+{
+  std::println("", shelfSize(), " ", twice(), " ", boxWidth(), " ", itemWidth(), " ", ownWidth(), " ", lambdaWidth());
+  return 0;
+}
+// expect: 8 16 8 8 8 8
+//--- file: item.kpp
+struct Item
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+template<typename T>
+struct Shelf
+{
+  i32 size(i32 n = i32(sizeof(decltype(T::made())))) const { return n; }
+  i32 twice() const { return this.size() * 2; }
+};
+template<typename T>
+struct Box
+{
+  Box(i32 width = i32(sizeof(typename T::Count))) : width(width) {}
+
+  i32 width;
+};
+template<typename T>
+i32 widthFor(i32 n = i32(sizeof(decltype(T::made())))) { return n; }
+i32 width(i32 n = i32(sizeof(decltype(Item::made())))) { return n; }
+i32 lambdaWidth()
+{
+  auto of = [](i32 n = i32(sizeof(decltype(Item::made())))) -> i32 { return n; };
+  return of();
+}
+//--- file: callers.kpp
+// (each leaves the argument out, and names nothing that changes)
+i32 shelfSize() { return Shelf<Item>().size(); }
+i32 twice() { return Shelf<Item>().twice(); }
+i32 boxWidth() { return Box<Item>().width; }
+i32 itemWidth() { return widthFor<Item>(); }
+i32 ownWidth() { return width(); }
+//--- step: as it was
+i32 main()
+{
+  std::println("", shelfSize(), " ", twice(), " ", boxWidth(), " ", itemWidth(), " ", ownWidth(), " ", lambdaWidth());
+  return 0;
+}
+// expect: 4 8 4 4 4 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+template<typename T>
+struct Shelf
+{
+  i32 size(i32 n = i32(sizeof(decltype(T::made())))) const { return n; }
+  i32 twice() const { return this.size() * 2; }
+};
+template<typename T>
+struct Box
+{
+  Box(i32 width = i32(sizeof(typename T::Count))) : width(width) {}
+
+  i32 width;
+};
+template<typename T>
+i32 widthFor(i32 n = i32(sizeof(decltype(T::made())))) { return n; }
+i32 width(i32 n = i32(sizeof(decltype(Item::made())))) { return n; }
+i32 lambdaWidth()
+{
+  auto of = [](i32 n = i32(sizeof(decltype(Item::made())))) -> i32 { return n; };
+  return of();
+}
+//--- file: callers.kpp
+// (each leaves the argument out, and names nothing that changes)
+i32 shelfSize() { return Shelf<Item>().size(); }
+i32 twice() { return Shelf<Item>().twice(); }
+i32 boxWidth() { return Box<Item>().width; }
+i32 itemWidth() { return widthFor<Item>(); }
+i32 ownWidth() { return width(); }

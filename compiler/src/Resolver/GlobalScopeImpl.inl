@@ -1767,6 +1767,13 @@
   // value after an edit of Header, silently, in a switch, a template's argument, an array's bound.
   std::mutex enumerationReadsMutex;
   std::unordered_map<const EnumDecl*, std::set<CollectedUse>> enumerationReads; // (under enumerationReadsMutex)
+  // Whether a type or an expression of a declaration holds what its walk types or resolves (a decltype, a value's name, a call): whoever
+  // asks for its value takes the walk's answer. And whether a class's bases or its alignment do.
+  static bool typedByAWalk(Node* n);
+  static bool headerFromWalk(const ClassDecl* c);
+  // What codegen's layouts read, by their classes (GlobalScope::LayoutRecord), in a compile server.
+  std::mutex layoutRecordsMutex;
+  std::unordered_map<const Ty*, std::unique_ptr<Dependencies>> layoutRecords;
   // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads), and the bodies it
   // ran (ranForKept): the layouts are kept, codegen's and the evaluator's, so an edit of one is built from scratch.
   std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)

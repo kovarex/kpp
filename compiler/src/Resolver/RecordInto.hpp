@@ -46,3 +46,13 @@ struct RecordInto
   const void* savedReporting = nullptr;
   RecordInto& operator=(const RecordInto&) = delete;
 };
+
+// Records what the enclosed work reads into a list that is no unit's: its errors stay the unit's around it, or no unit's.
+struct RecordReads : RecordInto
+{
+  explicit RecordReads(Dependencies* into) : RecordInto(into)
+  {
+    if (recordingDependencies)
+      reportingUnit = savedReporting;
+  }
+};

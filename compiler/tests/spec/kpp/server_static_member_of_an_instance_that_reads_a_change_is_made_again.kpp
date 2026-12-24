@@ -1,0 +1,152 @@
+// spec: a static data member of a class template's instance has its value again when what its initializer reads of the argument changes:
+// constant data, one built at the program's start, one with a destructor, one defined outside its class. Until 2026-12-23 it kept
+// the old value, silently, where no function that names it was edited.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", total(0), " ", total(1), " ", Shelf<Item>::started, " ", Shelf<Item>::name, " ", Shelf<Item>::outside, " ", *Shelf<Item>::at);
+  return 0;
+}
+// expect: 404 401 4 xxxx 4 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+i32 counted = 0;
+i32 count(i32 n)
+{
+  counted += n;
+  return counted;
+}
+template<typename T>
+struct Shelf
+{
+  static inline i32 size = i32(sizeof(typename T::Count));
+  static constexpr i32 SIZES[2] = {i32(sizeof(decltype(T::made()))), 1};
+  static inline i32 started = count(i32(sizeof(typename T::Count))); // built at the program's start
+  static inline std::String name = std::String(sizeof(typename T::Count), 'x'); // destroyed at its end too
+  static i32 outside;
+  static inline const i32* at = &This::size;
+};
+template<typename T>
+i32 Shelf<T>::outside = i32(sizeof(decltype(T::made())));
+//--- file: total.kpp
+// (names the members, and reads nothing of Item)
+i32 total(i32 at) { return Shelf<Item>::size * 100 + Shelf<Item>::SIZES[at]; }
+//--- step: a function gives another type
+i32 main()
+{
+  std::println("", total(0), " ", total(1), " ", Shelf<Item>::started, " ", Shelf<Item>::name, " ", Shelf<Item>::outside, " ", *Shelf<Item>::at);
+  return 0;
+}
+// expect: 408 401 4 xxxx 8 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+i32 counted = 0;
+i32 count(i32 n)
+{
+  counted += n;
+  return counted;
+}
+template<typename T>
+struct Shelf
+{
+  static inline i32 size = i32(sizeof(typename T::Count));
+  static constexpr i32 SIZES[2] = {i32(sizeof(decltype(T::made()))), 1};
+  static inline i32 started = count(i32(sizeof(typename T::Count))); // built at the program's start
+  static inline std::String name = std::String(sizeof(typename T::Count), 'x'); // destroyed at its end too
+  static i32 outside;
+  static inline const i32* at = &This::size;
+};
+template<typename T>
+i32 Shelf<T>::outside = i32(sizeof(decltype(T::made())));
+//--- file: total.kpp
+// (names the members, and reads nothing of Item)
+i32 total(i32 at) { return Shelf<Item>::size * 100 + Shelf<Item>::SIZES[at]; }
+//--- step: an alias of another type
+i32 main()
+{
+  std::println("", total(0), " ", total(1), " ", Shelf<Item>::started, " ", Shelf<Item>::name, " ", Shelf<Item>::outside, " ", *Shelf<Item>::at);
+  return 0;
+}
+// expect: 808 801 8 xxxxxxxx 8 8
+//--- file: item.kpp
+struct Item
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+i32 counted = 0;
+i32 count(i32 n)
+{
+  counted += n;
+  return counted;
+}
+template<typename T>
+struct Shelf
+{
+  static inline i32 size = i32(sizeof(typename T::Count));
+  static constexpr i32 SIZES[2] = {i32(sizeof(decltype(T::made()))), 1};
+  static inline i32 started = count(i32(sizeof(typename T::Count))); // built at the program's start
+  static inline std::String name = std::String(sizeof(typename T::Count), 'x'); // destroyed at its end too
+  static i32 outside;
+  static inline const i32* at = &This::size;
+};
+template<typename T>
+i32 Shelf<T>::outside = i32(sizeof(decltype(T::made())));
+//--- file: total.kpp
+// (names the members, and reads nothing of Item)
+i32 total(i32 at) { return Shelf<Item>::size * 100 + Shelf<Item>::SIZES[at]; }
+//--- step: as it was
+i32 main()
+{
+  std::println("", total(0), " ", total(1), " ", Shelf<Item>::started, " ", Shelf<Item>::name, " ", Shelf<Item>::outside, " ", *Shelf<Item>::at);
+  return 0;
+}
+// expect: 404 401 4 xxxx 4 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: shelf.kpp
+i32 counted = 0;
+i32 count(i32 n)
+{
+  counted += n;
+  return counted;
+}
+template<typename T>
+struct Shelf
+{
+  static inline i32 size = i32(sizeof(typename T::Count));
+  static constexpr i32 SIZES[2] = {i32(sizeof(decltype(T::made()))), 1};
+  static inline i32 started = count(i32(sizeof(typename T::Count))); // built at the program's start
+  static inline std::String name = std::String(sizeof(typename T::Count), 'x'); // destroyed at its end too
+  static i32 outside;
+  static inline const i32* at = &This::size;
+};
+template<typename T>
+i32 Shelf<T>::outside = i32(sizeof(decltype(T::made())));
+//--- file: total.kpp
+// (names the members, and reads nothing of Item)
+i32 total(i32 at) { return Shelf<Item>::size * 100 + Shelf<Item>::SIZES[at]; }

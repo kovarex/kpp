@@ -75,6 +75,9 @@
     // The classes whose data members an incremental build changed (step 4's layout edits): codegen
     // lays them out again (rebuildLLVM).
     std::vector<const Decl*> changedLayouts;
+    // The class templates' instances whose layouts read a changed name through their arguments (GlobalScope::LayoutRecord):
+    // laid out again too.
+    std::vector<const Ty*> readingLayouts;
     // The templates of the instances an incremental build checked again or took out (they read a
     // change: recheckInstancesOf): codegen emits their instances again.
     std::vector<const Decl*> instancesOf;

@@ -1452,6 +1452,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     DefaultArgumentScope scope(*this, at, f->file);
     if (value->kind == NodeKind::CallerExpr)
       return "ptr " + callerSiteLocation(pt);
+    noteDefault(pd);
     // Names in it are the callee's (`Limits<ModifierValueType>::max()` with the class's
     // `using ModifierValueType = double;`), not those of the caller's scope.
     Restore<Decl*> contextRestore(initializerOf);

@@ -549,53 +549,57 @@ initializer as it is now, a class template's static member's under its instance'
 edit moved, the layouts that changed and what used them. A layout holding a changed one is laid out again, and so is
 one whose members' types measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`, `u8
 raw[sizeof(T)]`, an `alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not laid
-out counts as changed when the front end's layout of it is or holds a changed class. A polymorphic class laid out
-again makes its tables anew, and the thunk of a pointer to one of its virtual member functions, made once for the
-program to call through a slot of its table, is made anew with them; a class made again under its name (a function
-template's local class, its instance checked again) takes the old class's tables out of the modules, where its own go
-in. The functions that destroy, copy, move and assign an object part by part, written once for the program (of a class
-of more than eight parts copied by calls, of a typed union of more than two alternatives), go with the layout too, and
-their next use makes them anew. A variable that an edit took out, or whose initializer it changed, goes with the
-functions that build and destroy it, and its first use, or the program's start, makes it anew, constant data or built
-there, as a build from scratch does. One that only code that names it defines (a constant, its address taken) goes
-with its last use. A constant defined as data whose value changed as a function it ran did has its definition made
-again in the shared declarations, and the modules are assembled again with it; it keeps the types whose layouts its
-evaluation measured (a size, an alignment, a member's offset), and is evaluated again when one of those layouts
-changed, as when a body it ran was edited. Once everything is emitted, every static_assert on a class's size or
-alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch checks them: a
-layout may have changed, and a walk done again may have met a new one. The class instances' own (an assert in a class
-template's body on its argument's size) are met again first, by the instances there are now, none made of a class, an
-enumeration or a closure that an edit took out (a class made again under its name, an edited body's old closure, whose
-name the new one has). Two instances that print alike (`Box<one::Local>`, one in each of two instances of a function
-template `one`) are told apart by their arguments. An edit that changes nothing an instance's check reads (a body's,
-one that only drops the instances its old closures made) checks only the instances made since; the server's log says
-how many a build checked ("checks: N class instance(s) checked"). An error that the check of an instance finds is the
-instance's, and is looked for again after each edit until there is none. No walk records which instances it looks into
-by a name alone (`typename Box<i32>::Type`), so whether an edit took the last use of one away is known only of those
-that a walk asks for, itself or through other instances: when any other fails its check (nothing made it, or only the
-check of another did), the program is made from scratch, which decides it. A concept and a using-declaration have no
-code: one whose walk read a changed name or an edited function's name changes nothing in codegen. A declaration
-without a body whose walk read a changed name (a member function's reads its bases' members) has its definition
-emitted again, and none when it is never defined. Its default arguments are held by the callers that leave them out: a
-literal, or an enumerator whose enumeration's values up to it are literals, is compared once the walks are done, and
-when its walk decided what it decided before, of a parameter of an arithmetic, pointer or enumeration type, it is the
-constant it was. A function made on demand (an instance, a defaulted function) that no text reaches any more, its last
-call edited out, is dropped with what only it named, since a build from scratch would not make it; so is a helper
-written once for the program (Windows' `kpp_destroy_unwinding`, which destroys an object whose destructor may throw
-while an exception unwinds) that no text names any more, and so is a global made on demand (a static member of a class
-template's instance, a variable template's object), with the functions that build and destroy it. One made for an
-edited function's lambda (`FunctionOnHeap<closure>::operations`) goes with the old closure, and the first use of the
-new closure's, which has the same name, makes it anew. So does an instance whose template argument is a function that
-the edit gave another signature (`applied<&twice>`), whose name spells the argument alike. What the emission adds to
-the shared declarations, which every module takes its share of (the first use of such a global, of a string that one
-names, of a C function or of a type, the type of a closure that captures other variables now), goes into their text
-where a build from scratch has it, and the modules that define it or hold what changed are assembled again. Then it
-assembles again only the modules whose definitions changed, and the back end compiles only those whose text is new. A
-field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its number in its class's
-struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`): after a data
-member is added, the code that reaches only fields that kept their offsets is the text it was, and so is a module that
-holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug modules
-compiled again).
+out counts as changed when the front end's layout of it is or holds a changed class. What the members' types of a
+class template's instance read through its arguments (`decltype(T::make()) n;`, an alias or a trait of T, a
+requires-expression that asks for a function of T) is recorded with its layout too, and a change of any of it has the
+instance laid out again. A polymorphic class laid out again makes its tables anew, and the thunk of a pointer to one
+of its virtual member functions, made once for the program to call through a slot of its table, is made anew with
+them; a class made again under its name (a function template's local class, its instance checked again) takes the old
+class's tables out of the modules, where its own go in. The functions that destroy, copy, move and assign an object
+part by part, written once for the program (of a class of more than eight parts copied by calls, of a typed union of
+more than two alternatives), go with the layout too, and their next use makes them anew. A variable that an edit took
+out, or whose initializer it changed, goes with the functions that build and destroy it, and its first use, or the
+program's start, makes it anew, constant data or built there, as a build from scratch does. One that only code that
+names it defines (a constant, its address taken) goes with its last use. A constant defined as data whose value
+changed as a function it ran did has its definition made again in the shared declarations, and the modules are
+assembled again with it; it keeps the types whose layouts its evaluation measured (a size, an alignment, a member's
+offset), and is evaluated again when one of those layouts changed, as when a body it ran was edited. Once everything
+is emitted, every static_assert on a class's size or alignment, which the checker leaves to codegen's layouts, is
+checked again, as a build from scratch checks them: a layout may have changed, and a walk done again may have met a
+new one. The class instances' own (an assert in a class template's body on its argument's size) are met again first,
+by the instances there are now, none made of a class, an enumeration or a closure that an edit took out (a class made
+again under its name, an edited body's old closure, whose name the new one has). Two instances that print alike
+(`Box<one::Local>`, one in each of two instances of a function template `one`) are told apart by their arguments. An
+edit that changes nothing an instance's check reads (a body's, one that only drops the instances its old closures
+made) checks only the instances made since; the server's log says how many a build checked ("checks: N class
+instance(s) checked"). An error that the check of an instance finds is the instance's, and is looked for again after
+each edit until there is none. No walk records which instances it looks into by a name alone (`typename
+Box<i32>::Type`), so whether an edit took the last use of one away is known only of those that a walk asks for, itself
+or through other instances: when any other fails its check (nothing made it, or only the check of another did), the
+program is made from scratch, which decides it. A concept and a using-declaration have no code: one whose walk read a
+changed name or an edited function's name changes nothing in codegen. A declaration without a body whose walk read a
+changed name (a member function's reads its bases' members) has its definition emitted again, and none when it is
+never defined. Its default arguments are held by the callers that leave them out: a literal, or an enumerator whose
+enumeration's values up to it are literals, is compared once the walks are done, and when its walk decided what it
+decided before, of a parameter of an arithmetic, pointer or enumeration type, it is the constant it was. A call that
+leaves out an argument of a function defined with its declaration notes the default it holds, any but a literal, and
+its code is emitted again when the walk of that function read a change. A function made on demand (an instance, a
+defaulted function) that no text reaches any more, its last call edited out, is dropped with what only it named, since
+a build from scratch would not make it; so is a helper written once for the program (Windows' `kpp_destroy_unwinding`,
+which destroys an object whose destructor may throw while an exception unwinds) that no text names any more, and so is
+a global made on demand (a static member of a class template's instance, a variable template's object), with the
+functions that build and destroy it. One made for an edited function's lambda (`FunctionOnHeap<closure>::operations`)
+goes with the old closure, and the first use of the new closure's, which has the same name, makes it anew. So does an
+instance whose template argument is a function that the edit gave another signature (`applied<&twice>`), whose name
+spells the argument alike. What the emission adds to the shared declarations, which every module takes its share of
+(the first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
+captures other variables now), goes into their text where a build from scratch has it, and the modules that define it
+or hold what changed are assembled again. Then it assembles again only the modules whose definitions changed, and the
+back end compiles only those whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8,
+ptr %p, i64 16`), not its number in its class's struct type, so code names a class's type to reach its fields no more
+(`StructInfo::fieldOffsets`): after a data member is added, the code that reaches only fields that kept their offsets
+is the text it was, and so is a module that holds no other (the game's Inserter given a data member in the middle of
+its others: 16 of its 33 debug modules compiled again).
 
 To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
 that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and
@@ -658,25 +662,24 @@ is the one codegen kept: it stays as it was, its layout and debug definition wit
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
 file), a C variable, or an enumeration's list of values or its count as an object, is used first, a constant global
-(no constructor to emit again) of a class template, or whose new definition names what the old one did not (a new
-string literal) or is built at startup now (the function its initializer calls reads a global that is), read an edited
-function or constant, a global built at startup whose initializer, which read an edited function, is a constant now
-(its readers fold it), an enumeration with a value computed by code (`Front = start()`) read an edited function (the
-code that uses its values holds them as numbers; one whose values are all written as numbers has its own functions
-emitted again), a declaration whose walk read a changed name has a default argument that is no literal or enumerator
-deciding what it decided before (its callers hold its value), a function's declared type read a name the edit changed
-and a name codegen gave it or an instance of it is another now (a class added nearer than the typedef its parameter's
-type names: its callers' calls name it by that name), a module's object is missing or was written by another build,
-the last build generated no code and changed what codegen does not follow, a static_assert on a class's size or
-alignment fails (an error of no function's), or the rebuild declines a change it cannot follow alone (a member
-function made for an edited function's lambda that can be a virtual function's slot (not static, a constructor or a
-member function template's instance) of a polymorphic class whose layout stays, as its vtable names it, a class an
-edit took out and made again under its name whose exception type information was made (thrown or caught, or a pointer
-to it: the handlers read its public bases there), an error's note at a statement an edit replaced, an instance with an
-error that no text reaches now, an error or a warning in an instance's copy that nothing uses now, a function whose
-definition an edit took out while its declaration stays and that a text still calls, a lambda's closure kept with the
-body it is written in whose captures are of other types now, its own type the same (`[v = this.reading]` once the
-member is an i64), a `--coverage` build).
+(no constructor to emit again) whose new definition names what the old one did not (a new string literal) or is built
+at startup now (the function its initializer calls reads a global that is), read an edited function or constant, a
+global built at startup whose initializer, which read an edited function, is a constant now (its readers fold it), an
+enumeration with a value computed by code (`Front = start()`) read an edited function (the code that uses its values
+holds them as numbers; one whose values are all written as numbers has its own functions emitted again), a declaration
+whose walk read a changed name has a default argument that is no literal or enumerator deciding what it decided before
+(its callers hold its value), a function's declared type read a name the edit changed and a name codegen gave it or an
+instance of it is another now (a class added nearer than the typedef its parameter's type names: its callers' calls
+name it by that name), a module's object is missing or was written by another build, the last build generated no code
+and changed what codegen does not follow, a static_assert on a class's size or alignment fails (an error of no
+function's), or the rebuild declines a change it cannot follow alone (a member function made for an edited function's
+lambda that can be a virtual function's slot (not static, a constructor or a member function template's instance) of a
+polymorphic class whose layout stays, as its vtable names it, a class an edit took out and made again under its name
+whose exception type information was made (thrown or caught, or a pointer to it: the handlers read its public bases
+there), an error's note at a statement an edit replaced, an instance with an error that no text reaches now, an error
+or a warning in an instance's copy that nothing uses now, a function whose definition an edit took out while its
+declaration stays and that a text still calls, a lambda's closure kept with the body it is written in whose captures
+are of other types now, its own type the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

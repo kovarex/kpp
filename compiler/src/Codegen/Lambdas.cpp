@@ -1691,6 +1691,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
       append(argText, ", ptr ", callerSiteLocation(pt));
       continue;
     }
+    noteDefault(pd);
     if (genericBody)
       args = instanceArgs;
     OwnNodes own(*this);

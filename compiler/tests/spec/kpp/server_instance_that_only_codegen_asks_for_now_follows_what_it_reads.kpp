@@ -1,0 +1,875 @@
+// spec: `tank.end()` taken out of the code while a range-based for loop, whose code asks for it too, stays: an edit of what it reads (a
+// default argument that it leaves out, a function that its requires-expression asks for) is followed in it. Until 2026-12-23 the loop's
+// went on as they were, silently wrong code until a build from scratch, and one that calls a local class's method did not link.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank), " ", tank.end() - tank.begin());
+  return 0;
+}
+// expect: 3 2
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the loop alone
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: another default argument
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 15
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 0) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: as it was
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: a function that the loop asks for
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+  bool hidden() const { return this.value > 3; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: and without it
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the call again
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank), " ", tank.end() - tank.begin());
+  return 0;
+}
+// expect: 3 2
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the call, with another default argument
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank), " ", tank.end() - tank.begin());
+  return 0;
+}
+// expect: 15 5
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 0) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the loop alone again
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 15
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 0) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the default argument as it was
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: nothing that asks for it
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 1
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  sum += tank.begin()->value;
+  return sum;
+}
+//--- step: the loop put in again
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank));
+  return 0;
+}
+// expect: 3
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}
+//--- step: the call beside it
+i32 main()
+{
+  Tank<Item> tank;
+  for (i32 i = 1; i < 6; ++i)
+    tank.add(Item(i));
+  std::println("", total(tank), " ", tank.end() - tank.begin());
+  return 0;
+}
+// expect: 3 2
+//--- file: item.kpp
+struct Item
+{
+  // How many of count things are left.
+  static i32 left(i32 count, i32 less = 1) { return count - less; }
+
+  i32 value = 0;
+};
+//--- file: tank.kpp
+template<typename T>
+i32 leftOf(i32 count) { return T::left(count); }
+
+// Counts one less than it was given when it is copied, as T says.
+template<typename T>
+struct Copied
+{
+  Copied(i32 count) : count(count) {}
+  Copied(const Copied& other) : count(T::left(other.count)) {}
+  ~Copied() {}
+
+  i32 count;
+};
+
+template<typename T>
+class Tank
+{
+public:
+  void add(const T& t) { this.items[this.count++] = t; }
+  const T* begin() const { return &this.items[0]; }
+  const T* end() const
+  {
+    struct Last
+    {
+      i32 of(i32 count) const { return T::left(count); }
+    };
+    auto other = [](auto count) { return leftOf<T>(count); };
+    const Copied<T> given(Last().of(this.count));
+    const Copied<T> copied(given);
+    i32 last = other(copied.count);
+    if constexpr (requires (const T& t) { t.hidden(); })
+      while (last > 0 && this.items[last - 1].hidden())
+        --last;
+    return &this.items[0] + last;
+  }
+
+private:
+  T items[8] = {};
+  i32 count = 0;
+};
+//--- file: total.kpp
+i32 total(const Tank<Item>& tank)
+{
+  i32 sum = 0;
+  for (const Item& item : tank)
+    sum += item.value;
+  return sum;
+}

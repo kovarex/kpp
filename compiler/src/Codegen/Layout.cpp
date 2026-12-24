@@ -611,8 +611,12 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
 {
   GlobalScope::LayoutReads layoutReads; // (a constant its bit-fields' widths or alignments read: its edit is a build from scratch)
   std::optional<GlobalScope::MeasuredLayouts> measured; // (the layouts its members' types measured: a server's)
+  std::optional<GlobalScope::LayoutRecord> record; // (what it reads: a server's too)
   if (GlobalScope::recordsDependencies())
+  {
     measured.emplace(info.measured);
+    record.emplace(global, key);
+  }
   if (isLambda(key))
   {
     // A closure as a class, the base of one (the overload-set idiom's `struct Overload : Ts...` given

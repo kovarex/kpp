@@ -214,6 +214,8 @@ void addEditPieces(CodegenSession& session, const std::vector<std::string>& path
 // classes whose data members changed (non-template ones): their layouts and those holding them are
 // laid out again, and every function that used one of them is emitted again (declined for a
 // polymorphic one, or one a destructor helper, a descriptor, a global or a lambda's capture holds).
+// readingLayouts: the instances of class templates whose layouts read a changed name through their arguments
+// (GlobalScope::LayoutRecord): laid out again as those are, and no other instance of their templates.
 // instancesOf: templates one of whose instances read a change (the resolver checked it again or
 // took it out): all their instances, and the functions that inlined one, are emitted again.
 // replaced: the bodies the edit replaced (changedBodies holds their readers too): only their lambdas' closures are new types, so
@@ -257,8 +259,9 @@ struct MovedPositions
 CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
-                          const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedGlobals,
-                          const std::vector<const Decl*>& addedGlobals, const std::vector<const Decl*>& changedEnums,
-                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules = true,
+                          const std::vector<const Decl*>& changedLayouts, const std::vector<const Ty*>& readingLayouts,
+                          const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
+                          const std::vector<const Decl*>& removedGlobals, const std::vector<const Decl*>& addedGlobals,
+                          const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                          bool assembleModules = true,
                           ModuleForm form = ModuleForm::Text);

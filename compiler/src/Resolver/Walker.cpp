@@ -22026,6 +22026,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             walkTemplateArgument(a);
             checkDeclaredAccess(c->parent, a);
           }
+      // What this walk types or resolves in the bases and the alignment (`: public Held<decltype(make())>`) is what whoever asks for
+      // them takes, reading nothing itself: the scope's relations read it too, whose change is built from scratch. (Until 2026-12-23
+      // nothing recorded it, and the class kept its old base after an edit of make's result, silently.)
+      if (clauses && recordingDependencies && !probing && c->ownScope && Impl::headerFromWalk(c))
+      {
+        impl.noteRelations(c->ownScope);
+        c->ownScope->relationDeps.add(clauses->part);
+      }
       clauses.reset();
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
       // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its
@@ -25103,6 +25111,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       walkType(z->type);
       walkExpr(z->operand);
+      // What the measured type is made of is this walk's reading too: of `sizeof(This::shared)`, where a member's name is read as a
+      // type's, the walk reads the name alone, and the type it has under the instance's arguments codegen makes, which records
+      // nothing. (Until 2026-12-23 the function kept the size: spec
+      // kpp/server_layout_that_reads_a_changed_name_through_a_template_argument_is_made_again.)
+      if (recordingInto && !z->isPack && z->type)
+        typeOf(z->type);
       // (while probing or substituting, as formedOnly: `sizeof(T::value)`, read as a type, of an int, and a type without a size.
       // Until 2026-12-22 `requires { sizeof(T); }` and `decltype(void(sizeof(T)))` held for a class that is only declared, so
       // that nlohmann::json's is_complete_type was true for every class.)

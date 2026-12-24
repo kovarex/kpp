@@ -276,6 +276,15 @@
     }
     // What the emissions used that failed, which left no definition: each by the name of its function.
     std::vector<std::pair<std::string, std::vector<const void*>>> failedUses;
+    // A call that leaves parameter p out holds its default argument's code: it depends on it as on a body it inlined, by the
+    // parameter as written, which the server gives where its function's walk read a change (BodyGraft.cpp, changedDefaults). (Until
+    // 2026-12-23 nothing did, and `f()` of `i32 f(i32 n = sizeof(Item::Count))` passed the old size after an edit of Count's alias or of
+    // what its type is made of, silently: spec kpp/server_default_argument_that_reads_a_changed_name_is_evaluated_again.)
+    void noteDefault(const ParamDecl* p)
+    {
+      if (p->defaultValue->kind != NodeKind::LiteralExpr)
+        noteInlined(p);
+    }
     // While a global's initializer is evaluated (globalFor): the bodies it runs, the constants it
     // reads and the copies it uses (Shared::ConstantGlobal::ran), and the types whose layouts it measures (the evaluator's
     // layout and offset hooks, foldHooks: Shared::ConstantGlobal::layouts).

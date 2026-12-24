@@ -1,0 +1,95 @@
+// spec: the names of a structured binding of a pair, `auto [width, height] = size();`, take the types that size() gives after an edit of its
+// result. Until 2026-12-23 they kept the ones before: "codegen does not support binding int32& to a value of type int64 yet".
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", area(), " ", areas());
+  return 0;
+}
+// expect: 408 814
+//--- file: size.kpp
+std::Pair<i32, i32> size() { return std::Pair<i32, i32>(4, 2); }
+std::Vector<std::Pair<i32, i32>> sizes() { return {{1, 2}, {3, 4}}; }
+//--- file: area.kpp
+i32 area()
+{
+  auto [width, height] = size();
+  return i32(sizeof(width)) * 100 + i32(width * height);
+}
+i32 areas()
+{
+  i32 all = 0;
+  for (const auto& [width, height] : sizes())
+    all += i32(sizeof(height)) * 100 + i32(width * height);
+  return all;
+}
+//--- step: the first of another type
+i32 main()
+{
+  std::println("", area(), " ", areas());
+  return 0;
+}
+// expect: 808 814
+//--- file: size.kpp
+std::Pair<i64, i32> size() { return std::Pair<i64, i32>(4, 2); }
+std::Vector<std::Pair<i32, i32>> sizes() { return {{1, 2}, {3, 4}}; }
+//--- file: area.kpp
+i32 area()
+{
+  auto [width, height] = size();
+  return i32(sizeof(width)) * 100 + i32(width * height);
+}
+i32 areas()
+{
+  i32 all = 0;
+  for (const auto& [width, height] : sizes())
+    all += i32(sizeof(height)) * 100 + i32(width * height);
+  return all;
+}
+//--- step: a loop's second of another type
+i32 main()
+{
+  std::println("", area(), " ", areas());
+  return 0;
+}
+// expect: 808 1614
+//--- file: size.kpp
+std::Pair<i64, i32> size() { return std::Pair<i64, i32>(4, 2); }
+std::Vector<std::Pair<i32, i64>> sizes() { return {{1, 2}, {3, 4}}; }
+//--- file: area.kpp
+i32 area()
+{
+  auto [width, height] = size();
+  return i32(sizeof(width)) * 100 + i32(width * height);
+}
+i32 areas()
+{
+  i32 all = 0;
+  for (const auto& [width, height] : sizes())
+    all += i32(sizeof(height)) * 100 + i32(width * height);
+  return all;
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", area(), " ", areas());
+  return 0;
+}
+// expect: 408 814
+//--- file: size.kpp
+std::Pair<i32, i32> size() { return std::Pair<i32, i32>(4, 2); }
+std::Vector<std::Pair<i32, i32>> sizes() { return {{1, 2}, {3, 4}}; }
+//--- file: area.kpp
+i32 area()
+{
+  auto [width, height] = size();
+  return i32(sizeof(width)) * 100 + i32(width * height);
+}
+i32 areas()
+{
+  i32 all = 0;
+  for (const auto& [width, height] : sizes())
+    all += i32(sizeof(height)) * 100 + i32(width * height);
+  return all;
+}

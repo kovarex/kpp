@@ -747,8 +747,8 @@ void runCodegen(Build& build)
         logBuildNote("codegen: " + std::to_string(added.size()) + " file(s) given a program piece of their own, " + std::to_string(edits.size()) + " in all");
     }
     cg = rebuildLLVM(*build.codegen, build.changedBodies, build.movedLines, build.movedPositions, build.replacedBodies, build.addedFunctions, build.removedFunctions,
-                     build.changedLayouts, build.instancesOf, build.changedGlobals, build.removedGlobals, build.addedGlobals, build.changedEnums,
-                     build.droppedClasses, rebuilt, !options.check, moduleFormFor(options, tpdeCompiles(options)));
+                     build.changedLayouts, build.readingLayouts, build.instancesOf, build.changedGlobals, build.removedGlobals, build.addedGlobals,
+                     build.changedEnums, build.droppedClasses, rebuilt, !options.check, moduleFormFor(options, tpdeCompiles(options)));
     logBuildNote(!rebuilt              ? "codegen: rebuildLLVM declined (" + cg.declined + "), the program generated in full"
                  : cg.failed()        ? "codegen: the session kept across " + std::to_string(cg.errors.size() + cg.hiddenErrors) + " error(s), " +
                                             std::to_string(cg.emittedAgain) + " function(s) emitted again"

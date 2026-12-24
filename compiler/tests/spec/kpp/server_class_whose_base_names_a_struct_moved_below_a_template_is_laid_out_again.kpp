@@ -57,7 +57,7 @@ i32 main()
   return 0;
 }
 // expect: 0 3 0
-// log: the layout of Field holds Buffer<View>, made of a class an edit took out
+// log: walked again, 1 instance layout(s) that read a change
 //--- step: moved back above it
 struct View
 {

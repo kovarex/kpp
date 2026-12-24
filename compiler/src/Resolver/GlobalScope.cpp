@@ -963,6 +963,35 @@ std::optional<GlobalScope::ClassBytes> GlobalScope::classBytes(const Ty* t)
   return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases, l->anonymous};
 }
 
+struct GlobalScope::LayoutRecord::Recording
+{
+  explicit Recording(Dependencies* into) : record(into) {}
+
+  RecordReads record; // (its errors are codegen's, as they are in a build that records nothing)
+};
+
+GlobalScope::LayoutRecord::LayoutRecord(GlobalScope& scope, const Ty* key)
+{
+  if (!recordingDependencies)
+    return;
+  Dependencies* deps;
+  {
+    std::lock_guard lock(scope.impl->layoutRecordsMutex);
+    std::unique_ptr<Dependencies>& slot = scope.impl->layoutRecords[key];
+    if (!slot)
+      slot = std::make_unique<Dependencies>();
+    deps = slot.get();
+  }
+  {
+    std::lock_guard lock(deps->mutex);
+    deps->list = {}; // (laid out again: what it read before is not what it reads now)
+    deps->tidied = true;
+  }
+  recording = std::make_unique<Recording>(deps);
+}
+
+GlobalScope::LayoutRecord::~LayoutRecord() = default;
+
 bool GlobalScope::layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes)
 {
   Impl::ByteLayoutScope scope;
@@ -5504,6 +5533,23 @@ std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<Funct
   return out;
 }
 
+bool GlobalScope::Impl::typedByAWalk(Node* n)
+{
+  bool found = false;
+  if (n)
+    forEachNode(n, [&](Node* part)
+    {
+      found = found || part->kind == NodeKind::DecltypeType || part->kind == NodeKind::NameExpr || part->kind == NodeKind::MemberExpr ||
+              part->kind == NodeKind::CallExpr || part->kind == NodeKind::RequiresExpr || part->kind == NodeKind::LambdaExpr;
+    });
+  return found;
+}
+
+bool GlobalScope::Impl::headerFromWalk(const ClassDecl* c)
+{
+  return typedByAWalk(c->alignment) || std::any_of(c->bases.begin(), c->bases.end(), [](const ClassDecl::Base& b) { return typedByAWalk(b.type); });
+}
+
 bool GlobalScope::writtenOnce(const std::vector<const Decl*>& variables, std::string& why)
 {
   for (const Decl* d : variables)
@@ -5961,6 +6007,8 @@ namespace
       auto* f = static_cast<const FunctionDecl*>(d);
       look(f->returnType);
       look(f->trailingReturn);
+      if (!f->name.empty())
+        look(f->name.last().convType); // (`operator Held<decltype(make())>()`)
       for (Decl* p : f->params)
         look(static_cast<ParamDecl*>(p)->type);
     }
@@ -6699,7 +6747,8 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
 bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                                     std::vector<const Decl*>* walks, const std::vector<const Decl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
-                                    const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped)
+                                    const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped,
+                                    std::vector<const Ty*>* layouts)
 {
   std::unordered_set<const void*> lists(classes.begin(), classes.end()); // classes whose member lists changed
   std::vector<const Scope*> relations;
@@ -6902,6 +6951,36 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (reads(const_cast<Scope*>(s)->relationDeps))
         return fail("a scope's relations read a changed function's name or ran a changed body");
   }
+  // The layouts codegen made that read them: a class template's instance read the changed name through its argument alone, where no walk
+  // of the template's class did (`typename T::Count n;` of a Cell<Item> once `using Count = i32;` of Item is i64), and so did a class's
+  // `when` condition or alignment. (Until 2026-12-23 no one read it, and a function put in or taken out, which a compile server has followed
+  // since November, left such a layout as it was, SILENT: `decltype(T::make()) n;` kept 4 bytes where a build from scratch has 8; spec
+  // kpp/server_layout_that_reads_a_changed_name_through_a_template_argument_is_made_again.)
+  // So did one that used an instance that read it: the typed copy of an enumerator's or a constant's value, whose requires-expression its
+  // own walk decided (`u8 bytes[i32(Kind::First)];`, spec kpp/server_enumerator_of_an_instance_that_reads_a_change_has_its_new_value).
+  {
+    std::unordered_set<const void*> reading;
+    if (instances)
+      reading.insert(instances->begin(), instances->end());
+    std::lock_guard lock(impl->layoutRecordsMutex);
+    for (auto& [key, deps] : impl->layoutRecords)
+      if (key->decl && !lists.count(key->decl)) // (a class whose member list changed is laid out again as it is)
+      {
+        std::lock_guard l(deps->mutex);
+        const DependencyList& list = deps->read();
+        if (names.reads(list) || std::any_of(list.uses.begin(), list.uses.end(), [&](const auto& u)
+                                             { return (u.first == USE_DeclaredType && types.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
+                                                      (u.first == USE_Instance && reading.count(u.second)); }))
+        {
+          if (!layouts)
+            return fail("a class's layout read a changed name");
+          layouts->push_back(key);
+        }
+      }
+  }
+  // An enumeration's underlying type is kept as it was found (declaredUnderlying: `enum Kind : typename T::Count { A, B };`).
+  if (reads(impl->underlyingReads))
+    return fail("an enumeration's underlying type read a changed name (it is kept as it was found)");
   // The cached answers that ran a changed body are computed again by whoever asks next (every
   // unit that read one recorded its bodies, and is found above or below). So is every one that measured a layout with the code
   // generator's hooks (USE_MeasuredLayout: a class's, or one holding it, whose members changed), which recorded no member list,
@@ -6936,6 +7015,36 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
           return fail("a declaration whose type its walk gives (decltype, auto) read a changed function");
         typedByWalk->push_back(d); // its type compared after the walk (forgetTypesFromWalks, typeOfDecl)
       }
+      // (its values are kept, and so is an underlying type that its walk typed, `enum Kind : decltype(make())`; an edited one's are
+      // forgotten: forgetEnumerators)
+      if (d->kind == NodeKind::EnumDecl && !lists.count(d))
+        return fail("an enumeration's values read a changed name (they are kept as they were computed)");
+      // (nor do these make a type to compare: the layout takes them from the walk)
+      if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl)
+        for (Expr* measure : {static_cast<const VariableDecl*>(d)->alignment, static_cast<const VariableDecl*>(d)->bitfield})
+          if (measure && Impl::typedByAWalk(measure))
+            return fail("a data member's alignment or width, which its walk typed, read a changed name");
+      // A class declared in its body is laid out by what the walk typed there, as the function is walked again and the class stays.
+      const char* local = nullptr;
+      if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
+        forEachDefinitionNode(static_cast<const FunctionDecl*>(d), [&](Node* n)
+        {
+          if (n->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(n)->isDefinition || static_cast<ClassDecl*>(n)->isClosure)
+            return;
+          auto* c = static_cast<ClassDecl*>(n);
+          if (Impl::headerFromWalk(c))
+            local = "a local class's base or alignment, which its function's walk typed, read a changed name";
+          for (const Decl* m : c->members)
+            if (typeFromWalk(m) && m->cachedType.load(std::memory_order_acquire))
+            {
+              if (typedByWalk)
+                typedByWalk->push_back(m);
+              else
+                local = "a local class's member whose type its function's walk gives (decltype, auto) read a changed name";
+            }
+        });
+      if (local)
+        return fail(local);
       found.insert(d->file);
       if (walks)
         walks->push_back(d);

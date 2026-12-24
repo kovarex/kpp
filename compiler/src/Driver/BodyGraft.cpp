@@ -2826,7 +2826,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
     carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedGlobals.empty() ||
-                    !kept.addedGlobals.empty() || !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() ||
+                    !kept.addedGlobals.empty() || !kept.changedLayouts.empty() || !kept.readingLayouts.empty() || !kept.instancesOf.empty() ||
+                    !kept.changedEnums.empty() ||
                     kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
@@ -2838,6 +2839,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.addedFunctions.clear();
   kept.removedFunctions.clear();
   kept.changedLayouts.clear();
+  kept.readingLayouts.clear();
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
   kept.removedGlobals.clear();
@@ -3445,6 +3447,19 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     return checked == before.size();
   };
+  // The parameters of f, whose walk read a change, and of the lambdas and classes in it, whose default arguments the calls that leave
+  // them out hold (Emitter::noteDefault).
+  auto changedDefaults = [&](FunctionDecl* f)
+  {
+    auto give = [&](Node* n)
+    {
+      if (n->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(n)->defaultValue && !literalDefault(static_cast<ParamDecl*>(n)))
+        kept.changedGlobals.push_back(static_cast<ParamDecl*>(n));
+    };
+    for (Decl* p : f->params)
+      give(p);
+    forEachDefinitionNode(f, give);
+  };
   GlobalScope::Decisions decisions; // what the reading walks and instances decided before they are walked and checked again
   // The declarations without a body whose walks read a change and whose default arguments are compared after the walks
   // (checkedDefault), with what each walk decided in them before.
@@ -3460,7 +3475,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::vector<const ParsedFile*> readers;
     std::vector<const Decl*> readingWalks;
     if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, memberLists,
-                                  &retyped))
+                                  &retyped, &kept.readingLayouts))
     {
       logBuildNote("not incremental: " + why);
       return false;
@@ -3498,7 +3513,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         continue;
       }
       if (f && f->body)
+      {
         kept.changedBodies.push_back(f);
+        changedDefaults(f);
+      }
       else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
@@ -3788,8 +3806,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // since, and are checked, though their names are the old ones' (`Box<__lambda_1a806dfe_0>`). Until 2026-12-19 a dropped
   // instance checked every instance again: 0.22 s of each check after an edit of a game test's body on 4 cores (TestInserter.kpp's).
   const bool declarationsSame = functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
-                                readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && typedByWalk.empty() &&
-                                kept.instancesOf.empty();
+                                readingInstances.empty() && kept.changedLayouts.empty() && kept.readingLayouts.empty() && !droppedInstances &&
+                                typedByWalk.empty() && kept.instancesOf.empty();
   // (What one of them found is looked for again too: the edit may have moved its place, or taken the instance's last use out.)
   if (!declarationsSame || global.hasInstanceErrors())
     global.forgetInstanceChecks();
@@ -3846,7 +3864,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
                (alone.empty() ? std::string() : ", " + std::to_string(alone.size()) + " function(s) walked again without their files") +
                (readingInstances.empty() ? std::string() : ", " + std::to_string(readingInstances.size()) + " instance(s) that read a change checked again") +
                (droppedInstances ? " (" + std::to_string(droppedInstances) + " made by codegen dropped, to be made anew)" : std::string()) +
-               (kept.changedLayouts.empty() ? std::string() : ", " + std::to_string(kept.changedLayouts.size()) + " class layout(s) changed"));
+               (kept.changedLayouts.empty() ? std::string() : ", " + std::to_string(kept.changedLayouts.size()) + " class layout(s) changed") +
+               (kept.readingLayouts.empty() ? std::string() : ", " + std::to_string(kept.readingLayouts.size()) + " instance layout(s) that read a change"));
   {
     // (the server's own part of the build's time, which the report's lines, a build from scratch's, do not show)
     char times[160];
@@ -3869,7 +3888,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       if (!d)
         inFull(initializerOf(walk) + " (codegen's copy of it) read an edited function");
       else if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
+      {
         kept.changedBodies.push_back(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)));
+        changedDefaults(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)));
+      }
       else if (d->kind == NodeKind::FunctionDecl)
       {
         if (!emittedAgain(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)))) // (a declaration without a body)

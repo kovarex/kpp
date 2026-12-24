@@ -534,6 +534,9 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
     DeclContext dc;
     declContextFor(def, dc);
     TypeContext ctx{dc.scope, &dc.params, own, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
+    // (Kept for whoever asks later, so what it read is no asker's: until 2026-12-23 it was the first one's, and none's where codegen
+    // asked first, so that `enum Kind : typename T::Count` in a class template kept its size after an edit of T, silently.)
+    RecordReads into(&underlyingReads);
     u = convertType(static_cast<EnumDecl*>(def)->underlying, ctx, 1);
     u = u ? types.unqualified(u) : nullptr;
     if (!u || !(u->kind == TyKind::Int || u->kind == TyKind::Char || u->kind == TyKind::Bool))
@@ -1795,15 +1798,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       }
       if (named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
                     named->kind == NodeKind::EnumeratorDecl))
-      {
-        // `sizeof(buffer<5>)`: a variable template's for these arguments.
-        if (named->kind == NodeKind::VariableDecl && !named->templateParams.empty() && s->type && s->type->kind == NodeKind::NamedType &&
-            static_cast<NamedType*>(s->type)->name.last().hasTemplateArgs)
-          t = variableTemplateType(static_cast<VariableDecl*>(named), static_cast<NamedType*>(s->type)->name.last(), ctx, nullptr,
-                                   qualifier.pairs.empty() ? nullptr : &qualifier);
-        else
-          t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? substOf(named, ctx) : &qualifier, ctx, depth + 1);
-      }
+        t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? substOf(named, ctx) : &qualifier, ctx, depth + 1);
       else if (s->type)
         t = convertType(s->type, ctx, depth + 1);
       Expr* operand = s->operand;

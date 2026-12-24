@@ -1,0 +1,579 @@
+// spec: what a class's header, a data member's alignment, an enumeration's underlying type and values, a conversion function's name and
+// a local class's members read through `decltype(Item::made())` is found anew after an edit of that function's result (by a build from
+// scratch). Until 2026-12-23 they stayed what the walk before had found, silently wrong code or an error of the code generator.
+//--- step: the program
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 8 4 8 4 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i32 forBase() { return 1; }
+  static i32 forAlignment() { return 1; }
+  static i32 forMember() { return 1; }
+  static i32 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: a base's argument
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 4 8 4 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i32 forAlignment() { return 1; }
+  static i32 forMember() { return 1; }
+  static i32 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: a class's alignment
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 8 4 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i32 forMember() { return 1; }
+  static i32 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: a data member's alignment
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 16 4 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i64 forMember() { return 1; }
+  static i32 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: an enumeration's underlying type
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 16 8 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i64 forMember() { return 1; }
+  static i64 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: the type a class converts to
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 16 8 5 8 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i64 forMember() { return 1; }
+  static i64 forKind() { return 1; }
+  static i64 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: a local class's member
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 16 8 5 8 16
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i64 forMember() { return 1; }
+  static i64 forKind() { return 1; }
+  static i64 forConversion() { return 1; }
+  static i64 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: an enumerator's value
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 16 8 16 8 9 8 16
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; i32 b = 2; };
+  static i64 forBase() { return 1; }
+  static i64 forAlignment() { return 1; }
+  static i64 forMember() { return 1; }
+  static i64 forKind() { return 1; }
+  static i64 forConversion() { return 1; }
+  static i64 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", sizeof(Row), " ", sizeof(Cell), " ", sizeof(Packed), " ", sizeof(Kept), " ", i32(Size::HALF), " ",
+               converted(Given()), " ", local());
+  return 0;
+}
+// expect: 8 4 8 4 5 4 8
+//--- file: item.kpp
+struct Item
+{
+  struct Part { i32 a = 1; };
+  static i32 forBase() { return 1; }
+  static i32 forAlignment() { return 1; }
+  static i32 forMember() { return 1; }
+  static i32 forKind() { return 1; }
+  static i32 forConversion() { return 1; }
+  static i32 forLocal() { return 1; }
+};
+//--- file: shelf.kpp
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+struct Row : public Held<decltype(Item::forBase())>
+{
+  i32 last = 2;
+};
+struct alignas(sizeof(decltype(Item::forAlignment()))) Cell
+{
+  i32 last = 2;
+};
+struct Packed
+{
+  u8 first = 1;
+  alignas(sizeof(decltype(Item::forMember()))) i32 last = 2;
+};
+struct Kept
+{
+  enum Kind : decltype(Item::forKind()) { A, B };
+
+  Kind kind = Kind::B;
+};
+enum class Size : u8 { WHOLE = sizeof(Item::Part), HALF };
+struct Given
+{
+  operator Held<decltype(Item::forConversion())>() const { return {}; }
+};
+i32 converted(const Given& given)
+{
+  Held<decltype(Item::forConversion())> held = Held<decltype(Item::forConversion())>(given);
+  return i32(sizeof(held));
+}
+i32 local()
+{
+  struct Own
+  {
+    decltype(Item::forLocal()) n = 1;
+    i32 last = 2;
+  };
+  Own own;
+  return i32(sizeof(own));
+}

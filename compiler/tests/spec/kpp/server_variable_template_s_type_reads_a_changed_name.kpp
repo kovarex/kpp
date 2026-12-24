@@ -1,0 +1,107 @@
+// spec: a function that measures a variable template's object, `sizeof(PLACE<T>)`, is compiled again when what the object's type reads of
+// the argument changes. Until 2026-12-23 it kept the old size, silently.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", width<Item>(), " ", ownWidth(), " ", sizeof(*place<Item>()));
+  return 0;
+}
+// expect: 44 44 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: place.kpp
+template<typename T>
+typename T::Count PLACE = 1;
+template<typename T>
+decltype(T::made()) MADE = 2;
+//--- file: width.kpp
+template<typename T>
+i32 width() { return i32(sizeof(PLACE<T>)) * 10 + i32(sizeof(MADE<T>)); }
+i32 ownWidth() { return i32(sizeof(PLACE<Item>)) * 10 + i32(sizeof(MADE<Item>)); }
+template<typename T>
+const typename T::Count* place() { return &PLACE<T>; }
+//--- step: a function gives another type
+i32 main()
+{
+  std::println("", width<Item>(), " ", ownWidth(), " ", sizeof(*place<Item>()));
+  return 0;
+}
+// expect: 48 48 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: place.kpp
+template<typename T>
+typename T::Count PLACE = 1;
+template<typename T>
+decltype(T::made()) MADE = 2;
+//--- file: width.kpp
+template<typename T>
+i32 width() { return i32(sizeof(PLACE<T>)) * 10 + i32(sizeof(MADE<T>)); }
+i32 ownWidth() { return i32(sizeof(PLACE<Item>)) * 10 + i32(sizeof(MADE<Item>)); }
+template<typename T>
+const typename T::Count* place() { return &PLACE<T>; }
+//--- step: an alias of another type
+i32 main()
+{
+  std::println("", width<Item>(), " ", ownWidth(), " ", sizeof(*place<Item>()));
+  return 0;
+}
+// expect: 88 88 8
+//--- file: item.kpp
+struct Item
+{
+  using Count = i64;
+  static i64 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: place.kpp
+template<typename T>
+typename T::Count PLACE = 1;
+template<typename T>
+decltype(T::made()) MADE = 2;
+//--- file: width.kpp
+template<typename T>
+i32 width() { return i32(sizeof(PLACE<T>)) * 10 + i32(sizeof(MADE<T>)); }
+i32 ownWidth() { return i32(sizeof(PLACE<Item>)) * 10 + i32(sizeof(MADE<Item>)); }
+template<typename T>
+const typename T::Count* place() { return &PLACE<T>; }
+//--- step: as it was
+i32 main()
+{
+  std::println("", width<Item>(), " ", ownWidth(), " ", sizeof(*place<Item>()));
+  return 0;
+}
+// expect: 44 44 4
+//--- file: item.kpp
+struct Item
+{
+  using Count = i32;
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: place.kpp
+template<typename T>
+typename T::Count PLACE = 1;
+template<typename T>
+decltype(T::made()) MADE = 2;
+//--- file: width.kpp
+template<typename T>
+i32 width() { return i32(sizeof(PLACE<T>)) * 10 + i32(sizeof(MADE<T>)); }
+i32 ownWidth() { return i32(sizeof(PLACE<Item>)) * 10 + i32(sizeof(MADE<Item>)); }
+template<typename T>
+const typename T::Count* place() { return &PLACE<T>; }

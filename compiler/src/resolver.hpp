@@ -781,7 +781,8 @@ public:
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                          std::vector<const Decl*>* walks = nullptr, const std::vector<const Decl*>& bodies = {}, std::string* why = nullptr,
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
-                         const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr);
+                         const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr,
+                         std::vector<const Ty*>* layouts = nullptr);
   // Their declared types as they are, then forgotten (with what computing them read): after their
   // walks, typeOfDecl gives them anew, and a build that changed one is built from scratch.
   std::vector<const Ty*> forgetTypesFromWalks(const std::vector<const Decl*>& decls);
@@ -903,6 +904,20 @@ public:
     MeasuredLayouts& operator=(const MeasuredLayouts&) = delete;
 
     std::vector<const Ty*>* saved;
+  };
+  // While codegen lays class key out on this thread (buildStruct), in a compile server: what it reads is recorded as the layout's
+  // (the names, the declared types and the member lists that its members' types, `when` conditions and alignments ask for, for a
+  // class template's instance through its arguments: `typename T::Count n;`), so that an edit finds the layouts that are others now
+  // (invalidateReaders' layouts), which are no walk's. A layout made meanwhile has a record of its own.
+  struct LayoutRecord
+  {
+    LayoutRecord(GlobalScope& scope, const Ty* key);
+    ~LayoutRecord();
+    LayoutRecord(const LayoutRecord&) = delete;
+    LayoutRecord& operator=(const LayoutRecord&) = delete;
+
+    struct Recording;
+    std::unique_ptr<Recording> recording; // (null: nothing is recorded)
   };
   // Whether t's layout, the front end's (a type codegen has not laid out), is that of a class of the declarations given or holds
   // one in its fields, down; true where that cannot be told (a layout that fails, one too deep).
