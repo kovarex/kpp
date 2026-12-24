@@ -106,13 +106,16 @@ namespace host
       if (!how.appendTo.empty())
       {
         SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
-        log = CreateFileW(how.appendTo.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+        // (written from its end, not opened with FILE_APPEND_DATA alone: a Cygwin or MSYS program, Git for Windows'
+        // ssh-keygen for one, writes nothing to such a handle and still exits with 0)
+        log = CreateFileW(how.appendTo.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                           how.emptied ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (log == INVALID_HANDLE_VALUE)
         {
           why = "cannot open " + how.appendTo.string() + " (error " + std::to_string(GetLastError()) + ")";
           return -1;
         }
+        SetFilePointerEx(log, LARGE_INTEGER{}, nullptr, FILE_END);
         si.dwFlags = STARTF_USESTDHANDLES; // (and no stdin, but a file's)
         si.hStdOutput = si.hStdError = log;
         if (!how.inputFrom.empty())

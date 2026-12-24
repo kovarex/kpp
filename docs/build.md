@@ -1823,7 +1823,11 @@ game's source.
   guided windows-gnu) are left out, the Linux targets are not run under WSL, and the determinism check compares fewer thread counts.
 - **Before a push (by hand):** `compiler\tests\gate.cmd`, run_tests' quick run and the spec side by side, ending
   `gate: ALL PASSED (...)` and exit 0. Beside them it builds the `*_release.kpp` snippets for Linux and runs them
-  under WSL (skipped with a notice when WSL does not answer). What it leaves out runs here on every push.
+  under WSL (skipped with a notice when WSL does not answer). What it leaves out runs here on every push. It needs a kpp
+  with LLVM in it, as CI's: `powershell -ExecutionPolicy Bypass -File compiler\llvm.ps1` downloads the pinned release and
+  prints its directory; with `KPP_LLVM_DIR` set to it, `compiler\build.cmd` keeps it for that build\. SDL3's headers for
+  two interop snippets it downloads itself (tools\sysroot\sdl.ps1) where the game's are not there. It ends with a
+  `gate: note:` line for each way the machine still differs from CI's.
 - **spec:** `compiler\tests\spec.cmd --no-doc --shard I/N` in debug and `--via-cpp` (2 shards each), `--release`,
   `--debug-info` and windows-gnu (`--target windows-gnu --release`, what an installation's `kpp --release` builds; 4
   shards each), and tpde (the debug build with `KPP_BACKEND=tpde` and `--debug-info`, TPDE's functions and their CodeView beside

@@ -1742,6 +1742,22 @@ if (Run 'publish')
       if ("$checked" -notmatch 'Good "kpp-release" signature for tester') { Fail "greet 1.2.0's signature: $checked" }
     }
 
+    # The same signed with Git for Windows' ssh-keygen, which a Git Bash finds first on PATH: a MSYS program, which writes
+    # nothing to a file opened for appending alone, so kpp read no key type from it.
+    if ($onWindows)
+    {
+      $gitTools = Join-Path (Split-Path (Split-Path (Split-Path (& git --exec-path)))) 'usr\bin'
+      if (Test-Path (Join-Path $gitTools 'ssh-keygen.exe'))
+      {
+        $savedPath = $env:PATH
+        $env:PATH = "$gitTools;$savedPath"
+        try { $output = (Kpp @('publish', '--store', (Join-Path $root 'store-git'), '--key', $key, '--no-server')) -join "`n" }
+        finally { $env:PATH = $savedPath }
+        if ($code -ne 0 -or $output -notmatch 'kpp: published greet 1\.2\.0#0 ') { Fail "kpp publish with Git's ssh-keygen: exit $code`n$output" }
+      }
+      else { "skip project: kpp publish with Git's ssh-keygen: none in $gitTools" }
+    }
+
     # A release comes after the last one, and a revision takes nothing away unless --breaking says a kpp change forced it.
     $output = Publish
     if ($code -ne 1 -or $output -notmatch 'has greet 1\.2\.0#0, and a release comes after the last one: 1\.2\.0#0 is published') { Fail "greet 1.2.0 again: exit $code`n$output" }

@@ -44,7 +44,20 @@ if ($toolchainLine -match '^toolchain: (.+?clang\.exe) \(' -and $toolchainLine -
     $envNotes += "gate: note: kpp builds with clang $($Matches[1]) ($toolchainLine), CI with Visual Studio 2022's clang 19: the sanitizer checks can fail on it (KPP_CLANG names another)"
   }
 }
+if (@(& $kpp --version 2>$null) -contains "back end: clang's")
+{
+  $envNotes += "gate: note: this kpp has no LLVM in it, CI's has: the spec's kpp/tpde_* fail and run_tests skips the back end's checks (powershell -File compiler\llvm.ps1 prints a directory; set KPP_LLVM_DIR to it and run compiler\build.cmd, once per build\)"
+}
+# SDL3's headers, which two of the spec's interop snippets import: the game's, or CI's release of them, downloaded
+# once (run_spec.py looks there too).
 $sdl = if ($env:KPP_SDL_INCLUDE) { $env:KPP_SDL_INCLUDE } else { 'C:\Factorio\libraries\SDL3\include' }
+if (-not $env:KPP_SDL_INCLUDE -and -not (Test-Path (Join-Path $sdl 'SDL3\SDL.h')))
+{
+  $ErrorActionPreference = 'Continue'
+  $made = @(& powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\sysroot\sdl.ps1 2>&1 | ForEach-Object { "$_" })
+  if ($LASTEXITCODE -eq 0) { $sdl = $made[-1] } else { $envNotes += "gate: note: tools\sysroot\sdl.ps1 failed: $($made -join ' ')" }
+  $ErrorActionPreference = 'Stop'
+}
 if (-not (Test-Path (Join-Path $sdl 'SDL3\SDL.h')))
 {
   $envNotes += "gate: note: no SDL3\SDL.h in $sdl`: the spec's interop/sdl_header and interop/c_constant_through_function_macro fail (KPP_SDL_INCLUDE names SDL 3.4.18's include directory, as CI's)"
