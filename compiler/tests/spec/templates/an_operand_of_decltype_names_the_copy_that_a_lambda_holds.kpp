@@ -1,0 +1,75 @@
+// spec: C++26 [expr.prim.id.unqual] 3: in the body of a lambda that is not mutable the name of what it copied is the copy, const, in the operand of a decltype and of a sizeof as in an expression that runs, in a template and in a constant too (clang 23 and g++ 16 take the variable itself in an operand, C++17's rule, but for `decltype((x))`)
+// found 2026-12-24 with the declared types of such names: where a part of the operand depends on a template's parameter the code generator typed it again without the lambda's copies, so `decltype(pick(x))` was the non-const overload's for the variable and `pick(x)` beside it the const one's, silently: call was 34 for 44
+template<typename T> struct Told { static constexpr i32 value = 1; };
+template<typename T> struct Told<const T> { static constexpr i32 value = 2; };
+template<typename T> struct Told<T&> { static constexpr i32 value = 3; };
+template<typename T> struct Told<const T&> { static constexpr i32 value = 4; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> constexpr i32 deduced(T&&) { return Told<T>::value; } // (3: an lvalue, 4: a const one)
+constexpr i32 digits(i32 a, i32 b) { return a * 10 + b; }
+
+struct Part { i32 w = 1; };
+struct Row
+{
+  i32 v = 1;
+  Part part;
+  constexpr i32& at(i32) { return this.v; }
+  constexpr const i32& at(i32) const { return this.v; }
+};
+template<typename T> constexpr T& pick(T& t) { return t; }
+template<typename T> constexpr const T& pick(const T& t) { return t; }
+template<typename T> constexpr i8 size(T&) { return 1; }
+template<typename T> constexpr i32 size(const T&) { return 1; }
+
+// Each operand as the call beside it sees it: the first digit is the type that decltype gives, the second what the same
+// expression gives a function's parameter.
+template<typename T> constexpr i32 name(T x) { return [x] { return digits(Told<decltype((x))>::value, deduced(x)); }(); }
+template<typename T> constexpr i32 call(T x) { return [x] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }
+template<typename T> constexpr i32 all(T x) { return [=] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }
+template<typename T> constexpr i32 member(T x) { return [x] { return digits(Told<decltype((x.part))>::value, deduced(x.part)); }(); }
+template<typename T> constexpr i32 method(T x) { return [x] { return digits(Told<decltype(x.at(0))>::value, deduced(x.at(0))); }(); }
+template<typename T> constexpr i32 changing(T x) { return [x]() mutable { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }
+template<typename T> constexpr i32 byReference(T x) { return [&x] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }
+template<typename T> constexpr i32 made(T x) { return [y = x] { return digits(Told<decltype(pick(y))>::value, deduced(pick(y))); }(); }
+template<typename T> constexpr i32 nested(T x) { return [x] { return [&] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }(); }
+template<typename T> constexpr i32 inner(T x) { return [x] { return [x]() mutable { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }(); }(); }
+template<typename T> constexpr i32 generic(T x) { return [x](auto k) { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))) + 0 * k; }(1); }
+template<typename T> constexpr i32 sized(T x) { return [x] { return digits(i32(sizeof(size(x))), Num<sizeof(size(x))>::value); }(); }
+template<typename T> constexpr i32 alias(T x) { return [x] { using Own = decltype(pick(x)); return digits(Told<Own>::value, Num<Told<Own>::value>::value) + 0 * x.v; }(); }
+template<typename T> constexpr i32 local(T x) { return [x] { decltype(pick(x)) y = pick(x); return digits(Told<decltype(y)>::value, y.v); }(); }
+template<typename T> constexpr i32 returned(T x) { return digits(Told<decltype([x]() -> decltype(auto) { return (x); }())>::value, Told<decltype([x]() -> decltype(pick(x)) { return x; }())>::value); }
+template<typename T> constexpr i32 loop()
+{
+  T all[2];
+  i32 sum = 0;
+  for (auto& x : all)
+    sum = sum * 100 + [x] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }();
+  return sum;
+}
+template<typename T> constexpr i32 bound()
+{
+  struct Two { T a; T b; };
+  auto [a, b] = Two();
+  return [a, b] { return digits(Told<decltype(pick(a))>::value, deduced(pick(b))); }();
+}
+template<typename... Ts> constexpr i32 packed(Ts... x) { return digits([x] { return digits(Told<decltype(pick(x))>::value, deduced(pick(x))); }()...); }
+template<typename... Ts> constexpr i32 packs(Ts... x) { return [x...] { return digits(digits(Told<decltype(pick(x))>::value, deduced(pick(x)))...); }(); }
+// An operand with lambdas of its own: x names the copy that the lambda around the operand holds, or the inner one's own.
+template<typename T> constexpr i32 within(T x)
+{
+  return [x] { return digits(Told<decltype([&]() -> decltype(auto) { return pick(x); }())>::value, Told<decltype([x]() mutable -> decltype(auto) { return pick(x); }())>::value); }();
+}
+template<typename T> constexpr i32 around(T x) { return digits(Told<decltype([x]() -> decltype(auto) { return pick(x); }())>::value, Told<decltype(pick(x))>::value); }
+
+i32 main()
+{
+  std::println("name ", name(Row()), " ", Num<name(Row())>::value, " call ", call(Row()), " ", Num<call(Row())>::value, " all ", all(Row()), " ", Num<all(Row())>::value);
+  std::println("member ", member(Row()), " ", Num<member(Row())>::value, " method ", method(Row()), " ", Num<method(Row())>::value);
+  std::println("changing ", changing(Row()), " ", Num<changing(Row())>::value, " byReference ", byReference(Row()), " ", Num<byReference(Row())>::value);
+  std::println("made ", made(Row()), " ", Num<made(Row())>::value, " nested ", nested(Row()), " ", Num<nested(Row())>::value, " inner ", inner(Row()), " ", Num<inner(Row())>::value);
+  std::println("generic ", generic(Row()), " ", Num<generic(Row())>::value, " sized ", sized(Row()), " ", Num<sized(Row())>::value, " alias ", alias(Row()), " ", Num<alias(Row())>::value);
+  std::println("local ", local(Row()), " ", Num<local(Row())>::value, " returned ", returned(Row()), " ", Num<returned(Row())>::value);
+  std::println("loop ", loop<Row>(), " ", Num<loop<Row>()>::value, " bound ", bound<Row>(), " ", Num<bound<Row>()>::value);
+  std::println("packed ", packed(Row(), Part()), " packs ", packs(Row(), Part()), " ", Num<packs(Row(), Part())>::value);
+  std::println("within ", within(Row()), " ", Num<within(Row())>::value, " around ", around(Row()), " ", Num<around(Row())>::value);
+}

@@ -4784,7 +4784,7 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
         alone.subst = nullptr;
         alone.elementPacks = nullptr;
         Expr* typedCopy = nullptr;
-        if (const Ty* typed = typeOfSignatureExpression(d->expr, alone, &typedCopy); typed && typed->isKnown())
+        if (const Ty* typed = typeOfSignatureExpression(d->expr, alone, &typedCopy, nullptr, false, nullptr, OperandOf::Decltype); typed && typed->isKnown())
           generic = decltypeOfExpr(typed, typedCopy);
         genericParts = typedCopy;
       }
@@ -6258,6 +6258,20 @@ auto GlobalScope::Impl::deduceAuto(const Ty* pattern, const Ty* init, const Expr
     default:
       return types.unknown();
   }
+}
+
+auto GlobalScope::Impl::walkedTypeOf(Decl* d) -> const Ty*
+{
+  auto told = [&](const Ty* t) { return t && t->isKnown() && !containsAuto(t); };
+  if (const Ty* walked = d->cachedType.load(std::memory_order_acquire); told(walked))
+    return walked;
+  auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+  if (!v || !v->init || !told(v->init->ty) || v->init->kind == NodeKind::BraceInitExpr)
+    return types.unknown();
+  const Ty* deduced = deduceVariable(v, declaredTypeOf(v, nullptr, 0), v->init->ty, v->init);
+  if (!told(deduced))
+    return types.unknown();
+  return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, deduced->isVolatile) : deduced;
 }
 
 auto GlobalScope::Impl::deduceVariable(const VariableDecl* v, const Ty* pattern, const Ty* init, const Expr* initExpr) -> const Ty*

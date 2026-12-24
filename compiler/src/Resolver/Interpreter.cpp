@@ -3507,6 +3507,10 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       if (!a || a->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(a)->name.alone() || !ctx.env)
         return false;
       uint32_t symbol = static_cast<NameExpr*>(a)->name.parts[0].symbol;
+      // (what a lambda captured: as the walk bound the name)
+      Decl* bound = static_cast<NameExpr*>(a)->resolved;
+      if (bound && (bound->kind == NodeKind::VariableDecl || bound->kind == NodeKind::ParamDecl))
+        return false;
       for (size_t i = ctx.env->size(); i-- > 0;)
         if ((*ctx.env)[i].symbol == symbol)
           return !(*ctx.env)[i].decl;
