@@ -1,0 +1,2 @@
+/* Read otherwise where STRICT is defined, so with the macros of each file that includes it. */
+const auto CHECKED = 0;

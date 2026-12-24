@@ -1179,9 +1179,7 @@ struct SourceConfiguration::Impl
       if (!running.empty())
       {
         const Run& run = runs[running.back()];
-        std::vector<uint32_t>& lines = reaches[run.root][j];
-        if (run.file == run.root)
-          lines.push_back(at);
+        reaches[run.root][j].push_back(run.parent == SIZE_MAX ? at : run.at);
       }
       IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
       return of(j, &site);
@@ -1254,7 +1252,7 @@ struct SourceConfiguration::Impl
     FileSet self;
     if (pragmaOnceOutsideGroups(i))
       self.insert(uint32_t(i));
-    Running run(*this, i, false);
+    Running run(*this, i);
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
                                                                 headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined,
                                                                 braceMacros.empty() ? nullptr : &braceMacros, sited(), i < keptUses.size() && keptUses[i]));
@@ -1301,7 +1299,7 @@ struct SourceConfiguration::Impl
         once.insert(uint32_t(i));
       ++cycleDepth;
       {
-        Running run(*this, i, true);
+        Running run(*this, i, site.at);
         cycle.run = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, &site.table, cBuild, includedSystemHeaders(),
                                                                   &site.system, headerInContext(i), &once, nullptr, nullptr, &varying, &fileUndefined,
                                                                   nullptr, sited()));
@@ -1573,13 +1571,13 @@ struct SourceConfiguration::Impl
   HeaderInContext headerInContext(size_t i)
   {
     return [this, i](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem,
-                     const FileSet& hereOnce, const std::set<std::string>& herePerturbed) -> std::unique_ptr<Preprocessed>
+                     const FileSet& hereOnce, const std::set<std::string>& herePerturbed, uint32_t at) -> std::unique_ptr<Preprocessed>
     {
       size_t j = resolve(i, name, angled);
       if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
         return nullptr;
       ++contextDepth;
-      Running run(*this, j, true);
+      Running run(*this, j, at);
       auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], includedBy(j, false), &defines, &here, cBuild, includedSystemHeaders(), &hereSystem,
                                                                   headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying, &fileUndefined,
                                                                   nullptr, sited()));
@@ -1594,12 +1592,14 @@ struct SourceConfiguration::Impl
   // The runs of preprocessText that `of`, atInclude and headerInContext make, as they are made: each with the file it
   // preprocesses, for atInclude's and headerInContext's, which preprocess a header where an #include includes it, the
   // run whose #include line that is (SIZE_MAX for `of`'s), and the file whose `of` run that is in the end (root);
-  // running, those being made, the innermost last; ofRun, a file's run by `of`; reaches, by file, the files that the
-  // #include lines of its runs include (includedBy): its `of` run's, whose offsets in the file are with each, and those made
-  // in it.
+  // running, those being made, the innermost last; at, for a run made in another, the offset in the root's text of the
+  // #include line whose run it is, or whose header's lines lead to it; ofRun, a file's run by `of`; reaches, by file, the
+  // files that the #include lines of its runs include (includedBy), those of the runs made in its own among them, each
+  // with the offsets in the file of the lines that lead to it.
   struct Run
   {
     size_t file, parent, root;
+    uint32_t at;
   };
   std::vector<Run> runs;
   std::vector<size_t> running, ofRun;
@@ -1607,12 +1607,18 @@ struct SourceConfiguration::Impl
   struct Running
   {
     Impl& impl;
-    Running(Impl& impl, size_t file, bool atInclude) : impl(impl)
+    // (included: the offset of the #include line, in the file being preprocessed, where the file is preprocessed for it)
+    Running(Impl& impl, size_t file, std::optional<uint32_t> included = std::nullopt) : impl(impl)
     {
-      size_t parent = atInclude && !impl.running.empty() ? impl.running.back() : SIZE_MAX;
-      impl.runs.push_back({file, parent, parent == SIZE_MAX ? file : impl.runs[parent].root});
+      Run run{file, SIZE_MAX, file, 0};
+      if (included && !impl.running.empty())
+      {
+        const Run& parent = impl.runs[impl.running.back()];
+        run = {file, impl.running.back(), parent.root, parent.parent == SIZE_MAX ? *included : parent.at};
+      }
+      impl.runs.push_back(run);
       impl.running.push_back(impl.runs.size() - 1);
-      if (!atInclude)
+      if (!included)
         impl.ofRun[file] = impl.runs.size() - 1;
     }
     ~Running() { impl.running.pop_back(); }
