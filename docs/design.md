@@ -3648,6 +3648,11 @@ object, then the bases, the default member initializers and the members' default
 `T{}`, `new T`, arrays, a member or base a constructor leaves out, and compile-time evaluation. The rule for a union
 enum class's creators (8.5, a member of the creator's signature replaces that one) is the same idea.
 
+A constructor that is written zeroes each member that nothing initializes too, before a base's constructor or another
+member's initializer can write it, and does nothing at the member's turn: in `Early() : ready(this.setUp()) {}` the
+members that setUp sets keep what it gave them, as in C++, which leaves such a member as it is. A constructor that runs
+at compile time does the same.
+
 A class that cannot be default-constructed is the checker's error where it is asked for, naming why: `T x;` (a local,
 a global, a static member's definition, an array of T) and `new T`. docs/differences-from-cpp.md, "A class keeps its
 implicit default constructor".

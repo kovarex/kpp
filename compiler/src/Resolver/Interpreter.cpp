@@ -6541,9 +6541,15 @@ auto GlobalScope::Impl::constEmptyInPlace(const Ty* t, const ConstClassLayout& l
     at.path.push_back(k);
     at.type = base ? layout.bases[k] : layout.fieldTypes[k - nb];
     at.bits = base ? 0 : layout.fieldBits[k - nb];
+    // (what an initializer before its turn wrote into a part that nothing initializes stays)
+    const bool left = base ? k != made : !(layout.fields[k - nb] && layout.fields[k - nb]->init);
+    const ConstValue* now = left ? constHeldAt(at) : nullptr;
+    const std::optional<ConstValue> before = now ? std::optional<ConstValue>(*now) : std::nullopt;
     std::optional<ConstValue> part = constKeeping(keeps, [&] {
       return k == made ? (*make)(at) : base ? constEmpty(layout.bases[k], zero, depth + 1, &at) : constFieldDefaultOn(layout, k - nb, zero, home, depth);
     });
+    if (part && before)
+      part = constKeepWritten(at.type, *part, &*before, depth + 1);
     if (!part || (!(union_ && !(layout.fields[k - nb] && layout.fields[k - nb]->init)) && !constMakeAt(at, *part)))
       return std::nullopt; // (a union's member without an initializer is none it holds)
   }
@@ -6556,6 +6562,56 @@ auto GlobalScope::Impl::constEmptyInPlace(const Ty* t, const ConstClassLayout& l
   if (!target)
     constMadeIn(whole, own.back());
   return whole;
+}
+
+auto GlobalScope::Impl::constHeldAt(const ConstPlace& place) -> const ConstValue*
+{
+  const ConstPlace at = constResolve(place);
+  const ConstValue* now = &at.binding().value;
+  for (size_t step : at.path)
+    now = now && now->isObject() && step < now->parts->size() ? &(*now->parts)[step] : nullptr;
+  return now && !now->isUnset() ? now : nullptr;
+}
+
+bool GlobalScope::Impl::constWritesDefaultConstructor(const ConstClassLayout& layout)
+{
+  auto takesNone = [](const FunctionDecl* c)
+  { return std::all_of(c->params.begin(), c->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack || static_cast<ParamDecl*>(p)->defaultValue; }); };
+  return std::any_of(layout.constructors.begin(), layout.constructors.end(),
+                     [&](const FunctionDecl* c) { return !c->builtin && !(c->flags & (DF_Default | DF_Delete)) && takesNone(c); });
+}
+
+bool GlobalScope::Impl::constLeftAlone(const Ty* t, int depth)
+{
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Class)
+    return !(t->kind == TyKind::Enum && enumWithConstructors(t));
+  const ConstClassLayout* layout = depth > maxNestedLevels ? nullptr : constLayoutOf(t, depth);
+  return layout && !constWritesDefaultConstructor(*layout) &&
+         std::none_of(layout->fields.begin(), layout->fields.end(), [](const VariableDecl* f) { return f && f->init; }) &&
+         std::all_of(layout->bases.begin(), layout->bases.end(), [&](const Ty* b) { return constLeftAlone(b, depth + 1); }) &&
+         std::all_of(layout->fieldTypes.begin(), layout->fieldTypes.end(), [&](const Ty* f) { return constLeftAlone(f, depth + 1); });
+}
+
+auto GlobalScope::Impl::constKeepWritten(const Ty* t, const ConstValue& made, const ConstValue* held, int depth) -> ConstValue
+{
+  t = types.unqualified(t);
+  const ConstClassLayout* layout = t->kind == TyKind::Class && depth <= maxNestedLevels ? constLayoutOf(t, depth) : nullptr;
+  const bool union_ = layout && layout->decl && layout->decl->keyword == Kw::union_;
+  if (!held || held->isUnset() || (layout && !union_ ? constWritesDefaultConstructor(*layout) : !constLeftAlone(t, depth)))
+    return made;
+  if (!made.isObject() || union_)
+    return *held; // (made: a scalar's, unset or a value-initialization's zero)
+  if (!held->isObject() || held->parts->size() != made.parts->size())
+    return made;
+  std::vector<ConstValue> kept(made.parts->begin(), made.parts->end());
+  const size_t nb = layout ? layout->bases.size() : 0;
+  for (size_t i = 0; i < kept.size(); ++i)
+    if (!layout || i < nb || !(layout->fields[i - nb] && layout->fields[i - nb]->init))
+      kept[i] = constKeepWritten(!layout ? t->inner : i < nb ? layout->bases[i] : layout->fieldTypes[i - nb], kept[i], &(*held->parts)[i], depth + 1);
+  return ConstValue::object(made.type, std::move(kept));
 }
 
 auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t i, bool zero, int depth) -> std::optional<ConstValue>
@@ -11355,6 +11411,11 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     at.path.push_back(k);
     at.type = partType;
     at.bits = base ? 0 : layout->fieldBits[k - nb];
+    // (what an initializer before its turn wrote into a member that nothing initializes stays. Until 2026-12-23 it was lost,
+    // and a global that such a constructor makes was constant data with zeros there, silently)
+    const bool left = held && !written[k] && (base || !(layout->fields[k - nb] && layout->fields[k - nb]->init));
+    const ConstValue* now = left ? constHeldAt(at) : nullptr;
+    const std::optional<ConstValue> before = now ? std::optional<ConstValue>(*now) : std::nullopt;
     // (one of a class is made where it stands: what its constructor points at in it is there)
     standing = held && types.unqualified(partType)->kind == TyKind::Class ? &at : nullptr;
     std::optional<ConstValue> part = written[k] ? initialize(*written[k], partType)
@@ -11363,6 +11424,8 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     standing = nullptr;
     if (!part || made >= env.size() || env[made].symbol != constThisSymbol)
       return std::nullopt;
+    if (before)
+      part = constKeepWritten(partType, *part, &*before, depth + 1);
     if (held && !constMakeAt(at, *part))
       return std::nullopt;
     for (const InnerInit& ii : innerInits)
