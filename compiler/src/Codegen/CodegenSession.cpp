@@ -3453,12 +3453,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.debugGlobalsRemade.clear();
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
-  for (auto& em : emitters)
-  {
-    em->forgetLines();              // the edited files' lines moved
-    em->forgetDeclarationAnswers(); // and the classes' declarations may have changed
-  }
-  sh.lineStarts.clear();
   // Work on each emitter's own answers, the emitters on threads (one pass over the game's 32 on one thread was 0.23 s of an
   // edit of ElectricNetworkValues::computeUsage, whose old local struct's member functions are released).
   auto onEachEmitter = [&](const auto& fn)
@@ -3471,6 +3465,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     };
     onThreads(std::max(1u, std::min(session.threads, unsigned(emitters.size()))), work);
   };
+  // (after a build from scratch they hold the whole program's: on this thread alone 0.06 s of the first edit of 4,600 files)
+  onEachEmitter([](Emitter& em)
+  {
+    em.forgetLines();              // the edited files' lines moved
+    em.forgetDeclarationAnswers(); // and the classes' declarations may have changed
+  });
+  sh.lineStarts.clear();
   // What a pass over everything the program has looks at first: work(part) for each part in [0, parts), on threads (a module's
   // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
   // answers, or the part's module alone. The pass itself then goes over what they found, in order, on this thread. (Each pass

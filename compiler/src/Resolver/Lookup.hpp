@@ -562,13 +562,19 @@
       tables.push_back(std::move(bigger));
     }
 
-    void forget()
+    // What the shard holds, which the caller frees (forgetDeclaredAnswers).
+    struct Held
+    {
+      std::vector<std::unique_ptr<Table>> tables;
+      std::vector<std::unique_ptr<Answer>> answers;
+    };
+    Held take()
     {
       std::lock_guard lock(mutex);
       table.store(nullptr, std::memory_order_relaxed);
-      tables.clear();
-      answers.clear();
+      return {std::exchange(tables, {}), std::exchange(answers, {})};
     }
+    void forget() { take(); }
 
     std::mutex mutex; // (the writers')
     std::atomic<const Table*> table{nullptr};
