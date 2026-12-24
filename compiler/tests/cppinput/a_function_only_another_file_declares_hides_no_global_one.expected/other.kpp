@@ -4,6 +4,7 @@ const char* nameOf(const Handle& handle) { return handle.value ? "handle" : "no 
 i32 widthOf(f64 value) { return i32(value) + 100; }
 i32 otherWidth() { return widthOf(1.5); } // lib's, which this file declares
 i32 abs(f64 value) { return i32(value) + 1000; }
+Handle cosh(const Handle& handle) { return Handle(handle.value + 1); }
 const char* nameOf(i32) { return "number"; }
 i32 hashOf(const Handle& handle) { return handle.value + 700; }
 i32 markOf(i32 value) { return value + 800; }

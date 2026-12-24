@@ -10,7 +10,7 @@ f64 twice(f64 a) { return a * 3.0; }
 namespace lib {
 f64 both(f64 a) { return a + 2000.0; }
 UnaryFunc function_named(bool root) { return root ? UnaryFunc(std::sqrt) : UnaryFunc(std::tan); }
-f64 tangent_of(i32 x) { return std::tan(x) + lib::both(1.0f); }
+f64 tangent_of(i32 x) { return ::tan(x) + lib::both(1.0f); }
 f64 scaled(f64 square) { return square * 2.0; }
 
 f64 cubed(f64 x)

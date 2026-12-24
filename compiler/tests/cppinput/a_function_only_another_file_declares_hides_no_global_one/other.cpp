@@ -6,6 +6,7 @@ const char* nameOf(const Handle& handle) { return handle.value ? "handle" : "no 
 int widthOf(double value) { return int(value) + 100; }
 int otherWidth() { return widthOf(1.5); } // lib's, which this file declares
 int abs(double value) { return int(value) + 1000; }
+Handle cosh(const Handle& handle) { return Handle(handle.value + 1); }
 const char* nameOf(int) { return "number"; }
 int hashOf(const Handle& handle) { return handle.value + 700; }
 int markOf(int value) { return value + 800; }

@@ -34,6 +34,8 @@ i32 check()
     return 4;
   if (std::abs(-3) != 3) // C's
     return 5;
+  if (::cosh(0.0) != 1) // C's, which the library has too
+    return 15;
   if (sizeOf(3) != 7) // the static function of the name is its own file's: left as written
     return 6;
   Box box{3};
