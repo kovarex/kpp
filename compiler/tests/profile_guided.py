@@ -4,7 +4,8 @@
 # - a ThinLTO build's counts serve a full LTO build, and three modules' one module; what ran is in the hot section, what
 #   never ran is not;
 # - the same counts compile nothing again, other counts in the same directory do, through a compile server too;
-# - functions that changed since the counts were made are reported, with the share of the counts they lose;
+# - functions that changed since the counts were made are reported, with the share of the counts they lose; those that
+#   hardly ran have no counts;
 # - counts that are missing or broken, and builds that have none, are errors;
 # - in a project the paths are the command line's or, in build.kpp, the project's.
 # usage: python3 compiler/tests/profile_guided.py [KPP [TARGET CLANG]]   (KPP: compiler/build/kpp without one; TARGET is this
@@ -19,8 +20,8 @@ SUFFIX = '.exe' if os.name == 'nt' else ''
 MAIN = """i32 main(i32 argc, char** argv)
 {
   u64 total = 0;
-  for (u64 i = 0; i < 100000; ++i)
-    total += often(i);
+  for (u64 i = 0; i < 100000000; ++i)
+    total += often(i % 100000);
   if (argc > 1)
     total += seldom(total);
   std::println(total);
@@ -86,7 +87,7 @@ def main():
         write('sources/often.kpp', OFTEN)
         write('sources/seldom.kpp', SELDOM)
         numbers = [n // 3 if n % 3 == 0 else n * 5 for n in range(100000)]
-        less = sum(numbers)
+        less = 1000 * sum(numbers)
         more = less + (less // 7 if less % 7 == 0 else less * 11 % 2 ** 64)
         less, more = str(less), str(more % 2 ** 64)
 
@@ -170,6 +171,10 @@ def main():
         ages('a function that is gone in one module', 0, 1, *one)
         write('sources/often.kpp', OFTEN)
         write('sources/main.kpp', MAIN)
+        write('sources/seldom.kpp', SELDOM.replace('n / 7 :', '(n > 6 ? n / 7 : n) :'))
+        said = build('a function that hardly ran changed since', *use)
+        check('a function that hardly ran has no counts to lose', 'since the profile was made' not in said, said)
+        write('sources/seldom.kpp', SELDOM)
 
         # (what is wrong with the command line alone: tests/spec/kpp/profile_*)
         write('broken', 'no counts')

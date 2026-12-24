@@ -94,9 +94,10 @@ kpp game release --profile-use counts         # the program optimized for these 
   without waiting for each other and lose a few, so two runs' counts are never quite the same. A counting program is
   slower, and its code is not what a build without counts has: it is for counting alone.
 - **`--profile-use`** merges the directory's files with LLVM's llvm-profdata into one profile, `EXE.profdata`, which it
-  also takes itself: one file to keep and to build with elsewhere. A function that no run reached is optimized as
-  without a profile (llvm-profdata's `-sparse`). The profile's content is part of each module's cache key: the same
-  counts compile nothing again, others everything.
+  also takes itself: one file to keep and to build with elsewhere. The profile leaves out a function that hardly ran, all
+  of whose counts are below the largest ones that make up 99.999% of all: LLVM would make its code small, and another run
+  may need it all the time. Such a function, and one that no run reached, is optimized as without a profile. The profile's
+  content is part of each module's cache key: the same counts compile nothing again, others everything.
 - **Both builds are optimized ones**, and may differ otherwise: the counts of a ThinLTO build, which links faster, serve
   a `--lto full` one.
 - **A profile ages with the program.** A function whose code changed since is optimized without its counts, never with
