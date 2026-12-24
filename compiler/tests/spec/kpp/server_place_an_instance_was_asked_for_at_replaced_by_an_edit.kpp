@@ -1,0 +1,107 @@
+// spec: the error of an assertion in a template's body names the call that asks for the instance now, when an edit replaced the one that asked for it first
+//--- step: the program
+i32 first() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4
+//--- step: the function that asks for it with another body, another call in it
+i32 first() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  const i32 two = 2;
+
+  std::println(kind(two), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4
+//--- step: an assertion that fails in the template's body
+i32 first() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; static_assert(sizeof(T) == 5); return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  const i32 two = 2;
+
+  std::println(kind(two), " ", first(), " ", boxed());
+  return 0;
+}
+// error: static assertion failed: sizeof(T) == 5 (4 == 5) (in T = int32, asked for at
+//--- step: the assertion gone
+i32 first() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  const i32 two = 2;
+
+  std::println(kind(two), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4

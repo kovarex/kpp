@@ -4438,25 +4438,34 @@ namespace
       for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
         forEachNode(copy, forgetConstexprDecision);
   }
+}
 
-  // The types a walk cached on the locals of a function's body. Those of the hidden variables of a tuple-like structured binding
-  // too, which its names hold and the tree does not (Walker::tupleBindings). Until 2026-12-24 these stayed: after `make` was
-  // edited to return a Pair<i8, f64>, `auto [a, b] = make();` had the i32& that b was before, an error that a build from scratch
-  // does not give, and `const auto [a, b]` the f64 converted to an i32, silently.
-  void forgetLocalTypes(Node* body)
+// Forgets the types that a walk cached on what a function declares in its definition, or a lambda outside any function in
+// itself (LambdaExpr::ownFunction: in the initializer of a global, a static member or a data member, in a default argument):
+// their locals, their lambdas' parameters and captures. Until 2026-12-22 only what a function's body declares was forgotten:
+// `i32 size = [] { auto x = value(); return i32(sizeof(x)); }();` kept the size of what value() gave before an edit, and so did
+// a lambda in a constructor's member initializers, without a word (kpp/server_lambdas_of_initializers_follow_what_they_read).
+// Those of the hidden variables of a tuple-like structured binding too, which its names hold and the tree does not
+// (Walker::tupleBindings). Until 2026-12-24 these stayed: after `make` was edited to return a Pair<i8, f64>, `auto [a, b] = make();`
+// had the i32& that b was before, an error that a build from scratch does not give, and `const auto [a, b]` the f64 converted to an
+// i32, silently.
+static void forgetLocalTypes(Node* n)
+{
+  auto forget = [](Node* m)
   {
-    forEachNode(body, [](Node* n)
-    {
-      if (n->kind != NodeKind::VariableDecl)
-        return;
-      auto* v = static_cast<VariableDecl*>(n);
-      v->cachedType.store(nullptr, std::memory_order_release);
-      for (Expr* b : v->structuredBindings)
+    if (m->kind != NodeKind::VariableDecl && m->kind != NodeKind::ParamDecl)
+      return;
+    static_cast<Decl*>(m)->cachedType.store(nullptr, std::memory_order_release);
+    if (m->kind == NodeKind::VariableDecl)
+      for (Expr* b : static_cast<VariableDecl*>(m)->structuredBindings)
         if (Decl* own = b->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(b)->resolved : nullptr;
             own && own->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(own)->tupleBinding)
           own->cachedType.store(nullptr, std::memory_order_release);
-    });
-  }
+  };
+  if (n->kind == NodeKind::FunctionDecl)
+    forEachDefinitionNode(static_cast<FunctionDecl*>(n), forget);
+  else if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+    forEachNode(n, forget);
 }
 
 void GlobalScope::forgetWalks(const ParsedFile& file)
@@ -4501,8 +4510,7 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
   forEachNode(file.decls, [](Node* n)
   {
     forgetConstexprDecision(n);
-    if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
-      forgetLocalTypes(static_cast<FunctionDecl*>(n)->body);
+    forgetLocalTypes(n);
   });
 }
 
@@ -4540,8 +4548,7 @@ void GlobalScope::forgetWalk(const FunctionDecl* f)
   forEachNode(const_cast<FunctionDecl*>(f), [](Node* n)
   {
     forgetConstexprDecision(n);
-    if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
-      forgetLocalTypes(static_cast<FunctionDecl*>(n)->body);
+    forgetLocalTypes(n);
   });
 }
 
@@ -4828,6 +4835,27 @@ void GlobalScope::forEachListedName(const ParsedFile& file, const std::function<
     }
 }
 
+uint32_t GlobalScope::Impl::tokenNow(const ParsedFile* file, uint32_t offset, uint32_t editsThen)
+{
+  offset = file && file->tokens ? file->offsetNow(offset, editsThen) : UINT32_MAX;
+  if (offset == UINT32_MAX)
+    return lostStatsPlace;
+  const std::vector<Token>& tokens = *file->tokens;
+  auto it = std::lower_bound(tokens.begin(), tokens.end(), offset, [](const Token& t, uint32_t at) { return t.offset < at; });
+  return it != tokens.end() && it->offset == offset ? uint32_t(it - tokens.begin()) : lostStatsPlace;
+}
+
+void GlobalScope::Impl::InstanceRecord::noteAskedAt(const ParsedFile* requestFile, uint32_t requestToken, const ParsedFile* rootFile, uint32_t rootToken)
+{
+  auto note = [](const ParsedFile* file, uint32_t token, uint32_t& offset, uint32_t& edits)
+  {
+    offset = file && file->tokens && token < file->tokens->size() ? (*file->tokens)[token].offset : UINT32_MAX;
+    edits = file ? uint32_t(file->edits.size()) : 0;
+  };
+  note(requestFile, requestToken, this->recheck->requestOffset, this->recheck->requestEdits);
+  note(rootFile, rootToken, this->recheck->rootOffset, this->recheck->rootEdits);
+}
+
 void GlobalScope::forEachInstanceRoot(const std::function<void(Node* copy, const ParsedFile& file, const ParsedFile* rootFile, uint32_t rootToken)>& visit)
 {
   for (Impl::InstanceShard& shard : impl->instanceShards)
@@ -4835,7 +4863,11 @@ void GlobalScope::forEachInstanceRoot(const std::function<void(Node* copy, const
     std::lock_guard lock(shard.mutex);
     for (auto& [key, record] : shard.map)
       if (record->body && record->body->file)
-        visit(record->body, *record->body->file, record->rootFile, record->rootToken);
+      {
+        const Impl::InstanceRecord::Recheck* r = record->recheck.get();
+        const bool moved = r && record->rootFile && r->rootEdits != record->rootFile->edits.size();
+        visit(record->body, *record->body->file, record->rootFile, moved ? Impl::tokenNow(record->rootFile, r->rootOffset, r->rootEdits) : record->rootToken);
+      }
   }
 }
 
@@ -5057,6 +5089,8 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
 
 bool GlobalScope::checkerPlaceLost()
 {
+  if (impl->askerPlaceLost)
+    return true;
   // (what a unit reports: the ones the code generator may print, and their pointers, reportedErrors, are not: a lost one there
   // is reported only by a unit done again, whose report lands in these)
   std::lock_guard lock(impl->checkerErrorsMutex);
@@ -5209,7 +5243,7 @@ namespace
         out.push_back(types.classType(c, {}));
     };
     if (body)
-      forEachNode(body->body, localTypes);
+      forEachDefinitionNode(body, localTypes);
     if (lambda)
       forEachNode(lambda, localTypes);
   }
@@ -5428,6 +5462,24 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     }
     const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
+    // Where it was asked for, by the asking file's tokens now: an error of its body names the place ("asked for at sizes.kpp:12").
+    // Until 2026-12-22 it named the line the call had when the instance was made, whatever the edits since moved (spec
+    // kpp/server_place_an_instance_was_asked_for_at_follows_an_edit).
+    if (!rc.lambdaTy)
+    {
+      auto askedAt = [&](const ParsedFile* requestFile, uint32_t& requestToken, const ParsedFile* rootFile, uint32_t& rootToken)
+      {
+        if (requestFile && rc.requestEdits != requestFile->edits.size())
+          requestToken = Impl::tokenNow(requestFile, rc.requestOffset, rc.requestEdits);
+        if (rootFile && rc.rootEdits != rootFile->edits.size())
+          rootToken = Impl::tokenNow(rootFile, rc.rootOffset, rc.rootEdits);
+        r->noteAskedAt(requestFile, requestToken, rootFile, rootToken);
+      };
+      if (rc.task)
+        askedAt(rc.task->requestFile, rc.task->requestToken, rc.task->rootFile, rc.task->rootToken);
+      else
+        askedAt(rc.requestFile, rc.requestToken, rc.rootFile, rc.rootToken);
+    }
     // (whether it is a generic lambda's call operator: asked before the check again, which gives a function instance's record a
     // new Recheck (Walker::runFunctionInstance) and frees the one rc names. Until 2026-12-13 it was asked after: freed memory,
     // so that an edit of a function template's body, or of a class its instances read, was now and then a build from scratch,

@@ -1,0 +1,219 @@
+// spec: the error of an assertion in a template's body says where the instance was asked for (`asked for at sizes.kpp:12`), and a compile server's build names the line that is at now, whatever lines its edits since the instance was made added above the call. Until 2026-12-22 it named the line the call had been at when the instance was made
+// steps: incremental
+//--- step: the program
+i32 first() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4
+//--- step: lines added in the body of a function above the call
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4
+//--- step: an assertion that fails in the template's body: the error names the line the call is at now
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; static_assert(sizeof(T) == 5); return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// error: static assertion failed: sizeof(T) == 5 (4 == 5) (in T = int32, asked for at
+//--- step: a function added above, the error still there
+i32 before() { return 1; }
+
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; static_assert(sizeof(T) == 5); return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// error: static assertion failed: sizeof(T) == 5 (4 == 5) (in T = int32, asked for at
+//--- step: the assertion in a member function of a class template instead
+i32 before() { return 1; }
+
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); static_assert(sizeof(T) == 6); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println(kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// error: static assertion failed: sizeof(T) == 6 (4 == 6) (in T = int32, asked for at
+//--- step: another edit, the call moved in its own line, with a function added
+i32 before() { return 1; }
+
+i32 more() { return 2; }
+
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); static_assert(sizeof(T) == 6); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println("", kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// error: static assertion failed: sizeof(T) == 6 (4 == 6) (in T = int32, asked for at
+//--- step: the assertion gone
+i32 before() { return 1; }
+
+i32 more() { return 2; }
+
+i32 first() {
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += 1;
+  return all;
+}
+
+template<typename T>
+struct Box
+{
+  i32 size() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(sizeof(T)); return all; }
+  T value = 0;
+};
+
+template<typename T>
+i32 kind(T) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+i32 boxed()
+{
+  Box<i32> box;
+  return box.size();
+}
+
+i32 main()
+{
+  std::println("", kind(1), " ", first(), " ", boxed());
+  return 0;
+}
+// expect: 8 2 4

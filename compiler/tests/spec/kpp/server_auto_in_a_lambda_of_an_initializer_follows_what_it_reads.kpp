@@ -1,0 +1,58 @@
+// spec: a variable of deduced type in a lambda of a constructor's member initializer or of a global's initializer gets its type anew when an edit gives what it reads another type
+//--- step: the program
+i32 value() { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += i; return sum; }
+
+struct Reader
+{
+  Reader() : size([] { auto x = value(); return i32(sizeof(x)); }()) { for (i32 i = 0; i < 2; ++i) this.size += 0; }
+  i32 size;
+};
+
+i32 global = [] { auto x = value(); return i32(sizeof(x)); }();
+
+i32 main()
+{
+  Reader r;
+  auto local = [] { auto x = value(); return i32(sizeof(x)); };
+  std::println(r.size, " ", global, " ", local());
+  return 0;
+}
+// expect: 4 4 4
+//--- step: another type
+i64 value() { i64 sum = 0; for (i32 i = 0; i < 3; ++i) sum += i; return sum; }
+
+struct Reader
+{
+  Reader() : size([] { auto x = value(); return i32(sizeof(x)); }()) { for (i32 i = 0; i < 2; ++i) this.size += 0; }
+  i32 size;
+};
+
+i32 global = [] { auto x = value(); return i32(sizeof(x)); }();
+
+i32 main()
+{
+  Reader r;
+  auto local = [] { auto x = value(); return i32(sizeof(x)); };
+  std::println(r.size, " ", global, " ", local());
+  return 0;
+}
+// expect: 8 8 8
+//--- step: and back
+i32 value() { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += i; return sum; }
+
+struct Reader
+{
+  Reader() : size([] { auto x = value(); return i32(sizeof(x)); }()) { for (i32 i = 0; i < 2; ++i) this.size += 0; }
+  i32 size;
+};
+
+i32 global = [] { auto x = value(); return i32(sizeof(x)); }();
+
+i32 main()
+{
+  Reader r;
+  auto local = [] { auto x = value(); return i32(sizeof(x)); };
+  std::println(r.size, " ", global, " ", local());
+  return 0;
+}
+// expect: 4 4 4

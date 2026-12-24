@@ -1,0 +1,766 @@
+// spec: a function whose body alone changed keeps its declaration when the edit also adds or takes out functions, a data member or a class in its file, whatever kind of function it is: a constructor, a destructor, a virtual function, an operator, a conversion, a constexpr function, a member function of a class template, a function template. Until 2026-12-22 all of them but plain functions made it a build from scratch
+// steps: incremental
+//--- step: the program
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("~Shape ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += this.size; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("~Square ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value; return sum; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i); }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(3);
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 16 4
+// expect: 8 true true 16 12 24
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: ~Square 4
+// expect: ~Shape 4
+//--- step: a constructor's body, with a function added before the class
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 3; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("~Shape ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += this.size; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("~Square ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value; return sum; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i); }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(3);
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 36 4
+// expect: 8 true true 16 12 24
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: ~Square 6
+// expect: ~Shape 6
+//--- step: undone, with the function called
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("~Shape ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += this.size; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("~Square ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value; return sum; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i); }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 16 4
+// expect: 8 true true 16 12 24
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: ~Square 4
+// expect: ~Shape 4
+//--- step: two destructors' bodies, with a function added after them
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += this.size; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+};
+
+i32 second(i32 value) { return value * 2; }
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value; return sum; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i); }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 16 4
+// expect: 8 true true 16 12 24
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: a virtual function's body and an override's, with that function taken out
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value; return sum; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i); }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 8 true true 16 12 24
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: operators' bodies, with a member function added between them
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value + 1; return sum; }
+  i32 doubled() const { return this.value * 2; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value != 0; }
+  i32 operator[](usize i) const { return this.value * i32(i) + 1; }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 9 false true 19 12 27
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: a conversion's body and an operator's, with a data member added
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  i32 spare = 3;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value + 1; return sum; }
+  i32 doubled() const { return this.value * 2; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value * 2; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value > 100; }
+  i32 operator[](usize i) const { return this.value * i32(i) + 1; }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 10 false false 21 12 30
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: a constexpr function's body, with a class added
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  i32 spare = 3;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value + 1; return sum; }
+  i32 doubled() const { return this.value * 2; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value * 2; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value > 100; }
+  i32 operator[](usize i) const { return this.value * i32(i) + 1; }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 5; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+struct Between
+{
+  i32 x = 1;
+};
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 2; ++i) this.all += this.first; }
+  ~Pile() { std::println("~Pile"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 2; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 10 false false 21 20 50
+// expect: 35 15 12 14 10
+// expect: ~Pile
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: bodies of a class template's constructor, destructor and member function, with a function template added
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  i32 spare = 3;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value + 1; return sum; }
+  i32 doubled() const { return this.value * 2; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value * 2; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value > 100; }
+  i32 operator[](usize i) const { return this.value * i32(i) + 1; }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 5; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+struct Between
+{
+  i32 x = 1;
+};
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 3; ++i) this.all += this.first; }
+  ~Pile() { std::println("pile gone"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 1; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T same(T value) { return value; }
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 1; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i; return all; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 10 false false 21 20 50
+// expect: 25 20 12 14 10
+// expect: pile gone
+// expect: square gone 4
+// expect: shape gone 4
+//--- step: a function template's body and a function's, with two functions added
+i32 first(i32 value) { return value + 1; }
+
+class Shape
+{
+public:
+  Shape(i32 size) : size(size) { for (i32 i = 0; i < 2; ++i) this.size += i; }
+  virtual ~Shape() { for (i32 i = 0; i < 1; ++i) std::println("shape gone ", this.size); }
+  virtual i32 area() const { i32 all = 0; for (i32 i = 0; i < this.size; ++i) all += 1; return all; }
+  virtual i32 corners() const { return 0; }
+  i32 size;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 size) : Shape(size) {}
+  ~Square() { for (i32 i = 0; i < 1; ++i) std::println("square gone ", this.size); }
+  i32 corners() const override { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+};
+
+struct Amount
+{
+  i32 value = 0;
+  i32 spare = 3;
+  Amount operator+(const Amount& other) const { Amount sum; for (i32 i = 0; i < 1; ++i) sum.value += this.value + other.value + 1; return sum; }
+  i32 doubled() const { return this.value * 2; }
+  Amount& operator+=(const Amount& other) { for (i32 i = 0; i < 1; ++i) this.value += other.value * 2; return this; }
+  bool operator==(const Amount& other) const { return this.value == other.value; }
+  operator bool() const { return this.value > 100; }
+  i32 operator[](usize i) const { return this.value * i32(i) + 1; }
+  static Amount of(i32 value) { Amount a; for (i32 i = 0; i < value; ++i) a.value += 1; return a; }
+};
+
+constexpr i32 scaled(i32 value) { i32 all = 0; for (i32 i = 0; i < 5; ++i) all += value; return all; }
+constexpr i32 scaledFour = scaled(4);
+
+struct Between
+{
+  i32 x = 1;
+};
+
+template<typename T>
+struct Pile
+{
+  Pile(T first) : first(first), all(first) { for (i32 i = 0; i < 3; ++i) this.all += this.first; }
+  ~Pile() { std::println("pile gone"); }
+  T top() const { T most = this.first; for (i32 i = 0; i < 1; ++i) most += this.all; return most; }
+  T first;
+  T all;
+};
+
+template<typename T>
+T same(T value) { return value; }
+
+template<typename T>
+T twice(T value) { T all = value; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+
+i32 plain(i32 value) { i32 all = 0; for (i32 i = 0; i < value; ++i) all += i + 1; return all; }
+
+i32 third() { return 3; }
+
+i32 report()
+{
+  Square square(first(2));
+  const Shape& shape = square;
+  std::println(shape.area(), " ", shape.corners());
+  Amount a = Amount::of(3) + Amount::of(4);
+  a += Amount::of(1);
+  std::println(a.value, " ", a == Amount::of(8), " ", bool(a), " ", a[2], " ", scaledFour, " ", scaled(a.value));
+  Pile<i32> pile(5);
+  std::println(pile.top(), " ", pile.all, " ", twice(6), " ", twice(i64(7)), " ", plain(5));
+  return 0;
+}
+
+i32 fourth() { return third(); }
+
+i32 main()
+{
+  return report();
+}
+// expect: 4 8
+// expect: 10 false false 21 20 50
+// expect: 25 20 18 21 15
+// expect: pile gone
+// expect: square gone 4
+// expect: shape gone 4

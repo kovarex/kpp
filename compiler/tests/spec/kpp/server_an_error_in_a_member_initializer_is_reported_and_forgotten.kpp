@@ -1,0 +1,172 @@
+// spec: an error in a constructor's member initializer that an edit brings is reported by a compile server's build as by one from scratch, and gone with the edit that mends it: an unknown name, a member that is not there, one of no such type, an initializer half typed
+//--- step: the program
+struct Point
+{
+  Point(i32 a) : x(a), y(a + 1) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 11 4
+//--- step: an unknown name
+struct Point
+{
+  Point(i32 a) : x(a), y(b + 1) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// error: 'b' is not declared
+// log: file(s) changed
+//--- step: mended
+struct Point
+{
+  Point(i32 a) : x(a), y(a + 2) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 13 5
+// log: file(s) changed
+//--- step: a member that is not there
+struct Point
+{
+  Point(i32 a) : x(a), z(a + 2) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// error: 
+// log: file(s) changed
+//--- step: mended
+struct Point
+{
+  Point(i32 a) : x(a), y(a + 2) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 13 5
+// log: file(s) changed
+//--- step: half typed
+struct Point
+{
+  Point(i32 a) : x(a), y(a +) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// error: 
+//--- step: mended
+struct Point
+{
+  Point(i32 a) : x(a), y(a + 3) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 15 6
+// log: file(s) changed
+//--- step: no arguments yet
+struct Point
+{
+  Point(i32 a) : x(a), y { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// error: 
+//--- step: mended
+struct Point
+{
+  Point(i32 a) : x(a), y(a + 3) { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 15 6
+//--- step: a brace too few
+struct Point
+{
+  Point(i32 a) : x(a), y{a + 3 { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// error: 
+//--- step: mended
+struct Point
+{
+  Point(i32 a) : x(a), y{a + 4} { for (i32 i = 0; i < 2; ++i) this.x += this.y; }
+  i32 x;
+  i32 y;
+};
+
+i32 main()
+{
+  Point p(3);
+  std::println(p.x, " ", p.y);
+  return 0;
+}
+// expect: 17 7
+// log: file(s) changed

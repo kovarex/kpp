@@ -560,6 +560,17 @@ bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth)
   return found;
 }
 
+void forEachDefinitionNode(const FunctionDecl* f, const std::function<void(Node*)>& each)
+{
+  Walk w{each, {}};
+  w.node(f->body);
+  for (const FunctionDecl::CtorInit& init : f->ctorInits)
+  {
+    w.name(init.member);
+    w.exprs(init.args);
+  }
+}
+
 void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
 {
   std::unordered_set<uint32_t> own;

@@ -100,6 +100,55 @@ bool initializerEligible(VariableDecl* v, uint32_t open, const std::vector<Token
   return !declares;
 }
 
+// Where a function's definition starts in its file's tokens, for collectBodies to pair it from there to its `}`: its body's `{`,
+// or the `:` of a constructor's member initializers, a part of its body ([dcl.fct.def.general] 1): an edit of them, of the
+// arguments of one or of which there are, is an edit of the body. (The last `:` outside brackets before the `{`: a
+// conditional's among the arguments of a template, `: Base<x ? 1 : 2>()`, leaves what stands before it to be compared with the
+// rest of the file.) Until 2026-12-22 the initializers were compared with the rest of the file, and an edit of one was a change
+// outside the bodies, a build from scratch.
+uint32_t definitionStart(const FunctionDecl* f, const std::vector<Token>& tokens)
+{
+  const uint32_t open = f->body->token;
+  int depth = 0;
+  for (uint32_t k = f->ctorInits.empty() ? 0 : open; k > f->token; --k)
+    if (const Token& t = tokens[k - 1]; t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+      ++depth;
+    else if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+      --depth;
+    else if (depth == 0 && t.is(P::Colon))
+      return k - 1;
+  return open;
+}
+
+// A function's body to pair with its other version's, in b; false: it has none (unclosed: one whose `}` is not there).
+static bool bodyOf(FunctionDecl* f, const std::vector<Token>& tokens, bool templated, Body& b, bool& unclosed)
+{
+  unclosed = false;
+  if (!f->body)
+    return false;
+  uint32_t open = f->body->token;
+  // (A body that does not start with `{`, a `union enum`'s generated tag() or a function-try-block, is not a body to pair: its
+  // tokens are compared with the rest, and an edit of it is an edit outside the bodies. Until 2026-11-10 it made the whole file
+  // not incremental: 261 of the game's 3,929 files have a union enum.)
+  if (open >= tokens.size() || !tokens[open].is(P::LBrace))
+    return false;
+  uint32_t close = open;
+  for (int depth = 0; close < tokens.size(); ++close)
+    if (tokens[close].is(P::LBrace))
+      ++depth;
+    else if (tokens[close].is(P::RBrace) && --depth == 0)
+      break;
+  if (close >= tokens.size())
+    return unclosed = true, false;
+  open = definitionStart(f, tokens);
+  bool eligible = true;
+  for (uint32_t k = f->token; eligible && k < open; ++k)
+    if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_))
+      eligible = false; // a deduced return type: callers elsewhere are typed by the body
+  b = Body{f, open, close, eligible, templated, bool(f->flags & (DF_Constexpr | DF_Consteval))};
+  return true;
+}
+
 bool collectBodies(Span<Decl*> decls, const std::vector<Token>& tokens, bool inTemplate, std::vector<Body>& out)
 {
   const Decl* prev = nullptr;
@@ -126,28 +175,12 @@ bool collectBodies(Span<Decl*> decls, const std::vector<Token>& tokens, bool inT
         break;
       case NodeKind::FunctionDecl:
       {
-        auto* f = static_cast<FunctionDecl*>(d);
-        if (!f->body)
-          break;
-        uint32_t open = f->body->token;
-        // (A body that does not start with `{`, a `union enum`'s generated tag() or a function-try-block, is not a body to pair: its
-        // tokens are compared with the rest, and an edit of it is an edit outside the bodies. Until 2026-11-10 it made the whole file
-        // not incremental: 261 of the game's 3,929 files have a union enum.)
-        if (open >= tokens.size() || !tokens[open].is(P::LBrace))
-          break;
-        uint32_t close = open;
-        for (int depth = 0; close < tokens.size(); ++close)
-          if (tokens[close].is(P::LBrace))
-            ++depth;
-          else if (tokens[close].is(P::RBrace) && --depth == 0)
-            break;
-        if (close >= tokens.size())
+        Body b;
+        bool unclosed = false;
+        if (bodyOf(static_cast<FunctionDecl*>(d), tokens, templated, b, unclosed))
+          out.push_back(b);
+        else if (unclosed)
           return false;
-        bool eligible = true;
-        for (uint32_t k = f->token; eligible && k < open; ++k)
-          if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_))
-            eligible = false; // a deduced return type: callers elsewhere are typed by the body
-        out.push_back({f, open, close, eligible, templated, bool(f->flags & (DF_Constexpr | DF_Consteval))});
         break;
       }
       case NodeKind::VariableDecl:
@@ -181,8 +214,9 @@ bool errorsInBodies(const ParsedFile& parsed, const std::vector<Body>& bodies)
     if (after == bodies.begin())
       return false;
     const Body& b = *std::prev(after);
-    if (!b.f || d.token > b.close || b.f->endToken != b.close + 1)
-      return false; // (one in an initializer: its variable may be no variable of the new text)
+    if (!b.f || d.token < b.f->body->token || d.token > b.close || b.f->endToken != b.close + 1)
+      return false; // (one in a variable's initializer: it may be no variable of the new text; one in a constructor's: the
+                    // parser goes on after it where it can, which may be in what follows)
   }
   return true;
 }
@@ -287,20 +321,19 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
   return true;
 }
 
-bool tokenMap(const std::vector<Token>& a, std::string_view ta, const std::vector<Token>& b, std::string_view tb, std::vector<uint32_t>& map)
+// tokenMap of a run of each version's tokens, a's from aFrom to before aTo and b's from bFrom to before bTo: map has the places
+// of the run's tokens that both have (the others stay as they were in it).
+static bool runMap(const std::vector<Token>& a, std::string_view ta, size_t aFrom, size_t aTo, const std::vector<Token>& b, std::string_view tb,
+                   size_t bFrom, size_t bTo, std::vector<uint32_t>& map)
 {
-  size_t n = a.size(), m = b.size();
-  map.assign(n, UINT32_MAX);
-  size_t prefix = 0;
-  while (prefix < n && prefix < m && sameToken(a[prefix], ta, b[prefix], tb))
-    map[prefix] = uint32_t(prefix), ++prefix;
-  size_t suffix = 0;
-  while (suffix < n - prefix && suffix < m - prefix && sameToken(a[n - 1 - suffix], ta, b[m - 1 - suffix], tb))
-    map[n - 1 - suffix] = uint32_t(m - 1 - suffix), ++suffix;
-  int64_t N = int64_t(n - prefix - suffix), M = int64_t(m - prefix - suffix);
+  while (aFrom < aTo && bFrom < bTo && sameToken(a[aFrom], ta, b[bFrom], tb))
+    map[aFrom++] = uint32_t(bFrom++);
+  while (aFrom < aTo && bFrom < bTo && sameToken(a[aTo - 1], ta, b[bTo - 1], tb))
+    map[--aTo] = uint32_t(--bTo);
+  int64_t N = int64_t(aTo - aFrom), M = int64_t(bTo - bFrom);
   if (N == 0 || M == 0)
     return true;
-  auto same = [&](int64_t x, int64_t y) { return sameToken(a[prefix + x], ta, b[prefix + y], tb); };
+  auto same = [&](int64_t x, int64_t y) { return sameToken(a[aFrom + x], ta, b[bFrom + y], tb); };
   const int64_t maxD = std::min<int64_t>(N + M, 4000);
   int64_t offset = maxD + 1;
   std::vector<int64_t> v(size_t(2 * offset + 1), 0);
@@ -338,16 +371,22 @@ bool tokenMap(const std::vector<Token>& a, std::string_view ta, const std::vecto
     while (x > prevX && y > prevY)
     {
       --x, --y;
-      map[prefix + size_t(x)] = uint32_t(prefix + size_t(y));
+      map[aFrom + size_t(x)] = uint32_t(bFrom + size_t(y));
     }
     x = prevX, y = prevY;
   }
   while (x > 0 && y > 0)
   {
     --x, --y;
-    map[prefix + size_t(x)] = uint32_t(prefix + size_t(y));
+    map[aFrom + size_t(x)] = uint32_t(bFrom + size_t(y));
   }
   return true;
+}
+
+bool tokenMap(const std::vector<Token>& a, std::string_view ta, const std::vector<Token>& b, std::string_view tb, std::vector<uint32_t>& map)
+{
+  map.assign(a.size(), UINT32_MAX);
+  return runMap(a, ta, 0, a.size(), b, tb, 0, b.size(), map);
 }
 
 void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::vector<DeclaredFunction>& out,
@@ -778,13 +817,116 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   return true;
 }
 
+// Whether a node is a class (a lambda's closure is none here) or an enumeration that a function's definition declares.
+static bool declaresLocalType(const Node* n)
+{
+  return (n->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
+}
+
+// Gives kept function keptF the definition of newF, the same function in the file's new parse (its tokens keptF's file's once the
+// graft is done): the definition's declarations (locals, lambdas' closures) are the kept file's now, and their parent the kept
+// function where it was the new parse's. A class or enumeration the new definition declares gets its scope
+// (GlobalScope::indexGraftedBody), and the old one's are types no code names now: their layouts and names go in codegen
+// (droppedClasses), so does what was made of them (rebuildLLVM finds it by its declarations: their parent is a replaced
+// function), and what is made of the new ones is made as from scratch, by their first use.
+static void graftDefinition(Build& kept, ParsedFile& file, FunctionDecl* keptF, FunctionDecl* newF)
+{
+  forEachDefinitionNode(keptF, [&](Node* n)
+  {
+    if (!declaresLocalType(n))
+      return;
+    auto* d = static_cast<Decl*>(n);
+    if (n->kind == NodeKind::EnumDecl)
+      kept.droppedClasses.push_back(kept.global->types().enumType(d));
+    else if (static_cast<ClassDecl*>(n)->isDefinition && d->templateParams.empty())
+      kept.droppedClasses.push_back(kept.global->types().classType(d, {}));
+  });
+  bool declaresTypes = false;
+  forEachDefinitionNode(newF, [&](Node* n) { declaresTypes = declaresTypes || declaresLocalType(n); });
+  keptF->body = newF->body;
+  keptF->ctorInits = newF->ctorInits;
+  keptF->endToken = newF->endToken;
+  keptF->numberingTag = newF->numberingTag; // (the tag its lambdas and types are named by: of its tokens before its `{`)
+  std::vector<LambdaExpr*> templateLambdas; // (`[]<u32 N>`: told once their parameters are the kept function's)
+  forEachDefinitionNode(keptF, [&](Node* n)
+  {
+    auto ofKept = [&](Decl* d)
+    {
+      d->file = &file;
+      if (d->parent == newF)
+        d->parent = keptF;
+    };
+    if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
+      ofKept(static_cast<Decl*>(n));
+    else if (n->kind == NodeKind::LiteralExpr)
+      static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
+    else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+    {
+      templateLambdas.push_back(static_cast<LambdaExpr*>(n));
+      if (Decl* own = static_cast<LambdaExpr*>(n)->bodyFunction)
+        ofKept(own);
+    }
+  });
+  if (declaresTypes)
+    kept.global->indexGraftedBody(keptF);
+  if (!templateLambdas.empty())
+    kept.global->classifyLambdaTemplateParams(templateLambdas);
+}
+
+// The kept instance statistics' places in file i (an instance of a template it declares) move with its tokens (and each instance
+// walk's own, from which the total may be made again); one in a replaced body or a declaration taken out has no place in the new
+// text: it is marked lost. It is an instance's of the template whose body this is, and that instance is checked again and its
+// statistics with it (an unresolved name's place, after an error typed into a template's body and fixed: kovarex, 2026-11-20,
+// the game's LuaHelper::pushContainer); one left after the rewalk makes the build one from scratch (incrementalBuild,
+// GlobalScope::instanceStatsPlaceLost).
+static void moveStatisticsPlaces(Build& kept, size_t i, const std::vector<uint32_t>& map)
+{
+  const ParsedFile* file = kept.parsed[i].get();
+  auto moved = [&](uint32_t& token)
+  {
+    if (token < map.size() && map[token] != UINT32_MAX)
+      token = map[token];
+    else
+      token = GlobalScope::lostStatsPlace;
+  };
+  for (auto& [symbol, where] : kept.instanceStats.unresolvedFirst)
+    if (where.file == i)
+      moved(where.token);
+  for (auto& [symbol, where] : kept.instanceStats.missingMembersFirst)
+    if (where.file == i)
+      moved(where.token);
+  for (auto& [key, site] : kept.instanceStats.why)
+    if (site.file == file)
+      moved(site.token);
+  kept.global->forEachInstanceStatsPlace(uint32_t(i), file, moved);
+}
+
 bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
 {
   size_t i = c.index;
   ParsedFile& file = *kept.parsed[i];
-  std::vector<uint32_t> map;
-  if (!tokenMap(kept.lexed[i].tokens, kept.files[i].text, c.tokens, c.text, map))
-    return why = "the two versions differ too much to pair their tokens", false;
+  // Each old token's place: around the bodies the tokens are the same, one by one, and so in the bodies that are (bodiesOnly); a
+  // changed one's by a diff of its two versions. (Until 2026-12-22 by a diff of the whole file, which can give a token another
+  // place than its own where the text repeats: with functions edited one after another, a kept one's last `}` the next one's.)
+  const std::vector<Token>& oldTokens = kept.lexed[i].tokens;
+  std::vector<uint32_t> map(oldTokens.size(), UINT32_MAX);
+  std::vector<bool> isChanged(c.oldBodies.size(), false);
+  for (size_t k : c.changed)
+    isChanged[k] = true;
+  for (size_t k = 0, from = 0, to = 0; k <= c.oldBodies.size(); ++k)
+  {
+    const size_t end = k < c.oldBodies.size() ? (isChanged[k] ? c.oldBodies[k].open : c.oldBodies[k].close + 1) : oldTokens.size();
+    while (from < end)
+      map[from++] = uint32_t(to++);
+    if (k < c.oldBodies.size() && isChanged[k])
+    {
+      // (not found, or too much to compare: no token of the old body has a place, as its nodes have none)
+      runMap(oldTokens, kept.files[i].text, c.oldBodies[k].open, c.oldBodies[k].close + 1, c.tokens, c.text, c.newBodies[k].open,
+             c.newBodies[k].close + 1, map);
+      from = c.oldBodies[k].close + 1;
+      to = c.newBodies[k].close + 1;
+    }
+  }
   std::unordered_set<Node*> replaced; // the old bodies' nodes: dropped, not pointed anywhere
   // Templates whose instances are copied anew, and variables whose initializers' copies the evaluator read go
   // (GlobalScope::takeOutInitializerCopies): those copies are not mapped to the new tokens.
@@ -798,8 +940,9 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
       v->endToken = 0; // (its last token was the old initializer's: the new declaration's end is set with the graft, below)
       continue;
     }
-    forEachNode(c.oldBodies[k].f->body, [&](Node* n) { replaced.insert(n); });
+    forEachDefinitionNode(c.oldBodies[k].f, [&](Node* n) { replaced.insert(n); });
     stale.insert(c.oldBodies[k].f);
+    c.oldBodies[k].f->endToken = 0; // (its last token was the old body's `}`: likewise)
   }
   if (!remapKeptFile(kept, file, map, replaced, stale, *c.parsed, why))
     return false;
@@ -829,64 +972,9 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
         static_cast<DecltypeType*>(n)->file = &file;
     });
   }
-  // The new bodies, their declarations (locals, lambdas' closures) now the kept file's and their
-  // parent the kept function where it was the new parse's. A class or enumeration the new body
-  // declares gets its scope (GlobalScope::indexGraftedBody), and the old body's are types no code
-  // names now: their layouts and names go in codegen (droppedClasses), so does what was made of them
-  // (rebuildLLVM finds it by its declarations: their parent is a replaced function), and what is made
-  // of the new ones is made as from scratch, by their first use.
   for (size_t k : c.changed)
-  {
-    FunctionDecl* keptF = c.oldBodies[k].f;
-    FunctionDecl* newF = c.newBodies[k].f;
-    if (!keptF)
-      continue; // (an initializer, above)
-    auto localType = [](Node* n)
-    {
-      return (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
-    };
-    forEachNode(keptF->body, [&](Node* n)
-    {
-      if (!localType(n))
-        return;
-      auto* d = static_cast<Decl*>(n);
-      if (n->kind == NodeKind::EnumDecl)
-        kept.droppedClasses.push_back(kept.global->types().enumType(d));
-      else if (static_cast<ClassDecl*>(n)->isDefinition && d->templateParams.empty())
-        kept.droppedClasses.push_back(kept.global->types().classType(d, {}));
-    });
-    bool declaresTypes = false;
-    forEachNode(newF->body, [&](Node* n) { declaresTypes = declaresTypes || localType(n); });
-    keptF->body = newF->body;
-    keptF->numberingTag = newF->numberingTag; // (its header's tokens are the kept one's: the tag its lambdas and types are named by)
-    std::vector<LambdaExpr*> templateLambdas; // (`[]<u32 N>`: told once their parameters are the kept function's)
-    forEachNode(keptF->body, [&](Node* n)
-    {
-      if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
-      {
-        auto* d = static_cast<Decl*>(n);
-        d->file = &file;
-        if (d->parent == newF)
-          d->parent = keptF;
-      }
-      else if (n->kind == NodeKind::LiteralExpr)
-        static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
-      else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
-      {
-        templateLambdas.push_back(static_cast<LambdaExpr*>(n));
-        if (Decl* own = static_cast<LambdaExpr*>(n)->bodyFunction)
-        {
-          own->file = &file;
-          if (own->parent == newF)
-            own->parent = keptF;
-        }
-      }
-    });
-    if (declaresTypes)
-      kept.global->indexGraftedBody(keptF);
-    if (!templateLambdas.empty())
-      kept.global->classifyLambdaTemplateParams(templateLambdas);
-  }
+    if (c.oldBodies[k].f) // (else an initializer, above)
+      graftDefinition(kept, file, c.oldBodies[k].f, c.newBodies[k].f);
   kept.files[i].text = std::move(c.text);
   kept.lexed[i].tokens = std::move(c.tokens);
   kept.lexed[i].lineCount = c.lexed.lineCount;
@@ -905,29 +993,7 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   file.nodeCount = c.parsed->nodeCount;
   file.arenaBytesReported = c.parsed->arena.bytesAllocated();
   kept.grafts.push_back(std::move(c.parsed)); // its arena holds the new bodies
-  // The kept instance statistics' places in this file (an instance of a template it declares)
-  // move with its tokens (and each instance walk's own, from which the total may be made again);
-  // one in a replaced body has no place in the new text: it is marked lost. It is an instance's of the template whose
-  // body this is, and that instance is checked again and its statistics with it (an unresolved name's place, after an
-  // error typed into a template's body and fixed: kovarex, 2026-11-20, the game's LuaHelper::pushContainer); one left
-  // after the rewalk makes the build one from scratch (incrementalBuild, GlobalScope::instanceStatsPlaceLost).
-  auto moved = [&](uint32_t& token)
-  {
-    if (token < map.size() && map[token] != UINT32_MAX)
-      token = map[token];
-    else
-      token = GlobalScope::lostStatsPlace;
-  };
-  for (auto& [symbol, where] : kept.instanceStats.unresolvedFirst)
-    if (where.file == i)
-      moved(where.token);
-  for (auto& [symbol, where] : kept.instanceStats.missingMembersFirst)
-    if (where.file == i)
-      moved(where.token);
-  for (auto& [key, site] : kept.instanceStats.why)
-    if (site.file == &file)
-      moved(site.token);
-  kept.global->forEachInstanceStatsPlace(uint32_t(i), &file, moved);
+  moveStatisticsPlaces(kept, i, map);
   return true;
 }
 
@@ -1732,8 +1798,133 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (uint32_t k = s; k < m.end && k < newCovered.size(); ++k)
         newCovered[k] = true;
     }
-  if (removed.empty() && added.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() && addedClasses.empty() &&
-      out.enumEdits.empty())
+  // Each new class's or namespace's kept one, by its first token's place.
+  std::unordered_map<uint32_t, Decl*> keptContainerAt; // new token -> kept container there
+  for (Decl* c : oldContainers)
+    if (c->token < out.map.size() && out.map[c->token] != UINT32_MAX)
+      keptContainerAt[out.map[c->token]] = c;
+  // A function whose definition alone changed (its body, a constructor's member initializers), beside what else the edit
+  // changed: one taken out and one added that are the same declaration, token for token up to the definition (definitionStart),
+  // at the same place among what the edit keeps. It is kept, and takes the new one's definition as a function of a file that
+  // changed inside bodies alone does (graftDefinition): what names or calls it reads the declaration it had, whatever kind of
+  // function it is. Until 2026-12-22 it was taken out and added, which only a function read by its name alone can be: with a
+  // function or a data member added in the file, an edit of a constructor's, a destructor's or an operator's body was a build
+  // from scratch (specs kpp/server_function_edited_beside_a_function_added_is_incremental, ...).
+  {
+    struct Candidate
+    {
+      const DeclaredFunction* d;
+      const Decl* container; // the kept one
+      uint32_t start;
+      Body body;
+    };
+    auto candidatesOf = [&](const std::vector<const DeclaredFunction*>& list, const std::vector<Token>& tokens, bool fresh)
+    {
+      std::unordered_set<const Node*> casts; // (a new body with a cast to rewrite: as graftBodies, a build from scratch)
+      if (fresh)
+        for (auto& [b, where] : out.parsed->castCandidates)
+          casts.insert(where);
+      std::vector<Candidate> candidates;
+      for (const DeclaredFunction* d : list)
+      {
+        Candidate c{d, d->container, declarationStart(tokens, d->f), {}};
+        bool unclosed = false;
+        if (d->f->builtin || casts.count(d->f) || !bodyOf(d->f, tokens, d->templated, c.body, unclosed) || !c.body.eligible ||
+            d->f->endToken != c.body.close + 1)
+          continue;
+        if (fresh && d->container)
+        {
+          auto it = keptContainerAt.find(d->container->token);
+          if (it == keptContainerAt.end() || it->second->kind != d->container->kind)
+            continue;
+          c.container = it->second;
+        }
+        candidates.push_back(c);
+      }
+      std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.start < b.start; });
+      return candidates;
+    };
+    const std::vector<Candidate> was = candidatesOf(removed, oldTokens, false), now = candidatesOf(added, out.tokens, true);
+    auto sameTokens = [&](uint32_t from, uint32_t to, uint32_t newFrom, uint32_t newTo)
+    {
+      bool same = to - from == newTo - newFrom;
+      for (uint32_t k = 0; same && k < to - from; ++k)
+        same = sameToken(oldTokens[from + k], oldText, out.tokens[newFrom + k], out.text);
+      return same;
+    };
+    std::map<std::pair<const Decl*, uint32_t>, std::vector<size_t>> nowByName; // (kept container, name) -> the new ones
+    auto nameOf = [](const FunctionDecl* f) { return f->name.empty() ? UINT32_MAX : f->name.last().symbol; };
+    for (size_t j = 0; j < now.size(); ++j)
+      nowByName[{now[j].container, nameOf(now[j].d->f)}].push_back(j);
+    // (two alike, each with a `when` of its own, are not told apart)
+    std::vector<size_t> pairOf(was.size(), SIZE_MAX), pairs(now.size(), 0);
+    for (size_t i = 0; i < was.size(); ++i)
+      if (auto it = nowByName.find({was[i].container, nameOf(was[i].d->f)}); it != nowByName.end())
+      {
+        size_t found = 0;
+        for (size_t j : it->second)
+          if (sameDeclaration(was[i].d->f, now[j].d->f) && was[i].d->f->access == now[j].d->f->access &&
+              was[i].d->f->labelAudience == now[j].d->f->labelAudience &&
+              sameTokens(was[i].start, was[i].body.open, now[j].start, now[j].body.open))
+            ++found, ++pairs[j], pairOf[i] = j;
+        if (found != 1)
+          pairOf[i] = SIZE_MAX;
+      }
+    // The new place of the last token kept before each old one, and of the first kept from it on: the pair's place among them.
+    std::vector<int64_t> keptBefore(oldTokens.size() + 1, -1), keptFrom(oldTokens.size() + 1, INT64_MAX);
+    std::vector<uint32_t> cameFrom(out.tokens.size(), UINT32_MAX); // a new token -> the old one with its place
+    if (!was.empty() && !now.empty())
+    {
+      auto isKept = [&](size_t k) { return !oldCovered[k] && out.map[k] != UINT32_MAX; };
+      for (size_t k = 0; k < oldTokens.size(); ++k)
+        keptBefore[k + 1] = isKept(k) ? std::max<int64_t>(keptBefore[k], out.map[k]) : keptBefore[k];
+      for (size_t k = oldTokens.size(); k-- > 0;)
+        keptFrom[k] = isKept(k) ? std::min<int64_t>(keptFrom[k + 1], out.map[k]) : keptFrom[k + 1];
+      for (size_t k = 0; k < out.map.size(); ++k)
+        if (out.map[k] != UINT32_MAX)
+          cameFrom[out.map[k]] = uint32_t(k);
+    }
+    std::unordered_set<const DeclaredFunction*> paired;
+    uint32_t after = 0; // (the end of the pair before)
+    for (size_t i = 0; i < was.size(); ++i)
+    {
+      if (pairOf[i] == SIZE_MAX || pairs[pairOf[i]] != 1)
+        continue;
+      const Candidate &a = was[i], &b = now[pairOf[i]];
+      const uint32_t end = a.body.close + 1, newEnd = b.body.close + 1;
+      if (b.start < after || keptBefore[a.start] >= int64_t(b.start) || keptFrom[end] < int64_t(newEnd))
+        continue;
+      after = newEnd;
+      // The tokens of its declaration have the new one's places, one by one, those of the old definition the places a diff of the
+      // two gives them, and no other token (another function's taken out) a place in it.
+      for (uint32_t t = b.start; t < newEnd; ++t)
+        if (cameFrom[t] != UINT32_MAX)
+          out.map[cameFrom[t]] = UINT32_MAX;
+      for (uint32_t k = a.start; k < end; ++k)
+        if (out.map[k] != UINT32_MAX)
+        {
+          cameFrom[out.map[k]] = UINT32_MAX;
+          out.map[k] = UINT32_MAX;
+        }
+      const bool same = sameTokens(a.body.open, end, b.body.open, newEnd); // (it moved beside its like, which the diff took it for)
+      for (uint32_t k = a.start; k < (same ? end : a.body.open); ++k)
+      {
+        out.map[k] = b.start + (k - a.start);
+        oldCovered[k] = newCovered[out.map[k]] = false;
+      }
+      if (!same)
+      {
+        runMap(oldTokens, oldText, a.body.open, end, out.tokens, out.text, b.body.open, newEnd, out.map);
+        out.bodies.push_back({a.body, b.body});
+      }
+      paired.insert(a.d);
+      paired.insert(b.d);
+    }
+    std::erase_if(removed, [&](const DeclaredFunction* d) { return paired.count(d) != 0; });
+    std::erase_if(added, [&](const DeclaredFunction* d) { return paired.count(d) != 0; });
+  }
+  if (removed.empty() && added.empty() && out.bodies.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() &&
+      addedClasses.empty() && out.enumEdits.empty())
     return why = "no function, data member, class or enumerator changed", false;
   // Everything else the same: every token gone is a removed function's, every new one an added one's.
   std::vector<bool> reached(out.tokens.size(), false);
@@ -1790,11 +1981,6 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     for (const DeclaredFunction* d : *list)
       if (!d->f->name.empty() && splitNames.count(d->f->name.last().symbol))
         return why = "a function's default arguments are split over its declarations, one of which changed", false;
-  // Each added function's kept declaration to go into: the new one's, by its first token's place.
-  std::unordered_map<uint32_t, Decl*> keptContainerAt; // new token -> kept container there
-  for (Decl* c : oldContainers)
-    if (c->token < out.map.size() && out.map[c->token] != UINT32_MAX)
-      keptContainerAt[out.map[c->token]] = c;
   // A kept class whose head is at a new class's is that class only when its `}` is at the new one's too (as a class of a
   // namespace is kept above). A class in a class has its members paired one by one: a data member's anonymous struct added
   // above another (`struct { i64 w; } extra;` above `struct { i32 a; } inner;`) can take the kept struct's head while the
@@ -2064,8 +2250,18 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
       global.unindexEnumerator(edit.enumeration, en);
       forEachNode(en, [&](Node* n) { dropped.insert(n); });
     }
-  if (!remapKeptFile(kept, file, c.map, dropped, {}, *c.parsed, why))
+  // The functions that keep their declaration and take another definition: as graftBodies has a changed body.
+  std::unordered_set<const Decl*> stale;
+  for (auto& [was, now] : c.bodies)
+  {
+    forEachDefinitionNode(was.f, [&](Node* n) { dropped.insert(n); });
+    stale.insert(was.f);
+    was.f->endToken = 0;
+  }
+  if (!remapKeptFile(kept, file, c.map, dropped, stale, *c.parsed, why))
     return false;
+  for (auto& [was, now] : c.bodies)
+    graftDefinition(kept, file, was.f, now.f);
   // The added functions: the kept file's, members of the kept declarations.
   std::unordered_map<Decl*, std::vector<Decl*>> into;
   std::vector<FunctionDecl*> added;
@@ -2078,6 +2274,10 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
         static_cast<Decl*>(n)->file = &file;
       else if (n->kind == NodeKind::LiteralExpr)
         static_cast<LiteralExpr*>(n)->file = &file;
+      else if (n->kind == NodeKind::LambdaExpr) // (and the functions its body's declarations are in, which no walk of the tree meets)
+        for (Decl* own : {static_cast<LambdaExpr*>(n)->ownFunction, static_cast<LambdaExpr*>(n)->bodyFunction})
+          if (own)
+            own->file = &file;
     });
   };
   for (auto& [f, container] : c.added)
@@ -2165,12 +2365,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   file.nodeCount = c.parsed->nodeCount;
   file.arenaBytesReported = c.parsed->arena.bytesAllocated();
   kept.grafts.push_back(std::move(c.parsed));
-  for (auto& [symbol, where] : kept.instanceStats.unresolvedFirst)
-    if (where.file == i)
-      return why = "an instance's statistic names a place in the file", false;
-  for (auto& [symbol, where] : kept.instanceStats.missingMembersFirst)
-    if (where.file == i)
-      return why = "an instance's statistic names a place in the file", false;
+  moveStatisticsPlaces(kept, i, c.map);
   global.indexMembers(addedMembers);
   for (const FunctionChange::EnumEdit& edit : c.enumEdits)
     global.indexEnumerators(edit.enumeration, edit.added);
@@ -2355,6 +2550,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // Variables whose initializers changed (a namespace's, a class's static one: collectBodies): each emitted again, its
   // readers found by its name and by what the evaluator read, its type compared after the walks.
   std::vector<const Decl*> changedInitializers;
+  auto bodyChanged = [&](const Body& b)
+  {
+    kept.changedBodies.push_back(b.f);
+    kept.replacedBodies.push_back(b.f);
+    (b.templated ? templateBodies : plainBodies).push_back(b.f);
+    if (b.constant || b.templated)
+      constantBodies.push_back(b.f);
+  };
   for (size_t n = 0; n < changed.size(); ++n)
   {
     if (!graftBodies(kept, changed[n], why))
@@ -2363,22 +2566,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       return false;
     }
     for (size_t k : changed[n].changed)
-    {
       if (VariableDecl* v = changed[n].oldBodies[k].v)
-      {
         changedInitializers.push_back(v);
-        continue;
-      }
-      kept.changedBodies.push_back(changed[n].oldBodies[k].f);
-      kept.replacedBodies.push_back(changed[n].oldBodies[k].f);
-      if (changed[n].oldBodies[k].templated)
-        templateBodies.push_back(changed[n].oldBodies[k].f);
       else
-        plainBodies.push_back(changed[n].oldBodies[k].f);
-      if (changed[n].oldBodies[k].constant || changed[n].oldBodies[k].templated)
-        constantBodies.push_back(changed[n].oldBodies[k].f);
-    }
+        bodyChanged(changed[n].oldBodies[k]);
   }
+  for (const FunctionChange& c : functionEdits) // (grafted below, with what else changed in their files)
+    for (const auto& [was, now] : c.bodies)
+      bodyChanged(was);
   // A changed function that is no template but has a copy of its body in an instance record: the
   // evaluator ran it from that copy (a constexpr one or not: a static_assert, --run-build) or its
   // `auto` return was typed before its file's walk. The copy is made anew, and what the evaluator

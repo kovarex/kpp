@@ -8,7 +8,8 @@
   inline std::string lastImportsLine;
   // the imports report of the build running (importCHeaders)
 
-  // A function's body in a file's tokens: its `{` and the matching `}`; eligible when what depends
+  // A function's body in a file's tokens: its `{`, or the `:` of a constructor's member initializers before it
+  // (definitionStart), and the matching `}`; eligible when what depends
   // on it outside it can be found: not when a return type is deduced from it (callers elsewhere are
   // typed by it). Or a variable's initializer (v, f null): its first token and its last, eligible when the variable's type
   // is not deduced from it (initializerEligible).

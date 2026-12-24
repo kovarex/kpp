@@ -4193,7 +4193,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto declaresTypes = [](const FunctionDecl* copy)
   {
     bool found = false;
-    forEachNode(copy->body, [&](Node* n)
+    forEachDefinitionNode(copy, [&](Node* n)
     {
       found = found || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
     });

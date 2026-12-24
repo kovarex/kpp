@@ -890,7 +890,12 @@
       uint32_t fileIndex = 0;
       bool collectWhy = false;
       const Ty* lambdaTy = nullptr; // a generic lambda's call operator: its closure type (subst: its own arguments)
+      // Where it was asked for (requestFile's token and rootFile's, a function instance's those of its task): each token's offset, and
+      // the number of edits its file had had then. An edit of that file since moves the token (Impl::tokenNow).
+      uint32_t requestOffset = UINT32_MAX, requestEdits = 0, rootOffset = UINT32_MAX, rootEdits = 0;
     };
+    // Notes in recheck where it was asked for, by the files' tokens now.
+    void noteAskedAt(const ParsedFile* requestFile, uint32_t requestToken, const ParsedFile* rootFile, uint32_t rootToken);
 
     std::atomic<int> state{0}; // 1 being built (by owner), 2 built
     std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
@@ -913,6 +918,9 @@
     uint8_t shard = 0;                 // its place in instanceShards, and its key there (null once taken out: takeOutInstance)
     const std::string* key = nullptr;
   };
+  // The token of a kept file that was at offset when the file had had editsThen edits: lostStatsPlace when one since replaced it.
+  static uint32_t tokenNow(const ParsedFile* file, uint32_t offset, uint32_t editsThen);
+  std::atomic<bool> askerPlaceLost{false}; // an error of an instance's was to say where the instance was asked for, a place an edit replaced (checkerPlaceLost)
   struct InstanceShard
   {
     std::mutex mutex;

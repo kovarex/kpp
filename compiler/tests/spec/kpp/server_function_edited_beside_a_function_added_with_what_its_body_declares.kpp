@@ -1,0 +1,534 @@
+// spec: a function whose body alone changed, beside functions, an overload or a data member added or taken out in its file: what its body declares (a lambda, a struct) follows, two functions of one declaration in two classes and two function templates that their conditions tell apart are each the one they were, and an error in such a body is reported and goes with it
+// steps: incremental
+//--- step: the program
+i32 count = 0;
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { return value + 1; }())
+  {
+    struct Step { i32 by = 1; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += Step().by;
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 1; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 6 12 18 4 8 2
+//--- step: a constructor's initializers and body, each with another lambda or local struct, and a function added
+i32 count = 0;
+
+i32 added(i32 value) { return value; }
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 1; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 6 12 22 4 8 2
+//--- step: bodies of two classes' functions of one declaration, and an overload added
+i32 count = 0;
+
+i32 added(i32 value) { return value; }
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 1; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 1; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 1; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 6 36 22 4 8 2
+//--- step: bodies of a namespace's function and of two function templates that their conditions tell apart, and that function taken out
+i32 count = 0;
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 8 36 22 8 24 6
+//--- step: an unknown name in a constructor's body, with a function added
+i32 count = 0;
+
+i32 added(i32 value) { return value; }
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step()) + unknown;
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// error: 'unknown' is not declared
+//--- step: another body edited, the error still there, and the function taken out
+i32 count = 0;
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step()) + unknown;
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// error: 'unknown' is not declared
+//--- step: the error gone, with a data member added
+i32 count = 0;
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+  i32 spare = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += 2; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 8 24 22 8 24 6
+//--- step: an assertion that fails in a function template's body, with a function added
+i32 count = 0;
+
+i32 added(i32 value) { return value; }
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+  i32 spare = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) { static_assert(sizeof(T) == 5); all += 2; } return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// error: static assertion failed
+//--- step: that gone too, with the function changed
+i32 count = 0;
+
+i32 added(i64 value) { return i32(value); }
+
+namespace tools
+{
+  i32 stretch(i32 value) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += value + 1; return all; }
+}
+
+class Outer
+{
+public:
+  class Inner
+  {
+  public:
+    Inner(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += 1; }
+    i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.value; return all; }
+
+  private:
+    i32 value = 0;
+  };
+
+  Outer(i32 value) : inner(value), next([value] { i32 more = 2; return value + more; }())
+  {
+    struct Step { i32 by = 1; i32 factor = 2; };
+    auto step = [](const Step& s) { return s.by * s.factor; };
+    for (i32 i = 0; i < 3; ++i)
+      this.next += step(Step());
+  }
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += this.inner.get(); return all; }
+  i32 get(i32 a, i32 b) const { return a + b + this.next; }
+  i32 get(i32 more) const { i32 all = more; for (i32 i = 0; i < 1; ++i) all += this.next; return all; }
+
+  Inner inner;
+  i32 next = 0;
+  i32 spare = 0;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 4; ++i) all += count + 1; return all; }
+
+template<typename T> requires (sizeof(T) == 8)
+i32 kind(T) { i32 all = 0; for (i32 i = 0; i < 8; ++i) all += 3; return all; }
+
+when (true) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 3; return all; }
+when (false) i32 mode() { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += 5; return all; }
+
+i32 report()
+{
+  Outer outer(4);
+  std::println(tools::stretch(3), " ", outer.get(), " ", outer.get(10), " ", kind(1), " ", kind(i64(1)), " ", mode());
+  return 0;
+}
+
+i32 main()
+{
+  return report();
+}
+// expect: 8 24 22 4 24 6

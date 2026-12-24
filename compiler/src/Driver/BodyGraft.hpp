@@ -8,8 +8,8 @@
   bool sameToken(const Token& a, std::string_view ta, const Token& b, std::string_view tb);
 
 
-  // The bodies of the functions decls declare (members of namespaces, classes and enums included).
-  // False when one cannot be told apart (a body that is no `{...}`).
+  // The bodies of the functions decls declare (members of namespaces, classes and enums included), a constructor's with its
+  // member initializers. False when one cannot be told apart (a body that is no `{...}`).
   bool collectBodies(Span<Decl*> decls, const std::vector<Token>& tokens, bool inTemplate, std::vector<Body>& out);
 
 
@@ -101,6 +101,8 @@
     std::vector<uint32_t> map;                          // the kept tokens' places in the new ones
     std::vector<std::pair<FunctionDecl*, Decl*>> removed; // kept functions, with the kept declaration they are members of
     std::vector<std::pair<FunctionDecl*, Decl*>> added; // new functions, with the kept declaration they belong to
+    // Functions whose definition alone changed (the kept one, the new parse's), which keep their declaration and take the new one's.
+    std::vector<std::pair<Body, Body>> bodies;
     std::vector<std::pair<VariableDecl*, ClassDecl*>> removedMembers; // kept data members, with their kept class
     std::vector<std::pair<VariableDecl*, ClassDecl*>> addedMembers;   // new data members, with the kept class they go into
     std::vector<std::pair<VariableDecl*, Decl*>> removedConstants; // kept constants of namespaces, with their kept namespace (null: the top level)

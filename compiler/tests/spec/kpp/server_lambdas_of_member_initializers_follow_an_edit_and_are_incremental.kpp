@@ -1,0 +1,137 @@
+// spec: a compile server follows an edit of a lambda in a constructor's member initializers: another body, another capture, a second lambda, a static variable and a struct declared in one, a lambda taken out and put in again, of a class and of a class template. Until 2026-12-22 it read the whole program again for each
+// steps: incremental
+//--- step: the program
+i32 outer(i32 a) { return a + 1; }
+
+struct Holder
+{
+  Holder(i32 a) : call([a](i32 x) { return x + a; }), made([] { static i32 calls = 0; return ++calls; }()) { for (i32 i = 0; i < 2; ++i) this.made += outer(0); }
+  std::Function<i32(i32)> call;
+  i32 made = 0;
+};
+
+template<typename T>
+struct Typed
+{
+  Typed(T a) : value([a] { struct Pair { T x; T y; }; Pair p{a, a}; return p.x + p.y; }()) { for (i32 i = 0; i < 2; ++i) this.value += T(1); }
+  T value;
+};
+
+i32 main()
+{
+  Holder h(10);
+  Holder k(20);
+  std::println(h.call(1), " ", h.made, " ", k.call(1), " ", k.made);
+  std::println(Typed<i32>(3).value, " ", Typed<i64>(4).value);
+  return 0;
+}
+// expect: 11 3 21 4
+// expect: 8 10
+//--- step: the lambdas' bodies edited
+i32 outer(i32 a) { return a + 1; }
+
+struct Holder
+{
+  Holder(i32 a) : call([a](i32 x) { return x * a; }), made([] { static i32 calls = 5; return ++calls; }()) { for (i32 i = 0; i < 2; ++i) this.made += outer(0); }
+  std::Function<i32(i32)> call;
+  i32 made = 0;
+};
+
+template<typename T>
+struct Typed
+{
+  Typed(T a) : value([a] { struct Pair { T x; T y; }; Pair p{a, a}; return p.x * p.y; }()) { for (i32 i = 0; i < 2; ++i) this.value += T(1); }
+  T value;
+};
+
+i32 main()
+{
+  Holder h(10);
+  Holder k(20);
+  std::println(h.call(1), " ", h.made, " ", k.call(1), " ", k.made);
+  std::println(Typed<i32>(3).value, " ", Typed<i64>(4).value);
+  return 0;
+}
+// expect: 10 8 20 9
+// expect: 11 18
+//--- step: another capture, another static and another struct
+i32 outer(i32 a) { return a + 1; }
+
+struct Holder
+{
+  Holder(i32 a) : call([a, b = a + 1](i32 x) { return x * a + b; }), made([] { static i64 made = 7; made += 2; return i32(made); }()) { for (i32 i = 0; i < 2; ++i) this.made += outer(0); }
+  std::Function<i32(i32)> call;
+  i32 made = 0;
+};
+
+template<typename T>
+struct Typed
+{
+  Typed(T a) : value([a] { struct Three { T x; T y; T z; }; Three p{a, a, a}; return p.x + p.y + p.z; }()) { for (i32 i = 0; i < 2; ++i) this.value += T(1); }
+  T value;
+};
+
+i32 main()
+{
+  Holder h(10);
+  Holder k(20);
+  std::println(h.call(1), " ", h.made, " ", k.call(1), " ", k.made);
+  std::println(Typed<i32>(3).value, " ", Typed<i64>(4).value);
+  return 0;
+}
+// expect: 21 11 41 13
+// expect: 11 14
+//--- step: a second lambda, and one taken out
+i32 outer(i32 a) { return a + 1; }
+
+struct Holder
+{
+  Holder(i32 a) : call([a, b = a + 1](i32 x) { return x * a + b; }), made([] { return 1; }() + [a] { return a; }()) { for (i32 i = 0; i < 2; ++i) this.made += outer(0); }
+  std::Function<i32(i32)> call;
+  i32 made = 0;
+};
+
+template<typename T>
+struct Typed
+{
+  Typed(T a) : value(a) { for (i32 i = 0; i < 2; ++i) this.value += T(1); }
+  T value;
+};
+
+i32 main()
+{
+  Holder h(10);
+  Holder k(20);
+  std::println(h.call(1), " ", h.made, " ", k.call(1), " ", k.made);
+  std::println(Typed<i32>(3).value, " ", Typed<i64>(4).value);
+  return 0;
+}
+// expect: 21 13 41 23
+// expect: 5 6
+//--- step: as at first
+i32 outer(i32 a) { return a + 1; }
+
+struct Holder
+{
+  Holder(i32 a) : call([a](i32 x) { return x + a; }), made([] { static i32 calls = 0; return ++calls; }()) { for (i32 i = 0; i < 2; ++i) this.made += outer(0); }
+  std::Function<i32(i32)> call;
+  i32 made = 0;
+};
+
+template<typename T>
+struct Typed
+{
+  Typed(T a) : value([a] { struct Pair { T x; T y; }; Pair p{a, a}; return p.x + p.y; }()) { for (i32 i = 0; i < 2; ++i) this.value += T(1); }
+  T value;
+};
+
+i32 main()
+{
+  Holder h(10);
+  Holder k(20);
+  std::println(h.call(1), " ", h.made, " ", k.call(1), " ", k.made);
+  std::println(Typed<i32>(3).value, " ", Typed<i64>(4).value);
+  return 0;
+}
+// expect: 11 3 21 4
+// expect: 8 10

@@ -3229,6 +3229,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
     r->fileIndex = mine.fileIndex;
     r->collectWhy = mine.collectWhy;
     inst->recheck = std::move(r);
+    inst->noteAskedAt(member.requestFile, member.requestToken, member.rootFile, member.rootToken);
     impl.noteInstanceChecked(inst);
   }
   inst->rootFile = member.rootFile;
@@ -3715,6 +3716,7 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
     inst->recheck = std::make_unique<Impl::InstanceRecord::Recheck>();
     inst->recheck->source = t.def;
     inst->recheck->task = std::make_unique<Impl::FunctionInstanceTask>(t);
+    inst->noteAskedAt(t.requestFile, t.requestToken, t.rootFile, t.rootToken);
     impl.noteInstanceChecked(inst);
   }
   inst->owner.store(std::this_thread::get_id());
@@ -22749,7 +22751,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (undecidedBranches == 0 && !inGenericTemplate() && !replacedBySpecialization(s) && !retypingElements)
       {
         std::string instance = instanceDescription();
-        if (!instance.empty() && requestFile)
+        // (a compile server's edit may have replaced the code that asked for a kept instance: the build is then one from scratch,
+        // which names the first that asks for it now)
+        if (!instance.empty() && requestFile && requestToken == lostStatsPlace)
+          impl.askerPlaceLost = true;
+        else if (!instance.empty() && requestFile)
           instance += ", asked for at " + Impl::locationOf(requestFile, requestToken);
         // In an instance's function, it counts if the program uses the function (C++ does not
         // instantiate the members, or the calls in the branches, nobody uses).

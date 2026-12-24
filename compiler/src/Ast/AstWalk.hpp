@@ -17,6 +17,9 @@ void forEachNode(Node* root, const std::function<void(Node*)>& each);
 // As forEachNode from root, where a node prune returns true for is visited and what lies under it is not (a local
 // class's members, which are walked as their own functions).
 void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const std::function<bool(Node*)>& prune);
+// Every node of a function's definition, which an edit of it replaces: its body's, and a constructor's member initializers'
+// (their arguments, their names' template arguments), which are a part of its body ([dcl.fct.def.general] 1).
+void forEachDefinitionNode(const FunctionDecl* f, const std::function<void(Node*)>& each);
 
 // The statements from s down to target, target last, through statements alone (a block's, a branch's, a loop's or switch's
 // body, a try's); false, path as it was, when target is not among them (in a lambda).

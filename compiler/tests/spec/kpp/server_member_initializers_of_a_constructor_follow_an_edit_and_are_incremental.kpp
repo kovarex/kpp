@@ -1,0 +1,312 @@
+// spec: an edit of a constructor's member initializers (one's argument, one added or taken out, all of them) is built by a compile server as an edit of its body is: of a class, of a base's, of the constructor delegated to, of one made in place where it is called (a trivial one), of one the evaluator runs, of a class template's and of one defined outside its class. Until 2026-12-22 the server read the whole program again for each
+// steps: incremental
+//--- step: the program
+struct Base
+{
+  Base(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += i; }
+  i32 value;
+};
+
+struct Point : Base
+{
+  Point(i32 a, i32 b) : Base(a), x(a), y(b) { for (i32 i = 0; i < 3; ++i) this.sum += this.x; }
+  Point(i32 a) : Point(a, 5) {}
+  i32 x = 7;
+  i32 y = 9;
+  i32 sum = 0;
+};
+
+struct Small
+{
+  Small(i32 a) : a(a) {}
+  i32 a = 3;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 a) : a(a + 1) {}
+  i32 a = 0;
+};
+
+constexpr i32 fixedValue = Fixed(4).a;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value), twice(value) { for (i32 i = 0; i < 2; ++i) this.twice += this.value; }
+  T value;
+  T twice;
+};
+
+struct Outside
+{
+  Outside(i32 a);
+  i32 a = 1;
+  i32 b = 2;
+};
+
+Outside::Outside(i32 a) : a(a) { for (i32 i = 0; i < 2; ++i) this.b += a; }
+
+i32 small(i32 a) { i32 sum = 0; for (i32 i = 0; i < 2; ++i) sum += Small(a).a; return sum; }
+
+i32 main()
+{
+  Point p(1, 2);
+  Point q(3);
+  std::println(p.value, " ", p.x, " ", p.y, " ", p.sum, " ", q.value, " ", q.x, " ", q.y, " ", q.sum);
+  std::println(small(4), " ", fixedValue, " ", Box<i32>(6).twice, " ", Box<i64>(7).twice);
+  Outside o(3);
+  std::println(o.a, " ", o.b);
+  return 0;
+}
+// expect: 2 1 2 3 4 3 5 9
+// expect: 8 5 18 21
+// expect: 3 8
+//--- step: the arguments edited
+struct Base
+{
+  Base(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += i; }
+  i32 value;
+};
+
+struct Point : Base
+{
+  Point(i32 a, i32 b) : Base(a * 10), x(a + 1), y(b) { for (i32 i = 0; i < 3; ++i) this.sum += this.x; }
+  Point(i32 a) : Point(a, 6) {}
+  i32 x = 7;
+  i32 y = 9;
+  i32 sum = 0;
+};
+
+struct Small
+{
+  Small(i32 a) : a(a * 2) {}
+  i32 a = 3;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 a) : a(a + 2) {}
+  i32 a = 0;
+};
+
+constexpr i32 fixedValue = Fixed(4).a;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value), twice(value + 1) { for (i32 i = 0; i < 2; ++i) this.twice += this.value; }
+  T value;
+  T twice;
+};
+
+struct Outside
+{
+  Outside(i32 a);
+  i32 a = 1;
+  i32 b = 2;
+};
+
+Outside::Outside(i32 a) : a(-a) { for (i32 i = 0; i < 2; ++i) this.b += a; }
+
+i32 small(i32 a) { i32 sum = 0; for (i32 i = 0; i < 2; ++i) sum += Small(a).a; return sum; }
+
+i32 main()
+{
+  Point p(1, 2);
+  Point q(3);
+  std::println(p.value, " ", p.x, " ", p.y, " ", p.sum, " ", q.value, " ", q.x, " ", q.y, " ", q.sum);
+  std::println(small(4), " ", fixedValue, " ", Box<i32>(6).twice, " ", Box<i64>(7).twice);
+  Outside o(3);
+  std::println(o.a, " ", o.b);
+  return 0;
+}
+// expect: 11 2 2 6 31 4 6 12
+// expect: 16 6 19 22
+// expect: -3 8
+//--- step: some taken out
+struct Base
+{
+  Base(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += i; }
+  i32 value;
+};
+
+struct Point : Base
+{
+  Point(i32 a, i32 b) : Base(a + b) { for (i32 i = 0; i < 3; ++i) this.sum += this.x; }
+  Point(i32 a) : Point(a, 6) {}
+  i32 x = 7;
+  i32 y = 9;
+  i32 sum = 0;
+};
+
+struct Small
+{
+  Small(i32 a) { this.a += a; }
+  i32 a = 3;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 a) : a(a + 2) {}
+  i32 a = 0;
+};
+
+constexpr i32 fixedValue = Fixed(4).a;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value), twice(value + 1) { for (i32 i = 0; i < 2; ++i) this.twice += this.value; }
+  T value;
+  T twice;
+};
+
+struct Outside
+{
+  Outside(i32 a);
+  i32 a = 1;
+  i32 b = 2;
+};
+
+Outside::Outside(i32 a) { for (i32 i = 0; i < 2; ++i) this.b += a; }
+
+i32 small(i32 a) { i32 sum = 0; for (i32 i = 0; i < 2; ++i) sum += Small(a).a; return sum; }
+
+i32 main()
+{
+  Point p(1, 2);
+  Point q(3);
+  std::println(p.value, " ", p.x, " ", p.y, " ", p.sum, " ", q.value, " ", q.x, " ", q.y, " ", q.sum);
+  std::println(small(4), " ", fixedValue, " ", Box<i32>(6).twice, " ", Box<i64>(7).twice);
+  Outside o(3);
+  std::println(o.a, " ", o.b);
+  return 0;
+}
+// expect: 4 7 9 21 10 7 9 21
+// expect: 14 6 19 22
+// expect: 1 8
+//--- step: put in again
+struct Base
+{
+  Base(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += i; }
+  i32 value;
+};
+
+struct Point : Base
+{
+  Point(i32 a, i32 b) : Base(a), y(b) { for (i32 i = 0; i < 3; ++i) this.sum += this.x; }
+  Point(i32 a) : Point(a, 6) {}
+  i32 x = 7;
+  i32 y = 9;
+  i32 sum = 0;
+};
+
+struct Small
+{
+  Small(i32 a) : a(a) {}
+  i32 a = 3;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 a) : a(a + 2) {}
+  i32 a = 0;
+};
+
+constexpr i32 fixedValue = Fixed(4).a;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value), twice(value + 1) { for (i32 i = 0; i < 2; ++i) this.twice += this.value; }
+  T value;
+  T twice;
+};
+
+struct Outside
+{
+  Outside(i32 a);
+  i32 a = 1;
+  i32 b = 2;
+};
+
+Outside::Outside(i32 a) : b(a) { for (i32 i = 0; i < 2; ++i) this.b += a; }
+
+i32 small(i32 a) { i32 sum = 0; for (i32 i = 0; i < 2; ++i) sum += Small(a).a; return sum; }
+
+i32 main()
+{
+  Point p(1, 2);
+  Point q(3);
+  std::println(p.value, " ", p.x, " ", p.y, " ", p.sum, " ", q.value, " ", q.x, " ", q.y, " ", q.sum);
+  std::println(small(4), " ", fixedValue, " ", Box<i32>(6).twice, " ", Box<i64>(7).twice);
+  Outside o(3);
+  std::println(o.a, " ", o.b);
+  return 0;
+}
+// expect: 2 7 2 21 4 7 6 21
+// expect: 8 6 19 22
+// expect: 1 9
+//--- step: the bodies edited too
+struct Base
+{
+  Base(i32 value) : value(value) { for (i32 i = 0; i < 2; ++i) this.value += i; }
+  i32 value;
+};
+
+struct Point : Base
+{
+  Point(i32 a, i32 b) : Base(a), y(b) { for (i32 i = 0; i < 3; ++i) this.sum += this.y; }
+  Point(i32 a) : Point(a, 6) {}
+  i32 x = 7;
+  i32 y = 9;
+  i32 sum = 0;
+};
+
+struct Small
+{
+  Small(i32 a) : a(a) {}
+  i32 a = 3;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 a) : a(a + 2) {}
+  i32 a = 0;
+};
+
+constexpr i32 fixedValue = Fixed(4).a;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value), twice(value) { for (i32 i = 0; i < 2; ++i) this.twice -= this.value; }
+  T value;
+  T twice;
+};
+
+struct Outside
+{
+  Outside(i32 a);
+  i32 a = 1;
+  i32 b = 2;
+};
+
+Outside::Outside(i32 a) : b(a) { for (i32 i = 0; i < 2; ++i) this.b += a; }
+
+i32 small(i32 a) { i32 sum = 0; for (i32 i = 0; i < 2; ++i) sum += Small(a).a; return sum; }
+
+i32 main()
+{
+  Point p(1, 2);
+  Point q(3);
+  std::println(p.value, " ", p.x, " ", p.y, " ", p.sum, " ", q.value, " ", q.x, " ", q.y, " ", q.sum);
+  std::println(small(4), " ", fixedValue, " ", Box<i32>(6).twice, " ", Box<i64>(7).twice);
+  Outside o(3);
+  std::println(o.a, " ", o.b);
+  return 0;
+}
+// expect: 2 7 2 6 4 7 6 18
+// expect: 8 6 -6 -7
+// expect: 1 9
