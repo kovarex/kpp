@@ -5276,7 +5276,11 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
 
 auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy) -> const Ty*
 {
-  auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x); };
+  // (A type with a part that is not known is no answer while another may be had: `Sum sums[3]` of an instance's copy, whose
+  // `using Sum = Kind::Sum;` leads to a constant of the instance's arguments, `sizeof(value) == 4`, is an array of an unknown
+  // type where it is asked without them. Until 2026-12-24 it was taken: "codegen does not support sizeof <unknown> yet" in a
+  // debug build with debug information, Blender's calculate_average_color, and `[sums] { return sums[0]; }` returned void.)
+  auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) && !mentionsUnknown(x); };
   auto exact = [&](const Ty* x) { return plain(x) && !containsAuto(x); };
   const Ty* own = d->cachedType.load(std::memory_order_acquire); // (as an instance's walk typed its own copy of the local)
   if (!exact(own))
@@ -5304,7 +5308,10 @@ auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::Lam
   if (!exact(declared))
     if (const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr)
       declared = declaredTypeOf(d, s, 0);
-  return exact(declared) ? types.stripRef(declared) : use;
+  if (exact(declared) || use)
+    return exact(declared) ? types.stripRef(declared) : use;
+  // (a pointer to a class that the program only names, `struct Opaque* handle`)
+  return own && own->isKnown() && !types.isDependent(own) && !containsAuto(own) ? types.stripRef(own) : nullptr;
 }
 
 auto GlobalScope::Impl::capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy) -> const Ty*
