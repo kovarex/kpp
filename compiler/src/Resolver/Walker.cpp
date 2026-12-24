@@ -9187,7 +9187,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       if (call)
       {
         recordTemplateArgs(call, f, s);
-        checkBracedDeducedArguments(f, fnTy, s, args);
+        checkBracedDeducedArguments(f, s, args);
         noteDeducedArguments(fnTy, s, args);
       }
       if (const Ty* r = instantiateFunction(f, s, true, classSubst))
@@ -9220,7 +9220,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     if (call)
     {
       recordTemplateArgs(call, f, subst);
-      checkBracedDeducedArguments(f, fnTy, subst, args); // `std::exchange(handle, {})`
+      checkBracedDeducedArguments(f, subst, args); // `std::exchange(handle, {})`
       noteDeducedArguments(fnTy, subst, args);
     }
     {
@@ -13011,8 +13011,7 @@ auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to)
 
 auto GlobalScope::Impl::Walker::checkBracedArguments(const Called& to, const Span<Expr*>& args, std::vector<const Expr*>* refused, bool delegated) -> void
 {
-  if (!explicitByDefaultOn() || probing || !to.type || to.type->kind != TyKind::Function || !file || file->isImported || !file->tokens ||
-      undecidedBranches > 0)
+  if (!namesBraces() || !to.type || to.type->kind != TyKind::Function || undecidedBranches > 0)
     return;
   bool any = false;
   for (Expr* a : args)
@@ -13040,31 +13039,49 @@ auto GlobalScope::Impl::Walker::checkBracedArguments(const Called& to, const Spa
   }
 }
 
-auto GlobalScope::Impl::Walker::checkBracedDeducedArguments(FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args) -> void
+auto GlobalScope::Impl::Walker::checkBracedDeducedArguments(FunctionDecl* f, const Subst& s, const Span<Expr*>& args) -> void
 {
   // A parameter of a template parameter's type takes braces as any other once the call has decided that type, from
   // another argument or the parameter's default (C++ deduces nothing from a list there, [temp.deduct.call] 1): the
   // library's `exchange(T& slot, U&& newValue)`, U = T, given `{}`. Until 2026-12-04 such braces were let through: a
   // class's `{}` compiled, a scalar's was code generation's "does not support the expression kind BraceInitExpr".
-  if (!explicitByDefaultOn() || probing || !f || f->templateParams.empty() || !fnTy || fnTy->kind != TyKind::Function || !file || file->isImported ||
-      !file->tokens || undecidedBranches > 0)
+  // (What a list gives any parameter was checked for none of these until 2026-12-24: `fill<i32>({1.5, 2})` dropped the .5, and a
+  // list's values used private constructors, silently.)
+  if (leavesChecks() || !f || f->templateParams.empty() || undecidedBranches > 0 ||
+      std::none_of(args.begin(), args.end(), [](Expr* a) { return a && a->kind == NodeKind::BraceInitExpr; }))
     return;
   if (inGenericTemplate() && !activeSubst)
     return; // (template code: its instances say)
-  for (size_t i = 0; i < args.size() && i < fnTy->args.size() && i < f->params.size(); ++i)
+  const bool names = namesBraces();
+  std::vector<Expr*> from;
+  argTypesOf(args, &from);
+  size_t next = 0;
+  for (Decl* d : f->params)
   {
-    auto* p = static_cast<ParamDecl*>(f->params[i]);
-    if (!p || p->isPack)
-      break; // (a function's own pack is deduced from no list)
-    if (!args[i] || args[i]->kind != NodeKind::BraceInitExpr || !impl.dependsOn(fnTy->args[i], f->templateParams))
-      continue; // (one whose type names none of f's parameters: checkBracedArguments')
+    auto* p = static_cast<ParamDecl*>(d);
+    const Ty* written = impl.declaredTypeOf(p, nullptr, 0);
+    const Ty* to = impl.declaredTypeOf(p, &s, 0);
+    if (!written || !to)
+      return;
+    const bool deduced = p->isPack || impl.dependsOn(written, f->templateParams); // (else checkExplicitArguments')
     // A list deduces an array's bound and elements and an InitializerList's elements ([temp.deduct.call] 1): `count({1,
-    // 2, 3})` of `const T (&)[N]`, `max({a, b})`; its braces are that parameter's own, as rule 1's InitializerList is.
-    if (const Ty* written = types.unqualified(types.stripRef(fnTy->args[i])); written->kind == TyKind::Array || impl.isInitializerList(written))
-      continue;
-    const Ty* to = impl.substitute(fnTy->args[i], s);
-    if (bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[i]), to))
-      refuseBracedArgument(static_cast<BraceInitExpr*>(args[i]), to, p);
+    // 2, 3})` of `const T (&)[N]`, `max({a, b})`; its braces are that parameter's own, as rule 1's InitializerList is. (An
+    // argument for a pack: its type is written in the call, `all<Color>({1, 0, 0})`.)
+    const Ty* of = types.unqualified(types.stripRef(written));
+    const bool own = p->isPack || of->kind == TyKind::Array || impl.isInitializerList(of);
+    for (const Ty* t : to->kind == TyKind::Pack ? Span<const Ty*>(to->args) : Span<const Ty*>{&to, 1})
+    {
+      if (next >= from.size() || !from[next])
+        return; // (no more, or an expansion whose elements are not known)
+      Expr* a = from[next++];
+      if (!deduced || a->kind != NodeKind::BraceInitExpr)
+        continue;
+      auto* list = static_cast<BraceInitExpr*>(a);
+      if (names && !own && bracedArgumentNamesNoType(list, t))
+        refuseBracedArgument(list, t, p);
+      else
+        checkListArgument(list, t);
+    }
   }
 }
 
@@ -13143,7 +13160,7 @@ auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty*
 
 auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<Expr*>& args, Decl* initialized) -> void
 {
-  if (!explicitByDefaultOn() || probing || !t)
+  if (!namesBraces() || !t)
     return;
   bool any = false;
   for (Expr* a : args)
@@ -13164,8 +13181,8 @@ auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<
   }
   // `: color({r, g, b})`, `Color c({r, g, b})`: one list, which no declared constructor takes: the implicit copy or
   // move constructor's.
-  if (!ctor && args.size() == 1 && args[0] && args[0]->kind == NodeKind::BraceInitExpr && !(inGenericTemplate() && !activeSubst) && file && !file->isImported &&
-      file->tokens && undecidedBranches == 0 && bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[0]), c))
+  if (!ctor && args.size() == 1 && args[0] && args[0]->kind == NodeKind::BraceInitExpr && !(inGenericTemplate() && !activeSubst) &&
+      undecidedBranches == 0 && bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[0]), c))
     refuseBracedArgument(static_cast<BraceInitExpr*>(args[0]), c, nullptr,
                          initialized && initialized->kind == NodeKind::VariableDecl ? initialized : nullptr); // (`: list({})`)
 }
@@ -13182,13 +13199,22 @@ auto GlobalScope::Impl::Walker::checkExplicitArguments(const Called& to, const S
   std::vector<Expr*> from;
   const std::vector<const Ty*> given = argTypesOf(args, &from);
   const Span<const Ty*> params = to.type->args;
-  // A function template's parameter its own template parameters do not name (`put(T a, Number n)`'s n given 5), and a call in a
-  // probe that is not asked for the access (checkCopyAmbiguity: an argument converted ambiguously); the rest below.
+  // A function template's parameter its own template parameters do not name (`put(T a, Number n)`'s n given 5; a list of the
+  // others: checkBracedDeducedArguments), and a call in a probe that is not asked for the access (checkCopyAmbiguity: an argument
+  // converted ambiguously); the rest below.
   const bool ambiguityAlone = probing && !asksAccess;
+  auto listOf = [&](Expr* e) { return e->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(e) : nullptr; };
+  auto taken = [&](const Expr* e) { return std::find(refused.begin(), refused.end(), e) == refused.end(); }; // (one error for a list: it is no argument at all)
   if (ambiguityAlone || to.deduced)
     for (size_t i = 0; i < from.size() && from[i] && i < params.size() && params[i] && params[i]->kind != TyKind::Pack; ++i)
-      if (from[i]->kind != NodeKind::BraceInitExpr && given[i] && given[i]->kind != TyKind::Pack && !types.isDependent(params[i]))
+      if (given[i] && given[i]->kind != TyKind::Pack && !types.isDependent(params[i]))
       {
+        if (BraceInitExpr* list = listOf(from[i]))
+        {
+          if (!ambiguityAlone && taken(list))
+            checkListArgument(list, params[i]);
+          continue;
+        }
         checkCopyAmbiguity(given[i], params[i], from[i]->token, from[i]);
         if (!ambiguityAlone)
           checkConverts(given[i], params[i], from[i]->token, from[i], false);
@@ -13198,19 +13224,21 @@ auto GlobalScope::Impl::Walker::checkExplicitArguments(const Called& to, const S
   for (size_t i = 0; i < from.size() && from[i] && i < params.size(); ++i)
     if (given[i] && given[i]->kind != TyKind::Pack)
     {
-      auto* list = from[i]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(from[i]) : nullptr;
-      if (!list)
+      if (BraceInitExpr* list = listOf(from[i]); !list)
         checkExplicitCopy(given[i], params[i], from[i]->token, from[i]);
-      else if (std::find(refused.begin(), refused.end(), list) == refused.end()) // (one error for the list: it is no argument at all)
-      {
-        const bool positional = list->designators.empty() && !list->text;
-        if (positional)
-          packListText(list->args, params[i], list->token); // `take({4, "bad ", point})`
-        checkExplicitListCopy(list, params[i]);
-        if (positional)
-          checkListNarrowing(list->args, params[i]); // `take({1.5})` for an int
-      }
+      else if (taken(list))
+        checkListArgument(list, params[i]);
     }
+}
+
+auto GlobalScope::Impl::Walker::checkListArgument(BraceInitExpr* list, const Ty* to) -> void
+{
+  const bool positional = list->designators.empty() && !list->text;
+  if (positional)
+    packListText(list->args, to, list->token); // `take({4, "bad ", point})`
+  checkExplicitListCopy(list, to);
+  if (positional)
+    checkListNarrowing(list->args, to); // `take({1.5})` for an int
 }
 
 auto GlobalScope::Impl::Walker::checkScalarArguments(const Called& to, const Span<Expr*>& args, bool ambiguousOnly) -> void

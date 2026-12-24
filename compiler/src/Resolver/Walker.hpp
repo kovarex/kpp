@@ -901,6 +901,9 @@
     // which no one asks about. leavesChecks: they are left out in a probe that is not asked for the access, too.
     bool checksNothing() const { return !asksAccess && (!file || file->isImported); }
     bool leavesChecks() const { return checksNothing() || (probing && !asksAccess); }
+    // Whether an argument's braces must name their type here (design.md "Explicit by default", rule 1): in code, not in what a
+    // requirement or a signature asks, which is whether the list initializes the parameter.
+    bool namesBraces() const { return explicitByDefaultOn() && !probing && !substituting && !checksNothing() && file->tokens; }
     // While one lives, the walk is a probe that nobody asks: what it walks is said and noted elsewhere.
     struct Quiet
     {
@@ -1797,6 +1800,8 @@
     // Each argument of a call of to for a class parameter, checked (checkExplicitCopy).
     void checkExplicitArguments(const Called& to, const Span<Expr*>& args);
     void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args) { checkExplicitArguments(called(f, fnTy), args); }
+    // A list given for a parameter of type to, its values converted and narrowed as those of a variable's list are.
+    void checkListArgument(BraceInitExpr* list, const Ty* to);
     // What the call c of a function's value (a closure, a pointer to a function, an object's conversion to one) passes to it, its
     // one candidate, callee its name in the messages: checked as a call of a named function is.
     void checkValueArguments(const std::string& callee, Called to, CallExpr* c);
@@ -1814,10 +1819,10 @@
     // delegated: f is a constructor that the walked one delegates to (`: Range({}, last)`), whose parameters' types a fix may
     // write as its class template does (spelledInItsTemplate).
     void checkBracedArguments(const Called& to, const Span<Expr*>& args, std::vector<const Expr*>* refused = nullptr, bool delegated = false);
-    // The same for function template f's parameters whose type is its own template parameter's, which
-    // checkBracedArguments leaves: under s, the call's arguments deduced and the defaults filled in
-    // (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"). fnTy: f's type before s.
-    void checkBracedDeducedArguments(FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args);
+    // The lists given for function template f's parameters whose types name its own template parameters, which
+    // checkBracedArguments and checkExplicitArguments leave: under s, the call's arguments deduced and the defaults filled in
+    // (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"; `fill<i32>({1.5})`).
+    void checkBracedDeducedArguments(FunctionDecl* f, const Subst& s, const Span<Expr*>& args);
     // A construction's arguments of class t, as checkBracedArguments, by the constructor they choose. initialized: what
     // the member initializer constructing it names, if one does: a data member (`: list({})`), a base, or the class
     // itself when the constructor delegates.
