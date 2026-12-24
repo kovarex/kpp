@@ -631,6 +631,8 @@
   static TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
   // The substitution of that alone.
   static const Subst* substOf(const Decl* d, const TypeContext& ctx) { return ctx.locals ? ctx.locals->substOf(d, ctx.subst) : ctx.subst; }
+  // The same for any declaration named there, one of a class or a namespace too, which is around every pattern (withPacksWhole).
+  static const Subst* substOf(const Decl* d, const TypeContext& ctx, Subst& storage);
 
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and
   // template arguments, in types and expressions written in it), each once.

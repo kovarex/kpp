@@ -269,7 +269,7 @@
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function
   // of the name, as C++ does ([basic.lookup.elab]).
   Lookup lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
+                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0, const Subst* wholePacks = nullptr);
   // Whether type, as written, holds the node t: itself, or within it (a template's argument, a pointer's pointee, ...).
   static bool typeHolds(const Node* type, const Node* t, int depth);
   // Whether lookup l of the name t found a data member from within that member's own declared type (`OnUpdateFunc*
@@ -636,14 +636,15 @@
   // A name as written, found from context: what lookupWritten finds, a using-declaration of an
   // enumerator taken for that enumerator (usingEnumerator). elementPacks, elementIndex: the name is in
   // the pattern of a pack expansion typed for one element (TypeContext::elementPacks), its own template
-  // arguments and qualifiers naming that element of the packs (`IsRef<Ts>::v`, `Ts::value`).
+  // arguments and qualifiers naming that element of the packs (`IsRef<Ts>::v`, `Ts::value`). wholePacks: subst binds packs to
+  // one element (TypeContext::wholePacks).
   Lookup lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
-                         const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
+                         const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0, const Subst* wholePacks = nullptr);
 
   // What a name finds whose qualifier is a type trait that the compiler computes, no declaration (typeTraitPart): its rest in
   // the class or the enumeration that the trait gives (`std::RemovePointer<T>::Row`, `std::Conditional<C, A, B>::make`).
   Lookup lookupThroughTrait(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                            const std::vector<Decl*>* elementPacks, uint32_t elementIndex);
+                            const std::vector<Decl*>* elementPacks, uint32_t elementIndex, const Subst* wholePacks);
 
   // A lookup in s, and in the global scope (`::helper`) or a namespace (`N::helper`) first in the private names the file
   // the lookup from context is made for declares there (design.md 15), which hide the others there.
@@ -655,7 +656,7 @@
   std::vector<Scope*> everyNamespace();
 
   Lookup lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
-                       const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
+                       const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0, const Subst* wholePacks = nullptr);
   // Whether context is the code of the class whose scope cls is: its members', its nested classes', their lambdas'.
   static bool inCodeOf(Scope* context, const Scope* cls);
 

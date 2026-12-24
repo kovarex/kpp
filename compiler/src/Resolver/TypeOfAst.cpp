@@ -226,7 +226,7 @@ auto GlobalScope::Impl::aliasTemplateAt(const QualifiedName& name, uint32_t toke
     return nullptr;
   QualifiedName upTo = name;
   upTo.parts.count = uint32_t(part + 1);
-  Decl* d = lookupQualified(upTo, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex).decl;
+  Decl* d = lookupQualified(upTo, ctx, depth).decl;
   if (d && d->kind == NodeKind::TemplateParamDecl)
   {
     const Ty* through = nullptr;
@@ -530,7 +530,7 @@ auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* na
         // (whole with the arguments of a type or a variable, `InfoOf<T>()`, `countOf<T::count>`: which function's parameters
         // a function's are for, the call tells)
         const Decl* d = name->last().hasTemplateArgs
-                          ? throughUsing(lookupQualified(*name, c.scope, c.locals, depth, c.subst, c.elementPacks, c.elementIndex).decl, depth) : nullptr;
+                          ? throughUsing(lookupQualified(*name, c, depth).decl, depth) : nullptr;
         NamedType written{};
         written.kind = NodeKind::NamedType;
         written.token = x->token;
@@ -572,7 +572,7 @@ auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, si
   // `template<typename U, i32 (U::*)() const> struct Check`): those written before it, and an enclosing class's.
   QualifiedName name = of->name;
   name.parts.count = uint32_t(part + 1);
-  Lookup l = lookupQualified(name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  Lookup l = lookupQualified(name, ctx, depth);
   Decl* primary = l.decl;
   if (primary && primary->kind == NodeKind::TemplateParamDecl)
   {
@@ -671,7 +671,7 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
     bool functions = false;
     if (!target && operand && operand->kind == NodeKind::NameExpr)
     {
-      Lookup l = lookupQualified(static_cast<NameExpr*>(operand)->name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      Lookup l = lookupQualified(static_cast<NameExpr*>(operand)->name, ctx, depth);
       functions = l.decl && l.decl->kind == NodeKind::FunctionDecl;
     }
     return functions ? Formed::Undecided : Formed::No;
@@ -712,7 +712,7 @@ auto GlobalScope::Impl::qualifiedNameForms(NamedType* n, const TypeContext& ctx,
     return true; // (a dependent one too: nothing tells yet)
   if (n->typename_)
     return false;
-  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  Lookup l = lookupQualified(n->name, ctx, depth);
   return l.found == Found::Dependent || (l.found != Found::No && (l.decl || l.overloads));
 }
 
@@ -985,7 +985,7 @@ auto GlobalScope::Impl::traitArgs(const NamePart& part, const TypeContext& ctx, 
       // without arguments, as a template template parameter binds it (deduce). A template template parameter is
       // converted as any name, to what it is bound to.
       const QualifiedName& name = static_cast<NamedType*>(a)->name;
-      Lookup l = lookupQualified(name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      Lookup l = lookupQualified(name, ctx, depth + 1);
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !l.decl->templateParams.empty())
       {
         args.push_back(types.classType(l.scope && l.scope->owner ? l.scope->owner : l.decl, {}));
