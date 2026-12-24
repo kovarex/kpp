@@ -115,6 +115,10 @@ The same for `?` and `:` of a conditional expression.
 - Integers are kpp's names, `i32`, `i64`, `u8`, `u32`, `usize`, ..., never C's (`int64_t`, `size_t`, `int`) outside
   `extern "C"` (`kpp --check --c-type-warnings` lists them).
 - kpp is written in lower case in comments and messages (only identifiers keep a capital).
+- The standard library's code names the library's functions with `std::` when it calls them (`std::move(value)`,
+  `std::find(first, last, key)`): a bare call also finds a program's function of that name in the namespace of its
+  arguments, silently where that one fits better. Bare are only the ones that a program is meant to give for its own
+  types: `swap`, `begin`, `end`, `size`, `data`, `hashOf`, `toString`, ...
 
 ## Classes
 

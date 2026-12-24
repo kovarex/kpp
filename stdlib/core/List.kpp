@@ -279,19 +279,19 @@ public:
 
   void swap(List<T>& other) noexcept
   {
-    List<T> held(move(other));
-    other = move(this);
-    this = move(held);
+    List<T> held(std::move(other));
+    other = std::move(this);
+    this = std::move(held);
   }
 
   void push_back(const T& value) { this.emplace(this.end(), value); }
-  void push_back(T&& value) { this.emplace(this.end(), move(value)); }
+  void push_back(T&& value) { this.emplace(this.end(), std::move(value)); }
   void push_front(const T& value) { this.emplace(this.begin(), value); }
-  void push_front(T&& value) { this.emplace(this.begin(), move(value)); }
+  void push_front(T&& value) { this.emplace(this.begin(), std::move(value)); }
   template<typename... Args>
-  T& emplace_back(Args&&... args) { return *this.emplace(this.end(), forward<Args>(args)...); }
+  T& emplace_back(Args&&... args) { return *this.emplace(this.end(), std::forward<Args>(args)...); }
   template<typename... Args>
-  T& emplace_front(Args&&... args) { return *this.emplace(this.begin(), forward<Args>(args)...); }
+  T& emplace_front(Args&&... args) { return *this.emplace(this.begin(), std::forward<Args>(args)...); }
 
   void pop_back()
   {
@@ -307,7 +307,7 @@ public:
 
   // Inserts before position; returns the new element's position.
   ListIterator<T> insert(const_iterator position, const T& value) { return this.emplace(position, value); }
-  ListIterator<T> insert(const_iterator position, T&& value) { return this.emplace(position, move(value)); }
+  ListIterator<T> insert(const_iterator position, T&& value) { return this.emplace(position, std::move(value)); }
 
   // count copies of value before position; returns the first one's position, or position for none.
   // Built apart and then linked in, as an insert that throws has no effects ([list.modifiers]).
@@ -337,7 +337,7 @@ public:
   {
     ListNode<T>* node = this.allocateNode();
     OwnedBlock block(node, alignof(ListNode<T>)); // freed when the element's constructor throws
-    ::new (&node->value) T(forward<Args>(args)...);
+    ::new (&node->value) T(std::forward<Args>(args)...);
     block.release();
     return this.linkNode(iterator(position), node);
   }
@@ -490,7 +490,7 @@ public:
     nodes.reserve(this.length);
     for (ListLinks* node = this.sentinel.next; node != &this.sentinel; node = node->next)
       nodes.push_back((ListNode<T>*)node);
-    stableSort(nodes.begin(), nodes.end(), [&](ListNode<T>* a, ListNode<T>* b) { return less(a->value, b->value); });
+    std::stableSort(nodes.begin(), nodes.end(), [&](ListNode<T>* a, ListNode<T>* b) { return less(a->value, b->value); });
     ContainerSize length = this.length;
     this.becomeEmpty();
     for (ListNode<T>* node : nodes)
@@ -596,6 +596,6 @@ private:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename T>
-bool operator==(const List<T>& a, const List<T>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+bool operator==(const List<T>& a, const List<T>& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
 template<typename T>
-strong_ordering operator<=>(const List<T>& a, const List<T>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const List<T>& a, const List<T>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }

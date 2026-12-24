@@ -113,7 +113,7 @@ template<typename E>
 Optional<E> fromSnakeName(StringView text)
 {
   for constexpr (auto e : enumerators(E))
-    if (text == snakeName(e.value))
+    if (text == std::snakeName(e.value))
       return Optional<E>(e.value);
   return Optional<E>();
 }
@@ -123,7 +123,7 @@ template<typename E>
 Optional<E> fromKebabName(StringView text)
 {
   for constexpr (auto e : enumerators(E))
-    if (text == kebabName(e.value))
+    if (text == std::kebabName(e.value))
       return Optional<E>(e.value);
   return Optional<E>();
 }

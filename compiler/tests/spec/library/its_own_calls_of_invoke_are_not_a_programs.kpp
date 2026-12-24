@@ -1,0 +1,51 @@
+// spec: where the library calls a callable as std::invoke does, it calls its own invoke, never a program's that argument-dependent lookup finds in the namespace of the callable or of its base ([global.functions] 4): InvokeResult, std::ranges' algorithms with a predicate and a projection, apply, notFn, a view of a function and a thread
+// found by Blender's conversion (2026-12-23, oneTBB's `auto invoke(F&& f, Args&&... args) noexcept(std::is_nothrow_invocable_v<F, Args...>) -> std::invoke_result_t<F, Args...>`: InvokeResult found that invoke through a base of the callable and so asked for itself, 82 errors; and the program's function ran in place of the library's, silently)
+namespace callables {
+
+struct Base {};
+
+template<typename F, typename... Args>
+auto invoke(F&& f, Args&&... args) noexcept(std::isNothrowInvocable<F, Args...>) -> std::InvokeResult<F, Args...>
+{
+  std::print("callables::invoke ");
+  return std::invoke(std::forward<F>(f), std::forward<Args>(args)...);
+}
+
+struct Add : Base
+{
+  i32 by;
+  Add(i32 by) : by(by) {}
+  i32 operator()(i32 x) const { return x + this.by; }
+};
+
+struct IsOdd : Base
+{
+  bool operator()(i32 x) const { return x % 2 != 0; }
+};
+
+struct Store : Base
+{
+  void operator()(i32* to, i32 value) const { *to = value; }
+};
+
+}
+
+i32 main()
+{
+  using callables::Add;
+  using callables::IsOdd;
+  std::println(std::isSame<std::InvokeResult<Add, i32>, i32>, " ", std::isSame<std::InvokeResult<const IsOdd&, i32>, bool>);
+  std::Vector<i32> values{2, 4, 5, 6};
+  std::println(*std::ranges::findIf(values, IsOdd()), " ", *std::ranges::findIf(values, IsOdd(), Add(1)));
+  std::println(std::ranges::countIf(values, IsOdd()), " ", std::ranges::anyOf(values, IsOdd(), Add(2)), " ", *std::ranges::maxElement(values, std::Less<>(), Add(3)));
+  std::println(std::apply(Add(5), std::Tuple<i32>(1)), " ", std::notFn(IsOdd())(3));
+  for (i32 value : std::transformView(values, Add(10)))
+    std::print(value, " ");
+  std::println();
+  i32 stored = 0;
+  std::Thread thread(callables::Store(), &stored, 7);
+  thread.join();
+  std::println(stored);
+  std::println(invoke(Add(1), 1));
+  return 0;
+}

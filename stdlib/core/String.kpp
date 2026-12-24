@@ -607,9 +607,9 @@ public:
 
   void swap(String& other) noexcept
   {
-    String held(move(other));
-    other = move(this);
-    this = move(held);
+    String held(std::move(other));
+    other = std::move(this);
+    this = std::move(held);
   }
 
   static bool oneOf(char c, const char* set)

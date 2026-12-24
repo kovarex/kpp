@@ -66,8 +66,8 @@ public:
   MoveIterator() : current() {}
   MoveIterator(It it) : current(it) {}
 
-  IteratorTraits<It>::value_type&& operator*() const { return move(*this.current); }
-  IteratorTraits<It>::value_type&& operator[](i64 n) const { return move(this.current[n]); }
+  IteratorTraits<It>::value_type&& operator*() const { return std::move(*this.current); }
+  IteratorTraits<It>::value_type&& operator[](i64 n) const { return std::move(this.current[n]); }
 
   MoveIterator<It>& operator++()
   {
@@ -149,7 +149,7 @@ public:
 
   BackInsertIterator<Container>& operator=(typename Container::value_type&& value)
   {
-    this.container->push_back(move(value));
+    this.container->push_back(std::move(value));
     return this;
   }
 
@@ -186,7 +186,7 @@ public:
 
   FrontInsertIterator<Container>& operator=(typename Container::value_type&& value)
   {
-    this.container->push_front(move(value));
+    this.container->push_front(std::move(value));
     return this;
   }
 

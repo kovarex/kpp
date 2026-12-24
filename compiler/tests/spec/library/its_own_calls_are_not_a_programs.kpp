@@ -1,0 +1,116 @@
+// spec: a call of a standard function in the library's own code is the library's function, never one of that name that argument-dependent lookup finds in the namespace of the program's elements ([global.functions] 4), also where the program's is the better match: move, forward, exchange, max, min, copy, fill, reverse, rotate, sort, destroy, find, lowerBound, equal and get, in containers, algorithms, a tuple, an Optional, a Variant, a Function and pointers; the program's own bare calls find its own
+// found by Blender's conversion (2026-12-23, after `invoke` and `distance`: the library called about 900 of its functions by a bare name, so a program's `Unit move(Unit&)` ran in place of std::move in each container and algorithm, 113 times here with wrong values, silently)
+namespace field {
+
+i32 called = 0; // how often one of the functions below ran
+
+struct Unit
+{
+  i32 x = 0;
+  Unit() = default;
+  Unit(i32 x) : x(x) {}
+  bool operator==(const Unit& other) const { return this.x == other.x; }
+  auto operator<=>(const Unit& other) const { return this.x <=> other.x; }
+};
+
+// Functions of the program that the library has by the same name, each a better match for a Unit than the library's.
+Unit move(Unit& unit) { ++called; return Unit(unit.x + 1000); }
+template<typename T> Unit forward(Unit& unit) { ++called; return Unit(unit.x + 2000); }
+Unit exchange(Unit& unit, Unit value) { ++called; return Unit(unit.x + value.x); }
+Unit max(const Unit& a, const Unit&) { ++called; return a; }
+Unit min(const Unit& a, const Unit&) { ++called; return a; }
+void copy(const Unit*, const Unit*, Unit*) { ++called; }
+void fill(Unit*, Unit*, const Unit&) { ++called; }
+void reverse(Unit*, Unit*) { ++called; }
+void rotate(Unit*, Unit*, Unit*) { ++called; }
+void sort(Unit*, Unit*) { ++called; }
+void destroy(Unit*, Unit*) { ++called; }
+Unit* find(Unit*, Unit* last, const Unit&) { ++called; return last; }
+Unit* lowerBound(Unit*, Unit* last, const Unit&) { ++called; return last; }
+bool equal(const Unit*, const Unit*, const Unit*) { ++called; return false; }
+template<i32 I, typename T> Unit get(T&&) { ++called; return Unit(3000); }
+
+}
+
+using field::Unit;
+
+template<typename Range>
+void show(const Range& range)
+{
+  for (const Unit& unit : range)
+    std::print(unit.x, " ");
+  std::println("|", field::called);
+}
+
+i32 main()
+{
+  std::Vector<Unit> units;
+  for (i32 x : {5, 3, 8, 1, 9, 2})
+    units.push_back(Unit(x));
+  units.insert(units.begin() + 1, Unit(7));
+  show(units);
+  std::sort(units.begin(), units.end());
+  show(units);
+  std::stableSort(units.begin(), units.end(), std::Greater<>());
+  show(units);
+  std::rotate(units.begin(), units.begin() + 2, units.end());
+  std::reverse(units.begin(), units.end());
+  show(units);
+  units.erase(std::remove(units.begin(), units.end(), Unit(3)), units.end());
+  std::makeHeap(units.begin(), units.end());
+  std::popHeap(units.begin(), units.end());
+  std::println(units.back().x, " ", std::isHeap(units.begin(), units.end() - 1), " ", std::ranges::findIf(units, [](const Unit& u) { return u.x == 7; })->x);
+  std::Vector<Unit> other = units;
+  std::println(units == other, " ", units < other, " ", std::ranges::equal(units, other), " ", field::called);
+
+  std::Deque<Unit> line(units.begin(), units.end());
+  line.push_front(Unit(4));
+  line.erase(line.begin() + 2);
+  show(line);
+  std::Set<Unit> ordered(units.begin(), units.end());
+  ordered.insert(Unit(6));
+  show(ordered);
+  std::Map<i32, Unit> named;
+  named.emplace(1, Unit(11));
+  named.insert(std::Pair<i32, Unit>(2, Unit(12)));
+  std::println(named[1].x, " ", named[2].x, " ", field::called);
+
+  Unit a(1), b(2);
+  std::swap(a, b);
+  std::Optional<Unit> maybe = Unit(4);
+  std::Optional<Unit> taken = std::move(maybe);
+  std::Tuple<Unit, i32> pair(Unit(5), 6);
+  std::Tuple<Unit, i32> moved = std::move(pair);
+  Unit before = std::exchange(a, Unit(7));
+  std::println(before.x, " ", a.x, " ", b.x, " ", taken->x, " ", std::get<0>(moved).x, " ", std::max(a, b).x);
+  std::println(std::apply([](const Unit& unit, i32 plus) { return unit.x + plus; }, moved), " ", std::makeUnique<Unit>(b)->x, " ", field::called);
+
+  std::List<Unit> list(units.begin(), units.end());
+  list.sort();
+  list.remove(Unit(5));
+  list.push_front(Unit(3));
+  show(list);
+  std::ForwardList<Unit> single(units.begin(), units.end());
+  single.sort();
+  single.push_front(Unit(4));
+  show(single);
+  std::PriorityQueue<Unit> queue;
+  for (const Unit& unit : units)
+    queue.push(unit);
+  queue.pop();
+  std::HashMap<i32, Unit> table;
+  for (const Unit& unit : units)
+    table.emplace(unit.x, unit);
+  table.erase(9);
+  std::println(queue.top().x, " ", table.size(), " ", table[7].x, " ", field::called);
+  std::Variant<i32, Unit> either = Unit(6);
+  std::Variant<i32, Unit> kept = std::move(either);
+  std::Function<i32(Unit)> twice = [](Unit unit) { return unit.x * 2; };
+  std::SharedPtr<Unit> shared = std::makeShared<Unit>(Unit(8));
+  std::Array<Unit, 3> three = {Unit(1), Unit(2), Unit(3)};
+  std::println(std::get<1>(kept).x, " ", twice(Unit(21)), " ", shared->x, " ", std::accumulate(three.begin(), three.end(), 0, [](i32 sum, const Unit& u) { return sum + u.x; }), " ", field::called);
+
+  i32 own = move(a).x + forward<Unit>(a).x + min(a, b).x; // (and these are the program's)
+  std::println(own, " ", field::called);
+  return 0;
+}

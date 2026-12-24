@@ -101,7 +101,7 @@ public:
   // From another duration, converted to this one's period: implicit when nothing is lost (this Rep
   // is floating point, or the other period is a whole multiple of this one), durationCast otherwise.
   template<typename Rep2, typename Period2> requires (isFloatingPoint<Rep> || (!isFloatingPoint<Rep2> && (Period2::num * Period::den) % (Period2::den * Period::num) == 0))
-  implicit Duration(const Duration<Rep2, Period2>& other) : ticks(convertDuration(other, (const Duration<Rep, Period>*)nullptr).count()) {}
+  implicit Duration(const Duration<Rep2, Period2>& other) : ticks(std::convertDuration(other, (const Duration<Rep, Period>*)nullptr).count()) {}
 
   constexpr Rep count() const { return this.ticks; }
   static constexpr Duration<Rep, Period> zero() { return Duration<Rep, Period>(Rep()); }
@@ -155,24 +155,24 @@ public:
   template<typename Rep2, typename Period2>
   auto operator+(const Duration<Rep2, Period2>& other) const
   {
-    auto sum = inCommonDuration(this, other);
-    sum.ticks += inCommonDuration(other, this).count();
+    auto sum = std::inCommonDuration(this, other);
+    sum.ticks += std::inCommonDuration(other, this).count();
     return sum;
   }
 
   template<typename Rep2, typename Period2>
   auto operator-(const Duration<Rep2, Period2>& other) const
   {
-    auto difference = inCommonDuration(this, other);
-    difference.ticks -= inCommonDuration(other, this).count();
+    auto difference = std::inCommonDuration(this, other);
+    difference.ticks -= std::inCommonDuration(other, this).count();
     return difference;
   }
 
   template<typename Rep2, typename Period2>
   auto operator%(const Duration<Rep2, Period2>& other) const
   {
-    auto rest = inCommonDuration(this, other);
-    rest.ticks %= inCommonDuration(other, this).count();
+    auto rest = std::inCommonDuration(this, other);
+    rest.ticks %= std::inCommonDuration(other, this).count();
     return rest;
   }
 
@@ -180,7 +180,7 @@ public:
   template<typename Rep2, typename Period2>
   auto operator/(const Duration<Rep2, Period2>& other) const
   {
-    return inCommonDuration(this, other).count() / inCommonDuration(other, this).count();
+    return std::inCommonDuration(this, other).count() / std::inCommonDuration(other, this).count();
   }
 
   // Times, divided by or modulo an integer of any type keeps the type; times or divided by a floating-point number
@@ -200,17 +200,17 @@ public:
   // Comparisons with a duration of any type, in their common duration: its counts' (C++20's, which orders by <=>: a
   // NaN count is unordered, and only != is true of it).
   template<typename Rep2, typename Period2>
-  strong_ordering operator<=>(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other); }
+  strong_ordering operator<=>(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other); }
   template<typename Rep2, typename Period2>
-  bool operator==(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) == 0; }
+  bool operator==(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other) == 0; }
   template<typename Rep2, typename Period2>
-  bool operator<(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) < 0; }
+  bool operator<(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other) < 0; }
   template<typename Rep2, typename Period2>
-  bool operator<=(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) <= 0; }
+  bool operator<=(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other) <= 0; }
   template<typename Rep2, typename Period2>
-  bool operator>(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) > 0; }
+  bool operator>(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other) > 0; }
   template<typename Rep2, typename Period2>
-  bool operator>=(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) >= 0; }
+  bool operator>=(const Duration<Rep2, Period2>& other) const { return std::compareDurations(this, other) >= 0; }
 };
 
 // d in the duration type of target (which is only read for its type): exact when that is possible,
@@ -268,7 +268,7 @@ Duration<Rep, Period> abs(const Duration<Rep, Period>& d)
 template<typename To, typename Rep, typename Period>
 To durationCast(const Duration<Rep, Period>& d)
 {
-  return convertDuration(d, (const To*)nullptr);
+  return std::convertDuration(d, (const To*)nullptr);
 }
 
 // Rounded down, up, and to the nearest (ties to even) instead of toward zero, as std::chrono's
@@ -278,7 +278,7 @@ To durationCast(const Duration<Rep, Period>& d)
 template<typename To, typename Rep, typename Period>
 To floor(const Duration<Rep, Period>& d)
 {
-  To t = durationCast<To>(d);
+  To t = std::durationCast<To>(d);
   if (t > d)
     t -= To(1);
   return t;
@@ -287,7 +287,7 @@ To floor(const Duration<Rep, Period>& d)
 template<typename To, typename Rep, typename Period>
 To ceil(const Duration<Rep, Period>& d)
 {
-  To t = durationCast<To>(d);
+  To t = std::durationCast<To>(d);
   if (t < d)
     t += To(1);
   return t;
@@ -336,7 +336,7 @@ auto inCommonDuration(const Duration<R1, P1>& a, const Duration<R2, P2>& b)
 template<typename R1, typename P1, typename R2, typename P2>
 strong_ordering compareDurations(const Duration<R1, P1>& a, const Duration<R2, P2>& b)
 {
-  return inCommonDuration(a, b).count() <=> inCommonDuration(b, a).count();
+  return std::inCommonDuration(a, b).count() <=> std::inCommonDuration(b, a).count();
 }
 
 // --- TimePoint and the clocks ---
@@ -417,7 +417,7 @@ auto operator+(const Duration<R, P>& d, const TimePoint<C, D>& t) { return t + d
 
 // t in another duration of the same clock (std::chrono::time_point_cast).
 template<typename To, typename C, typename D>
-TimePoint<C, To> timePointCast(const TimePoint<C, D>& t) { return TimePoint<C, To>(durationCast<To>(t.time_since_epoch())); }
+TimePoint<C, To> timePointCast(const TimePoint<C, D>& t) { return TimePoint<C, To>(std::durationCast<To>(t.time_since_epoch())); }
 
 // A monotonic clock in nanoseconds (std::chrono::steady_clock; also high_resolution_clock).
 struct SteadyClock
@@ -497,13 +497,13 @@ public:
   constexpr HoursMinutesSeconds(D d)
   {
     this.negative = d.count() < typename D::rep(0);
-    precision whole = durationCast<precision>(this.negative ? D(-d.count()) : d);
-    this.h = durationCast<Hours>(whole);
-    whole -= durationCast<precision>(this.h);
-    this.m = durationCast<Minutes>(whole);
-    whole -= durationCast<precision>(this.m);
-    this.s = durationCast<Seconds>(whole);
-    whole -= durationCast<precision>(this.s);
+    precision whole = std::durationCast<precision>(this.negative ? D(-d.count()) : d);
+    this.h = std::durationCast<Hours>(whole);
+    whole -= std::durationCast<precision>(this.h);
+    this.m = std::durationCast<Minutes>(whole);
+    whole -= std::durationCast<precision>(this.m);
+    this.s = std::durationCast<Seconds>(whole);
+    whole -= std::durationCast<precision>(this.s);
     this.rest = whole;
   }
 
@@ -515,7 +515,9 @@ public:
 
   constexpr precision to_duration() const
   {
-    precision whole = durationCast<precision>(this.h) + durationCast<precision>(this.m) + durationCast<precision>(this.s);
+    precision whole = std::durationCast<precision>(this.h);
+    whole += std::durationCast<precision>(this.m);
+    whole += std::durationCast<precision>(this.s);
     whole += this.rest;
     return this.negative ? precision(-whole.count()) : whole;
   }

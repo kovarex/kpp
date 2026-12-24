@@ -104,14 +104,14 @@ bool isfinite([[maybe_unused]] T value) { return true; }
 bool signbit(double value)
 {
   if (value != value)
-    return (bitCast<u64>(value) >> 63) != 0;
+    return (std::bitCast<u64>(value) >> 63) != 0;
   return value < 0.0 || (value == 0.0 && 1.0 / value < 0.0);
 }
 
 bool signbit(float value)
 {
   if (value != value)
-    return (bitCast<u32>(value) >> 31) != 0;
+    return (std::bitCast<u32>(value) >> 31) != 0;
   return value < 0.0f || (value == 0.0f && 1.0f / value < 0.0f);
 }
 

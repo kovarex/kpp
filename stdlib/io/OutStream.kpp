@@ -208,7 +208,7 @@ private:
   {
     bool upper = bool(flags & Ios::uppercase);
     const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    u64 bits = bitCast<u64>(value);
+    u64 bits = std::bitCast<u64>(value);
     u64 mantissa = bits & ((u64(1) << 52) - 1);
     i32 biased = i32((bits >> 52) & 0x7ff);
     i32 n = 0;

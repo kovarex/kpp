@@ -176,9 +176,9 @@ public:
   ForwardIterator<T> cend() const { return this.end(); }
 
   void push_front(const T& value) { this.insert_after(this.before_begin(), value); }
-  void push_front(T&& value) { this.insert_after(this.before_begin(), move(value)); }
+  void push_front(T&& value) { this.insert_after(this.before_begin(), std::move(value)); }
   template<typename... Args>
-  T& emplace_front(Args&&... args) { return *this.emplace_after(this.before_begin(), forward<Args>(args)...); }
+  T& emplace_front(Args&&... args) { return *this.emplace_after(this.before_begin(), std::forward<Args>(args)...); }
 
   void pop_front()
   {
@@ -188,7 +188,7 @@ public:
 
   // Inserts after position; returns the new element's position.
   ForwardIterator<T> insert_after(ForwardIterator<T> position, const T& value) { return this.emplace_after(position, value); }
-  ForwardIterator<T> insert_after(ForwardIterator<T> position, T&& value) { return this.emplace_after(position, move(value)); }
+  ForwardIterator<T> insert_after(ForwardIterator<T> position, T&& value) { return this.emplace_after(position, std::move(value)); }
 
   // count copies of value, or the elements of [first, last) (input iterators of any kind, not this
   // list's), after position, in order; returns the last one's position, or position for none.
@@ -219,7 +219,7 @@ public:
   {
     ForwardNode<T>* node = (ForwardNode<T>*)allocateBytes(sizeof(ForwardNode<T>), alignof(ForwardNode<T>));
     OwnedBlock block(node, alignof(ForwardNode<T>)); // freed when the element's constructor throws
-    ::new (&node->value) T(forward<Args>(args)...);
+    ::new (&node->value) T(std::forward<Args>(args)...);
     block.release();
     node->next = position.node->next;
     position.node->next = node;
@@ -397,7 +397,7 @@ public:
       nodes.push_back((ForwardNode<T>*)node);
     if (nodes.size() < 2)
       return;
-    stableSort(nodes.begin(), nodes.end(), [&](ForwardNode<T>* a, ForwardNode<T>* b) { return less(a->value, b->value); });
+    std::stableSort(nodes.begin(), nodes.end(), [&](ForwardNode<T>* a, ForwardNode<T>* b) { return less(a->value, b->value); });
     ForwardLinks* previous = &this.beforeHead;
     for (ForwardNode<T>* node : nodes)
     {
@@ -461,6 +461,6 @@ private:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename T>
-bool operator==(const ForwardList<T>& a, const ForwardList<T>& b) { return equal(a.begin(), a.end(), b.begin(), b.end()); }
+bool operator==(const ForwardList<T>& a, const ForwardList<T>& b) { return std::equal(a.begin(), a.end(), b.begin(), b.end()); }
 template<typename T>
-strong_ordering operator<=>(const ForwardList<T>& a, const ForwardList<T>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const ForwardList<T>& a, const ForwardList<T>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }

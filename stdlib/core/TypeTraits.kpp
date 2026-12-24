@@ -193,7 +193,7 @@ constexpr bool convertsWithoutThrowing()
   else if constexpr (isVoid<To>)
     return true;
   else
-    return noexcept(takeNoexcept<To>(declval<From>()));
+    return noexcept(std::takeNoexcept<To>(declval<From>()));
 }
 
 template<typename From, typename To>
@@ -207,7 +207,7 @@ template<typename T, typename From>
 constexpr bool bindsWithoutThrowing()
 {
   if constexpr (isConvertible<From, T>)
-    return noexcept(takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
+    return noexcept(std::takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
   else
     return noexcept(static_cast<T>(declval<From>()));
 }
@@ -246,7 +246,7 @@ struct IsNothrowAssignable : BoolConstant<isNothrowAssignable<T, U>> {};
 
 // std::invoke_result_t: the type of invoke(f, args...) for an F and Args (a callable's result, a member pointer's too).
 template<typename F, typename... Args>
-using InvokeResult = decltype(invoke(declval<F>(), declval<Args>()...));
+using InvokeResult = decltype(std::invoke(declval<F>(), declval<Args>()...));
 
 // std::type_identity_t: T itself, where no argument deduces T (a parameter `TypeIdentity<T> x` takes its T from the
 // other parameters, or the template's arguments, and converts its argument to it).

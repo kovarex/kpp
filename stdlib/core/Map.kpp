@@ -580,13 +580,13 @@ public:
   }
 
   // Adds entry after any entries with an equal key and returns where it went.
-  RbIterator<E> insertEqual(E&& entry) { return this.emplaceEqual(move(entry)); }
+  RbIterator<E> insertEqual(E&& entry) { return this.emplaceEqual(std::move(entry)); }
 
   // The same with the entry constructed in its node from the arguments.
   template<typename... Args>
   RbIterator<E> emplaceEqual(Args&&... args)
   {
-    RbNode<E>* node = this.newNode(forward<Args>(args)...);
+    RbNode<E>* node = this.newNode(std::forward<Args>(args)...);
     RbNodeBase* parent;
     bool asLeft;
     this.equalPosition(RbTree::keyOf(node), parent, asLeft);
@@ -601,7 +601,7 @@ public:
   template<typename... Args>
   Pair<RbIterator<E>, bool> emplaceUnique(Args&&... args)
   {
-    RbNode<E>* node = this.newNode(forward<Args>(args)...);
+    RbNode<E>* node = this.newNode(std::forward<Args>(args)...);
     RbIterator<E> at = this.find(RbTree::keyOf(node));
     if (at != this.end())
     {
@@ -662,7 +662,7 @@ public:
   {
     RbNode<E>* node = (RbNode<E>*)rbAllocateNode(this.count, sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>)); // freed when the entry's constructor throws
-    ::new (&node->entry) E(forward<Args>(args)...);
+    ::new (&node->entry) E(std::forward<Args>(args)...);
     block.release();
     return node;
   }
@@ -684,9 +684,9 @@ public:
 
   void swap(RbTree<E, K, KeyOf, Compare>& other) noexcept(isNothrowCopyConstructible<Compare> && isNothrowCopyAssignable<Compare>)
   {
-    RbTree<E, K, KeyOf, Compare> held(move(other));
-    other = move(this);
-    this = move(held);
+    RbTree<E, K, KeyOf, Compare> held(std::move(other));
+    other = std::move(this);
+    this = std::move(held);
   }
 
   // Removes the entry at position; returns the position after it.
@@ -809,7 +809,7 @@ public:
   void reset()
   {
     if (this.node)
-      rbFreeNode(this.node);
+      std::rbFreeNode(this.node);
     this.node = nullptr;
   }
 
@@ -849,7 +849,7 @@ public:
   void reset()
   {
     if (this.node)
-      rbFreeNode(this.node);
+      std::rbFreeNode(this.node);
     this.node = nullptr;
   }
 
@@ -1053,12 +1053,12 @@ public:
     RbIterator<Pair<K, V>> at = this.tree.find(entry.first);
     if (at != this.tree.end())
       return Pair<RbIterator<Pair<K, V>>, bool>(at, false);
-    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.insertEqual(move(entry)), true);
+    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.insertEqual(std::move(entry)), true);
   }
 
   // std::map::emplace: the entry built from the arguments, unless its key is there already.
   template<typename... Args>
-  Pair<RbIterator<Pair<K, V>>, bool> emplace(Args&&... args) { return this.tree.emplaceUnique(forward<Args>(args)...); }
+  Pair<RbIterator<Pair<K, V>>, bool> emplace(Args&&... args) { return this.tree.emplaceUnique(std::forward<Args>(args)...); }
 
   // emplace(key, value...): the key looked up first, as std's do, so an existing key builds no
   // entry; a new one is built in its node.
@@ -1068,7 +1068,7 @@ public:
     RbIterator<Pair<K, V>> at = this.tree.find(key);
     if (at != this.tree.end())
       return Pair<RbIterator<Pair<K, V>>, bool>(at, false);
-    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(forward<KArg>(key), forward<VArgs>(values)...), true);
+    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(std::forward<KArg>(key), std::forward<VArgs>(values)...), true);
   }
 
   // std::map::try_emplace: builds the value from the arguments, in its node, only when the key is new.
@@ -1078,7 +1078,7 @@ public:
     RbIterator<Pair<K, V>> at = this.tree.find(key);
     if (at != this.tree.end())
       return Pair<RbIterator<Pair<K, V>>, bool>(at, false);
-    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(inPlaceSecond, key, forward<Args>(args)...), true);
+    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(inPlaceSecond, key, std::forward<Args>(args)...), true);
   }
 
   // An rvalue key is moved into the new entry, not copied (the map deserialiser's
@@ -1090,7 +1090,7 @@ public:
     RbIterator<Pair<K, V>> at = this.tree.find(key);
     if (at != this.tree.end())
       return Pair<RbIterator<Pair<K, V>>, bool>(at, false);
-    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(inPlaceSecond, move(key), forward<Args>(args)...), true);
+    return Pair<RbIterator<Pair<K, V>>, bool>(this.tree.emplaceEqual(inPlaceSecond, std::move(key), std::forward<Args>(args)...), true);
   }
 
   // With a position hint (ScriptRendering's `objectMapping.try_emplace(objectMapping.end(), id,
@@ -1098,13 +1098,13 @@ public:
   template<typename... Args>
   iterator try_emplace([[maybe_unused]] const_iterator hint, const K& key, Args&&... args)
   {
-    return this.try_emplace(key, forward<Args>(args)...).first;
+    return this.try_emplace(key, std::forward<Args>(args)...).first;
   }
 
   template<typename KK, typename... Args> requires (isSame<KK, K>)
   iterator try_emplace([[maybe_unused]] const_iterator hint, KK&& key, Args&&... args)
   {
-    return this.try_emplace(move(key), forward<Args>(args)...).first;
+    return this.try_emplace(std::move(key), std::forward<Args>(args)...).first;
   }
 
   // std::map::insert_or_assign: inserts the entry when the key is new (the value built from value,
@@ -1113,18 +1113,18 @@ public:
   template<typename M>
   Pair<RbIterator<Pair<K, V>>, bool> insert_or_assign(const K& key, M&& value)
   {
-    Pair<RbIterator<Pair<K, V>>, bool> result = this.try_emplace(key, forward<M>(value));
+    Pair<RbIterator<Pair<K, V>>, bool> result = this.try_emplace(key, std::forward<M>(value));
     if (!result.second)
-      result.first->second = forward<M>(value); // (try_emplace left value alone: the key was there)
+      result.first->second = std::forward<M>(value); // (try_emplace left value alone: the key was there)
     return result;
   }
 
   template<typename KK, typename M> requires (isSame<KK, K>)
   Pair<RbIterator<Pair<K, V>>, bool> insert_or_assign(KK&& key, M&& value)
   {
-    Pair<RbIterator<Pair<K, V>>, bool> result = this.try_emplace(move(key), forward<M>(value));
+    Pair<RbIterator<Pair<K, V>>, bool> result = this.try_emplace(std::move(key), std::forward<M>(value));
     if (!result.second)
-      result.first->second = forward<M>(value);
+      result.first->second = std::forward<M>(value);
     return result;
   }
 
@@ -1132,13 +1132,13 @@ public:
   template<typename M>
   iterator insert_or_assign([[maybe_unused]] const_iterator hint, const K& key, M&& value)
   {
-    return this.insert_or_assign(key, forward<M>(value)).first;
+    return this.insert_or_assign(key, std::forward<M>(value)).first;
   }
 
   template<typename KK, typename M> requires (isSame<KK, K>)
   iterator insert_or_assign([[maybe_unused]] const_iterator hint, KK&& key, M&& value)
   {
-    return this.insert_or_assign(move(key), forward<M>(value)).first;
+    return this.insert_or_assign(std::move(key), std::forward<M>(value)).first;
   }
 
   // kpp's shorthand: true when the key was new.
@@ -1169,12 +1169,12 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     if (!this.tree.hintPosition(hint.node, entry.first, true, parent, asLeft))
-      return this.insert(move(entry)).first;
-    return this.tree.link(this.tree.newNode(move(entry)), parent, asLeft);
+      return this.insert(std::move(entry)).first;
+    return this.tree.link(this.tree.newNode(std::move(entry)), parent, asLeft);
   }
 
   template<typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, Pair<K, V>(forward<Args>(args)...)); }
+  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, Pair<K, V>(std::forward<Args>(args)...)); }
 
   // Inserts copies of the entries of [first, last), as insert(entry) does.
   template<typename It>
@@ -1215,7 +1215,7 @@ public:
     if (at != this.tree.end())
     {
       result.position = at;
-      result.node = move(handle);
+      result.node = std::move(handle);
       return result;
     }
     RbNodeBase* parent;
@@ -1256,9 +1256,9 @@ public:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename K, typename V, typename Compare>
-bool operator==(const Map<K, V, Compare>& a, const Map<K, V, Compare>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+bool operator==(const Map<K, V, Compare>& a, const Map<K, V, Compare>& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
 template<typename K, typename V, typename Compare>
-strong_ordering operator<=>(const Map<K, V, Compare>& a, const Map<K, V, Compare>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const Map<K, V, Compare>& a, const Map<K, V, Compare>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
 
 // An ordered set of unique values, ordered by Compare.
 template<typename T, typename Compare = Less<T>>
@@ -1358,11 +1358,11 @@ public:
     RbIterator<T> at = this.tree.find(value);
     if (at != this.tree.end())
       return Pair<RbIterator<T>, bool>(at, false);
-    return Pair<RbIterator<T>, bool>(this.tree.insertEqual(move(value)), true);
+    return Pair<RbIterator<T>, bool>(this.tree.insertEqual(std::move(value)), true);
   }
 
   template<typename... Args>
-  Pair<iterator, bool> emplace(Args&&... args) { return this.tree.emplaceUnique(forward<Args>(args)...); }
+  Pair<iterator, bool> emplace(Args&&... args) { return this.tree.emplaceUnique(std::forward<Args>(args)...); }
 
   // The number of values removed (0 or 1).
   ContainerSize erase(const T& value)
@@ -1387,12 +1387,12 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     if (!this.tree.hintPosition(hint.node, entry, true, parent, asLeft))
-      return this.insert(move(entry)).first;
-    return this.tree.link(this.tree.newNode(move(entry)), parent, asLeft);
+      return this.insert(std::move(entry)).first;
+    return this.tree.link(this.tree.newNode(std::move(entry)), parent, asLeft);
   }
 
   template<typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, T(forward<Args>(args)...)); }
+  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, T(std::forward<Args>(args)...)); }
 
   // Inserts copies of the entries of [first, last), as insert(entry) does.
   template<typename It>
@@ -1433,7 +1433,7 @@ public:
     if (at != this.tree.end())
     {
       result.position = at;
-      result.node = move(handle);
+      result.node = std::move(handle);
       return result;
     }
     RbNodeBase* parent;
@@ -1474,9 +1474,9 @@ public:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename T, typename Compare>
-bool operator==(const Set<T, Compare>& a, const Set<T, Compare>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+bool operator==(const Set<T, Compare>& a, const Set<T, Compare>& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
 template<typename T, typename Compare>
-strong_ordering operator<=>(const Set<T, Compare>& a, const Set<T, Compare>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const Set<T, Compare>& a, const Set<T, Compare>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
 
 // An ordered map that allows equivalent keys, kept in insertion order among themselves.
 template<typename K, typename V, typename Compare = Less<K>>
@@ -1581,9 +1581,9 @@ public:
   Pair<const_iterator, const_iterator> equal_range(const Key& key) const { return Pair<const_iterator, const_iterator>(this.tree.lowerBound(key), this.tree.upperBound(key)); }
 
   RbIterator<Pair<K, V>> insert(const Pair<K, V>& entry) { return this.tree.insertEqual(Pair<K, V>(entry)); }
-  RbIterator<Pair<K, V>> insert(Pair<K, V>&& entry) { return this.tree.insertEqual(move(entry)); }
+  RbIterator<Pair<K, V>> insert(Pair<K, V>&& entry) { return this.tree.insertEqual(std::move(entry)); }
   template<typename... Args>
-  RbIterator<Pair<K, V>> emplace(Args&&... args) { return this.tree.emplaceEqual(forward<Args>(args)...); }
+  RbIterator<Pair<K, V>> emplace(Args&&... args) { return this.tree.emplaceEqual(std::forward<Args>(args)...); }
   RbIterator<Pair<K, V>> insert(const K& key, const V& value) { return this.tree.insertEqual(Pair<K, V>(key, value)); }
 
   // Removes every entry with key; returns how many.
@@ -1615,12 +1615,12 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     if (!this.tree.hintPosition(hint.node, entry.first, false, parent, asLeft))
-      return this.insert(move(entry));
-    return this.tree.link(this.tree.newNode(move(entry)), parent, asLeft);
+      return this.insert(std::move(entry));
+    return this.tree.link(this.tree.newNode(std::move(entry)), parent, asLeft);
   }
 
   template<typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, Pair<K, V>(forward<Args>(args)...)); }
+  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, Pair<K, V>(std::forward<Args>(args)...)); }
 
   // Inserts copies of the entries of [first, last), as insert(entry) does.
   template<typename It>
@@ -1685,9 +1685,9 @@ public:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename K, typename V, typename Compare>
-bool operator==(const MultiMap<K, V, Compare>& a, const MultiMap<K, V, Compare>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+bool operator==(const MultiMap<K, V, Compare>& a, const MultiMap<K, V, Compare>& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
 template<typename K, typename V, typename Compare>
-strong_ordering operator<=>(const MultiMap<K, V, Compare>& a, const MultiMap<K, V, Compare>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const MultiMap<K, V, Compare>& a, const MultiMap<K, V, Compare>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
 
 // An ordered set that allows equivalent values, kept in insertion order among themselves.
 template<typename T, typename Compare = Less<T>>
@@ -1771,9 +1771,9 @@ public:
   Pair<const_iterator, const_iterator> equal_range(const Key& key) const { return Pair<const_iterator, const_iterator>(this.tree.lowerBound(key), this.tree.upperBound(key)); }
 
   iterator insert(const T& value) { return this.tree.insertEqual(T(value)); }
-  iterator insert(T&& value) { return this.tree.insertEqual(move(value)); }
+  iterator insert(T&& value) { return this.tree.insertEqual(std::move(value)); }
   template<typename... Args>
-  iterator emplace(Args&&... args) { return this.tree.emplaceEqual(forward<Args>(args)...); }
+  iterator emplace(Args&&... args) { return this.tree.emplaceEqual(std::forward<Args>(args)...); }
 
   // Removes every value equal to value; returns how many.
   ContainerSize erase(const T& value)
@@ -1802,12 +1802,12 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     if (!this.tree.hintPosition(hint.node, entry, false, parent, asLeft))
-      return this.insert(move(entry));
-    return this.tree.link(this.tree.newNode(move(entry)), parent, asLeft);
+      return this.insert(std::move(entry));
+    return this.tree.link(this.tree.newNode(std::move(entry)), parent, asLeft);
   }
 
   template<typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, T(forward<Args>(args)...)); }
+  iterator emplace_hint(const_iterator hint, Args&&... args) { return this.insert(hint, T(std::forward<Args>(args)...)); }
 
   // Inserts copies of the entries of [first, last), as insert(entry) does.
   template<typename It>
@@ -1872,6 +1872,6 @@ public:
 // templates, as std's are: only a comparison that is written instantiates them, never every element
 // type.
 template<typename T, typename Compare>
-bool operator==(const MultiSet<T, Compare>& a, const MultiSet<T, Compare>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+bool operator==(const MultiSet<T, Compare>& a, const MultiSet<T, Compare>& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
 template<typename T, typename Compare>
-strong_ordering operator<=>(const MultiSet<T, Compare>& a, const MultiSet<T, Compare>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const MultiSet<T, Compare>& a, const MultiSet<T, Compare>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }

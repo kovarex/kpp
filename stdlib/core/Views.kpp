@@ -269,7 +269,7 @@ public:
   decltype(auto) operator*() const
   {
     if constexpr (isMemberPointer<F>)
-      return invoke(*this.f, *this.position);
+      return std::invoke(*this.f, *this.position);
     return (*this.f)(*this.position);
   }
 
@@ -465,7 +465,7 @@ public:
   TakeIterator(It position, i64 left) : position(position), left(left) {}
 
   decltype(auto) operator*() const { return *this.position; }
-  auto operator->() const { return toAddress(this.position); }
+  auto operator->() const { return std::toAddress(this.position); }
 
   TakeIterator<It>& operator++()
   {
@@ -634,7 +634,7 @@ public:
   }
 
   decltype(auto) operator*() const { return *this.position; }
-  auto operator->() const { return toAddress(this.position); }
+  auto operator->() const { return std::toAddress(this.position); }
 
   FilterIterator<It, F>& operator++()
   {
@@ -659,7 +659,7 @@ private:
   // On to the first element from here that f accepts, or the end.
   void skipRejected()
   {
-    while (this.position != this.last && !invoke(*this.f, *this.position))
+    while (this.position != this.last && !std::invoke(*this.f, *this.position))
       ++this.position;
   }
 };

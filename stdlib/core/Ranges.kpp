@@ -116,7 +116,7 @@ namespace ranges
     F member;
 
     template<typename... Args>
-    decltype(auto) operator()(Args&&... args) const { return invoke(this.member, forward<Args>(args)...); }
+    decltype(auto) operator()(Args&&... args) const { return std::invoke(this.member, std::forward<Args>(args)...); }
   };
 
   template<typename F>
@@ -149,7 +149,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(projection, *first) == value)
+      if (std::invoke(projection, *first) == value)
         break;
     return borrowedPosition<R>(first);
   }
@@ -160,7 +160,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, *first))
+      if (std::invoke(predicate, *first))
         break;
     return borrowedPosition<R>(first);
   }
@@ -171,7 +171,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, invoke(projection, *first)))
+      if (std::invoke(predicate, std::invoke(projection, *first)))
         break;
     return borrowedPosition<R>(first);
   }
@@ -182,7 +182,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (!invoke(predicate, *first))
+      if (!std::invoke(predicate, *first))
         break;
     return borrowedPosition<R>(first);
   }
@@ -193,7 +193,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (!invoke(predicate, invoke(projection, *first)))
+      if (!std::invoke(predicate, std::invoke(projection, *first)))
         break;
     return borrowedPosition<R>(first);
   }
@@ -213,7 +213,7 @@ namespace ranges
   {
     i64 n = 0;
     for (auto&& element : range)
-      if (invoke(projection, element) == value)
+      if (std::invoke(projection, element) == value)
         ++n;
     return n;
   }
@@ -223,7 +223,7 @@ namespace ranges
   {
     i64 n = 0;
     for (auto&& element : range)
-      if (invoke(predicate, element))
+      if (std::invoke(predicate, element))
         ++n;
     return n;
   }
@@ -233,7 +233,7 @@ namespace ranges
   {
     i64 n = 0;
     for (auto&& element : range)
-      if (invoke(predicate, invoke(projection, element)))
+      if (std::invoke(predicate, std::invoke(projection, element)))
         ++n;
     return n;
   }
@@ -242,7 +242,7 @@ namespace ranges
   bool allOf(R&& range, F predicate)
   {
     for (auto&& element : range)
-      if (!invoke(predicate, element))
+      if (!std::invoke(predicate, element))
         return false;
     return true;
   }
@@ -251,7 +251,7 @@ namespace ranges
   bool allOf(R&& range, F predicate, P projection)
   {
     for (auto&& element : range)
-      if (!invoke(predicate, invoke(projection, element)))
+      if (!std::invoke(predicate, std::invoke(projection, element)))
         return false;
     return true;
   }
@@ -260,7 +260,7 @@ namespace ranges
   bool anyOf(R&& range, F predicate)
   {
     for (auto&& element : range)
-      if (invoke(predicate, element))
+      if (std::invoke(predicate, element))
         return true;
     return false;
   }
@@ -269,18 +269,18 @@ namespace ranges
   bool anyOf(R&& range, F predicate, P projection)
   {
     for (auto&& element : range)
-      if (invoke(predicate, invoke(projection, element)))
+      if (std::invoke(predicate, std::invoke(projection, element)))
         return true;
     return false;
   }
 
   template<typename R, typename F> requires isRange<R>
-  bool noneOf(R&& range, F predicate) { return !ranges::anyOf(forward<R>(range), move(predicate)); }
+  bool noneOf(R&& range, F predicate) { return !ranges::anyOf(std::forward<R>(range), std::move(predicate)); }
 
   template<typename R, typename F, typename P> requires isRange<R>
   bool noneOf(R&& range, F predicate, P projection)
   {
-    return !ranges::anyOf(forward<R>(range), move(predicate), move(projection));
+    return !ranges::anyOf(std::forward<R>(range), std::move(predicate), std::move(projection));
   }
 
   // Calls f(x) for every element in order; gives the end and f.
@@ -290,8 +290,8 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      invoke(f, *first);
-    return InFunResult<BorrowedIterator<R>, F>{borrowedPosition<R>(first), move(f)};
+      std::invoke(f, *first);
+    return InFunResult<BorrowedIterator<R>, F>{borrowedPosition<R>(first), std::move(f)};
   }
 
   template<typename R, typename F, typename P> requires isRange<R>
@@ -300,8 +300,8 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      invoke(f, invoke(projection, *first));
-    return InFunResult<BorrowedIterator<R>, F>{borrowedPosition<R>(first), move(f)};
+      std::invoke(f, std::invoke(projection, *first));
+    return InFunResult<BorrowedIterator<R>, F>{borrowedPosition<R>(first), std::move(f)};
   }
 
   // The first least (greatest) element, or the end of an empty range.
@@ -314,13 +314,13 @@ namespace ranges
       return borrowedPosition<R>(first);
     auto best = first;
     for (++first; first != last; ++first)
-      if (invoke(less, *first, *best))
+      if (std::invoke(less, *first, *best))
         best = first;
     return borrowedPosition<R>(best);
   }
 
   template<typename R> requires isRange<R>
-  BorrowedIterator<R> minElement(R&& range) { return ranges::minElement(forward<R>(range), Less<>()); }
+  BorrowedIterator<R> minElement(R&& range) { return ranges::minElement(std::forward<R>(range), Less<>()); }
 
   template<typename R, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> minElement(R&& range, F less, P projection)
@@ -331,7 +331,7 @@ namespace ranges
       return borrowedPosition<R>(first);
     auto best = first;
     for (++first; first != last; ++first)
-      if (invoke(less, invoke(projection, *first), invoke(projection, *best)))
+      if (std::invoke(less, std::invoke(projection, *first), std::invoke(projection, *best)))
         best = first;
     return borrowedPosition<R>(best);
   }
@@ -345,13 +345,13 @@ namespace ranges
       return borrowedPosition<R>(first);
     auto best = first;
     for (++first; first != last; ++first)
-      if (invoke(less, *best, *first))
+      if (std::invoke(less, *best, *first))
         best = first;
     return borrowedPosition<R>(best);
   }
 
   template<typename R> requires isRange<R>
-  BorrowedIterator<R> maxElement(R&& range) { return ranges::maxElement(forward<R>(range), Less<>()); }
+  BorrowedIterator<R> maxElement(R&& range) { return ranges::maxElement(std::forward<R>(range), Less<>()); }
 
   template<typename R, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> maxElement(R&& range, F less, P projection)
@@ -362,7 +362,7 @@ namespace ranges
       return borrowedPosition<R>(first);
     auto best = first;
     for (++first; first != last; ++first)
-      if (invoke(less, invoke(projection, *best), invoke(projection, *first)))
+      if (std::invoke(less, std::invoke(projection, *best), std::invoke(projection, *first)))
         best = first;
     return borrowedPosition<R>(best);
   }
@@ -379,16 +379,16 @@ namespace ranges
     for (++first; first != last; ++first)
     {
       RangeValue<R> value = *first;
-      if (invoke(less, value, least))
+      if (std::invoke(less, value, least))
         least = value;
-      else if (!invoke(less, value, greatest))
+      else if (!std::invoke(less, value, greatest))
         greatest = value;
     }
     return MinMaxResult<RangeValue<R>>{least, greatest};
   }
 
   template<typename R> requires isRange<R>
-  MinMaxResult<RangeValue<R>> minmax(R&& range) { return ranges::minmax(forward<R>(range), Less<>()); }
+  MinMaxResult<RangeValue<R>> minmax(R&& range) { return ranges::minmax(std::forward<R>(range), Less<>()); }
 
   // With a projection: copies of the elements whose projections are the first least and the last greatest.
   template<typename R, typename F = Less<>, typename P> requires isRange<R>
@@ -402,9 +402,9 @@ namespace ranges
     for (++first; first != last; ++first)
     {
       RangeValue<R> value = *first;
-      if (invoke(less, invoke(projection, value), invoke(projection, least)))
+      if (std::invoke(less, std::invoke(projection, value), std::invoke(projection, least)))
         least = value;
-      else if (!invoke(less, invoke(projection, value), invoke(projection, greatest)))
+      else if (!std::invoke(less, std::invoke(projection, value), std::invoke(projection, greatest)))
         greatest = value;
     }
     return MinMaxResult<RangeValue<R>>{least, greatest};
@@ -419,13 +419,13 @@ namespace ranges
     auto first2 = begin(range2);
     auto last2 = end(range2);
     for (; first1 != last1 && first2 != last2; ++first1, ++first2)
-      if (!invoke(same, *first1, *first2))
+      if (!std::invoke(same, *first1, *first2))
         return false;
     return first1 == last1 && first2 == last2;
   }
 
   template<typename R1, typename R2> requires (isRange<R1> && isRange<R2>)
-  bool equal(R1&& range1, R2&& range2) { return ranges::equal(forward<R1>(range1), forward<R2>(range2), EqualTo<>()); }
+  bool equal(R1&& range1, R2&& range2) { return ranges::equal(std::forward<R1>(range1), std::forward<R2>(range2), EqualTo<>()); }
 
   // With projections: same(projection1(x), projection2(y)); with one, the second range's elements are compared as they are.
   template<typename R1, typename R2, typename F = EqualTo<>, typename P1, typename P2> requires (isRange<R1> && isRange<R2>)
@@ -436,7 +436,7 @@ namespace ranges
     auto first2 = begin(range2);
     auto last2 = end(range2);
     for (; first1 != last1 && first2 != last2; ++first1, ++first2)
-      if (!invoke(same, invoke(projection1, *first1), invoke(projection2, *first2)))
+      if (!std::invoke(same, std::invoke(projection1, *first1), std::invoke(projection2, *first2)))
         return false;
     return first1 == last1 && first2 == last2;
   }
@@ -444,7 +444,7 @@ namespace ranges
   template<typename R1, typename R2, typename F = EqualTo<>, typename P1> requires (isRange<R1> && isRange<R2>)
   bool equal(R1&& range1, R2&& range2, F same, P1 projection1)
   {
-    return ranges::equal(forward<R1>(range1), forward<R2>(range2), move(same), move(projection1), Identity());
+    return ranges::equal(std::forward<R1>(range1), std::forward<R2>(range2), std::move(same), std::move(projection1), Identity());
   }
 
   // Whether the first range comes before the second in dictionary order (`less(x, y)`, or `x < y`): the first pair of
@@ -458,9 +458,9 @@ namespace ranges
     auto last2 = end(range2);
     for (; first1 != last1 && first2 != last2; ++first1, ++first2)
     {
-      if (invoke(less, invoke(projection1, *first1), invoke(projection2, *first2)))
+      if (std::invoke(less, std::invoke(projection1, *first1), std::invoke(projection2, *first2)))
         return true;
-      if (invoke(less, invoke(projection2, *first2), invoke(projection1, *first1)))
+      if (std::invoke(less, std::invoke(projection2, *first2), std::invoke(projection1, *first1)))
         return false;
     }
     return first1 == last1 && first2 != last2;
@@ -470,19 +470,20 @@ namespace ranges
   template<typename R1, typename R2, typename F = Less<>, typename P1> requires (isRange<R1> && isRange<R2>)
   bool lexicographicalCompare(R1&& range1, R2&& range2, F less, P1 projection1)
   {
-    return ranges::lexicographicalCompare(forward<R1>(range1), forward<R2>(range2), move(less), move(projection1), Identity());
+    return ranges::lexicographicalCompare(std::forward<R1>(range1), std::forward<R2>(range2), std::move(less), std::move(projection1),
+                                          Identity());
   }
 
   template<typename R1, typename R2, typename F> requires (isRange<R1> && isRange<R2>)
   bool lexicographicalCompare(R1&& range1, R2&& range2, F less)
   {
-    return ranges::lexicographicalCompare(forward<R1>(range1), forward<R2>(range2), move(less), Identity(), Identity());
+    return ranges::lexicographicalCompare(std::forward<R1>(range1), std::forward<R2>(range2), std::move(less), Identity(), Identity());
   }
 
   template<typename R1, typename R2> requires (isRange<R1> && isRange<R2>)
   bool lexicographicalCompare(R1&& range1, R2&& range2)
   {
-    return ranges::lexicographicalCompare(forward<R1>(range1), forward<R2>(range2), Less<>(), Identity(), Identity());
+    return ranges::lexicographicalCompare(std::forward<R1>(range1), std::forward<R2>(range2), Less<>(), Identity(), Identity());
   }
 
   // --- Searching sorted ranges ---
@@ -496,7 +497,7 @@ namespace ranges
   }
 
   template<typename R, typename V> requires isRange<R>
-  BorrowedIterator<R> lowerBound(R&& range, const V& value) { return ranges::lowerBound(forward<R>(range), value, Less<>()); }
+  BorrowedIterator<R> lowerBound(R&& range, const V& value) { return ranges::lowerBound(std::forward<R>(range), value, Less<>()); }
 
   // With a projection, value is compared with the elements' projections, so it is of the projection's type
   // (`ranges::lowerBound(renewals, engine, Less<>(), &EngineRenew::from)`): less(projection(element), value) here,
@@ -504,7 +505,9 @@ namespace ranges
   template<typename R, typename V, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> lowerBound(R&& range, const V& value, F less, P projection)
   {
-    auto projectedLess = [&](auto&& element, const V& key) { return invoke(less, invoke(projection, element), key); };
+    auto projectedLess = [&](auto&& element, const V& key) {
+      return std::invoke(less, std::invoke(projection, element), key);
+    };
     return borrowedPosition<R>(std::lowerBound(begin(range), endIterator(range), value, projectedLess));
   }
 
@@ -515,12 +518,14 @@ namespace ranges
   }
 
   template<typename R, typename V> requires isRange<R>
-  BorrowedIterator<R> upperBound(R&& range, const V& value) { return ranges::upperBound(forward<R>(range), value, Less<>()); }
+  BorrowedIterator<R> upperBound(R&& range, const V& value) { return ranges::upperBound(std::forward<R>(range), value, Less<>()); }
 
   template<typename R, typename V, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> upperBound(R&& range, const V& value, F less, P projection)
   {
-    auto projectedLess = [&](const V& key, auto&& element) { return invoke(less, key, invoke(projection, element)); };
+    auto projectedLess = [&](const V& key, auto&& element) {
+      return std::invoke(less, key, std::invoke(projection, element));
+    };
     return borrowedPosition<R>(std::upperBound(begin(range), endIterator(range), value, projectedLess));
   }
 
@@ -531,13 +536,13 @@ namespace ranges
   }
 
   template<typename R, typename V> requires isRange<R>
-  bool binarySearch(R&& range, const V& value) { return ranges::binarySearch(forward<R>(range), value, Less<>()); }
+  bool binarySearch(R&& range, const V& value) { return ranges::binarySearch(std::forward<R>(range), value, Less<>()); }
 
   template<typename R, typename V, typename F = Less<>, typename P> requires isRange<R>
   bool binarySearch(R&& range, const V& value, F less, P projection)
   {
     RangeIterator<R> found = ranges::lowerBound(range, value, less, projection);
-    return found != endIterator(range) && !invoke(less, value, invoke(projection, *found));
+    return found != endIterator(range) && !std::invoke(less, value, std::invoke(projection, *found));
   }
 
   // The elements equivalent to value, as a Subrange (std::ranges::equal_range), or Dangling.
@@ -552,7 +557,7 @@ namespace ranges
   }
 
   template<typename R, typename V> requires isRange<R>
-  auto equalRange(R&& range, const V& value) { return ranges::equalRange(forward<R>(range), value, Less<>()); }
+  auto equalRange(R&& range, const V& value) { return ranges::equalRange(std::forward<R>(range), value, Less<>()); }
 
   template<typename R, typename V, typename F = Less<>, typename P> requires isRange<R>
   auto equalRange(R&& range, const V& value, F less, P projection)
@@ -575,14 +580,16 @@ namespace ranges
   }
 
   template<typename R> requires isRange<R>
-  BorrowedIterator<R> sort(R&& range) { return ranges::sort(forward<R>(range), Less<>()); }
+  BorrowedIterator<R> sort(R&& range) { return ranges::sort(std::forward<R>(range), Less<>()); }
 
   // With a projection: by less(projection(a), projection(b)) (`ranges::sort(vars, Less<>(), &FaceVar::position)`).
   template<typename R, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> sort(R&& range, F less, P projection)
   {
     RangeIterator<R> last = endIterator(range);
-    auto projectedLess = [&](auto&& a, auto&& b) { return invoke(less, invoke(projection, a), invoke(projection, b)); };
+    auto projectedLess = [&](auto&& a, auto&& b) {
+      return std::invoke(less, std::invoke(projection, a), std::invoke(projection, b));
+    };
     std::sort(begin(range), last, projectedLess);
     return borrowedPosition<R>(last);
   }
@@ -596,13 +603,15 @@ namespace ranges
   }
 
   template<typename R> requires isRange<R>
-  BorrowedIterator<R> stableSort(R&& range) { return ranges::stableSort(forward<R>(range), Less<>()); }
+  BorrowedIterator<R> stableSort(R&& range) { return ranges::stableSort(std::forward<R>(range), Less<>()); }
 
   template<typename R, typename F = Less<>, typename P> requires isRange<R>
   BorrowedIterator<R> stableSort(R&& range, F less, P projection)
   {
     RangeIterator<R> last = endIterator(range);
-    auto projectedLess = [&](auto&& a, auto&& b) { return invoke(less, invoke(projection, a), invoke(projection, b)); };
+    auto projectedLess = [&](auto&& a, auto&& b) {
+      return std::invoke(less, std::invoke(projection, a), std::invoke(projection, b));
+    };
     std::stableSort(begin(range), last, projectedLess);
     return borrowedPosition<R>(last);
   }
@@ -646,7 +655,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(projection, *first) == oldValue)
+      if (std::invoke(projection, *first) == oldValue)
         *first = newValue;
     return borrowedPosition<R>(first);
   }
@@ -657,7 +666,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, *first))
+      if (std::invoke(predicate, *first))
         *first = newValue;
     return borrowedPosition<R>(first);
   }
@@ -668,7 +677,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, invoke(projection, *first)))
+      if (std::invoke(predicate, std::invoke(projection, *first)))
         *first = newValue;
     return borrowedPosition<R>(first);
   }
@@ -690,7 +699,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, *first))
+      if (std::invoke(predicate, *first))
       {
         *out = *first;
         ++out;
@@ -705,7 +714,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first)
-      if (invoke(predicate, invoke(projection, *first)))
+      if (std::invoke(predicate, std::invoke(projection, *first)))
       {
         *out = *first;
         ++out;
@@ -719,7 +728,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first, ++out)
-      *out = invoke(f, *first);
+      *out = std::invoke(f, *first);
     return InOutResult<BorrowedIterator<R>, O>{borrowedPosition<R>(first), out};
   }
 
@@ -729,7 +738,7 @@ namespace ranges
     auto first = begin(range);
     auto last = end(range);
     for (; first != last; ++first, ++out)
-      *out = invoke(f, invoke(projection, *first));
+      *out = std::invoke(f, std::invoke(projection, *first));
     return InOutResult<BorrowedIterator<R>, O>{borrowedPosition<R>(first), out};
   }
 

@@ -263,7 +263,7 @@ public:
         this.moveToBlock(needed);
         return;
       }
-      this.items = (T*)moveElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
+      this.items = (T*)std::moveElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
       return;
     }
     this.moveToBlock(needed);
@@ -284,8 +284,8 @@ public:
         this.moveToBlock(vectorCapacityFor(this.allocated, (u64)this.length + 1));
       }
       else
-        this.items = (T*)growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
-      ::new (this.items + this.length) T(move(copy));
+        this.items = (T*)std::growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
+      ::new (this.items + this.length) T(std::move(copy));
     }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
@@ -307,30 +307,30 @@ public:
   void push_back(T&& value)
   {
     if (this.length < this.allocated)
-      ::new (this.items + this.length) T(move(value));
+      ::new (this.items + this.length) T(std::move(value));
     else if constexpr (isTriviallyMoveConstructible<T>)
     {
-      T moved(move(value)); // (value may be an element, as above; the move runs no code)
+      T moved(std::move(value)); // (value may be an element, as above; the move runs no code)
       if consteval
       {
         this.moveToBlock(vectorCapacityFor(this.allocated, (u64)this.length + 1));
       }
       else
-        this.items = (T*)growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
-      ::new (this.items + this.length) T(move(moved));
+        this.items = (T*)std::growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
+      ::new (this.items + this.length) T(std::move(moved));
     }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
       ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
       T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
-      ::new (grown + this.length) T(move(value));
+      ::new (grown + this.length) T(std::move(value));
       block.release();
       this.adoptBlock(grown, newCapacity);
     }
     else
     {
-      this.appendGrown(move(value));
+      this.appendGrown(std::move(value));
       return;
     }
     ++this.length;
@@ -341,7 +341,7 @@ public:
   T& emplace_back(Args&&... args)
   {
     if (this.length < this.allocated)
-      ::new (this.items + this.length) T(forward<Args>(args)...);
+      ::new (this.items + this.length) T(std::forward<Args>(args)...);
     else if constexpr (isTriviallyMoveConstructible<T>)
     {
       // Elements that are their bytes: the new one built in its place in a new block, where the arguments (perhaps
@@ -349,27 +349,27 @@ public:
       ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
       T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
-      ::new (grown + this.length) T(forward<Args>(args)...);
+      ::new (grown + this.length) T(std::forward<Args>(args)...);
       block.release();
       if consteval
       {
         this.adoptBlock(grown, newCapacity);
       }
       else
-        this.items = (T*)adoptElementBytes(this.items, this.length, this.allocated, grown, newCapacity, sizeof(T), alignof(T));
+        this.items = (T*)std::adoptElementBytes(this.items, this.length, this.allocated, grown, newCapacity, sizeof(T), alignof(T));
     }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
       ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
       T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
-      ::new (grown + this.length) T(forward<Args>(args)...);
+      ::new (grown + this.length) T(std::forward<Args>(args)...);
       block.release();
       this.adoptBlock(grown, newCapacity);
     }
     else
     {
-      this.appendGrown(forward<Args>(args)...);
+      this.appendGrown(std::forward<Args>(args)...);
       return this.items[this.length - 1];
     }
     ++this.length;
@@ -499,7 +499,7 @@ public:
   {
     ContainerSize index = ContainerSize(position - this.items);
     if (index == this.length)
-      this.push_back(move(value));
+      this.push_back(std::move(value));
     else
       this.insertOne(index, value);
     return this.items + index;
@@ -514,10 +514,10 @@ public:
     ContainerSize index = ContainerSize(position - this.items);
     if (index == this.length)
     {
-      this.emplace_back(forward<Args>(args)...);
+      this.emplace_back(std::forward<Args>(args)...);
       return this.items + index;
     }
-    return this.insert(position, T(forward<Args>(args)...));
+    return this.insert(position, T(std::forward<Args>(args)...));
   }
 
   // Inserts count copies of value (which may be an element) before position; returns the
@@ -639,7 +639,7 @@ public:
   void insert(I index, const T& value) { this.insert(this.items + ContainerSize(index), value); }
 
   template<typename I> requires (isIntegral<I>)
-  void insert(I index, T&& value) { this.insert(this.items + ContainerSize(index), move(value)); }
+  void insert(I index, T&& value) { this.insert(this.items + ContainerSize(index), std::move(value)); }
 
   bool contains(const T& value) const
   {
@@ -679,7 +679,7 @@ public:
       // As [vector.modifiers]: the elements after the erased ones are move-assigned down, then the
       // last count are destroyed (one destructor call per erased element).
       for (ContainerSize i = index; i + count < this.length; ++i)
-        this.items[i] = move(this.items[i + count]);
+        this.items[i] = std::move(this.items[i + count]);
       this.truncate(this.length - count);
     }
     else
@@ -687,7 +687,7 @@ public:
       // No move assignment (a kpp addition: std::vector::erase requires it): relocated down.
       for (ContainerSize i = 0; i < count; ++i)
         this.items[index + i].~T();
-      relocate(this.items + index, this.items + index + count, this.length - index - count);
+      std::relocate(this.items + index, this.items + index + count, this.length - index - count);
       this.length -= count;
     }
     return this.items + index;
@@ -720,8 +720,8 @@ private:
     {
       ContainerSize newCapacity = vectorCapacityFor(this.allocated, needed);
       T* block = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
-      relocate(block, this.items, (i64)index);
-      relocate(block + index + count, this.items + index, (i64)following);
+      std::relocate(block, this.items, (i64)index);
+      std::relocate(block + index + count, this.items + index, (i64)following);
       if (this.items)
         freeBytes(this.items, alignof(T));
       this.items = block;
@@ -733,15 +733,15 @@ private:
     {
       ContainerSize constructed = following < count ? following : count;
       for (ContainerSize i = this.length - constructed; i < this.length; ++i)
-        ::new (this.items + i + count) T(move(this.items[i]));
+        ::new (this.items + i + count) T(std::move(this.items[i]));
       for (ContainerSize i = this.length - constructed; i-- > index;)
-        this.items[i + count] = move(this.items[i]);
+        this.items[i + count] = std::move(this.items[i]);
       this.length = needed;
       return constructed;
     }
     else
     {
-      relocateBackward(this.items + index + count, this.items + index, (i64)following);
+      std::relocateBackward(this.items + index + count, this.items + index, (i64)following);
       this.length = needed;
       return 0;
     }
@@ -755,9 +755,9 @@ private:
     {
       ContainerSize moved = this.openSlots(index, 1);
       if (moved == 0)
-        ::new (this.items + index) T(move(value));
+        ::new (this.items + index) T(std::move(value));
       else if constexpr (isMoveAssignable<T>)
-        this.items[index] = move(value);
+        this.items[index] = std::move(value);
     }
     else
       this.insertBuilt(index, MoveIterator<T*>(&value), 1);
@@ -799,7 +799,7 @@ private:
     ~Hole()
     {
       if (this.at)
-        relocate(this.at, this.at + this.count, (i64)this.following);
+        std::relocate(this.at, this.at + this.count, (i64)this.following);
     }
 
     void fill() { this.at = nullptr; }
@@ -838,13 +838,13 @@ private:
           if (following == 0)
             front.add(::new (grown + front.count()) T(static_cast<const T&>(this.items[i])));
           else
-            front.add(::new (grown + front.count()) T(move(this.items[i])));
+            front.add(::new (grown + front.count()) T(std::move(this.items[i])));
         }
         else
-          front.add(::new (grown + front.count()) T(move(this.items[i])));
+          front.add(::new (grown + front.count()) T(std::move(this.items[i])));
       BuiltObjects back(destroyObjects<T>);
       for (ContainerSize i = index; i < this.length; ++i)
-        back.add(::new (grown + index + count + back.count()) T(move(this.items[i])));
+        back.add(::new (grown + index + count + back.count()) T(std::move(this.items[i])));
       fresh.keep();
       front.keep();
       back.keep();
@@ -867,11 +867,11 @@ private:
         // move-assigned up, the new values assigned in their place.
         BuiltObjects moved(destroyObjects<T>);
         for (ContainerSize i = this.length - count; i < this.length; ++i)
-          moved.add(::new (end + moved.count()) T(move(this.items[i])));
+          moved.add(::new (end + moved.count()) T(std::move(this.items[i])));
         moved.keep();
         this.length = needed;
         for (ContainerSize i = ContainerSize(end - this.items) - count; i-- > index;)
-          this.items[i + count] = move(this.items[i]);
+          this.items[i + count] = std::move(this.items[i]);
         for (ContainerSize i = 0; i < count; ++i, ++first)
         {
           if constexpr (requires { this.items[0] = *first; })
@@ -892,7 +892,7 @@ private:
           fresh.add(::new (end + fresh.count()) T(*rest));
         BuiltObjects moved(destroyObjects<T>);
         for (ContainerSize i = index; i < this.length; ++i)
-          moved.add(::new (end + (count - following) + moved.count()) T(move(this.items[i])));
+          moved.add(::new (end + (count - following) + moved.count()) T(std::move(this.items[i])));
         fresh.keep();
         moved.keep();
         this.length = needed;
@@ -910,7 +910,7 @@ private:
       // No move assignment (a kpp addition: std::vector::insert requires it): the elements from
       // index are relocated up (their move does not throw, or there are none), the new ones built in
       // the hole; a throw relocates them back.
-      relocateBackward(this.items + index + count, this.items + index, (i64)following);
+      std::relocateBackward(this.items + index + count, this.items + index, (i64)following);
       Hole hole(this.items + index, count, following);
       BuiltObjects fresh(destroyObjects<T>);
       for (; fresh.count() < (i64)count; ++first)
@@ -931,7 +931,7 @@ private:
         this.adoptBlock((T*)allocateElements(newCapacity, sizeof(T), alignof(T)), newCapacity);
         return;
       }
-      this.items = (T*)moveElementBytes(this.items, this.length, this.allocated, newCapacity, sizeof(T), alignof(T));
+      this.items = (T*)std::moveElementBytes(this.items, this.length, this.allocated, newCapacity, sizeof(T), alignof(T));
       return;
     }
     T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
@@ -954,9 +954,9 @@ private:
     if (this.items)
     {
       if constexpr (isNothrowMoveConstructible<T>)
-        relocate(block, this.items, this.length);
+        std::relocate(block, this.items, this.length);
       else
-        relocateIfNoexcept(block, this.items, this.length);
+        std::relocateIfNoexcept(block, this.items, this.length);
       freeBytes(this.items, alignof(T));
     }
     this.items = block;
@@ -974,7 +974,7 @@ private:
         this.moveToBlock(vectorCapacityFor(this.allocated, needed));
         return;
       }
-      this.items = (T*)growElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
+      this.items = (T*)std::growElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
       return;
     }
     this.moveToBlock(vectorCapacityFor(this.allocated, needed));
@@ -990,7 +990,7 @@ private:
     T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
     OwnedBlock block(grown, alignof(T));
     BuiltObjects appended(destroyObjects<T>);
-    appended.add(::new (grown + this.length) T(forward<Args>(args)...));
+    appended.add(::new (grown + this.length) T(std::forward<Args>(args)...));
     this.adoptBlock(grown, newCapacity);
     appended.keep();
     block.release();
@@ -1054,13 +1054,13 @@ void* adoptElementBytes(void* items, ContainerSize count, ContainerSize& capacit
 void* moveElementBytes(void* items, ContainerSize count, ContainerSize& capacity, ContainerSize newCapacity, usize size,
                        usize alignment)
 {
-  return adoptElementBytes(items, count, capacity, allocateElements(newCapacity, size, alignment), newCapacity, size, alignment);
+  return std::adoptElementBytes(items, count, capacity, allocateElements(newCapacity, size, alignment), newCapacity, size, alignment);
 }
 
 // The same with the capacity grown to hold needed elements, geometrically (vectorCapacityFor): an append's growth.
 void* growElementBytes(void* items, ContainerSize count, ContainerSize& capacity, u64 needed, usize size, usize alignment)
 {
-  return moveElementBytes(items, count, capacity, vectorCapacityFor(capacity, needed), size, alignment);
+  return std::moveElementBytes(items, count, capacity, vectorCapacityFor(capacity, needed), size, alignment);
 }
 
 // Equal when of the same length with every element equal; ordered lexicographically by the elements
@@ -1080,4 +1080,4 @@ bool operator==(const Vector<T>& a, const Vector<T>& b)
 }
 
 template<typename T>
-strong_ordering operator<=>(const Vector<T>& a, const Vector<T>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const Vector<T>& a, const Vector<T>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
