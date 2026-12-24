@@ -57,7 +57,12 @@ auto codegen::Emitter::noteRequestDeclaration(FunctionDecl* f, const TemplateArg
     if (!currentClassTy)
       if (Decl* cls = global.owningClass(f))
         currentClassTy = cls->kind == NodeKind::EnumDecl ? types.enumType(cls) : canonicalClass(types.classType(cls, {}), f);
-    declaration = declarationText(signatureOf(f), name);
+    Signature s = signatureOf(f);
+    // (a C header's inline function that takes or returns a struct by value: until 2026-12-23 its declaration had kpp's pointer
+    // to a copy, its definition the registers, and each build of several modules ended by the pieces' check)
+    if (const Ty* ret = withCurrentArgs(declType(f)->inner); isCFunction(f) && cStructsByValue(s, ret, f))
+      s = cDefinitionSignature(s, ret, f);
+    declaration = declarationText(s, name);
   });
   currentArgs = savedArgs;
   currentClassTy = savedClassTy;

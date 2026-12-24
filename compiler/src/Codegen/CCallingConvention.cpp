@@ -393,6 +393,40 @@ auto codegen::Emitter::cStructsByValue(const Signature& s, const Ty* ret, Node* 
   return false;
 }
 
+auto codegen::Emitter::cDefinitionSignature(const Signature& s, const Ty* ret, Node* at) -> Signature
+{
+  Signature c;
+  c.returnType = s.returnType;
+  c.resultExtension = s.resultExtension;
+  c.variadic = s.variadic;
+  CRegisters left;
+  for (size_t i = 0; i < s.paramTypes.size(); ++i)
+  {
+    const Ty* pt = s.paramTys[i];
+    CPassing p;
+    if (s.hasSret && i == 0)
+    {
+      p = cPassing(ret, at);
+      if (!p.inMemory)
+      {
+        c.returnType = cReturnType(p);
+        continue;
+      }
+      left.ints -= 1;
+      c.paramTypes.push_back("ptr sret(" + llType(ret, at) + ")");
+    }
+    else if (pt && isAggregate(pt))
+      for (std::string& text : cArgumentTypes(pt, left, p, at))
+        c.paramTypes.push_back(std::move(text));
+    else
+    {
+      cScalarArgument(pt, left);
+      c.paramTypes.push_back(s.paramTypes[i]);
+    }
+  }
+  return c;
+}
+
 auto codegen::Emitter::emitReturnVoid() -> void
 {
   if (cReturnParts.empty())
