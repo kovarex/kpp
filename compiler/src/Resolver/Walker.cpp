@@ -2133,7 +2133,7 @@ auto GlobalScope::Impl::Walker::walkDeclaredCondition(Expr* condition, const cha
     written = static_cast<UnaryExpr*>(condition)->operand;
   const Ty* t = written->ty;
   const bool typed = t && t->isKnown() && !types.isDependent(t) && !Impl::mentionsUnknown(t);
-  if (probing || !file || file->isImported || (inGenericTemplate() && !activeSubst) || undecidedBranches > 0 || (!typed && !activeSubst))
+  if (probing || !file || file->isImported || inGenericTemplate() || undecidedBranches > 0 || (!typed && !activeSubst))
     return; // (what nothing declares is said where it is written; what names nothing for an instance's arguments, below)
   if (typed)
   {
@@ -2871,7 +2871,10 @@ auto GlobalScope::Impl::Walker::checkSaidOnce(Decl* d) -> void
 
 auto GlobalScope::Impl::Walker::checkArrayBounds(VariableDecl* v) -> void
 {
-  if (probing || !file || file->isImported || (v->flags & DF_Typedef) || (inGenericTemplate() && !activeSubst) || undecidedBranches > 0)
+  // (inGenericTemplate(): a generic lambda in a template's instance names parameters that the instance does not bind, and so does
+  // a member with an `auto` result that the template's own walk types. Until 2026-12-24 their bounds were checked there too:
+  // `[](auto x) { constexpr i32 count = i32(sizeof(x)); i8 row[count]; ... }` was "the bound of the array row is no constant".)
+  if (probing || !file || file->isImported || (v->flags & DF_Typedef) || inGenericTemplate() || undecidedBranches > 0)
     return;
   // (an explicit specialization's static member defined outside its class, `Helper<char>::tabs[This::MAX_TABS + 1]`:
   // under the arguments its name gives the class, as its type is, computeDeclaredType)
