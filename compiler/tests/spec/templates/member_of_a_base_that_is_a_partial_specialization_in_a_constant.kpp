@@ -45,7 +45,7 @@ i32 main()
   With<i32> v;
   Further<i32, i8> u;
   std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j, " ", k, " ", l, " ", m);
-  std::println(v.sum(), " ", v.count(), " ", v.number, " ", With<i32>::value, " ", sizeof(With<i32>::Type), " ", v.held, " ", v.read(), " ", v.viaThis(), " ",
+  std::println(v.sum(), " ", v.count(), " ", v.number, " ", i32(With<i32>::value), " ", sizeof(With<i32>::Type), " ", v.held, " ", v.read(), " ", v.viaThis(), " ",
                v.sum() + v.read() + v.count(), " ", u.sum(), " ", u.read(), " ", u.count(), " ", u.viaThis());
   return 0;
 }
