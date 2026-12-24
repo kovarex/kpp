@@ -107,6 +107,29 @@ auto GlobalScope::Impl::reportNoOwner(const Decl* d, const QualifiedName& name, 
                      "'" + written + "' is " + (onlyDeclared ? "only declared" : "no class, enum or namespace") + " (a member's definition names its class)");
 }
 
+auto GlobalScope::Impl::namespaceAround(const Scope* s) -> const Scope*
+{
+  while (s->parent && (s->kind != ScopeKind::Namespace || s->privateTo || s->audience))
+    s = s->parent;
+  return s;
+}
+
+auto GlobalScope::Impl::checkDefinedAround(Decl* d, const QualifiedName& name, const Scope* context, const Scope* of) -> void
+{
+  const Scope* written = namespaceAround(context);
+  if (!written->owner)
+    return; // (the global namespace is around every other)
+  for (const Scope* s = namespaceAround(of); s; s = s->parent)
+    if (s == written)
+      return;
+  // (until 2026-12-23 it was accepted silently: the isnan that Eigen defines for its arrays, which the converter had given
+  // std's name, was an overload of std::isnan's, and Eigen had none)
+  const std::string home = of->owner ? outer->writtenName(of->owner) : "the global namespace";
+  reportCheckerError(d->file, d->token,
+                     (of->owner ? home : "") + "::" + namePartText(name.last()) + " is defined in namespace " + outer->writtenName(written->owner) +
+                       ", which is not around " + home + " (a definition outside its namespace or class stands in a namespace around it)");
+}
+
 auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless) -> void
 {
   for (auto& [f, context] : deferredFunctions)
@@ -116,7 +139,11 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
     LocalStack params(f);
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    Lookup l = lookupQualified(qualifier, context, &params, 0);
+    Lookup l;
+    if (qualifier.parts.empty())
+      l.scope = &root; // (`void ::f() {...}`: namesTheGlobal)
+    else
+      l = lookupQualified(qualifier, context, &params, 0);
     bool tied = false;
     if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
@@ -145,9 +172,12 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
     }
     bool member = l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum);
     if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))
+    {
+      checkDefinedAround(f, f->name, context, l.scope);
       if (auto it = localTypesOfOutOfLine.find(f); it != localTypesOfOutOfLine.end())
         for (Scope* local : it->second)
           local->parent = l.scope; // a class declared in `void A::f() {...}` sees A's members
+    }
     // A kpp enum's method defined outside the enum (`i32 Dir::code(i32 k) const {...}`) is its member as a class's is: its
     // declaration's `static` and the enum's `this` (owningClassOf). Until 2026-12-13 it was attached to nothing and
     // emitted as a free function, so a method's callers passed the value it was called on where its definition took its
@@ -458,8 +488,14 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
       auto* f = static_cast<FunctionDecl*>(d);
       // Out-of-line definitions (`void A::f()`) are not new names. Constructors/destructors
       // are reachable through the class name.
-      if (f->name.parts.size() == 1 && !(f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)) &&
-          !(f->flags & DF_Friend))
+      if (!(f->flags & DF_Friend) && namesTheGlobal(f->name, scope))
+      {
+        // (until 2026-12-23 `void ::f() {...}` in a namespace declared the namespace's own f, silently)
+        std::lock_guard lock(deferredMutex);
+        deferredFunctions.push_back({f, scope});
+      }
+      else if (f->name.parts.size() == 1 && !(f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)) &&
+               !(f->flags & DF_Friend))
       {
         uint32_t symbol = functionSymbol(f->name);
         if (symbol != UINT32_MAX)
@@ -494,7 +530,12 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
     {
       auto* v = static_cast<VariableDecl*>(d);
       indexLambdaBodies(v->init, scope);
-      if (v->name.parts.size() == 1)
+      if (namesTheGlobal(v->name, scope))
+      {
+        std::lock_guard lock(deferredMutex);
+        deferredVariables.push_back({v, scope});
+      }
+      else if (v->name.parts.size() == 1)
       {
         uint32_t symbol = simpleName(v->name);
         if (symbol != UINT32_MAX)
