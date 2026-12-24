@@ -1,0 +1,45 @@
+// spec: [expr.prim.req] 5, [temp.variadic] 5: a requires-expression's parameter pack, `requires(F f, Ts... values) { f(values...); }`, is as many parameters as its elements, each of its own type: a call that expands it is checked against the concepts on a lambda's parameters for each, also with a pattern (`const Box<Ts>&... values`), in a function, and in a generic lambda whose own pack it names
+// found by a lambda's constraints with the kpp of 2026-12-24, whose new check of what only a constant reads (PR 825) made it an error, "the constraint on __auto_0 of a lambda cannot be evaluated for __auto_0 = int8"; every kpp until then took `takes<Small, i64>` for true, silently
+template<typename T> concept Small = sizeof(T) <= 4;
+template<typename T, typename U> concept Is = std::isSame<T, U>;
+template<typename T> struct Box { T value; };
+template<typename... Ts> struct Kinds { static constexpr i32 count = i32(sizeof...(Ts)); static constexpr usize size = (sizeof(Ts) + ... + 0); };
+template<typename... Ts> Kinds<Ts...> kinds(Ts...) { return {}; }
+template<typename T> i32 pick(T) requires (sizeof(T) == 4) { return 4; }
+template<typename T> i8 pick(T) requires (sizeof(T) != 4) { return 1; }
+
+template<typename F, typename... Ts> constexpr bool takes = requires(F f, Ts... values) { f(values...); };
+template<typename F, typename... Ts> constexpr bool takesBoxes = requires(F f, const Box<Ts>&... values) { f(values.value...); };
+template<typename... Ts> constexpr bool asKinds = requires(Ts... values) { { kinds(values...) } -> Is<Kinds<Ts...>>; };
+template<typename... Ts> constexpr bool ofPick = requires(Ts... values) { { kinds(pick(values)...) } -> Is<Kinds<i32, i8>>; };
+template<typename... Ts> constexpr bool ofBoxes = requires(Box<Ts>... values) { { kinds(values...) } -> Is<Kinds<Box<Ts>...>>; };
+
+template<typename... Ts> bool inAFunction(Ts... given)
+{
+  auto small = [](Small auto... xs) { return (i32(xs) + ...); };
+  return requires(Ts... values) { small(values...); } && (sizeof...(given) > 0);
+}
+
+template<typename... Ts> i32 inALambda(Ts... given)
+{
+  auto f = []<typename... Us>(Us... us) {
+    using First = Kinds<Us...>;
+    if constexpr (requires(Us... values) { { kinds(values...) } -> Is<First>; })
+      return i32(First::size) + (i32(us) + ...);
+    else
+      return -1;
+  };
+  return f(given...);
+}
+
+i32 main()
+{
+  auto small = [](Small auto x) { (void)x; };
+  auto two = [](Small auto x, auto y) { (void)x; (void)y; };
+  std::println(takes<decltype(small), i8>, " ", takes<decltype(small), i64>, " ", takes<decltype(two), i8, i64>, " ", takes<decltype(two), i64, i8>, " ",
+               takes<decltype(two), i8>);
+  std::println(takesBoxes<decltype(small), i8>, " ", takesBoxes<decltype(small), i64>, " ", takesBoxes<decltype(two), i16, f64>);
+  std::println(asKinds<i8, i32>, " ", asKinds<i64>, " ", ofPick<i32, i64>, " ", ofPick<i64, i32>, " ", ofBoxes<i8, f64>);
+  std::println(inAFunction(i8(1), 2), " ", inAFunction(i8(1), 2.0), " ", inALambda(i8(1), i64(2)));
+  return 0;
+}
