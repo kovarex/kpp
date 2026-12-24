@@ -984,14 +984,17 @@
     // signed, as kpp's char is, than unsigned, as a build with -funsigned-char has it: noted once e's operands are typed.
     // charSignOf: the plain char whose value e carries in an integer wider than 8 bits, through what keeps its low bits
     // (`c`, `c - '0'`, `x ? c : d`; not `c & 0x7F`), else null; a literal of 0 to 127 carries none.
+    // noteFloatAsChar: e's floating value converted to a plain char, which has 128 to 255 only where it is unsigned.
     // (charSignsSaid: the option is on and this is the program's code: no library's, no test runner's, no probe)
     bool charSignsSaid() const;
     void noteCharSignUses(Expr* e);
     void noteCharSignConversion(Expr* e, const Ty* target);
+    void noteFloatAsChar(Expr* e);
     void noteCharSign(const Expr* origin, const std::string& how);
     Expr* charSignOf(Expr* e, int depth = 0);
     Expr* charSignCastOperand(Expr* e);
     bool charSignBare(Expr* e);
+    bool plainChar(const Ty* t);
     bool plainCharTyped(const Expr* e);
     std::optional<int64_t> charSignLiteral(Expr* e);
     void flushCharCompares();
