@@ -2188,6 +2188,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   std::atomic<bool> outOfMemory{false};
   size_t emitted = 0;
   std::set<std::pair<StaticAssertDecl*, std::string>> layoutAssertsChecked;
+  size_t assertRounds = 0;
   // Emits `level` and every level it asks for, on all threads (also what an incremental build
   // emits again: KPP_CHECK_REBUILD below).
   auto emitLevels = [&]()
@@ -2200,7 +2201,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         // checker leaves to the layouts; those of class template instances once the functions
         // that name the instances are emitted (and one in an instance's function if that is
         // emitted). A layout they build can ask for functions (its vtable's), which go on.
-        result.instanceAssertsChecked = global.checkInstanceStaticAsserts(result.instanceAssertsChecked); // (only those named since)
+        // (Of the class instances only those that something has looked into since.)
+        result.instanceAssertsChecked = global.checkInstanceStaticAsserts(result.instanceAssertsChecked, assertRounds++);
         bool checked = false;
         for (const GlobalScope::LayoutStaticAssert& a : global.layoutStaticAsserts())
           if (layoutAssertsChecked.insert({a.decl, a.instance}).second)
@@ -5724,6 +5726,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
   std::set<std::pair<StaticAssertDecl*, std::string>> assertsChecked;
+  size_t assertRounds = 0;
   auto noteAsked = [&]
   {
     for (auto& em : emitters)
@@ -5757,7 +5760,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // checks leave theirs to the layouts, before the layouts are asked, as a build from scratch checks them (until 2026-12-15
       // after codegen, by the driver's report of the checker's errors: an instance's assert that an edit made fail was left
       // to no layout but the one an earlier build left, kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
-      out.instanceAssertsChecked = e.global.checkInstanceStaticAsserts(out.instanceAssertsChecked);
+      out.instanceAssertsChecked = e.global.checkInstanceStaticAsserts(out.instanceAssertsChecked, assertRounds++);
       bool checked = false;
       for (const GlobalScope::LayoutStaticAssert& a : e.global.layoutStaticAsserts())
         if (assertsChecked.insert({a.decl, a.instance}).second)

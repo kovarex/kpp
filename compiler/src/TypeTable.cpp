@@ -89,6 +89,8 @@ struct TypeTable::Impl
   std::atomic<size_t> count{0};
   std::mutex classInstancesMutex;
   std::vector<const Ty*> classInstances; // in the order they were made (classInstances())
+  std::mutex lookedIntoMutex;
+  std::vector<const Ty*> lookedInto; // (instancesLookedInto())
 };
 
 TypeTable::TypeTable() : impl(new Impl)
@@ -143,6 +145,7 @@ const Ty* TypeTable::intern(const Ty& t)
       return found(it->second);
   auto owned = std::make_unique<Ty>(t);
   owned->dependence = 0; // (t may be a copy of another type, changed; Ty::derived is never copied)
+  owned->lookedInto = 0;
   if (!t.args.empty())
   {
     // Copy the argument list so the caller's storage can be temporary.
@@ -217,6 +220,23 @@ std::vector<const Ty*> TypeTable::classInstances(size_t from)
 {
   std::lock_guard lock(impl->classInstancesMutex);
   return std::vector<const Ty*>(impl->classInstances.begin() + std::min(from, impl->classInstances.size()), impl->classInstances.end());
+}
+
+void TypeTable::lookIntoFirst(const Ty* t)
+{
+  const Ty* bare = unqualified(t);
+  if (t != bare)
+    std::atomic_ref<uint8_t>(t->lookedInto).store(1, std::memory_order_relaxed);
+  if (std::atomic_ref<uint8_t>(bare->lookedInto).exchange(1, std::memory_order_relaxed))
+    return;
+  std::lock_guard lock(impl->lookedIntoMutex);
+  impl->lookedInto.push_back(bare);
+}
+
+std::vector<const Ty*> TypeTable::instancesLookedInto(size_t from)
+{
+  std::lock_guard lock(impl->lookedIntoMutex);
+  return std::vector<const Ty*>(impl->lookedInto.begin() + std::min(from, impl->lookedInto.size()), impl->lookedInto.end());
 }
 
 const Ty* TypeTable::intType(uint8_t bits, bool isUnsigned)

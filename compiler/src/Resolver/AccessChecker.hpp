@@ -312,17 +312,24 @@
 
   // A type or a constant that a declaration in a class template's class writes and that may name another class's member once an
   // instance gives the parameters their arguments (`typename T::Hidden n;`, `enum { One = T::count };`, a base, an array's
-  // length, a static_assert's condition).
+  // length, a static_assert's condition), or that a data member is an object of (`Box<T> held;`).
   struct WrittenPart
   {
     Decl* code;   // the declaration it is in, whose access it is named with
     Node* node;
     Scope* scope; // where its names are looked up from
+    bool names;   // may name another class's member
+    bool held;    // a data member's type
   };
   std::vector<WrittenPart> writtenThroughArguments(ClassDecl* c);
   // What those parts of c name in its instance cls, against its access: C++ makes the declarations with the instance, a function's
-  // body, a default argument and an initializer where they are used (Walker::checkInstanceAccess, checkInitializer).
+  // body, a default argument and an initializer where they are used (Walker::checkInstanceAccess, checkInitializer). The classes
+  // they name a member of, and those that its data members are objects of, are looked into with it (TypeTable::lookInto).
   void checkInstanceDeclarations(const Ty* cls, ClassDecl* c, const std::vector<WrittenPart>& parts);
+  // The instances in an order that no thread decides, and the error of one that looks into the next, that into the one after,
+  // without an end (GlobalScope::checkInstanceStaticAsserts).
+  std::vector<const Ty*> shortestNamesFirst(const std::vector<const Ty*>& instances);
+  void reportWithoutEnd(const Ty* instance, const std::string& howDeep);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one
@@ -600,6 +607,11 @@
   static constexpr int maxNestedNames = 1024, maxNestedCalls = 512, maxNestedLevels = 4096;
   static constexpr int maxArrowChain = 256; // operator-> returning a class with an operator-> (clang's -foperator-arrow-depth)
   static constexpr int maxInstanceBases = 1024; // class template instances each other's bases (clang's -ftemplate-depth)
+  // Whether base, a direct base of the instance t, is an instance past that many: an error that directBases says, counted in
+  // endlessBases (which only grows). Nothing looks into it (checkFinalBases), and the checks of instances end with it
+  // (checkClassInstances).
+  static bool pastInstanceBases(const Ty* t, const Ty* base);
+  static thread_local uint64_t endlessBases;
   static thread_local int nameEvaluations, cachedLevels;
   static thread_local int deepestNames, deepestCalls, deepestLevels; // the most nested so far in the innermost CachedEvaluation
   static thread_local uint64_t evaluationTrips;

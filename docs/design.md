@@ -3170,14 +3170,14 @@ build.
 
 ### 23b. Required `override`
 Every function that overrides a virtual one says so, at the in-class declaration (an out-of-line definition cannot
-say `override`). A class template is read per instance, each instance the program names, called or not, as a virtual
+say `override`). A class template is read per instance, each one that something looks into, called or not, as a virtual
 call reaches a member no walk does. Exempt: destructors (below). `final` alone says `override` too. The check is per
 instance: in a class template whose base is its parameter, a mixin over polymorphic or plain bases, each instance
 overrides or not by its argument, and the error is at the instance that overrides without saying so or says
 `override` of nothing, naming it: "g says override and overrides no virtual function in Mixin<Bare>: remove
 `override`". An unmarked one is "g overrides a virtual function: write `i32 g() const override`, not `i32 g() const`"
 (", in Over<Base>" for an instance's). `virtual` beside `override` stays allowed. An instance's errors come from the
-loop over the class instances the program names (the one that checks their static_asserts), reported outside any
+loop over the class instances (the one that checks their static_asserts), reported outside any
 walk, so a compile server walks a file with one again from scratch rather than keep it after its fix.
 
 `final` closes as in C++. A function overriding one a base says `final` is an error, whatever it says itself, a class
@@ -4209,6 +4209,19 @@ and destructor (the vtable), its member specializations, and every member of an 
 ([temp.explicit] 10). An error in a member nobody uses is no error, as in C++. An instance's error counts where the
 program uses the copy it is in: code generation emits the function, takes the initializer or the default argument, or a
 constant runs or reads it, one of plain code or of an instance's copy that is used itself.
+
+**A class's instance where something looks into it.** An instance of a class template is checked (its static_asserts,
+the names in its declarations and their access, its overrides, the values of its unscoped enumerations) once something
+looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has to be complete
+there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>* next;`), an argument
+of another instance, the class that std::Conditional did not choose, a member function's parameter or result. What is
+wrong in it for its arguments is no error, and a class whose declarations name further instances of itself (`typename
+Sized<List<List<T>>, 4>::Type` in List<T>) has an end. The resolver marks the type where it reads a class's definition or
+takes the arguments that its declarations are read with (TypeTable::lookInto). What the declarations of an instance look
+into is checked after it, and so on, 1024 deep at most, as clang nests instantiations: "instances of class templates are
+nested more than 1024 deep, each in what the one before declares: Row<Array<Array<...". Where a declaration alone has no
+end (`using Next = typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its instance's check meets a bound of the
+compile-time evaluation (below) and says so there; the thousands of instances it looked into on its way are not checked.
 
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and

@@ -2,6 +2,7 @@
 // The table of canonical types (Ty.hpp): every type made once and shared, so that type equality is
 // pointer equality, from any number of threads.
 #include "Ty.hpp"
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -220,8 +221,19 @@ public:
   // Every class type with template arguments made so far, from the from-th on (in the order they
   // were made: an index into a list kept as they are interned, not a walk of every type).
   std::vector<const Ty*> classInstances(size_t from = 0);
+  // The class template's instance t is looked into: a name in it, its bases, its layout. That is where C++ instantiates the class,
+  // which has to be complete there, with the declarations of its members and its static_asserts ([temp.inst] 2, 3); a type that
+  // only names it (`Node<T>* next;`, an argument of another's) does not. Many ask, most of them again.
+  void lookInto(const Ty* t)
+  {
+    if (t->kind == TyKind::Class && !t->args.empty() && !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed))
+      lookIntoFirst(t);
+  }
+  // Those looked into so far, without qualifiers, from the from-th on, in the order they first were.
+  std::vector<const Ty*> instancesLookedInto(size_t from = 0);
 private:
   const Ty* intern(const Ty& t);
+  void lookIntoFirst(const Ty* t);
   struct Impl;
   Impl* impl;
   uint8_t cLongBits = 32;

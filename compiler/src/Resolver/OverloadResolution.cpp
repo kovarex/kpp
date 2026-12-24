@@ -203,7 +203,8 @@ auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::
       each.push_back(bt);
     for (const Ty* e : each)
     {
-      ClassDecl* bd = e && e->kind == TyKind::Class && e->isKnown() && !types.isDependent(e) ? classDefinition(e) : nullptr;
+      const bool known = e && e->kind == TyKind::Class && e->isKnown() && !types.isDependent(e);
+      ClassDecl* bd = known && !pastInstanceBases(t, e) ? classDefinition(e) : nullptr;
       if (!bd)
         continue;
       Decl* closed = bd->isFinal ? bd : nullptr;

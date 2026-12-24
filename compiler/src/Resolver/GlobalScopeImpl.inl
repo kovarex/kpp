@@ -246,6 +246,9 @@
   // (under checkerErrorsMutex) Failed static_asserts in template instances' function bodies, by
   // that body, errors once the code generator emits it (GlobalScope::copyUsed).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceAssertErrors;
+  // (under checkerErrorsMutex) What the check of a class template's instance found (GlobalScope::checkClassInstances), by the
+  // instance: forgotten when the instances are checked again (forgetInstanceChecks). No walk's, which would take it back.
+  std::unordered_map<const Ty*, std::vector<CheckerError>> classInstanceErrors;
   // (under checkerErrorsMutex) Names a template instance's function body uses that its arguments'
   // lookup does not find either, by that body: errors once the code generator emits it.
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceNameErrors;

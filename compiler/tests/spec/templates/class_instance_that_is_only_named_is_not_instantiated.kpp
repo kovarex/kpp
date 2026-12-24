@@ -1,0 +1,74 @@
+// spec: a class template's instance that is only named is not instantiated ([temp.inst] 2): by a pointer or reference to it, as an argument of another instance, as the class that a condition did not choose, as a parameter or result of a member function. None of what is wrong in it for its arguments is an error: a static_assert, a private name, an enumerator that does not fit. And a class whose declarations name another instance of itself, as those of that one name the next, has an end: they name it in an alias, a parameter, a base, a static_assert and an enumerator here
+// factorio: none; until 2026-12-24 every instance that something named was checked, so that a static_assert in the class that a condition did not choose failed, and since the private names in an instance's declarations are checked a program with such a class (Eigen's, which Blender uses) was never done
+class Shut
+{
+  using Kind = i32;
+};
+template<typename T>
+struct Traits
+{
+  static constexpr bool small = sizeof(T) <= 4;
+  static constexpr i32 level = i32(sizeof(T*)) - 4;
+};
+template<bool Pick, typename A, typename B>
+struct Choose
+{
+  using Type = A;
+};
+template<typename A, typename B>
+struct Choose<false, A, B>
+{
+  using Type = B;
+};
+template<typename T, i32 Level>
+struct Sized
+{
+  using Type = T;
+  static constexpr i32 level = Level;
+};
+// wrong for every T
+template<typename T>
+struct Wrong
+{
+  static_assert(Traits<T>::level == 5);
+  enum : u8 { Large = Traits<T>::level * 100 };
+
+  i32 value = 1;
+};
+template<typename T>
+struct Names
+{
+  typename T::Kind kind = 1;
+};
+template<typename T>
+struct Holder
+{
+  using Chosen = typename Choose<Traits<T>::small, T, Wrong<T>>::Type;
+
+  Wrong<T> make(Wrong<T> from) const;
+  static i32 level() { return Sized<Wrong<T>, 4>::level; }
+
+  Wrong<T>* pointer = nullptr;
+  Chosen value = 3;
+};
+template<typename T>
+struct List : Sized<List<List<T>>, 5>
+{
+  using Lists = typename Sized<List<List<T>>, Traits<List<T>>::level>::Type;
+  static_assert(Sized<List<List<T>>, 8>::level == 8);
+  enum { Next = Sized<List<List<T>>, 6>::level };
+
+  i32 count(const Sized<List<List<T>>, Traits<List<T>>::level>* of) const { return of == nullptr ? 7 : 0; }
+
+  T* first = nullptr;
+};
+i32 take(const Wrong<Shut>* wrong) { return wrong == nullptr ? 2 : 0; }
+i32 main()
+{
+  Names<Shut>* names = nullptr;
+  Holder<i32> holder;
+  List<i32> list;
+  std::println(names == nullptr, " ", take(nullptr), " ", holder.pointer == nullptr, " ", holder.value, " ", Holder<i32>::level());
+  std::println(list.first == nullptr, " ", list.level, " ", i32(List<i32>::Next), " ", list.count(nullptr));
+  return 0;
+}

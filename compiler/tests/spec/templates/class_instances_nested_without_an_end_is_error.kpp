@@ -1,0 +1,33 @@
+// spec: instances of a class template of which each looks into the next in what it declares have no end, which is an error, as a C++ compiler's for instantiations nested too deep: `static_assert(Row<Array<T>>::fits);` in Row<T>. A chain that has an end is none
+// factorio: none; until 2026-12-24 kpp was never done with it
+// error: class_instances_nested_without_an_end_is_error.kpp:10: error: instances of class templates are nested more than 1024 deep, each in what the one before declares: Row<Array<Array<Array<
+template<typename T>
+struct Array
+{
+  T* data = nullptr;
+};
+template<typename T>
+struct Row
+{
+  static_assert(Row<Array<T>>::fits);
+  static constexpr bool fits = true;
+};
+template<i32 N>
+struct Count
+{
+  static_assert(Count<N - 1>::fits);
+  static constexpr bool fits = true;
+};
+template<>
+struct Count<0>
+{
+  static constexpr bool fits = true;
+};
+i32 main()
+{
+  Count<800> count;
+  Row<i32> row;
+  (void)count;
+  (void)row;
+  return 0;
+}

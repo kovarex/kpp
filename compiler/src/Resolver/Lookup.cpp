@@ -2936,9 +2936,7 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
       own.push(static_cast<TemplateParamDecl*>(named[k])->name, named[k]);
     for (size_t k = 0; k < i; ++k)
       s.pairs.push_back({named[k], out[k]});
-    if (enclosing)
-      for (const Subst::Pair& p : enclosing->pairs)
-        s.pairs.push_back(p);
+    s.addAround(enclosing);
     TypeContext dctx = contextOf(holder, own, &s);
     const Ty* t = defaultArgument(p, holder, dctx, depth + 1);
     if (!t || !t->isKnown())

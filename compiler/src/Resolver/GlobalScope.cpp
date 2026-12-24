@@ -922,25 +922,66 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
   return out;
 }
 
-size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
+size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after)
 {
-  // (the initializers that constants read, whose checks may name an instance of a class template first, and the asserts' own
-  // evaluations read an initializer)
-  do
-    from = checkClassInstances(from);
-  while (impl->checkReadInitializers());
-  return from;
+  // A check may look into further instances, whose checks look into others: until none is left. (So may those of the initializers
+  // that constants read, which come after: an assert's own evaluation reads one.)
+  for (size_t depth = after;; ++depth)
+  {
+    const std::vector<const Ty*> next = impl->types.instancesLookedInto(std::max(from, impl->instanceChecksStanding.load()));
+    // `static_assert(Row<Array<T>>::fits);` in Row<T> has no end, each instance looking into the next: an error, as a C++ compiler's
+    // for instantiations nested too deep. (Two in each: 2^depth of them, stopped long before that depth.)
+    if (!next.empty() && (depth >= Impl::maxInstanceBases || (depth >= 16 && next.size() >= 65536)))
+    {
+      impl->reportWithoutEnd(impl->shortestNamesFirst(next).front(), "more than " + std::to_string(depth));
+      return std::max(from, impl->instanceChecksStanding.load()) + next.size();
+    }
+    const bool ends = checkClassInstances(from);
+    const bool read = impl->checkReadInitializers();
+    const size_t more = impl->types.instancesLookedInto(from).size();
+    if (!ends || (!more && !read))
+      return from + more; // (what an instance without an end looks into is not checked)
+  }
 }
 
-size_t GlobalScope::checkClassInstances(size_t from)
+auto GlobalScope::Impl::shortestNamesFirst(const std::vector<const Ty*>& instances) -> std::vector<const Ty*>
 {
-  // The static_asserts in the bodies of class templates, once per instance the program names (a
+  std::vector<std::pair<std::string, const Ty*>> named;
+  named.reserve(instances.size());
+  for (const Ty* t : instances)
+    named.push_back({types.toString(t, &symbols), t});
+  std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b)
+  {
+    return a.first.size() != b.first.size() ? a.first.size() < b.first.size() : a.first < b.first;
+  });
+  std::vector<const Ty*> out;
+  out.reserve(named.size());
+  for (const auto& [name, t] : named)
+    out.push_back(t);
+  return out;
+}
+
+auto GlobalScope::Impl::reportWithoutEnd(const Ty* instance, const std::string& howDeep) -> void
+{
+  std::string name = types.toString(instance, &symbols);
+  if (name.size() > 200)
+    name = name.substr(0, 200) + "...";
+  Restore restoreChecked(checkedInstance);
+  checkedInstance = instance;
+  reportCheckerError(instance->decl->file, instance->decl->token,
+                     "instances of class templates are nested " + howDeep + " deep, each in what the one before declares: " + name);
+}
+
+bool GlobalScope::checkClassInstances(size_t& from)
+{
+  // The static_asserts in the bodies of class templates, once per instance that something looks into (a
   // template's own walk leaves them to its instances). Those checked by an earlier build whose answers stand
   // (Impl::instanceChecksStanding: a compile server's edit that cannot change them) are not checked again: what
   // they reported stands too, outside any walk (kovarex, 2026-11-18: each language-server check checked all of the
   // game's again, 0.15 s).
   from = std::max(from, impl->instanceChecksStanding.load());
-  std::vector<const Ty*> instances = impl->types.classInstances(from);
+  std::vector<const Ty*> instances = impl->types.instancesLookedInto(from);
+  const size_t lookedInto = from + instances.size();
   // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
   // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked. Nor is
   // an instance an edit dropped (Impl::droppedClassTypes) and none made again: until 2026-12-19 an edit that checked every instance
@@ -980,19 +1021,19 @@ size_t GlobalScope::checkClassInstances(size_t from)
   }
   auto checkOne = [&](const Ty* cls)
   {
-    if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || cls->isConst || cls->isVolatile || !cls->isKnown() ||
-        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)) ||
-        dropped.count(cls))
+    if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || !cls->isKnown() || impl->types.isDependent(cls) ||
+        Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)) || dropped.count(cls))
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
     if (impl->resolveSpecialization(cls, 0) != cls)
       return;
     auto* c = static_cast<ClassDecl*>(cls->decl);
+    Restore restoreChecked(checkedInstance);
+    checkedInstance = cls;
     // Required `override` per instance (design.md 23b, Q7): an instance overrides through a member nothing
     // calls by name, which no walk reaches (a virtual call does not), so each instance says what its members
-    // override, an error naming the instance. Reported outside any walk, as this loop's static_asserts are: a
-    // compile server walks a file with such an error again from scratch (BodyGraft, unitlessErrorIn).
+    // override, an error naming the instance.
     if (c->file && !c->file->isImported)
     {
       Impl::TokenScope tokenScope(c->file->tokens, c->file->text);
@@ -1069,21 +1110,60 @@ size_t GlobalScope::checkClassInstances(size_t from)
     Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
                           c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     checkingInstanceAsserts = true;
-    checkedInstance = cls;
     for (Decl* m : membersRead(c))
       if (m->kind == NodeKind::StaticAssertDecl)
         impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->types.toString(cls, &impl->symbols));
     checkingInstanceAsserts = false;
-    checkedInstance = nullptr;
   };
   // On every thread (the code generator's levels are done when it runs: 87,252 instances in the game, 1.7 s on
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
   // layoutStaticAsserts puts in a fixed order, so nothing depends on which thread took which instance.
   unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, instances.size() / 256)));
-  parallelFor(instances.size(), threads, [&](size_t i) { checkOne(instances[i]); });
-  impl->instanceChecksStanding = from + instances.size();
+  // (A check that meets a bound of nesting, as that of `using Next = typename Chain<Chain<T>>::Next;` in Chain<T> does, has looked
+  // into some thousand instances on its way, each of which would meet it likewise: the checks end with it.)
+  auto meetsBound = [&](const Ty* cls)
+  {
+    const uint64_t trips = Impl::evaluationTrips;
+    checkOne(cls);
+    return Impl::evaluationTrips != trips;
+  };
+  // (An endless chain of bases, `struct G : G<N + 1>`, whose limit directBases says, is an error of its own: the checks end with the
+  // instances there are, and what those looked into, further links of the chain, is not checked.)
+  std::atomic<bool> endless{false}, basesEndless{false};
+  parallelFor(instances.size(), threads, [&](size_t i)
+  {
+    if (endless.load(std::memory_order_relaxed))
+      return;
+    const uint64_t bases = Impl::endlessBases;
+    if (meetsBound(instances[i]))
+      endless.store(true, std::memory_order_relaxed);
+    if (Impl::endlessBases != bases)
+      basesEndless.store(true, std::memory_order_relaxed);
+  });
+  if (endless)
+  {
+    // One by one then, the shortest names first, up to the first that meets it: the same errors whatever the threads came to.
+    {
+      const std::unordered_set<const Ty*> these(instances.begin(), instances.end());
+      std::lock_guard lock(impl->checkerErrorsMutex);
+      std::erase_if(impl->classInstanceErrors, [&](const auto& found) { return these.count(found.first) != 0; });
+      std::erase_if(impl->layoutAsserts,
+                    [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && these.count(a.instanceTy) != 0; });
+    }
+    const std::vector<const Ty*> ordered = impl->shortestNamesFirst(instances);
+    const auto first = std::find_if(ordered.begin(), ordered.end(), meetsBound);
+    endless = first != ordered.end();
+    std::unique_lock lock(impl->checkerErrorsMutex);
+    if (endless && !impl->classInstanceErrors.count(*first))
+    {
+      lock.unlock();
+      impl->reportWithoutEnd(*first, "too");
+    }
+  }
+  impl->instanceChecksStanding = lookedInto;
   impl->instancesChecked += instances.size();
-  return from + instances.size();
+  from = lookedInto;
+  return !endless && !basesEndless;
 }
 
 size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.load(); }
@@ -1109,6 +1189,8 @@ void GlobalScope::forgetInstanceChecks()
   // kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::erase_if(impl->layoutAsserts, [](const Impl::LayoutAssert& a) { return a.ofInstanceCheck; });
+  // (and what they found: until 2026-12-24 an instance's error stayed when an edit of another file had made it right)
+  impl->classInstanceErrors.clear();
 }
 
 std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, const std::vector<std::string>& codegenErrors)
@@ -1134,14 +1216,19 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::unordered_set<std::string> all; // (rendered: two errors that read the same are one)
   std::unordered_set<std::string> messages;
-  for (const auto& [e, units] : impl->checkerErrorSet)
+  auto say = [&](const CheckerError& e)
   {
     if (saidByCodegen(e))
-      continue;
+      return;
     std::string text = e.text();
     messages.insert(text);
     all.insert(std::move(text));
-  }
+  };
+  for (const auto& [e, units] : impl->checkerErrorSet)
+    say(e);
+  for (const auto& [cls, errors] : impl->classInstanceErrors)
+    for (const CheckerError& e : errors)
+      say(e);
   for (const auto& [f, errors] : impl->instanceAssertErrors)
     if (impl->used(f))
       for (const CheckerError& e : errors)
@@ -1260,13 +1347,13 @@ std::vector<std::string> GlobalScope::checkerWarnings()
 bool GlobalScope::hasCheckerErrors()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  return !impl->checkerErrorSet.empty();
+  return impl->anyCheckerError([](const CheckerError&) { return true; });
 }
 
 bool GlobalScope::hasCheckerErrorsCodegenFails()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  return std::any_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), [](const auto& entry) { return !entry.first.unused; });
+  return impl->anyCheckerError([](const CheckerError& e) { return !e.unused; });
 }
 
 void GlobalScope::copyUsed(const void* copy)
@@ -1411,10 +1498,10 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
   if (auto it = impl->instanceNameErrors.find(f); it != impl->instanceNameErrors.end())
     if (std::any_of(it->second.begin(), it->second.end(), [](const CheckerError& e) { return !e.codegenSays; }))
       return true;
-  for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.file == f->file && e.token >= f->token && e.token < f->endToken && !e.codegenSays)
-      return true;
-  return false;
+  return impl->anyCheckerError([&](const CheckerError& e)
+  {
+    return e.file == f->file && e.token >= f->token && e.token < f->endToken && !e.codegenSays;
+  });
 }
 
 bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner)
@@ -1445,10 +1532,7 @@ bool GlobalScope::undeclaredReported(const std::string& name)
   // private State was two errors, the second "'x' of ? is no data member")
   std::string undeclared = "'" + name + "' is not declared", hidden = "'" + name + "' is private to ";
   std::lock_guard lock(impl->checkerErrorsMutex);
-  for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.message.ends_with(undeclared) || e.message.starts_with(hidden))
-      return true;
-  return false;
+  return impl->anyCheckerError([&](const CheckerError& e) { return e.message.ends_with(undeclared) || e.message.starts_with(hidden); });
 }
 
 
@@ -2245,6 +2329,7 @@ thread_local int GlobalScope::Impl::deepestCalls = 0;
 thread_local int GlobalScope::Impl::deepestLevels = 0;
 thread_local int GlobalScope::Impl::cachedLevels = 0;
 thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
+thread_local uint64_t GlobalScope::Impl::endlessBases = 0;
 thread_local uint64_t GlobalScope::Impl::outermostTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;

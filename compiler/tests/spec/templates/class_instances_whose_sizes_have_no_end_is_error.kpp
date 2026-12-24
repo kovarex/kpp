@@ -1,0 +1,26 @@
+// spec: a static_assert on the size of the class template's next instance (`static_assert(sizeof(Row<T*>) > 0);` in Row<T>), which the code generator's layouts decide, is checked in that instance too, and so on without an end: an error naming the instance it stopped at, as g++ and clang++ have it; where the instances have an end (Down<0>), it compiles
+// factorio: none; until 2026-12-24 kpp was never done with it
+// error: class_instances_whose_sizes_have_no_end_is_error.kpp:5: error: instances of class templates are nested more than 1024 deep, each in what the one before declares: Row<int32**
+template<typename T>
+struct Row
+{
+  static_assert(sizeof(Row<T*>) > 0, "a row has a size");
+  T* first = nullptr;
+};
+template<i32 N>
+struct Down
+{
+  static_assert(sizeof(Down<N - 1>) == 4, "of one number");
+  i32 own = N;
+};
+template<>
+struct Down<0>
+{
+  i32 own = 0;
+};
+i32 main()
+{
+  Row<i32> row;
+  Down<300> down;
+  return row.first == nullptr ? down.own - 300 : 1;
+}

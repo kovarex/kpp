@@ -209,6 +209,8 @@ auto GlobalScope::Impl::thisTypeOf(const Ty* objectType) -> const Ty*
 auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
 {
   Subst s;
+  if (classTy)
+    types.lookInto(classTy); // (a declaration in it is read with them)
   // (An enum of a class template's instance has the instance's arguments: `Flag<A>::Enum::True`.)
   if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && classTy->kind != TyKind::Enum))
     return s;
@@ -3097,9 +3099,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
         // templates/member_alias_template_default_names_the_class_parameter.)
         Subst whole;
-        if (const Subst* around = packsWhole(whole))
-          for (const Subst::Pair& p : around->pairs)
-            s.pairs.push_back(p);
+        s.addAround(packsWhole(whole));
         LocalStack own(u); // the alias's parameters, found by name while its defaults and type are converted
         for (Decl* p : params)
           own.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -3635,9 +3635,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           return types.dependentMember(types.unqualified(qualifier), n->name.last().symbol);
         if (!qs.empty())
         {
-          if (ctx.subst)
-            for (const Subst::Pair& p : ctx.subst->pairs)
-              qs.pairs.push_back(p);
+          qs.addAround(ctx.subst);
           TypeContext c2{ctx.scope, ctx.locals, &qs, ctx.tokens, ctx.text};
           c2.elementPacks = ctx.elementPacks; // (its written arguments are a pattern's own nodes still)
           c2.elementIndex = ctx.elementIndex;
@@ -3665,9 +3663,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         Subst bs = baseSubstForUnqualified(l, ctx, depth);
         if (!bs.empty())
         {
-          if (ctx.subst)
-            for (const Subst::Pair& p : ctx.subst->pairs)
-              bs.pairs.push_back(p);
+          bs.addAround(ctx.subst);
           TypeContext c2{ctx.scope, ctx.locals, &bs, ctx.tokens, ctx.text};
           // Its written arguments are a pattern's own nodes still: `Leaf<A>::width()` in a fold over a
           // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).

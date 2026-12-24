@@ -1,0 +1,126 @@
+// spec: a class template's instance is instantiated where something looks into it ([temp.inst] 2), and what is wrong in it for its arguments is an error then: a name in it, its size, a member, base or array element of its type, in plain code and in the declarations of another instance alike, those of an instance that such a declaration looks into included; also where a pointer named it first
+// factorio: none; until 2026-12-24 one that only a declaration of an instance looked into was not checked
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:16: error: static assertion failed: sizeof(T) == 1 (4 == 1) (in ByAlias<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:23: error: static assertion failed: sizeof(T) == 2 (4 == 2) (in ByMember<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:30: error: static assertion failed: sizeof(T) == 3 (4 == 3) (in ByBase<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:37: error: static assertion failed: sizeof(T) == 5 (4 == 5) (in ByConstant<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:44: error: static assertion failed: sizeof(T) == 6 (4 == 6) (in BySize<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:51: error: static assertion failed: sizeof(T) == 7 (4 == 7) (in ByParameter<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:58: error: static assertion failed: sizeof(T) == 8 (4 == 8) (in ByElement<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:65: error: static assertion failed: sizeof(T) == 11 (4 == 11) (in ByMemberOfNamed<int32>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:89: error: Shut::Kind is private, named in NamesPrivate::kind (in NamesPrivate<Shut>)
+// error: class_instance_that_something_looks_into_is_instantiated_is_error.kpp:94: error: static assertion failed: sizeof(T) == 9 (4 == 9) (in NamedFirst<int32>)
+template<typename T>
+struct ByAlias
+{
+  static_assert(sizeof(T) == 1);
+
+  using Type = T;
+};
+template<typename T>
+struct ByMember
+{
+  static_assert(sizeof(T) == 2);
+
+  T value = 0;
+};
+template<typename T>
+struct ByBase
+{
+  static_assert(sizeof(T) == 3);
+
+  T base = 0;
+};
+template<typename T>
+struct ByConstant
+{
+  static_assert(sizeof(T) == 5);
+
+  static constexpr i32 value = 1;
+};
+template<typename T>
+struct BySize
+{
+  static_assert(sizeof(T) == 6);
+
+  T value = 0;
+};
+template<typename T>
+struct ByParameter
+{
+  static_assert(sizeof(T) == 7);
+
+  using Type = T;
+};
+template<typename T>
+struct ByElement
+{
+  static_assert(sizeof(T) == 8);
+
+  T value = 0;
+};
+template<typename T>
+struct ByMemberOfNamed
+{
+  static_assert(sizeof(T) == 11);
+
+  T value = 0;
+};
+// no object of it: its member type is named
+template<typename T>
+struct Between
+{
+  using Type = typename ByAlias<T>::Type;
+
+  ByMemberOfNamed<T> held;
+};
+class Shut
+{
+  using Kind = i32;
+};
+template<typename T>
+struct Pick
+{
+  using Type = Shut;
+};
+template<typename T>
+struct NamesPrivate
+{
+  typename T::Kind kind = 1;
+};
+template<typename T>
+struct NamedFirst
+{
+  static_assert(sizeof(T) == 9);
+
+  T value = 0;
+};
+template<typename T>
+struct Named
+{
+  static_assert(sizeof(T) == 10);
+
+  T value = 0;
+};
+template<typename T>
+struct Holder : ByBase<T>
+{
+  using Type = typename Between<T>::Type;
+  static_assert(ByConstant<T>::value == 1);
+  static_assert(sizeof(BySize<T>) == sizeof(T));
+
+  i32 take(typename ByParameter<T>::Type) const { return 1; }
+
+  Named<T>* named = nullptr;
+  NamesPrivate<typename Pick<T>::Type>* hidden = nullptr;
+  NamedFirst<T>* next = nullptr;
+  ByMember<T> held;
+  ByElement<T> all[2];
+};
+i32 main()
+{
+  Holder<i32> holder;
+  NamedFirst<i32> used;
+  NamesPrivate<Shut> names;
+  return holder.held.value + used.value + (holder.hidden == &names ? 1 : 0);
+}

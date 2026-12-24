@@ -740,6 +740,18 @@
   void reportCheckerError(const CheckerError& error);
   // Whether an error is reported at a token of file from `from` to `to`.
   bool checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
+  // Whether one of the errors reported for the program, a unit's or a class instance's, is such a one (under checkerErrorsMutex).
+  template<typename Is>
+  bool anyCheckerError(const Is& is) const
+  {
+    for (const auto& [error, units] : checkerErrorSet)
+      if (is(error))
+        return true;
+    for (const auto& [instance, errors] : classInstanceErrors)
+      if (std::any_of(errors.begin(), errors.end(), is))
+        return true;
+    return false;
+  }
   // The record of the check of an instance's initializer (checkInitializer) whose walk this thread is in, whose errors and
   // warnings are the instance's, however they are reported; null in any other, and in a cached answer's computation, which reports
   // to each of its askers.

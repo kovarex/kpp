@@ -275,7 +275,9 @@ inline thread_local const void* reportingUnit = nullptr;
 // Whether this thread checks the class instances' static_asserts (GlobalScope::checkInstanceStaticAsserts), outside any walk:
 // what it leaves to the layouts is its own (Impl::LayoutAssert::ofInstanceCheck).
 inline thread_local bool checkingInstanceAsserts = false;
-inline thread_local const Ty* checkedInstance = nullptr; // (the instance it checks then)
+// The class template's instance whose check this thread does (GlobalScope::checkClassInstances; null: none): what it reports
+// is the instance's (Impl::classInstanceErrors).
+inline thread_local const Ty* checkedInstance = nullptr;
 
 // The lambdas of expansions' patterns whose bodies this thread is in, the innermost first (GlobalScope::Impl::boundToElement).
 inline thread_local const ElementClosure* elementClosures = nullptr;
@@ -634,6 +636,16 @@ namespace resolver_detail
       return nullptr;
     }
     bool empty() const { return pairs.empty(); }
+    // The arguments of the code around, behind these, which hide those of their own parameters: in S<4>, `typename S<N - 1>::T`
+    // binds N to 3 alone. (Until 2026-12-24 the hidden ones were kept too, 3 and 4, then 2, 3 and 4 for the next: no two
+    // instances asked for one's member with the same arguments, so each had the whole chain below it computed again.)
+    void addAround(const Subst* around)
+    {
+      if (around)
+        for (const Pair& p : around->pairs)
+          if (!find(p.param))
+            pairs.push_back(p);
+    }
 
     InlineVector<Pair, 4> pairs;
     // A pattern that cannot match its argument at all (`const T` given a function type), as

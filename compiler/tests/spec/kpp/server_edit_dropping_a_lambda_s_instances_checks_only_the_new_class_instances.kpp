@@ -82,7 +82,7 @@ i32 main()
 }
 // expect: 5 2 4
 // log: function(s) emitted again
-// log: checks: 2 class instance(s) checked
+// log: checks: 1 class instance(s) checked
 //--- step: the lambda captures two locals: the new closure's Box of 16 bytes fails
 template<typename T>
 struct Box

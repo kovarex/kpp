@@ -22469,7 +22469,7 @@ auto GlobalScope::Impl::writtenThroughArguments(ClassDecl* c) -> std::vector<Wri
   }
   if (parameters.empty() || !c->isDefinition)
     return parts;
-  auto add = [&](Decl* code, Node* n, Scope* scope)
+  auto add = [&](Decl* code, Node* n, Scope* scope, bool held = false)
   {
     // (a member of another class is named with a qualifier, or through an object, by an operator too)
     bool member = false;
@@ -22488,7 +22488,7 @@ auto GlobalScope::Impl::writtenThroughArguments(ClassDecl* c) -> std::vector<Wri
         else
           member = member || x->kind == NodeKind::MemberExpr || x->kind == NodeKind::IndexExpr;
       });
-    if (!member)
+    if (!member && !held)
       return;
     // (by a parameter's name, or through an alias of one that the class declares)
     bool dependent = mentionsBound(n, parameters);
@@ -22501,7 +22501,7 @@ auto GlobalScope::Impl::writtenThroughArguments(ClassDecl* c) -> std::vector<Wri
     else if (!dependent)
       dependent = !static_cast<Expr*>(n)->ty || types.isDependent(static_cast<Expr*>(n)->ty);
     if (dependent)
-      parts.push_back({code, n, scope});
+      parts.push_back({code, n, scope, member, held});
   };
   for (const ClassDecl::Base& b : c->bases)
     add(c, b.type, lexicalScopeOf(c));
@@ -22521,7 +22521,13 @@ auto GlobalScope::Impl::writtenThroughArguments(ClassDecl* c) -> std::vector<Wri
     }
     else if (auto* v = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m) : nullptr)
     {
-      add(v, v->type, c->ownScope);
+      auto isObject = [](const Type* t)
+      {
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::ArrayType))
+          t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const ArrayType*>(t)->element;
+        return t && (t->kind == NodeKind::NamedType || t->kind == NodeKind::DecltypeType);
+      };
+      add(v, v->type, c->ownScope, !(v->flags & (DF_Static | DF_Typedef)) && isObject(v->type));
       add(v, v->bitfield, c->ownScope);
       add(v, v->alignment, c->ownScope);
     }
@@ -22568,14 +22574,32 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, ClassDecl* c, c
   {
     if (part.code->when && whenMemberHolds(part.code, subst) == std::optional<bool>(false))
       continue; // (a member that this instance has not)
-    Node* copy = isTypeNode(part.node) ? static_cast<Node*>(copier.typeAlone(static_cast<Type*>(part.node)))
-                                       : static_cast<Node*>(copier.expression(static_cast<Expr*>(part.node)));
+    Node* written = part.node;
     w.scope = part.scope;
-    w.walkNode(copy);
-    checkAccessIn(part.code, w.namingClasses, cls, copy, {}, [&](uint32_t token, const std::string& message)
+    const uint64_t trips = evaluationTrips;
+    Restore restoreWhy(constWhy(), std::exchange(constWhy(), std::string()));
+    if (part.names)
     {
-      reportCheckerError(c->file, token, message + " (in " + types.toString(cls, &symbols) + ")");
-    });
+      written = isTypeNode(part.node) ? static_cast<Node*>(copier.typeAlone(static_cast<Type*>(part.node)))
+                                      : static_cast<Node*>(copier.expression(static_cast<Expr*>(part.node)));
+      w.walkNode(written);
+      checkAccessIn(part.code, w.namingClasses, cls, written, {}, [&](uint32_t token, const std::string& message)
+      {
+        reportCheckerError(c->file, token, message + " (in " + types.toString(cls, &symbols) + ")");
+      });
+    }
+    // (the type as the declaration has it: `using Next = typename Box<T>::Type;` looks into Box<T>, whether Next is used or not)
+    const Ty* t = isTypeNode(written) ? convertType(static_cast<Type*>(written), w.ctx(), 1) : nullptr;
+    while (part.held && t && t->kind == TyKind::Array)
+      t = t->inner;
+    if (part.held && t)
+      types.lookInto(t);
+    // (past a bound of nesting: an error where it is written; a static_assert's condition says it itself)
+    if (evaluationTrips != trips && !constWhy().empty() && part.code->kind != NodeKind::StaticAssertDecl)
+    {
+      const std::string what = isTypeNode(written) ? "the type written here: " : "the value written here: ";
+      reportCheckerError(c->file, part.node->token, what + constWhy() + " (in " + types.toString(cls, &symbols) + ")");
+    }
   }
 }
 

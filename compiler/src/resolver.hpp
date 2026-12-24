@@ -485,7 +485,7 @@ public:
   void setDebug(bool debug);
   bool isDebug() const;
   // Whether a checker error at a place in the file at path was reported outside any unit (the
-  // index's, a class instance's static_assert): walking the file again would not take it back.
+  // index's): walking the file again would not take it back.
   bool unitlessErrorIn(const std::string& path);
   // Whether the checker reported an error in f's text (its signature or body), or in f, an instance's
   // copy: a value of unknown type the code generator meets in f follows from it.
@@ -499,13 +499,15 @@ public:
   // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
   // generator then meets in a layout or a parameter: its own error would only follow from that one).
   bool undeclaredReported(const std::string& name);
-  // The first part of checkerErrors: the static_asserts of the class template instances named so
-  // far. The code generator runs it once its functions are emitted (they name instances of their
-  // own), before it checks the asserts on layouts. From the from-th instance made on (those before
-  // it checked by an earlier call of the same build); returns how many there are now. And the initializers that constants
-  // read of template instances' variables (Impl::checkReadInitializers), which may name instances too.
-  size_t checkInstanceStaticAsserts(size_t from = 0);
-  size_t checkClassInstances(size_t from); // (its part for the class instances alone)
+  // The first part of checkerErrors: the static_asserts of the class template instances that something has looked into so
+  // far (TypeTable::lookInto), and of those that these look into. The code generator runs it once its functions are emitted
+  // (they use instances of their own), before it checks the asserts on layouts. From the from-th of them on (those before it
+  // checked by an earlier call of the same build); returns how many there are now. And the initializers that constants read of
+  // template instances' variables (Impl::checkReadInitializers), which may look into instances too. `after`: how many such calls
+  // of the same build it comes after, each with asserts on layouts, which may have looked into the instances checked now
+  // (`static_assert(sizeof(Row<Array<T>>) > 0);` in Row<T>): they count as instances nested in one another do.
+  size_t checkInstanceStaticAsserts(size_t from = 0, size_t after = 0);
+  bool checkClassInstances(size_t& from); // (its part for the class instances alone; false: one of them has no end)
   // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
   // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
   // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.

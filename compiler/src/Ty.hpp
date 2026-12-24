@@ -79,6 +79,9 @@ struct Ty
   // Whether the type depends on a template parameter, with none bound (TypeTable::isDependent): 0 not worked out yet, 1 no,
   // 2 yes. No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint8_t dependence = 0;
+  // A class template's instance: 1 once something has looked into it (TypeTable::lookInto). No part of the type's identity.
+  // Written from several threads, through atomic_ref.
+  mutable uint8_t lookedInto = 0;
   int64_t value = 0; // Value kinds; a brace list's designators (TypeTable::designatorsOf)
   const Ty* inner = nullptr;
   Span<const Ty*> args;

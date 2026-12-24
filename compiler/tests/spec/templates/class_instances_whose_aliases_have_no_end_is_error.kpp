@@ -1,0 +1,34 @@
+// spec: a class template's instance is made with the types of its aliases, used or not ([temp.inst] 3): `using Next = typename
+//   Chain<Chain<T>>::Next;` in Chain<T> needs the next instance's, that the one after's, without an end, which a C++ compiler stops
+//   at its limit of depth. An error of the first instance, not of the thousands made on the way; a chain with an end is none
+// found by the Eigen program that kpp's check of the instances' declarations never finished (2026-12-24)
+// factorio: none
+// error: class_instances_whose_aliases_have_no_end_is_error.kpp:10: error: the type written here: declarations' types, class templates' specialisations, layouts, traits and static members nested more than 4096 deep (in Chain<int32>)
+template<typename T>
+struct Chain
+{
+  using Next = typename Chain<Chain<T>>::Next;
+
+  T* first = nullptr;
+};
+
+template<i32 N>
+struct Down
+{
+  using Last = typename Down<N - 1>::Last;
+
+  Last* last = nullptr;
+};
+
+template<>
+struct Down<0>
+{
+  using Last = u8;
+};
+
+i32 main()
+{
+  Chain<i32> chain;
+  Down<400> down;
+  return chain.first == nullptr && down.last == nullptr ? 0 : 1;
+}

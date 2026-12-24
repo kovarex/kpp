@@ -1874,6 +1874,7 @@ auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
 {
   if (!t || t->kind != TyKind::Class || !t->decl)
     return nullptr;
+  types.lookInto(t);
   Decl* def = t->decl;
   if (def->kind == NodeKind::ClassDecl && !def->ownScope)
   {
@@ -1886,6 +1887,12 @@ auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
   return static_cast<ClassDecl*>(def);
 }
 
+auto GlobalScope::Impl::pastInstanceBases(const Ty* t, const Ty* base) -> bool
+{
+  return !t->args.empty() && base->kind == TyKind::Class && !base->args.empty() &&
+         std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) >= maxInstanceBases;
+}
+
 auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses) -> bool
 {
   // `template<int N> struct G : G<N + 1> {}` has no end: each instance's base is a new instance. A number of its own, far below the
@@ -1894,9 +1901,9 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
   {
     if (t->args.empty() || base->kind != TyKind::Class || base->args.empty())
       return true;
-    int depth = std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) + 1;
-    if (depth > maxInstanceBases)
+    if (pastInstanceBases(t, base))
     {
+      ++endlessBases;
       std::string name = types.toString(t, &symbols);
       if (name.size() > 200)
         name = name.substr(0, 200) + "...";
@@ -1906,6 +1913,7 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
                                          std::to_string(maxInstanceBases) + " deep through their bases, the last one " + name);
       return false;
     }
+    const int depth = std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) + 1;
     std::atomic_ref<uint16_t> known(base->instanceBases);
     uint16_t seen = known.load(std::memory_order_relaxed);
     while (seen < depth && !known.compare_exchange_weak(seen, uint16_t(depth), std::memory_order_relaxed))
@@ -5183,8 +5191,9 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
     instanceInitializerErrors[initializer].push_back(error);
     return;
   }
-  std::vector<const void*>& units = checkerErrorSet[error];
-  if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
+  if (checkedInstance && !reportingUnit)
+    classInstanceErrors[checkedInstance].push_back(error);
+  else if (std::vector<const void*>& units = checkerErrorSet[error]; std::find(units.begin(), units.end(), reportingUnit) == units.end())
     units.push_back(reportingUnit);
   if (usesCollector) // (a cached answer's computation: its later askers report it too, replayUses)
     collect({USE_ReportedError, &*reportedErrors.insert(error).first});
@@ -5193,8 +5202,7 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
 auto GlobalScope::Impl::checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to) -> bool
 {
   std::lock_guard lock(checkerErrorsMutex);
-  return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(),
-                     [&](const auto& entry) { return entry.first.file == file && entry.first.token >= from && entry.first.token <= to && !entry.first.codegenSays; });
+  return anyCheckerError([&](const CheckerError& e) { return e.file == file && e.token >= from && e.token <= to && !e.codegenSays; });
 }
 
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void

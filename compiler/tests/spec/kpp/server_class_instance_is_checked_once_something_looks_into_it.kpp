@@ -1,0 +1,109 @@
+// spec: a compile server's program checks a class template's instance once an edit makes something look into it, as a build from scratch does: one that a pointer alone named before, one whose member type a declaration of another instance names, and none that is still only named, whatever another edit makes of what its static_assert reads
+// steps: any
+// factorio: none; until 2026-12-24 the instance that is only named was an error too
+//--- step: a pointer names it
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value = 5;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  T own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 1;
+//--- step: the limit that it would pass
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value = 5;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  T own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: an object of another instance of it
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  Box<i16> small;
+  std::println(box == nullptr, " ", small.value);
+  return 0;
+}
+// expect: true 5
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value = 5;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  T own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
+//--- step: an instance that names its member type
+i32 main()
+{
+  Box<i32>* box = nullptr;
+  Holds<i32> holds;
+  std::println(box == nullptr, " ", holds.own);
+  return 0;
+}
+// error: box.kpp:4: error: static assertion failed: "too large" (4 <= 2) (in Box<int32>)
+//--- file: box.kpp
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value = 5;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  T own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 2;
