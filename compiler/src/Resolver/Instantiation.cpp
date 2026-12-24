@@ -4202,7 +4202,7 @@ auto GlobalScope::Impl::classAroundCode(FunctionDecl* f) -> Scope*
   return cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum) ? cls : nullptr; // (a kpp enum's method: the enum's)
 }
 
-auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
+auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -> void
 {
   out.scope = lexicalScopeOf(d);
   // Its code sees the private names of the file it is written in and those of the lists that name it (design.md 15), as the
@@ -4264,13 +4264,16 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
   // of a function the member was an f64.
   bool inBody = false;
   for (size_t i = chain.size(); i-- > 0;)
-    if (chain[i]->kind == NodeKind::FunctionDecl && i > 0)
+    if (chain[i]->kind == NodeKind::FunctionDecl && (i > 0 || at != UINT32_MAX))
     {
-      inBody = true;
-      if (Stmt* body = static_cast<FunctionDecl*>(chain[i])->body; body && body->token < d->token)
-        collectVisibleLocalAliases(body, d->token, out.params, 0, element);
+      auto* f = static_cast<FunctionDecl*>(chain[i]);
+      const bool given = at != UINT32_MAX && (i == 0 || at > d->token) && (!f->endToken || at < f->endToken);
+      const uint32_t place = given ? at : d->token;
+      inBody = inBody || i > 0;
+      if (f->body && f->body->token < place)
+        collectVisibleLocalAliases(f->body, place, out.params, 0, element);
       else
-        collectInitializerLambdaAliases(static_cast<FunctionDecl*>(chain[i]), d->token, out.params, element);
+        collectInitializerLambdaAliases(f, place, out.params, element);
     }
     else if (inBody && chain[i]->kind == NodeKind::ClassDecl && chain[i]->ownScope && !static_cast<ClassDecl*>(chain[i])->isClosure)
       out.params.classFrames.push_back({out.params.mark(), chain[i]->ownScope});

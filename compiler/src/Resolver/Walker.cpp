@@ -630,7 +630,7 @@ auto GlobalScope::Impl::Walker::partsText(const QualifiedName& name) const -> st
 {
   std::string out;
   for (size_t i = 0; i < name.parts.size(); ++i)
-    out += (i || name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
+    out += (i || name.global ? "::" : "") + impl.namePartText(name.parts[i]);
   return out;
 }
 
@@ -691,7 +691,20 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     undeclaredSink->push_back({name, token, dependentCall}); // (the walker that made the probe judges it)
     return;
   }
-  if ((at && at == undeclaredLater) || !file || file->isImported || probing || name.parts.empty() || name.parts[0].symbol == UINT32_MAX)
+  if ((at && at == undeclaredLater) || !file || file->isImported || probing || name.parts.empty())
+    return;
+  // `operator/(a, b)`: an operator called by its name, which nothing declares, the namespaces of its arguments neither.
+  if (name.parts.size() == 1 && !name.typeQualifier && name.parts[0].special == 2 && name.parts[0].opToken < uint32_t(P::Count))
+  {
+    const std::string hidden = impl.hiddenBy(impl.functionSymbol(name), file, scope, name.global ? &impl.root : nullptr);
+    const std::string message = "'" + partsText(name) + (hidden.empty() ? "' is not declared" : "' is private to " + hidden);
+    if (activeSubst)
+      reportInInstance(token, message);
+    else if (!(inGenericTemplate() && (dependentCall || inClassWithParameterBase())))
+      impl.reportCheckerError(file, token, message);
+    return;
+  }
+  if (name.parts[0].symbol == UINT32_MAX)
     return;
   // `util::LIMIT` of an unscoped library util, whose names are bare (design.md 16).
   if (name.parts.size() > 1 && !name.global && !name.typeQualifier && impl.unscopedLibraries.count(name.parts[0].symbol) &&
@@ -726,6 +739,10 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     QualifiedName qualifier = name;
     qualifier.parts.count -= 1;
     Lookup q = lookupHere(qualifier);
+    // (The last name's symbol: an operator's is its token's. Until 2026-12-23 `Base::operator+(other)` of a class that
+    // declares none ended the compiler.)
+    const uint32_t last = name.last().special == 2 ? impl.functionSymbol(name) : name.last().symbol;
+    const std::string lastText = impl.namePartText(name.last());
     // (a qualifier that a using-declaration names: what it names, `Priority::Lowest` after `using Low::Priority;`, as
     // `Low::Priority::Lowest` is judged)
     if (q.decl && q.decl->kind == NodeKind::UsingNameDecl && !q.ambiguousWith)
@@ -749,7 +766,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         return; // (`requires { Traits::range; }` is a requirement not met)
       std::string spelled(symbols.name(name.parts[name.parts.size() - 2].symbol));
       std::string message = spelled + (classTemplate ? " is a class template" : " is an alias template") + ": its member is named through an instance, " +
-                            spelled + "<...>::" + std::string(symbols.name(name.parts[name.parts.size() - 1].symbol)) +
+                            spelled + "<...>::" + lastText +
                             (classTemplate ? " (its name alone is the class only in its own code)" : "");
       if (activeSubst)
         reportInInstance(token, message);
@@ -790,7 +807,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       if (Entry e{q.decl, nullptr}; !impl.scopeOfEntry(e, 0))
       {
         reportCheck(token, types.toString(types.classType(q.decl, {}), &impl.symbols) + " is only declared (no definition in the program): it has no member '" +
-                               std::string(symbols.name(name.parts[name.parts.size() - 1].symbol)) + "'");
+                               lastText + "'");
         return;
       }
     // A qualifier that is a class template's instance, its arguments known (`Id<f32>::value` outside a template or in an
@@ -809,8 +826,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       written.name = qualifier;
       const Ty* cls = typeOf(&written);
       cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
-      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls))
-        (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
+      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && last != UINT32_MAX)
+        (void)memberOf(cls, last, nullptr, token);
       return;
     }
     // A qualifier that names, in an instance's walk, the instance's own class or a class its arguments decide (`This::make()`,
@@ -827,9 +844,9 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       written.name = qualifier;
       const Ty* cls = typeOf(&written);
       cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
-      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls))
+      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && last != UINT32_MAX)
       {
-        (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
+        (void)memberOf(cls, last, nullptr, token);
         return;
       }
     }
@@ -854,8 +871,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       if (plain)
       {
         const Ty* cls = types.classType(q.decl, {});
-        if (cls && cls->isKnown() && !types.isDependent(cls))
-          (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
+        if (cls && cls->isKnown() && !types.isDependent(cls) && last != UINT32_MAX)
+          (void)memberOf(cls, last, nullptr, token);
       }
       return;
     }
@@ -864,12 +881,9 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     const std::string spelledName = partsText(name);
     std::string message = "'" + spelledName + "' is not declared";
     // (another file's private name in the namespace, or a package's, a library's, a list's, design.md 15)
-    if (std::string hidden = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
-                                 ? impl.hiddenBy(name.parts[name.parts.size() - 1].symbol, file, nullptr, q.scope)
-                                 : std::string();
-        !hidden.empty())
+    if (std::string hidden = !enumeration && q.scope && last != UINT32_MAX ? impl.hiddenBy(last, file, nullptr, q.scope) : std::string(); !hidden.empty())
       message = "'" + spelledName + "' is private to " + hidden;
-    else if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
+    else if (!enumeration && last != UINT32_MAX && !name.last().special)
       if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
         message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
     // (A template's own walk says it too, of a call whose arguments depend on the parameters as well: no argument finds a
@@ -15485,7 +15499,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // A qualified call's too (`N::helper(x)`, `::helper(x)`: until 2026-12-13 the private functions alone).
     // A package's or a library's functions likewise, beside the wider audiences' and the global ones (design.md 15).
     if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
-      if (Lookup both = impl.privateBesideGlobals(l, n->name.last().symbol, 0); both.overloads != l.overloads)
+      if (Lookup both = impl.privateBesideGlobals(l, impl.functionSymbol(n->name), 0); both.overloads != l.overloads)
       {
         privateOnly = both.overloads;
         l = both;
@@ -15499,7 +15513,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     if ((n->name.alone() || ofBinding) && !c->args.empty() &&
         (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
         !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
-      impl.addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), scope, &locals, friendArgs, callInstances, &privateOnly);
+      // (an operator's symbol is its token's: until 2026-12-23 `operator+(a, b)` of a namespace's class was "a call that did not
+      // resolve")
+      impl.addArgumentDependentCandidates(l, impl.functionSymbol(n->name), argTypesOf(c->args), scope, &locals, friendArgs, callInstances, &privateOnly);
     n->resolved = l.decl;
     noteNamingClass(n, n->name, l);
     switch (l.found)
@@ -15706,11 +15722,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         for (const Ty* a : argTypes)
           if (const Ty* u = a ? types.unqualified(types.stripRef(a)) : nullptr; u && typedUnionOf(u) && !probing)
           {
-            std::string_view called = symbols.name(n->name.last().symbol);
+            const std::string called = impl.namePartText(n->name.last());
             if (called == "holdsAlternative" || called == "get" || called == "getIf" || called == "visit" || called == "variantSize" || called == "index")
             {
               std::string t = types.toString(u, &impl.symbols);
-              reportCheck(c->token, std::string(called) + " takes no typed union (" + t + "): a `union enum` is asked with `v == " + t +
+              reportCheck(c->token, called + " takes no typed union (" + t + "): a `union enum` is asked with `v == " + t +
                                         "::Name` (or v.tag()) and read with `v[Name]` (design.md 8.5)");
               break;
             }

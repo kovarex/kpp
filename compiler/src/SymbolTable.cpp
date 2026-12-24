@@ -105,6 +105,8 @@ uint32_t SymbolTable::intern(std::string_view name)
 
 std::string_view SymbolTable::name(uint32_t id) const
 {
+  if (id == UINT32_MAX)
+    return "?"; // (no symbol, an operator's or a conversion function's name part: no name is spelled so)
   return impl->blocks[id >> Impl::blockBits].load(std::memory_order_acquire)[id & (Impl::blockSize - 1)];
 }
 

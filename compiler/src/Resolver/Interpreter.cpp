@@ -3888,7 +3888,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     // the mixin y's class derives from): that instance's arguments, as the arguments' classes give them (the walk's
     // friend lookup); until 2026-12-02 none, "a member of a class template named with no instance".
     Subst friendArgs;
-    Lookup friends = hiddenFriendLookup(f->name.last().symbol, argTypes, friendArgs);
+    Lookup friends = hiddenFriendLookup(functionSymbol(f->name), argTypes, friendArgs);
     bool among = friends.overloads ? std::any_of(friends.overloads->begin(), friends.overloads->end(), [&](const Entry& e) { return e.decl == f; })
                                    : friends.decl == f;
     if (among)

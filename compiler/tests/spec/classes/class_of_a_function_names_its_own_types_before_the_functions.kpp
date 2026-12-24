@@ -27,7 +27,7 @@ i32 plain()
   };
   Kept kept;
   std::println(sizeof(kept.item), " ", sizeof(kept.items), " ", sizeof(kept.cell), " ", sizeof(kept.box), " ", sizeof(kept.given(1)), " ", kept.inside(), " ",
-               sizeof(Item), " ", sizeof(Cell));
+               sizeof(Item), " ", sizeof(Cell), " ", count);
   return i32(sizeof(Kept));
 }
 // The same in a function template, whose instance's types the function's names are.
