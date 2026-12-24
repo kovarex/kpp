@@ -1,0 +1,70 @@
+# Findings
+
+Checked 2026-12-24 with kpp 0.2.3298 (its clang 19), Visual Studio 2022 Build Tools' clang 19.1.5, LLVM 19.1.7's
+compiler-rt sources and Go's master branch.
+
+## The compiler side works
+
+- clang's driver refuses `-fsanitize=thread` for Windows. `-Xclang -fsanitize=thread` runs the pass anyway.
+- **Real kpp programs go through it.** Two programs (one with exceptions, one the "synchronized is clean" spec), for
+  windows-gnu and msvc, each gave an object file with about 8,060 instrumented reads, 4,560 writes and 270 atomic
+  operations, the standard library's included. The IR came from `--emit-llvm`, with `sanitize_thread` added to each
+  function by a script. Nothing was linked or run.
+- **It needs `-mllvm -tsan-handle-cxx-exceptions=0`.** Without it all four stop with "Scoped EH not supported"
+  (`EscapeEnumerator.cpp`): kpp's functions use `__C_specific_handler` on both toolchains. With it, a function left by
+  an exception never calls `__tsan_func_exit` (step 6).
+- Entry points these programs need: `__tsan_init`, `func_entry`, `func_exit`, `read` and `write` of 1, 2, 4, 8 bytes and
+  their `unaligned_` forms, `memcpy`, `memmove`, `memset`, and `atomic8/32/64` operations and fences. Other programs
+  will add 16-bit and 16-byte ones and `vptr_read`/`vptr_update`.
+- Static local guards and `callOnce` use atomics, so they need nothing special.
+
+## The runtime side is missing
+
+- LLVM has no C++ TSan runtime for Windows: `tsan_platform_windows.cpp` is three empty functions, and the only Windows
+  memory layout is Go's.
+- Go's race detector supports windows/amd64 with the same core (licensing.md), so the core compiles and runs there.
+- Traps in LLVM 19.1.7's sources, found by reading:
+  - `MmapFixedNoReserve` only reserves memory on 64-bit Windows outside Go. Something must commit shadow pages; ASan
+    does it in an exception handler (`asan_win.cpp`, `ShadowExceptionHandler`).
+  - Resetting the shadow calls `ZeroMmapFixedRegion`, a `memset` of the whole range on Windows. With a C++ sized shadow
+    that would touch terabytes.
+  - `MemoryRangeSet` writes the shadow of a whole range on Windows, where Linux remaps large ones: slow for big blocks.
+  - `Trace.local_head` is not initialized, which can crash when a thread ends without an event. Fixed later in LLVM
+    (cdfdb06c9155); Go carries the patch.
+  - A heap block in a report is looked up in TSan's own allocator, so blocks from the system's heap need another way.
+
+## Where a Windows process has its memory
+
+Six runs (three per toolchain): globals at `7ff6...` to `7ff7...`, heap at `014a...` to `02c6...` (twelve digits),
+stacks at `001f...` to `00e6...`. The layout drafted in step 3 held every address of 40 more runs, and its regions do not
+overlap. System DLL addresses were not printed: the address taken was the program's import thunk.
+
+## kpp makes it easier than C++
+
+- Locks, condition variables and threads of the standard library go through `stdlib/platform/PlatformWindows.kpp`.
+- The whole program, standard library included, is compiled from source, so all of its kpp code is instrumented.
+- `--sanitize thread` for Linux already has the function attribute, the vtable tag, `config::sanitizeThread`, the cache
+  key and the test runner's hook.
+
+## Value
+
+- Over Linux's TSan it adds Windows-only code, and a run without WSL. Races in shared code that Linux's TSan can run
+  are already findable: KPP-Factorio's `build.kpp` has a `debug-tsan` configuration for Linux.
+- WSL is not installed on the machine this was checked on.
+- Cost: Go quotes 2 to 20 times the time and 5 to 10 times the memory. Shadow and meta shadow alone are 2.5 bytes per
+  byte touched, all of it committed memory on Windows.
+
+## Not checked
+
+- Whether the C++ side of the runtime compiles for Windows, and how much of it needs changes.
+- Whether anything outside kpp's control takes the shadow's addresses before the runtime reserves them.
+- Speed and memory of a real program.
+
+## Sources
+
+- [tsan_platform_windows.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/compiler-rt/lib/tsan/rtl/tsan_platform_windows.cpp),
+  [tsan_platform.h](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/compiler-rt/lib/tsan/rtl/tsan_platform.h),
+  [EscapeEnumerator.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/llvm/lib/Transforms/Utils/EscapeEnumerator.cpp)
+- [Go's race runtime](https://github.com/golang/go/tree/master/src/runtime/race),
+  [Go's race detector documentation](https://go.dev/doc/articles/race_detector)
+- [LLVM forum: TSan on Windows](https://discourse.llvm.org/t/threadsanitizer-support-on-windows/67352)
