@@ -1188,6 +1188,15 @@ auto GlobalScope::Impl::Walker::undeclaredMessage(const QualifiedName& name) -> 
     return member;
   if (std::string helper = suiteHelperNamed(symbol, UINT32_MAX); !helper.empty())
     return helper;
+  // In an enumerator's value a name that kpp gives every enumeration, which is not found bare there (lookupUnqualified).
+  if (scope && locals.enumeratorValuesOf == scope && scope->owner && scope->owner->kind == NodeKind::EnumDecl)
+    if (const QualifiedName& around = static_cast<EnumDecl*>(scope->owner)->name; !around.empty())
+      if (Lookup own; impl.lookupInScope(scope, symbol, own, 0, false) && own.decl && own.decl->builtin)
+      {
+        const std::string enumeration = impl.namePartText(around.last());
+        return message + " in the value of an enumerator, which has none of the names that kpp gives " + enumeration + ": write `" + enumeration +
+               "::" + spelled + "`, not `" + spelled + "`";
+      }
   // A library's name first (`String(input)` is std::String, whatever enum has an enumerator String), else a scoped enumerator.
   for (Scope* library : impl.libraryScopes)
     if (library->find(symbol))
