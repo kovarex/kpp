@@ -103,6 +103,8 @@
   // that hide what a block around them declares: `enum { Count = 9 }; if (large) { constexpr i32 Count = 7; ... }` has the
   // constant there. (Until 2026-12-24 a head's were not among them: `if (constexpr i32 Count = 7) { struct Own { i32 get() const {
   // return Count; } }; ... }` read the program's Count, silently.)
+  // The variables of the `for constexpr`s around `at` are among them always: until 2026-12-24 `X x;` in `for constexpr (typename
+  // X : types<i8, i32>)` was of the program's X where there is one, silently, and `sizeof(x)` an error where there is none.
   void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0, bool variables = false);
   // The locals that a walk of d on its own sees, d a declaration in a function's body (a member of a class or an enumeration
   // declared there, at any depth: a member function's body, a data member's default initializer, an enumerator's value), as

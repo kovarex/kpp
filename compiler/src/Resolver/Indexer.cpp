@@ -1107,7 +1107,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
         lambdaBodies(f->list);
         break;
       }
-      pushNamesOf(f->var, out, variables);
+      pushNamesOf(f->var, out, true); // (always: it is a type or a constant, which hides the program's too)
       inner(body);
       break;
     }
