@@ -1,0 +1,390 @@
+// spec: An edit that only moves lines has the line tables of the objects patched, in a debug build for Windows, instead of
+// compiling their modules again. The module that lists what runs at the program's start is compiled when the edit adds to that list
+// or takes from it, whatever else of it only moved: the list is no line table. (An edit that adds such a variable was a build from
+// scratch until 2026-12-23.)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+// expect: 0 10
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2));
+  return 0;
+}
+//--- file: first.kpp
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: second.kpp
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: third.kpp
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: fourth.kpp
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- step: a line above in every file, and a variable of first.kpp built at the program's start
+// expect: 1 10 4
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2), " ", firstBuilt);
+  return 0;
+}
+//--- file: first.kpp
+// (a line more, so that everything below moves)
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 firstBuilt = built(first(3));
+//--- file: second.kpp
+// (a line more, so that everything below moves)
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: third.kpp
+// (a line more, so that everything below moves)
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: fourth.kpp
+// (a line more, so that everything below moves)
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- step: a line above in every file, and a variable of second.kpp built at the program's start
+// expect: 2 10 4 5
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2), " ", firstBuilt, " ", secondBuilt);
+  return 0;
+}
+//--- file: first.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 firstBuilt = built(first(3));
+//--- file: second.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 secondBuilt = built(second(3));
+//--- file: third.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: fourth.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- step: a line above in every file, and a variable of third.kpp built at the program's start
+// expect: 3 10 4 5 6
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2), " ", firstBuilt, " ", secondBuilt, " ", thirdBuilt);
+  return 0;
+}
+//--- file: first.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 firstBuilt = built(first(3));
+//--- file: second.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 secondBuilt = built(second(3));
+//--- file: third.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 thirdBuilt = built(third(3));
+//--- file: fourth.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- step: a line above in every file, and a variable of fourth.kpp built at the program's start
+// expect: 4 10 4 5 6 7
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2), " ", firstBuilt, " ", secondBuilt, " ", thirdBuilt, " ", fourthBuilt);
+  return 0;
+}
+//--- file: first.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 firstBuilt = built(first(3));
+//--- file: second.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 secondBuilt = built(second(3));
+//--- file: third.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 thirdBuilt = built(third(3));
+//--- file: fourth.kpp
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 fourthBuilt = built(fourth(3));
+//--- step: the lines and the variables gone but one
+// expect: 1 10 5
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2), " ", secondBuilt);
+  return 0;
+}
+//--- file: first.kpp
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: second.kpp
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+i32 secondBuilt = built(second(3));
+//--- file: third.kpp
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: fourth.kpp
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- step: that one too, and a line above
+// expect: 0 10
+i32 count = 0;
+i32 built(i32 value)
+{
+  ++count;
+  for (i32 i = 0; i < 2; ++i)
+    value += i;
+  return value;
+}
+i32 main()
+{
+  std::println("", count, " ", first(2) + second(2) + third(2) + fourth(2));
+  return 0;
+}
+//--- file: first.kpp
+// (a line more, so that everything below moves)
+i32 first(i32 a)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: second.kpp
+// (a line more, so that everything below moves)
+i32 second(i32 a)
+{
+  i32 sum = 1;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: third.kpp
+// (a line more, so that everything below moves)
+i32 third(i32 a)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: fourth.kpp
+// (a line more, so that everything below moves)
+i32 fourth(i32 a)
+{
+  i32 sum = 3;
+  for (i32 i = 0; i < a; ++i)
+    sum += i;
+  return sum;
+}

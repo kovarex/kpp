@@ -8357,12 +8357,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       linesOnly[k] = linesChanged[k];
     }
   // (the modules that what changed in the shared declarations, or an edited enumeration's debug type, changes, whatever their
-  // definitions: above)
+  // definitions: above. One whose definitions only moved too is compiled, not patched: until 2026-12-23 its object kept, in a
+  // debug build for Windows, the constant it defines as it was, spec kpp/server_constant_made_again_beside_moved_lines.)
   for (const std::vector<unsigned>* more : {&declarationModules, &enumDebugModules})
     for (unsigned k : *more)
-      if (k < sh.moduleCount && std::find(which.begin(), which.end(), k) == which.end())
+      if (k < sh.moduleCount)
       {
-        which.push_back(k);
+        if (std::find(which.begin(), which.end(), k) == which.end())
+          which.push_back(k);
         linesOnly[k] = false;
       }
   // Each of those modules' declarations again: those kept, those a first use added now (kept from here on), and its functions'
@@ -8442,9 +8444,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "the helper " + helper + " of a type taken out, which nothing made again and " + namerOf(helper) + " names";
       return out;
     }
-  // (module 0 lists the startup functions: one added or removed changes its text)
-  if (startupsChanged && sh.moduleCount > 0 && std::find(which.begin(), which.end(), 0u) == which.end())
-    which.insert(which.begin(), 0u);
+  // (module 0 lists the startup functions: one added or removed changes its text, in more than its lines: until 2026-12-23 an
+  // edit that moved its definitions' lines too had its object patched, the list as it was, and the variable added was never built;
+  // spec kpp/server_variable_built_at_startup_added_beside_moved_lines)
+  if (startupsChanged && sh.moduleCount > 0)
+  {
+    if (std::find(which.begin(), which.end(), 0u) == which.end())
+      which.insert(which.begin(), 0u);
+    linesOnly[0] = false;
+  }
   // (a module a file of which got an edit piece (addEditPieces): its program piece without that file's functions, and the piece)
   for (unsigned k : sh.editModulesNow)
     if (k < sh.moduleCount)
@@ -8496,13 +8504,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const auto& [name, before] : sh.debugGlobalsRemade)
     {
       auto home = sh.homedGlobals.find(name);
-      if (home == sh.homedGlobals.end() || std::find(which.begin(), which.end(), home->second.home) != which.end())
+      if (home == sh.homedGlobals.end())
         continue;
       auto now = sh.debugGlobals.find(debugGlobalKey(name));
       if (now != sh.debugGlobals.end() && now->second == before)
         continue; // (dropped above and made again as it was)
-      which.push_back(home->second.home);
-      linesOnly[home->second.home] = now != sh.debugGlobals.end() && withoutLines(before) == withoutLines(now->second);
+      const unsigned k = home->second.home;
+      const bool lines = now != sh.debugGlobals.end() && withoutLines(before) == withoutLines(now->second);
+      const bool changed = std::find(which.begin(), which.end(), k) != which.end();
+      if (!changed)
+        which.push_back(k);
+      linesOnly[k] = lines && (!changed || linesOnly[k]);
     }
   sh.debugGlobalsRemade.clear();
   std::sort(which.begin(), which.end());

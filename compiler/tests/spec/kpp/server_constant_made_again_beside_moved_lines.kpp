@@ -1,0 +1,197 @@
+// spec: An edit that only moves lines has the line tables of the objects patched, in a debug build for Windows, instead of
+// compiling their modules again. A module that also defines a constant which the edit made again, here one of a class template's
+// instance made of an edited lambda (its closure's size), is compiled. Until 2026-12-23 its object was patched all the same, and
+// the program went on with the constant's old value, without a message, until the next edit that compiled the module.
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+// expect: 703 704 705 706
+template<typename F> class Size
+{
+public:
+  static constexpr usize first = sizeof(F);
+  static constexpr usize second = sizeof(F) + 1;
+  static constexpr usize third = sizeof(F) + 2;
+  static constexpr usize fourth = sizeof(F) + 3;
+};
+template<typename F> i32 sum(const F* f)
+{
+  (void)f;
+  const usize* values[4] = { &Size<F>::first, &Size<F>::second, &Size<F>::third, &Size<F>::fourth };
+  usize all = 0;
+  for (const usize* value : values)
+    all += *value;
+  return i32(all);
+}
+i32 red(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(0)) + 10 * sum(&held);
+}
+i32 green(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(1)) + 10 * sum(&held);
+}
+i32 blue(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(2)) + 10 * sum(&held);
+}
+i32 grey(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(3)) + 10 * sum(&held);
+}
+i32 main()
+{
+  std::println("", red(1, 2), " ", green(1, 2), " ", blue(1, 2), " ", grey(1, 2));
+  return 0;
+}
+//--- step: a line above, and each lambda captures one variable more
+// expect: 1024 1025 1026 1027
+// (a line more, so that everything below moves)
+template<typename F> class Size
+{
+public:
+  static constexpr usize first = sizeof(F);
+  static constexpr usize second = sizeof(F) + 1;
+  static constexpr usize third = sizeof(F) + 2;
+  static constexpr usize fourth = sizeof(F) + 3;
+};
+template<typename F> i32 sum(const F* f)
+{
+  (void)f;
+  const usize* values[4] = { &Size<F>::first, &Size<F>::second, &Size<F>::third, &Size<F>::fourth };
+  usize all = 0;
+  for (const usize* value : values)
+    all += *value;
+  return i32(all);
+}
+i32 red(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  auto held = [a, b, c0](i64 x) { return x + a + b + c0; };
+  return i32(held(0)) + 10 * sum(&held);
+}
+i32 green(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  auto held = [a, b, c0](i64 x) { return x + a + b + c0; };
+  return i32(held(1)) + 10 * sum(&held);
+}
+i32 blue(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  auto held = [a, b, c0](i64 x) { return x + a + b + c0; };
+  return i32(held(2)) + 10 * sum(&held);
+}
+i32 grey(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  auto held = [a, b, c0](i64 x) { return x + a + b + c0; };
+  return i32(held(3)) + 10 * sum(&held);
+}
+i32 main()
+{
+  std::println("", red(1, 2), " ", green(1, 2), " ", blue(1, 2), " ", grey(1, 2));
+  return 0;
+}
+//--- step: another line, and another variable
+// expect: 1346 1347 1348 1349
+// (a line more, so that everything below moves)
+// (a line more, so that everything below moves)
+template<typename F> class Size
+{
+public:
+  static constexpr usize first = sizeof(F);
+  static constexpr usize second = sizeof(F) + 1;
+  static constexpr usize third = sizeof(F) + 2;
+  static constexpr usize fourth = sizeof(F) + 3;
+};
+template<typename F> i32 sum(const F* f)
+{
+  (void)f;
+  const usize* values[4] = { &Size<F>::first, &Size<F>::second, &Size<F>::third, &Size<F>::fourth };
+  usize all = 0;
+  for (const usize* value : values)
+    all += *value;
+  return i32(all);
+}
+i32 red(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  i64 c1 = a + 1;
+  auto held = [a, b, c0, c1](i64 x) { return x + a + b + c0 + c1; };
+  return i32(held(0)) + 10 * sum(&held);
+}
+i32 green(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  i64 c1 = a + 1;
+  auto held = [a, b, c0, c1](i64 x) { return x + a + b + c0 + c1; };
+  return i32(held(1)) + 10 * sum(&held);
+}
+i32 blue(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  i64 c1 = a + 1;
+  auto held = [a, b, c0, c1](i64 x) { return x + a + b + c0 + c1; };
+  return i32(held(2)) + 10 * sum(&held);
+}
+i32 grey(i64 a, i64 b)
+{
+  i64 c0 = a + 0;
+  i64 c1 = a + 1;
+  auto held = [a, b, c0, c1](i64 x) { return x + a + b + c0 + c1; };
+  return i32(held(3)) + 10 * sum(&held);
+}
+i32 main()
+{
+  std::println("", red(1, 2), " ", green(1, 2), " ", blue(1, 2), " ", grey(1, 2));
+  return 0;
+}
+//--- step: both variables gone, and the lines
+// expect: 703 704 705 706
+template<typename F> class Size
+{
+public:
+  static constexpr usize first = sizeof(F);
+  static constexpr usize second = sizeof(F) + 1;
+  static constexpr usize third = sizeof(F) + 2;
+  static constexpr usize fourth = sizeof(F) + 3;
+};
+template<typename F> i32 sum(const F* f)
+{
+  (void)f;
+  const usize* values[4] = { &Size<F>::first, &Size<F>::second, &Size<F>::third, &Size<F>::fourth };
+  usize all = 0;
+  for (const usize* value : values)
+    all += *value;
+  return i32(all);
+}
+i32 red(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(0)) + 10 * sum(&held);
+}
+i32 green(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(1)) + 10 * sum(&held);
+}
+i32 blue(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(2)) + 10 * sum(&held);
+}
+i32 grey(i64 a, i64 b)
+{
+  auto held = [a, b](i64 x) { return x + a + b; };
+  return i32(held(3)) + 10 * sum(&held);
+}
+i32 main()
+{
+  std::println("", red(1, 2), " ", green(1, 2), " ", blue(1, 2), " ", grey(1, 2));
+  return 0;
+}
