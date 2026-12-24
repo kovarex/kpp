@@ -2133,6 +2133,12 @@
     // for the code generator, as for function templates. Written arguments (`f.operator()<T>(x)`)
     // come first, the parameters deduce the rest.
     const Ty* genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee);
+    // Whether the constraints of a lambda's call operator hold for own, its template parameters' arguments: `f(i64(1))` of
+    // `[](Small auto x) {...}` is no call ([over.match.viable] 3), an error of c that says why ("no f takes (int64): with T =
+    // int64, its constraints are not satisfied (line 2)").
+    bool closureConstraintsHold(const Ty* closure, const Subst& own, const std::vector<const Ty*>& argTypes, CallExpr* c);
+    // The value a call calls as a message names it: a variable's name (`pointer(d)`, `sink(d)`), empty for one without.
+    std::string calledName(const CallExpr* c) const;
 
     // Result of calling a value of type t: function pointers, lambdas, functors (written: the
     // template arguments of an explicit `operator()<...>`).

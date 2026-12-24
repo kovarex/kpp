@@ -1,0 +1,25 @@
+after the parameters: false true false | false true false
+a concept there: true true false | true true false
+before the parameters: true true false | true true false
+in parentheses: true false true | true false true
+both: false true false | false true false
+a concept's parameter: true true false | true true false
+a constrained auto: true true false | true true false
+a requires expression: false false true | false false true
+of i32
+  parameter: false true false | false true false
+  alias: true true true | true true true
+  constant: true true false | true true false
+  concept's argument: false true false | false true false
+  no template itself: true true true | true true true
+of i64
+  parameter: false false true | false false true
+  alias: true true true | true true true
+  constant: true true true | true true true
+  concept's argument: false false true | false false true
+  no template itself: false false false | false false false
+of a member: false true false | false true false
+1 1 2
+1 2 3
+1 8 false
+2 3

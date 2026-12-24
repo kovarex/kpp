@@ -10402,11 +10402,14 @@ namespace
 
     Expr* parseLogicalOr() { return parseBinary(1); }
 
-    Expr* parseRequiresClause()
+    // beforeParameters: a lambda's parameter list follows the clause (requiresBeforeParameters).
+    Expr* parseRequiresClause(bool beforeParameters = false)
     {
       Restore<bool> restoreRequires(inRequires, inRequires);
+      Restore<bool> restoreBefore(requiresBeforeParameters);
       Restore<uint32_t> restoreStart(requiresStart, requiresStart);
       inRequires = true;
+      requiresBeforeParameters = beforeParameters;
       requiresStart = pos;
       return parseLogicalOr();
     }
@@ -11779,7 +11782,19 @@ namespace
           out.templateLambdas.push_back(l); // (`[]<u32 N>`: N a constant, which the resolver tells: ParsedFile::templateLambdas)
         noteRole(pos, FormatTemplateClose);
         acceptTemplateClose();
+        if (at(Kw::requires_))
+        {
+          advance();
+          l->requiresClause = parseRequiresClause(true);
+        }
       }
+      // (both clauses are the call operator's, as a function template's are, finishFunction. Until 2026-12-23 the one after
+      // the parameters was read and dropped, silently: `[](auto x) requires (sizeof(x) == 4) {...}` took an i64.)
+      auto alsoRequires = [&](Expr* clause)
+      {
+        if (clause)
+          l->requiresClause = l->requiresClause ? bothClauses(l->requiresClause, clause) : clause;
+      };
       if (at(P::LParen))
       {
         Declarator d;
@@ -11802,6 +11817,7 @@ namespace
         l->returnType = d.trailingReturn;
         l->isNoexcept = (d.flags & DF_Noexcept) != 0;
         l->noexceptCondition = d.noexceptCondition;
+        alsoRequires(d.requiresClause);
       }
       // `auto` in a parameter makes the lambda generic: each such parameter gets an invented type
       // parameter (as C++ does) and the call operator is deduced at every call. A lambda with
@@ -11849,12 +11865,13 @@ namespace
         if (at(Kw::requires_))
         {
           advance();
-          parseRequiresClause();
+          alsoRequires(parseRequiresClause());
           continue;
         }
         skipAttributes();
         break;
       }
+      adoptRequiresParams(l->requiresClause, closure);
       if (!at(P::LBrace))
       {
         error("expected lambda body");
@@ -11958,6 +11975,8 @@ namespace
         uint32_t start = pos;
         if (at(P::LParen))
         {
+          if (requiresBeforeParameters && !castsHere())
+            return e;
           advance();
           CallExpr* c = node<CallExpr>(start);
           c->callee = e;
@@ -12192,6 +12211,9 @@ namespace
     bool conditionMode = false; // Declarations inside `if (...)` end at ')' instead of ';'.
     bool inRequires = false;    // Inside a requires-clause names are always template-ids.
     uint32_t requiresStart = 0; // (the clause's first token: castsHere)
+    // The clause stands before a lambda's parameters, `[]<typename T> requires Small<T> (T x) {...}`: a `(` after a name or a
+    // parenthesis at its own level begins them, no call's arguments (C++'s clause takes primary expressions only).
+    bool requiresBeforeParameters = false;
     bool nestedTemplateHeader = false; // the template header about to be parsed follows another: TemplateHeader::nested
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).

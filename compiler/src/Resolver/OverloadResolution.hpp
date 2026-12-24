@@ -403,6 +403,10 @@
   // A function's parameters, which its trailing requires clause names (`int g(auto x) requires
   // Small<decltype(x)>`, [dcl.decl] 4): in scope in a constraint, typed by the deduced arguments.
   static void pushFunctionParams(Decl* d, LocalStack& own);
+  // The names that a constraint of d may use beside those of its scopes: the parameters of its template and of those around it,
+  // what a function around it declares (a member function's of a class of the function, a lambda's call operator's, as the walk
+  // of the lambda had them: LambdaEnv) and, parameters, d's own (pushFunctionParams: a requires clause's).
+  LocalStack constraintLocals(Decl* d, bool parameters);
 
   // The value of a requires clause under the deduced arguments: `!`, `&&`, `||` and parentheses
   // over its parts, each a requires-expression (its requirements probed for the arguments), a
@@ -559,12 +563,17 @@
   // and (until static constexpr members of class template instances evaluate, which the
   // library's Duration constraints need) for known arguments too.
   bool requiresHolds(FunctionDecl* f, const Subst& deduced);
+  // f as a message about its constraints names it: "a lambda" for a closure's call operator.
+  std::string constrainedName(const FunctionDecl* f) const;
 
   // Whether f's associated constraints hold for the deduced arguments: its template parameters'
   // type-constraints (typeConstraintHolds), then its requires clause (requiresHolds). Until
   // 2026-11-05 a type-constraint was parsed and never checked: `template<SmallInt T> int g(T)`
   // took g(2.5).
   bool constraintsHold(FunctionDecl* f, const Subst& deduced);
+  bool constraintsHoldFor(FunctionDecl* f, const Subst& deduced); // (deduced with the arguments around a lambda, constraintsHold)
+  // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause), or null.
+  ClosureCall* constrainedClosure(const Ty* closure);
 
   // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
   // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as

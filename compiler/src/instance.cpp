@@ -693,6 +693,7 @@ Expr* InstanceCopier::expr(const Expr* e)
         c->templateParams = declList(c->templateParams);
       c->noexceptCondition = expr(c->noexceptCondition);
       c->params = declList(c->params);
+      c->requiresClause = expr(c->requiresClause); // (one after the parameters names them)
       c->returnType = type(c->returnType);
       c->captures = span(c->captures, [&](LambdaCapture& cap)
       {
@@ -863,6 +864,7 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   auto* c = raw(l);
   c->noexceptCondition = expr(c->noexceptCondition);
   c->params = declList(c->params);
+  c->requiresClause = expr(c->requiresClause);
   c->returnType = type(c->returnType);
   c->body = stmt(c->body);
   copyBodyFunction(c);
@@ -1116,6 +1118,7 @@ void InstanceCopier::fixReferences(Node* root)
         for (Decl* p : l->params)
           push(p);
         push(l->returnType);
+        push(l->requiresClause);
         for (LambdaCapture& cap : l->captures)
         {
           push(cap.init);

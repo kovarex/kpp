@@ -16075,6 +16075,35 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
   return callResultOfValue(t, c);
 }
 
+auto GlobalScope::Impl::Walker::calledName(const CallExpr* c) const -> std::string
+{
+  if (c && c->callee && c->callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(c->callee)->name.empty())
+    if (uint32_t s = static_cast<NameExpr*>(c->callee)->name.last().symbol; s != UINT32_MAX)
+      return std::string(symbols.name(s));
+  if (c && c->callee && c->callee->kind == NodeKind::MemberExpr && !static_cast<MemberExpr*>(c->callee)->member.empty())
+    if (uint32_t s = static_cast<MemberExpr*>(c->callee)->member.last().symbol; s != UINT32_MAX)
+      return std::string(symbols.name(s));
+  return {};
+}
+
+auto GlobalScope::Impl::Walker::closureConstraintsHold(const Ty* closure, const Subst& own, const std::vector<const Ty*>& argTypes, CallExpr* c) -> bool
+{
+  Impl::ClosureCall* call = impl.constrainedClosure(closure);
+  if (!call || impl.constraintsHold(&call->decl, own))
+    return true;
+  if (c && !substituting)
+  {
+    std::string list, with, called = calledName(c);
+    for (const Ty* a : argTypes)
+      list += (list.empty() ? "" : ", ") + types.toString(types.stripRef(a), &symbols);
+    for (const Subst::Pair& p : own.pairs)
+      with += (with.empty() ? "with " : ", ") + impl.debugName(static_cast<TemplateParamDecl*>(p.param)->name) + " = " + types.toString(p.type, &symbols);
+    reportCheck(c->token, (called.empty() ? "the lambda does not take (" : "no " + called + " takes (") + list + "): " + with + (with.empty() ? "" : ", ") +
+                            "its constraints are not satisfied (" + Impl::placeFrom(file, call->decl.file, call->decl.token) + ")");
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee) -> const Ty*
 {
   t = types.unqualified(t); // `(*this->f)(x)` with a `const F*` f: the closure type the lambda's environment is kept for
@@ -16097,6 +16126,8 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
       return unknown(Why::Deduction);
     own.pairs.push_back({p, a});
   }
+  if (!closureConstraintsHold(t, own, argTypes, c))
+    return unknown(Why::Overload);
   // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
   if ((probing || substituting) && argumentsRefusedInCall(Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, &own, argTypes))
     return unknown(Why::Overload);
@@ -16118,16 +16149,10 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   t = types.stripRef(t);
   if (!t || !t->isKnown())
     return types.unknown();
-  // The value called as a message names it: a variable's name (`pointer(d)`, `sink(d)`).
   auto calleeName = [&]() -> std::string
   {
-    if (c && c->callee && c->callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(c->callee)->name.empty())
-      if (uint32_t s = static_cast<NameExpr*>(c->callee)->name.last().symbol; s != UINT32_MAX)
-        return std::string(symbols.name(s));
-    if (c && c->callee && c->callee->kind == NodeKind::MemberExpr && !static_cast<MemberExpr*>(c->callee)->member.empty())
-      if (uint32_t s = static_cast<MemberExpr*>(c->callee)->member.last().symbol; s != UINT32_MAX)
-        return std::string(symbols.name(s));
-    return "the function called";
+    std::string name = calledName(c);
+    return name.empty() ? "the function called" : name;
   };
   // The overload sets among the arguments take the function of their parameter's type ([over.over] 1), as a named
   // function's call binds them (bindCallOverloadSets): `add(true, &Renderer::draw)` with a lambda add taking a pointer to
@@ -16215,7 +16240,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     if (c && l)
       checkValueArguments(calleeName(), {l->params, types.function(t->inner ? t->inner : types.unknown(), t->args, t->variadic)}, c); // `lambda(d)` with `[](Base&& x)`
     bindSetsTo(t->args);
-    if (!argumentsConvert(t->args, t->variadic, l))
+    if (!argumentsConvert(t->args, t->variadic, l) || (c && l && l->requiresClause && !closureConstraintsHold(t, {}, argTypesOf(c->args), c)))
       return unknown(Why::Overload);
     return t->inner ? t->inner : unknown(Why::AutoReturn);
   }
@@ -25064,8 +25089,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
       // What the lambda can see, kept for typing its body for each call, or, of one written outside any function whose call
       // operator may be emitted on its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor), and for its
-      // default arguments, which a call anywhere uses (GlobalScope::closurePlace).
-      const bool keepsEnvironment = generic || l->ownFunction ||
+      // default arguments and its requires clause, which a call anywhere uses (GlobalScope::closurePlace, constraintLocals).
+      const bool keepsEnvironment = generic || l->ownFunction || l->requiresClause ||
                                     std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->defaultValue; });
       LocalStack environment = LocalStack::unknown();
       if (keepsEnvironment)
@@ -25182,6 +25207,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           continue;
         params.push_back(t);
       }
+      walkExpr(l->requiresClause);
       walkType(l->returnType);
       walkDeclaredCondition(l->noexceptCondition, "noexcept");
       const Ty* result = nullptr;
