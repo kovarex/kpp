@@ -15,7 +15,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | 1 | [Instrument Windows builds](steps/01-instrumentation.md) | | done; code in handlers and cleanups is miscompiled until step 6 |
 | 2 | [Build the runtime](steps/02-runtime.md) | | done for windows-gnu |
 | 3 | [Shadow memory](steps/03-shadow-memory.md) | 2 | done for windows-gnu on Windows 10; programs of one thread run |
-| 4 | [Threads and locks](steps/04-threads-and-locks.md) | 1, 2, 3 | not started |
+| 4 | [Threads and locks](steps/04-threads-and-locks.md) | 1, 2, 3 | done for windows-gnu on Windows 10 |
 | 5 | [Heap](steps/05-heap.md) | 4 | not started |
 | 6 | [Exceptions](steps/06-exceptions.md) | 4 | not started |
 | 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | not started |

@@ -1,15 +1,17 @@
 // The shadow memory of ThreadSanitizer's runtime on Windows. Its two ranges (MappingWindows in tsan_platform.h) are only
 // reserved: Windows counts committed memory against the machine's limit, touched or not, so pages are committed as used.
 // The system's own record of what is committed (VirtualQuery) is the only one: other parts of the runtime decommit too.
-#define WIN32_LEAN_AND_MEAN
-#define NOGDI
-#include <windows.h>
-
 #include "sanitizer_common/sanitizer_atomic.h"
 #include "sanitizer_common/sanitizer_common.h"
 #include "sanitizer_common/sanitizer_libc.h"
 #include "shadow.h"
+#include "threads.h"
 #include "tsan_platform.h"
+
+// (after the runtime's headers, whose MoveMemory it would rename)
+#define WIN32_LEAN_AND_MEAN
+#define NOGDI
+#include <windows.h>
 
 extern "C" const IMAGE_DOS_HEADER __ImageBase;
 
@@ -81,6 +83,7 @@ static void NTAPI reserveShadow(void*, DWORD reason, void*)
     Printf("FATAL: ThreadSanitizer: AddVectoredExceptionHandler failed (error %d)\n", static_cast<int>(GetLastError()));
     stopAtLoad();
   }
+  attachMainThread();
   reserved = true;
 }
 __attribute__((section(".CRT$XLB"), used)) static const PIMAGE_TLS_CALLBACK reserveShadowEntry = reserveShadow;
@@ -125,16 +128,21 @@ static void forEachCommitted(uptr begin, uptr end, Visit visit)
 
 // Decommitting zeroes without touching, which a memset does to every page. Other threads go on meanwhile: one that
 // touches a page in between commits it again. Committing at once saves the exceptions of the program's next accesses.
+void ZeroShadowRange(uptr begin, uptr end)
+{
+  if (!VirtualFree(reinterpret_cast<void*>(begin), end - begin, MEM_DECOMMIT))
+  {
+    Printf("FATAL: ThreadSanitizer: cannot reset the shadow memory at 0x%zx (error %d)\n", begin, static_cast<int>(GetLastError()));
+    Die();
+  }
+  commit(begin, end); // (a failure is left to the first touch, which says it)
+}
+
 void ResetShadowMemory()
 {
   forEachCommitted(ShadowBeg(), ShadowEnd(), [](void* begin, uptr size)
   {
-    if (!VirtualFree(begin, size, MEM_DECOMMIT))
-    {
-      Printf("FATAL: ThreadSanitizer: cannot reset the shadow memory at %p (error %d)\n", begin, static_cast<int>(GetLastError()));
-      Die();
-    }
-    VirtualAlloc(begin, size, MEM_COMMIT, PAGE_READWRITE); // (a failure is left to the first touch, which says it)
+    ZeroShadowRange(reinterpret_cast<uptr>(begin), reinterpret_cast<uptr>(begin) + size);
   });
 }
 

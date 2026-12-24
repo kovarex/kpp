@@ -855,8 +855,17 @@ uptr GetRSS() {
   return counters.WorkingSetSize;
 }
 
-void *internal_start_thread(void *(*func)(void *arg), void *arg) { return 0; }
-void internal_join_thread(void *th) { }
+// kpp: were empty, so that the background thread's options did nothing.
+void *internal_start_thread(void *(*func)(void *arg), void *arg) {
+  return CreateThread(nullptr, 0,
+                      reinterpret_cast<LPTHREAD_START_ROUTINE>(
+                          reinterpret_cast<void *>(func)),
+                      arg, 0, nullptr);
+}
+void internal_join_thread(void *th) {
+  WaitForSingleObject(th, INFINITE);
+  CloseHandle(th);
+}
 
 void FutexWait(atomic_uint32_t *p, u32 cmp) {
   WaitOnAddress(p, &cmp, sizeof(cmp), INFINITE);

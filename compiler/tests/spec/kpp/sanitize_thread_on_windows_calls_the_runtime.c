@@ -25,6 +25,7 @@ ACCESS(8)
 ACCESS(16)
 
 void __tsan_init(void) {}
+void __tsan_mutex_destroy(void* lock, unsigned flags) { (void)lock; (void)flags; }
 void __tsan_ignore_thread_begin(void) {}
 void __tsan_ignore_thread_end(void) {}
 void __tsan_func_entry(void* p) { (void)p; ++entries; }
@@ -87,3 +88,26 @@ void kpp_tsan_RaiseException(unsigned long code, unsigned long flags, unsigned l
   ++wrappedRaises;
   RaiseException(code, flags, count, arguments);
 }
+
+// The functions kpp wraps for every program (Driver/ThreadSanitizer.cpp's table), as they are.
+#define LOCK(RESULT, NAME) \
+  __declspec(dllimport) RESULT NAME(void* lock); \
+  RESULT kpp_tsan_##NAME(void* lock) { return NAME(lock); }
+LOCK(void, AcquireSRWLockExclusive)
+LOCK(void, AcquireSRWLockShared)
+LOCK(void, ReleaseSRWLockExclusive)
+LOCK(void, ReleaseSRWLockShared)
+LOCK(u8, TryAcquireSRWLockExclusive)
+LOCK(u8, TryAcquireSRWLockShared)
+__declspec(dllimport) int SleepConditionVariableSRW(void* condition, void* lock, u32 milliseconds, u32 flags);
+int kpp_tsan_SleepConditionVariableSRW(void* condition, void* lock, u32 milliseconds, u32 flags)
+{
+  return SleepConditionVariableSRW(condition, lock, milliseconds, flags);
+}
+__declspec(dllimport) void* CreateThread(void* attributes, u64 stackSize, void* start, void* parameter, u32 flags, u32* id);
+void* kpp_tsan_CreateThread(void* attributes, u64 stackSize, void* start, void* parameter, u32 flags, u32* id)
+{
+  return CreateThread(attributes, stackSize, start, parameter, flags, id);
+}
+__declspec(dllimport) u32 WaitForSingleObject(void* handle, u32 milliseconds);
+u32 kpp_tsan_WaitForSingleObject(void* handle, u32 milliseconds) { return WaitForSingleObject(handle, milliseconds); }

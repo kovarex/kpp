@@ -238,8 +238,11 @@ static void PrintThread(const ReportThread *rt) {
   char thrbuf[kThreadBufSize];
   const char *thread_status = rt->running ? "running" : "finished";
   if (rt->thread_type == ThreadType::Worker) {
-    Printf(" (tid=%llu, %s) is a GCD worker thread\n", rt->os_id,
-           thread_status);
+    // kpp: Windows' is any thread kpp code did not start.
+    Printf(SANITIZER_WINDOWS
+               ? " (tid=%llu, %s) was not started by the program's code\n"
+               : " (tid=%llu, %s) is a GCD worker thread\n",
+           rt->os_id, thread_status);
     Printf("\n");
     Printf("%s", d.Default());
     return;

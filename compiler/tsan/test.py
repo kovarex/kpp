@@ -1,11 +1,14 @@
-"""Tests ThreadSanitizer's runtime for Windows (build.py): builds it, then builds and runs the programs in tests/.
+"""Tests ThreadSanitizer's runtime for Windows (build.py): builds it, then builds and runs the programs in tests/ and the
+specification's snippets it is ready for, whose own runner has no such runtime.
 
   python compiler/tsan/test.py --clang CLANG --kpp KPP [--starts N]
 
-CLANG is as build.py's, KPP a kpp.exe. --starts: how many times the kpp program runs in each configuration (100)."""
+CLANG is as build.py's, KPP a kpp.exe. --starts: how many times each kpp program runs in each configuration (100)."""
 import argparse
+import concurrent.futures
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -15,6 +18,12 @@ TESTS = build.HERE / 'tests'
 INSTRUMENT = ['--target=x86_64-w64-windows-gnu', '-O1', '-Wall', '-Werror', '-Xclang', '-fsanitize=thread', '-mllvm',
               '-tsan-handle-cxx-exceptions=0']
 LIBRARIES = ['-lpsapi', '-ldbghelp']
+
+SPEC = build.HERE.parent / 'tests' / 'spec' / 'kpp'
+SNIPPETS = '''atomic_wait_is_clean condition_timeout_is_clean condition_timeout_orders_nothing data_race_is_reported
+detached_is_clean detached_race_is_reported lock_order_of_ended_locks_is_clean shared_mutex_is_clean
+shared_mutex_writes_of_readers_are_reported thread_locals_are_clean windows_pool_thread_is_clean
+windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
 
 failures = 0
 
@@ -62,15 +71,30 @@ def main():
     run('a taken address', [compile('taken.c', INSTRUMENT)], 66,
         ('', ['cannot reserve the shadow memory at 0x100000000000-0x200000000000', '0x123400000000 is taken']))
 
-    for mode in ([], ['--release']):
-        name = f'single_thread {mode[0] if mode else "--debug"}'
-        program = programs / 'single_thread.exe'
-        program.unlink(missing_ok=True)
-        subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, '--exe', program,
-                        TESTS / 'single_thread.kpp'], check=True, stdout=subprocess.DEVNULL,
-                       env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
-        passed = sum(run(name, [program], 7, '20000 item 777 199990000 999998000001 1000\n') for _ in range(arguments.starts))
-        print(f'{name}: {passed} of {arguments.starts} starts are right')
+    handles = compile('handles.c', INSTRUMENT)
+    run('handles', [handles], 0, '1 1\n42 42 5\n43\n7\n0 1\n1 1\n')
+    run('a wait that timed out', [handles, 'race'], 66, ('258 77\n', ['WARNING: ThreadSanitizer: data race']))
+    run('flushes by the background thread', [handles, 'long'], 0, ('1 1\n42 42 5\n43\n7\n0 1\n1 1\n', ['periodic memory flush']),
+        {'TSAN_OPTIONS': 'flush_memory_ms=1:verbosity=1:atexit_sleep_ms=0'})
+    kpp_programs = [(TESTS / 'single_thread.kpp', 7, '20000 item 777 199990000 999998000001 1000\n'),
+                    (TESTS / 'reports_while_threads_end.kpp', 66, ('400\n', ['WARNING: ThreadSanitizer: data race']))]
+    for name in SNIPPETS.split():
+        source = SPEC / f'sanitize_thread_{name}.kpp'
+        code = re.search(r'^// exit: (\d+)$', source.read_text(encoding='utf-8'), re.MULTILINE)
+        kpp_programs.append((source, 66, ('', ['WARNING: ThreadSanitizer: data race'])) if code else (source, 0, ''))
+    for source, code, expected in kpp_programs:
+        for mode in ([], ['--release']):
+            name = f'{source.stem} {mode[0] if mode else "--debug"}'
+            program = programs / (source.stem + '.exe')
+            program.unlink(missing_ok=True)
+            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, '--exe', program, source],
+                           check=True, stdout=subprocess.DEVNULL,
+                           env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
+            # (a program whose threads still run waits a second for their races at its end: not a hundred times)
+            with concurrent.futures.ThreadPoolExecutor(8) as pool:
+                passed = sum(pool.map(lambda _: run(name, [program], code, expected, {'TSAN_OPTIONS': 'atexit_sleep_ms=0'}),
+                                      range(arguments.starts)))
+            print(f'{name}: {passed} of {arguments.starts} starts are right', flush=True)
     print(f'{failures} FAILED' if failures else 'ALL PASSED')
     return failures != 0
 

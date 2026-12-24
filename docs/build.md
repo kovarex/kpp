@@ -242,8 +242,11 @@ not by an LLVM pass), so kpp has its own.
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
 - Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program, and the runtime `python
   compiler/tsan/build.py --clang CLANG` builds for windows-gnu (LLVM's core, compiler/third_party/tsan, with kpp's part
-  for Windows, compiler/tsan) runs a program of one thread, but knows no thread the program starts, so its first
-  access there crashes. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests it. The program's memory is covered below
+  for Windows, compiler/tsan) reports the data races of kpp code's threads, ordered by the standard library's locks,
+  condition variables, atomics and joins. A thread kpp code did not start (a thread pool's) is known from the first
+  kpp function it runs, and nothing orders it after the one that caused it. It does not know the heap: a block one
+  thread frees and another gets can be reported as a race that is none. `python compiler/tsan/test.py --clang CLANG --kpp
+  KPP` tests it. The program's memory is covered below
   0400'0000'0000 and from 7d00'0000'0000 (`MappingWindows`, tsan_platform.h); an access elsewhere is not checked, and the
   program's end says how many there were. Shadow memory is committed as it is touched, by a vectored exception handler: a
   debugger that stops at access violations stops there too. So kpp refuses `--sanitize thread` unless the environment

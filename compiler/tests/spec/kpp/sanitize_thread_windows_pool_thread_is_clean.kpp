@@ -1,0 +1,28 @@
+// spec: under `--sanitize thread` for Windows a thread kpp code did not start, the system's thread pool's, is known once it runs kpp code: what a Mutex guards there has no report
+// target: windows (its thread pool)
+// pending: kpp has no ThreadSanitizer runtime for Windows yet (plans/windows-race-detector/steps/08-ship.md; compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+extern "C" int TrySubmitThreadpoolCallback(void (*callback)(void* instance, void* context), void* context, void* environment);
+
+std::Mutex mutex;
+int value = 0;
+
+void work(void* instance, void* context)
+{
+  (void)instance;
+  std::LockGuard<std::Mutex> lock(mutex);
+  ++*(int*)context;
+}
+
+int main()
+{
+  for (int i = 0; i < 100; ++i)
+    release_assert(TrySubmitThreadpoolCallback(work, &value, nullptr) != 0);
+  for (int seen = 0; seen < 100;)
+  {
+    std::thisThread::yield();
+    std::LockGuard<std::Mutex> lock(mutex);
+    seen = value;
+  }
+  return 0;
+}

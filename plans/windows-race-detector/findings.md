@@ -38,7 +38,8 @@ compiler-rt sources and Go's master branch.
     does it in an exception handler (`asan_win.cpp`, `ShadowExceptionHandler`).
   - Resetting the shadow calls `ZeroMmapFixedRegion`, a `memset` of the whole range on Windows. With a C++ sized shadow
     that would touch terabytes.
-  - `MemoryRangeSet` writes the shadow of a whole range on Windows, where Linux remaps large ones: slow for big blocks.
+  - `MemoryRangeSet` writes the shadow of a whole range on Windows, where Linux remaps large ones: slow for big blocks
+    (changed: "Threads and locks" below).
   - `Trace.local_head` is not initialized, which can crash when a thread ends without an event. Fixed later in LLVM
     (cdfdb06c9155); Go carries the patch.
   - A heap block in a report is looked up in TSan's own allocator, so blocks from the system's heap need another way.
@@ -54,13 +55,9 @@ compiler-rt sources and Go's master branch.
 
 | Function in windows.cpp | Step |
 |---|---|
-| `ImitateTlsWrite` (asked for only when a thread's start gives a TLS range) | 4 |
-| The background thread (`memory_limit_mb`, `flush_memory_ms`): LLVM's `internal_start_thread` does nothing on Windows | 4 |
 | `JavaHeapBlock`: a report's heap block; prints a note and goes on, so that step 4's reports work | 5 |
 | `WriteMemoryProfile`, `called_from_lib` suppressions, `ignore_noninstrumented_modules` | 7 |
 
-- For step 4: the entry points take `cur_thread()`, which is null in a thread the runtime was not told of, so its first
-  instrumented access crashes (read, not run). `__tsan_memcpy`, `memmove` and `memset` only copy there.
 - For step 5: `OnUserAlloc` and `OnUserFree` (`tsan_mman.cpp`) record a block in any heap, and `JavaHeapBlock` is where a
   report asks for a block outside TSan's allocator: LLVM's code needs no change for either.
 - For step 7: LLVM's `InstallDeadlySignalHandlers` does nothing on Windows, so a crash prints no TSan stack.
@@ -112,6 +109,32 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - `Die` before the options are read exits with 0; code that runs that early calls `internal__exit(66)`.
 - Trap for step 9: `MetaMap::ResetRange` (LLVM's code for an unmapped range, called by nothing yet) reserves the meta shadow
   again, which fails on Windows, so it would stop the program (read, not run).
+
+## Threads and locks (step 4)
+
+- `compiler/tsan/threads.cpp` and `locks.cpp`. They differ from the step's file in three places:
+  - **A thread kpp did not start is met at its first `__tsan_func_entry`, not in the TLS callback.** The callbacks run under
+    the loader's lock (measured), and a report holds the runtime's locks while it loads dbghelp.dll, which takes the
+    loader's: registering there could deadlock (read, not seen). The pass begins every function it instruments with that call.
+  - **A thread's end is only queued in the TLS callback**, for the same reason; the next thread that starts, waits for a
+    thread or exits does the rest.
+  - **`CloseHandle` is not wrapped.** A wait finds the thread by `GetThreadId(handle)`; the id stays the thread's while a
+    handle is open, so duplicated handles work and a reused handle value cannot mislead. An id keeps its last clock.
+- kpp's `thread_local` destructors (fiber-local storage callbacks) run before the TLS callbacks and without the loader's
+  lock (measured), so they still belong to their thread.
+- A thread's `thread_local` block is heap memory the system gives to the next thread: its shadow is written at each start.
+- **An SRW lock has no destroy function**, so two locks on the stack at an ended pair's addresses gave a false "lock order
+  inversion". `platform::Lock` has a destructor under `config::sanitizeThread` alone, which calls `__tsan_mutex_destroy`.
+  A lock in C code's structures has none.
+- Starting and joining one thread took 0.6 ms while its stack's shadow (2 MB) was written whole, and takes 0.07 to 0.16 ms
+  with `ZeroShadowRange`. For step 5: `MemoryRangeSet` uses it for every range over `clear_shadow_mmap_threshold` (64 KB).
+- A program whose threads still run at its end waits a second there (`atexit_sleep_ms`), as on Linux.
+- **A race is not reported when the earlier access has left its thread's history**: a loop that waits by polling an
+  `Atomic` pushes it out within a millisecond (a snippet missed 37% of its races so). Snippets access after the wait.
+- `detect_deadlocks` is already on, LLVM's default (step 7, item 5).
+- For step 5: false reports without the heap are seen in a program that starts 128 threads at once from 8 others (2 or 3 each
+  run, all at heap addresses). `sanitize_thread_synchronized_is_clean` had none in 80 runs.
+- For step 7: names in stacks are wrong or missing (`_sanitizer_get_module_and_offset_for_pc` stands for any function).
 
 ## kpp makes it easier than C++
 

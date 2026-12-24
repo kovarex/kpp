@@ -569,9 +569,8 @@ static void MemoryRangeSet(uptr addr, uptr size, RawShadow val) {
   RawShadow* end = begin + size / kShadowCell * kShadowCnt;
   // Don't want to touch lots of shadow memory.
   // If a program maps 10MB stack, there is no need reset the whole range.
-  // UnmapOrDie/MmapFixedNoReserve does not work on Windows.
-  if (SANITIZER_WINDOWS ||
-      size <= common_flags()->clear_shadow_mmap_threshold) {
+  // kpp: Windows does this too, through ZeroShadowRange.
+  if (size <= common_flags()->clear_shadow_mmap_threshold) {
     ShadowSet(begin, end, val);
     return;
   }
@@ -585,8 +584,12 @@ static void MemoryRangeSet(uptr addr, uptr size, RawShadow val) {
   // Reset middle part.
   RawShadow* mid2 = RoundDown(end, kPageSize);
   if (mid2 > mid1) {
+#if SANITIZER_WINDOWS  // kpp
+    ZeroShadowRange((uptr)mid1, (uptr)mid2);
+#else
     if (!MmapFixedSuperNoReserve((uptr)mid1, (uptr)mid2 - (uptr)mid1))
       Die();
+#endif
   }
   // Set the ending.
   ShadowSet(mid2, end, val);

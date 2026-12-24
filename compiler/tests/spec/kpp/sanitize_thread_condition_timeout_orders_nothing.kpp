@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` a ConditionVariable's wait that ends by its timeout orders its thread after no other: a variable another thread wrote without the lock meanwhile is a data race
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 66
+std::Mutex mutex;
+std::ConditionVariable condition;
+std::Atomic<bool> written;
+int value = 0;
+
+void work()
+{
+  value = 42;
+  written.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  std::UniqueLock<std::Mutex> lock(mutex);
+  std::Thread thread(work);
+  while (!written.load(std::MemoryOrder::relaxed))
+    condition.waitFor(lock, std::Milliseconds(1));
+  int seen = value;
+  lock.unlock();
+  thread.join();
+  return seen == 42 ? 0 : 1;
+}

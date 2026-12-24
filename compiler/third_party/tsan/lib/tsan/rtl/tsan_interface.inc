@@ -165,7 +165,14 @@ void __tsan_vptr_read(void **vptr_p) {
                kAccessRead | kAccessVptr);
 }
 
-void __tsan_func_entry(void *pc) { FuncEntry(cur_thread(), STRIP_PAC_PC(pc)); }
+void __tsan_func_entry(void *pc) {
+  ThreadState *thr = cur_thread();
+#if SANITIZER_WINDOWS  // kpp: a thread the program did not start is met here.
+  if (UNLIKELY(!thr))
+    thr = EnterForeignThread();
+#endif
+  FuncEntry(thr, STRIP_PAC_PC(pc));
+}
 
 void __tsan_func_exit() { FuncExit(cur_thread()); }
 

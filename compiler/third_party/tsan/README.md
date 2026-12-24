@@ -1,8 +1,8 @@
 # ThreadSanitizer 19.1.7
 
 The core of LLVM's race detector (its clocks, shadow words, traces and reports) for `--sanitize thread` on Windows
-x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own part, `compiler/tsan/shadow.cpp` and
-`windows.cpp`, which defines what LLVM's files for POSIX define elsewhere. Linux links LLVM's own prebuilt runtime, not this.
+x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own part, the `.cpp` files of
+`compiler/tsan`, which define what LLVM's files for POSIX define elsewhere. Linux links LLVM's own prebuilt runtime, not this.
 
 - Source: LLVM 19.1.7, the version of the clang whose pass writes the calls into it (docs/build.md, "Sanitizers"), from
   https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/compiler-rt-19.1.7.src.tar.xz, SHA-256
@@ -17,7 +17,11 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
   - lib/tsan/rtl/tsan_platform.h, tsan_rtl.h: `MappingWindows`, the memory layout of a Windows process, and
     `IsOutsideLayout`.
   - lib/tsan/rtl/tsan_rtl.cpp: a reset calls `ResetShadowMemory` (shadow.cpp), not a `memset` of the whole shadow.
-  - lib/tsan/rtl/tsan_rtl_access.cpp: an access outside the layout is counted, not recorded at another address's shadow.
+  - lib/tsan/rtl/tsan_rtl_access.cpp: an access outside the layout is counted, not recorded at another address's shadow;
+    the shadow of a large range is zeroed by its pages (`ZeroShadowRange`, shadow.cpp), as elsewhere, not written whole.
+  - lib/tsan/rtl/tsan_interface.inc, tsan_rtl.h: `__tsan_func_entry` makes a thread known that the program did not start
+    (`EnterForeignThread`, threads.cpp), and tsan_report.cpp says so of it, not that it is a GCD worker.
+  - lib/sanitizer_common/sanitizer_win.cpp: `internal_start_thread` and `internal_join_thread` were empty.
 
 To update: unpack the new archive's lib/ and LICENSE.TXT here, make the changes above that it lacks, run build.py until
 it compiles (its lists of files) and an instrumented program links, then delete the files that no `.d` file in build.py's

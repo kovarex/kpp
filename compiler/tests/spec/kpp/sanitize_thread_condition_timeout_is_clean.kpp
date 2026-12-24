@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` a ConditionVariable's wait that ends by its timeout has given its lock up meanwhile and has it again after: a value another thread sets under the lock, with no notify, is read with no report
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+std::Mutex mutex;
+std::ConditionVariable condition;
+bool ready = false;
+int value = 0;
+
+void work()
+{
+  std::LockGuard<std::Mutex> lock(mutex);
+  value = 42;
+  ready = true;
+}
+
+int main()
+{
+  std::UniqueLock<std::Mutex> lock(mutex);
+  std::Thread thread(work);
+  while (!ready)
+    condition.waitFor(lock, std::Milliseconds(1));
+  int seen = value;
+  lock.unlock();
+  thread.join();
+  return seen == 42 ? 0 : 1;
+}

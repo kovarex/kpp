@@ -5,7 +5,13 @@
 namespace driver
 {
 // The C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
-static const std::vector<std::string_view> wrappedFunctions = {};
+static const std::vector<std::string_view> wrappedFunctions = {
+  // compiler/tsan/threads.cpp
+  "CreateThread", "WaitForSingleObject",
+  // compiler/tsan/locks.cpp
+  "AcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockExclusive", "ReleaseSRWLockShared", "SleepConditionVariableSRW",
+  "TryAcquireSRWLockExclusive", "TryAcquireSRWLockShared",
+};
 static constexpr std::string_view wrapperPrefix = "kpp_tsan_";
 
 static bool isWrapped(std::string_view name)

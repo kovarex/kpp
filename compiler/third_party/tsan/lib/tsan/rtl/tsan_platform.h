@@ -1077,6 +1077,7 @@ void InitializeShadowMemoryPlatform();
 #if SANITIZER_WINDOWS
 // kpp: defined in compiler/tsan/shadow.cpp.
 void ResetShadowMemory();
+void ZeroShadowRange(uptr begin, uptr end);
 void CountAccessOutsideLayout(uptr addr);
 #endif
 void WriteMemoryProfile(char *buf, uptr buf_size, u64 uptime_ns);

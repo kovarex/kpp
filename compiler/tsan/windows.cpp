@@ -6,12 +6,15 @@
 #include "sanitizer_common/sanitizer_libignore.h"
 #include "sanitizer_common/sanitizer_stacktrace.h"
 #include "shadow.h"
+#include "threads.h"
 #include "tsan_flags.h"
 #include "tsan_interface.h"
 #include "tsan_mman.h"
 #include "tsan_platform.h"
 #include "tsan_rtl.h"
 #include "tsan_suppressions.h"
+
+#include <stdio.h>
 
 namespace __tsan
 {
@@ -22,12 +25,7 @@ namespace __tsan
 }
 
 void InitializePlatformEarly() {}
-void InitializePlatform()
-{
-  // LLVM's internal_start_thread starts nothing on Windows, so the background thread these options need would be missing.
-  if (flags()->memory_limit_mb > 0 || flags()->flush_memory_ms > 0)
-    notWritten("the background thread (TSAN_OPTIONS=memory_limit_mb, flush_memory_ms)");
-}
+void InitializePlatform() {}
 
 void WriteMemoryProfile(char*, uptr, u64) { notWritten("the memory profile (TSAN_OPTIONS=profile_memory)"); }
 
@@ -36,8 +34,12 @@ void ReplaceSystemMalloc() {}
 
 static void finalize()
 {
+  ThreadState* thr = currentThread();
+  processEndedThreads();
   printShadowSummary();
-  if (Finalize(cur_thread()))
+  const int failed = Finalize(thr);
+  fflush(nullptr); // (Die loses what the program printed and the C library still has)
+  if (failed)
     Die();
 }
 
@@ -64,7 +66,8 @@ void InitializeLibIgnore()
       notWritten("a called_from_lib suppression");
 }
 
-void ImitateTlsWrite(ThreadState*, uptr, uptr) { notWritten("a thread's thread-local storage (ImitateTlsWrite)"); }
+// Asked only for a range LLVM's GetThreadStackAndTls gives, which gives none on Windows (threads.cpp does).
+void ImitateTlsWrite(ThreadState*, uptr, uptr) { notWritten("ImitateTlsWrite"); }
 
 // A report asks here for a heap block that is not in the runtime's own allocator, which no block of the program is in.
 MBlock* JavaHeapBlock(uptr, uptr*)
@@ -80,14 +83,14 @@ void PlatformCleanUpThreadState(ThreadState* thr) { CHECK_EQ(atomic_load_relaxed
 
 using namespace __tsan;
 
-// A thread the runtime does not know has no state to record an access in.
+// (not while the runtime itself starts, or a thread of it)
 static bool isRecorded(ThreadState* thr, uptr size) { return size && thr->is_inited && !thr->ignore_interceptors; }
 
 extern "C"
 {
 SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memcpy(void* to, const void* from, uptr size)
 {
-  ThreadState* thr = cur_thread_init();
+  ThreadState* thr = currentThread();
   if (isRecorded(thr, size))
   {
     const uptr pc = GET_CALLER_PC();
@@ -100,7 +103,7 @@ SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memcpy(void* to, const void* from, up
 
 SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memmove(void* to, const void* from, uptr size)
 {
-  ThreadState* thr = cur_thread_init();
+  ThreadState* thr = currentThread();
   if (isRecorded(thr, size))
   {
     const uptr pc = GET_CALLER_PC();
@@ -112,7 +115,7 @@ SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memmove(void* to, const void* from, u
 
 SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memset(void* to, int value, uptr size)
 {
-  ThreadState* thr = cur_thread_init();
+  ThreadState* thr = currentThread();
   if (isRecorded(thr, size))
     MemoryAccessRange(thr, GET_CALLER_PC(), reinterpret_cast<uptr>(to), size, true);
   return __builtin_memset(to, value, size);

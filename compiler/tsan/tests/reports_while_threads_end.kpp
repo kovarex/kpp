@@ -1,0 +1,48 @@
+// Threads start and end, which the system does under the loader's lock, while others write reports, for which the runtime
+// loads dbghelp.dll: each pair of threads races on a variable of its own, in functions of its own.
+std::Atomic<int> pairs;
+int raced[64];
+
+template<int number>
+[[noinline]] void race() { ++raced[number]; }
+
+class Local
+{
+public:
+  int uses = 0;
+
+  ~Local() { ++this.uses; }
+};
+
+thread_local Local local;
+
+void work(int number)
+{
+  ++local.uses;
+  for constexpr (int candidate : {0, 1, 2, 3, 4, 5, 6, 7})
+    if (candidate == number)
+      race<candidate>();
+}
+
+void spawn(int number)
+{
+  for (int i = 0; i < 50; ++i)
+  {
+    std::Thread a(work, number);
+    std::Thread b(work, number);
+    a.join();
+    b.join();
+    pairs.fetchAdd(1);
+  }
+}
+
+int main()
+{
+  std::Thread spawners[8];
+  for (int i = 0; i < 8; ++i)
+    spawners[i] = std::Thread(spawn, i);
+  for (std::Thread& spawner : spawners)
+    spawner.join();
+  std::println(pairs.load());
+  return 0;
+}

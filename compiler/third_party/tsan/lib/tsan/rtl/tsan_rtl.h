@@ -567,6 +567,9 @@ void ThreadDetach(ThreadState *thr, uptr pc, Tid tid);
 void ThreadFinalize(ThreadState *thr);
 void ThreadSetName(ThreadState *thr, const char *name);
 int ThreadCount(ThreadState *thr);
+#if SANITIZER_WINDOWS  // kpp: compiler/tsan/threads.cpp.
+ThreadState *EnterForeignThread();
+#endif
 void ProcessPendingSignalsImpl(ThreadState *thr);
 void ThreadNotJoined(ThreadState *thr, uptr pc, Tid tid, uptr uid);
 

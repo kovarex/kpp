@@ -1,0 +1,25 @@
+// spec: under `--sanitize thread` for Windows a variable that a thread kpp code did not start, the system's thread pool's, writes with nothing ordering it with another thread's write is a data race
+// target: windows (its thread pool)
+// pending: kpp has no ThreadSanitizer runtime for Windows yet (plans/windows-race-detector/steps/08-ship.md; compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" int TrySubmitThreadpoolCallback(void (*callback)(void* instance, void* context), void* context, void* environment);
+
+std::Atomic<bool> done;
+int value = 0;
+
+void work(void* instance, void* context)
+{
+  (void)instance;
+  ++*(int*)context;
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  release_assert(TrySubmitThreadpoolCallback(work, &value, nullptr) != 0);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  ++value; // (after the wait, whose turns would push it out of what ThreadSanitizer remembers)
+  return 0;
+}
