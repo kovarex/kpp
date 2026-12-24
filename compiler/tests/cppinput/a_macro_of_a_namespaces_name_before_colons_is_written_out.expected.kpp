@@ -1,0 +1,32 @@
+// cppinput: a macro that is a namespace's name, named before `::` alone (glog's config.h `#define GOOGLE_NAMESPACE google`, whose
+// logging.cc has `GOOGLE_NAMESPACE::GLOG_ERROR` in the arguments of a macro): the namespace's name at each use, in code and in
+// another macro's text, and no constant of it, which named no value. One whose text is a class's name is an alias as before.
+
+// macro written out at its uses: LIBRARY_NAMESPACE
+// TODO(kpp) macro: #define LIBRARY_ROW library::Row
+
+namespace library
+{
+enum Severity
+{
+  Info,
+  Error = 2,
+};
+struct Row
+{
+  static i32 size() { return 7; }
+};
+i32 twice(i32 x) { return x * 2; }
+}
+
+const i32 level_threshold = library::Error;
+
+private using library::Severity;
+
+i32 main()
+{
+  Severity s = library :: Error;
+  const i32 called = library::twice(4), size = library::Row::size();
+  std::print(i32(s), " ", i32(level_threshold), " ", called, " ", size, "\n");
+  return s == level_threshold && called == 8 && size == 7 ? 0 : 1;
+}

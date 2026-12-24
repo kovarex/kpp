@@ -2614,6 +2614,41 @@
       return best;
     }
 
+    // The first token at offset or behind it.
+    uint32_t tokenFrom(uint32_t offset) const
+    {
+      return uint32_t(std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin());
+    }
+    // Whether the code from offset `from` up to `to` has the identifier name.
+    bool namedBetween(const std::string& name, uint32_t from, uint32_t to) const
+    {
+      for (uint32_t k = tokenFrom(from); k < toks.size() && toks[k].offset < to; ++k)
+        if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == name)
+          return true;
+      return false;
+    }
+    // Whether a `goto` of the function's body before offset jumps to a label behind it in the block that offset stands in (or
+    // in a block of that one): past what is declared at offset, whose scope the label is in.
+    bool gotoPasses(const FunctionRange& function, uint32_t offset) const
+    {
+      std::set<std::string_view> jumps;
+      uint32_t k = tokenFrom(function.body);
+      for (; k + 1 < toks.size() && toks[k].offset < offset; ++k)
+        if (toks[k].is(Kw::goto_) && toks[k + 1].getKind() == TokenKind::Identifier)
+          jumps.insert(spelling(k + 1));
+      if (jumps.empty())
+        return false;
+      for (int depth = 0; k + 1 < toks.size() && toks[k].offset < function.end; ++k)
+        if (toks[k].is(P::LBrace))
+          ++depth;
+        else if (toks[k].is(P::RBrace) && --depth < 0)
+          return false;
+        else if (toks[k].getKind() == TokenKind::Identifier && toks[k + 1].is(P::Colon) && jumps.count(spelling(k)) &&
+                 (toks[k - 1].is(P::Semi) || toks[k - 1].is(P::LBrace) || toks[k - 1].is(P::RBrace) || toks[k - 1].is(P::Colon)))
+          return true;
+      return false;
+    }
+
     // Whether token is a keyword that a parenthesis after it belongs to, which makes `(NAME)` no
     // cast: a functional cast to a builtin type (`float(M_PI) * x`), sizeof, alignof, decltype, noexcept.
     bool callsWithParenthesis(uint32_t token) const

@@ -2802,7 +2802,7 @@ namespace
 // gpencil's texture formats, 36 errors of Blender's check). A macro whose body is a name, in one of its definitions at
 // least, and that a text names after `namespace` (`namespace NAME {`, `using namespace NAME;`) or, where it is no alias
 // macro (an all-caps name: the conversion writes an alias, OpenTTD's `#define GetString OTTD_GetString`, out at each of
-// its uses, after `::` too), after `::`: each use after `namespace` (an alias's `namespace a = NAME` too), before `::`
+// its uses, after `::` too), after `::`, or before `::` where the body is a namespace's name: each use after `namespace` (an alias's `namespace a = NAME` too), before `::`
 // (`NAME::Mutex`) and after `::`, in the code and in the bodies of other macros (gflags'
 // `#define DECLARE_int32(name) DECLARE_VARIABLE(::GFLAGS_NAMESPACE::int32, I, name)`), is the body of the definition
 // that the text reads there: by its own #define and #undef lines before it and those of the texts it includes (by their
@@ -2822,7 +2822,7 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
   // #if group may skip), and the names written after `namespace` and after `::`.
   std::vector<std::vector<NameMacroDirective>> directives(texts.size());
   std::map<std::string, std::set<std::string>> bodies;
-  std::set<std::string> otherBodies, afterNamespace, afterScope;
+  std::set<std::string> otherBodies, afterNamespace, afterScope, beforeScope;
   for (size_t t = 0; t < texts.size(); ++t)
   {
     const std::string& text = *texts[t];
@@ -2850,6 +2850,7 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
     // (whether the last token is the second ':' of `::`, and where a ':' token ends, if the last is one)
     bool scopeBefore = false;
     size_t colonEnd = std::string::npos;
+    std::string wordBefore, qualifier; // (the last token where it is a word, and the one before a ':' right after it)
     CToken token;
     for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
     {
@@ -2889,12 +2890,20 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
             groups.pop_back();
           continue;
         }
-        // (a #define's text names names after `::` too: `#define DEFAULT_FORMAT gpu::TextureFormat::VARIANCE_FORMAT`)
+        // (a #define's text names names after `::` too: `#define DEFAULT_FORMAT gpu::TextureFormat::VARIANCE_FORMAT`; and
+        // before it)
         if (word == "define")
           for (size_t c = line.find("::", after); c != std::string::npos; c = line.find("::", c + 2))
+          {
             if (size_t n = line.find_first_not_of(" \t", c + 2); n != std::string::npos)
               if (std::string name = cMacroIdentifierAt(line, n); !name.empty())
                 afterScope.insert(name);
+            size_t start = c;
+            while (start > 0 && (std::isalnum(static_cast<unsigned char>(line[start - 1])) || line[start - 1] == '_'))
+              --start;
+            if (start < c)
+              beforeScope.insert(line.substr(start, c - start));
+          }
         std::optional<NameMacroDirective> d = nameMacroDirective(line, token.begin);
         if (!d)
           continue;
@@ -2937,6 +2946,10 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
       namespaceBefore = word == "namespace";
       bool colon = token.kind == CToken::Kind::Punctuator && text[token.begin] == ':';
       scopeBefore = colon && colonEnd == token.begin;
+      if (scopeBefore && !qualifier.empty())
+        beforeScope.insert(qualifier);
+      qualifier = colon && !scopeBefore ? wordBefore : std::string();
+      wordBefore = word;
       colonEnd = colon && !scopeBefore ? token.end : std::string::npos;
     }
   }
@@ -2945,10 +2958,13 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
     if (std::string collapsed = cMacroCollapsed(cMacroWithoutComments(body)); isPlainName(collapsed) && collapsed != name)
       bodies[name].insert(collapsed);
   // (one after `::` that is no alias macro, which the conversion writes out at every use, after `::` too: OpenTTD's
-  // `#define GetString OTTD_GetString`)
+  // `#define GetString OTTD_GetString`. And one before `::` alone whose text is the name of a namespace: glog's `#define
+  // GOOGLE_NAMESPACE google` in `GOOGLE_NAMESPACE::GLOG_ERROR`, until 2026-12-23 `const auto GOOGLE_NAMESPACE = google;`)
   std::set<std::string> candidates;
   for (const auto& [name, of] : bodies)
-    if (afterNamespace.count(name) || (afterScope.count(name) && !isAliasMacro(name, *of.begin())))
+    if (afterNamespace.count(name) || (afterScope.count(name) && !isAliasMacro(name, *of.begin())) ||
+        (beforeScope.count(name) && !isAliasMacro(name, *of.begin()) &&
+         std::all_of(of.begin(), of.end(), [&](const std::string& body) { return afterNamespace.count(body) || body == "std"; })))
       candidates.insert(name);
   if (candidates.empty())
     return 0;
@@ -3091,7 +3107,8 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
         s = {NameMacroState::Kind::Unknown, std::string()};
       // (a namespace's name only: one after `::` alone is written out where the text reads its definition)
       const std::set<std::string>& of = bodies[name];
-      if (s.kind == NameMacroState::Kind::Unknown && of.size() == 1 && !otherBodies.count(name) && afterNamespace.count(name))
+      if (s.kind == NameMacroState::Kind::Unknown && of.size() == 1 && !otherBodies.count(name) &&
+          (afterNamespace.count(name) || afterNamespace.count(*of.begin())))
         s = {NameMacroState::Kind::Defined, *of.begin()};
       return s;
     };

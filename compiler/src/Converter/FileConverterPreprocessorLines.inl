@@ -891,6 +891,17 @@
               return std::string();
             }
           }
+          // In a function's body, past which a `goto` before it jumps to a label behind it: at the start of the body, where no jump
+          // passes it. Written there it was a variable whose initialization the jump skips, an error in C++ as in kpp ([stmt.dcl]
+          // 3; until 2026-12-23 Blender's bmesh_polygon_edgenet.cc, which defines `EDGE_IS_NEW BM_ELEM_SELECT_UV` between its
+          // `goto finally;` and the label). Not where the body has the name before, which is no use of the macro.
+          if (const FunctionRange* function = in.c || alias ? nullptr : functionRangeAt(offset);
+              function && function->body <= offset && gotoPasses(*function, offset) && !namedBetween(name, function->body, offset))
+          {
+            insert(function->body + 1, "\n" + indent + written + trailing);
+            counts.add("macro constants of a function's body that a goto passes written at its start");
+            return std::string(std::count(line.begin(), line.end(), '\n'), '\n');
+          }
           if (again(written))
             return definedAbove();
           return indent + privately(offset) + trailing;
