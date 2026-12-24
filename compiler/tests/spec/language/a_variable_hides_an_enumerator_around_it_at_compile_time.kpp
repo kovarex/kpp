@@ -1,0 +1,124 @@
+// spec: a variable of a block, of a statement's head or of a range-for hides the enumerator of a block around it in a function run at compile time too, where a template argument, an alias, an operand of sizeof or a lambda called where it is written reads the name; the variable's own type and what follows its block still read what it hides
+// found by a table of such programs (2026-12-24): beside a `using enum Kind;` the enumerator was read, silently, in every kpp so far
+template<i32 N>
+struct Fixed
+{
+  static constexpr i32 value = N;
+};
+
+enum class Kind : i32
+{
+  First = 3,
+  Count = 9
+};
+
+struct Pair
+{
+  i32 items[2];
+
+  const i32* begin() const { return this.items; }
+  const i32* end() const { return this.items + 2; }
+};
+
+constexpr i32 usedEnumeration(i32 z)
+{
+  using enum Kind;
+  i32 sum = i32(Count);
+  if (z > 0)
+  {
+    constexpr i32 Count = 7;
+    using Row = Fixed<Count>;
+    i32 list[Count] = {};
+    sum = sum * 1000 + Row::value * 100 + Fixed<Count>::value * 10 + [] { return Count; }();
+    sum = sum * 100 + i32(sizeof(list));
+  }
+  return sum * 10 + i32(Count);
+}
+
+constexpr i32 heads(i32 z)
+{
+  enum
+  {
+    Count = 9
+  };
+  i32 sum = 0;
+  if (constexpr i32 Count = 7; z > 0)
+    sum = Fixed<Count>::value * 10 + [] { return Count; }();
+  if (constexpr i32 Count = 6)
+  {
+    using Row = Fixed<Count>;
+    sum = sum * 10 + Row::value;
+  }
+  for (constexpr i32 Count = 5; z < Fixed<Count>::value; z += Fixed<Count>::value)
+    sum = sum * 10 + [] { return Count; }();
+  while (constexpr i32 Count = 4)
+  {
+    sum = sum * 10 + Fixed<Count>::value;
+    break;
+  }
+  switch (constexpr i32 Count = 3; z - Fixed<Count>::value)
+  {
+    case 3: sum = sum * 10 + Fixed<Count>::value;
+    default: sum = 0;
+  }
+  return sum * 10 + Fixed<Count>::value;
+}
+
+constexpr i32 elements(i32 z)
+{
+  enum
+  {
+    Count = 9
+  };
+  i32 sum = 0;
+  i32 list[2] = {z, z + 1};
+  Pair pair{{z + 2, z + 3}};
+  for (const i64 Count : list)
+    sum = sum * 100 + Fixed<i32(sizeof(Count))>::value * 10 + i32(Count);
+  for (const i64 Count : pair)
+    sum = sum * 10 + Fixed<i32(sizeof(Count))>::value - i32(Count);
+  return sum * 10 + Fixed<Count>::value;
+}
+
+constexpr i32 groups(i32 z)
+{
+  enum
+  {
+    Count = 9
+  };
+  i32 sum = 0;
+  switch (z)
+  {
+    case 1:
+      constexpr i32 Count = 7;
+      sum = Fixed<Count>::value;
+      fallthrough;
+    case 2: sum = sum * 10 + Fixed<Count>::value;
+    default: {}
+  }
+  return sum * 10 + Fixed<Count>::value;
+}
+
+constexpr i32 ownType(i32 z)
+{
+  enum class Kind : i32
+  {
+    First = 1,
+    Second
+  };
+  if (z > 0)
+  {
+    const Kind Kind = Kind::Second;
+    return Fixed<i32(sizeof(Kind))>::value * 10 + i32(Kind);
+  }
+  return i32(Kind::First);
+}
+
+i32 main()
+{
+  i32 one = 1, two = 2;
+  std::println(usedEnumeration(one), " ", heads(one), " ", elements(one), " ", groups(one), " ", groups(two), " ", ownType(one));
+  std::println(Fixed<usedEnumeration(1)>::value, " ", Fixed<heads(1)>::value, " ", Fixed<elements(1)>::value, " ", Fixed<groups(1)>::value, " ",
+               Fixed<groups(2)>::value, " ", Fixed<ownType(1)>::value);
+  return 0;
+}

@@ -3085,6 +3085,8 @@ std::optional<ConstValue> GlobalScope::evaluateEnumerator(Decl* enumerator, cons
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
   Subst s = impl->substFor(enumType);
+  if (impl->instanceSubstOf(enumerator->parent)) // (one that the copy of a `for constexpr` body declares, or a generic lambda's)
+    s = impl->withInstanceSubst(enumerator->parent, &s);
   const LocalStack ofEnumeration(enumerator->parent);
   Impl::TypeContext ctx{impl->lexicalScopeOf(enumerator->parent), &ofEnumeration, nullptr, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   return impl->constValueOfDecl(enumerator, ctx, 0, s.empty() ? nullptr : &s);

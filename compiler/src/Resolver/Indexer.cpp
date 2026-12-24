@@ -763,27 +763,39 @@ auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
   return 0;
 }
 
-auto GlobalScope::Impl::pushNamesOf(Decl* d, LocalStack& out, bool variables) -> void
+// each(symbol) for the names of a parameter, a template parameter or a variable (of structured bindings all of theirs).
+template<typename Each> static auto forEachNameOf(Decl* d, const Each& each) -> void
 {
-  auto push = [&](uint32_t symbol)
-  {
-    if (variables || out.find(symbol))
-      out.push(symbol, d);
-  };
   if (!d)
     return;
   if (d->kind == NodeKind::ParamDecl)
-    push(static_cast<ParamDecl*>(d)->name);
+    each(static_cast<ParamDecl*>(d)->name);
   else if (d->kind == NodeKind::TemplateParamDecl)
-    push(static_cast<TemplateParamDecl*>(d)->name);
+    each(static_cast<TemplateParamDecl*>(d)->name);
   else if (d->kind == NodeKind::VariableDecl)
   {
     auto* v = static_cast<VariableDecl*>(d);
     if (!v->name.empty())
-      push(v->name.last().symbol);
+      each(v->name.last().symbol);
     for (Expr* b : v->structuredBindings)
-      push(static_cast<NameExpr*>(b)->name.parts[0].symbol);
+      each(static_cast<NameExpr*>(b)->name.parts[0].symbol);
   }
+}
+
+auto GlobalScope::Impl::pushNamesOf(Decl* d, LocalStack& out, bool variables) -> void
+{
+  forEachNameOf(d, [&](uint32_t symbol)
+  {
+    if (variables || out.find(symbol))
+      out.push(symbol, d);
+  });
+}
+
+auto GlobalScope::Impl::hidesAName(Decl* d, const LocalStack& around) -> bool
+{
+  bool hides = false;
+  forEachNameOf(d, [&](uint32_t symbol) { hides = hides || around.find(symbol); });
+  return hides;
 }
 
 auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
