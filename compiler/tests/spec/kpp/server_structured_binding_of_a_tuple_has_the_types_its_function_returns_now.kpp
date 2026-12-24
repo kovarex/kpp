@@ -1,0 +1,293 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): the names of a structured binding of a tuple-like object (std::Pair, std::Tuple, a Map's entries), [dcl.struct.bind] 7, have the types of the object that the function returns now: `auto`, `const auto`, `auto&` in a range-for, one in an if's parentheses and one that a generic lambda captures
+// found by a probe for generic lambdas that name such a name, 2026-12-24; until then each name kept the type it had before the edit: "int32& is bound to an object of another type", or, of a `const auto [a, b]`, the new value converted to the old type, silently
+// steps: any
+//--- step: the program
+i32 main()
+{
+  plain();
+  constant();
+  range();
+  condition();
+  captured();
+  return 0;
+}
+// expect: plain 1 4 2
+// expect: constant 1 4 2
+// expect: range 4 4 2
+// expect: condition 2 4 2
+// expect: captured 41 1
+//--- file: make.kpp
+std::Pair<i8, i32> pair() { return {1, 2}; }
+std::Map<i32, i32> entries()
+{
+  std::Map<i32, i32> map;
+  map[1] = 2;
+  return map;
+}
+std::Tuple<i8, i16, i32> tuple() { return {1, 2, 2}; }
+//--- file: uses.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+
+void plain()
+{
+  auto [first, second] = pair();
+  std::println("plain ", size(first), " ", size(second), " ", second);
+}
+
+void constant()
+{
+  const auto [first, second] = pair();
+  std::println("constant ", size(first), " ", size(second), " ", second);
+}
+
+void range()
+{
+  for (auto& [key, value] : entries())
+    std::println("range ", size(key), " ", size(value), " ", value);
+}
+
+void condition()
+{
+  if (const auto& [first, second, third] = tuple(); size(third) > 0)
+    std::println("condition ", size(second), " ", size(third), " ", third);
+}
+
+void captured()
+{
+  auto [first, second] = pair();
+  auto f = [&](auto y) { return size(second) * 10 + i32(y); };
+  std::println("captured ", f(1), " ", first);
+}
+//--- step: the pair holds an f64
+i32 main()
+{
+  plain();
+  constant();
+  range();
+  condition();
+  captured();
+  return 0;
+}
+// expect: plain 1 8 2.5
+// expect: constant 1 8 2.5
+// expect: range 4 4 2
+// expect: condition 2 4 2
+// expect: captured 81 1
+//--- file: make.kpp
+std::Pair<i8, f64> pair() { return {1, 2.5}; }
+std::Map<i32, i32> entries()
+{
+  std::Map<i32, i32> map;
+  map[1] = 2;
+  return map;
+}
+std::Tuple<i8, i16, i32> tuple() { return {1, 2, 2}; }
+//--- file: uses.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+
+void plain()
+{
+  auto [first, second] = pair();
+  std::println("plain ", size(first), " ", size(second), " ", second);
+}
+
+void constant()
+{
+  const auto [first, second] = pair();
+  std::println("constant ", size(first), " ", size(second), " ", second);
+}
+
+void range()
+{
+  for (auto& [key, value] : entries())
+    std::println("range ", size(key), " ", size(value), " ", value);
+}
+
+void condition()
+{
+  if (const auto& [first, second, third] = tuple(); size(third) > 0)
+    std::println("condition ", size(second), " ", size(third), " ", third);
+}
+
+void captured()
+{
+  auto [first, second] = pair();
+  auto f = [&](auto y) { return size(second) * 10 + i32(y); };
+  std::println("captured ", f(1), " ", first);
+}
+//--- step: the map holds an i64
+i32 main()
+{
+  plain();
+  constant();
+  range();
+  condition();
+  captured();
+  return 0;
+}
+// expect: plain 1 8 2.5
+// expect: constant 1 8 2.5
+// expect: range 4 8 5000000000
+// expect: condition 2 4 2
+// expect: captured 81 1
+//--- file: make.kpp
+std::Pair<i8, f64> pair() { return {1, 2.5}; }
+std::Map<i32, i64> entries()
+{
+  std::Map<i32, i64> map;
+  map[1] = 5000000000;
+  return map;
+}
+std::Tuple<i8, i16, i32> tuple() { return {1, 2, 2}; }
+//--- file: uses.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+
+void plain()
+{
+  auto [first, second] = pair();
+  std::println("plain ", size(first), " ", size(second), " ", second);
+}
+
+void constant()
+{
+  const auto [first, second] = pair();
+  std::println("constant ", size(first), " ", size(second), " ", second);
+}
+
+void range()
+{
+  for (auto& [key, value] : entries())
+    std::println("range ", size(key), " ", size(value), " ", value);
+}
+
+void condition()
+{
+  if (const auto& [first, second, third] = tuple(); size(third) > 0)
+    std::println("condition ", size(second), " ", size(third), " ", third);
+}
+
+void captured()
+{
+  auto [first, second] = pair();
+  auto f = [&](auto y) { return size(second) * 10 + i32(y); };
+  std::println("captured ", f(1), " ", first);
+}
+//--- step: the tuple holds an i8
+i32 main()
+{
+  plain();
+  constant();
+  range();
+  condition();
+  captured();
+  return 0;
+}
+// expect: plain 1 8 2.5
+// expect: constant 1 8 2.5
+// expect: range 4 8 5000000000
+// expect: condition 2 1 7
+// expect: captured 81 1
+//--- file: make.kpp
+std::Pair<i8, f64> pair() { return {1, 2.5}; }
+std::Map<i32, i64> entries()
+{
+  std::Map<i32, i64> map;
+  map[1] = 5000000000;
+  return map;
+}
+std::Tuple<i8, i16, i8> tuple() { return {1, 2, 7}; }
+//--- file: uses.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+
+void plain()
+{
+  auto [first, second] = pair();
+  std::println("plain ", size(first), " ", size(second), " ", second);
+}
+
+void constant()
+{
+  const auto [first, second] = pair();
+  std::println("constant ", size(first), " ", size(second), " ", second);
+}
+
+void range()
+{
+  for (auto& [key, value] : entries())
+    std::println("range ", size(key), " ", size(value), " ", value);
+}
+
+void condition()
+{
+  if (const auto& [first, second, third] = tuple(); size(third) > 0)
+    std::println("condition ", size(second), " ", size(third), " ", third);
+}
+
+void captured()
+{
+  auto [first, second] = pair();
+  auto f = [&](auto y) { return size(second) * 10 + i32(y); };
+  std::println("captured ", f(1), " ", first);
+}
+//--- step: and all hold an i32 again
+i32 main()
+{
+  plain();
+  constant();
+  range();
+  condition();
+  captured();
+  return 0;
+}
+// expect: plain 1 4 2
+// expect: constant 1 4 2
+// expect: range 4 4 2
+// expect: condition 2 4 2
+// expect: captured 41 1
+//--- file: make.kpp
+std::Pair<i8, i32> pair() { return {1, 2}; }
+std::Map<i32, i32> entries()
+{
+  std::Map<i32, i32> map;
+  map[1] = 2;
+  return map;
+}
+std::Tuple<i8, i16, i32> tuple() { return {1, 2, 2}; }
+//--- file: uses.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+
+void plain()
+{
+  auto [first, second] = pair();
+  std::println("plain ", size(first), " ", size(second), " ", second);
+}
+
+void constant()
+{
+  const auto [first, second] = pair();
+  std::println("constant ", size(first), " ", size(second), " ", second);
+}
+
+void range()
+{
+  for (auto& [key, value] : entries())
+    std::println("range ", size(key), " ", size(value), " ", value);
+}
+
+void condition()
+{
+  if (const auto& [first, second, third] = tuple(); size(third) > 0)
+    std::println("condition ", size(second), " ", size(third), " ", third);
+}
+
+void captured()
+{
+  auto [first, second] = pair();
+  auto f = [&](auto y) { return size(second) * 10 + i32(y); };
+  std::println("captured ", f(1), " ", first);
+}
