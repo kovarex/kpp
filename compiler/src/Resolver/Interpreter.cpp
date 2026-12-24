@@ -10454,6 +10454,12 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
   {
     if (const Ty* typed = substitute(t, *ctx.subst); typed && typed->kind == TyKind::Lambda)
       t = typed;
+    if (std::optional<Subst> own = lambdaInstanceSubst(t);
+        own && std::any_of(own->pairs.begin(), own->pairs.end(), [&](const Subst::Pair& p) { return ctx.subst->find(p.param) != p.type; }))
+    {
+      std::lock_guard lock(closureInstanceMutex);
+      closuresOfSeveral.insert(t);
+    }
     // One written outside any function with nothing in its brackets may become a pointer to function (constPointerTo): the
     // arguments of the instance it is made in, under which the code generator emits its call operator, as no function's
     // code does (emitOwnCallOperator: a class template's static constexpr member's lambda).
@@ -10499,6 +10505,19 @@ auto GlobalScope::Impl::noteClosureMaker(const LambdaExpr* l, const Ty* closure)
   maker.classType = run->classType ? types.unqualified(run->classType) : cls ? substitute(selfType(cls), *run->arguments) : nullptr;
   std::lock_guard lock(closureInstanceMutex);
   closureMakers.insert_or_assign(closure, std::move(maker));
+}
+
+auto GlobalScope::Impl::closureArguments(const Ty* closure) -> std::optional<Subst>
+{
+  const Ty* t = closure ? types.unqualified(types.stripRef(closure)) : nullptr;
+  if (!t || t->kind != TyKind::Lambda || !t->value)
+    return std::nullopt;
+  {
+    std::lock_guard lock(closureInstanceMutex);
+    if (closuresOfSeveral.contains(t))
+      return std::nullopt;
+  }
+  return lambdaInstanceSubst(t);
 }
 
 auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> LambdaExpr*
@@ -10566,11 +10585,12 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     run = body;
     useCopy(body); // (its errors count, as those of an instance's function do that a constant runs: ranBody)
   }
-  // One written in a template's instance, whoever calls it: that instance's arguments, for which an expansion's pattern in its
-  // body is typed element by element (constExpand). Until 2026-12-22 none, so `((r = kind(args)), ...)` in `[&] { ... }` called
-  // for every element what it calls for the last one, in constants alone.
-  else if (std::optional<Subst> around = lambdaInstanceSubst(closure.type ? types.stripRef(closure.type) : nullptr))
-    instance = std::move(*around);
+  // One written in a template's instance, whoever calls it: that instance's arguments, by which its body names the template's
+  // parameters (until 2026-12-23 a body that names one was no constant: `[] (i32 x) { return x + i32(sizeof(T)); }`), and for
+  // which an expansion's pattern in it is typed element by element (constExpand: until 2026-12-22 none, so
+  // `((r = kind(args)), ...)` in `[&] { ... }` called for every element what it calls for the last one, in constants alone).
+  else if (std::optional<Subst> written = closureArguments(closure.type))
+    instance = std::move(*written);
   for (const Subst::Pair& p : instance.pairs)
     if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
       instanceParams.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
