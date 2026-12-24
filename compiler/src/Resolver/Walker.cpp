@@ -18845,6 +18845,7 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
   const Subst* whole = activeSubst;
   const Subst* enclosing = expansionWhole;
   AroundPattern localsAround(*this, around ? around : whole);
+  const size_t classes = classesOfElements.size();
   Restore packsRestore(expandedPacks);
   expandedPacks = &packs;
   for (size_t i = 0; i < count; ++i)
@@ -18866,6 +18867,15 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
     expansionWhole = enclosing;
     activeSubst = whole;
   }
+  // In C++ the lambda of each element declares its own; here there is one, with the first element's members and size. (Until
+  // 2026-12-24 it was every element's without a word: `digits([] { struct Own { Ts x; }; return sizeof(Own); }()...)` of an i8,
+  // an i32 and an i64 was 111 for 148.)
+  if (count > 1 && !probing && !substituting)
+    for (size_t i = classes; i < classesOfElements.size(); ++i)
+      reportHere(classesOfElements[i]->token, impl.outer->writtenName(classesOfElements[i]) + " is declared in a lambda in the pattern of a `...`: " +
+                                                "one of its own for each element is not supported yet: declare it outside of the lambda");
+  if (count > 1 || expansionTrail.empty())
+    classesOfElements.resize(classes);
 }
 
 // Until 2026-12-24 every expansion outside the pattern emitted was typed for the element too: after `auto t =
@@ -25428,6 +25438,17 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       std::optional<ElementBinding> elementBinding;
       if (activeSubst && (own || elementPacks))
         elementBinding.emplace(*this, l, own);
+      if (activeSubst && !expansionTrail.empty())
+      {
+        Decl* first = nullptr;
+        forEachNode(l->body, [&](Node* n)
+        {
+          if (!first && (n->kind == NodeKind::EnumDecl || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)))
+            first = static_cast<Decl*>(n);
+        });
+        if (first && std::find(classesOfElements.begin(), classesOfElements.end(), first) == classesOfElements.end())
+          classesOfElements.push_back(first);
+      }
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
       if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
         elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
