@@ -47,7 +47,7 @@ files. `kpp query --help` lists the tools:
 
 Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers"). RULES are what `effects`,
 `callees`, `path` and `reach` take as known: `--assume`, `--as`, `--types`, `--types-under`, `--instantiation`,
-`--lambdas`, `--without-lambdas-passed-to`, `--cut` and `--cut-file` ("What can run"). These, `references`, `body`, `implementations`,
+`--lambdas`, `--without-lambdas-passed-to`, `--cut`, `--cut-file`, `--cut-call` and `--types-at` ("What can run"). These, `references`, `body`, `implementations`,
 `outline`, `owners`, `changed` and `graph` answer `--format jsonl` with an object a line ("Records"; `path` does not).
 `body --only function` (`class`, `variable`) refuses a name, a place too, that is anything else.
 
@@ -189,19 +189,30 @@ hold the same object is asked of that start and of `owners`.
   the whole object.
 - `--types CLASS,CLASS...`: the objects there are, exactly of these classes (`+CLASS`: of it or any derived from it). A
   virtual call and a `delete` run what an object of one of them would; `--types-under BASE,BASE...`: only where the
-  object's static class is one of these or derives from one, any other call running every override. A call none can receive is listed.
+  object's static class is one of these or derives from one, any other call running every override but those of the
+  classes under them that are none of the classes given (no object of such a class is there to receive it). A call none
+  can receive is listed.
 - `--instantiation T=Inserter`: a template function's instances with that argument alone.
 - `--lambdas`: a lambda is a function of its own, `FUNCTION::lambda#N` (the Nth written in it), listed with where it goes
   (`passed to Pass::defer (argument 1)`, `stored in this.onDone`, `called here`, `returned`). A call through a
   `std::Function` or a function pointer then also runs the lambdas and functions the program is known to put into that
   variable, through parameters, assignments and lists; it stays among the calls that cannot be followed, as there may be
-  others.
+  others. A template's variable is each instance's own: a parameter that holds a function pointer in one instance and a
+  `std::Function` in another has, in each, what the program puts into that instance's (two calls that make the same
+  instance share it).
 - `--without-lambdas-passed-to NAME,NAME...`: a lambda written as an argument of these functions is not followed (it runs
   later); the answer counts them.
-- `--cut WHAT`, `--cut-file FILE` (one a line, `#` before a comment): functions that are listed (by `effects` after its
+- `--cut WHAT`, `--cut-file FILE` (one a line; a `#` at a line's start or after a space starts a comment, so a lambda's
+  id, `update::lambda#1`, is none): functions that are listed (by `effects` after its
   writes, as `functions cut, not entered`) and not entered, by name,
   by a pattern (`*::getDump`) or by a path (`src/Gui/`). A comma inside parentheses is an id's own (`Ledger::add(i32, i32)`),
   and an operator's `/` and `*` are its name (`Ratio::operator/`).
+- `--cut-call "CALLER -> CALLEE"`: the calls of the callee in the caller's code are left out, and no other caller's. Each
+  side is a name, a pattern or a path, as `--cut`'s; a lambda is named by its id (`update::lambda#1`, `update::lambda*`).
+- `--types-at "CALLER -> BASE::FUNCTION = CLASS,CLASS..."`: the virtual calls of that function in the caller's code run
+  what objects of these classes would, and nothing else.
+  Both are lines of a `--cut-file` too (a line with ` -> `). The answer says how many calls each rule was about, and names
+  a rule that was about none.
 
 `reach NAME...` gives every function that any of the names can run, by depth, each with the call that reached it first;
 `--effects` its writes too, and those of the functions named (`--reads`: and reads).
@@ -363,12 +374,14 @@ a declaration's stable id, `file`, `line` and `column` a place:
 
 - `function` (`effects`, `callees`, `reach`, `graph`): `id`, `name`, `kind` (`lambda` with `in` too), `file`, `line`,
   `endLine`, `depth`, `from` (the caller that reached it first), `cut`, `body` false for one without a body here,
-  `builtin` for one no file declares. A template's instances are one function: a chain of `from` may join two of them,
-  so ask `path` for a chain that runs
+  `builtin` for one no file declares, `instances` (a walk's): the instances of a template it was read as, each by its
+  arguments (`F = Order::lambda, It = Item*`), absent where it is no template's or was read as all of them. A template's
+  instances are one function: a chain of `from` may join two of them; the `call` records keep them apart
 - `call` (`callees`, `graph`): `from`, `to`, its place, `how` (`call`, `operator`, `construction`, `conversion`,
   `destruction`, `lambda`, `stored`, `named` for a function named without a call), `overrides`, `deletes`,
   `receiverClass` (the object's static class), `object` (its path) and `root` (`this`, `parameter`, `local`, `global`,
-  `thread_local`, `result`, `other`), `goes` (a lambda's)
+  `thread_local`, `result`, `other`), `goes` (a lambda's); in a walk's, `fromInstance` (the instance of `from` whose code
+  has the call) and `instance` (the one of `to` it runs), each absent for every instance
 - `write`, `read` (`effects`, `reach --effects`, `graph`): `in`, `variable`, `storage` (`member`, `static`, `global`,
   `thread_local`), its place, `path` and `root`
 - `unfollowed`: `in`, its place, `why`: `function value` (a call through one), `untyped` (a place whose types are not
@@ -463,8 +476,8 @@ an input, each variable of it, as for a build: a query from another environment 
 --mcp`) is checked again, and when that check finds no file changed, the program and its indexes are kept too.
 
 The first query of a program checks all of it (a program of a million lines: up to a minute); each next one checks
-only what changed since. The server exits after an idle hour, as a build's does (`kpp --stop-all-servers` ends it at
-once). With `--no-server`, or when no server can be reached (the client says why), the query checks the program in
+only what changed since. The server exits after an idle hour, as a build's does (`kpp --stop-server` in the project's
+folder ends it at once, with the project's other servers; `kpp --stop-all-servers` every project's). With `--no-server`, or when no server can be reached (the client says why), the query checks the program in
 its own process.
 
 ## For an agent: kpp --mcp

@@ -6298,19 +6298,27 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     Queries q{server, program, folder};
     bool records = text("format") == "jsonl";
     size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" || tool == "tests" ? 50 : tool == "body" ? 400 : 200)));
-    // The queries that walk the calls, and every answer as records: one of them for each name, with the request's rules.
+    // The queries that walk the calls, and every answer as records: one of them for each name, with the request's rules,
+    // which are read once (an assumption's names are looked up in the whole program).
+    std::optional<CallQueries> taken;
+    std::string takenWrong;
     auto calls = [&](std::string& wrong)
     {
-      CallQueries c(q);
-      c.asked.limit = limit;
-      c.asked.records = records;
-      c.asked.walks = tool != "references";
-      c.asked.reads = args["reads"].boolean;
-      c.asked.functions = args["functions"].boolean;
-      c.asked.effects = args["effects"].boolean;
-      c.asked.depth = number("depth", tool == "callees" ? 1 : -1);
-      c.take(args, wrong);
-      return c;
+      if (!taken)
+      {
+        CallQueries c(q);
+        c.asked.limit = limit;
+        c.asked.records = records;
+        c.asked.walks = tool != "references";
+        c.asked.reads = args["reads"].boolean;
+        c.asked.functions = args["functions"].boolean;
+        c.asked.effects = args["effects"].boolean;
+        c.asked.depth = number("depth", tool == "callees" ? 1 : -1);
+        c.take(args, takenWrong);
+        taken.emplace(std::move(c));
+      }
+      wrong = takenWrong;
+      return *taken;
     };
     if (tool == "reach" || tool == "graph" || tool == "changed")
     {

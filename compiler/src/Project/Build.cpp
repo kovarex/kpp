@@ -845,7 +845,7 @@ namespace projects
     Cleaned cleaned;
     fs::path exe = exeOf(root, p, request);
     std::string key = host::pathKey(exe);
-    cleaned.server = !stopServers([&](const std::vector<std::string>& args)
+    cleaned.server = !stopServers([&](const std::vector<std::string>& args, const std::string&)
                       {
                         for (size_t i = 0; i + 1 < args.size(); ++i)
                           if (args[i] == "--exe" && host::pathKey(fs::path(args[i + 1])) == key)
@@ -931,7 +931,13 @@ namespace projects
       // the server of a cell built with options of its own, a --verbose build's, kept running)
       std::string buildFile = lower((root / "build.kpp").string()),
                   buildDirectory = lower((root / "build").string() + char(fs::path::preferred_separator));
-      for (const std::vector<std::string>& args : stopServers([&](const std::vector<std::string>& args)
+      // (the server that answers `kpp query` and `kpp --mcp` runs in the project's folder with a cell's options alone: it
+      // checks the program and builds nothing, and holds as much memory as a cell's)
+      auto answersQueries = [](const std::vector<std::string>& args)
+      {
+        return args.size() >= 2 && args[0] == "--configuration" && std::find(args.begin(), args.end(), "--exe") == args.end();
+      };
+      for (const std::vector<std::string>& args : stopServers([&](const std::vector<std::string>& args, const std::string& directory)
            {
              for (const std::string& argument : args)
              {
@@ -939,15 +945,20 @@ namespace projects
                if (a == buildFile || a.compare(0, buildDirectory.size(), buildDirectory) == 0)
                  return true;
              }
-             return false;
+             return answersQueries(args) && lower(fs::path(directory).lexically_normal().make_preferred().string()) == lower(root.string());
            }))
       {
-        // Which one it was: its --exe (or build.kpp's description), and the options by which its
+        // Which one it was: its --exe (or build.kpp's description, or the code queries'), and the options by which its
         // arguments differ from the cell's own today (kpp's --verbose is kpp without --quiet).
         std::string what = "build.kpp's description", options;
         for (size_t i = 0; i + 1 < args.size(); ++i)
           if (args[i] == "--exe")
             what = args[i + 1];
+        if (answersQueries(args))
+        {
+          stopped.push_back("its code queries (kpp query, " + args[1] + ")");
+          continue;
+        }
         auto own = commands.find(what);
         if (own != commands.end())
         {

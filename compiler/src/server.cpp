@@ -2573,7 +2573,7 @@ int stopAllServers()
   return 0;
 }
 
-std::vector<std::vector<std::string>> stopServers(const std::function<bool(const std::vector<std::string>& args)>& whose)
+std::vector<std::vector<std::string>> stopServers(const std::function<bool(const std::vector<std::string>& args, const std::string& directory)>& whose)
 {
   std::vector<std::vector<std::string>> stopped;
   std::vector<std::string> keys;
@@ -2601,7 +2601,7 @@ std::vector<std::vector<std::string>> stopServers(const std::function<bool(const
     std::vector<std::string> args;
     if (!readRecord(key, directory, args))
       continue;
-    if (whose(args) && stopKey(key))
+    if (whose(args, directory) && stopKey(key))
       stopped.push_back(std::move(args));
   }
   return stopped;

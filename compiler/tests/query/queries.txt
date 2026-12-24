@@ -312,6 +312,26 @@ effects Laboratory::update --cut "Pass::*,std::*"
 effects countsBoth
 # A class template whose base is its parameter overrides where an instance of it derives.
 callees changeIt
+# What a walk must not reach (Reached.kpp): a cast down to a reference makes no object; a function's value called in a template
+# is its instance's (two functions given to std::sort; a class template that keeps a lambda in one instance and a std::Function
+# in another); a list assigned to a tuple and a class template's `= default` copy run their own instance's constructors; a
+# call through a base the classes given say nothing of runs no override of a class they leave out.
+callees noPacks --sites
+path sortNamed byName
+path sortNamed bySize
+callees AtEnd::~AtEnd endsCounted --lambdas --depth 2 --cut "std::*"
+path clampBoth Stamp::Stamp
+callees clampBoth copyStamps --depth 3 --cut "std::forward,std::TupleLeaf::*,std::Tuple::get*"
+callees passNotice --types Welder --types-under Robot
+# A rule about one caller: its calls of a function left out, its virtual calls kept to some classes; in a cut file, where a
+# lambda's id is no comment; a rule that is about no call is said. The records of a walk keep a template's instances apart.
+callees Laboratory::update --depth 2 --cut-call "Laboratory::update -> Machine::stop" --cut "Pass::*"
+callees Factory::run --types-at "Factory::run -> Machine::update = Miner"
+reach Factory::run --lambdas --cut-file edits/cuts.txt --cut "std::*"
+callees Factory::run --cut-call "Factory::watch -> showAlert" --types-at "Factory::run -> Machine::work = Miner"
+callees Factory::run --cut-call "Factory::run showAlert"
+callees Factory::run --types-at "Factory::run -> Machine::update"
+callees sortNamed --depth 3 --format jsonl --cut "std::String::*,std::Vector::*,std::move,std::swap,std::heap*,std::moveMedian*,std::partition*"
 # A lambda written in a lambda that no function holds.
 callees runsLater --lambdas --depth 3 --cut "std::*"
 callees Passes::mustWait --instantiation T=Nothing

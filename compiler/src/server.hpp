@@ -35,7 +35,7 @@ int stopAllServers();
 // Stops every running server, of any arguments, whose arguments whose accepts (the client that
 // starts a server keeps them in %TEMP%\kpp-server\KEY.args), and returns the arguments of each one
 // it stopped. A record whose server has ended is removed.
-std::vector<std::vector<std::string>> stopServers(const std::function<bool(const std::vector<std::string>& args)>& whose);
+std::vector<std::vector<std::string>> stopServers(const std::function<bool(const std::vector<std::string>& args, const std::string& directory)>& whose);
 
 // Called by the build when it is done and only freeing what it built is left: a process exits on
 // the spot (freeing costs seconds), a server answers its client first and frees afterwards.

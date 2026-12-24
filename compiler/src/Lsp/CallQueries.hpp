@@ -46,6 +46,7 @@ struct CallQueries
     // object's classes apart, so that a chain is of calls that follow one another), and the unit of theirs reached.
     std::unordered_map<Unit, std::pair<Unit, CallGraph::Call>, CallGraph::UnitHash> cameBy;
     Unit hit;
+    std::unordered_map<Node, std::vector<Unit>, NodeHash> readAs; // the units read of each node: a template's instances
   };
 
   // What a query asks beside the names: its parameters.
@@ -67,8 +68,39 @@ struct CallQueries
   std::string of;       // the name a record answers, when the query has several
   std::unordered_set<Decl*> cutFunctions;
   std::vector<std::string> cutPatterns, cutPaths;
+  std::unordered_map<const void*, std::string> instanceTexts;
+
+  // Which functions a rule about one caller's calls names: those of a name, a pattern's (`*`), or a path's (`/`).
+  struct Named
+  {
+    std::string text;
+    std::unordered_set<Decl*> functions;
+  };
+
+  // `--cut-call "CALLER -> CALLEE"`: the caller's calls of the callee are left out, which other callers' are not.
+  // `--types-at "CALLER -> BASE::FUNCTION = CLASS,CLASS"`: the caller's virtual calls of the function run those classes'
+  // functions alone.
+  struct CallRule
+  {
+    std::string text;
+    Named caller, callee;
+    bool types = false;
+    std::vector<ClassDecl*> receivers;
+    size_t met = 0; // how many calls it was about
+  };
+  std::vector<CallRule> callRules;
 
   explicit CallQueries(Queries& q) : q(q), server(q.server), program(q.program) {}
+
+  // The graph a walk reads with: the request's, made by its first name (every name's rules are the request's).
+  CallGraph& walkGraph()
+  {
+    if (!this->q.walkGraph)
+      this->q.walkGraph = std::make_shared<CallGraph>(this->server, this->program, this->rules);
+    for (Assumption& a : this->q.walkGraph->rules.assumptions)
+      a.met = 0;
+    return *this->q.walkGraph;
+  }
 
   // ---- names, places, records ----
 
@@ -540,11 +572,27 @@ struct CallQueries
       {
         size_t end = std::min(text.find('\n', from), text.size());
         std::string line = text.substr(from, end - from);
-        if (std::string name = trimmed(line.substr(0, line.find('#'))); !name.empty())
+        // (a comment's `#` starts the line or follows a space: a lambda's id has one of its own, `update::lambda#1`)
+        size_t comment = line.find('#');
+        while (comment != std::string::npos && comment > 0 && line[comment - 1] != ' ' && line[comment - 1] != '\t')
+          comment = line.find('#', comment + 1);
+        // (a line with ` -> ` is a rule about one caller: with ` = ` its receivers, else a call cut)
+        if (std::string name = trimmed(line.substr(0, comment)); name.find(" -> ") != std::string::npos)
+        {
+          if (!this->callRule(name, name.find(" = ") != std::string::npos, error))
+            return false;
+        }
+        else if (!name.empty())
           cuts.push_back(name);
         from = end + 1;
       }
     }
+    for (const std::string& text : strings(args["cutCall"]))
+      if (!this->callRule(text, false, error))
+        return false;
+    for (const std::string& text : strings(args["typesAt"]))
+      if (!this->callRule(text, true, error))
+        return false;
     // (an operator's own `/` and `*` make its name no path and no pattern)
     auto has = [](const std::string& name, char c)
     {
@@ -554,7 +602,7 @@ struct CallQueries
     for (const std::string& name : cuts)
       if (has(name, '/'))
         this->cutPaths.push_back(name);
-      else if (has(name, '*'))
+      else if (has(name, '*') || name.find("::lambda#") != std::string::npos) // (a lambda's id is no declaration's name)
         this->cutPatterns.push_back(name);
       else
       {
@@ -564,6 +612,96 @@ struct CallQueries
         this->cutFunctions.insert(found.begin(), found.end());
       }
     return true;
+  }
+
+  // An operator's own `/` and `*` make its name no path and no pattern.
+  static bool hasOutsideOperator(const std::string& name, char c) { return name.substr(0, name.rfind("operator")).find(c) != std::string::npos; }
+
+  bool named(const char* what, const std::string& text, Named& out, std::string& error)
+  {
+    out.text = text;
+    // (a lambda is named by its id, which no declaration has: `update::lambda#1`)
+    if (hasOutsideOperator(text, '/') || hasOutsideOperator(text, '*') || text.find("::lambda#") != std::string::npos)
+      return true;
+    std::vector<Decl*> found = this->meant(what, text, false, error);
+    out.functions.insert(found.begin(), found.end());
+    return !found.empty();
+  }
+
+  bool fits(const Named& named, const Node& n)
+  {
+    if (n.lambda == CallGraph::NO_LAMBDA && named.functions.count(n.function))
+      return true;
+    if (!named.functions.empty())
+      return false;
+    if (hasOutsideOperator(named.text, '/'))
+      return Queries::hasTokens(n.function) && isUnder(this->q.pathOf(this->codeFile(n.function)), named.text);
+    return matches(this->title(n), named.text);
+  }
+
+  // `CALLER -> CALLEE`, or (types) `CALLER -> BASE::FUNCTION = CLASS,CLASS`.
+  bool callRule(const std::string& text, bool types, std::string& error)
+  {
+    const char* what = types ? "typesAt" : "cutCall";
+    const size_t arrow = text.find(" -> "), equal = types ? text.find(" = ", arrow == std::string::npos ? 0 : arrow) : std::string::npos;
+    CallRule rule;
+    rule.text = text;
+    rule.types = types;
+    const std::string caller = arrow == std::string::npos ? std::string() : trimmed(text.substr(0, arrow));
+    const std::string callee = arrow == std::string::npos ? std::string() : trimmed(text.substr(arrow + 4, equal == std::string::npos ? std::string::npos : equal - arrow - 4));
+    if (caller.empty() || callee.empty() || (types && equal == std::string::npos))
+    {
+      error = std::string(what) + (types ? ": a caller, a virtual function and its receivers' classes, `Inserter::update -> Entity::onMoved = Inserter,Loader`, not " : ": a caller and what it calls, `Inserter::update -> Entity::dump`, not ") + text;
+      return false;
+    }
+    if (!this->named(what, caller, rule.caller, error) || !this->named(what, callee, rule.callee, error))
+      return false;
+    if (types)
+    {
+      if (rule.callee.functions.empty())
+      {
+        error = "typesAt: " + callee + " names no function: the virtual function called is given by its name";
+        return false;
+      }
+      for (const std::string& name : listed(Json(text.substr(equal + 3))))
+        if (ClassDecl* c = this->classMeant("typesAt", name, error))
+          rule.receivers.push_back(c);
+        else
+          return false;
+    }
+    this->callRules.push_back(std::move(rule));
+    return true;
+  }
+
+  // The rules about one caller, on what its code was found to call.
+  void applyCallRules(CallGraph& graph, const Node& node, CallGraph::Found& found)
+  {
+    for (CallRule& rule : this->callRules)
+    {
+      if (!this->fits(rule.caller, node))
+        continue;
+      if (!rule.types)
+      {
+        rule.met += std::erase_if(found.calls, [&](const CallGraph::Call& c) { return this->fits(rule.callee, nodeOf(c.unit)); });
+        continue;
+      }
+      std::unordered_set<Decl*> called, kept;
+      for (Decl* f : rule.callee.functions)
+      {
+        f = graph.canonical(f);
+        called.insert(f);
+        for (ClassDecl* c : rule.receivers)
+          if (Decl* runs = graph.finalOverrider(c, static_cast<FunctionDecl*>(f)))
+            kept.insert(runs);
+      }
+      std::erase_if(found.calls, [&](const CallGraph::Call& c)
+      {
+        if (!c.dispatched || !called.count(c.overrides ? c.overrides : c.unit.function))
+          return false;
+        ++rule.met;
+        return kept.count(c.unit.function) == 0;
+      });
+    }
   }
 
   // Whether a name matches a pattern whose `*` is any text.
@@ -595,6 +733,15 @@ struct CallQueries
     if (this->cutPatterns.empty())
       return false;
     std::string name = this->qualified(f);
+    return std::any_of(this->cutPatterns.begin(), this->cutPatterns.end(), [&](const std::string& p) { return matches(name, p); });
+  }
+
+  // A lambda cut by its own id (`update::lambda#1`) or a pattern of it (`update::lambda*`); its function's cut is its own too.
+  bool isCutLambda(const Node& n)
+  {
+    if (this->cutPatterns.empty())
+      return false;
+    std::string name = this->title(n);
     return std::any_of(this->cutPatterns.begin(), this->cutPatterns.end(), [&](const std::string& p) { return matches(name, p); });
   }
 
@@ -666,14 +813,14 @@ struct CallQueries
   }
 
   // The functions reached from some through the calls that can be followed, breadth first, each with the call that reached
-  // it first; it ends where one of until is reached, when given. onRead(node, depth, found) for each code read.
+  // it first; it ends where one of until is reached, when given. onRead(unit, node, depth, found) for each code read.
   template<class OnRead>
   Walk walk(CallGraph& graph, const std::vector<Unit>& from, int64_t maxDepth, const std::unordered_set<Decl*>* until, OnRead&& onRead)
   {
     Walk walk;
     std::deque<std::pair<Unit, int64_t>> pending;
     std::unordered_set<Unit, CallGraph::UnitHash> visited;
-    std::unordered_map<Decl*, bool> cuts;
+    std::unordered_map<Node, bool, NodeHash> cuts;
     std::unordered_set<const Decl*> assumed;
     for (const Assumption& a : this->rules.assumptions)
       if (a.chain.back()->kind == NodeKind::VariableDecl)
@@ -712,7 +859,9 @@ struct CallQueries
         continue;
       }
       walk.lambdasLeftOut += found.lambdasLeftOut;
-      onRead(node, depth, found);
+      walk.readAs[node].push_back(unit);
+      this->applyCallRules(graph, node, found);
+      onRead(unit, node, depth, found);
       for (const CallGraph::Access& a : found.accesses)
         if (a.write && assumed.count(a.variable))
           for (const Assumption& x : this->rules.assumptions)
@@ -732,11 +881,11 @@ struct CallQueries
         if (!visited.insert(c.unit).second)
           continue;
         // (every instance on any object: what a narrower one does is in it)
-        if ((c.unit.as || c.unit.code) && visited.count(Unit{c.unit.function, c.unit.lambda}))
+        if ((c.unit.as || c.unit.code || c.unit.object) && visited.count(Unit{c.unit.function, c.unit.lambda}))
           continue;
-        auto [cut, asked] = cuts.emplace(callee.function, false);
+        auto [cut, asked] = cuts.emplace(callee, false);
         if (asked && (!this->cutFunctions.empty() || !this->cutPatterns.empty() || !this->cutPaths.empty()))
-          cut->second = this->isCut(callee.function);
+          cut->second = this->isCut(callee.function) || (callee.lambda != CallGraph::NO_LAMBDA && this->isCutLambda(callee));
         if (!known)
         {
           Step step{node, c, depth + 1};
@@ -805,6 +954,9 @@ struct CallQueries
       out.push_back("`" + text + "` is assumed throughout, and code reached writes it: " + place);
     if (walk.lambdasLeftOut)
       out.push_back(std::to_string(walk.lambdasLeftOut) + (walk.lambdasLeftOut == 1 ? " lambda is" : " lambdas are") + " left out, passed to the functions given");
+    for (const CallRule& rule : this->callRules)
+      out.push_back(rule.met == 0 ? "no call reached is one of `" + rule.text + "`: the rule left nothing out"
+                                  : "`" + rule.text + "`: " + std::to_string(rule.met) + (rule.met == 1 ? " call" : " calls") + (rule.types ? " kept to its classes" : " left out"));
     return out;
   }
 
@@ -841,10 +993,33 @@ struct CallQueries
     return " (" + text + "; the destructors it runs too)";
   }
 
-  void putCall(const Node& from, const CallGraph::Call& c, int64_t depth)
+  // What says which instance of a template a unit is: its copy of the code, or its class's instance. Null: every one.
+  static const void* instanceOf(const Unit& u) { return u.code ? static_cast<const void*>(u.code) : static_cast<const void*>(u.object); }
+
+  // An instance as records name it: its template's and its class's arguments (`F = Order::lambda, It = Item*`), a class's
+  // instance by its type.
+  const std::string& instanceText(const Unit& u)
+  {
+    auto [it, fresh] = this->instanceTexts.try_emplace(instanceOf(u));
+    if (fresh && u.code && this->q.walkGraph)
+    {
+      if (const CallGraph::Instance* i = this->q.walkGraph->instanceOf(u.function, u.code))
+        it->second = this->q.walkGraph->argumentsText(*i);
+    }
+    else if (fresh && u.object)
+      it->second = this->q.typeText(u.object);
+    return it->second;
+  }
+
+  // from: the unit whose code has the call, when the records keep a template's instances apart.
+  void putCall(const Node& from, const CallGraph::Call& c, int64_t depth, const Unit* fromUnit = nullptr)
   {
     Json r = this->record("call");
     r.set("from", this->idOf(from)).set("to", this->idOf(nodeOf(c.unit))).set("how", CallGraph::howWord(c.how));
+    if (fromUnit && instanceOf(*fromUnit) && !this->instanceText(*fromUnit).empty())
+      r.set("fromInstance", this->instanceText(*fromUnit));
+    if (fromUnit && instanceOf(c.unit) && !this->instanceText(c.unit).empty())
+      r.set("instance", this->instanceText(c.unit));
     this->setPlace(r, c.file, c.token);
     if (depth >= 0)
       r.set("depth", depth);
@@ -871,11 +1046,24 @@ struct CallQueries
     this->put(r);
   }
 
-  void putFunction(const Node& n, const Step& step)
+  // readAs: the units read of it; its instances, when it was read as some of a template's and never as all of them.
+  void putFunction(const Node& n, const Step& step, const std::vector<Unit>* readAs = nullptr)
   {
     Json r = this->record("function");
     this->setNode(r, n);
     r.set("depth", step.depth);
+    if (readAs && !readAs->empty() && std::all_of(readAs->begin(), readAs->end(), [](const Unit& u) { return instanceOf(u) != nullptr; }))
+    {
+      std::set<std::string> texts;
+      for (const Unit& u : *readAs)
+        if (!this->instanceText(u).empty())
+          texts.insert(this->instanceText(u));
+      Json list = Json::array();
+      for (const std::string& t : texts)
+        list.push(t);
+      if (!texts.empty())
+        r.set("instances", std::move(list));
+    }
     if (step.by.function)
       r.set("from", this->idOf(step.by));
     if (step.cut)
@@ -892,7 +1080,7 @@ struct CallQueries
     std::vector<Decl*> found = this->q.functionsNamed("effects", name, line, error);
     if (found.empty())
       return std::string();
-    CallGraph graph(this->server, this->program, this->rules);
+    CallGraph& graph = this->walkGraph();
     graph.wantsPaths = this->rules.sites || this->asked.records;
     std::vector<Unit> roots;
     if (!this->rootsOf(graph, found, roots, error))
@@ -908,7 +1096,7 @@ struct CallQueries
     };
     std::unordered_map<Decl*, Effect> effects;
     std::set<std::tuple<Decl*, const ParsedFile*, uint32_t, bool, std::string>> listedSites;
-    Walk walk = this->walk(graph, roots, this->asked.depth, nullptr, [&](const Node& node, int64_t, const CallGraph::Found& read)
+    Walk walk = this->walk(graph, roots, this->asked.depth, nullptr, [&](const Unit&, const Node& node, int64_t, const CallGraph::Found& read)
     {
       for (const CallGraph::Access& a : read.accesses)
       {
@@ -1080,23 +1268,25 @@ struct CallQueries
   // The functions some call, to a depth, each once by depth, or (sites) each call. what: what the answer says they do.
   std::string called(const std::vector<Decl*>& found, const std::string& title, bool everything, std::string& error)
   {
-    CallGraph graph(this->server, this->program, this->rules);
+    CallGraph& graph = this->walkGraph();
     graph.wantsPaths = this->rules.sites || this->asked.records;
     std::vector<Unit> roots;
     if (!this->rootsOf(graph, found, roots, error))
       return std::string();
     int64_t maxDepth = this->asked.depth;
-    std::vector<std::tuple<Node, CallGraph::Call, int64_t>> sites;
+    std::vector<std::tuple<Unit, CallGraph::Call, int64_t>> sites;
     std::unordered_map<Node, std::vector<CallGraph::Access>, NodeHash> accesses;
     bool each = this->rules.sites || (this->asked.records && !everything);
     graph.rules.sites = graph.rules.sites || each; // (records give every call, not a callee's first)
-    std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, int, std::string>> listedSites;
-    Walk walk = this->walk(graph, roots, maxDepth, nullptr, [&](const Node& node, int64_t depth, const CallGraph::Found& read)
+    // (records say each instance's calls, by the instance of what is called: a text's line is of them all)
+    std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, int, std::string, const void*, const void*>> listedSites;
+    Walk walk = this->walk(graph, roots, maxDepth, nullptr, [&](const Unit& unit, const Node& node, int64_t depth, const CallGraph::Found& read)
     {
       if (each && (maxDepth < 0 || depth < maxDepth))
         for (const CallGraph::Call& c : read.calls)
-          if (listedSites.insert({c.unit.function, c.unit.lambda, c.file, c.token, int(c.how), c.object.text}).second)
-            sites.push_back({node, c, depth + 1});
+          if (listedSites.insert({c.unit.function, c.unit.lambda, c.file, c.token, int(c.how), c.object.text, this->asked.records ? instanceOf(unit) : nullptr,
+                                  this->asked.records ? instanceOf(c.unit) : nullptr}).second)
+            sites.push_back({unit, c, depth + 1});
       if (this->asked.effects)
         for (const CallGraph::Access& a : read.accesses)
           if (a.write || this->asked.reads)
@@ -1110,12 +1300,12 @@ struct CallQueries
     {
       for (const Node& n : walk.order)
       {
-        this->putFunction(n, walk.steps[n]);
+        this->putFunction(n, walk.steps[n], &walk.readAs[n]);
         for (const CallGraph::Access& a : accesses[n])
           this->putAccess(n, a);
       }
       for (const auto& [in, c, depth] : sites)
-        this->putCall(in, c, depth);
+        this->putCall(nodeOf(in), c, depth, &in);
       this->putEnd(graph, walk);
       return this->out;
     }
@@ -1140,7 +1330,7 @@ struct CallQueries
     }
     for (const auto& [in, c, depth] : sites)
       byDepth[depth].push_back(this->title(nodeOf(c.unit)) + "  " + this->placeOf(nodeOf(c.unit)) +
-                               this->calledText(c, depth > 1 ? this->title(in) : std::string(), walk.steps[nodeOf(c.unit)].body) + (walk.steps[nodeOf(c.unit)].cut ? "  cut" : ""));
+                               this->calledText(c, depth > 1 ? this->title(nodeOf(in)) : std::string(), walk.steps[nodeOf(c.unit)].body) + (walk.steps[nodeOf(c.unit)].cut ? "  cut" : ""));
     std::string text = title + (everything ? " can run " : " calls ") + std::to_string(count) + (count == 1 ? " function" : " functions") +
                        (this->rules.sites ? " at " + std::to_string(sites.size()) + (sites.size() == 1 ? " place" : " places") : std::string()) +
                        (maxDepth == 1 ? " in its own code" : maxDepth >= 0 ? " through " + std::to_string(maxDepth) + " calls or fewer" : " at any depth") + this->ruleWords();
@@ -1276,7 +1466,7 @@ struct CallQueries
     std::vector<Decl*> b = this->q.functionsNamed("path", to, toLine, error);
     if (b.empty())
       return std::string();
-    CallGraph graph(this->server, this->program, this->rules);
+    CallGraph& graph = this->walkGraph();
     std::unordered_set<Decl*> targets;
     for (Decl* d : b)
       targets.insert(graph.canonical(d));
@@ -1287,7 +1477,7 @@ struct CallQueries
     std::vector<Unit> roots;
     if (!this->rootsOf(graph, a, roots, error))
       return std::string();
-    Walk walk = this->walk(graph, roots, -1, &targets, [](const Node&, int64_t, const CallGraph::Found&) {});
+    Walk walk = this->walk(graph, roots, -1, &targets, [](const Unit&, const Node&, int64_t, const CallGraph::Found&) {});
     if (!walk.hit.function)
     {
       size_t reached = walk.order.size() - std::min(walk.order.size(), a.size());
