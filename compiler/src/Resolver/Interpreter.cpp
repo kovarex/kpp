@@ -1250,6 +1250,12 @@ auto GlobalScope::Impl::constGlobalValues() -> std::map<std::pair<Decl*, std::ve
   return values;
 }
 
+auto GlobalScope::Impl::constClosureMakers() -> std::unordered_map<const Ty*, LambdaExpr*>&
+{
+  static thread_local std::unordered_map<const Ty*, LambdaExpr*> makers;
+  return makers;
+}
+
 auto GlobalScope::Impl::constNamedReturns() -> std::unordered_map<const Stmt*, VariableDecl*>&
 {
   static thread_local std::unordered_map<const Stmt*, VariableDecl*> candidates;
@@ -10502,6 +10508,8 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
     else if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty())
       noteClosureMaker(l, t);
   }
+  if (lambdaOf(t) != l)
+    constClosureMakers()[t] = l;
   return ConstValue::object(t, std::move(parts));
 }
 
@@ -10573,7 +10581,13 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // body ran, whose names name nothing: `[&](i64 v) { return v + base; }` captured nothing there where the copy's closure
   // held `base`, and was no constant (a compile server's build, whose earlier walk had typed the function, printed the
   // value), and a lambda written in such a body had no type to be made with.
-  if (!l->ty)
+  // So does a constant's copy's, which is written in no function: `constexpr i32 TWICE = TOTAL * 2;` of a TOTAL whose lambda
+  // calls one of its own. Until 2026-12-23 the plain one ran, which the walk had not typed yet where TWICE is written above TOTAL
+  // ("the constexpr variable TWICE is no constant"), nor, in about one clean build of 20, where another file's walk types it (spec
+  // language/constant_written_above_one_whose_lambda_calls_its_own).
+  if (auto made = constClosureMakers().find(closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr); made != constClosureMakers().end())
+    l = made->second;
+  else if (!l->ty)
     if (LambdaExpr* typed = constTypedCopyOf(l, closure.type))
       l = typed;
   std::vector<ConstCapture> captures;

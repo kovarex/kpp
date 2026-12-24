@@ -3164,7 +3164,11 @@
     }
     RecordInto into(&record->deps); // what typing the copy reads is its own
     OwnBudget budget;
-    OrdinaryLayout ordinary; // (whoever asks first, a static_assert too: the copy is everyone's)
+    // Whoever asks first, a static_assert too: the copy is everyone's. (One typed as a static_assert measures, which leaves a class's size
+    // to the code generator, had `u8 bytes[sizeof(Data)]` of the constant's lambda "an array without a length": spec
+    // language/static_assert_on_a_constant_that_measures_a_class_in_its_lambda; and the code generator's own layouts, which it lends its
+    // evaluations, are in no record: spec kpp/server_constant_that_measures_a_class_in_its_lambda_follows_an_edit.)
+    OrdinaryLayout ordinary;
     if (key->kind == NodeKind::VariableDecl && !s.empty())
     {
       typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);

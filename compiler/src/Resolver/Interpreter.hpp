@@ -257,6 +257,9 @@
   // body: cleared with the evaluation, as a compile server's next build may put another body at the
   // same address.
   static std::unordered_map<const Stmt*, VariableDecl*>& constNamedReturns();
+  // The lambdas that made an evaluation's closures, where a closure's type names another one (lambdaOf): a constant's copy keeps the
+  // types that the file's walk gives its lambdas (constWalkedCopy). Cleared with the evaluation, as those.
+  static std::unordered_map<const Ty*, LambdaExpr*>& constClosureMakers();
   // The class and closure layouts an evaluation computed (byteLayoutOf), by type: a class nested in others' layouts
   // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
   // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
@@ -279,6 +282,7 @@
     constStatics().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
+    constClosureMakers().clear();
     constAutomaticNamed() = false;
     constMadeApart() = false;
     byteLayouts().clear();

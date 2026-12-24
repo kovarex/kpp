@@ -1,0 +1,43 @@
+// spec: a constant may read one written below it whose lambda calls a lambda of its own, by copy, by reference and
+// spec: through a function template. (Until 2026-12-23 "the constexpr variable TWICE is no constant: the compiler
+// spec: cannot evaluate `f()`" where the constant read is written below, and in about one build of 20 where it is
+// spec: another file's.)
+constexpr i32 TWICE = TOTAL * 2;
+constexpr i32 AGAIN = OTHER * 2;
+constexpr i32 LAST = NESTED + 1;
+
+template<typename F>
+constexpr i32 apply(const F& f) { return f() + 100; }
+
+constexpr i32 TOTAL = []
+{
+  i32 a = 1;
+  i32 b = 2;
+  auto f = [=] { return a + b; };
+  return f();
+}();
+
+constexpr i32 OTHER = []
+{
+  i32 a = 1;
+  i32 b = 2;
+  auto f = [&] { return a + b; };
+  return apply(f);
+}();
+
+constexpr i32 NESTED = []
+{
+  i32 a = 5;
+  auto outer = [&](i32 b)
+  {
+    auto inner = [=](auto c) { return a * 100 + b * 10 + i32(c); };
+    return inner(7) + inner(i64(1));
+  };
+  return outer(6);
+}();
+
+i32 main()
+{
+  std::println("", TWICE, " ", AGAIN, " ", LAST);
+  return 0;
+}

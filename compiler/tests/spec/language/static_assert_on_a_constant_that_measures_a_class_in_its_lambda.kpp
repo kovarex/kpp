@@ -1,0 +1,62 @@
+// spec: a static_assert reads a constant that a lambda computes from a class's size: as the length of an array, in an
+// spec: `if constexpr`, as the type of a local and in a generic lambda. (Until 2026-12-23 the lambda's body, which the
+// spec: evaluator types for the constant, was typed by the static_assert's own rule, which leaves a size to the code
+// spec: generator: "static assertion whose condition is no constant: an array without a length, or whose length is
+// spec: itself no constant, has no size".)
+struct Data { i32 a = 0; i32 b = 0; };
+struct Bits { u32 a : 3 = 0; u32 b : 5 = 0; };
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+
+constexpr i32 SIZED = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  u8 bytes[level] = {};
+  return i32(sizeof(bytes));
+}();
+static_assert(SIZED == 8);
+
+constexpr i32 CHOSEN = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  if constexpr (level > 4)
+    return pick(i64(1)) * 10;
+  else
+    return pick(i16(1)) * 10;
+}();
+static_assert(CHOSEN == 40);
+
+constexpr i32 TYPED = []
+{
+  std::Conditional<(sizeof(Data) > 4), i64, i16> x = 1;
+  return pick(x);
+}();
+static_assert(TYPED == 4);
+
+constexpr i32 GENERIC = []
+{
+  auto f = [](auto k)
+  {
+    if constexpr (sizeof(Data) > 4)
+      return i32(k) + 10;
+    else
+      return i32(k);
+  };
+  return f(3);
+}();
+static_assert(GENERIC == 13);
+
+constexpr i32 BITS = []
+{
+  if constexpr (sizeof(Bits) > 4)
+    return 1;
+  else
+    return 2;
+}();
+static_assert(BITS == 2);
+
+i32 main()
+{
+  std::println("", SIZED, " ", CHOSEN, " ", TYPED, " ", GENERIC, " ", BITS);
+  return 0;
+}
