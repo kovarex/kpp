@@ -65,8 +65,10 @@ auto codegen::Emitter::parametersOfDefault(FunctionDecl* f, size_t i, const Temp
 auto codegen::Emitter::parametersOfDefault(LambdaExpr* l, const Ty* t, size_t i, const TemplateArgs& args) -> Span<Decl*>
 {
   const bool perElement = retypedPerElement(static_cast<ParamDecl*>(l->params[i])->defaultValue, args);
-  // (one in an expansion's pattern has the types of its element, l those of the element typed last)
-  if (!perElement && (t->count == 0 || !l->templateParams.empty()))
+  // (one in an expansion's pattern, or in a `for constexpr`, has the types of its element, l those of the element typed last;
+  // until 2026-12-24 one in a `for constexpr` had l's: `[](i32 n = pick(X(1))) { return n; }()` called the last type's pick for
+  // each, silently)
+  if (!perElement && ((t->count == 0 && !l->inForConstexpr) || !l->templateParams.empty()))
     return l->params;
   LambdaExpr* own = global.privateLambdaInstance(t, l, args, false);
   if (!own)

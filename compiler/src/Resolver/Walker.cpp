@@ -25350,10 +25350,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
       if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
         elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
-      // What the lambda can see, kept for typing its body for each call, or, of one written outside any function whose call
-      // operator may be emitted on its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor), and for its
-      // default arguments and its requires clause, which a call anywhere uses (GlobalScope::closurePlace, constraintLocals).
-      const bool keepsEnvironment = generic || l->ownFunction || l->requiresClause ||
+      // What the lambda can see, kept for typing its body for each call, or, of one whose call operator may be emitted on
+      // its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor: one written outside any function,
+      // one in or around a `for constexpr`, whose nodes hold the types of the element walked last), and for its default
+      // arguments and its requires clause, which a call anywhere uses (GlobalScope::closurePlace, constraintLocals).
+      const bool ofElements = l->closure && (l->inForConstexpr || Impl::mayHaveForConstexpr(l->body));
+      const bool keepsEnvironment = generic || l->ownFunction || l->requiresClause || ofElements ||
                                     std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->defaultValue; });
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");

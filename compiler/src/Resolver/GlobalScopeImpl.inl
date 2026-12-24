@@ -1682,6 +1682,11 @@
     });
     return other;
   }
+  // Whether s may hold a `for constexpr`, in it or in a lambda or a class in it.
+  static bool mayHaveForConstexpr(const Stmt* s)
+  {
+    return s && !(s->kind == NodeKind::BlockStmt && static_cast<const BlockStmt*>(s)->noForConstexpr);
+  }
   // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
   // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
   // template's own.
