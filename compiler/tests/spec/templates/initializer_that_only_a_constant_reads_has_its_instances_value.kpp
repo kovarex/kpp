@@ -1,0 +1,65 @@
+// spec: a constant reads the initializer and the default argument of the instance it names, its parameters bound by their own names wherever they are written: a static data member defined out of its class under another parameter name, for a partial specialization, for a nested class; a member function defined out of its class whose default argument stands in it; a member template's; each also read through a second template's instance
+// factorio: none; until 2026-12-24 a static data member defined under another parameter name than its class's was no constant (a loud error)
+template<typename T>
+struct Table
+{
+  static const i32 count;
+  static const T first;
+
+  struct Row
+  {
+    static const i32 width;
+    i32 height = i32(sizeof(T)) + 100;
+  };
+
+  constexpr i32 cells(i32 each = i32(sizeof(T)) * 10) const;
+  template<typename V>
+  constexpr i32 pairs(V, i32 each = i32(sizeof(T) * sizeof(V))) const;
+};
+template<typename U>
+constexpr i32 Table<U>::count = i32(sizeof(U)) + 1;
+template<typename Element>
+constexpr Element Table<Element>::first = Element(300);
+template<typename Element>
+constexpr i32 Table<Element>::Row::width = i32(sizeof(Element)) * 3;
+template<typename U>
+constexpr i32 Table<U>::cells(i32 each) const { return each + i32(sizeof(U)); }
+template<typename A>
+template<typename B>
+constexpr i32 Table<A>::pairs(B, i32 each) const { return each * 100 + i32(sizeof(A)) * 10 + i32(sizeof(B)); }
+
+template<typename T, typename U>
+struct Pair
+{
+  static const i32 kind;
+};
+template<typename A, typename B>
+constexpr i32 Pair<A, B>::kind = i32(sizeof(A)) * 10 + i32(sizeof(B));
+template<typename T>
+struct Pair<T, T*>
+{
+  static const i32 kind;
+};
+template<typename Same>
+constexpr i32 Pair<Same, Same*>::kind = 1000 + i32(sizeof(Same));
+
+template<typename U>
+constexpr i32 total = Table<U>::count + Table<U>().cells() + typename Table<U>::Row().height;
+
+constexpr i32 COUNT = Table<i16>::count;
+constexpr i32 WIDTH = Table<i64>::Row::width;
+constexpr i32 HEIGHT = Table<i64>::Row().height;
+constexpr i32 CELLS = Table<i8>().cells();
+constexpr i32 PAIRS = Table<i16>().pairs(i64(1));
+constexpr i32 TOTAL = total<i32>;
+static_assert(Pair<i8, i64>::kind == 18 && Pair<i16, i16*>::kind == 1002);
+
+i32 main()
+{
+  constexpr i32 first = Table<i16>::first;
+  constexpr u8 byte = Table<u8>::first;
+  std::println("read ", COUNT, " ", first, " ", i32(byte), " ", WIDTH, " ", HEIGHT, " ", CELLS, " ", PAIRS, " ", TOTAL);
+  std::println("at run time ", Table<i16>::count, " ", Table<i16>::first, " ", Table<i64>::Row::width, " ", Table<i64>::Row().height);
+  std::println("at run time ", Table<i8>().cells(), " ", Table<i16>().pairs(i64(1)), " ", total<i32>, " ", Pair<i8, i64>::kind, " ", Pair<i16, i16*>::kind);
+  return 0;
+}

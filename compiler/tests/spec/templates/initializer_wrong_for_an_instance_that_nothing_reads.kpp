@@ -1,0 +1,64 @@
+// spec: an initializer or a default argument of a template that is wrong for one argument is no error where only right instances are read by constants: the wrong instance's class is laid out, its other members are read, its function is called with the argument given, a requirement asks about it, a branch that is not taken names it
+// factorio: none; beside "initializer that only a constant reads is checked in its instance"
+template<typename T>
+constexpr T wide() { return T(70000); }
+
+template<typename T>
+struct Table
+{
+  static constexpr i16 count{wide<T>()};
+  static const i16 rows;
+  static constexpr i32 kind = 5;
+  T value = 6;
+
+  constexpr i32 cells(i16 each = {wide<T>()}) const { return each; }
+};
+template<typename T>
+const i16 Table<T>::rows{wide<T>()};
+
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+
+template<typename T>
+class Holder
+{
+public:
+  constexpr Holder(T number) : number(number) {}
+  constexpr Holder(T number, i16 width) : number(number), width(width) {}
+
+  T number;
+  i16 width{wide<T>()};
+};
+
+template<typename T>
+constexpr i32 widthOf()
+{
+  if constexpr (sizeof(T) == 2)
+    return WIDTH<T>;
+  else
+    return i32(sizeof(T));
+}
+
+template<typename T>
+constexpr i32 chosen(bool asked, i16 given = {wide<T>()}) { return asked ? given : 1; }
+
+constexpr i32 COUNT = Table<i16>::count;
+constexpr i32 KIND = Table<i32>::kind;
+constexpr i32 ROWS = Table<i16>::rows;
+static_assert(sizeof(Table<i32>) == 4 && sizeof(Table<i64>) == 8);
+static_assert(Table<i32>().value == 6);
+constexpr i32 GIVEN = Table<i32>().cells(7);
+constexpr i32 CELLS = Table<i16>().cells();
+constexpr Holder<i32> WRITTEN{8, 9};
+constexpr Holder<i16> DEFAULT{10};
+constexpr i32 WIDE = widthOf<i32>() + widthOf<i16>();
+constexpr i32 CHOSEN = chosen<i32>(true, 11);
+
+i32 main()
+{
+  constexpr i32 local = WIDTH<i16>;
+  std::println("read ", COUNT, " ", KIND, " ", ROWS, " ", GIVEN, " ", CELLS);
+  std::println("read ", WRITTEN.number, " ", WRITTEN.width, " ", DEFAULT.number, " ", DEFAULT.width);
+  std::println("read ", WIDE, " ", CHOSEN, " ", local);
+  return 0;
+}

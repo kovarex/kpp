@@ -1,0 +1,155 @@
+// spec: the compile server checks the initializers and the default arguments that only constants read again after an edit: one that a constant reads no longer gives an error, one that it reads again does, and one that fits again gives none
+// steps: any
+// factorio: none; beside templates/initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error
+//--- step: the program
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 28
+//--- file: holder.kpp
+template<typename T>
+class Holder
+{
+public:
+  constexpr i32 later(i16 given = {wide<T>()}) const;
+
+  static constexpr i16 count{wide<T>()};
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 Holder<T>::later(i16 given) const { return given; }
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+//--- file: wide.kpp
+template<typename T>
+constexpr T wide() { return T(7); }
+//--- file: reads.kpp
+constexpr i32 COUNT = Holder<i32>::count;
+constexpr i32 SMALL = Holder<i32>().small;
+constexpr i32 LATER = Holder<i32>().later();
+constexpr i32 WIDTHS = WIDTH<i32>;
+i32 reads() { return COUNT + SMALL + LATER + WIDTHS; }
+//--- step: what they are initialized with no longer fits
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// error: holder.kpp:5: error: a brace initialization narrows
+// error: holder.kpp:7: error: a brace initialization narrows
+// error: holder.kpp:8: error: a brace initialization narrows
+// error: holder.kpp:13: error: a brace initialization narrows
+//--- file: holder.kpp
+template<typename T>
+class Holder
+{
+public:
+  constexpr i32 later(i16 given = {wide<T>()}) const;
+
+  static constexpr i16 count{wide<T>()};
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 Holder<T>::later(i16 given) const { return given; }
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+//--- file: wide.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+//--- file: reads.kpp
+constexpr i32 COUNT = Holder<i32>::count;
+constexpr i32 SMALL = Holder<i32>().small;
+constexpr i32 LATER = Holder<i32>().later();
+constexpr i32 WIDTHS = WIDTH<i32>;
+i32 reads() { return COUNT + SMALL + LATER + WIDTHS; }
+//--- step: no constant reads them
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 5
+//--- file: holder.kpp
+template<typename T>
+class Holder
+{
+public:
+  constexpr i32 later(i16 given = {wide<T>()}) const;
+
+  static constexpr i16 count{wide<T>()};
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 Holder<T>::later(i16 given) const { return given; }
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+//--- file: wide.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+//--- file: reads.kpp
+i32 reads() { return 5; }
+//--- step: constants read them again
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// error: holder.kpp:5: error: a brace initialization narrows
+// error: holder.kpp:7: error: a brace initialization narrows
+// error: holder.kpp:8: error: a brace initialization narrows
+// error: holder.kpp:13: error: a brace initialization narrows
+//--- file: holder.kpp
+template<typename T>
+class Holder
+{
+public:
+  constexpr i32 later(i16 given = {wide<T>()}) const;
+
+  static constexpr i16 count{wide<T>()};
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 Holder<T>::later(i16 given) const { return given; }
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+//--- file: wide.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+//--- file: reads.kpp
+constexpr i32 COUNT = Holder<i32>::count;
+constexpr i32 SMALL = Holder<i32>().small;
+constexpr i32 LATER = Holder<i32>().later();
+constexpr i32 WIDTHS = WIDTH<i32>;
+i32 reads() { return COUNT + SMALL + LATER + WIDTHS; }
+//--- step: it fits again
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 32
+//--- file: holder.kpp
+template<typename T>
+class Holder
+{
+public:
+  constexpr i32 later(i16 given = {wide<T>()}) const;
+
+  static constexpr i16 count{wide<T>()};
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 Holder<T>::later(i16 given) const { return given; }
+template<typename T>
+constexpr i16 WIDTH{wide<T>()};
+//--- file: wide.kpp
+template<typename T>
+constexpr T wide() { return T(8); }
+//--- file: reads.kpp
+constexpr i32 COUNT = Holder<i32>::count;
+constexpr i32 SMALL = Holder<i32>().small;
+constexpr i32 LATER = Holder<i32>().later();
+constexpr i32 WIDTHS = WIDTH<i32>;
+i32 reads() { return COUNT + SMALL + LATER + WIDTHS; }

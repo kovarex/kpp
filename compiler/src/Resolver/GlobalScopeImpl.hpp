@@ -106,6 +106,9 @@ enum : uint8_t { USE_ReportedError = 64 };
 // asker it lends its layouts (Impl::replayUses), as for the asker that computed the answer. 7: collectedAlready keys it by
 // the type's address plus 7, which no use's address plus its kind is (each is aligned to 8, the kinds below 7).
 enum : uint8_t { USE_MeasuredLayout = 7 };
+// Nor this: a copy of a template instance's code, no function's, that a cached answer's computation used (Impl::useCopy), collected
+// so that it counts for each later asker too (Impl::replayUses). 8: its address plus 8 lies in it, so is no other use's key.
+enum : uint8_t { USE_UsedCopy = 8 };
 
 // A recorded name: a symbol looked up in a namespace's or an enumeration's scope (or coarsely, by
 // the symbol alone), or a symbol looked up in a class's scope with that scope (memberName): an edit
@@ -515,7 +518,7 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
   for (const auto& [kind, what] : uses)
     if (kind == 0)
       takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
-    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout) // (Impl::replayUses replays those, which collects them again)
+    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout && kind != USE_UsedCopy) // (Impl::replayUses replays those, which collects them again)
       recordUse(kind, what);
 }
 

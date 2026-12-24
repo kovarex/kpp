@@ -3966,6 +3966,8 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   bool lambda = false;
   forEachNode(source->init, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
   Expr* init = lambda ? constInitializerOf(source, &sourceSubst) : source->init;
+  if (!conceptOf(source))
+    readInstanceInitializer(source, &sourceSubst);
   std::optional<ConstValue> value;
   {
     ConstTemps temps(false); // (its initializer is a full expression of its own, wherever the variable is read)

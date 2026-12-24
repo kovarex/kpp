@@ -4164,7 +4164,10 @@ claim-once record keyed by (declaration, arguments in any order, `this` type), b
   build most of them; codegen builds the rest). A callee's default arguments come from its instantiation's copy.
 - GlobalScope::instanceInitializer: a data member's default initializer, a class template's static member's
   initializer, a variable template's initializer. A default member initializer is emitted with `this` the object it
-  initialises.
+  initialises. A constant reads the same copy, typed alone; what is wrong in it a walk of a second copy finds
+  (checkInitializer), once for each initializer that code or a constant reads: for those that only constants read once the
+  code is emitted (checkReadInitializers), as a check in the middle of an evaluation would wait for other threads'
+  evaluations.
 - GlobalScope::lambdaInstance: a generic lambda's call operator per set of its own arguments (its parameters and
   body copied, its captures and closure the lambda's).
 - GlobalScope::privateInstance: for the one emitter that types a function once per pack element (or `for constexpr`
@@ -4182,7 +4185,9 @@ claim-once record keyed by (declaration, arguments in any order, `this` type), b
 C++ instantiates a member function's definition ([temp.inst] 11): a call, an operator, range-for's begin/end,
 argument-dependent lookup's hidden friend, or codegen's own request; with the class only its virtual member functions
 and destructor (the vtable), its member specializations, and every member of an explicit instantiation definition
-([temp.explicit] 10). An error in a member nobody uses is no error, as in C++.
+([temp.explicit] 10). An error in a member nobody uses is no error, as in C++. An instance's error counts where the
+program uses the copy it is in: code generation emits the function, takes the initializer or the default argument, or a
+constant runs or reads it, one of plain code or of an instance's copy that is used itself.
 
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and
@@ -4624,8 +4629,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   array's bound, a bit field's width, an alignment, a case label (`case 1:` in a switch on an enum class is an error),
   a template argument and a default one take what converts to their type, and no fraction for an integer. One decision,
   GlobalScope::castNeeded, which the checker and code generation ask. An instance of a function template, or of a
-  generic lambda, that only a constant runs is checked as one that is emitted. Imported C also converts to and from
-  `void*`.
+  generic lambda, that only a constant runs is checked as one that is emitted, and so is an initializer or a default
+  argument of an instance that only a constant reads. Imported C also converts to and from `void*`.
   Two pointers compare as their composite pointer type (a `const Derived*` against a `Base*` as a `const Base*`, moved
   to the base part). Placement new takes any object pointer as its place, a const one too (the library's containers of
   const elements construct into their storage so, where C++'s construct_at casts); over an object declared const, named

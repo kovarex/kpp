@@ -6330,6 +6330,20 @@ auto GlobalScope::Impl::instanceOfMemberSpecialization(const Decl* d) -> const T
   return written && !written->args.empty() ? written : nullptr;
 }
 
+auto GlobalScope::Impl::nameDefinitionParameters(const VariableDecl* def, Span<Decl*> classParams, Subst& args, LocalStack* locals) -> void
+{
+  if (classParams.size() > def->templateParams.size())
+    return;
+  for (size_t i = 0; i < classParams.size(); ++i)
+  {
+    Decl* own = def->templateParams[i];
+    if (const Ty* t = args.find(classParams[i]); t && !args.find(own))
+      args.pairs.push_back({own, t});
+    if (locals)
+      locals->push(static_cast<TemplateParamDecl*>(own)->name, own);
+  }
+}
+
 auto GlobalScope::Impl::variableDefinitionFor(VariableDecl* v, const Subst* s) -> VariableDecl*
 {
   if (s && !s->pairs.empty() && v->parent && v->parent->kind == NodeKind::ClassDecl)

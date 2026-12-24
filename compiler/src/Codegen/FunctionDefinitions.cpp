@@ -861,16 +861,27 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   // nobody reading the instantiation's copy meanwhile (a caller's default arguments, on another
   // thread) sees the element's types.
   FunctionDecl* f = args.empty() ? original : global.instanceBody(original, args, classTy);
-  FunctionDecl* checked = f; // the body the checker typed, whose static_asserts count now (GlobalScope::functionEmitted)
+  FunctionDecl* checked = f; // the body the checker typed, whose errors count now (GlobalScope::copyUsed)
   if (retypedPerElement(f))
     f = global.privateInstance(original, args, classTy);
+  if (owner.empty())
+    inlinedNow.clear(); // (what is noted from here is its own)
   if (!conditionHolds(f))
     return; // conditional(false): the function does not exist in this build
   Restore<const FunctionDecl*> restore(checkerChecked);
   checkerChecked = checked;
-  global.functionEmitted(checked);
+  if (args.empty()) // (no instance's: its own definition says that it is emitted, GlobalScope::countingUses)
+    global.copyUsed(checked);
+  else
+    useCopy(checked);
   if (f != checked)
-    global.functionEmitted(f);
+    useCopy(f);
+  auto failed = [&](const std::string& name)
+  {
+    failedFunctions.push_back(name);
+    failedUses.push_back(checked); // (a plain function's: no definition says that it is emitted)
+    failedUses.insert(failedUses.end(), inlinedNow.begin(), inlinedNow.end());
+  };
   currentFile = f->file;
   currentArgs = args.empty() ? nullptr : &args;
   currentClassTy = classTy;
@@ -887,7 +898,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       }
       catch (Unsupported&)
       {
-        failedFunctions.push_back(nameOverride.empty() ? functionName(original, args, classTy) : nameOverride);
+        failed(nameOverride.empty() ? functionName(original, args, classTy) : nameOverride);
         currentArgs = nullptr;
         return;
       }
@@ -965,7 +976,6 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     owner = currentFunctionName;
     emittingName = currentFunctionName;
     emittingNow = {original, args, classTy, currentModule, currentRequestedBy, nameOverride, currentDepth, currentRequestedByContext, currentChain};
-    inlinedNow.clear();
     positionsNow.clear();
     layoutsNow.clear();
     // One of the program's own functions (a level-0 item): what it owns goes in its module's
@@ -1267,7 +1277,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   }
   catch (Unsupported&)
   {
-    failedFunctions.push_back(currentFunctionName);
+    failed(currentFunctionName);
     failedAt[currentFunctionName] = writtenName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
   }
   currentArgs = nullptr;

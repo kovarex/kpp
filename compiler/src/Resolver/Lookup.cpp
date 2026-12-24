@@ -777,7 +777,12 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   }
   if (alias)
   {
-    const LocalStack ofAlias(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    LocalStack ofAlias(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    // (an alias template's own parameters hide the program's names: the `E` of std's `template<typename... E> using TupleCatType`
+    // is no `struct E` of the program's)
+    for (Decl* p : d->templateParams)
+      if (p->kind == NodeKind::TemplateParamDecl)
+        ofAlias.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Type* type = d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->type : static_cast<VariableDecl*>(d)->type;
     return scopeOfType(type, lexicalScopeOf(d), &ofAlias, depth + 1);
   }

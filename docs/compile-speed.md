@@ -511,6 +511,7 @@ and so do the member functions' instances of a class instance that goes.
 
 Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it
 holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants), the
+copies of instances' functions, initializers and default arguments that it uses (whose errors count by them, below), the
 constants whose values it folded, the source positions its code holds and the class layouts it used. An incremental
 build hands it what changed (`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies
 changed or whose record holds a changed body or constant, the functions added and the walks that read a changed name,
@@ -597,7 +598,11 @@ replaced may ask for something else now, so a note at one runs codegen in full. 
 and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
 the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
 demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
-emits only). A check (`--check`, an editor's) with the checker's errors generates no code, its kept session left as it
+emits only). What the checker found wrong in an instance's copy counts by the definitions and constants that use the
+copy: after each edit the uses of the wrong ones are looked for among what the program is made of now, and where one
+counts no more, codegen runs in full. A copy that a constant ran and an edit has checked again counts by that constant
+still, though the edit changed only what a branch that the constant did not take reads. A check (`--check`,
+an editor's) with the checker's errors generates no code, its kept session left as it
 was: codegen keeps no session across an error that follows from a checker's, so that check and the clean one after it
 would each generate the whole program. Errors of names declared and never used alone are no such errors: codegen runs
 and follows the edit. A build that generates no code leaves what changed to the next one, and one that stops at the checker's
@@ -627,7 +632,8 @@ function made for an edited function's lambda that can be a virtual function's s
 function template's instance) of a polymorphic class whose layout stays, as its vtable names it, a class an edit took out
 and made again under its name whose exception type information was made (thrown or caught, or a pointer to it: the
 handlers read its public bases there), an error's note at a statement an edit replaced, an instance with an
-error that no text reaches now, a function whose definition an edit took out while its declaration stays and that a text
+error that no text reaches now, an error or a warning in an instance's copy that nothing uses now,
+a function whose definition an edit took out while its declaration stays and that a text
 still calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own type
 the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 

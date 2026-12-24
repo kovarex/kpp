@@ -1240,7 +1240,7 @@ void runCodegen(Build& build)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
                                   .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
                                   .form = moduleFormFor(options, tpde)};
-    global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
+    global.forgetUsedCopies(); // (a compile server's earlier builds': what this generation uses counts)
     // qualifiednameof's alias table, made beside the emission's start, where its first asker made it while the other emitters
     // that asked waited. Not where the emitters record what each function read (a compile server's: the first asker's).
     struct AliasNames

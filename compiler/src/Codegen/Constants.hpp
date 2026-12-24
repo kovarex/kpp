@@ -234,7 +234,8 @@
     std::string owner;
     Instantiation emittingNow{}; // how that function is emitted (what rebuildLLVM emits again)
     std::string emittingName;    // its IR name (the owner while it is emitted)
-    std::vector<const Decl*> inlinedNow; // the bodies its emission inlined so far, and the constants' initializers it read
+    // The bodies its emission inlined so far, the constants' initializers it read, and the instances' copies it used.
+    std::vector<const void*> inlinedNow;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positionsNow; // the positions its code holds so far (lineColumnOf)
     std::vector<const Ty*> layoutsNow;           // the class layouts its emission used so far (noteLayout)
     struct OnDemand
@@ -249,17 +250,38 @@
     // function being emitted then depends on that body (Shared::Definition::inlined). Or a
     // constant whose initializer a fold read (the evaluator's read hook: its definition), on which
     // the function depends as on a body it inlined.
-    void noteInlined(const Decl* written)
+    void noteInlined(const Decl* written) { noteHeld(written); }
+    // The code of the function being emitted uses a copy of a template instance's code (GlobalScope::copyUsed): what is wrong
+    // in the copy counts, in a compile server's later builds while that function's definition stays.
+    void useCopy(const void* copy)
+    {
+      if (copiesUsed.insert(copy).second)
+        global.copyUsed(copy);
+      noteHeld(copy);
+    }
+    std::unordered_set<const void*> copiesUsed; // those this emitter told the resolver of (each once: many calls inline one)
+    void noteHeld(const void* what)
     {
       if (moduleCount > 1)
-        inlinedNow.push_back(written);
+        inlinedNow.push_back(what);
       if (globalRan)
-        globalRan->push_back(written);
+        globalRan->push_back(what);
     }
-    // While a global's initializer is evaluated (globalFor): the bodies it runs and the constants it
-    // reads (Shared::ConstantGlobal::ran), and the types whose layouts it measures (the evaluator's
+    // The initializer of v (a data member's default, a static member's) in the instance of its class for args, used here.
+    Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args)
+    {
+      const void* checked = nullptr;
+      Expr* init = global.instanceInitializer(v, args, &checked);
+      if (checked)
+        useCopy(checked);
+      return init;
+    }
+    // What the emissions used that failed, which left no definition.
+    std::vector<const void*> failedUses;
+    // While a global's initializer is evaluated (globalFor): the bodies it runs, the constants it
+    // reads and the copies it uses (Shared::ConstantGlobal::ran), and the types whose layouts it measures (the evaluator's
     // layout and offset hooks, foldHooks: Shared::ConstantGlobal::layouts).
-    std::vector<const Decl*>* globalRan = nullptr;
+    std::vector<const void*>* globalRan = nullptr;
     std::vector<const Ty*>* globalLayouts = nullptr;
     // While variableTemplateObject folds an object's value: the key of the variable template's value the fold took last
     // (ConstHooks::variable, Shared::variableValues), the object's own (one it reads inside is taken before it).

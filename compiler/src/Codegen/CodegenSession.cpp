@@ -3106,9 +3106,9 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   std::string another; // (its definition now, where its value alone changed)
   sh.globals.erase(named);
   // What the new evaluation runs and reads, and the layouts it measures: its record anew (Shared::constantGlobals).
-  std::vector<const Decl*> ran;
+  std::vector<const void*> ran;
   std::vector<const Ty*> measured;
-  Restore<std::vector<const Decl*>*> ranRestore(e.globalRan);
+  Restore<std::vector<const void*>*> ranRestore(e.globalRan);
   Restore<std::vector<const Ty*>*> measuredRestore(e.globalLayouts);
   e.globalRan = &ran;
   e.globalLayouts = &measured;
@@ -3172,6 +3172,35 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
                                     const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
                                     bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
+
+// The copies of template instances' code by which an error or a warning counts (GlobalScope::countingUses) that nothing the
+// program is made of uses now: no definition, no constant global's data, no function whose emission failed.
+static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::unique_ptr<Emitter>>& emitters)
+{
+  Emitter& e = *emitters[0];
+  std::vector<const FunctionDecl*> functions;
+  std::vector<const void*> uses = e.global.countingUses(functions);
+  std::unordered_set<const void*> wanted(uses.begin(), uses.end());
+  for (const FunctionDecl* f : functions)
+    if (!sh.definedIn.count(e.functionName(const_cast<FunctionDecl*>(f), {}, nullptr)))
+      wanted.insert(f);
+  auto found = [&](const std::vector<const void*>& used)
+  {
+    for (const void* copy : used)
+      wanted.erase(copy);
+  };
+  for (const auto& em : emitters)
+    found(em->failedUses);
+  for (const auto& [name, global] : sh.constantGlobals)
+    if (!wanted.empty())
+      found(global.ran);
+  const uint64_t bits = Shared::listBits(wanted);
+  for (unsigned k = 0; k < sh.moduleCount && !wanted.empty(); ++k)
+    for (const Shared::Definition& d : sh.definitions[k])
+      if (d.inlinedBits & bits)
+        found(d.inlined);
+  return {wanted.begin(), wanted.end()};
+}
 
 // Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
 // build from scratch: its initializer evaluated as globalFor evaluates it before the shared lock (preEvaluateGlobal), what that
@@ -3835,7 +3864,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (auto& em : emitters)
   {
     em->trivialDefinitions.clear();
-    em->inlinedInstances.clear(); // (an instance's copy made again is another)
+    em->copiesUsed.clear(); // (told again: the end of a build takes back those that no code has, GlobalScope::forgetUses)
   }
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
@@ -3849,7 +3878,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // which made it again here, and so did the code's `sz<Holder>` (kpp/server_variable_template_value_follows_an_edit).
   std::vector<std::string> ranEdited;
   for (const auto& [name, c] : sh.constantGlobals)
-    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
+    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const void* f) { return edited.count(static_cast<const Decl*>(f)) != 0; }))
       ranEdited.push_back(name);
   std::sort(ranEdited.begin(), ranEdited.end());
   auto remakeRanEdited = [&](const std::set<std::string>& madeAgainAlready)
@@ -4470,10 +4499,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
   bool aged = false; // (a writer whose lambdas' closures are new ones added to the owners: see below)
-  const uint64_t editedBits = Shared::listBits(edited) | Shared::listBits(rechecked);
+  std::unordered_set<const void*> editedCode(edited.begin(), edited.end());
+  editedCode.insert(rechecked.begin(), rechecked.end());
+  const uint64_t editedBits = Shared::listBits(editedCode);
   auto holdsEdited = [&](const Shared::Definition& d)
   {
-    return (d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+    return (d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* body) { return editedCode.count(body) != 0; });
   };
   // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
   // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
@@ -4676,7 +4707,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool kept = false;                  // named where it cannot be emitted again: emitted again itself, as before
     };
     std::vector<MadeTrivial> madeTrivial;
-    std::unordered_set<const Decl*> inlinedBefore;
+    std::unordered_set<const void*> inlinedBefore;
     bool inlinedKnown = false;
     auto wasInlined = [&](const FunctionDecl* f)
     {
@@ -5525,6 +5556,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     em->errors.clear();
     em->failedFunctions.clear();
+    em->failedUses.clear();
     em->failedAt.clear();
     em->erroring.clear();
     em->erroringInstances.clear();
@@ -5763,7 +5795,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         VariableDecl* def = g.definition ? g.definition : em.variableDefinition(g.v, g.classTy);
         if (g.classTy)
           classArgs = em.global.definitionArgs(def, em.global.classArgsOf(g.classTy));
-        Expr* init = g.classTy ? em.global.instanceInitializer(def, classArgs) : def->init;
+        Expr* init = g.classTy ? em.instanceInitializer(def, classArgs) : def->init;
         const Ty* declared = g.classTy ? em.global.typeOfDeclIn(g.v, classArgs) : em.global.typeOfDecl(g.v);
         if (declared != g.t)
         {
@@ -6698,6 +6730,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "the error of " + name + " went without a change to it";
       return out;
     }
+  // What is wrong in a template instance's code counts by the code that uses it, which this edit may have taken out: an error
+  // that no code asks for now goes, one that code asks for still stays. Each use by which one counts is looked for in what the
+  // program is made of now; where one counts no more, codegen in full tells: no error goes by an edit's build alone. (Until
+  // 2026-12-24 what an earlier build had used counted for as long as the session stood: a server went on refusing a program
+  // whose wrong value no code read any more, spec kpp/server_instance_s_error_goes_with_its_last_use.)
+  if (std::vector<const void*> gone = usesGone(sh, emitters); !gone.empty() && !e.global.forgetUses(gone))
+  {
+    out.declined = "an error or a warning in an instance that no code uses now";
+    return out;
+  }
   // An error's note at a statement an edit replaced (the instance was emitted as its old requester asked for it): a build
   // from scratch asks for it anew.
   for (auto& em : emitters)

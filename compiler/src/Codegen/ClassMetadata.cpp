@@ -2360,7 +2360,7 @@ auto codegen::Emitter::memberInitializerAlone(const Ty* bt, VariableDecl* field,
     if (!cls)
       unsupported(at, "m.initializer of a member of an unknown class");
     TemplateArgs classArgs = global.classArgsOf(cls);
-    Expr* init = global.instanceInitializer(field, classArgs);
+    Expr* init = instanceInitializer(field, classArgs);
     noteInlined(field); // (its code is the function's: withMemberInitializer)
     struct Restore
     {

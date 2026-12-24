@@ -725,6 +725,10 @@
   void reportCheckerError(const CheckerError& error);
   // Whether an error is reported at a token of file from `from` to `to`.
   bool checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
+  // The record of the check of an instance's initializer (checkInitializer) whose walk this thread is in, whose errors and
+  // warnings are the instance's, however they are reported; null in any other, and in a cached answer's computation, which reports
+  // to each of its askers.
+  static const InstanceRecord* initializerChecked();
   // A warning of the checker's (no error: code is generated), kept by its unit as an error is.
   void reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message);
 

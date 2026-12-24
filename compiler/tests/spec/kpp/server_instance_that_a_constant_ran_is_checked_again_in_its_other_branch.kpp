@@ -1,0 +1,215 @@
+// spec: an instance that a constant ran is checked again when an edit changes what only its other branch reads: the constant's value stays, the error in the branch counts, whether a constant, a static_assert or a bound ran it
+// steps: any
+// factorio: none; until 2026-12-24 the compile server built the program without a word that a build from scratch refuses
+//--- step: a constant runs it
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 1
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 5;
+//--- file: reads.kpp
+constexpr i32 COUNT = cut<i32>(3);
+i32 reads() { return COUNT; }
+//--- step: its other branch narrows
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// error: cut.kpp:6: error: a brace initialization narrows
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 500;
+//--- file: reads.kpp
+constexpr i32 COUNT = cut<i32>(3);
+i32 reads() { return COUNT; }
+//--- step: it fits again
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 1
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 6;
+//--- file: reads.kpp
+constexpr i32 COUNT = cut<i32>(3);
+i32 reads() { return COUNT; }
+//--- step: a static_assert runs it
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 2
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 6;
+//--- file: reads.kpp
+static_assert(cut<i32>(3) == 1);
+i32 reads() { return 2; }
+//--- step: its other branch narrows
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// error: cut.kpp:6: error: a brace initialization narrows
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 500;
+//--- file: reads.kpp
+static_assert(cut<i32>(3) == 1);
+i32 reads() { return 2; }
+//--- step: it fits again
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 2
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 5;
+//--- file: reads.kpp
+static_assert(cut<i32>(3) == 1);
+i32 reads() { return 2; }
+//--- step: a bound runs it
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 0
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 5;
+//--- file: reads.kpp
+i32 reads()
+{
+  i32 cells[cut<i32>(3)] = {};
+  return cells[0];
+}
+//--- step: its other branch narrows
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// error: cut.kpp:6: error: a brace initialization narrows
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 500;
+//--- file: reads.kpp
+i32 reads()
+{
+  i32 cells[cut<i32>(3)] = {};
+  return cells[0];
+}
+//--- step: nothing runs it
+i32 main()
+{
+  std::println("reads ", reads());
+  return 0;
+}
+// expect: reads 3
+//--- file: cut.kpp
+template<typename T>
+constexpr i32 cut(T n)
+{
+  if (n > 100)
+  {
+    i8 small{LIMIT + sizeof(n)};
+    return small;
+  }
+  return 1;
+}
+//--- file: limit.kpp
+constexpr usize LIMIT = 500;
+//--- file: reads.kpp
+i32 reads() { return 3; }

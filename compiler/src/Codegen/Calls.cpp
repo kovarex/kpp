@@ -1080,7 +1080,7 @@ auto codegen::Emitter::trivialConstructor(FunctionDecl* f, const TemplateArgs& a
     ok = v && !v->name.empty() && !ft->isReference() && !(declared && declared->isReference()) && inlineScalar(ft);
     if (ok && v->init && !initialized(v))
     {
-      Expr* init = global.instanceInitializer(v, classArgs);
+      Expr* init = instanceInitializer(v, classArgs);
       ok = init && trivialExpression(init, def);
     }
   }
@@ -1438,7 +1438,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     if (!value)
       unsupported(at, "the default argument of " + writtenName(f) + " missing from its instantiation");
     if (instance != f)
-      global.defaultArgumentUsed(static_cast<ParamDecl*>(instance->params[i])); // (its errors, which the instance's walk found, count)
+      useCopy(instance->params[i]); // (its errors, which the instance's walk found, count)
     // Emitted from the callee's declaration: its own node (and file) for what it reports,
     // not the caller's token read in the callee's file.
     DefaultArgumentScope scope(*this, at, f->file);

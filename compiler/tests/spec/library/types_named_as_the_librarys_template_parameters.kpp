@@ -1,0 +1,45 @@
+// spec: a program may name its classes and constants as the standard library names its templates' parameters: the library's aliases, constants and default arguments of its instances keep their own meaning
+// factorio: none; beside "initializer that only a constant reads is checked in its instance", whose checks look an instance's names up again
+struct T { i32 value = 1; };
+struct E { i32 value = 2; };
+struct U { i32 value = 3; };
+struct K { i32 value = 4; };
+struct V { i32 value = 5; };
+struct Key { i32 value = 6; };
+struct Args { i32 value = 7; };
+struct Compare { i32 value = 8; };
+struct F { i32 value = 9; };
+struct R { i32 value = 10; };
+struct It { i32 value = 11; };
+constexpr i32 N = 12;
+constexpr i32 I = 13;
+constexpr i32 Count = 14;
+
+template<typename... Ts>
+constexpr usize sizeOfAll(std::Tuple<Ts...>) { return std::tupleSize<std::Tuple<Ts...>>; }
+
+i32 main()
+{
+  std::Tuple<i32, std::String, E> all(1, "two", E{30});
+  auto& [first, second, third] = all;
+  std::println("tuple ", first, " ", second, " ", third.value, " ", sizeOfAll(all), " ", std::get<0>(all));
+  std::HashMap<std::String, std::Vector<i32>> map;
+  map["a"] = {3, 1, 2};
+  std::sort(map["a"].begin(), map["a"].end());
+  std::Map<i32, V> ordered;
+  ordered[2] = V{50};
+  ordered[1] = V{40};
+  for (auto& [key, value] : ordered)
+    std::print(key, "=", value.value, " ");
+  std::println(map["a"][0], map["a"][1], map["a"][2]);
+  std::Array<i32, 3> array = {N, I, Count};
+  std::Function<i32(i32)> doubled = [](i32 n) { return n * 2; };
+  std::Optional<K> maybe = K{60};
+  std::println("array ", array.size(), " ", array[0] + array[1] + array[2], " ", doubled(21), " ", maybe->value);
+  std::UniquePtr<U> owned = std::makeUnique<U>(U{70});
+  std::SharedPtr<R> shared = std::makeShared<R>(R{80});
+  std::Pair<Key, Args> pair(Key{90}, Args{100});
+  std::println("owned ", owned->value, " ", shared->value, " ", pair.first.value, " ", pair.second.value);
+  std::println("mine ", T().value, " ", F().value, " ", It().value, " ", Compare().value);
+  return 0;
+}

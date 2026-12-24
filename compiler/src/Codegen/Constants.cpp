@@ -121,10 +121,12 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   // silently).
   hooks.ran = [this](const FunctionDecl* f)
   {
-    noteInlined(f);
     if (f->instanceMark) // (an instance's copy)
-      global.functionEmitted(f);
+      useCopy(f);
+    else
+      noteInlined(f);
   };
+  hooks.used = [this](const void* copy) { useCopy(copy); };
   // So is a constant's initializer it read: the folded value changes with an edit of it, which no walk of the code holding the
   // value need have named (`*pointer` of a pointer to it, another constant made of it).
   hooks.read = [this](const VariableDecl* v) { noteInlined(v); };

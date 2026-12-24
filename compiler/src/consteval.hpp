@@ -95,6 +95,11 @@ struct ConstHooks
   // read can change (a class's member list, a member's type, a constructor's noexcept) with no walk of the code holding it
   // having read any of that: a compile server's build looks it up again (GlobalScope::keptTraitValue).
   std::function<void(std::string_view name, const std::vector<const Ty*>& args, bool value)> trait;
+  // Each copy of a template instance's code, no function's, that the evaluation uses (GlobalScope's Impl::useCopy): a default
+  // argument that it evaluates for a call (the parameter of the instance's copy), an initializer of an instance's variable that it
+  // reads (InitializerRead), a generic lambda's body that it runs for a call's arguments: what is wrong in it counts then, as in
+  // an instance's function that the evaluation runs (ran).
+  std::function<void(const void* copy)> used;
 };
 
 // The operator of a unary or binary expression (its op and isKeyword), `and`, `not` and `bitor`

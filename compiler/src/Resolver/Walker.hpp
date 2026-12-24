@@ -1838,15 +1838,14 @@
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
     const Expr* memberPointed = nullptr;    // the name an `&` is given, `&Holder::count`: the class's member, no part of `this`
-    // A class template's default member initializer, static member's or variable template's initializer in an instance whose
-    // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
-    // (reportInInstance), the walk being made only then.
-    bool usedMemberInitializer = false;
+    // The check of the initializer of a template instance's variable (Impl::checkInitializer), by its record: what it reports is
+    // the instance's (Impl::instanceInitializerErrors), counting where code generation or a constant that counts uses it.
+    const InstanceRecord* initializerOf = nullptr;
     // A class template instance's own declarations (Impl::checkInstanceUsingDeclarations, once per instance, outside any
     // walk): their errors are the instance's, reported as found (reportInInstance).
     bool instanceDeclarations = false;
     // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
-    // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
+    // types its call operator for each call, stays that walk's (Impl::checkInitializer's of an initializer holding a lambda).
     bool closuresKept = false;
     // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
     // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
@@ -1856,7 +1855,7 @@
     // generation emits them (lambdaCopy).
     const ParsedFile* lambdaFile = nullptr;
     // A template instance's own parameter whose default argument is walked (walkParam, from walkDecl): the argument's errors,
-    // counting where a call of the instance uses it (reportInInstance; GlobalScope::defaultArgumentUsed), as C++ instantiates a
+    // counting where a call of the instance uses it (reportInInstance; GlobalScope::copyUsed), as C++ instantiates a
     // default argument there alone, not with its function.
     const ParamDecl* defaultArgumentOf = nullptr;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
@@ -2815,6 +2814,19 @@
   // thread claimed for them: the one that constants and code generation (GlobalScope::instanceInitializer) both read, whichever
   // asks first.
   void typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record);
+  // Its check there, once, as walkDecl checks a plain class's (Walker::checkInitialization), by a walk of a copy of its own of
+  // source: v's initializer, or where that holds a lambda the typed copy, whose closures the check's keeps
+  // (InstanceCopier::keepClosures). The record, which has the errors (instanceInitializerErrors); null where there is nothing to
+  // check: an argument not known, a typedef's, an extern's.
+  InstanceRecord* checkInitializer(VariableDecl* v, const Subst& subst, Expr* source);
+  // Checks the initializers that constant evaluations read (InitializerRead) and nothing has checked yet, on all threads, once the
+  // walks and the emission are done: whether there were any, whose own evaluations may have read others.
+  bool checkReadInitializers();
+  // Checks one: the record that has the check, and what its errors belong to, the same record (checkInitializer) or, a default
+  // argument's, the parameter of the declaration's copy (instanceDefaultErrors); null for none.
+  std::pair<const InstanceRecord*, const void*> checkReadInitializer(const InitializerRead& read);
+  // f's instance for args, as code generation asks for it: a copy typed once, by whoever asks first (GlobalScope::instanceBody).
+  InstanceRecord* functionInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);

@@ -313,7 +313,7 @@
     {
       const Ty* cls = canonicalClass(t, v);
       TemplateArgs classArgs = global.classArgsOf(cls);
-      Expr* init = global.instanceInitializer(v, classArgs);
+      Expr* init = instanceInitializer(v, classArgs);
       // The function being emitted holds the initializer's code, as it holds an inlined callee's body: once what the
       // initializer's walk decided changes (a call it makes bound to an overload added since, a function it calls taken out or
       // made private), the server gives the member as a changed global, and rebuildLLVM emits the function again

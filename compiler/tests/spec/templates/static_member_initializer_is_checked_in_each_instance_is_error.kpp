@@ -2,7 +2,7 @@
 // found by the OpenTTD thread (2026-12-02), beside the places of an out-of-line member's instance errors: GlobalScope::instanceInitializer walked an instance's copy of the initializer with no function to keep its errors and no file until 2026-12-01 (the braces took C++'s meaning, the undeclared name was codegen's "a use of the global Missing::total, whose definition failed" alone), and no access check saw the copy until 2026-12-02: Counted<V>::total and Defined<V>::total called V's private secret (41 and 42), which C++ refuses
 // error: static_member_initializer_is_checked_in_each_instance_is_error.kpp:19: error: V::secret is private, named in Counted::total
 // error: static_member_initializer_is_checked_in_each_instance_is_error.kpp:28: error: the braces of a function argument name their type: write `std::StringView{"abcd", 3}`, not `{"abcd", 3}`
-// error: static_member_initializer_is_checked_in_each_instance_is_error.kpp:36: error: 'nothere' is not declared (in T = V)
+// error: static_member_initializer_is_checked_in_each_instance_is_error.kpp:36: error: 'nothere' is not declared
 // error: static_member_initializer_is_checked_in_each_instance_is_error.kpp:44: error: V::secret is private, named in total
 class V
 {

@@ -4866,9 +4866,13 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
   VariableDecl* def = v->init ? v : variableDefinitionFor(v, &sub);
   if (!def->init)
     return std::nullopt;
+  readInitializer(def); // (as constValueOfDecl)
   LocalStack own(v), ofDefinition(v);
   pushEnclosingTemplateParams(v, own);
   pushEnclosingTemplateParams(v, ofDefinition);
+  if (def != v)
+    nameDefinitionParameters(def, classParamsOf(v), sub, &ofDefinition);
+  readInstanceInitializer(def, &sub);
   const Subst* bound = sub.pairs.empty() ? nullptr : &sub;
   const Ty* declared = v->type ? convertType(v->type, contextOf(v, own, bound), depth + 1) : nullptr;
   return constAsDeclared(constInitValue(def->init, contextOf(v, ofDefinition, bound, def), depth + 1, declared), declared);
@@ -5038,9 +5042,23 @@ auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t toke
   reportCheckerError(CheckerError{file, token, message, unused});
 }
 
+auto GlobalScope::Impl::initializerChecked() -> const InstanceRecord*
+{
+  const Walker* w = usesCollector ? nullptr : walkOnStack;
+  while (w && w->probing)
+    w = w->outerOnStack;
+  return w ? w->initializerOf : nullptr;
+}
+
 auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
 {
+  const InstanceRecord* initializer = initializerChecked();
   std::lock_guard lock(checkerErrorsMutex);
+  if (initializer)
+  {
+    instanceInitializerErrors[initializer].push_back(error);
+    return;
+  }
   std::vector<const void*>& units = checkerErrorSet[error];
   if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
     units.push_back(reportingUnit);
@@ -5057,7 +5075,13 @@ auto GlobalScope::Impl::checkerErrorBetween(const ParsedFile* file, uint32_t fro
 
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void
 {
+  const InstanceRecord* initializer = initializerChecked();
   std::lock_guard lock(checkerErrorsMutex);
+  if (initializer)
+  {
+    instanceInitializerWarnings[initializer].push_back(CheckerError{file, token, message});
+    return;
+  }
   std::vector<const void*>& units = checkerWarningSet[CheckerError{file, token, message}];
   if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
     units.push_back(reportingUnit);

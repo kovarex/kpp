@@ -942,7 +942,7 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
   // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
   FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
-  if ((!owner && !usedMemberInitializer && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
+  if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
@@ -959,7 +959,7 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   }
   if (!owner && !lambdaCopy)
   {
-    impl.reportCheckerError(CheckerError{file, token, message, false, codegenSays}); // (a default member initializer's, walked where code generation uses it)
+    impl.reportCheckerError(CheckerError{file, token, message, false, codegenSays}); // (an initializer's check's: Impl::initializerChecked)
     return;
   }
   std::lock_guard lock(impl.checkerErrorsMutex);
@@ -977,7 +977,9 @@ auto GlobalScope::Impl::Walker::constAsker() const -> ConstAsker
       continue;
     if (w->undecidedBranches > 0)
       return {};
-    if (!w->activeSubst || w->plainElementWalks > 0 || w->usedMemberInitializer)
+    if (w->initializerOf)
+      return {w->initializerOf, false};
+    if (!w->activeSubst || w->plainElementWalks > 0)
       return {nullptr, true};
     if (w->defaultArgumentOf)
       return {w->defaultArgumentOf, false};
@@ -3229,7 +3231,7 @@ auto GlobalScope::Impl::Walker::checkedWithClass(Impl& impl, Decl* m, const Ty* 
   // A copy or move constructor (`Holder(const Holder& other)`, `Holder(Holder&& other)`): code generation runs it wherever an
   // instance is copied or moved, which no call names (a variable's initializer, an argument, a return, the implicit copy of a
   // class holding one), so it is checked with the class, as a destructor is; its errors count where code generation emits it
-  // (GlobalScope::functionEmitted). Until 2026-12-01 none was checked: `: held(other.raw)` of a `T held` that two
+  // (GlobalScope::copyUsed). Until 2026-12-01 none was checked: `: held(other.raw)` of a `T held` that two
   // constructors take equally well ran the first, silently.
   auto* f = static_cast<FunctionDecl*>(m);
   return (f->flags & DF_Constructor) && !f->params.empty() && impl.neverConversion(f);
@@ -3527,7 +3529,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         full.pairs.push_back(pair);
   // The instance is the definition's under its own parameters, as codegen names it (Emitter::definitionArguments: the
   // declaration's parameters as the definition's, a class template's then its), so that the body checked here is the
-  // one emitted and its instance errors count (GlobalScope::functionEmitted); defFull, what the body is walked with,
+  // one emitted and its instance errors count (GlobalScope::copyUsed); defFull, what the body is walked with,
   // has the declaration's as well.
   Subst key = full;
   if (def != f)

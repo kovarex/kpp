@@ -1721,10 +1721,12 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   {
     ~InlinedRestore() { now = std::move(saved); }
 
-    std::vector<const Decl*>& now;
-    std::vector<const Decl*> saved;
+    std::vector<const void*>& now;
+    std::vector<const void*> saved;
   } inlinedRestore{inlinedNow, std::move(inlinedNow)};
   inlinedNow.clear();
+  if (init && currentArgs)
+    instanceInitializer(def, *currentArgs); // (what is wrong in it counts while this constructor stays)
   // The positions its code holds are its own (Shared::Definition::positions: an edit that moves one emits it again).
   Restore positionsRestore(positionsNow, std::move(positionsNow));
   positionsNow.clear();

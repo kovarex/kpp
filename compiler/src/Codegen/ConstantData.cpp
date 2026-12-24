@@ -816,13 +816,13 @@ auto codegen::Emitter::preEvaluateNamed(const ConstValue& data, Node* at) -> voi
     std::string failureBefore = lastFailure;
     uint32_t tempBefore = temp;
     size_t fnBefore = fn.size(), allocasBefore = allocas.size();
-    std::vector<const Decl*> inlined = std::move(inlinedNow);
+    std::vector<const void*> inlined = std::move(inlinedNow);
     std::vector<const Ty*> layouts = std::move(layoutsNow);
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions = std::move(positionsNow);
     inlinedNow.clear();
     layoutsNow.clear();
     positionsNow.clear();
-    std::vector<const Decl*>* ranAround = globalRan;
+    std::vector<const void*>* ranAround = globalRan;
     std::vector<const Ty*>* measuredAround = globalLayouts;
     globalRan = &pre.ran;
     globalLayouts = &pre.measured;
@@ -914,7 +914,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   VariableDecl* def = variableDefinition(v, classTy);
   if (def == v && (v->flags & DF_Extern) && !v->init && !classTy)
     return;
-  Expr* value = classTy ? global.instanceInitializer(def, classArgs) : def->init;
+  Expr* value = classTy ? instanceInitializer(def, classArgs) : def->init;
   const Ty* st = types.stripRef(t);
   Restore<ParsedFile*> fileRestore(currentFile);
   currentFile = def->file;
@@ -1052,9 +1052,9 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   // The bodies its initializer's evaluation runs and the constants it reads, and the types whose layouts it measures, before
   // the lock and under it, those of a global it reads too (added to the one evaluated around it on the way out): a
   // constant's record (Shared::constantGlobals, globalForOnce).
-  std::vector<const Decl*> ran;
+  std::vector<const void*> ran;
   std::vector<const Ty*> measured;
-  CollectedScope<const Decl*> ranScope{globalRan, globalRan, ran};
+  CollectedScope<const void*> ranScope{globalRan, globalRan, ran};
   CollectedScope<const Ty*> measuredScope{globalLayouts, globalLayouts, measured};
   globalRan = &ran;
   globalLayouts = &measured;
@@ -1406,7 +1406,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     return name;
   }
   // `static constexpr T ValuesPerOne = T(1) << Bits`: the initializer typed for this instantiation.
-  Expr* value = classTy ? global.instanceInitializer(def, classArgs) : def->init;
+  Expr* value = classTy ? instanceInitializer(def, classArgs) : def->init;
   ParsedFile* saved = currentFile;
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
@@ -1553,7 +1553,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // of those bodies or layouts (Shared::constantGlobals).
   if (!constructed && globalRan)
   {
-    std::vector<const Decl*> bodies = *globalRan;
+    std::vector<const void*> bodies = *globalRan;
     std::sort(bodies.begin(), bodies.end());
     bodies.erase(std::unique(bodies.begin(), bodies.end()), bodies.end());
     std::vector<const Ty*> layouts = globalLayouts ? *globalLayouts : std::vector<const Ty*>();

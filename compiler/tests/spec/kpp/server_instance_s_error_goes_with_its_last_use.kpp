@@ -1,0 +1,199 @@
+// spec: an error in an instance's copy stands as long as code or a constant uses it: an edit of other code keeps it, built from the kept program; the edit that takes the last use out takes it out, though the instance is kept
+// steps: any
+// factorio: none; until 2026-12-24 the build after such an edit was refused by the error that no code used any more
+//--- step: nothing wrong is used
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(1);
+  return 0;
+}
+// expect: reads 4
+// expect: 1
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads() { return 4; }
+//--- step: code builds an instance whose default member initializer narrows
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(1);
+  return 0;
+}
+// error: kinds.kpp:7: error: a brace initialization narrows
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads()
+{
+  Holder<i32> h;
+  return h.small;
+}
+//--- step: an edit elsewhere
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(2);
+  return 0;
+}
+// error: kinds.kpp:7: error: a brace initialization narrows
+// log: function(s) emitted again
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads()
+{
+  Holder<i32> h;
+  return h.small;
+}
+//--- step: nothing builds it
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(2);
+  return 0;
+}
+// expect: reads 5
+// expect: 2
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads() { return 5; }
+//--- step: a constant runs an instance that narrows
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(2);
+  return 0;
+}
+// error: kinds.kpp:12: error: a brace initialization narrows
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads()
+{
+  constexpr i32 n = cut<i32>();
+  return n;
+}
+//--- step: an edit elsewhere again
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(3);
+  return 0;
+}
+// error: kinds.kpp:12: error: a brace initialization narrows
+// log: function(s) emitted again
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads()
+{
+  constexpr i32 n = cut<i32>();
+  return n;
+}
+//--- step: nothing runs it
+i32 main()
+{
+  std::println("reads ", reads());
+  std::println(3);
+  return 0;
+}
+// expect: reads 6
+// expect: 3
+//--- file: kinds.kpp
+template<typename T>
+constexpr T wide() { return T(70000); }
+template<typename T>
+class Holder
+{
+public:
+  i16 small{wide<T>()};
+};
+template<typename T>
+constexpr i32 cut()
+{
+  i16 small{wide<T>()};
+  return small;
+}
+//--- file: reads.kpp
+i32 reads() { return 6; }

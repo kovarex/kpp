@@ -34,6 +34,20 @@
   // does the code generator's text (its hooks' read), so that a compile server's edit of the initializer (BodyGraft) finds them.
   // Replayed as ranBody is.
   void readInitializer(const VariableDecl* def);
+  // The evaluator uses a copy of a template instance's code that is no function's: what is wrong in it counts where the
+  // evaluation does, as in an instance's function that it runs (ranInChecker, the code generator's hooks' used). Replayed as
+  // measuredLayout is (USE_UsedCopy).
+  void useCopy(const void* copy);
+  // The evaluator reads the initializer of def, a template's variable or a class template's member, under subst: a data member's
+  // default, a static member's value, a variable template's. That instance's (InitializerRead) is used, and what is wrong in it is
+  // found by a check at the end (checkReadInitializers).
+  void readInstanceInitializer(VariableDecl* def, const Subst* subst);
+  void readInstanceInitializer(Decl* of, size_t parameter, const Subst& subst);
+  // The evaluator evaluates the default argument of p for a call: used where p is a template instance's copy's, whose walk found
+  // what is wrong in it (instanceDefaultErrors).
+  void ranDefault(const ParamDecl* p);
+  // The same for the i-th parameter of f, a declaration whose definition stands elsewhere, called under subst.
+  void ranDeclaredDefault(FunctionDecl* f, size_t i, const Subst* subst);
   // A body the evaluator ran for what a compile server keeps as it was computed (ranBody: a class's layout under
   // GlobalScope::LayoutReads, an enumeration's values under enumeratorValues; under ranOutsideMutex): noted in `into`
   // (readByLayouts, readByEnumerations), an instance's copy by the function it copies, found beside it (its parent's declarations,
@@ -56,6 +70,10 @@
   // the specialisation cache): forgotten, computed again by whoever asks next (every unit that read
   // one had them replayed, and is found by its own record).
   void forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed);
+  // Those whose computation ran or read one of these instances (their records), which are taken out or copied anew: another
+  // asker is not to be told of the old copy, by which nothing wrong counts any more.
+  void forgetAnswersOf(const std::unordered_set<const void*>& instances);
+  void forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed); // (both)
 
   // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
   // read through readInitializer.

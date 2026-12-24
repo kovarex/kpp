@@ -340,8 +340,9 @@ namespace codegen
       // The definitions (as written: an instance's template's) of the trivial callees whose bodies
       // this function's emission holds, its lambdas' included (Emitter::noteInlined), and the constants
       // whose values its folds read: an edit of one of those bodies or initializers changes this
-      // text, and rebuildLLVM emits it again as `emitted` says.
-      std::vector<const Decl*> inlined;
+      // text, and rebuildLLVM emits it again as `emitted` says. And the copies of template instances' code that its emission
+      // used (Emitter::useCopy): what is wrong in one counts while a definition holds it.
+      std::vector<const void*> inlined;
       // The source positions its code holds (Emitter::lineColumnOf: an assert's line and column, a check's, a switch's or a
       // typed union's stop, a test call's, a caller location's), its lambdas' and its inlined callees' included, each by its
       // file and line, sorted: an edit that moves one emits it again (rebuildLLVM's movedPositions), in every build. A
@@ -531,7 +532,7 @@ namespace codegen
     {
       VariableDecl* v = nullptr;
       const Ty* classTy = nullptr;
-      std::vector<const Decl*> ran;
+      std::vector<const void*> ran;
       std::vector<const Ty*> layouts;
     };
     NameKeyMap<ConstantGlobal> constantGlobals;

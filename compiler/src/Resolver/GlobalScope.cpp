@@ -896,8 +896,8 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
   std::unordered_set<std::string> seen; // an instance's assert met by several walks once
   for (const Impl::LayoutAssert& a : impl->layoutAsserts)
   {
-    if (a.inFunction && !impl->emitted(a.inFunction))
-      continue; // in a template instance's function the program does not use (functionEmitted)
+    if (a.inFunction && !impl->used(a.inFunction))
+      continue; // in a template instance's function the program does not use (copyUsed)
     std::string key = std::to_string(reinterpret_cast<uintptr_t>(a.decl)) + "|" + a.instance;
     if (!seen.insert(key).second)
       continue;
@@ -923,6 +923,16 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
 }
 
 size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
+{
+  // (the initializers that constants read, whose checks may name an instance of a class template first, and the asserts' own
+  // evaluations read an initializer)
+  do
+    from = checkClassInstances(from);
+  while (impl->checkReadInitializers());
+  return from;
+}
+
+size_t GlobalScope::checkClassInstances(size_t from)
 {
   // The static_asserts in the bodies of class templates, once per instance the program names (a
   // template's own walk leaves them to its instances). Those checked by an earlier build whose answers stand
@@ -1119,7 +1129,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
     all.insert(std::move(text));
   }
   for (const auto& [f, errors] : impl->instanceAssertErrors)
-    if (impl->emitted(f))
+    if (impl->used(f))
       for (const CheckerError& e : errors)
         all.insert(e.text());
   // A function argument's braces in template code, which its instances decide: one error where they agree on the fix
@@ -1133,7 +1143,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   std::map<std::pair<const ParsedFile*, uint32_t>, std::set<std::string>> bracedFixes;
   for (const auto& [f, errors] : impl->instanceNameErrors)
   {
-    if (!impl->emitted(f))
+    if (!impl->used(f))
       continue;
     for (const CheckerError& e : errors)
     {
@@ -1149,7 +1159,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   // (one the template's own walk reported at the definition already is that error, whichever walk
   // ran first)
   for (const auto& [f, errors] : impl->instanceNameErrors)
-    if (impl->emitted(f))
+    if (impl->used(f))
       for (const CheckerError& e : errors)
       {
         if (saidByCodegen(e))
@@ -1171,9 +1181,15 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
         if (std::string text = shown.text(); !messages.count(withoutInstance(text)))
           all.insert(std::move(text));
       }
-  // An instance's default argument where a call uses it (defaultArgumentUsed): not one a walk of plain code found too.
+  // An instance's default argument where a call uses it: not one a walk of plain code found too.
   for (const auto& [p, errors] : impl->instanceDefaultErrors)
     if (impl->used(p))
+      for (const CheckerError& e : errors)
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e))
+          all.insert(std::move(text));
+  // An instance's initializer where code that counts uses it (instanceInitializer, checkReadInitializers): likewise.
+  for (const auto& [check, errors] : impl->instanceInitializerErrors)
+    if (impl->used(check))
       for (const CheckerError& e : errors)
         if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e))
           all.insert(std::move(text));
@@ -1183,7 +1199,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   // a lambda's around another's (the same at every thread count).
   std::vector<std::string> lambdaErrors;
   for (const auto& [l, errors] : impl->instanceLambdaErrors)
-    if (impl->emitted(l))
+    if (impl->used(l))
       for (const CheckerError& e : errors)
         if (!saidByCodegen(e))
           lambdaErrors.push_back(e.text());
@@ -1212,7 +1228,11 @@ std::vector<std::string> GlobalScope::checkerWarnings()
   for (const auto& [w, units] : impl->checkerWarningSet)
     keyed.push_back({{w.file ? w.file->path : std::string(), w.token}, Impl::locationOf(w.file, w.token) + ": warning: " + w.message});
   for (const auto& [f, warnings] : impl->instanceWarnings)
-    if (impl->emitted(f))
+    if (impl->used(f))
+      for (const CheckerError& w : warnings)
+        keyed.push_back({{w.file ? w.file->path : std::string(), w.token}, Impl::locationOf(w.file, w.token) + ": warning: " + w.message});
+  for (const auto& [check, warnings] : impl->instanceInitializerWarnings)
+    if (impl->used(check))
       for (const CheckerError& w : warnings)
         keyed.push_back({{w.file ? w.file->path : std::string(), w.token}, Impl::locationOf(w.file, w.token) + ": warning: " + w.message});
   std::sort(keyed.begin(), keyed.end());
@@ -1235,25 +1255,65 @@ bool GlobalScope::hasCheckerErrorsCodegenFails()
   return std::any_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), [](const auto& entry) { return !entry.first.unused; });
 }
 
-void GlobalScope::functionEmitted(const FunctionDecl* f)
+void GlobalScope::copyUsed(const void* copy)
 {
-  if (impl->emittedFunctions.insert(f)) // (its shard's lock alone: Impl::EmittedSet)
+  if (impl->usedCopies.insert(copy)) // (its shard's lock alone: Impl::UsedCopies)
     impl->constCountedChanged();
 }
 
-void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
-{
-  if (impl->usedDefaults.insert(p))
-    impl->constCountedChanged();
-}
-
-void GlobalScope::forgetEmitted()
+void GlobalScope::forgetUsedCopies()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  impl->emittedFunctions.clear();
-  impl->emittedLambdas.clear();
-  impl->usedDefaults.clear();
+  impl->usedCopies.clear();
   impl->constCountedStale = true;
+}
+
+std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDecl*>& functions)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  // From what is wrong back to what runs or reads it.
+  std::unordered_set<const void*> reached = impl->wrongCopies();
+  if (reached.empty())
+    return {};
+  for (const auto* table : {&impl->instanceAssertErrors, &impl->instanceNameErrors, &impl->instanceWarnings})
+    for (const auto& [f, found] : *table)
+      if (!f->instanceMark && reached.erase(f) && impl->usedCopies.contains(f))
+        functions.push_back(f);
+  std::unordered_map<const void*, std::vector<const void*>> usersOf;
+  for (const auto& [read, check] : impl->initializerChecks)
+    usersOf[check].push_back(read);
+  {
+    std::shared_lock ran(impl->constRanMutex);
+    for (const auto& [in, copies] : impl->constRanIn)
+      for (const void* copy : copies)
+        usersOf[copy].push_back(in);
+  }
+  std::vector<const void*> out, pending(reached.begin(), reached.end());
+  while (!pending.empty())
+  {
+    const void* copy = pending.back();
+    pending.pop_back();
+    if (impl->usedCopies.contains(copy))
+      out.push_back(copy);
+    if (auto users = usersOf.find(copy); users != usersOf.end())
+      for (const void* user : users->second)
+        if (reached.insert(user).second)
+          pending.push_back(user);
+  }
+  return out;
+}
+
+bool GlobalScope::forgetUses(const std::vector<const void*>& copies)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::unordered_set<const void*> counted;
+  for (const void* copy : impl->wrongCopies())
+    if (impl->used(copy))
+      counted.insert(copy);
+  for (const void* copy : copies)
+    impl->usedCopies.erase(copy);
+  impl->constCountedStale = true;
+  return std::all_of(counted.begin(), counted.end(), [&](const void* copy) { return impl->used(copy); });
 }
 
 size_t GlobalScope::unusedFailedAsserts()
@@ -1261,7 +1321,7 @@ size_t GlobalScope::unusedFailedAsserts()
   std::lock_guard lock(impl->checkerErrorsMutex);
   size_t n = 0;
   for (const auto& [f, errors] : impl->instanceAssertErrors)
-    if (!impl->emitted(f))
+    if (!impl->used(f))
       n += errors.size();
   return n;
 }
@@ -1356,6 +1416,10 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (auto it = impl->everyAlternativeErrors.lower_bound({file, from}); it != impl->everyAlternativeErrors.end() && it->first == file && it->second <= to; ++it)
     return true;
+  for (const auto& [check, errors] : impl->instanceInitializerErrors)
+    for (const CheckerError& e : errors)
+      if (e.file == file && e.token >= from && e.token <= to && !e.codegenSays)
+        return true;
   // (owner's own, which its emission reports: an instance's copy's, and those of the elements of a `for constexpr` in it,
   // `Node has no member 'twice' (in m = member node)`)
   if (owner)
@@ -2235,16 +2299,12 @@ TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArg
       cls = special->owner;
   // (those of the class templates around a nested class too, the outermost's first: `template<class T> usize
   // Box<T>::Result::size = sizeof(T);`, until 2026-12-22 "codegen does not support this sizeof yet")
-  Span<Decl*> classParams = cls ? Impl::effectiveParams(cls) : Span<Decl*>{};
-  if (!cls || classParams.size() > v->templateParams.size())
+  if (!cls)
     return out;
-  for (size_t i = 0; i < classParams.size(); ++i)
-    for (auto& [p, t] : classArgs.pairs)
-      if (p == classParams[i])
-      {
-        out.pairs.push_back({v->templateParams[i], t});
-        break;
-      }
+  Subst named = toSubst(classArgs);
+  impl->nameDefinitionParameters(v, Impl::effectiveParams(cls), named);
+  for (size_t i = classArgs.pairs.size(); i < named.pairs.size(); ++i)
+    out.pairs.push_back({named.pairs[i].param, named.pairs[i].type});
   return out;
 }
 
@@ -3298,41 +3358,40 @@ FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& arg
 {
   if (args.empty() || !f->file || !f->file->tokens)
     return f;
+  const Impl::InstanceRecord* record = impl->functionInstance(f, args, objectType);
+  return record->body ? record->body : f;
+}
+
+auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType) -> InstanceRecord*
+{
   // The record the checker's instantiation checks use too (the same `this` type as theirs), so
   // that what they typed is used as it is.
-  Impl& impl = *this->impl;
   Subst subst = toSubst(args);
   const Ty* thisType = nullptr;
   if (objectType)
-    thisType = impl.thisTypeOf(objectType);
-  else if (Decl* cls = owningClass(f))
-    thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+    thisType = thisTypeOf(objectType);
+  else if (Decl* cls = owningClassOf(f))
+    thisType = thisTypeOf(substitute(selfType(cls), subst));
   bool producer;
-  Impl::InstanceRecord* record = impl.claimInstance(f, subst, thisType, producer);
-  std::optional<RecordInto> into; // what typing the instance reads is its own
-  if (producer)
-    into.emplace(&record->deps);
+  InstanceRecord* record = claimInstance(f, subst, thisType, producer);
   if (!producer)
   {
-    if (record->state.load(std::memory_order_acquire) != 2)
-    {
-      if (record->owner == std::this_thread::get_id())
-        return record->body ? record->body : f; // asked for again while being typed: what exists so far
+    if (record->owner != std::this_thread::get_id()) // (else asked for again while being typed: what exists so far)
       for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
         record->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
-    }
-    return record->body ? record->body : f;
+    return record;
   }
-  impl.declarationOfDefinition(f); // `static` and `virtual` onto an out-of-line definition before it is copied
-  InstanceCopier copier(impl.instanceArena());
+  RecordInto into(&record->deps); // what typing the instance reads is its own
+  declarationOfDefinition(f);     // `static` and `virtual` onto an out-of-line definition before it is copied
+  InstanceCopier copier(instanceArena());
   FunctionDecl* copy = copier.function(f);
-  copy->instanceMark = impl.instanceMarkOf(subst);
+  copy->instanceMark = instanceMarkOf(subst);
   record->body = copy;
   // (an instance that no walk asked for, as no call names it: a conversion function, a destructor, an operator that a defaulted
   // one calls. Its errors are said as those of the others, where code generation emits it.)
-  record->deducedReturn = typeFunctionFor(f, copy, args, objectType, false, false, nullptr, true);
+  record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, false, false, nullptr, true);
   markBuilt(record->state);
-  return copy;
+  return record;
 }
 
 // KPP_CHECK_PRIVATE_COPY (privateInstance): where two copies of the same nodes differ, kept the copy that kept the types,
@@ -3645,71 +3704,134 @@ void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& subst,
   markBuilt(record->state);
 }
 
-Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used)
+auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& subst, Expr* source) -> InstanceRecord*
+{
+  if ((v->flags & (DF_Typedef | DF_Extern)) || !std::all_of(subst.pairs.begin(), subst.pairs.end(), [&](const Subst::Pair& p)
+      {
+        return p.type && p.type->isKnown() && !types.isDependent(p.type) && !mentionsUnknown(p.type);
+      }))
+    return nullptr;
+  // (keyed apart from the typing's record, which has no this type)
+  bool producer = false;
+  InstanceRecord* checked = claimInstance(v, subst, types.pointer(types.voidType()), producer);
+  if (!producer)
+    return checked;
+  {
+    RecordInto into(&checked->deps);
+    const bool closuresKept = source != v->init;
+    InstanceCopier copier(instanceArena());
+    copier.keepClosures = closuresKept;
+    Expr* copy = copier.expression(source);
+    ResolveStats scratch;
+    Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
+    setUpInitializerWalk(w, v, subst);
+    if (closuresKept)
+      indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
+    w.file = v->file;
+    w.initializerOf = checked;
+    w.closuresKept = closuresKept;
+    const Ty* initTy = w.walkExpr(copy);
+    const Ty* declared = declaredTypeOf(v, &subst, 0);
+    if (declared && declared->isKnown() && !containsAuto(declared) && !mentionsUnknown(declared))
+    {
+      w.bindTemplateAddresses(copy, declared);
+      w.checkInitialization(v, copy, copy->ty ? copy->ty : initTy, declared); // (the type of the function chosen)
+    }
+    // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
+    // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).
+    // Until 2026-12-02 no one checked an instance's copy: Counted<V>'s `static i32 total = T::secret() + 1;` called V's
+    // private secret, which C++ refuses.
+    if (accessWarnings || accessErrors)
+    {
+      const Ty* self = nullptr;
+      if (Decl* cls = enclosingClassDecl(w.scope); cls && cls->kind == NodeKind::ClassDecl)
+        self = substitute(selfType(cls), subst);
+      checkAccessIn(v, w.namingClasses, self, copy);
+    }
+  }
+  markBuilt(checked->state);
+  return checked;
+}
+
+bool GlobalScope::Impl::checkReadInitializers()
+{
+  if (!codeGenerated)
+    return false; // (none counts)
+  std::vector<InitializerRead*> reads;
+  {
+    std::lock_guard lock(uncheckedInitializersMutex);
+    reads.swap(uncheckedInitializers);
+  }
+  // One whose check a compile server's edit took out, only where a constant that counts reads it still: what it names may have
+  // gone with the code that read it.
+  if (std::any_of(reads.begin(), reads.end(), [](const InitializerRead* read) { return read->again; }))
+  {
+    std::vector<InitializerRead*> uncounted;
+    {
+      std::lock_guard lock(checkerErrorsMutex);
+      const std::unordered_set<const void*>& counted = countedByConstant();
+      auto gone = std::stable_partition(reads.begin(), reads.end(),
+                                        [&](const InitializerRead* read) { return !read->again || counted.count(read) || usedCopies.contains(read); });
+      uncounted.assign(gone, reads.end());
+      reads.erase(gone, reads.end());
+    }
+    std::lock_guard lock(uncheckedInitializersMutex);
+    uncheckedInitializers.insert(uncheckedInitializers.end(), uncounted.begin(), uncounted.end());
+  }
+  if (reads.empty())
+    return false;
+  unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, reads.size() / 64)));
+  std::vector<std::pair<const InstanceRecord*, const void*>> checks(reads.size());
+  parallelFor(reads.size(), threads, [&](size_t i) { checks[i] = checkReadInitializer(*reads[i]); });
+  std::lock_guard lock(checkerErrorsMutex);
+  for (size_t i = 0; i < reads.size(); ++i)
+  {
+    reads[i]->again = false;
+    if (auto [record, check] = checks[i]; check)
+    {
+      initializerChecks[reads[i]] = check;
+      readsCheckedBy[record].push_back(reads[i]);
+    }
+  }
+  constCountedStale = true;
+  return true;
+}
+
+auto GlobalScope::Impl::checkReadInitializer(const InitializerRead& read) -> std::pair<const InstanceRecord*, const void*>
+{
+  if (read.of->kind == NodeKind::VariableDecl)
+  {
+    auto* v = static_cast<VariableDecl*>(read.of);
+    const InstanceRecord* record = checkInitializer(v, read.subst, hasLambda(v->init) ? constInitializerOf(v, &read.subst) : v->init);
+    return {record, record};
+  }
+  // (a default argument: found by the walk of the declaration's copy, that of the call's in code generation)
+  TemplateArgs args;
+  for (const Subst::Pair& p : read.subst.pairs)
+    args.pairs.push_back({p.param, p.type});
+  const InstanceRecord* record = functionInstance(static_cast<FunctionDecl*>(read.of), args, nullptr);
+  return {record, record->body ? record->body->params[read.parameter] : nullptr};
+}
+
+Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args, const void** checked)
 {
   if (args.empty() || !v->init || !v->file || !v->file->tokens)
     return v->init;
   Impl& impl = *this->impl;
   Subst subst = toSubst(args);
-  // Code generation uses it here (used): a data member's default initializer where it emits a construction that leaves the
+  // Code generation uses it here (checked): a data member's default initializer where it emits a construction that leaves the
   // member to it, a static member's or a variable template's where it emits the variable, which is where C++ instantiates it
-  // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once, as walkDecl checks a plain class's
-  // (Walker::checkInitialization), by a walk of a copy of its own, the one code generation reads typed as before. Until
-  // 2026-12-01 none was: an instance's copy was typed alone, and `T held = 5;` or `static T shared = 5;` of a T that two
-  // constructors take equally well ran the first, silently.
-  bool concrete = std::all_of(subst.pairs.begin(), subst.pairs.end(), [&](const Subst::Pair& p)
-  {
-    return p.type && p.type->isKnown() && !impl.types.isDependent(p.type) && !Impl::mentionsUnknown(p.type);
-  });
-  bool checks = used && concrete && !(v->flags & (DF_Typedef | DF_Extern));
-  // One holding a lambda is checked by a copy of the typed copy that keeps its closures (InstanceCopier::keepClosures), as
-  // privateInstance's is, once that is typed: its closures are the classes the typed copy declares (indexLambdaBodies), which a
-  // copy of v's initializer would declare again; and its generic lambdas' environments stay the typed copy's
-  // (Walker::closuresKept). (Until 2026-12-01 none was checked: `T held = [] { return 6; }();` ran Number(i64) silently.)
-  bool lambda = Impl::hasLambda(v->init);
-  auto check = [&](Expr* source, bool closuresKept)
-  {
-    // (keyed apart from the typing's record, which has no this type, by one of its own)
-    bool producer = false;
-    Impl::InstanceRecord* checked = impl.claimInstance(v, subst, impl.types.pointer(impl.types.voidType()), producer);
-    if (!producer)
-      return;
-    {
-      RecordInto into(&checked->deps); // (its errors this record's: a compile server's next build forgets them with it)
-      InstanceCopier copier(impl.instanceArena());
-      copier.keepClosures = closuresKept;
-      Expr* copy = copier.expression(source);
-      ResolveStats scratch;
-      Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-      impl.setUpInitializerWalk(w, v, subst);
-      if (closuresKept)
-        impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
-      w.file = v->file;
-      w.usedMemberInitializer = true;
-      w.closuresKept = closuresKept;
-      const Ty* initTy = w.walkExpr(copy);
-      const Ty* declared = impl.declaredTypeOf(v, &subst, 0);
-      if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
-      {
-        w.bindTemplateAddresses(copy, declared);
-        w.checkInitialization(v, copy, copy->ty ? copy->ty : initTy, declared); // (the type of the function chosen)
-      }
-      // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
-      // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).
-      // Until 2026-12-02 no one checked an instance's copy: Counted<V>'s `static i32 total = T::secret() + 1;` called V's
-      // private secret, which C++ refuses.
-      if (impl.accessWarnings || impl.accessErrors)
-      {
-        const Ty* self = nullptr;
-        if (Decl* cls = Impl::enclosingClassDecl(w.scope); cls && cls->kind == NodeKind::ClassDecl)
-          self = impl.substitute(impl.selfType(cls), subst);
-        impl.checkAccessIn(v, w.namingClasses, self, copy);
-      }
-    }
-    markBuilt(checked->state);
-  };
-  if (checks && !lambda)
-    check(v->init, false);
+  // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once (Impl::checkInitializer), by a walk of
+  // a copy of its own, the one code generation reads typed as before. Until 2026-12-01 none was: an instance's copy was typed
+  // alone, and `T held = 5;` or `static T shared = 5;` of a T that two constructors take equally well ran the first, silently.
+  // One holding a lambda is checked by a copy of the typed copy that keeps its closures, as privateInstance's is, once that is
+  // typed: its closures are the classes the typed copy declares (indexLambdaBodies), which a copy of v's initializer would
+  // declare again; and its generic lambdas' environments stay the typed copy's (Walker::closuresKept). (Until 2026-12-01 none
+  // was checked: `T held = [] { return 6; }();` ran Number(i64) silently.)
+  const bool lambda = Impl::hasLambda(v->init);
+  auto check = [&](Expr* source) { *checked = impl.checkInitializer(v, subst, source); };
+  if (checked && !lambda)
+    check(v->init);
   bool producer;
   Impl::InstanceRecord* record = impl.claimInstance(v, subst, nullptr, producer);
   std::optional<RecordInto> into; // what typing the instance reads is its own
@@ -3720,14 +3842,14 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     if (record->state.load(std::memory_order_acquire) != 2 && record->owner != std::this_thread::get_id())
       for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
         record->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
-    if (checks && lambda && record->init && record->state.load(std::memory_order_acquire) == 2)
-      check(record->init, true); // (not while this thread types it: the copy so far)
+    if (checked && lambda && record->init && record->state.load(std::memory_order_acquire) == 2)
+      check(record->init); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
   }
   impl.typeInitializerCopy(v, subst, record);
   into.reset();
-  if (checks && lambda)
-    check(record->init, true);
+  if (checked && lambda)
+    check(record->init);
   return record->init;
 }
 
@@ -3791,12 +3913,7 @@ VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const Temp
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
 {
   Subst s = toSubst(own), full;
-  LambdaExpr* copy = nullptr;
-  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, &copy);
-  if (body)
-    *body = copy;
-  if (copy && impl->emittedLambdas.insert(copy)) // (code generation emits it: its errors count, instanceLambdaErrors)
-    impl->constCountedChanged();
+  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, body);
   if (fullArgs)
   {
     fullArgs->pairs.clear();
@@ -4559,7 +4676,9 @@ void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<
   moveEach(impl->instanceNameErrors);
   moveEach(impl->instanceLambdaErrors);
   moveEach(impl->instanceDefaultErrors);
+  moveEach(impl->instanceInitializerErrors);
   moveEach(impl->instanceWarnings);
+  moveEach(impl->instanceInitializerWarnings);
   std::vector<uint32_t> alternatives;
   for (auto it = impl->everyAlternativeErrors.lower_bound({file, 0}); it != impl->everyAlternativeErrors.end() && it->first == file;)
   {
@@ -4672,7 +4791,9 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
   moveEach(impl->instanceNameErrors);
   moveEach(impl->instanceLambdaErrors);
   moveEach(impl->instanceDefaultErrors);
+  moveEach(impl->instanceInitializerErrors);
   moveEach(impl->instanceWarnings);
+  moveEach(impl->instanceInitializerWarnings);
 }
 
 bool GlobalScope::checkerPlaceLost()
@@ -4693,7 +4814,8 @@ bool GlobalScope::checkerPlaceLost()
     return false;
   };
   return lost(impl->instanceAssertErrors) || lost(impl->instanceNameErrors) || lost(impl->instanceLambdaErrors) ||
-         lost(impl->instanceDefaultErrors) || lost(impl->instanceWarnings);
+         lost(impl->instanceDefaultErrors) || lost(impl->instanceInitializerErrors) || lost(impl->instanceWarnings) ||
+         lost(impl->instanceInitializerWarnings);
 }
 
 ResolveStats GlobalScope::instanceStatsAtResolveEnd()
@@ -4783,6 +4905,14 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; }), list.end());
   }
   impl->forgetErrorsOf(units);
+  impl->forgetAnswersOf(drop);
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (const Impl::InstanceRecord* r : ofShard)
+    {
+      impl->forgetInitializerChecks(r);
+      impl->forgetConstRuns(r);
+    }
   return true;
 }
 
@@ -4932,11 +5062,20 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       }
       if (r->lambda)
         impl->instanceLambdaErrors.erase(r->lambda);
-      impl->forgetConstRuns(r->body, r->lambda);
+      impl->forgetInitializerChecks(r);
+      impl->forgetConstRuns(r);
     }
   }
+  if (!removed.empty())
+    impl->dropInitializerReads(removed);
   std::sort(stale.begin(), stale.end());
   stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
+  if (!drop.empty() || !stale.empty())
+  {
+    std::unordered_set<const void*> old(drop.begin(), drop.end());
+    old.insert(stale.begin(), stale.end());
+    impl->forgetAnswersOf(old);
+  }
   if (!drop.empty() || !stale.empty())
   {
     // Their statistics go (those checked again add their new ones).
@@ -4970,8 +5109,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   impl->rechecking = true;
   Restore<bool> done(impl->rechecking, false);
   std::unordered_set<const void*> requestedBefore(askedByRemoved.begin(), askedByRemoved.end()); // the instances the old checks asked for
+  std::unordered_map<const void*, const void*> copies; // the old copies with the new ones (Impl::moveConstRuns)
   for (Impl::InstanceRecord* r : stale)
   {
+    const FunctionDecl* bodyBefore = r->body;
+    const LambdaExpr* lambdaBefore = r->lambda;
     oldCopyTypes(r);
     {
       std::lock_guard lock(r->deps.mutex);
@@ -5003,7 +5145,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     }
     {
       std::lock_guard lock(impl->checkerErrorsMutex);
-      impl->forgetConstRuns(r->body, r->lambda);
+      impl->forgetConstRuns(r);
     }
     const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
@@ -5087,6 +5229,19 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
                        (r->body->returnType && Impl::astMentionsAuto(r->body->returnType) && !r->body->trailingReturn);
     if (callersRead && r->deducedReturn != deducedBefore)
       return why = "an instance of a changed template deduces another return type", false;
+    if (bodyBefore && r->body)
+    {
+      copies[bodyBefore] = r->body;
+      for (size_t i = 0; i < std::min(bodyBefore->params.size(), r->body->params.size()); ++i)
+        copies[bodyBefore->params[i]] = r->body->params[i];
+    }
+    if (lambdaBefore && r->lambda)
+      copies[lambdaBefore] = r->lambda;
+  }
+  if (!copies.empty())
+  {
+    std::lock_guard lock(impl->checkerErrorsMutex);
+    impl->moveConstRuns(copies);
   }
   // An instance the old checks asked for and nothing asks for now would not be in a build from scratch: the caller takes it out
   // once the files are walked again (unasked: dropUnusedInstances, with what only it asked for), or the build is from scratch.
@@ -6809,6 +6964,10 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   for (size_t n = classesBefore; n < impl->droppedClasses.size(); ++n)
     units.insert(&impl->droppedClasses[n]->deps);
   impl->forgetErrorsOf(units);
+  // (an answer kept from before ran the copy that goes: until 2026-12-24 a constant that an edit took out and the next put back
+  // took it, and what was wrong in the instance made anew counted for nobody, silently)
+  if (!drop.empty())
+    impl->forgetAnswersOf(drop);
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (size_t n = instancesBefore; n < impl->droppedInstances.size(); ++n)
   {
@@ -6822,7 +6981,8 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     }
     if (r->lambda)
       impl->instanceLambdaErrors.erase(r->lambda);
-    impl->forgetConstRuns(r->body, r->lambda);
+    impl->forgetInitializerChecks(r.get());
+    impl->forgetConstRuns(r.get());
   }
   if (!impl->program)
     impl->forgetAskers();

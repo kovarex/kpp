@@ -117,6 +117,76 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   }
 }
 
+auto GlobalScope::Impl::useCopy(const void* copy) -> void
+{
+  if (const ConstHooks* h = constHooks(); !h)
+    ranInChecker(copy);
+  else if (h->used)
+    h->used(copy);
+  if (usesCollector && !collectedAlready({USE_UsedCopy, copy}))
+    collect({USE_UsedCopy, copy});
+}
+
+auto GlobalScope::Impl::readInstanceInitializer(VariableDecl* def, const Subst* subst) -> void
+{
+  if (subst && !subst->empty() && def->init && def->file && def->file->tokens && !(def->flags & (DF_Typedef | DF_Extern)))
+    readInstanceInitializer(def, 0, *subst);
+}
+
+auto GlobalScope::Impl::readInstanceInitializer(Decl* of, size_t parameter, const Subst& subst) -> void
+{
+  std::string key(reinterpret_cast<const char*>(&of), sizeof of);
+  key.append(reinterpret_cast<const char*>(&parameter), sizeof parameter);
+  for (const Subst::Pair& p : subst.pairs)
+  {
+    if (!p.type || !p.type->isKnown() || types.isDependent(p.type) || mentionsUnknown(p.type))
+      return; // (no instance: checkInitializer)
+    key.append(reinterpret_cast<const char*>(&p.param), sizeof p.param);
+    key.append(reinterpret_cast<const char*>(&p.type), sizeof p.type);
+  }
+  InitializerReadShard& shard = initializerReads[(PointerKeyHash()(key) >> 58) % std::size(initializerReads)];
+  const InitializerRead* read;
+  {
+    std::lock_guard lock(shard.mutex);
+    std::unique_ptr<InitializerRead>& kept = shard.reads[std::move(key)];
+    if (!kept)
+    {
+      kept = std::make_unique<InitializerRead>();
+      kept->of = of;
+      kept->parameter = parameter;
+      kept->subst = subst;
+      std::lock_guard unchecked(uncheckedInitializersMutex);
+      uncheckedInitializers.push_back(kept.get());
+    }
+    read = kept.get();
+  }
+  useCopy(read);
+}
+
+auto GlobalScope::Impl::ranDefault(const ParamDecl* p) -> void
+{
+  if (p->parent && p->parent->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(p->parent)->instanceMark)
+    useCopy(p);
+}
+
+auto GlobalScope::Impl::ranDeclaredDefault(FunctionDecl* f, size_t i, const Subst* subst) -> void
+{
+  // (its instance's arguments as a call of it has them in code generation, which makes that copy for the argument left out: those
+  // of the classes around it and its own)
+  Subst own;
+  auto take = [&](Span<Decl*> params)
+  {
+    for (Decl* p : params)
+      if (const Ty* t = subst ? subst->find(p) : nullptr; t && !own.find(p))
+        own.pairs.push_back({p, t});
+  };
+  if (Decl* cls = owningClassOf(f))
+    take(effectiveParams(cls));
+  take(f->templateParams);
+  if (!own.empty() && f->file && f->file->tokens)
+    readInstanceInitializer(f, i, own);
+}
+
 auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
 {
   // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
@@ -157,6 +227,16 @@ auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
 {
   forgetKeptAnswers(); // (all of them: what they read is names, scopes and declarations, which an edit changes)
+  forgetComputedAnswers(changed);
+}
+
+auto GlobalScope::Impl::forgetAnswersOf(const std::unordered_set<const void*>& instances) -> void
+{
+  forgetComputedAnswers([&](const CollectedUse& u) { return (u.first == USE_Instance || u.first == USE_ClassInstance) && instances.count(u.second); });
+}
+
+auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
+{
   auto meets = [&](const std::vector<CollectedUse>& uses)
   {
     for (const CollectedUse& u : uses)
@@ -220,6 +300,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
         ran(what); // (the bodies alone: recordUse)
       else if (kind == USE_MeasuredLayout)
         measuredLayout(static_cast<const Ty*>(what)); // (and the layouts: collectMeasured)
+      else if (kind == USE_UsedCopy)
+        useCopy(what);
     return;
   }
   for (const auto& [kind, what] : uses)
@@ -236,6 +318,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       reportCheckerError(*static_cast<const CheckerError*>(what));
     else if (kind == USE_MeasuredLayout)
       measuredLayout(static_cast<const Ty*>(what));
+    else if (kind == USE_UsedCopy)
+      useCopy(what);
   replayCollected(uses);
 }
 
@@ -6554,6 +6638,7 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   ConstFrame frame(&env);
   if (constTempsOfRun())
     fctx.env = &env;
+  readInstanceInitializer(f, &layout.subst);
   Expr* init = constInitializerOf(f, layout.subst.empty() ? nullptr : &layout.subst);
   return constKeeping(keeps, [&] { return constMemberFrom(layout.fieldTypes[i], init, fctx, depth + 1, !f->bracedInit); });
 }
@@ -6584,6 +6669,7 @@ auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size
   TypeContext fctx{layout.decl->ownScope ? layout.decl->ownScope : lexicalScopeOf(f), &params, layout.subst.empty() ? nullptr : &layout.subst,
                    f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   fctx.env = &env;
+  readInstanceInitializer(f, &layout.subst);
   Expr* init = constInitializerOf(f, layout.subst.empty() ? nullptr : &layout.subst);
   return constKeeping(keeps, [&] { return constMemberFrom(layout.fieldTypes[i], init, fctx, depth + 1, !f->bracedInit, target); });
 }
@@ -9484,6 +9570,7 @@ auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* 
     if (!source || !source->init)
       return std::nullopt;
     readInitializer(source);
+    readInstanceInitializer(source, &s);
     LocalStack params(source);
     pushEnclosingTemplateParams(source, params);
     p = constAddressOf(source->init, contextOf(source, params, &s), depth + 1);
@@ -9503,6 +9590,9 @@ auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* 
     LocalStack params(v);
     for (Decl* t : classParams)
       params.push(static_cast<TemplateParamDecl*>(t)->name, t);
+    if (def != v)
+      nameDefinitionParameters(def, classParams, ofClass, &params);
+    readInstanceInitializer(def, &ofClass);
     TypeContext ictx = contextOf(v, params, classParams.empty() ? nullptr : &ofClass, def);
     p = constAddressOf(constInitializerOf(def, classParams.empty() ? nullptr : &ofClass), ictx, depth + 1);
   }
@@ -10331,11 +10421,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
         (instanceTy->args.size() != body->params.size() && !variadic)) // (its type lists a pack's elements)
       return std::nullopt;
     run = body;
-    // (its errors count, as those of an instance's function do that a constant runs: ranBody)
-    if (const ConstHooks* h = constHooks(); !h || !h->ran)
-      ranInChecker(body);
-    else if (emittedLambdas.insert(body))
-      constCountedChanged();
+    useCopy(body); // (its errors count, as those of an instance's function do that a constant runs: ranBody)
   }
   // One written in a template's instance, whoever calls it: that instance's arguments, for which an expansion's pattern in its
   // body is typed element by element (constExpand). Until 2026-12-22 none, so `((r = kind(args)), ...)` in `[&] { ... }` called
@@ -15403,7 +15489,13 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
     if (given && !v)
       v = constConvertTo(args[i], type, depth + 1);
     else if (!given)
+    {
+      if (p && p->defaultValue)
+        ranDefault(p);
+      else if (const Decl* declared = defaultValue && fctx.locals ? fctx.locals->code : nullptr; declared && declared->kind == NodeKind::FunctionDecl)
+        ranDeclaredDefault(static_cast<FunctionDecl*>(const_cast<Decl*>(declared)), i, fctx.subst);
       v = defaultValue ? constInitialize(type, defaultValue, fctx, depth + 1, nullptr, true) : std::nullopt;
+    }
     constDefaultRun = outerRun;
   }
   if (!v)

@@ -1354,7 +1354,7 @@ auto codegen::Emitter::emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, c
     Emitter& e;
     unsigned module;
     std::string owner;
-    std::vector<const Decl*> inlined;
+    std::vector<const void*> inlined;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     OnDemand onDemand;
   } restore{*this, currentModule, owner, std::move(inlinedNow), std::move(positionsNow), onDemandNow};
@@ -1405,6 +1405,7 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
     callTy = global.lambdaInstance(t, own, &instanceArgs, &genericBody);
     if (!callTy || !genericBody)
       unsupported(at, "a generic lambda whose body could not be typed for the pointer's parameters");
+    useCopy(genericBody);
     std::string params;
     for (size_t i = 0; i < callTy->args.size(); ++i)
       append(params, (i ? ", " : ""), irString(callTy->args[i]));
@@ -1521,7 +1522,7 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
 
     Emitter& e;
     std::string owner;
-    std::vector<const Decl*> inlined;
+    std::vector<const void*> inlined;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     std::vector<const Ty*> layouts;
     OnDemand onDemand;
@@ -1615,6 +1616,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     callTy = global.lambdaInstance(t, own, &instanceArgs, &genericBody);
     if (!callTy || !genericBody)
       unsupported(at, "a generic lambda whose body could not be typed for this call");
+    useCopy(genericBody);
     functionName = genericOperatorName(t, own, callTy);
   }
   else

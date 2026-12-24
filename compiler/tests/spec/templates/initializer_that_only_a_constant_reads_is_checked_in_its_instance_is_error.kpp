@@ -1,0 +1,119 @@
+// spec: an initializer of a template's instance is checked where only a constant reads it, as where code does: a static data member's, written in its class or out of it, a data member's, a nested class's, a base's, a variable template's and its partial specialization's; read by a constant, a static_assert, a bound, an enumerator, a template argument, a case, an if constexpr, a noexcept or the function that a constant calls
+// factorio: none; until 2026-12-24 nobody checked them: the constant had the value cut off, the const dropped, the private function called, silently
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:29: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:31: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:35: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:39: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:44: error: Shut::secret is private, named in Base::number
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:54: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:54: error: a brace initialization narrows 70000 (int64) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int64)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:59: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: initializer_that_only_a_constant_reads_is_checked_in_its_instance_is_error.kpp:65: error: a pointer (const int32*) does not convert to int32* without a cast (in T = int32)
+template<typename T>
+constexpr T wide() { return T(70000); }
+
+enum class Size : u8 { Small, Large };
+
+class Shut
+{
+public:
+  static constexpr i32 open() { return 3; }
+
+private:
+  static constexpr i32 secret() { return 4; }
+};
+
+template<typename T>
+struct Table
+{
+  static constexpr i16 count{wide<T>()};
+  static const i16 rows;
+  i16 width{wide<T>()};
+
+  struct Row
+  {
+    Size size = T(1);
+  };
+};
+template<typename T>
+const i16 Table<T>::rows{wide<T>()};
+
+template<typename T>
+struct Base
+{
+  i32 number = T::secret();
+};
+
+template<typename T>
+struct Derived : Base<T>
+{
+  i32 more = 5;
+};
+
+template<typename T>
+constexpr i16 WIDTH{T(70000)};
+
+template<typename T, typename U>
+constexpr Size KIND = Size::Small;
+template<typename T>
+constexpr Size KIND<T, i64> = T(1);
+
+template<typename T>
+struct Holds
+{
+  static constexpr const T value = 3;
+  static constexpr T* taken = &This::value;
+};
+
+constexpr i32 COUNT = Table<i32>::count;
+static_assert(Table<i32>::rows != 77);
+
+struct Bounds
+{
+  i32 cells[1 + 0 * Table<i32>{}.width] = {};
+};
+
+enum class Kinds : i64
+{
+  One = i64(Table<i32>::Row().size),
+  Two,
+};
+
+template<i32 N>
+struct Tag
+{
+  static constexpr i32 number = N;
+};
+
+template<typename T>
+constexpr i32 numberOf() { return Derived<T>().number; }
+
+void quiet() noexcept(KIND<i32, i64> == Size::Large) {}
+
+i32 pick(i32 x)
+{
+  switch (x)
+  {
+    case WIDTH<i64>:
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+i32 choose()
+{
+  if constexpr (Holds<i32>::taken != nullptr)
+    return 1;
+  else
+    return 2;
+}
+
+i32 main()
+{
+  constexpr i32 local = numberOf<Shut>();
+  std::println("read ", COUNT, " ", sizeof(Bounds), " ", i64(Kinds::Two), " ", Tag<WIDTH<i32>>::number, " ", local);
+  quiet();
+  std::println("read ", pick(4), " ", choose());
+  return 0;
+}

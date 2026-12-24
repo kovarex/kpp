@@ -244,43 +244,49 @@
   // The code generator's class layouts of the last build (size, alignment): GlobalScope::setClassLayouts.
   std::unordered_map<const Ty*, std::pair<uint64_t, uint64_t>> classLayouts;
   // (under checkerErrorsMutex) Failed static_asserts in template instances' function bodies, by
-  // that body, errors once the code generator emits it (GlobalScope::functionEmitted).
+  // that body, errors once the code generator emits it (GlobalScope::copyUsed).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceAssertErrors;
   // (under checkerErrorsMutex) Names a template instance's function body uses that its arguments'
   // lookup does not find either, by that body: errors once the code generator emits it.
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceNameErrors;
   // (under checkerErrorsMutex) A generic lambda's call operator's errors for one call's arguments (runLambdaInstance), by
-  // its copy for them: errors once the code generator emits that copy (GlobalScope::lambdaInstance, emittedLambdas), as a
-  // function template's instance's are.
+  // its copy for them: errors once the code generator emits that copy (GlobalScope::lambdaInstance), as a function template's
+  // instance's are.
   std::unordered_map<const LambdaExpr*, std::vector<CheckerError>> instanceLambdaErrors;
-  // What the code generator emitted (functionEmitted, lambdaInstance, defaultArgumentUsed): its threads add to these sets as
-  // they emit, each shard under its own mutex (not checkerErrorsMutex, on which 32 emitters queued); read once the emission
-  // is done, as the errors that count only for emitted code are asked for, and never walked, only asked by address.
-  template<typename T> struct EmittedSet
+  // The copies of the instances' code that the code generator used (GlobalScope::copyUsed): its threads add to the set as they
+  // emit, each shard under its own mutex (not checkerErrorsMutex, on which 32 emitters queued); read once the emission is done,
+  // as the errors that count only for used code are asked for, and never walked, only asked by address.
+  struct UsedCopies
   {
     static constexpr size_t shardBits = 6;
     struct alignas(64) Shard
     {
       std::mutex mutex;
-      std::unordered_set<T> set;
+      std::unordered_set<const void*> set;
     };
     std::array<Shard, size_t(1) << shardBits> shards;
-    Shard& shardOf(T p) const
+    Shard& shardOf(const void* copy) const
     {
-      size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(p)) >> 4) * 0x9E3779B97F4A7C15ull >> (64 - shardBits));
+      size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(copy)) >> 4) * 0x9E3779B97F4A7C15ull >> (64 - shardBits));
       return const_cast<Shard&>(shards[at]);
     }
-    bool insert(T p) // (true: it was not there)
+    bool insert(const void* copy) // (true: it was not there)
     {
-      Shard& shard = shardOf(p);
+      Shard& shard = shardOf(copy);
       std::lock_guard lock(shard.mutex);
-      return shard.set.insert(p).second;
+      return shard.set.insert(copy).second;
     }
-    bool contains(T p) const
+    void erase(const void* copy)
     {
-      Shard& shard = shardOf(p);
+      Shard& shard = shardOf(copy);
       std::lock_guard lock(shard.mutex);
-      return shard.set.count(p) > 0;
+      shard.set.erase(copy);
+    }
+    bool contains(const void* copy) const
+    {
+      Shard& shard = shardOf(copy);
+      std::lock_guard lock(shard.mutex);
+      return shard.set.count(copy) > 0;
     }
     void clear()
     {
@@ -290,13 +296,22 @@
         shard.set.clear();
       }
     }
-  };
-  EmittedSet<const LambdaExpr*> emittedLambdas;
+  } usedCopies;
   // (under checkerErrorsMutex) A default argument's errors in a template instance's function, by the instance's parameter (the
-  // copy's, instanceBody's): errors once code generation evaluates it for a call (GlobalScope::defaultArgumentUsed,
-  // usedDefaults), as C++ instantiates a default argument only where a call uses it ([temp.inst] 12).
+  // copy's, instanceBody's): errors once code generation evaluates it for a call, as C++ instantiates a default argument only
+  // where a call uses it ([temp.inst] 12).
   std::unordered_map<const ParamDecl*, std::vector<CheckerError>> instanceDefaultErrors;
-  EmittedSet<const ParamDecl*> usedDefaults;
+  // (under checkerErrorsMutex) The errors and warnings of the initializer of a template instance's variable (a data member's
+  // default, a static member's, a variable template's), by the record of its check (checkInitializer): they count where code
+  // generation uses the initializer (GlobalScope::instanceInitializer) or a constant that counts reads it (initializerChecks),
+  // as C++ instantiates it there alone ([temp.inst] 3, 7).
+  struct InstanceRecord;
+  std::unordered_map<const InstanceRecord*, std::vector<CheckerError>> instanceInitializerErrors, instanceInitializerWarnings;
+  // What a constant evaluation reads of them (InitializerRead), by address: what its check's errors belong to, once it was made
+  // (checkReadInitializer).
+  struct InitializerRead;
+  std::unordered_map<const void*, const void*> initializerChecks;                          // (under checkerErrorsMutex)
+  std::unordered_map<const InstanceRecord*, std::vector<InitializerRead*>> readsCheckedBy; // (likewise) by the record its check is in
   void forgetElementErrors(const std::vector<const Decl*>& walked) // (walks forgotten: GlobalScope::forgetWalks, forgetUnitsOf)
   {
     std::lock_guard lock(checkerErrorsMutex);
@@ -319,7 +334,6 @@
   // once the code generator emits it, as C++ warns in the instances it makes only (the checker walks
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
-  EmittedSet<const FunctionDecl*> emittedFunctions;
   // (under constRanMutex) Template instances' copies (functions', and generic lambdas' for a call) that a constant evaluation of
   // the checker ran (ranInChecker), counting as emitted functions do, as C++ instantiates a function a constant expression
   // calls: for code whose errors count wherever (plain code's walk, a used member initializer's, the checks outside any walk),
@@ -330,9 +344,30 @@
   mutable std::shared_mutex constRanMutex;
   std::unordered_map<const void*, std::vector<const void*>> constRanPlain;
   std::unordered_map<const void*, std::unordered_set<const void*>> constRanIn;
-  void forgetConstRuns(const FunctionDecl* body, const LambdaExpr* lambda) // (an instance's record dropped or typed again)
+  // (r taken out by a compile server's edit, and with it what it checked of the initializers that constants read: under
+  // checkerErrorsMutex)
+  void forgetInitializerChecks(const InstanceRecord* r)
   {
+    instanceInitializerErrors.erase(r);
+    instanceInitializerWarnings.erase(r);
+    auto of = readsCheckedBy.find(r);
+    if (of == readsCheckedBy.end())
+      return;
+    std::lock_guard lock(uncheckedInitializersMutex);
+    for (InitializerRead* read : of->second)
+    {
+      read->again = true;
+      initializerChecks.erase(read);
+      uncheckedInitializers.push_back(read);
+    }
+    readsCheckedBy.erase(of);
+  }
+  void forgetConstRuns(const InstanceRecord* r) // (an instance's record dropped or typed again)
+  {
+    const FunctionDecl* body = r->body;
+    const LambdaExpr* lambda = r->lambda;
     std::unique_lock lock(constRanMutex);
+    constRanIn.erase(r);
     if (body)
     {
       constRanIn.erase(body);
@@ -341,6 +376,37 @@
     }
     if (lambda)
       constRanIn.erase(lambda);
+    constCountedStale = true;
+  }
+  // The instances an edit copied anew, each old copy with its new one (under checkerErrorsMutex). What ran an old one and is not
+  // evaluated again, as its value reads nothing that the edit changed, ran the new one: what the edit made wrong in a branch that
+  // the evaluation did not take counts by it. Likewise the code that folded it: codegen's build finds whether it has it still.
+  void moveConstRuns(const std::unordered_map<const void*, const void*>& copies)
+  {
+    for (const auto& [before, now] : copies)
+      if (usedCopies.contains(before))
+        usedCopies.insert(now);
+    std::unique_lock lock(constRanMutex);
+    for (const auto& [before, now] : copies)
+      if (auto ran = constRanPlain.extract(before); !ran.empty())
+      {
+        std::vector<const void*>& units = constRanPlain[now];
+        for (const void* unit : ran.mapped())
+          if (std::find(units.begin(), units.end(), unit) == units.end())
+            units.push_back(unit);
+      }
+    for (auto& [in, ran] : constRanIn)
+    {
+      std::vector<const void*> old;
+      for (const void* copy : ran)
+        if (copies.count(copy))
+          old.push_back(copy);
+      for (const void* before : old)
+      {
+        ran.erase(before);
+        ran.insert(copies.at(before));
+      }
+    }
     constCountedStale = true;
   }
   // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
@@ -362,18 +428,23 @@
     std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
     auto count = [&](const void* copy)
     {
-      if (constCounted.insert(copy).second)
-        counting.push_back(copy);
+      if (!constCounted.insert(copy).second)
+        return;
+      counting.push_back(copy);
+      if (auto check = initializerChecks.find(copy); check != initializerChecks.end() && constCounted.insert(check->second).second)
+        counting.push_back(check->second); // (an initializer read: what its check found, and what that ran)
     };
+    for (const auto& [read, check] : initializerChecks)
+      if (usedCopies.contains(read))
+        count(read);
     for (const auto& [copy, units] : constRanPlain)
       if (!units.empty())
         count(copy);
     // Those of the walks whose code counts: an emitted function's, an emitted lambda's, a used default argument's (each
-    // looked up in its set by its address: a copy of the sets took 0.11 s of the game's debug build, on one thread at the end
+    // looked up in the set by its address: a copy of the set took 0.11 s of the game's debug build, on one thread at the end
     // of code generation).
     for (const auto& [in, ran] : constRanIn)
-      if (emittedFunctions.contains(static_cast<const FunctionDecl*>(in)) || emittedLambdas.contains(static_cast<const LambdaExpr*>(in)) ||
-          usedDefaults.contains(static_cast<const ParamDecl*>(in)))
+      if (usedCopies.contains(in))
         counting.push_back(in);
     while (!counting.empty())
     {
@@ -385,8 +456,27 @@
     }
     return constCounted;
   }
+  // (under checkerErrorsMutex) The copies of the instances' code with an error or a warning, whether it counts or not.
+  std::unordered_set<const void*> wrongCopies() const
+  {
+    std::unordered_set<const void*> out;
+    auto add = [&](const auto& table)
+    {
+      for (const auto& [copy, found] : table)
+        if (!found.empty())
+          out.insert(copy);
+    };
+    add(instanceAssertErrors);
+    add(instanceNameErrors);
+    add(instanceLambdaErrors);
+    add(instanceDefaultErrors);
+    add(instanceInitializerErrors);
+    add(instanceInitializerWarnings);
+    add(instanceWarnings);
+    return out;
+  }
   GlobalScope* outer = nullptr; // the GlobalScope this is the Impl of (its findFreeOperator: implicitEqualityOf)
-  bool codeGenerated = true; // GlobalScope::setCodeGenerated: false, none of emittedFunctions counts
+  bool codeGenerated = true; // GlobalScope::setCodeGenerated: false, none of usedCopies counts
   bool converting = false;   // GlobalScope::setConverting: both branches of a plain function's if constexpr walked
   bool debug = true;         // GlobalScope::setDebug: config::debug (false: an assert's expression is discarded code)
   bool cLong64 = false;      // GlobalScope::setCLong64: the target's C long is 64 bits (printf's %ld)
@@ -397,9 +487,8 @@
   std::mutex frontLayoutsMutex;
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
-  bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.contains(f) || countedByConstant().count(f)); }
-  bool emitted(const LambdaExpr* l) const { return codeGenerated && (emittedLambdas.contains(l) || countedByConstant().count(l)); }
-  bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.contains(p); }
+  // Whether what is wrong in a copy of an instance's code counts: code generation used it, or a constant that counts did.
+  bool used(const void* copy) const { return codeGenerated && (usedCopies.contains(copy) || countedByConstant().count(copy)); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
   // scope tree so Phase 2 lookups remain lock-free. Keyed by (scope*, symbol).
@@ -713,6 +802,45 @@
     std::unordered_map<std::string, std::unique_ptr<InstanceRecord>, PointerKeyHash, std::equal_to<>> map; // key: f, this type, sorted argument pointers
   };
   InstanceShard instanceShards[64];
+  // An initializer that a constant evaluation reads in an instance (readInstanceInitializer), of that no walk need have checked:
+  // of's, a variable's, or the default argument of its parameter, where of declares a function whose definition stands elsewhere
+  // (the instance that runs is the definition's, which has none). One for each and the instance's arguments, whose address the
+  // evaluations note as that of an instance's function's copy they run (ranInChecker), kept for the GlobalScope's life. The
+  // evaluation takes the value from a copy typed alone (typeInitializerCopy) or from the declaration; the check waits for the end of
+  // the walks (checkReadInitializers), as one made in the middle of an evaluation would wait for other threads' evaluations.
+  struct InitializerRead
+  {
+    Decl* of = nullptr;
+    size_t parameter = 0;
+    Subst subst;
+    bool again = false; // its check was taken out by a compile server's edit
+  };
+  struct InitializerReadShard
+  {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::unique_ptr<InitializerRead>, PointerKeyHash> reads; // key: of, the parameter, the arguments
+  };
+  InitializerReadShard initializerReads[16];
+  std::vector<std::unique_ptr<InitializerRead>> droppedInitializerReads; // (of declarations an edit took out: no address is used again)
+  std::mutex uncheckedInitializersMutex;
+  std::vector<InitializerRead*> uncheckedInitializers;
+  // Those of declarations that a compile server's edit took out: what read them is walked again, or gone too.
+  void dropInitializerReads(const std::unordered_set<const Decl*>& removed)
+  {
+    std::scoped_lock lock(checkerErrorsMutex, uncheckedInitializersMutex);
+    std::erase_if(uncheckedInitializers, [&](const InitializerRead* read) { return removed.count(read->of) != 0; });
+    for (InitializerReadShard& shard : initializerReads)
+      for (auto it = shard.reads.begin(); it != shard.reads.end();)
+        if (removed.count(it->second->of))
+        {
+          initializerChecks.erase(it->second.get());
+          droppedInitializerReads.push_back(std::move(it->second));
+          it = shard.reads.erase(it);
+        }
+        else
+          ++it;
+  }
+
   // A thread's last answers of claimInstance by key (direct-mapped): an instance asked for again (92%
   // of the game's 1,288,637 requests) is found without its shard's lock and without allocating. An
   // entry holds for one generation of the table: one is a GlobalScope's life (a new one may reuse

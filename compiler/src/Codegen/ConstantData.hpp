@@ -109,7 +109,7 @@
       // One of namedPre's, evaluated before another global's lock: what its evaluation noted, kept here, not in the emitter's
       // lists, and added to them when globalForOnce takes the values, where its evaluation under the lock notes them.
       bool captured = false;
-      std::vector<const Decl*> inlined, ran;
+      std::vector<const void*> inlined, ran;
       std::vector<const Ty*> layouts, measured;
       std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     };

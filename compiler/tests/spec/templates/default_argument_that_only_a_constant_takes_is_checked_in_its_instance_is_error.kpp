@@ -1,0 +1,111 @@
+// spec: a default argument of a template's instance is checked where only a call that a constant evaluates takes it, as where code calls: a function template's, written in its first declaration or its only one, a member function's, defined in its class or out of it under another parameter name, a static member function's, a constructor's, a call operator's, a member template's and a generic lambda's
+// factorio: none; until 2026-12-24 nobody checked them: the parameter had the value cut off, the const dropped, the private function called, silently
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:31: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:34: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:43: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:45: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:46: error: a pointer (const int32*) does not convert to int32* without a cast (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:47: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:48: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:50: error: a brace initialization narrows 70000 (int64) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32, U = int64)
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:58: error: Shut::secret is private, named in the function opened
+// error: default_argument_that_only_a_constant_takes_is_checked_in_its_instance_is_error.kpp:62: error: a brace initialization narrows 70000 (int32) to int16, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+template<typename T>
+constexpr T wide() { return T(70000); }
+
+enum class Size : u8 { Small, Large };
+
+class Shut
+{
+public:
+  static constexpr i32 open() { return 3; }
+
+private:
+  static constexpr i32 secret() { return 4; }
+};
+
+template<typename T>
+constexpr const T KEPT = 3;
+
+template<typename T>
+constexpr i32 first(T, i16 given = {wide<T>()}) { return given; }
+
+template<typename T>
+constexpr i32 declared(T, Size given = T(1));
+template<typename T>
+constexpr i32 declared(T, Size given) { return i32(given); }
+
+template<typename T>
+class Holder
+{
+public:
+  constexpr Holder() {}
+  constexpr Holder(T, i16 given = {wide<T>()}) : number(given) {}
+
+  constexpr i32 inside(i16 given = {T(70000)}) const { return given; }
+  constexpr i32 outside(T* given = &KEPT<T>) const;
+  static constexpr i32 without(Size given = T(1)) { return i32(given); }
+  constexpr i32 operator()(i16 given = {wide<T>()}) const { return given; }
+  template<typename U>
+  constexpr i32 each(U, i16 given = {U(T(70000))}) const { return given; }
+
+  i32 number = 0;
+};
+template<typename U>
+constexpr i32 Holder<U>::outside(U* given) const { return *given; }
+
+template<typename T>
+constexpr i32 opened(i32 given = T::secret());
+template<typename T>
+constexpr i32 opened(i32 given) { return given; }
+
+constexpr auto called = []<typename T>(T, i16 given = {wide<T>()}) { return i32(given); };
+
+constexpr i32 FIRST = first(1);
+static_assert(declared(1) != 77);
+
+struct Bounds
+{
+  i32 cells[1 + 0 * Holder<i32>(5).number] = {};
+};
+
+enum class Kinds : i64
+{
+  One = Holder<i32>().inside(),
+  Two,
+};
+
+template<i32 N>
+struct Tag
+{
+  static constexpr i32 number = N;
+};
+
+i32 pick(i32 x)
+{
+  switch (x)
+  {
+    case Holder<i32>::without():
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+i32 choose()
+{
+  if constexpr (Holder<i32>()() != 3)
+    return 1;
+  else
+    return 2;
+}
+
+i32 main()
+{
+  constexpr i32 local = Holder<i32>().each(i64(1));
+  constexpr i32 open = opened<Shut>();
+  constexpr i32 made = called(1);
+  std::println("taken ", FIRST, " ", sizeof(Bounds), " ", i64(Kinds::Two), " ", Tag<Holder<i32>().outside()>::number);
+  std::println("taken ", pick(1), " ", choose(), " ", local, " ", open, " ", made);
+  return 0;
+}

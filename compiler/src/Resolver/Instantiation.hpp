@@ -709,6 +709,10 @@
   // ElectricNetworkStatistics::smoothingTicks = 0;`), or the template's definition (v itself when
   // it has none out of the class).
   VariableDecl* variableDefinitionFor(VariableDecl* v, const Subst* s);
+  // def, a static data member's definition outside its class template, declares the template's parameters (classParams, those of the
+  // classes around it) anew: `template<typename U> const U Table<U>::count = 5;`. They take the class's arguments, in args, and
+  // their names stand in locals. Nothing to do for another definition (an explicit specialization's, which has no parameters).
+  void nameDefinitionParameters(const VariableDecl* def, Span<Decl*> classParams, Subst& args, LocalStack* locals = nullptr);
 
   // `int Flag<true>::counter = 100;`, `int Flag<true>::value() {...}`: the scope of the full
   // specialisation the qualifier names, whose own members these define (C++ writes them without

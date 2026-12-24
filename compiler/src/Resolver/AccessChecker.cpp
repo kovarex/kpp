@@ -1585,7 +1585,6 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     for (Decl* p : classParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     LocalStack declaredParams = params;
-    TypeContext ictx = contextOf(v, params, memberArgs, def);
     TypeContext declared = contextOf(v, declaredParams, memberArgs);
     Subst ofClass; // (the record's key: the class's arguments alone)
     if (memberArgs)
@@ -1595,6 +1594,20 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     std::pair<Decl*, std::vector<const Ty*>> key{def, {}};
     for (const Subst::Pair& p : ofClass.pairs)
       key.second.push_back(p.type);
+    // (a definition outside the class template: under its own parameters too, as code generation has it, whose copy of the
+    // initializer is this one)
+    Subst inDefinition;
+    const Subst* definitionArgs = memberArgs;
+    if (def != v && !def->templateParams.empty())
+    {
+      if (memberArgs)
+        inDefinition = *memberArgs;
+      nameDefinitionParameters(def, classParams, inDefinition, &params);
+      nameDefinitionParameters(def, classParams, ofClass);
+      definitionArgs = &inDefinition;
+    }
+    TypeContext ictx = contextOf(v, params, definitionArgs, def);
+    readInstanceInitializer(def, &ofClass);
     bool evaluating = constEvaluating() > 0; // (outside an evaluation nothing is kept)
     if (evaluating)
     {

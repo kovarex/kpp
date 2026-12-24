@@ -445,20 +445,24 @@ public:
   // classes.
   void enableStructRule();
   std::vector<std::string> accessReport(const std::vector<ParsedFile*>& files, std::string& summary);
-  // A static_assert in the body of a template instance's function is checked only if the program
-  // uses that function, as C++ instantiates a member or function template only where it is used:
-  // the code generator says which instance bodies (GlobalScope::instanceBody) it emitted, and
-  // checkerErrors() has those functions' failed asserts. unusedFailedAsserts(): how many failed in
-  // functions it never emitted (all of them, when no code is generated).
-  void functionEmitted(const FunctionDecl* f);
-  // A default argument of a template instance's function (its copy's parameter, instanceBody's) that code generation evaluates
-  // for a call: its errors count from then (checkerErrors), as C++ instantiates a default argument only where a call uses it.
-  void defaultArgumentUsed(const ParamDecl* p);
+  // What is wrong in a template instance's code counts only where the program uses that code, as C++ instantiates it only there:
+  // the code generator says which copies it uses, and checkerErrors() has their errors. A function's it emits (instanceBody), a
+  // parameter's of one whose default argument a call evaluates, a generic lambda's body that it emits a call of
+  // (lambdaInstance), an initializer's check (instanceInitializer), and what a constant it folds runs or reads of them
+  // (ConstHooks::ran, used).
+  void copyUsed(const void* copy);
   // Codegen generates the program in full (a compile server's build its kept session declined, or one with none): what an
-  // earlier build emitted counts no more, and what this one emits counts (functionEmitted, defaultArgumentUsed, the lambda
-  // instances it asks for), so that an instance an earlier build emitted, which no code asks for now, has its errors count no
-  // more, as in a build from scratch.
-  void forgetEmitted();
+  // earlier build used counts no more, and what this one uses counts, so that an instance an earlier build emitted, which no
+  // code asks for now, has its errors count no more, as in a build from scratch.
+  void forgetUsedCopies();
+  // The uses (copyUsed) by which an error or a warning counts, itself or through the constants that what is used ran or read: a
+  // compile server's build that generated only what an edit changed looks for them in the code it has now (rebuildLLVM).
+  // functions: the plain functions among them, where the error is in an element of a `for constexpr`, each used by its own
+  // definition.
+  std::vector<const void*> countingUses(std::vector<const FunctionDecl*>& functions);
+  // Those of them that no code has now count no more. False: nor does an error or a warning that counted by them.
+  bool forgetUses(const std::vector<const void*>& copies);
+  // How many static_asserts failed in instances' functions that the program does not use (all of them, when no code is generated).
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.
@@ -504,8 +508,10 @@ public:
   // The first part of checkerErrors: the static_asserts of the class template instances named so
   // far. The code generator runs it once its functions are emitted (they name instances of their
   // own), before it checks the asserts on layouts. From the from-th instance made on (those before
-  // it checked by an earlier call of the same build); returns how many there are now.
+  // it checked by an earlier call of the same build); returns how many there are now. And the initializers that constants
+  // read of template instances' variables (Impl::checkReadInitializers), which may name instances too.
   size_t checkInstanceStaticAsserts(size_t from = 0);
+  size_t checkClassInstances(size_t from); // (its part for the class instances alone)
   // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
   // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
   // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.
@@ -1006,10 +1012,11 @@ public:
   bool hasForeignVtable(const Ty* t);
   // The initializer of v (a data member's default initializer, a static member's or a variable
   // template's) for one instantiation: a copy typed under args once and kept, as instanceBody's
-  // copies of function bodies are; v's own initializer when args is empty. Thread-safe. used: code
+  // copies of function bodies are; v's own initializer when args is empty. Thread-safe. checked: code
   // generation uses it (a construction, the variable's value), where C++ instantiates it, and it is
-  // checked in the instance then; false for a class's constant described in debug information.
-  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
+  // checked in the instance then; gets what its errors belong to (copyUsed), null for a plain one. None for a class's
+  // constant described in debug information.
+  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, const void** checked = nullptr);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, or the primary, that one's own parameters bound in sourceArgs, and those of the classes around it by
@@ -1496,7 +1503,7 @@ private:
   // returns what the body's returns deduced (an `auto` function's return type), or null.
   // retypingElements: a type pack bound to one element (retypeFor), whose static_asserts are not
   // checked again; keepBranches: retypeFor's packElement; checked: the errors that only the checker finds are kept with the
-  // instance too, said where code generation emits it (functionEmitted).
+  // instance too, said where code generation emits it (copyUsed).
   const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements = false,
                             bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
   // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
