@@ -27,7 +27,7 @@ auto codegen::Emitter::arrowOperand(Value p, Node* at) -> Value
   for (int depth = 0; depth < maxArrowChain && isClass(p.ty); ++depth)
   {
     const Ty* foundIn = nullptr;
-    if (!findMemberFunction(p.ty, "operator->", {}, p.ty, at, &foundIn))
+    if (!findMemberFunction(p.ty, "operator->", {}, conversionObject(p), at, &foundIn, true))
       break;
     p = callRvalue(operatorCall(p, "operator->", {}, at, true), at);
   }

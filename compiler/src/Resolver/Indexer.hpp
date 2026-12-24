@@ -31,6 +31,13 @@
   // template's own): the class scope each stands for, whose members hide it in the definition ([temp.local] 7;
   // lookupUnqualified). noteOutOfLineParams records those of definition d of a member of class scope cls, outermost first.
   std::unordered_map<const Decl*, Scope*> outOfLineParamClass;
+  // The headers of functions and static data members defined outside their class templates that name a parameter otherwise
+  // than the template does (`template<typename U> i32 Box<U>::size() const` for `template<typename T> struct Box`), each by
+  // its first parameter, which an instance's copy of the function shares: in the definition only the header's names are the
+  // parameters' (lookupUnqualified). And whether a member class is so defined.
+  std::unordered_set<const Decl*> renamedHeaders;
+  bool anyHeaderParams = false;
+  static bool sameNames(Span<Decl*> header, Span<Decl*> params);
   void noteOutOfLineParams(const Decl* d, Scope* cls);
 
   // The name a declaration a false `when` dropped declares in its scope (design.md 19), or none.

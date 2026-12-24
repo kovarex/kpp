@@ -1790,6 +1790,29 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     return false;
   };
+  // Whether param, a parameter of a class template around the name that is called so there, has another name or none where the
+  // name is: in a member's definition outside the template, whose header names the parameters ([basic.scope.temp]). Until
+  // 2026-12-23 both names found it: with `struct T { ... };` in the program, `T` in `template<typename U> i32 Box<U>::count
+  // = i32(sizeof(T));` was the argument of `template<typename T> struct Box`, silently.
+  const Decl* renamedIn = locals && !renamedHeaders.empty() ? outsideDefinitionAround(locals->code) : nullptr;
+  if (renamedIn && !renamedHeaders.count(renamedIn->templateParams[0]))
+    renamedIn = nullptr;
+  auto namedOtherwise = [&](const Decl* param)
+  {
+    if (!renamedIn && !anyHeaderParams)
+      return false;
+    for (Scope* s = context; s; s = s->parent)
+    {
+      if (!renamedIn && !s->headerParams.empty())
+      {
+        const Span<Decl*> params = effectiveParams(s->owner);
+        return std::find(params.begin(), params.end(), param) != params.end() && parameterByHeader(s, symbol, nullptr) != param;
+      }
+      if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())
+        return renamedIn != nullptr;
+    }
+    return false;
+  };
   // The locals below `from` down to `to`, the innermost first.
   auto inLocals = [&](size_t from, size_t to)
   {
@@ -1797,6 +1820,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     {
       const LocalStack::Item& item = locals->items[i];
       if (item.symbol != symbol)
+        continue;
+      if (item.decl && item.decl->kind == NodeKind::TemplateParamDecl && namedOtherwise(item.decl))
         continue;
       if (namespaceOnly)
       {
@@ -1874,11 +1899,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
   // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive; or the
   // code does, of whose function or class the answer is (a name private to a list), or which is one instance's (an explicit
-  // specialization of a class template's member).
+  // specialization of a class template's member); a definition that names its template's parameters otherwise has no other
+  // answer for a name that is none of theirs.
   const Decl* specialization = locals ? specializedMemberAround(locals->code) : nullptr;
   if (!chainAsked && !frames && !listed && !specialization && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
-    return keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
+    if (Lookup kept = keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
+        !renamedIn || !kept.decl || kept.decl->kind != NodeKind::TemplateParamDecl)
+      return kept;
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
   // both the directive and that namespace ([namespace.udir] 2), and those of the namespaces its own directives nominate,
   // transitively, each in the nearest namespace enclosing both the directive and that one ([namespace.udir] 4): lexit's
@@ -1914,8 +1942,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         scopes.push_back(locals->items[i].decl->ownScope);
     return scopes;
   };
+  const Scope* header = nullptr; // the member class around the name whose definition outside its template names the parameters
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
+    if (!header && !renamedIn && !s->headerParams.empty())
+      header = s;
     // Past a local class's scope: the locals of the function it is declared in (down to the
     // floor of the class around that function, if it is a member function of a local class too).
     if (frames && passed == locals->classFrames[frames - 1].classScope)
@@ -1960,10 +1991,19 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
       // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
       // instance's argument there, silently where the program has a type `T`)
-      if (lookupInClassAround(s, symbol, out, depth, !specialization, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) && found(out))
+      if (lookupInClassAround(s, symbol, out, depth, !specialization && !renamedIn && !header, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) &&
+          found(out))
         return out;
       if (out.absent)
         return absentStop(out);
+      // (a parameter by the name that the definition's header gives it, after the members of its template: [temp.local] 7)
+      if (Decl* param = header && !specialization ? parameterByHeader(header, symbol, s) : nullptr)
+      {
+        out = Lookup{};
+        out.decl = param;
+        out.found = Found::Dependent;
+        return out;
+      }
       continue;
     }
     // A namespace's using-directive makes the nominated namespace's names visible as if declared
@@ -2035,6 +2075,26 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   if (!usingsTried && lookupInLocalUsings(symbol, *locals, out, depth) && found(out))
     return out;
   return out;
+}
+
+auto GlobalScope::Impl::parameterByHeader(const Scope* cls, uint32_t symbol, const Scope* of) -> Decl*
+{
+  const Span<Decl*> params = effectiveParams(cls->owner);
+  for (size_t i = 0; i < cls->headerParams.size() && i < params.size(); ++i)
+    if (static_cast<TemplateParamDecl*>(cls->headerParams[i])->name == symbol &&
+        (!of || std::find(of->templateParams.begin(), of->templateParams.end(), params[i]) != of->templateParams.end()))
+      return params[i];
+  return nullptr;
+}
+
+auto GlobalScope::Impl::outsideDefinitionAround(const Decl* code) -> const Decl*
+{
+  for (const Decl* d = code; d && d->kind != NodeKind::NamespaceDecl; d = d->parent)
+    if (!d->templateParams.empty() &&
+        (d->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(d)->name.parts.size() > 1
+                                           : d->kind == NodeKind::VariableDecl && static_cast<const VariableDecl*>(d)->name.parts.size() > 1))
+      return d;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly) -> Lookup

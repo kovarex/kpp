@@ -1,0 +1,139 @@
+// spec: a member class of a class template, of a partial specialization and of a variadic one defined outside it under other names for the parameters: its members, their definitions, its own classes and its base clause name them as its header does; clang and g++ print the same
+// found by Blender's Eigen (SparseCompressedBase<Derived>::InnerIterator)
+struct T
+{
+  i32 v = 7;
+  i32 w = 1;
+};
+
+struct S_
+{
+  i32 v = 70;
+};
+
+struct Name
+{
+  i32 v = 9;
+};
+
+template<typename S_, i32 N_>
+struct Map
+{
+  using Scalar = S_;
+
+  S_ held[N_];
+
+  struct Iterator;
+
+  struct Name
+  {
+    S_ first;
+    S_ second;
+  };
+};
+
+template<typename S, i32 N>
+struct Map<S, N>::Iterator
+{
+  const Map *of;
+  i32 at = 0;
+  S_ global; // the program's: the header calls Map's parameter S
+  Name member; // Map's
+
+  S value() const { return this.of->held[this.at]; }
+  S last() const { return this.of->held[N - 1]; }
+
+  static constexpr i32 count = N;
+
+  template<typename V>
+  i32 with(V) const { return i32(sizeof(V)) * 100 + i32(sizeof(S)) * 10 + N; }
+
+  struct Inner
+  {
+    S twice;
+    i32 n = N;
+  };
+
+  Inner inner() const { return Inner{S(this.value() * 2)}; }
+  i32 behind() const;
+};
+
+template<typename Q, i32 M>
+i32 Map<Q, M>::Iterator::behind() const { return i32(sizeof(Q)) * 1000 + M; }
+
+template<typename A, typename B>
+struct Pair
+{
+  A a;
+  B b;
+
+  struct Turned;
+};
+
+template<typename B, typename A>
+struct Pair<B, A>::Turned
+{
+  A a;
+  B b;
+};
+
+// (the template's own name of the parameter is a member's name here, and the header's name a class's outside)
+template<typename Name>
+struct Hides
+{
+  Name one;
+
+  struct Held;
+  using Member = i8;
+};
+
+template<typename Member>
+struct Hides<Member>::Held
+{
+  Member m;
+  Name n;
+};
+
+template<typename... Ts>
+struct Row
+{
+  struct Cell;
+};
+
+template<typename First, typename... Rest>
+struct Row<First, Rest...>
+{
+  struct Cell;
+  struct Count;
+};
+
+template<typename Head, typename... Tail>
+struct Row<Head, Tail...>::Cell
+{
+  Head head;
+  i32 rest = i32(sizeof...(Tail));
+  i32 bytes = i32((sizeof(Tail) + ... + 0));
+};
+
+template<typename Head, typename... Tail>
+struct Row<Head, Tail...>::Count : std::IntegralConstant<i32, i32(sizeof...(Tail)) + 1>
+{
+};
+
+i32 main()
+{
+  Map<f64, 3> map{{1.5, 2.5, 3.5}};
+  Map<f64, 3>::Iterator it{&map, 1};
+  std::println(it.value(), " ", it.last(), " ", Map<f64, 3>::Iterator::count, " ", it.with(i16(0)), " ", it.inner().twice, " ", it.inner().n, " ", it.behind());
+  std::println(it.global.v, " ", sizeof(it.member));
+  Map<i8, 2> little{{4, 5}};
+  Map<i8, 2>::Iterator other{&little};
+  std::println(i32(other.value()), " ", i32(other.last()), " ", other.with(1.0), " ", i32(other.inner().twice), " ", other.behind(), " ", sizeof(other.member));
+  Pair<i8, f64>::Turned turned;
+  std::println(sizeof(turned.a), " ", sizeof(turned.b));
+  Hides<f64>::Held held;
+  std::println(sizeof(held.m), " ", held.n.v);
+  Row<i16, f64, i8>::Cell cell;
+  std::println(sizeof(cell.head), " ", cell.rest, " ", cell.bytes, " ", Row<i16, f64, i8>::Count::value);
+  return 0;
+}

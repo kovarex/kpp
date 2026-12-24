@@ -3663,6 +3663,13 @@ auto GlobalScope::Impl::pushEnclosingTemplateParams(Decl* d, LocalStack& own) ->
       own.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
 }
 
+auto GlobalScope::Impl::pushHeaderNames(const Scope* cls, LocalStack& own) -> void
+{
+  const Span<Decl*> params = cls->headerParams.empty() ? Span<Decl*>{} : effectiveParams(cls->owner);
+  for (size_t i = 0; i < cls->headerParams.size() && i < params.size(); ++i)
+    own.push(static_cast<TemplateParamDecl*>(cls->headerParams[i])->name, params[i]);
+}
+
 auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
 {
   // (A class of a function template's body: `ElemProvider<ElemType>`. Until 2026-12-23 without the function's own names: a base
@@ -3672,6 +3679,7 @@ auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
     pushEnclosingTemplateParams(cls->owner->parent, locals);
   for (Decl* p : cls->templateParams)
     locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  pushHeaderNames(cls, locals);
   return locals;
 }
 

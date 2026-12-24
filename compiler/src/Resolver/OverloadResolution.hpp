@@ -402,6 +402,9 @@
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
   static void pushEnclosingTemplateParams(Decl* d, LocalStack& own);
+  // The parameters of the templates around the member class cls by the names that its definition outside them has
+  // (Scope::headerParams): for its base clause, which is looked up outside the class.
+  static void pushHeaderNames(const Scope* cls, LocalStack& own);
   // The locals of a class's base clause, whose names are looked up from around the class (its scope's parent): the parameters
   // of its template and of those around it, what a function around it declares (`using Mine = Shape<T>; struct Kept : Mine`), and
   // its file (LocalStack::writtenIn), which that scope, the namespace's, does not tell.

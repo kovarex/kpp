@@ -575,6 +575,8 @@
     };
     for (Decl* p : scope->templateParams)
       templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
+    for (Decl* p : scope->headerParams)
+      templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
     // A class's constructors and conversion functions are no names of its scope (they are reached
     // through the class): their template parameters are classified here, or `template<Size N>
     // View(T (&a)[N])` kept N a constrained type parameter and the bound of its array no bound.

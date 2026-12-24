@@ -1,0 +1,56 @@
+// spec: an operator-> that is a member template, of a const object, by a chain of them, and with a defaulted parameter that a requires clause or enable_if asks; clang and g++ print the same
+// found by Blender's Eigen (a sparse matrix's iterators) and ceres
+struct Info
+{
+  i32 version = 4;
+  std::String name = "info";
+
+  i32 twice() const { return this.version * 2; }
+};
+
+template<typename T>
+struct Result
+{
+  T held;
+
+  Result(T given) : held(given) {}
+
+  // (Blender's expected-like results: enabled for the plain value alone)
+  template<typename U = T> requires (!std::isReference<U>)
+  const T *operator->() const { return &this.held; }
+
+  template<typename U = T>
+  T *operator->() { return &this.held; }
+};
+
+struct Through
+{
+  Result<Info> inner = Result<Info>(Info{6, "through"});
+
+  template<typename U = i32>
+  const Result<Info> &operator->() const { return this.inner; }
+};
+
+template<typename T>
+Result<T> choose(const T &given) { return Result<T>(given); }
+
+template<typename T>
+i32 run()
+{
+  const Result<T> info = choose(T());
+  return info->version * 10 + info->twice();
+}
+
+i32 main()
+{
+  const Result<Info> info = choose(Info());
+  std::println(info->version, " ", info->name.size(), " ", info->twice(), " ", choose(Info{8, "x"})->version);
+  Result<Info> changed = choose(Info());
+  changed->version = 5;
+  changed->name << "s";
+  std::println(changed->version, " ", changed->name);
+  std::println(run<Info>());
+  Through through;
+  std::println(through->version, " ", through->name);
+  return 0;
+}

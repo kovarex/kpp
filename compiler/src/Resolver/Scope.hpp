@@ -171,6 +171,10 @@ struct Scope
   uint32_t shardCount;
 
   // Lazily resolved relations (phase 2).
+  // A member class's that is defined outside its class template: its definition's own header, whose names stand for the
+  // parameters of the templates around it (effectiveParams), each by its place (`template<typename S> struct Map<S>::Iterator`
+  // for `template<typename T> struct Map`: parameterByHeader). Empty where the header names them as the templates do.
+  Span<Decl*> headerParams;
   std::vector<Type*> baseTypes;          // From the class definition.
   std::vector<Scope*> baseScopes;        // Resolved base class scopes.
   // Of each of baseScopes: whether its base depends on the class's (or an enclosing class's) template
