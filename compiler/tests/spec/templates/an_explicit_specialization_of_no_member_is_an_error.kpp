@@ -1,0 +1,46 @@
+// spec: an explicit specialization is one of a member that its class declares with its name and its type, const and ref-qualifier included, and of a function template that its scope declares: another is an error ([temp.expl.spec] 4)
+// found by a test of specializations only declared: each was dropped, silently, and every call ran the template's own
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:22: error: 'Missing' is not declared (a member's definition names its class)
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:23: error: an explicit specialization of Known::missing (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:24: error: an explicit specialization of Known::missing (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:25: error: an explicit specialization of Known::plain (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:26: error: an explicit specialization of Known::taking (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:27: error: an explicit specialization of Known::constant (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:28: error: an explicit specialization of Known::Known (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:29: error: an explicit specialization of Known::made (`template<>`), but no member of Known has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:31: error: an explicit specialization of Plain::made (`template<>`), but no member of Plain has its name and its type
+// error: an_explicit_specialization_of_no_member_is_an_error.kpp:33: error: an explicit specialization of inner (`template<>`), but no function template inner of its scope has its type
+template<typename T> struct Known
+{
+  Known() {}
+  i32 plain() { return 1; }
+  i32 taking(T v) { return 1 + i32(v); }
+  i32 constant() const { return 1; }
+  template<typename U> i32 made() { return 1; }
+  template<typename U> i32 made(U v) { return 1 + i32(v); }
+};
+template<> i32 Missing<i32>::f();
+template<> i32 Known<i32>::missing() { return 2; }
+template<> i32 Known<i32>::missing(i32);
+template<> void Known<i32>::plain() {}
+template<> i32 Known<i32>::taking(u8 v) { return 2 + v; }
+template<> i32 Known<i32>::constant() { return 2; }
+template<> Known<i32>::Known(i32 v) { std::println(v); }
+template<> template<> i32 Known<i32>::made<i32>(u8 v) { return 2 + v; }
+struct Plain { template<typename U> i32 made() { return 1; } };
+template<> i32 Plain::made<i32>(i32 v) { return 2 + v; }
+namespace inside { template<typename T> i32 outer(T v) { return i32(v); } }
+template<> i32 inside::inner<i32>(i32);
+// These are.
+template<> i32 Known<i64>::plain() { return 3; }
+template<> i32 Known<i64>::taking(i64 v) { return i32(v); }
+template<> i32 Known<i64>::constant() const { return 3; }
+template<> Known<i64>::Known() {}
+template<> template<> i32 Known<i64>::made<i32>() { return 3; }
+template<> template<> i32 Known<i64>::made(i32 v) { return v; }
+template<> i32 inside::outer(i32 v) { return v; }
+i32 main()
+{
+  Known<i64> k;
+  return k.plain() + k.taking(1) + k.constant() + k.made<i32>() + k.made(1) + inside::outer(1);
+}

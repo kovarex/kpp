@@ -804,16 +804,38 @@
   // specialisation of a function template. It is no candidate of overload resolution (C++
   // chooses among the templates), only the body a call of its template runs with its arguments.
   static bool isFunctionSpecialization(const FunctionDecl* f);
+  // Whether two member functions are called on the same objects: `int Box::out() &` and `int Box::out() &&` are two functions,
+  // as with const and volatile.
+  static bool sameObjects(const FunctionDecl* a, const FunctionDecl* b)
+  {
+    return a->refQualifier == b->refQualifier && (a->flags & (DF_Const | DF_Volatile)) == (b->flags & (DF_Const | DF_Volatile));
+  }
+  // Either of them.
+  static bool isExplicitSpecialization(const FunctionDecl* f) { return isMemberSpecialization(f) || isFunctionSpecialization(f); }
+  // Whether param, a template's parameter that the code of context has an argument for, is a name in that code: not where an
+  // explicit specialization around it stands for the template, whose parameters it does not have (`T` in the body of
+  // `template<> i32 size<i32>() {...}` is what the program declares, never the i32 that a call of size<i32> gives).
+  static bool namedIn(const Decl* param, const Decl* context);
 
   // The explicit specialisation of function template f written for these arguments of f's
   // parameters (`parse<ForceID>`, or deduced from its parameter types as in `template<> const
   // char* kind(bool)`) whose signature is f's with them; null when there is none. args: with those of its class's
-  // instance, for a member template.
+  // instance, for a member template. The one with a body before one that is only declared (or deleted): f's own body is none
+  // of theirs either way.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
   // Every one written for f, whatever its arguments.
   std::vector<FunctionDecl*> functionSpecializationsOf(FunctionDecl* f);
   // The specialisations of f's name in its scope or class, those of its overloads among them.
   std::vector<FunctionDecl*> specializationCandidates(FunctionDecl* f);
+  // Whether the class that spec's name gives, an explicit specialization's of a member (`template<> i32 Box<i32>::size()`, or a
+  // member template's), declares a member that it is one of.
+  bool specializesMember(FunctionDecl* spec);
+  // The explicit specialization that a call of f with these arguments runs in f's place, null where there is none: f's own, a
+  // function template's, or for the class template's instance that classSubst (else subst) tells, f its member.
+  FunctionDecl* specializationRun(FunctionDecl* f, const Subst& subst, const Subst* classSubst);
+  // Whether that call is one of a deleted function ([dcl.fct.def.delete]): f, unless a specialization for the arguments is
+  // none, or that specialization alone.
+  bool deletedFor(FunctionDecl* f, const Subst& args);
   // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
   // constant one, a template with the parameters it asks for (templateFits, more) for a template template parameter. One
   // not known yet, or dependent on the enclosing template in a way that does not tell, fits.

@@ -250,7 +250,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
       if (!o->templateParams.empty())
         unsupported(at ? at : f, "a method of an enumeration of a class template, called without its instance");
   if (f->builtin == BUILTIN_EnumFromStr)
-    return useFunctionOnce(f, args, classTy);
+    return useFunctionOnce(f, args, classTy, at);
   // A C function that takes or returns C's long double, or a pointer to one, off Windows: an imported
   // one, or one a kpp declaration names (`extern "C" long double fabsl(long double x);`) and no kpp
   // body defines, whose definition is C's too. kpp's long double is double, C's there x87's 80 bits
@@ -302,7 +302,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
   if (std::string why = notAnInstance(f, args, classTy); !why.empty())
     unsupported(at ? at : f, "emitting " + why);
   lastUseInstantiates = false;
-  std::string name = useFunctionOnce(f, args, classTy);
+  std::string name = useFunctionOnce(f, args, classTy, at);
   if (name == key)
     usedFunctions.emplace(key, UsedFunction{{}, lastUseInstantiates, false});
   else
@@ -339,7 +339,7 @@ auto codegen::Emitter::definitionArguments(FunctionDecl* f, FunctionDecl* def, c
   return defArgs;
 }
 
-auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string
+auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at) -> std::string
 {
   if (f->builtin == BUILTIN_EnumFromStr)
   {
@@ -358,10 +358,11 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   bool templated = !args.empty();
   if (def->file && def->file->isImported)
     def = f, templated = false; // inline C functions are declared, the library provides them
-  // (`Flow::~Flow() = default;` out of line: the index made the declaration defaulted too, GlobalScope::settleDefaulted; one
-  // it did not, an explicit specialisation's definition, here)
-  if (def != f && (def->flags & DF_Default) && !def->body && !(f->flags & DF_Default))
-    f->flags |= DF_Default;
+  // An explicit specialization that is deleted, `template<> i32 width<bool>() = delete;`: no function to call, nor to take the
+  // address of. (Until 2026-12-23 the template's own ran, or the error was "no definition of it was found".)
+  if (def != f && (def->flags & DF_Delete))
+    unsupported(at ? at : f, "a call to the deleted function " + writtenName(f));
+  // (`Flow::~Flow() = default;` out of line: the index made the declaration defaulted too, GlobalScope::settleDefaulted)
   if ((f->flags & DF_Default) && !f->body)
   {
     // `= default`: the compiler's memberwise function, defined where first needed (a vtable
@@ -432,8 +433,9 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   // be missing from the link with no error. Reported once generation is done (generateLLVM).
   if (!global.isExternC(f) && !(f->file && f->file->isImported) && !(f->flags & (DF_Delete | DF_Pure)))
   {
+    // (an explicit specialization for these arguments that is only declared: at its own declaration)
     auto lock = sharedLock();
-    sh.undefinedUses.emplace(name, f);
+    sh.undefinedUses.emplace(name, def != f && !def->body && (def->flags & DF_Specialization) ? def : f);
   }
   ArgsScope scope(*this, &args);
   Signature s = signatureOf(f);

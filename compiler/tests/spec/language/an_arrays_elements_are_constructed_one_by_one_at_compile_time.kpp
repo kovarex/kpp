@@ -1,0 +1,56 @@
+// spec: the elements of a default-initialized array are objects each constructed on its own, also in a constant: what one owns no other does ([dcl.init.general] 7)
+// found by a test of braces assigned to a class in a constant: 'memory freed twice' for an array of a class with a String
+struct Node { i32 *value = new i32(5); };
+constexpr i32 apart()
+{
+  Node nodes[2];
+  *nodes[0].value = 7;
+  i32 other = *nodes[1].value;
+  delete nodes[0].value;
+  delete nodes[1].value;
+  return other;
+}
+struct Named { std::String name; i32 n = 0; };
+constexpr i32 strings()
+{
+  std::String all[2];
+  all[1] = "abc";
+  return i32(all[0].size()) * 10 + i32(all[1].size());
+}
+constexpr i32 members()
+{
+  Named all[2];
+  all[1] = Named{"abc", 3};
+  all[0].name = "de";
+  return i32(all[0].name.size()) * 100 + i32(all[1].name.size()) * 10 + all[1].n;
+}
+constexpr i32 rows()
+{
+  std::String all[2][2];
+  all[1][0] = "abc";
+  return i32(all[1][1].size()) * 100 + i32(all[0][0].size()) * 10 + i32(all[1][0].size());
+}
+struct Holder { std::String all[3]; };
+constexpr i32 held()
+{
+  Holder one;
+  one.all[2] = "a text too long for the room that a string has in itself";
+  Holder two = one;
+  two.all[2] = "ab";
+  return i32(one.all[2].size()) * 10 + i32(two.all[2].size()) + i32(two.all[0].size());
+}
+constexpr i32 wrapped()
+{
+  std::Array<Named, 2> all;
+  all[1] = Named{"abc", 3};
+  return i32(all[1].name.size()) * 10 + i32(all[0].name.size());
+}
+
+constexpr i32 a = apart(), b = strings(), c = members(), d = rows(), e = held(), f = wrapped();
+
+i32 main()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f);
+  std::println(apart(), " ", strings(), " ", members(), " ", rows(), " ", held(), " ", wrapped());
+  return 0;
+}
