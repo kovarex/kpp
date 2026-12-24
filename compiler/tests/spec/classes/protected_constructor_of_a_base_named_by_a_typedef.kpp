@@ -1,0 +1,76 @@
+// spec: a constructor's initializer names a base by a member typedef as by a using alias or by the base's own name, and calls a protected constructor of it either way: with no arguments, one, several, a list, a pack, the base's copy constructor, from a member template, and of a base with members and virtual functions
+// found by Eigen's Matrix and Blender's Freestyle: with `typedef PlainObjectBase<Matrix> Base;` the initializer `: Base(other.derived())` was "PlainObjectBase::PlainObjectBase is protected, named in Matrix::Matrix" (2026-12-24)
+template<typename T>
+class Base
+{
+ public:
+  virtual ~Base() {}
+  virtual i32 kind() const { return 1; }
+  i32 get() const { return this.sum; }
+
+ protected:
+  Base() {}
+  implicit Base(T a) : sum(i32(a)) {}
+  Base(T a, i32 b) : sum(i32(a) * 10 + b) {}
+  Base(const Base& other) = default;
+  template<typename... Ts>
+  Base(bool, Ts... all) : sum((0 + ... + i32(all))) {}
+
+ private:
+  i32 sum = 7;
+};
+
+template<typename T>
+class Named : public Base<T>
+{
+  typedef Base<T> Parent;
+
+ public:
+  Named() : Parent() {}
+  implicit Named(T a) : Parent(a) {}
+  Named(T a, i32 b) : Parent(a, b) {}
+  Named(T a, i32 b, i32 c) : Parent{a, b + c} {}
+  Named(i16 a, i16 b) : Parent{T(a + b)} {}
+  Named(const Named& other) : Parent(other) {}
+  template<typename U>
+  Named(const Base<U>& other, u8 more) : Parent(T(other.get()), i32(more)) {}
+  template<typename... Ts>
+  Named(bool sum, Ts... all) : Parent(sum, all...) {}
+  virtual i32 kind() const override { return 2; }
+};
+
+class Plain : public Base<i16>
+{
+  typedef Base<i16> Parent;
+
+ public:
+  Plain() : Parent() {}
+  Plain(i32 a) : Parent(i16(a)) {}
+  Plain(i32 a, i32 b) : Parent(i16(a), b) {}
+};
+
+class Aliased : public Base<i16>
+{
+  using Parent = Base<i16>;
+
+ public:
+  Aliased() : Parent() {}
+  Aliased(i32 a) : Parent(i16(a)) {}
+  Aliased(i32 a, i32 b) : Parent(i16(a), b) {}
+};
+
+Named<i8> made(i32 a) { return Named<i8>(i8(a), 2); }
+
+i32 main()
+{
+  Named<i8> none;
+  Named<i8> one = i8(3);
+  Named<i8> three(i8(4), 1, 1);
+  Named<i8> summed(i16(20), i16(3));
+  Named<i8> copy(three);
+  Named<i64> other(copy, u8(5));
+  Named<i64> all(true, 1, 2, 3);
+  std::println(none.get(), " ", one.get(), " ", made(5).get(), " ", three.get(), " ", copy.get(), " ", summed.get(), " ", other.get(), " ", all.get(), " ", all.kind());
+  std::println(Plain().get(), " ", Plain(1, 2).get(), " ", Plain(5).get(), " ", Aliased().get(), " ", Aliased(3, 4).get(), " ", Aliased(6).get());
+  return 0;
+}

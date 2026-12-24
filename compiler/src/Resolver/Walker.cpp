@@ -10959,7 +10959,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || (c->decl && (c->decl->attributes & ATTR_Draft)))
     return;
   ClassDecl* def = impl.classDefinition(c);
-  const bool ofBase = initialized && initialized->kind != NodeKind::VariableDecl; // (its constructor: noteBaseConstructor)
+  const bool ofBase = initialized && (initialized->kind != NodeKind::VariableDecl || (initialized->flags & DF_Typedef)); // (its constructor: noteBaseConstructor)
   if (def && args.empty())
   {
     if (!ofBase)
@@ -21718,7 +21718,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           if (member.found != Found::No)
             l = member;
         }
-        if (l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef))
+        // (a typedef's declaration is a variable's: `: Parent()` of `typedef Base<T> Parent;` names a base too. Until 2026-12-24 its
+        // access was checked as a member's object's, "Base::Base is protected, named in ..." of a base's protected constructor, as in
+        // Eigen; spec classes/protected_constructor_of_a_base_named_by_a_typedef)
+        const bool ofMember = l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef);
+        if (ofMember)
           namedMembers.push_back(l.decl);
         else
           namedBases.push_back({&init, l.decl});
@@ -21767,8 +21771,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
               checkListNarrowing(elements, target, 0, true);
             }
             if (!init.designated && !init.isPack)
-              checkAggregateElements(target, elements, 0, !elements.empty() && elements[0] ? elements[0]->token : f->token,
-                                     l.decl->kind == NodeKind::ClassDecl); // `: number{1}`
+              checkAggregateElements(target, elements, 0, !elements.empty() && elements[0] ? elements[0]->token : f->token, !ofMember); // `: number{1}`
           }
         }
         // `: f(l2)` for a member `const decltype(l1)& f`.
@@ -21784,7 +21787,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           noteCharSignConversion(init.args[0], member);
           if (init.args[0] && !init.designated) // `: held(x)` of a member that is a reference
             checkReferenceInitialized(boundName(static_cast<VariableDecl*>(l.decl)), member, init.args[0], init.args[0]->ty, nullptr, true);
-          if (!init.braced)
+          if (!init.braced && ofMember)
             checkConvertsDirectly(init.args, member);
         }
         // `problem("bad ", point)` for a member (or base) constructed with a Text (design.md 14).
@@ -21818,11 +21821,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
                 base && base->kind == TyKind::Class && !types.isDependent(base))
               checkBracedConstruction(base, init.args, l.decl);
         }
-        if (l.decl && l.decl->kind != NodeKind::VariableDecl && init.isPack)
+        if (l.decl && !ofMember && init.isPack)
           noteBaseConstructors(init, l.decl, f);
-        else if (l.decl && l.decl->kind != NodeKind::VariableDecl)
+        else if (l.decl && !ofMember)
           noteBaseConstructor(init, l.decl, f);
-        if (l.decl && l.decl->kind == NodeKind::VariableDecl && init.args.empty()) // `: guard()`, `: guard{}`
+        if (ofMember && init.args.empty()) // `: guard()`, `: guard{}`
         {
           if (const Ty* member = impl.declaredTypeOf(l.decl, activeSubst, 0); init.braced)
             checkEmptyList(member, f);

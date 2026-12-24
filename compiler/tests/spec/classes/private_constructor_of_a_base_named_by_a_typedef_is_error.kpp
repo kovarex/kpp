@@ -1,0 +1,45 @@
+// spec: a constructor's initializer that names a base by a member typedef may call no private constructor of it, with arguments or without, in a class as in a class template's instance
+// factorio: none; the counterpart of protected_constructor_of_a_base_named_by_a_typedef
+// error: private_constructor_of_a_base_named_by_a_typedef_is_error.kpp:25: error: Base::Base is private, named in Named::Named (in T = int8)
+// error: private_constructor_of_a_base_named_by_a_typedef_is_error.kpp:26: error: Base::Base is private, named in Named::Named (in T = int8)
+// error: private_constructor_of_a_base_named_by_a_typedef_is_error.kpp:34: error: Base::Base is private, named in Plain::Plain
+// error: private_constructor_of_a_base_named_by_a_typedef_is_error.kpp:35: error: Base::Base is private, named in Plain::Plain
+template<typename T>
+class Base
+{
+ public:
+  i32 get() const { return this.sum; }
+
+ private:
+  Base() {}
+  implicit Base(T a) : sum(i32(a)) {}
+  i32 sum = 7;
+};
+
+template<typename T>
+class Named : public Base<T>
+{
+  typedef Base<T> Parent;
+
+ public:
+  Named() : Parent() {}
+  implicit Named(T a) : Parent(a) {}
+};
+
+class Plain : public Base<i16>
+{
+  typedef Base<i16> Parent;
+
+ public:
+  Plain() : Parent() {}
+  implicit Plain(i16 a) : Parent(a) {}
+};
+
+i32 main()
+{
+  Named<i8> none;
+  Named<i8> one = i8(3);
+  Plain two;
+  Plain three = i16(4);
+  return none.get() + one.get() + two.get() + three.get();
+}
