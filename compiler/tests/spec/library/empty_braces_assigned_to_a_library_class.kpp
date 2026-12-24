@@ -1,0 +1,83 @@
+// spec: `o = {}` empties an Optional, whatever it holds, a number, a pointer or a bool too, at compile time as at run time, and gives every other class of the library its default value
+// found by converting Blender: `value = {};` of a std::optional<int> was the code generator's "expression kind BraceInitExpr"
+template<typename T> void emptied(std::Optional<T> o)
+{
+  o = {};
+  std::print(o.hasValue(), " ");
+}
+
+constexpr bool emptiedAtCompileTime()
+{
+  std::Optional<i32> o = 5;
+  o = {};
+  return o.hasValue();
+}
+
+static_assert(!emptiedAtCompileTime());
+
+struct Counted
+{
+  i32 *count;
+  implicit Counted(i32 *c) : count(c) { ++*this.count; }
+  Counted(const Counted& o) : count(o.count) { ++*this.count; }
+  Counted& operator=(const Counted&) = default;
+  ~Counted() { --*this.count; }
+};
+
+i32 main()
+{
+  i32 x = 1;
+  emptied<i32>(5);
+  emptied<i32 *>(&x);
+  emptied<bool>(true);
+  emptied<f64>(2.5);
+  emptied<std::String>(std::String("a"));
+  emptied<std::Pair<i32, i32>>(std::Pair<i32, i32>(1, 2));
+  i32 alive = 0;
+  std::Optional<Counted> counted = Counted(&alive);
+  std::print(alive, " ");
+  counted = {};
+  std::println(alive, " ", counted.hasValue());
+
+  std::Optional<i64> o;
+  o = 5;
+  std::print(*o, " ");
+  const i64 z = 8;
+  o = z;
+  std::print(*o, " ");
+  o = {9};
+  std::print(*o, " ");
+  o = std::nullopt;
+  std::println(o.hasValue());
+  std::Optional<const char *> c = "a";
+  c = nullptr;
+  std::print(c.hasValue(), " ", *c == nullptr, " ");
+  c = {"abc"};
+  std::println(*c);
+
+  std::Vector<i32> list{1, 2};
+  list = {};
+  std::UniquePtr<i32> one = std::makeUnique<i32>(3);
+  one = {};
+  std::SharedPtr<i32> shared = std::makeShared<i32>(3);
+  shared = {};
+  std::Function<i32(i32)> function = [](i32 n) { return n; };
+  function = {};
+  std::Map<i32, i32> map{{1, 2}};
+  map = {};
+  std::println(list.size(), " ", one == nullptr, " ", shared == nullptr, " ", !function, " ", map.size());
+  std::Pair<i32, i32> pair{1, 2};
+  pair = {};
+  std::Tuple<i32, i32> tuple(1, 2);
+  tuple = {};
+  std::Array<i32, 3> array{1, 2, 3};
+  array = {};
+  std::StringView view = "abc";
+  view = {};
+  std::Variant<i32, f64> variant = 2.5;
+  variant = {};
+  std::Span<const i32> span(array);
+  span = {};
+  std::println(pair.first, pair.second, " ", std::get<0>(tuple), " ", array[1], " ", view.empty(), " ", variant.index(), " ", span.size());
+  return 0;
+}
