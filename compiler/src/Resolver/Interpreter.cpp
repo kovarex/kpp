@@ -3057,6 +3057,11 @@ auto GlobalScope::Impl::constNames(const TypeContext& ctx) -> LocalStack
     for (const ConstBinding& b : *ctx.env)
       if (b.decl && b.symbol != constOutOfSightSymbol)
       {
+        if (b.ofVariable) // (under the copy, as in a walk: Walker::declaredTypeOfName asks for it)
+        {
+          names.push(b.symbol, b.decl);
+          names.items.back().type = b.ofVariable;
+        }
         const size_t before = names.mark();
         names.push(b.symbol, b.decl);
         if (names.mark() > before)
@@ -3569,6 +3574,10 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       if (!a || a->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(a)->name.alone() || !ctx.env)
         return false;
       uint32_t symbol = static_cast<NameExpr*>(a)->name.parts[0].symbol;
+      // (what a lambda captured: as the walk bound the name)
+      Decl* bound = static_cast<NameExpr*>(a)->resolved;
+      if (bound && (bound->kind == NodeKind::VariableDecl || bound->kind == NodeKind::ParamDecl))
+        return false;
       for (size_t i = ctx.env->size(); i-- > 0;)
         if ((*ctx.env)[i].symbol == symbol)
           return !(*ctx.env)[i].decl;
@@ -11630,6 +11639,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       return;
     b.decl = d;
     b.deduced = c.byRef ? types.lref(type) : types.qualified(types.stripRef(type), constant, false);
+    b.ofVariable = c.decl && !c.byRef ? types.unqualified(types.stripRef(type)) : nullptr;
   };
   size_t slot = 0; // (a pack's elements each have one)
   for (size_t i = 0; i < captures.size(); ++i)
