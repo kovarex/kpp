@@ -1,0 +1,51 @@
+// spec: an operator that a file's private using-declaration or using-directive brings in (design.md 15) is found by its operators as a private function that one brings in is by its calls: in a namespace's block from that namespace's code, beside the operators declared there, at the file's top level where no namespace around the code has one of its own; no other file's code finds it. (A private operator that the file declares is a candidate everywhere in it.)
+// found by comparing kpp's operator lookup with C++'s for Blender; until 2026-12-24 one brought into a namespace was passed over, silently, and one brought in at the top level was called in a namespace that has its own
+namespace types
+{
+  enum Kind { One, Two };
+  struct Out { i32 total; };
+  Out& operator<<(Out& out, i32 value) { out.total = out.total * 10 + value; return out; }
+}
+using types::Kind;
+using types::Out;
+
+namespace helpers
+{
+  Out& operator<<(Out& out, Kind kind) { out.total = out.total * 10 + i32(kind) + 5; return out; }
+  i32 operator+(Kind kind, i32 by) { return i32(kind) * 100 + by; }
+}
+
+namespace byDeclaration
+{
+  private using helpers::operator<<;
+  i32 shown(Kind kind) { Out out{0}; out << kind; return out.total; }
+}
+
+namespace byDirective
+{
+  private using namespace helpers;
+  i32 shown(Kind kind) { Out out{0}; out << kind; return out.total * 1000 + (kind + 7); }
+}
+
+namespace ofItsOwn
+{
+  struct Other { };
+  Out& operator<<(Out& out, const Other&) { out.total = -1; return out; }
+  i32 shown(Kind kind) { Out out{0}; out << kind; return out.total; }
+}
+
+private using helpers::operator<<;
+private using namespace helpers;
+
+namespace plain { i32 shown(Kind kind) { Out out{0}; out << kind; return out.total * 1000 + (kind + 7); } }
+i32 shown(Kind kind) { Out out{0}; out << kind; return out.total * 1000 + (kind + 7); }
+
+i32 main()
+{
+  std::println(byDeclaration::shown(types::One), " ", byDeclaration::shown(types::Two));
+  std::println(byDirective::shown(types::One), " ", byDirective::shown(types::Two));
+  std::println(ofItsOwn::shown(types::One), " ", ofItsOwn::shown(types::Two));
+  std::println(plain::shown(types::One), " ", plain::shown(types::Two), " ", shown(types::One), " ", shown(types::Two));
+  std::println(shownThere(types::One), " ", shownThere(types::Two), " ", byDeclaration::shownThere(types::Two), " ", byDirective::shownThere(types::Two));
+  return 0;
+}

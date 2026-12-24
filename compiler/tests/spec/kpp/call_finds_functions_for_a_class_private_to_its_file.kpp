@@ -1,0 +1,36 @@
+// spec: argument-dependent lookup of a class private to its file (design.md 15) looks in the namespace that the class is declared in, the file's private functions there and the others alike, as for a class that every file sees: for a call, an operator, and in a template's instance
+// found by comparing kpp's operator lookup with C++'s for Blender; until 2026-12-24 it looked among the file's private functions alone: a function of the code's own namespace that takes the class by a conversion was called, silently
+private struct Key { i32 id = 3; };
+
+template<typename T> i32 show(const T& value) { return value.id + 10; }
+template<typename T> i32 operator+(const T& value, i32 by) requires requires { value.id; } { return value.id * 100 + by; }
+private i32 count(const Key& key) { return key.id + 20; }
+
+namespace lib
+{
+  private struct Part { i32 id = 4; };
+  template<typename T> i32 show(const T& value, i32 by) { return value.id + 30 + by; }
+  private i32 count(const Part& part) { return part.id + 40; }
+}
+
+namespace app
+{
+  struct Any
+  {
+    template<typename T> implicit Any(const T&) {}
+  };
+  i32 show(const Any&) { return -1; }
+  i32 show(const Any&, i32) { return -2; }
+  i32 count(const Any&) { return -3; }
+  i32 operator+(const Any&, i32) { return -4; }
+
+  i32 all() { return show(Key()) * 10000 + count(Key()) * 100 + (Key() + 5) % 100; }
+  i32 allOfPart() { return show(lib::Part(), 2) * 100 + count(lib::Part()); }
+  template<typename T> i32 inTemplate(const T& value) { return show(value); }
+}
+
+i32 main()
+{
+  std::println(app::all(), " ", app::allOfPart(), " ", app::inTemplate(Key()));
+  return 0;
+}

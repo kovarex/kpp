@@ -1,0 +1,50 @@
+// spec: an operator's argument-dependent lookup goes through its operands' types as a call's does ([basic.lookup.argdep] 3): of a pointer, an array, a function and a pointer to a member the namespaces of the classes and enumerations that they name, so `out << node` of a Node* calls the operator<<(Out&, const Node*) beside Node, over the global one for any pointer
+// found by comparing kpp's operator lookup with C++'s for Blender; until 2026-12-24 the global operator was called, silently, or a pointer given to the one for a bool
+struct Out { i32 total; };
+constexpr Out& operator<<(Out& out, const void*) { out.total = out.total * 10 + 1; return out; }
+constexpr Out& operator<<(Out& out, bool) { out.total = out.total * 10 + 2; return out; }
+
+namespace graph
+{
+  struct Node { i32 id; };
+  struct Leaf : Node { };
+  enum class Kind { One, Two };
+  template<typename T> struct Box { T value; };
+
+  constexpr Out& operator<<(Out& out, const Node* node) { out.total = out.total * 10 + node->id; return out; }
+  constexpr Out& operator<<(Out& out, const Kind* kind) { out.total = out.total * 10 + i32(*kind) + 5; return out; }
+  constexpr Out& operator<<(Out& out, i32 Node::*) { out.total = out.total * 10 + 7; return out; }
+  constexpr Out& operator<<(Out& out, Node (*)(i32)) { out.total = out.total * 10 + 8; return out; }
+  constexpr Out& operator<<(Out& out, const Box<i32>*) { out.total = out.total * 10 + 9; return out; }
+}
+
+graph::Node made(i32 id) { return graph::Node{id}; }
+
+template<typename T>
+constexpr i32 shown(const T& value)
+{
+  Out out{0};
+  out << value << value;
+  return out.total;
+}
+
+constexpr graph::Node GIVEN{3};
+constexpr i32 ATCOMPILETIME = shown(&GIVEN);
+
+i32 main()
+{
+  const graph::Node nodes[2] = {{4}, {5}};
+  const graph::Node* node = &nodes[1];
+  const graph::Leaf leaf{6};
+  const graph::Kind kind = graph::Kind::Two;
+  const graph::Box<i32> box{1};
+  const i32 number = 0;
+  Out out{0};
+  out << node << nodes << &leaf;
+  std::println(out.total);
+  out.total = 0;
+  out << &kind << &graph::Node::id << made << &box << &number;
+  std::println(out.total);
+  std::println(shown(node), " ", shown(&kind), " ", shown(&number), " ", ATCOMPILETIME);
+  return 0;
+}

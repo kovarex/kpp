@@ -1,0 +1,47 @@
+// spec: an operator's argument-dependent lookup looks in the namespaces of its operands' classes themselves ([basic.lookup.argdep] 3, 4), not in those around them nor in those that a using-directive there nominates: `a + b` of two classes that convert to int is the built-in sum where only such a namespace has an operator+, and calls it where the code itself is in that namespace or after its using-directive
+// found by comparing kpp's operator lookup with C++'s for Blender; until 2026-12-24 kpp called the operator of the namespace around, silently
+namespace outer
+{
+  namespace inner
+  {
+    struct Item { i32 id; implicit constexpr operator i32() const { return this.id; } };
+  }
+  constexpr i32 operator+(const inner::Item& a, const inner::Item& b) { return a.id * 100 + b.id; }
+  constexpr i32 here(const inner::Item& a, const inner::Item& b) { return a + b; }
+}
+
+namespace extra { struct Unused { }; }
+
+namespace shapes
+{
+  struct Item { i32 id; implicit constexpr operator i32() const { return this.id; } };
+  using namespace extra;
+  constexpr i32 here(const Item& a, const Item& b);
+}
+
+namespace extra { constexpr i32 operator+(const shapes::Item& a, const shapes::Item& b) { return a.id * 100 + b.id; } }
+
+constexpr i32 shapes::here(const Item& a, const Item& b) { return a + b; }
+
+template<typename T> constexpr i32 sum(const T& a, const T& b) { return a + b; }
+
+i32 afterDirective(const shapes::Item& a, const shapes::Item& b)
+{
+  using namespace extra;
+  return a + b;
+}
+
+constexpr outer::inner::Item A{3}, B{4};
+constexpr shapes::Item C{3}, D{4};
+constexpr i32 ATCOMPILETIME[] = {A + B, C + D, outer::here(A, B), shapes::here(C, D)};
+
+i32 main()
+{
+  const outer::inner::Item a{3}, b{4};
+  const shapes::Item c{3}, d{4};
+  std::println(a + b, " ", sum(a, b), " ", outer::here(a, b));
+  std::println(c + d, " ", sum(c, d), " ", shapes::here(c, d), " ", afterDirective(c, d));
+  for (i32 value : ATCOMPILETIME)
+    std::println(value);
+  return 0;
+}
