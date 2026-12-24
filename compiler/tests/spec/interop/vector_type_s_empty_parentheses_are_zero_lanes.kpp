@@ -1,0 +1,39 @@
+// spec: `V()` of a vector type is a vector of zeros wherever a value or a reference takes it: an argument, a member's initializer, a reference's temporary, a template's `P()`, a constant
+// found by Eigen in Blender's conversion (scalar_zero_op::packetOp's `pzero<PacketType>(PacketType())`): the code generator stored the integer 0 into the vector and LLVM refused the whole module until 2026-12-22
+// arch: x86_64 (SSE's vector types)
+extern "C" import "intrin.h";
+template<typename P> P pass(const P &p) { return p; }
+template<typename P> P taken(P &&p) { return p; }
+template<typename P> P given(P p) { return p; }
+template<typename P>
+struct Zero
+{
+  P get() const { return pass<P>(P()); }
+  P moved() const { return taken<P>(P()); }
+  P copied() const { return given<P>(P()); }
+  P braces() const { return pass<P>(P{}); }
+};
+struct Holds
+{
+  __m128d v = __m128d();
+  __m128 w{};
+  __m128i x = {};
+};
+const __m128d global = __m128d();
+
+i32 main()
+{
+  Zero<__m128d> doubles;
+  Zero<__m128> floats;
+  Zero<__m128i> integers;
+  std::println(_mm_cvtsd_f64(doubles.get()), " ", _mm_cvtsd_f64(doubles.moved()), " ", _mm_cvtsd_f64(doubles.copied()), " ", _mm_cvtsd_f64(doubles.braces()));
+  std::println(_mm_cvtss_f32(floats.get()), " ", _mm_cvtss_f32(floats.moved()), " ", _mm_cvtss_f32(floats.copied()), " ", _mm_cvtss_f32(floats.braces()));
+  std::println(_mm_cvtsi128_si32(integers.get()), " ", _mm_cvtsi128_si32(integers.moved()), " ", _mm_cvtsi128_si32(integers.copied()), " ",
+               _mm_cvtsi128_si32(integers.braces()));
+  Holds held;
+  const __m128d &bound = __m128d();
+  __m128d both = _mm_add_pd(_mm_set1_pd(1.5), true ? __m128d() : bound);
+  std::println(_mm_cvtsd_f64(held.v), " ", _mm_cvtss_f32(held.w), " ", _mm_cvtsi128_si32(held.x), " ", _mm_cvtsd_f64(bound), " ", _mm_cvtsd_f64(global), " ",
+               _mm_cvtsd_f64(both));
+  return 0;
+}

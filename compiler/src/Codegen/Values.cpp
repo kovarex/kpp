@@ -100,7 +100,8 @@ auto codegen::Emitter::scalarZero(const Ty* t, Node* at) -> Value
   // (Until 2026-12-01 a pointer to a data member's was 0, one to the first member, silently: `Data()`, `T{}` of one.)
   if (types.unqualified(t)->kind == TyKind::MemberPointer)
     return convert(Value{"null", types.nullptrType()}, t, at);
-  return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+  // (Until 2026-12-22 a vector's, `__m128d()` of Eigen's `pzero(Packet())`, was "0": LLVM refused the whole module.)
+  return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : types.unqualified(t)->kind == TyKind::Vector ? "zeroinitializer" : "0", t};
 }
 
 auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
