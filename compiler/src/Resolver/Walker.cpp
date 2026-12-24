@@ -3148,8 +3148,12 @@ auto GlobalScope::Impl::Walker::argsConcrete(TypeTable& types, const Ty* t) -> b
 {
   if (!t || t->kind != TyKind::Class || t->args.empty())
     return false;
+  // (nor one with a part that is not known: `Vector<Sum<Color>>` in a template's own walk, whose `using Color =
+  // std::Conditional<sizeof(T) == 4, Whole, Real>;` is no type there. Until 2026-12-24 that was an instance to check, whose
+  // destructor's call of truncate was ambiguous: both its `requires` hold for a type that is not known. One of a name declared
+  // nowhere, an error where it is written, is checked: a compile server takes it out again once the name is declared.)
   for (const Ty* a : t->args)
-    if (!a->isKnown() || types.isDependent(a))
+    if (types.isDependent(a) || Impl::mentionsUnknown(a, 0, false))
       return false;
   return true;
 }
@@ -25346,10 +25350,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       returnFrames.pop_back();
       lambdaReturns.pop_back();
       decltypeReturns.pop_back();
+      // (In a template's own walk a returned value may have no type yet: `return sums[0] + sums[1];` of a `Sum sums[2]` with
+      // `using Sum = std::Conditional<sizeof(T) == 4, i32, f64>;`. Its result is as unknown there; until 2026-12-24 void: "void is
+      // no piece of a Text" of `std::println(total())`.)
+      auto withoutType = [&] { return inGenericTemplate() && returnsAValue(l->body) ? types.unknown() : types.voidType(); };
       if (!result)
-        result = deduced ? types.decay(deduced) : types.voidType();
+        result = deduced ? types.decay(deduced) : withoutType();
       else if (impl.containsAuto(result))
-        result = deduced ? impl.deducedShape(result, deduced) : types.voidType(); // `-> decltype(auto)`, `-> auto&`
+        result = deduced ? impl.deducedShape(result, deduced) : withoutType(); // `-> decltype(auto)`, `-> auto&`
       if (generic && (!result->isKnown() || types.isDependent(result)))
         result = nullptr; // deduced per call
       // One of a `for constexpr`'s body or of a pack expansion's or a fold's pattern, walked for one element: what the closure

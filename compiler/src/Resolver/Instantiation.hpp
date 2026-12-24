@@ -579,8 +579,8 @@
   bool containsAuto(const Ty* t) const;
 
   // Whether an unknown type or a draft (an unresolved name's placeholder class) is anywhere in t
-  // (`Map<?, int>`: an argument a declaration's context could not resolve).
-  static bool mentionsUnknown(const Ty* t, int depth = 0);
+  // (`Map<?, int>`: an argument a declaration's context could not resolve). drafts false: an unknown type alone.
+  static bool mentionsUnknown(const Ty* t, int depth = 0, bool drafts = true);
 
   // Replaces the Auto placeholder in `pattern` with the type deduced from an initializer.
   // `auto names = {"pipe", "pipe-to-ground"}`: the InitializerList<T> a brace list copy-initializing

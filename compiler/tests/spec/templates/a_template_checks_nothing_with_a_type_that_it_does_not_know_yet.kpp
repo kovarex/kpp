@@ -1,0 +1,73 @@
+// spec: a type that a template's own walk does not know, `std::Conditional<sizeof(value) == 4, Whole, Real>` of its argument, is no type there: nothing is checked with it, and each instance has its own
+// found by Blender's calculate_average_color, whose second lambda held `Blend accum_value[3]` as an array of an unknown type
+// ("codegen does not support sizeof <unknown> yet" with debug information), and by its shorter forms: a lambda that returns such a
+// value was one that returns void ("void is no piece of a Text"), and std::Vector's instance for a class made with such a type was
+// checked, where both of two members' requires clauses hold ("the call of truncate with (int32) is ambiguous").
+// kpp: --debug-info
+struct Whole { i32 r = 1; using Sum = i32; };
+struct Real { f64 r = 2.5; using Sum = f64; };
+template<typename T> struct SumOf { using type = void; };
+template<> struct SumOf<Whole> { using type = Whole; };
+template<> struct SumOf<Real> { using type = Real; };
+template<typename T> using TraitsOf = typename SumOf<T>::type;
+
+template<typename Kind, typename Traits>
+Traits::Sum mix(Kind x)
+{
+  return Traits::Sum(x + x);
+}
+
+template<typename T> struct Total { i32 count = 0; T values[2] = {}; };
+
+template<typename T>
+void ofTemplate(T value)
+{
+  using Kind = std::Conditional<sizeof(value) == 4, Whole, Real>;
+  std::Vector<Kind> kinds(2, Kind{});
+  Kind plain[2] = {};
+  const auto sum = [&] { return kinds[0].r + plain[1].r; };
+  const auto first = [&]() -> const auto& { return plain[0]; };
+  const auto held = [kinds, plain]() -> auto { return kinds[1].r + plain[0].r; };
+  std::println(sum(), " ", first().r, " ", held(), " ", sizeof(plain));
+}
+
+template<typename T>
+struct Holder
+{
+  using Kind = std::Conditional<sizeof(T) == 4, Whole, Real>;
+  std::Vector<Kind> kinds;
+  Kind plain[2] = {};
+  void show()
+  {
+    this.kinds.push_back(Kind{});
+    const auto sum = [&this] { return this.kinds[0].r + this.plain[1].r; };
+    const auto held = [kinds = this.kinds] { return kinds[0].r; };
+    std::println(sum(), " ", held());
+  }
+};
+
+i32 main()
+{
+  const auto ofLambda = [](auto dummy)
+  {
+    using T = decltype(dummy);
+    using Kind = std::Conditional<std::isSame<T, f32>, Whole, Real>;
+    using Traits = TraitsOf<Kind>;
+    using Sum = Traits::Sum;
+    std::Vector<Total<Sum>> totals(2, Total<Sum>{1, {2, 3}});
+    Sum count = 0;
+    Sum sums[3] = {0};
+    const auto add = [&](i32 i) { count += 1; sums[0] += Sum(dummy); sums[2] += totals[i].values[1] / 2; };
+    add(0);
+    add(1);
+    std::println(count, " ", sums[0], " ", sums[2], " ", sizeof(sums), " ", sizeof(add));
+  };
+  ofLambda(1.5f);
+  ofLambda(1.5);
+  ofTemplate(1.5f);
+  ofTemplate(1.5);
+  Holder<f32>().show();
+  Holder<f64>().show();
+  std::println(mix<f32, Whole>(1.75f), " ", mix<f32, Real>(1.75f));
+  return 0;
+}
