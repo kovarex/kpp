@@ -4204,9 +4204,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
+  probe.asksAccess = true;
   probe.probedBody = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
-  ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
-  probe.probedOperatorCalls = &operatorCalls;
   pushEnclosingTemplateParams(owner, probe.locals);
   // A function's own parameters, which its requires clause names (`requires requires { range.size(); }` of `f(R&& range)`:
   // a trailing requires clause is in their scope, [dcl.decl] 4), as constraintValue has them for its other atomic
@@ -4219,7 +4218,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   // Each requirement probed on a copy of its own (the template's nodes, which other probes share,
   // keep nothing of these arguments), its names' access checked where owner is: a concept's
   // requirements name no private member, a constrained member's those its class may.
-  FunctionDecl* fn = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
+  FunctionDecl* fn = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : functionAround(owner);
   std::vector<Scope*> context;
   accessContext(owner, context);
   InstanceCopier copier(instanceArena());
@@ -4229,6 +4228,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   // or an alias template's type there: until 2026-12-22 one that does not form left the class an unknown argument, and the
   // requirement held, silently. (The access of the names written here is checked below.)
   const TypeContext written{probe.scope, &probe.locals, &s, file->tokens, file->text};
+  const Ty* self = selfUnder(written);
   auto forms = [&](Type* t) {
     if (!(typeWrites(t, {}, probe.scope, &probe.locals, 0) & WRITES_Forming))
       return true;
@@ -4249,7 +4249,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
+    else if (!namesOnlyAccessible(copy, fn, context, self, probe.namingClasses, owner))
       return false;
     else if (!forms(t))
       return false;
@@ -4264,7 +4264,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
+    else if (!namesOnlyAccessible(copy, fn, context, self, probe.namingClasses, owner))
       return false;
     else if (Formed formed = expressionTypesForm(r->requirements[i], nullptr, nullptr, written, 1, nullptr); formed != Formed::Yes)
     {
@@ -4342,7 +4342,7 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
 }
 
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting,
-                                                  NamingClasses* through) -> const Ty*
+                                                  NamingClasses* through, bool ofDecltype) -> const Ty*
 {
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -4367,6 +4367,8 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.activeSubst = ctx.subst;
   probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
   probe.substituting = substituting;
+  probe.asksAccess = through != nullptr;
+  probe.unmade = ofDecltype ? Walker::madeLast(copy) : nullptr;
   probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   probe.apart = true;
   if (objectType)

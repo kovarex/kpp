@@ -449,43 +449,38 @@
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
   // std::is_constructible ask; nullopt where a class on the way has no definition.
   std::optional<bool> publicBaseOf(const Ty* derived, const Ty* base, int depth = 0);
-  // The code that constructs or converts, as accessOf takes it: a function and the classes around it (from: the declaration it
-  // is in, where that is no function). `{}`, all null: any code, as the traits ask from a context unrelated to the types
-  // ([meta.rel] 5, [meta.unary.prop] 9).
-  struct WrittenIn
-  {
-    FunctionDecl* fn;
-    const std::vector<Scope*>* classes;
-    const Decl* from;
-    const Ty* self; // (the instance of the innermost of those classes, where it is known)
-  };
+  // What the one who asks about a construction or a conversion may use. PublicOnly: what is public, as the traits ask from a
+  // context unrelated to the types ([meta.rel] 5, [meta.unary.prop] 9). All: everything that is not deleted, for an expression
+  // in a requirement or a decltype, the access of whose uses is asked apart (Walker::asksAccess). Kept: the same, and nothing of
+  // the destructor of the object made, which such an expression does not end (`new T(x)`; a call that is a decltype's operand).
+  enum class Reach : uint8_t { PublicOnly, All, Kept };
   struct ArgumentsByType;
-  // Whether that code may call f, a constructor of class `of` or a conversion function of an object of it: f not deleted, and
-  // within its reach.
-  bool mayCall(FunctionDecl* f, const Ty* of, const WrittenIn& code);
-  // Whether it may convert an object of class derived, a reference or a pointer to one to its base (to itself: always).
-  std::optional<bool> mayConvertToBase(const Ty* derived, const Ty* base, const WrittenIn& code);
-  // Whether it may destroy an object of type t.
-  std::optional<bool> mayDestroy(const Ty* t, const WrittenIn& code);
+  // Whether f, a constructor of class `of` or a conversion function of an object of it, may be called: f not deleted, and
+  // within reach.
+  bool mayCall(FunctionDecl* f, const Ty* of, Reach reach);
+  // Whether an object of class derived, a reference or a pointer to one may be converted to its base (to itself: always).
+  std::optional<bool> mayConvertToBase(const Ty* derived, const Ty* base, Reach reach);
+  // Whether an object of type t may be destroyed.
+  std::optional<bool> mayDestroy(const Ty* t, Reach reach);
   // Whether a value of type given, as an argument has it (argumentType's: a prvalue's no reference), initializes `to`, an object
   // or a reference: by `T t = given;` (copyInit), an argument, a return, or by `T t(given);`. So where a conversion takes it to
-  // `to`, and that code may use what the conversion runs: the constructor chosen for it, whose parameters it initializes in
+  // `to`, and what the conversion runs is within reach: the constructor chosen for it, whose parameters it initializes in
   // turn, the conversion function, the copy or move constructor, the way to a base, the destructor of the object made.
   // nullopt where that is not known.
-  std::optional<bool> initializes(const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code = {}, int depth = 0);
+  std::optional<bool> initializes(const Ty* to, const Ty* given, bool copyInit, Reach reach = Reach::PublicOnly, int depth = 0);
   // Whether a brace list of these elements (its type), which no constructor of t takes, fills the members of t, a struct that
   // declares constructors (design.md 30), or an array's elements so.
   bool listFillsMembers(const Ty* t, const Ty* list, int depth);
   // The same where what makes it is chosen (GlobalScope::objectFrom, referenceFrom).
-  std::optional<bool> makes(const GlobalScope::ObjectFrom& made, const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code, int depth);
+  std::optional<bool> makes(const GlobalScope::ObjectFrom& made, const Ty* to, const Ty* given, bool copyInit, Reach reach, int depth);
   // And where that is constructor f of t (in: the base that t inherits it from) given these arguments; byType: which argument
   // each parameter takes (design.md 32).
   std::optional<bool> makesBy(FunctionDecl* f, const Ty* in, const Ty* t, const std::vector<const Ty*>& args, const ArgumentsByType* byType,
-                              const WrittenIn& code, int depth);
-  // Whether that code makes a t of these arguments (`T(args...)`, `T t(args...);`), each of a type as an argument has it: what
+                              Reach reach, int depth);
+  // Whether these arguments make a t (`T(args...)`, `T t(args...);`), each of a type as an argument has it: what
   // std::isConstructible asks, whose arguments' values end ([meta.unary.prop] 9).
-  std::optional<bool> constructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code = {}, int depth = 0);
-  std::optional<bool> classConstructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code, int depth);
+  std::optional<bool> constructible(const Ty* t, const std::vector<const Ty*>& args, Reach reach = Reach::PublicOnly, int depth = 0);
+  std::optional<bool> classConstructible(const Ty* t, const std::vector<const Ty*>& args, Reach reach, int depth);
   // The arguments of class `of` and those that its constructor f, a template, deduces from args.
   Subst argumentsOf(FunctionDecl* f, const Ty* of, const std::vector<const Ty*>& args);
   // The function a user-defined conversion of a value of type from to type to calls, where conversionRank ranks it one (4):
@@ -536,15 +531,13 @@
   // forms: whether T is built from an rvalue (from a const lvalue) of itself by the constructor
   // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
   // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
-  // private one serves where t's class declares it a friend. code, at depth 0: what copies t (a
-  // call's argument, initializes), which reaches t's private or protected one from t's class, a
-  // class nested in it or a friend; none: from outside.
+  // private one serves where t's class declares it a friend. reach: of t's own, at depth 0 (initializes).
   std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, const Ty* from = nullptr);
   // The traits themselves, where a constructor template of t's class may take the object better than its copy or move constructor.
   std::optional<bool> constructibleFromItself(const Ty* t, bool move, TraitForm form);
   // The same of an object of t that presents itself as given (a const t: as a const object).
   std::optional<bool> constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, const Ty* from = nullptr,
-                                        const WrittenIn* code = nullptr);
+                                        Reach reach = Reach::PublicOnly);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   // isBase: t is a base of from, whose protected operator= serves it, that of a member's class does not.
@@ -638,7 +631,9 @@
   // union its first alternative (design.md 8.5: default construction builds that one).
   // constructing: the class whose implicit (or defaulted) constructor builds t, as a base (isBase) or a member, which reaches
   // t's private default constructor when t's class declares it its friend (Unreal's LowLevelTasks::FTask : FTaskBase).
-  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, const Ty* constructing = nullptr, bool isBase = false);
+  // reach: of t's own constructor and destructor, at depth 0.
+  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, const Ty* constructing = nullptr, bool isBase = false,
+                                           Reach reach = Reach::PublicOnly);
   // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
   bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 

@@ -1,0 +1,70 @@
+// spec: a call that writes its template arguments converts its arguments as any other call does: the constructor and the conversion function that make the parameter's object, and its destructor, must be accessible to the caller ([dcl.init] 17, [class.access] 8); so must what `i32{object}` calls, in a template's instance too
+// factorio: none; until 2026-12-24 a call of `take<Closed>(3)`, whose parameter's type is a template parameter, asked about no constructor and no destructor: silently taken; clang refuses the same lines
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:49: error: Closed::Closed is private, named in the function inTemplate (in T = Closed)
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:50: error: NoNumber::operator int32 is private, named in the function toNumber (in T = NoNumber)
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:57: error: Closed::Closed is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:58: error: Closed::Closed is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:59: error: Closed::Closed is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:60: error: Closed::Closed is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:61: error: Closed::Closed is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:62: error: NoEnd::~NoEnd is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:63: error: NoNumber::operator int32 is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:64: error: NoNumber::operator int32 is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:65: error: NoNumber::operator int32 is private, named in the function main
+// error: private_conversion_of_an_argument_whose_parameter_the_call_writes_is_error.kpp:66: error: Closed::Closed is private, named in the function main
+class Closed
+{
+public:
+  Closed() {}
+
+private:
+  implicit Closed(i32) {}
+};
+
+class NoEnd
+{
+public:
+  NoEnd() {}
+  implicit NoEnd(i32) {}
+
+private:
+  ~NoEnd() {}
+};
+
+class NoNumber
+{
+public:
+  NoNumber() {}
+
+private:
+  implicit operator i32() const { return 1; }
+};
+
+template<typename T> i32 take(T) { return 1; }
+template<typename T> i32 refer(const T&) { return 1; }
+template<typename T> i32 keep(T&&) { return 1; }
+template<typename T, typename... Rest> i32 all(T, Rest...) { return 1; }
+template<typename T> i32 box(const std::Pair<T, T>&, T) { return 1; }
+
+template<typename T> i32 inTemplate() { return refer<T>(3); }
+template<typename T> i32 toNumber(T& t) { return i32{t}; }
+
+i32 main()
+{
+  NoNumber number;
+  i32 n = take<i32>(3) + refer<Closed>(Closed()) + all<i64, i64>(3, 4) + refer<NoNumber>(number);
+  // (each of these was taken)
+  n += take<Closed>(3);
+  n += refer<Closed>(3);
+  n += keep<Closed>(3);
+  n += all<Closed>(3, 4);
+  n += all<i32, Closed>(3, 4);
+  n += refer<NoEnd>(3);
+  n += take<i32>(number);
+  n += refer<i32>(number);
+  n += i32{number};
+  n += box<Closed>(std::Pair<Closed, Closed>(), 3);
+  n += inTemplate<Closed>();
+  n += toNumber(number);
+  return n;
+}

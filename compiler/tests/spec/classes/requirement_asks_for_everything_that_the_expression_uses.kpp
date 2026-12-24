@@ -1,0 +1,150 @@
+// spec: a requirement holds only where its code may use everything that the expression uses, named or not ([temp.deduct] 8, [class.access] 8): `new T` its constructor and the operator delete that gives the memory back when that throws, but not the destructor, which `T()`, `new T[2]`, `delete p` and `::delete p` use; a condition, a cast, a copy the conversion or the constructor that they call; `p->~T()`, `t->n`, `t != u` the function behind them; a cast to a private base the base
+// factorio: none; until 2026-12-24 (PR 828's checks) a requirement held for strangers of a private operator new or delete, conversion function, operator-> and base, `new T(3)` did not for a private destructor; clang's output
+template<typename... Answers> void show(const char* what, Answers... answers)
+{
+  std::print(what);
+  (std::print(answers ? 1 : 0), ...);
+  std::println("");
+}
+
+// (Ask<Friend> is a friend of each class below, Ask<Stranger> of none)
+template<typename Who> class Ask
+{
+public:
+  template<typename T> static void making(const char* name)
+  {
+    show(name, requires { T(); }, requires { T{}; }, requires { new T; }, requires { new T(); }, requires { new T{}; },
+         requires { new T[2]; }, requires { new T[2][2]; }, requires { ::new T; }, requires (void* p) { new (p) T; });
+  }
+
+  template<typename T> static void ending(const char* name)
+  {
+    show(name, requires (T* p) { delete p; }, requires (T* p) { ::delete p; }, requires (T* p) { delete[] p; },
+         requires (T* p) { p->~T(); }, requires (T& t) { t.~T(); }, requires (T (*p)[2]) { delete[] p; });
+  }
+
+  template<typename T> static void converting(const char* name)
+  {
+    show(name, requires (T& t) { i32(t); }, requires (T& t) { i32{t}; }, requires (T& t) { (i32)t; },
+         requires (T& t) { static_cast<i32>(t); }, requires (T& t) { t ? 1 : 2; }, requires (T& t) { !t; },
+         requires (T& t) { t && true; }, requires (T& t) { t + 1; },
+         requires (T& t, i32* all) { all[t]; }, requires (T& t) { void((i32)t); }, requires (T& t) { ((i32)t, 1); });
+  }
+
+  template<typename T> static void operators(const char* name)
+  {
+    show(name, requires (T& t) { t->n; }, requires (T& t) { *t; }, requires (T& t) { t[1]; }, requires (T& t) { t(1); },
+         requires (T& t, T& u) { t == u; }, requires (T& t, T& u) { t != u; }, requires (T& t, T& u) { t = u; },
+         requires (T& t) { T(t); });
+  }
+
+  template<typename T, typename Base> static void base(const char* name)
+  {
+    show(name, requires (T& t) { static_cast<Base&>(t); }, requires (T* p) { static_cast<Base*>(p); }, requires (T& t) { t.n; },
+         requires (T* p, Base* b) { p == b; }, requires (Base& b) { static_cast<T&>(b); });
+  }
+};
+
+class Friend {};
+class Stranger {};
+
+struct Part
+{
+  i32 n = 1;
+};
+
+class NoStart
+{
+  friend class Ask<Friend>;
+  NoStart() {}
+};
+
+class NoEnd
+{
+public:
+  NoEnd() {}
+
+private:
+  friend class Ask<Friend>;
+  ~NoEnd() {}
+};
+
+class NoHeap
+{
+public:
+  NoHeap() {}
+
+private:
+  friend class Ask<Friend>;
+  static void* operator new(usize n) { return std::malloc(n); }
+  static void* operator new[](usize n) { return std::malloc(n); }
+  static void operator delete(void* p) { std::free(p); }
+  static void operator delete[](void* p) { std::free(p); }
+};
+
+class NoFree
+{
+public:
+  NoFree() {}
+
+private:
+  friend class Ask<Friend>;
+  static void operator delete(void* p) { std::free(p); }
+};
+
+class NoNumber
+{
+public:
+  NoNumber() {}
+
+private:
+  friend class Ask<Friend>;
+  implicit operator i32() const { return 1; }
+};
+
+class NoOperators
+{
+public:
+  NoOperators() {}
+
+private:
+  friend class Ask<Friend>;
+  NoOperators(const NoOperators&) {}
+  NoOperators& operator=(const NoOperators&) { return this; }
+  const Part* operator->() const { return nullptr; }
+  i32 operator*() const { return 1; }
+  i32 operator[](i32) const { return 1; }
+  i32 operator()(i32) const { return 1; }
+  bool operator==(const NoOperators&) const { return true; }
+};
+
+class NoBase : private Part
+{
+public:
+  NoBase() {}
+
+private:
+  friend class Ask<Friend>;
+};
+
+template<typename Who> void ask(const char* who)
+{
+  std::println(who);
+  Ask<Who>::template making<NoStart>("NoStart ");
+  Ask<Who>::template making<NoEnd>("NoEnd ");
+  Ask<Who>::template making<NoHeap>("NoHeap ");
+  Ask<Who>::template making<NoFree>("NoFree ");
+  Ask<Who>::template ending<NoEnd>("NoEnd ");
+  Ask<Who>::template ending<NoHeap>("NoHeap ");
+  Ask<Who>::template ending<NoFree>("NoFree ");
+  Ask<Who>::template converting<NoNumber>("NoNumber ");
+  Ask<Who>::template operators<NoOperators>("NoOperators ");
+  Ask<Who>::template base<NoBase, Part>("NoBase ");
+}
+
+i32 main()
+{
+  ask<Friend>("a friend");
+  ask<Stranger>("a stranger");
+  return 0;
+}
