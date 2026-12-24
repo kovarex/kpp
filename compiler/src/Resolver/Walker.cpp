@@ -25783,9 +25783,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // As the walk sees its type (`requires(const T& value)` in `[]<class T>(T) { ... }`, or
         // with `using T = L::ThePrototypeType;` in the lambda's body): the declaration's own
         // context sees neither a lambda's template parameters nor its body's aliases.
+        // (Not a pack's, as a lambda's parameter pack: its declared type has the elements. Until 2026-12-24 each element of
+        // `f(values...)` in `requires(F f, Ts... values)` was of the whole pack's type, and a concept on f's parameter held for
+        // it, silently: `takes<F, i64>` was true for an f that takes 4 bytes.)
         auto* pd = static_cast<ParamDecl*>(p);
         probe.walkParam(pd);
-        if (const Ty* walked = pd->type ? probe.typeOf(pd->type) : nullptr;
+        const Ty* pack = pd->isPack ? impl.declaredTypeOf(p, activeSubst, 0) : nullptr;
+        if (const Ty* walked = pd->type && !(pack && pack->kind == TyKind::Pack) ? probe.typeOf(pd->type) : nullptr;
             walked && walked->isKnown() && !impl.containsAuto(walked) && !Impl::mentionsUnknown(walked))
           probe.locals.items.back().type = walked->kind == TyKind::Array ? types.decay(walked) : walked;
       }
