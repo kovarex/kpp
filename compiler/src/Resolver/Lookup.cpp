@@ -1714,6 +1714,12 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // the C++ the converter reads (Monocypher's `size_t i16 = 0;`, which it renames).
   if (isKppNumberName(symbol) && !converting && !inImportedC())
     return out;
+  // In an enumerator's value the names that kpp gives every enumeration (`count`, `values`, `str`: Decl::builtin) are not
+  // the enumeration's: it is not finished there, and `enum class Own : i32 { a = count, b = 2 };` beside a constant `count`
+  // is C++, where a is that constant (until 2026-12-24 the number of Own's enumerators, silently).
+  if (locals && context && locals->enumeratorValuesOf == context)
+    if (Lookup own; lookupInScope(context, symbol, own, depth, false) && own.decl && own.decl->builtin)
+      context = context->parent;
   // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
   // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
   // target is looked up once, where the using-declaration is, so only one that is the same in every instance: a

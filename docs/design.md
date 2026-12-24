@@ -896,7 +896,9 @@ whose enumerators a macro writes is not. Comparison, copying and `switch` work o
 converts to an enum, or on a variable declared in its parentheses (`switch (Gear held = gear)`), follows that enum's
 rules: its labels are of that enum, and a kpp enum's are all there. `fromStr(const char*
 text)` is the library's `enumFromStr<E>(text)` (stdlib/core/Optional.kpp), which walks `E::values` comparing `str()`;
-a `String` passes its `c_str()`, and a hand-written `fromStr` replaces it.
+a `String` passes its `c_str()`, and a hand-written `fromStr` replaces it. An enumerator's value has none of these names
+bare: `count` in `enum class Own : i32 { a = count, b = 2 };` is the program's `count`, as in C++, and the
+enumeration's is `Own::count`.
 
 Inside the enum's methods `this` is the value and the enumerators are in scope unqualified. A method that is not
 const changes the value it is called on, as a class's method changes its object (`void turn() { this =
