@@ -3608,9 +3608,20 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       };
       // That one is what the name names, whatever a lookup in a context without the function's locals finds instead: the
       // program's class or enumeration of the name, where the evaluator runs a body of a class the function declares, or a
-      // lambda's (until 2026-12-14 `sizeof(Inner)` there was the size of the program's Inner, silently).
-      if (Decl* r = n->resolved; r && r != l.decl && l.found != Found::Local && (r->kind == NodeKind::ClassDecl || r->kind == NodeKind::EnumDecl) &&
-          n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && r->templateParams.empty() && declaredInFunction(r) && !wasTakenOut(r))
+      // lambda's (until 2026-12-14 `sizeof(Inner)` there was the size of the program's Inner, silently). So is an instance's own
+      // where the lookup finds the one of the body it is a copy of, a template's or that of an instance around it (whose arguments
+      // are a part of its own): in a lambda of a generic lambda's body, whose closure is declared in the function around (until
+      // 2026-12-24 no constant: "does not support this sizeof yet").
+      auto copied = [&](const Decl* r)
+      {
+        if (!l.decl || l.decl->kind != r->kind || l.decl->token != r->token || l.decl->file != r->file)
+          return false;
+        const Subst *own = instanceSubstOf(r), *found = instanceSubstOf(l.decl);
+        return own && (!found || found->pairs.size() < own->pairs.size());
+      };
+      if (Decl* r = n->resolved; r && r != l.decl && (r->kind == NodeKind::ClassDecl || r->kind == NodeKind::EnumDecl) &&
+          n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && r->templateParams.empty() && declaredInFunction(r) && !wasTakenOut(r) &&
+          (l.found != Found::Local || copied(r)))
         return localTypeDecl(r);
       // `Lock Lock(&x);`: the initializer the parser makes, `Lock(&x)`, shares the declaration's type, and from there the
       // name finds the local, declared before its initializer ([basic.scope.pdecl] 1): the type is the declaration's

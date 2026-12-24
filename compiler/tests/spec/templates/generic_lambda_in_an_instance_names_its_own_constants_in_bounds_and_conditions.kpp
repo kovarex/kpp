@@ -1,0 +1,91 @@
+// spec: the body of a generic lambda is a template's in an instance of the template around it too ([temp.res.general] 6): what names
+// the lambda's own parameters, an array's bound, a noexcept condition, a class that the body declares, is its instances' to check
+// found by 7,904 programs that name what the function around declares in a class of its body: `i8 row[count]` with a `constexpr i32
+// count = i32(sizeof(x))` of the lambda was "the bound of the array row is no constant" where the lambda stood in a template or in
+// another generic lambda, a noexcept condition of it "is no constant", a bound in a member with an `auto` result of a template's
+// class too, and `sizeof` of a class of the body, in a lambda inside it, code generation's "does not support this sizeof yet".
+template<typename T>
+i32 bounds(T first)
+{
+  auto count = [](auto x)
+  {
+    constexpr i32 total = i32(sizeof(x)) + 8;
+    i8 row[total] = {};
+    static i16 kept[total * 2];
+    const i8 table[total][sizeof(x)] = {};
+    return i32(sizeof(row)) + i32(sizeof(kept)) * 100 + i32(sizeof(table)) * 10000;
+  };
+  return count(first) + count(i16(1)) * 0;
+}
+
+template<typename T>
+struct Holder
+{
+  static i32 run(T first)
+  {
+    auto member = []<typename U>(U)
+    {
+      struct Row
+      {
+        i32 at() const
+        {
+          U cells[sizeof(U) + 1] = {};
+          return i32(sizeof(cells));
+        }
+      };
+      return Row().at();
+    };
+    return member(first) * 1000 + member(i64(1));
+  }
+};
+
+template<typename T>
+i32 conditions(T first)
+{
+  auto quiet = [](auto x)
+  {
+    constexpr bool small = sizeof(x) == 1;
+    auto call = []() noexcept(small) { return 1; };
+    return noexcept(call()) ? 1 : 2;
+  };
+  return quiet(first) * 10 + quiet(i64(1));
+}
+
+// (the template's own walk types a member with an `auto` result, whose bound is each instance's)
+template<typename T>
+constexpr i32 withAuto(T)
+{
+  constexpr i32 total = i32(sizeof(T)) + 8;
+  struct Row
+  {
+    constexpr auto at() const
+    {
+      T cells[total] = {};
+      return i32(sizeof(cells));
+    }
+  };
+  return Row().at();
+}
+
+i32 sizes(auto first)
+{
+  auto local = [](auto x)
+  {
+    struct Box { decltype(x) v = 1; };
+    auto inside = [] { return i32(sizeof(Box)) * 10 + i32(alignof(Box)); };
+    auto generic = [](auto y) { return i32(sizeof(Box)) + i32(sizeof(y)); };
+    return inside() * 100 + generic(i16(1));
+  };
+  return local(first);
+}
+
+i32 main()
+{
+  std::println(bounds(i8(1)), " ", bounds(i32(1)));
+  std::println(Holder<i8>::run(1), " ", Holder<i16>::run(1));
+  std::println(conditions(i8(1)), " ", conditions(i32(1)));
+  constexpr i32 constant = withAuto(i16(1));
+  std::println(withAuto(i8(1)), " ", withAuto(i32(1)), " ", constant);
+  std::println(sizes(i8(1)), " ", sizes(i64(1)));
+  return 0;
+}
