@@ -1378,6 +1378,9 @@
         {
           if (word == "pragma")
             notePack(rest, offset);
+          // (`#pragma weak NAME` is the attribute of NAME's declarations: collectWeak)
+          if (word == "pragma" && rest.find('=') != std::string::npos && rest.compare(rest.find_first_not_of(" \t"), 5, "weak ") == 0)
+            todo(offset, "#pragma" + rest + ": another name of a function or variable, which kpp has none of");
           if (word == "error")
             todo(offset, "#error" + rest + ": an #error this configuration reaches (a file for another platform or build?)");
           if (word == "undef")

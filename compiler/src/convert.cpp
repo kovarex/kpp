@@ -31,6 +31,9 @@ struct InlineBodies
   // And those whose declaration elsewhere has GCC's constructor or destructor attribute and they do not: the attribute,
   // for the definition (collectStartup).
   std::unordered_map<const Decl*, std::string> startup;
+  // The functions and variables that a `#pragma weak NAME` makes weak, or whose definition does not say it where another
+  // declaration has GCC's weak attribute (collectWeak): each is written with the attribute.
+  std::unordered_set<const Decl*> weak;
 };
 
 // The default arguments that a function's definition gives and its declaration in another file does not (collectDefinitionDefaults).

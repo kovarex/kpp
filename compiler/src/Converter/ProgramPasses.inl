@@ -2556,6 +2556,120 @@ static std::string writtenType(const Type* t, const SymbolTable& symbols)
   }
 }
 
+// C++: a constant a source file declares at a namespace's scope with no `static` and no `extern`, `const int DECIMALS
+// = 7;`, has internal linkage ([basic.link] 3): another file's of the name in that namespace is another one, and a
+// third file's use of the name never finds it. In kpp it would be the program's, two of them one name declared twice, and one
+// found in place of a name of a namespace further out. Written private (FileConverter::ownConstants) where a file that
+// this one does not include spells its name; another is the program's, which nothing else names. (OpenColorIO's
+// `namespace DefaultValues { const int FLOAT_DECIMALS = 7; }` of 10 files.) One the program declares `extern`
+// anywhere has external linkage where that declaration is read, also where a macro declares it: declaredExtern, the names
+// that uses of function-like macros at a namespace's scope declare (cppNamespaceMacroDeclarations; until 2026-12-23
+// Blender's RNA_enum_types.hh, `#define DEF_ENUM(id) extern const EnumPropertyItem id[];` with 218 uses, left the tables
+// private in their files, and the program had no definition of them at the link), and externMacros, the object-like macros
+// whose text says `extern`.
+static std::set<const Decl*> collectOwnConstants(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
+                                                 const SymbolTable& symbols, const std::set<std::string, std::less<>>& externMacros,
+                                                 std::set<std::string, std::less<>> declaredExtern)
+{
+  std::set<const Decl*> out;
+  auto internalConstant = [](const VariableDecl* v)
+  {
+    if (v->flags & (DF_Static | DF_Extern | DF_ExternC | DF_Inline | DF_Typedef | DF_Specialization))
+      return false;
+    if (v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || v->name.last().hasTemplateArgs || !v->templateParams.empty())
+      return false;
+    const Type* t = v->type;
+    while (t && t->kind == NodeKind::ArrayType)
+      t = static_cast<const ArrayType*>(t)->element;
+    if (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isVolatile)
+      return false;
+    return (v->flags & DF_Constexpr) || (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isConst);
+  };
+  // (`API_DATA const int LIMIT;` with `#define API_DATA extern`, by the tokens: the parse skips the macro's name, and all of the
+  // declaration behind another macro's use without a semicolon)
+  for (const ConvertInput& in : inputs)
+    if (in.tokens && !externMacros.empty())
+      for (size_t i = 0; i < in.tokens->size(); ++i)
+      {
+        auto name = [&]
+        {
+          const Token& t = (*in.tokens)[i];
+          return t.getKind() == TokenKind::Identifier ? in.text.substr(t.offset, t.length) : std::string_view();
+        };
+        if (!externMacros.count(name()))
+          continue;
+        auto ends = [](const Token& t) { return t.is(P::Semi) || t.is(P::Assign) || t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace) || t.is(P::RBrace); };
+        std::string_view declared;
+        while (++i < in.tokens->size() && !ends((*in.tokens)[i]))
+          if (std::string_view n = name(); !n.empty())
+            declared = n;
+        declaredExtern.insert(std::string(declared));
+      }
+  std::map<std::string, std::vector<std::pair<const Decl*, size_t>>, std::less<>> constants; // a name -> its declarations and their files
+  auto collect = [&](auto& self, Span<Decl*> decls, size_t k, bool source) -> void
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        self(self, n->decls, k, source && (n->name != UINT32_MAX || !n->nested.empty()) && !n->isInline); // (an unnamed one's: private already)
+      }
+      else if (auto* v = static_cast<VariableDecl*>(d); d->kind == NodeKind::VariableDecl && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
+      {
+        if (v->flags & DF_Extern)
+          declaredExtern.insert(std::string(symbols.name(v->name.last().symbol)));
+        else if (source && internalConstant(v))
+          constants[std::string(symbols.name(v->name.last().symbol))].push_back({d, k});
+      }
+  };
+  std::set<size_t> includedSomewhere; // (a source file another one includes shares its names with it)
+  for (const std::vector<size_t>& included : includedInputs)
+    includedSomewhere.insert(included.begin(), included.end());
+  for (size_t k = 0; k < inputs.size(); ++k)
+    if (!inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported)
+    {
+      std::string ext = inputs[k].path.extension().string();
+      collect(collect, inputs[k].parsed->decls, k, (ext == ".cpp" || ext == ".cc" || ext == ".cxx") && !includedSomewhere.count(k));
+    }
+  std::map<std::string, std::set<size_t>, std::less<>> spelledBy;
+  if (!constants.empty())
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].tokens)
+        for (const Token& t : *inputs[k].tokens)
+          if (t.getKind() == TokenKind::Identifier)
+            if (auto o = constants.find(inputs[k].text.substr(t.offset, t.length)); o != constants.end())
+              spelledBy[o->first].insert(k);
+  std::map<size_t, std::set<size_t>> reads; // a source file -> the files it includes, directly or not
+  for (const auto& [name, declared] : constants)
+  {
+    if (declaredExtern.count(name) || spelledBy[name].size() < 2)
+      continue;
+    for (const auto& [d, k] : declared)
+    {
+      auto [included, added] = reads.try_emplace(k);
+      if (added)
+      {
+        std::vector<size_t> next{k};
+        while (!next.empty())
+        {
+          size_t at = next.back();
+          next.pop_back();
+          for (size_t inc : includedInputs[at])
+            if (inc != k && included->second.insert(inc).second)
+              next.push_back(inc);
+        }
+      }
+      for (size_t other : spelledBy[name])
+        if (other != k && !included->second.count(other))
+        {
+          out.insert(d);
+          break;
+        }
+    }
+  }
+  return out;
+}
+
 // The functions that a C++ source file defines at a namespace's scope (a named one's, the global one's) and that no other
 // file declares: in C++ only the file's own code finds such a function ([basic.lookup.unqual]: a name's declarations in the
 // translation unit), though it has external linkage, where in kpp every file's does. It hid the function of its name that a
@@ -3416,6 +3530,68 @@ static void collectStartup(Span<Decl*> decls, GlobalScope& global, const std::ma
     if (def && def != d && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body &&
         startupAttribute(static_cast<FunctionDecl*>(def), macros).empty())
       out.startup.emplace(def, std::move(attribute));
+  }
+}
+
+// The names that a text's `#pragma weak NAME` lines give, GCC's and clang's: symbols of the program's object code, a C
+// function's name or a global variable's. (`#pragma weak NAME = OTHER` makes NAME another name of OTHER, which kpp has none of:
+// FileConverter::convertPreprocessor says so.)
+static void collectWeakNames(std::string_view text, std::set<std::string, std::less<>>& names)
+{
+  auto blanksAfter = [&](size_t i)
+  {
+    while (i < text.size() && (text[i] == ' ' || text[i] == '\t'))
+      ++i;
+    return i;
+  };
+  auto wordAt = [&](size_t i)
+  {
+    size_t end = i;
+    while (end < text.size() && isIdentChar(text[end]))
+      ++end;
+    return text.substr(i, end - i);
+  };
+  for (size_t at = text.find("pragma"); at != std::string_view::npos; at = text.find("pragma", at + 6))
+  {
+    size_t hash = at;
+    while (hash > 0 && (text[hash - 1] == ' ' || text[hash - 1] == '\t'))
+      --hash;
+    if (hash == 0 || text[hash - 1] != '#')
+      continue;
+    size_t before = hash > 1 ? text.find_last_not_of(" \t", hash - 2) : std::string_view::npos;
+    size_t weak = blanksAfter(at + 6);
+    if ((before != std::string_view::npos && text[before] != '\n') || wordAt(weak) != "weak")
+      continue;
+    size_t name = blanksAfter(weak + 4);
+    std::string_view named = wordAt(name);
+    if (size_t after = blanksAfter(name + named.size()); !named.empty() && (after == text.size() || text[after] != '='))
+      names.emplace(named);
+  }
+}
+
+// The declarations and definitions of those names, and the definitions of the functions and variables that another
+// declaration, which the conversion drops, makes weak. Until 2026-12-23 the pragma went without a word, and a program that asks
+// for a function so and does without it where it is missing did not link (oneTBB, for its allocator and three other libraries).
+static void collectWeak(Span<Decl*> decls, bool globalNames, bool c, GlobalScope& global, const SymbolTable& symbols,
+                        const std::set<std::string, std::less<>>& names, InlineBodies& out)
+{
+  for (Decl* d : decls)
+  {
+    if (d->kind == NodeKind::NamespaceDecl)
+      collectWeak(static_cast<NamespaceDecl*>(d)->decls, false, c, global, symbols, names, out);
+    bool variable = d->kind == NodeKind::VariableDecl;
+    if (!variable && d->kind != NodeKind::FunctionDecl)
+      continue;
+    const QualifiedName& name = variable ? static_cast<VariableDecl*>(d)->name : static_cast<FunctionDecl*>(d)->name;
+    auto saysWeak = [&](const Decl* of) { return variable ? static_cast<const VariableDecl*>(of)->weak : static_cast<const FunctionDecl*>(of)->weak; };
+    if (saysWeak(d))
+    {
+      if (Decl* def = global.definitionOf(d); def && def != d && def->kind == d->kind && !saysWeak(def))
+        out.weak.insert(def);
+    }
+    else if ((c || (d->flags & DF_ExternC) || (variable && globalNames)) && name.parts.size() == 1 && name.last().symbol != UINT32_MAX &&
+             names.count(symbols.name(name.last().symbol)))
+      out.weak.insert(d);
   }
 }
 

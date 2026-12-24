@@ -1,0 +1,22 @@
+extern "C"
+{
+__attribute__((weak)) int pool_size(void);
+__attribute__((weak)) extern int pool_count;
+}
+
+typedef void (*Handler)();
+
+struct Link
+{
+  const char *name;
+  Handler handler;
+};
+
+extern "C"
+{
+__attribute__((weak)) int pool_size(void) { return 5; }
+__attribute__((weak)) int pool_trim(int bytes) { return bytes * 2; }
+const char *pool_name(void) { return "pool"; }
+__attribute__((weak)) int pool_count = 7;
+__attribute__((weak)) int pool_limit = 9;
+}

@@ -1,0 +1,15 @@
+struct Item
+{
+  i32 value;
+  const char *name;
+};
+
+namespace lib
+{
+extern const Item axis_items[];
+extern const Item plane_items[];
+extern const i32 red_color; extern const i32 green_color;
+
+// macro written out at its uses: API_DATA
+extern const i32 limit;
+}

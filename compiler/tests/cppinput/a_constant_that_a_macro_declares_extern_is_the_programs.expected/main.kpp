@@ -1,0 +1,14 @@
+namespace lib
+{
+private const i32 step = 4;
+}
+
+i32 main()
+{
+  i32 sum = 0;
+  for (const Item *item = lib::axis_items; item->name; ++item)
+    sum += 1 + item->value;
+  std::print(sum, " ", lib::plane_items[0].value, " ", lib::red_color, " ", lib::green_color, " ", lib::limit, "\n");
+  std::print(lib::stepped(), " ", lib::step, "\n");
+  return 0;
+}

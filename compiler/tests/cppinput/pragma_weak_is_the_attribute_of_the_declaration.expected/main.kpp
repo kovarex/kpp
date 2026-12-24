@@ -1,0 +1,25 @@
+// cppinput: `#pragma weak NAME` says GCC's weak attribute of the function or variable it names, wherever that is declared: it
+// is written at the declaration, `extern "C" __attribute__((weak)) int pool_trim(int bytes);`. One that a dropped `#if` holds
+// says nothing, nor does one of a C library's function that the program does not declare. (oneTBB asks for the functions of
+// four other libraries with it and does without those that the link does not find.)
+
+extern "C"
+{
+__attribute__((weak)) int pool_trim(int bytes);
+__attribute__((weak)) extern int pool_limit;
+const char *pool_name(void);
+}
+
+private const Link links[] = {{"pool_size", (Handler)(void *)(&pool_size)}, {"pool_trim", (Handler)(void *)(&pool_trim)}};
+
+i32 main()
+{
+  for (const Link &link : links)
+    std::print(link.name, " ", link.handler ? "found" : "missing", "\n");
+  if (pool_size)
+    std::print("size ", pool_size(), "\n");
+  if (&pool_trim)
+    std::print("trim ", pool_trim(3), "\n");
+  std::print(pool_name(), " ", i32(&pool_count ? pool_count : -1), " ", i32(&pool_limit != nullptr ? pool_limit : -1), "\n");
+  return 0;
+}
