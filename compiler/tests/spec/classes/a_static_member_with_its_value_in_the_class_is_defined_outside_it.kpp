@@ -1,0 +1,88 @@
+// spec: a static data member whose value stands in its class (`static constexpr i32 empty = -1;`, `static const i32 five = 5;`) keeps it where a definition outside the class, `constexpr i32 Helper<T>::empty;`, says it again ([class.static.data] 3, [depr.static.constexpr]): the object a reference or a pointer names holds that value
+// found by Blender's UV unwrapping by SLIM on 2026-12-23: Eigen's sparse Cholesky fills an array with such a member, which was zero, and never ended
+struct Point
+{
+  i32 x, y;
+};
+
+enum class Mode : u8
+{
+  None,
+  Fast,
+  Slow,
+};
+
+template<typename T> const T& same(const T& value) { return value; }
+
+struct Plain
+{
+  static constexpr i32 empty = -1;
+  static const i32 five = 5;
+  static constexpr f64 half = 0.5;
+  static constexpr Mode mode = Mode::Slow;
+  static constexpr const char* name = "plain";
+  static constexpr Point point = {3, 4};
+  static constexpr i32 list[] = {7, 8, 9};
+};
+
+constexpr i32 Plain::empty;
+const i32 Plain::five;
+constexpr f64 Plain::half;
+constexpr Mode Plain::mode;
+constexpr const char* Plain::name;
+constexpr Point Plain::point;
+constexpr i32 Plain::list[];
+
+// Eigen's helper of its sparse Cholesky: filled by reference, compared by value.
+template<typename T>
+struct Helper
+{
+  static constexpr T empty = -1;
+  static const T six = 6;
+  static constexpr T twice = T(2 * sizeof(T));
+  static constexpr Point point = {13, 14};
+  static constexpr T list[] = {17, 18, 19};
+
+  static i32 filled(T* out, i32 count)
+  {
+    std::fill(out, out + count, This::empty);
+    i32 left = 0;
+    for (i32 i = 0; i < count; ++i)
+      left += out[i] != This::empty;
+    return left;
+  }
+  static const T* address() { return &This::six; }
+};
+
+template<typename T> constexpr T Helper<T>::empty;
+template<typename T> const T Helper<T>::six;
+template<typename T> constexpr T Helper<T>::twice;
+template<typename T> constexpr Point Helper<T>::point;
+template<typename T> constexpr T Helper<T>::list[];
+
+namespace space
+{
+struct Inner
+{
+  struct Deep
+  {
+    static constexpr i32 depth = 2;
+  };
+  static constexpr i32 depth = 1;
+};
+}
+
+constexpr i32 space::Inner::depth;
+constexpr i32 space::Inner::Deep::depth;
+
+i32 main()
+{
+  std::println(same(Plain::empty), " ", same(Plain::five), " ", same(Plain::half), " ", i32(same(Plain::mode)), " ", same(Plain::name), " ", same(Plain::point).y, " ",
+               (&Plain::list[0])[1]);
+  i32 numbers[3] = {1, 2, 3};
+  std::println(Helper<i32>::filled(numbers, 3), " ", numbers[0], " ", numbers[2], " ", *Helper<i32>::address());
+  std::println(same(Helper<i64>::empty), " ", same(Helper<i64>::six), " ", same(Helper<i64>::twice), " ", same(Helper<i16>::twice), " ", same(Helper<i64>::point).x, " ",
+               (&Helper<i64>::list[0])[2]);
+  std::println(same(space::Inner::depth), " ", same(space::Inner::Deep::depth), " ", &Helper<i32>::empty != &Helper<i32>::six);
+  return 0;
+}

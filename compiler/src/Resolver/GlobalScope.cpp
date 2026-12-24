@@ -561,7 +561,12 @@ void GlobalScope::finishIndex()
               if (v->init && !e.decl->templateParams.empty() && v->file && !v->file->isImported)
                 impl->reportCheckerError(v->file, v->token, "kpp does not support a definition of the static data member template " +
                                                                 impl->namePartText(v->name.last()) + " outside its class yet: write its initializer in the class");
-              impl->variableDefinitions[e.decl] = v;
+              // Of one whose value stands in the class (`static constexpr i32 empty = -1;`, `static const i32 five = 5;`) a definition
+              // outside it, `constexpr i32 Helper::empty;`, says nothing new ([class.static.data] 3, [depr.static.constexpr]). Until
+              // 2026-12-23 it was the definition, and the object zero, silently: `std::fill_n(p, n, Helper::empty)`, which takes it by
+              // reference, wrote zeros (Eigen's sparse Cholesky, which then never ended).
+              if (v->init || !static_cast<VariableDecl*>(e.decl)->init)
+                impl->variableDefinitions[e.decl] = v;
             }
             declared = true;
             break;
