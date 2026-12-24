@@ -197,6 +197,11 @@ Decl* InstanceCopier::decl(const Decl* d)
       if (direct && c->init && c->init->kind == NodeKind::FunctionalCastExpr)
         static_cast<FunctionalCastExpr*>(c->init)->type = c->type;
       c->bitfield = expr(c->bitfield);
+      // (Until 2026-12-24 `alignas(level) u8 b;` stayed the template's one node, whose name each instance's walk resolved to its
+      // own `constexpr i32 level`: every instance had the alignment of the one walked last, SILENT: spec
+      // templates/alignas_in_a_template_s_body_is_each_instance_s_own.)
+      c->alignment = expr(c->alignment);
+      c->requiresClause = expr(c->requiresClause);
       c->structuredBindings = exprs(c->structuredBindings);
       // A tuple-like binding's hidden `auto&& a = get<i>(e)` belongs to the nodes whose walk made it
       // (Walker::tupleBindings, which walks it again when it walks them again): the copy's walk
@@ -233,6 +238,10 @@ Decl* InstanceCopier::decl(const Decl* d)
       c->name = name(c->name);
       c->bases = span(c->bases, [&](ClassDecl::Base& b) { b.type = type(b.type); });
       c->members = declList(c->members);
+      // (its storage members, copied with the members. Until 2026-12-24 the list stayed the template's own, in which each copy's
+      // references were then set (fixReferences): `union enum Held : u8 { { {Count, i32}, {Level, T} } };` of a function template had one
+      // instance's Level in every instance, SILENT: spec templates/typed_union_in_a_template_s_body_has_each_instance_s_alternatives)
+      c->alternatives = declList(c->alternatives);
       c->alignment = expr(c->alignment);
       c->inlineLimit = expr(c->inlineLimit);
       copy = c;
@@ -960,6 +969,8 @@ void InstanceCopier::fixReferences(Node* root)
             push(v->type);
             push(v->init);
             push(v->bitfield);
+            push(v->alignment);
+            push(v->requiresClause);
             for (Expr* b : v->structuredBindings)
               push(b);
             break;

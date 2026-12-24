@@ -1,0 +1,12 @@
+member 201 402 804 1608
+called 402 804 1608 3216
+type 804 1608 3216 6432
+struct 1 2 4 8
+variable 37 69 133 261
+box 201 402 804 1608
+box of 201 402 804 1608
+lambda 38 70 134 262
+element 39
+element 71
+element 135
+element 263

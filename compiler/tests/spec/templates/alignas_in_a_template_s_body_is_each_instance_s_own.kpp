@@ -1,0 +1,96 @@
+// spec: `alignas(level)` and `alignas(Type)` in a template's body read each instance's own level and type: for a member of a local struct, a local struct itself and a local variable, in a function template, in a class template's function and in its member function template, in a generic lambda, and in each pass of a `for constexpr`. (Until 2026-12-24 the instances shared the member's and the variable's written alignment, so all of them had the one of the instance that kpp happened to walk last, without a message.)
+constexpr i32 chosen(u8) { return 1; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i32) { return 4; }
+constexpr i32 chosen(i64) { return 8; }
+
+template<typename T>
+i32 memberOf(T)
+{
+  constexpr i32 level = chosen(T(1));
+  struct Local { u8 a = 1; alignas(level) u8 b = 2; };
+  return i32(sizeof(Local)) * 100 + i32(offsetof(Local, b));
+}
+
+template<typename T>
+i32 calledOf(T)
+{
+  struct Local { u8 a = 1; alignas(chosen(T(1)) * 2) u8 b = 2; };
+  return i32(sizeof(Local)) * 100 + i32(offsetof(Local, b));
+}
+
+template<typename T>
+i32 typeOf(T)
+{
+  struct Like { alignas(chosen(T(1)) * 4) u8 held = 1; };
+  struct Local { u8 a = 1; alignas(Like) u8 b = 2; };
+  return i32(sizeof(Local)) * 100 + i32(offsetof(Local, b));
+}
+
+template<typename T>
+i32 structOf(T)
+{
+  constexpr i32 level = chosen(T(1));
+  struct alignas(level) Local { u8 a = 1; };
+  return i32(sizeof(Local));
+}
+
+template<typename T>
+i32 variableOf(T)
+{
+  constexpr i32 level = chosen(T(1)) * 32;
+  alignas(level) u8 row[3] = {5};
+  return i32(usize(&row[0]) % usize(level)) * 1000 + level + i32(row[0]);
+}
+
+template<typename T>
+struct Box
+{
+  i32 plain() const
+  {
+    constexpr i32 level = chosen(T(1));
+    struct Local { u8 a = 1; alignas(level) u8 b = 2; };
+    return i32(sizeof(Local)) * 100 + i32(offsetof(Local, b));
+  }
+  template<typename U>
+  i32 of(U) const
+  {
+    constexpr i32 level = chosen(T(1)) * chosen(U(1));
+    struct Local { u8 a = 1; alignas(level) u8 b = 2; };
+    return i32(sizeof(Local)) * 100 + i32(offsetof(Local, b));
+  }
+};
+
+struct Parts
+{
+  u8 a = 1;
+  i16 b = 2;
+  i32 c = 3;
+  i64 d = 4;
+};
+
+i32 main()
+{
+  std::println("member ", memberOf(u8(1)), " ", memberOf(i16(1)), " ", memberOf(i32(1)), " ", memberOf(i64(1)));
+  std::println("called ", calledOf(u8(1)), " ", calledOf(i16(1)), " ", calledOf(i32(1)), " ", calledOf(i64(1)));
+  std::println("type ", typeOf(u8(1)), " ", typeOf(i16(1)), " ", typeOf(i32(1)), " ", typeOf(i64(1)));
+  std::println("struct ", structOf(u8(1)), " ", structOf(i16(1)), " ", structOf(i32(1)), " ", structOf(i64(1)));
+  std::println("variable ", variableOf(u8(1)), " ", variableOf(i16(1)), " ", variableOf(i32(1)), " ", variableOf(i64(1)));
+  std::println("box ", Box<u8>().plain(), " ", Box<i16>().plain(), " ", Box<i32>().plain(), " ", Box<i64>().plain());
+  std::println("box of ", Box<u8>().of(u8(1)), " ", Box<i16>().of(u8(1)), " ", Box<i16>().of(i16(1)), " ", Box<i32>().of(i16(1)));
+  auto generic = [](auto t)
+  {
+    constexpr i32 level = chosen(decltype(t)(1)) * 32;
+    alignas(level) u8 row[3] = {6};
+    return i32(usize(&row[0]) % usize(level)) * 1000 + level + i32(row[0]);
+  };
+  std::println("lambda ", generic(u8(1)), " ", generic(i16(1)), " ", generic(i32(1)), " ", generic(i64(1)));
+  Parts parts;
+  for constexpr (auto m : members(Parts))
+  {
+    constexpr i32 level = i32(sizeof(parts.[m])) * 32;
+    alignas(level) u8 row[3] = {7};
+    std::println("element ", i32(usize(&row[0]) % usize(level)) * 1000 + level + i32(row[0]));
+  }
+  return 0;
+}

@@ -1,0 +1,88 @@
+// spec: a typed union declared in a template's body has each instance's own alternatives: its size, the type of `held[Local::Level]`, its copies and its destructor, in a function template, in a class template's function and in its member function template, in a struct of the body, and with functions of its own. (Until 2026-12-24 the instances shared the list of the alternatives, into which each new one wrote its own members: every instance read the types of one of them, without a message.)
+struct Small { i8 a = 3; };
+struct Large { i64 a = 5; i64 b = 6; i64 c = 7; };
+i32 chosen(const Small& s) { return 100 + s.a; }
+i32 chosen(const Large& l) { return 200 + i32(l.a + l.b + l.c); }
+i32 chosen(const std::String& s) { return 300 + i32(s.size()); }
+
+template<typename T>
+i32 sizeOf(T t)
+{
+  union enum Local : u8 { { {Count, i32}, {Level, T} } };
+  Local held = t;
+  return i32(sizeof(Local)) * 100 + i32(sizeof(held[Local::Level]));
+}
+
+template<typename T>
+i32 valueOf(T t)
+{
+  union enum Local : u8 { { {Count, i32}, {Level, T} } };
+  Local held = 7;
+  Local other = t;
+  held = other;
+  other = 8;
+  switch (held)
+  {
+    case Local::Count: return held[Local::Count];
+    case Local::Level: return chosen(held[Local::Level]);
+  }
+}
+
+template<typename T>
+struct Box
+{
+  T value;
+  i32 plain() const
+  {
+    union enum Local : u8 { { {Level, T}, {Flag, bool} } };
+    Local held = this.value;
+    return chosen(held[Local::Level]);
+  }
+  template<typename U>
+  i32 of(U u) const
+  {
+    union enum Local : u8 { { {First, T}, {Second, std::Pair<U, i32>}, {Flag, bool} } };
+    Local first = this.value;
+    Local second = std::Pair<U, i32>(u, 4);
+    return chosen(first[Local::First]) * 1000 + chosen(second[Local::Second].first);
+  }
+};
+
+template<typename T>
+i32 inStruct(T t)
+{
+  struct Holder
+  {
+    union enum Local : u8 { { {Count, i32}, {Level, T} } };
+    Local held = 7;
+  };
+  Holder holder;
+  holder.held = t;
+  Holder copy = holder;
+  return chosen(copy.held[Holder::Local::Level]);
+}
+
+template<typename T>
+i32 withFunctions(T t)
+{
+  union enum Local : u8
+  {
+    { {Count, i32}, {Level, T} }
+    i32 number() const { return this == Local::Level ? chosen(this[Local::Level]) : this[Local::Count]; }
+  };
+  Local held = t;
+  Local other = 9;
+  return held.number() * 10 + other.number();
+}
+
+i32 main()
+{
+  std::String text = "a text that is too long to be kept in the string itself";
+  std::println("size ", sizeOf(Small()), " ", sizeOf(Large()), " ", sizeOf(true));
+  std::println("value ", valueOf(Small()), " ", valueOf(Large()), " ", valueOf(text));
+  std::println("box ", Box<Small>{Small()}.plain(), " ", Box<Large>{Large()}.plain(), " ", Box<std::String>{text}.plain());
+  std::println("box of ", Box<Small>{Small()}.of(Large()), " ", Box<Large>{Large()}.of(text), " ", Box<std::String>{text}.of(Small()));
+  std::println("struct ", inStruct(Small()), " ", inStruct(Large()), " ", inStruct(text));
+  std::println("functions ", withFunctions(Small()), " ", withFunctions(Large()), " ", withFunctions(text));
+  return 0;
+}
