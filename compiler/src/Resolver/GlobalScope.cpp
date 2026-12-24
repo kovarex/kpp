@@ -1564,6 +1564,13 @@ void GlobalScope::forgetUsedCopies()
   const std::vector<Impl::InstanceRecord*> failed = impl->lateWithErrors();
   std::unordered_set<Impl::InstanceRecord*> drop(failed.begin(), failed.end());
   impl->takeOutLate(drop);
+  parallelFor(std::size(impl->instanceShards), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+  {
+    Impl::InstanceShard& shard = impl->instanceShards[i];
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+      record->generated.store(false, std::memory_order_relaxed);
+  });
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->usedCopies.clear();
   impl->constCountedStale = true;
@@ -4493,21 +4500,79 @@ namespace
 // the old copy is the new one's: it stays, but where the copy declares lambdas, classes or statics, which are its own; there the
 // template's instances are emitted again (instancesOf) and the old copy's classes go (droppedClasses). Until 2026-12-23 such an edit was a
 // build from scratch, 3.3 s in a program of 4,600 files where it is 0.3 now: the first `items.end()` written beside loops over items (spec
-// kpp/server_first_use_of_an_instance_that_codegen_typed_for_itself_is_incremental).
+// kpp/server_first_use_of_an_instance_that_codegen_typed_for_itself_is_incremental). And so are the members that the check of a class
+// instance asks for, where codegen alone had made that one: the first use of a `std::Vector<std::Vector<Order>> all;` that until then only
+// its class held (spec kpp/server_first_use_of_a_member_of_an_instance_that_only_its_class_named_is_incremental).
 bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses)
 {
   std::unordered_set<const InstanceRecord*> done;
+  std::unordered_set<const Dependencies*> lookedThrough;
   for (size_t from = 0;;)
   {
-    std::vector<LateAsked> asked;
+    std::vector<LateAsked> asked, through;
+    std::vector<std::pair<Dependencies*, LateAsked>> goneClasses; // (with what asked for each)
     {
       std::lock_guard made(rewalkMadeMutex);
       for (size_t i = from; i < rewalkAskedLate.size(); ++i)
-        if (rewalkAskedLate[i].task || rewalkAskedLate[i].memberOf)
-          asked.push_back(rewalkAskedLate[i]);
+        (rewalkAskedLate[i].task || rewalkAskedLate[i].memberOf ? asked : through).push_back(rewalkAskedLate[i]);
       from = rewalkAskedLate.size();
     }
-    if (asked.empty())
+    while (!through.empty())
+    {
+      const LateAsked a = through.back();
+      through.pop_back();
+      Dependencies& deps = a.record ? a.record->deps : a.instance->deps;
+      if ((a.record && typedUnchecked(*a.record)) || !lookedThrough.insert(&deps).second)
+        continue;
+      std::lock_guard lock(deps.mutex);
+      for (auto& [kind, what] : deps.list.uses)
+      {
+        LateAsked b{nullptr, nullptr, a.requestFile, a.requestToken, a.rootFile, a.rootToken};
+        if (kind == USE_Instance)
+          b.record = static_cast<InstanceRecord*>(const_cast<void*>(what));
+        else if (kind == USE_ClassInstance)
+          b.instance = static_cast<Instantiation*>(const_cast<void*>(what));
+        if (b.instance && b.instance->gone)
+        {
+          goneClasses.push_back({&deps, b});
+          continue;
+        }
+        if (!(b.record ? b.record->late : b.instance && b.instance->late))
+          continue;
+        if (!b.record || !typedUnchecked(*b.record))
+          through.push_back(b);
+        else if (const Ty* cls = memberInstanceOf(*b.record))
+        {
+          b.memberOf = cls;
+          b.depth = 1;
+          asked.push_back(b);
+        }
+      }
+    }
+    // A class instance that an edit took out, as no walk asked for it any more, while what had asked for it stayed for code generation
+    // (keptForCodegen): asked for again, and checked with the members that are checked with it.
+    for (const auto& [deps, b] : goneClasses)
+    {
+      {
+        std::lock_guard lock(deps->mutex);
+        std::erase(deps->list.uses, std::pair<uint8_t, const void*>(USE_ClassInstance, b.instance));
+      }
+      bool producer;
+      Instantiation* made;
+      {
+        RecordInto into(deps);
+        made = claimClass(b.instance->classTy, producer);
+      }
+      if (!producer)
+        continue;
+      RecordInto into(&made->deps);
+      MemberTask task{made->classTy, nullptr, b.requestFile, b.requestToken, 1};
+      task.rootFile = b.rootFile;
+      task.rootToken = b.rootToken;
+      runMemberTask(task);
+      markBuilt(made->state);
+    }
+    if (asked.empty() && goneClasses.empty())
       return true;
     std::stable_sort(asked.begin(), asked.end(), earlierAsked);
     for (const LateAsked& a : asked)
@@ -4552,7 +4617,7 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
         std::lock_guard lock(instanceStatsMutex);
         std::erase_if(instanceContributions, [&](const InstanceContribution& c) { return c.owner == &r; });
       }
-      r.late = false;
+      r.late = r.left = false;
       r.queued.store(1);
       MemberTask task{a.memberOf, static_cast<FunctionDecl*>(const_cast<Decl*>(r.of)), a.requestFile, a.requestToken, a.depth};
       task.rootFile = a.rootFile;
@@ -4642,7 +4707,7 @@ bool GlobalScope::Impl::takeLateAsked(std::string& why)
     else
     {
       InstanceRecord& r = *a.record;
-      r.late = false;
+      r.late = r.left = false;
       rewalkRecords.push_back(&r);
       if (!a.rootFile || !r.recheck || r.recheck->lambdaTy)
         continue;
@@ -7639,7 +7704,8 @@ bool GlobalScope::Impl::askedFromARoot(const void* instance, std::unordered_map<
 
 void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
                                       bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
-                                      std::vector<const Ty*>& droppedClasses)
+                                      std::vector<const Ty*>& droppedClasses, const std::vector<const void*>& ofRemoved,
+                                      const std::unordered_set<const Node*>& oldCopies)
 {
   // The instances the old walks asked for that no one asks for now, and what only they asked for: a build from scratch never
   // makes them. The candidates are those and what they asked for, through the live instances; each is used when a root (a walk,
@@ -7707,6 +7773,16 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       if (!impl->askedFromARoot(p, known))
         unused.insert(p);
   }
+  // Of those, what code generation asked for stays (keptForCodegen), late from now on, as what it makes for itself. Until 2026-12-23 it
+  // went, and with it what an edit had to find that changes what it read, SILENT: once the `tank.end()` beside a loop over tank was taken
+  // out, another default argument of the function of Item that Tank<Item>::end calls left the loop's end() as it was (spec
+  // kpp/server_instance_that_only_codegen_asks_for_now_follows_what_it_reads); and a class that such a function declares lost its debug
+  // definition.
+  const std::vector<Impl::InstanceRecord*> staying = impl->keptForCodegen(unused, {ofRemoved.begin(), ofRemoved.end()}, oldCopies, [&](const Decl* closure)
+  {
+    return walkedFiles.count(closure->file) && !current.count(static_cast<const ClassDecl*>(closure)->lambda);
+  });
+  const std::unordered_set<const void*> stays(staying.begin(), staying.end());
   // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
   // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request). But a lambda in an instance's copy of
@@ -7728,7 +7804,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
           for (const void* instance : users->second)
             if (impl->live.count(instance))
             {
-              if (impl->askedFromARoot(instance, known))
+              if (stays.count(instance) || impl->askedFromARoot(instance, known))
                 stay.push_back(instance);
               else
                 unused.insert(instance);
@@ -7755,11 +7831,53 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   for (const Ty* t : droppedClassTypes)
     if (auto users = impl->memberUsers.find(t); users != impl->memberUsers.end())
     {
-      for (const void* instance : users->second)
-        if (impl->live.count(instance))
+      std::erase_if(users->second, [&](const void* instance)
+      {
+        if (!stays.count(instance) && impl->live.count(instance))
           unused.insert(instance);
-      impl->memberUsers.erase(users);
+        return !stays.count(instance);
+      });
+      if (users->second.empty())
+        impl->memberUsers.erase(users);
     }
+  if (!staying.empty())
+  {
+    std::unordered_set<const void*> warned; // (the units of warnings)
+    {
+      std::lock_guard lock(impl->checkerErrorsMutex);
+      for (const auto& [warning, of] : impl->checkerWarningSet)
+        warned.insert(of.begin(), of.end());
+      for (const Impl::InstanceRecord* r : staying)
+        if (r->body && impl->instanceWarnings.count(r->body))
+          warned.insert(&r->deps);
+    }
+    std::vector<const Impl::InstanceRecord*> unchecked;
+    std::unordered_set<const void*> units;
+    for (Impl::InstanceRecord* r : staying)
+    {
+      unused.erase(r);
+      if (r->late)
+        continue;
+      dropped.bodies += (r->counted & 1) != 0;
+      dropped.functions += (r->counted & 2) != 0;
+      templates.push_back(r->of);
+      r->late = r->left = true;
+      // (a build from scratch gives no warning of what code generation alone asks for: as if typed by it, to be checked again when new
+      // code asks for it)
+      if (warned.count(&r->deps))
+      {
+        r->recheck.reset();
+        r->task.reset();
+        unchecked.push_back(r);
+        units.insert(&r->deps);
+      }
+    }
+    impl->forgetErrorsOf(units);
+    impl->forgetReportsOf(unchecked);
+    std::lock_guard lock(impl->instanceStatsMutex);
+    for (Impl::InstanceContribution& c : impl->instanceContributions)
+      c.late = c.late || stays.count(c.owner) != 0;
+  }
   std::vector<Impl::InstanceRecord*> unusedFunctions;
   std::vector<Impl::Instantiation*> unusedClasses;
   for (const void* p : unused)
@@ -7828,24 +7946,141 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   // took it, and what was wrong in the instance made anew counted for nobody, silently)
   if (!drop.empty())
     impl->forgetAnswersOf(drop);
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  for (size_t n = instancesBefore; n < impl->droppedInstances.size(); ++n)
-  {
-    const std::unique_ptr<Impl::InstanceRecord>& r = impl->droppedInstances[n];
-    if (r->body)
-    {
-      impl->instanceAssertErrors.erase(r->body);
-      impl->instanceNameErrors.erase(r->body);
-      impl->instanceWarnings.erase(r->body);
-      impl->forgetDefaultErrors(r->body);
-    }
-    if (r->lambda)
-      impl->instanceLambdaErrors.erase(r->lambda);
-    impl->forgetInitializerChecks(r.get());
-    impl->forgetConstRuns(r.get());
-  }
+  impl->forgetReportsOf(std::vector<const Impl::InstanceRecord*>(unusedFunctions.begin(), unusedFunctions.end()));
   if (!impl->program)
     impl->forgetAskers();
+}
+
+// What the checks of these instances reported by their copies: errors and warnings that count once code generation emits the copy, or an
+// evaluation runs it.
+void GlobalScope::Impl::forgetReportsOf(const std::vector<const InstanceRecord*>& records)
+{
+  std::lock_guard lock(checkerErrorsMutex);
+  for (const InstanceRecord* r : records)
+  {
+    if (r->body)
+    {
+      instanceAssertErrors.erase(r->body);
+      instanceNameErrors.erase(r->body);
+      instanceWarnings.erase(r->body);
+      forgetDefaultErrors(r->body);
+    }
+    if (r->lambda)
+      instanceLambdaErrors.erase(r->lambda);
+    forgetInitializerChecks(r);
+    forgetConstRuns(r);
+  }
+}
+
+// Of instances that no walk asks for any more (unused, and the members' bodies of a class instance among them), the ones that code generation
+// may hold: those it asked for (InstanceRecord::generated), those that one it asked for alone (late) asks for, and what their checks asked
+// for, which their types may be made of. Not what is made of what the edit took out (a function's: ofRemoved; a class, a lambda's:
+// closureGone), nor what was copied from a body that the edit replaced (oldCopies: a constexpr function's local class, which the evaluator
+// ran), whose tokens are the old text's, nor what has an error, whose code is no program's, nor what asks for such a one: code generation
+// makes it anew.
+std::vector<GlobalScope::Impl::InstanceRecord*> GlobalScope::Impl::keptForCodegen(const std::unordered_set<const void*>& unused,
+                                                                                  const std::unordered_set<const void*>& ofRemoved,
+                                                                                  const std::unordered_set<const Node*>& oldCopies,
+                                                                                  const std::function<bool(const Decl*)>& closureGone)
+{
+  if (!codeGenerated)
+    return {}; // (an editor's check: what was asked for after the walks is other checks')
+  std::unordered_set<InstanceRecord*> going;
+  for (const void* p : unused)
+    if (auto it = live.find(p); it != live.end())
+    {
+      if (it->second.kind == USE_Instance)
+        going.insert(static_cast<InstanceRecord*>(const_cast<void*>(p)));
+      else if (auto users = memberUsers.find(static_cast<const Instantiation*>(p)->classTy); users != memberUsers.end())
+        for (const void* member : users->second)
+          if (live.count(member))
+            going.insert(static_cast<InstanceRecord*>(const_cast<void*>(member)));
+    }
+  std::vector<InstanceRecord*> roots;
+  for (InstanceRecord* r : going)
+    if (const std::vector<InstanceRecord*> asking = r->generated.load(std::memory_order_relaxed) ? std::vector<InstanceRecord*>() : functionInstancesAsking(r);
+        r->generated.load(std::memory_order_relaxed) || std::any_of(asking.begin(), asking.end(), [&](InstanceRecord* a) { return a->late && !going.count(a); }))
+      roots.push_back(r);
+  if (roots.empty())
+    return roots;
+  std::unordered_set<const void*> failed, warned; // (the units of errors and of static_asserts left to the layouts, and those of warnings)
+  {
+    std::lock_guard lock(checkerErrorsMutex);
+    for (const auto& [error, of] : checkerErrorSet)
+      failed.insert(of.begin(), of.end());
+    for (const LayoutAssert& a : layoutAsserts)
+      if (a.unit)
+        failed.insert(a.unit);
+    for (const auto& [warning, of] : checkerWarningSet)
+      warned.insert(of.begin(), of.end());
+  }
+  InstanceNames names;
+  std::unordered_set<const Decl*> taken; // (the classes and enumerations taken out)
+  {
+    std::lock_guard lock(takenOutMutex);
+    taken = takenOut;
+  }
+  auto stands = [&](const InstanceRecord& r)
+  {
+    // (a warning goes with its check, which only a function's body has done again: dropUnusedInstances)
+    const bool body = r.body && !r.constant && !r.lambda && !r.init;
+    if (r.state.load() != 2 || ofRemoved.count(&r) || failed.count(&r.deps) || (!body && warned.count(&r.deps)))
+      return false;
+    if ((r.body && oldCopies.count(r.body)) || (r.init && oldCopies.count(r.init)) || (r.lambda && oldCopies.count(r.lambda)))
+      return false;
+    for (const Decl* d = r.of; d; d = d->parent)
+      if (taken.count(d))
+        return false;
+    std::vector<const Decl*> closures;
+    if (r.of && r.of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r.of)->lambda)
+      closures.push_back(r.of);
+    bool gone = false;
+    forEachTypeOf(r, [&](const Ty* t)
+    {
+      gone = gone || madeOf(t, taken);
+      names.closuresOf(t, closures);
+    });
+    if (gone || std::any_of(closures.begin(), closures.end(), closureGone))
+      return false;
+    std::lock_guard lock(checkerErrorsMutex);
+    return !(r.body && (instanceAssertErrors.count(r.body) || instanceNameErrors.count(r.body))) && !(r.lambda && instanceLambdaErrors.count(r.lambda)) &&
+           !(r.body && std::any_of(r.body->params.begin(), r.body->params.end(), [&](Decl* p) { return instanceDefaultErrors.count(static_cast<const ParamDecl*>(p)); }));
+  };
+  // (what they ask for, from each to those that ask for it; one that cannot stay takes its askers with it)
+  std::unordered_map<InstanceRecord*, std::vector<InstanceRecord*>> askersOf;
+  auto reach = [&](std::vector<InstanceRecord*> from, bool noteAskers)
+  {
+    std::unordered_set<InstanceRecord*> seen(from.begin(), from.end());
+    for (size_t n = 0; n < from.size(); ++n)
+    {
+      InstanceRecord* const r = from[n];
+      std::lock_guard lock(r->deps.mutex);
+      for (auto& [kind, what] : r->deps.list.uses)
+        if (auto* asked = static_cast<InstanceRecord*>(const_cast<void*>(what)); kind == USE_Instance && going.count(asked))
+        {
+          if (noteAskers)
+            askersOf[asked].push_back(r);
+          if (seen.insert(asked).second)
+            from.push_back(asked);
+        }
+    }
+    return from;
+  };
+  std::unordered_set<InstanceRecord*> goes;
+  std::vector<InstanceRecord*> pending;
+  for (InstanceRecord* r : reach(roots, true))
+    if (!stands(*r) && goes.insert(r).second)
+      pending.push_back(r);
+  while (!pending.empty())
+  {
+    InstanceRecord* const r = pending.back();
+    pending.pop_back();
+    for (InstanceRecord* asker : askersOf[r])
+      if (goes.insert(asker).second)
+        pending.push_back(asker);
+  }
+  std::erase_if(roots, [&](InstanceRecord* r) { return goes.count(r) != 0; });
+  return reach(std::move(roots), false);
 }
 
 // The record of an instance as instanceBody asks for it, if there is one (impl: the GlobalScope's).
@@ -7871,24 +8106,52 @@ void GlobalScope::dropTypedInstances(const std::vector<TypedInstance>& instances
   std::vector<Impl::InstanceRecord*> records;
   for (const TypedInstance& i : instances)
     if (!i.args.empty())
-      if (Impl::InstanceRecord* r = madeInstance(*this, *impl, i); r && r->late && !r->constant && !r->recheck && r->state.load() == 2)
-        records.push_back(r);
-  std::sort(records.begin(), records.end());
-  records.erase(std::unique(records.begin(), records.end()), records.end());
+      if (Impl::InstanceRecord* r = madeInstance(*this, *impl, i); r && !r->constant && r->state.load() == 2)
+      {
+        r->generated.store(false, std::memory_order_relaxed);
+        if (r->late && (!r->recheck || r->left))
+          records.push_back(r);
+      }
   if (records.empty())
     return;
   impl->indexAskers();
-  // (one that another's typing asked for goes once that one is gone)
-  for (size_t before = 0; records.size() != before;)
+  // (one that another's check asked for goes once that one is gone, and so does what only its own check asked for)
+  std::vector<const Impl::InstanceRecord*> gone;
+  std::unordered_set<const void*> units, owners;
+  for (size_t before = SIZE_MAX; !records.empty() && gone.size() != before;)
   {
-    before = records.size();
-    std::erase_if(records, [&](Impl::InstanceRecord* r)
+    before = gone.size();
+    std::sort(records.begin(), records.end());
+    records.erase(std::unique(records.begin(), records.end()), records.end());
+    std::vector<Impl::InstanceRecord*> left;
+    for (Impl::InstanceRecord* r : records)
     {
       if (impl->askedByAny(r))
-        return false;
+      {
+        left.push_back(r);
+        continue;
+      }
+      {
+        std::lock_guard lock(r->deps.mutex);
+        for (auto& [kind, what] : r->deps.list.uses)
+          if (kind == USE_Instance)
+            if (auto* asked = static_cast<Impl::InstanceRecord*>(const_cast<void*>(what));
+                asked != r && asked->key && asked->left && !asked->generated.load(std::memory_order_relaxed))
+              left.push_back(asked);
+      }
       impl->takeOutInstance(r);
-      return true;
-    });
+      gone.push_back(r);
+      units.insert(&r->deps);
+      owners.insert(r);
+    }
+    std::erase_if(left, [](const Impl::InstanceRecord* r) { return !r->key; });
+    records = std::move(left);
+  }
+  impl->forgetErrorsOf(units);
+  impl->forgetReportsOf(gone);
+  {
+    std::lock_guard lock(impl->instanceStatsMutex);
+    std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return owners.count(c.owner) != 0; });
   }
   if (!impl->program)
     impl->forgetAskers();

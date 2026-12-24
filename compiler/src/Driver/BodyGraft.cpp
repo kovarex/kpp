@@ -608,6 +608,9 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       }
     }
   }
+  for (size_t c = 0; c < copies.size(); ++c)
+    if (old[c])
+      kept.oldCopies.insert(copies[c].first);
   bool renumbered = false;
   auto followNumbers = [&](Node* n, std::unordered_map<uint32_t, uint32_t>& occurrences)
   {
@@ -2843,6 +2846,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
   kept.closureInstancesGone = false;
+  kept.oldCopies.clear();
   bool codegenCanFollow = true; // what changed is functions' code only (rebuildLLVM's input)
   std::string codegenInFullBecause; // the first reason it is not (the server's log names it)
   size_t codegenInFullOthers = 0;   // and how many more there are
@@ -3711,7 +3715,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   if (same)
   {
     global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
-                               kept.droppedClasses);
+                               kept.droppedClasses, madeOfTaken, kept.oldCopies);
     // (what it took out and the askers it followed back to find what is still asked for: a few for an edit of one
     // function, where until 2026-12-19 every unit's requests were followed from every walk, 0.5 to 0.65 s of an edit of a
     // game test on 4 threads)

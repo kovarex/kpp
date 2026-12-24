@@ -66,4 +66,4 @@ int main()
   return 0;
 }
 // expect: 4 6 8 19
-// log: incremental: 5 instance(s) no one asks for taken out, 4 asker(s) looked at
+// log: incremental: 3 instance(s) no one asks for taken out, 4 asker(s) looked at

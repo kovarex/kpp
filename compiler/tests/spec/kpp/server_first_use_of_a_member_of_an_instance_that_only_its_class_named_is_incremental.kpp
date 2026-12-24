@@ -1,0 +1,308 @@
+// spec: a data member that no code uses yet, `std::Vector<std::Vector<Order>> all;`, has code generation ask for its class's destructor
+// and copies, and type what these call; an edit that writes its first use is followed: what the new code asks for is checked as a
+// build from scratch checks it. Until 2026-12-23 that edit was a build from scratch.
+// steps: incremental
+//--- step: the program
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
+// expect: gone 1.5
+//--- step: members that no code uses
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+  std::Vector<std::Vector<Order>> all;
+  Holder<i32> held = Holder<i32>(4);
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
+// expect: gone 4
+// expect: gone 1.5
+//--- step: their first use
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.all.push_back(std::Vector<Order>());
+    this.all.back().push_back(Order(id));
+    this.count += i32(this.all.size()) + this.held.twice();
+  }
+
+  i32 count = 0;
+  std::Vector<std::Vector<Order>> all;
+  Holder<i32> held = Holder<i32>(4);
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 12
+// expect: gone 4
+// expect: gone 1.5
+//--- step: the first use of a global's member
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.all.push_back(std::Vector<Order>());
+    this.all.back().push_back(Order(id));
+    this.count += i32(this.all.size()) + this.held.twice();
+  }
+
+  i32 count = 0;
+  std::Vector<std::Vector<Order>> all;
+  Holder<i32> held = Holder<i32>(4);
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count, " ", holder.twice());
+  return 0;
+}
+// expect: 12 3
+// expect: gone 4
+// expect: gone 1.5
+//--- step: no use any more
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+  std::Vector<std::Vector<Order>> all;
+  Holder<i32> held = Holder<i32>(4);
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
+// expect: gone 4
+// expect: gone 1.5
+//--- step: the use again
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.all.push_back(std::Vector<Order>());
+    this.all.back().push_back(Order(id));
+    this.count += i32(this.all.size()) + this.held.twice();
+  }
+
+  i32 count = 0;
+  std::Vector<std::Vector<Order>> all;
+  Holder<i32> held = Holder<i32>(4);
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 12
+// expect: gone 4
+// expect: gone 1.5
+//--- step: the members taken out
+template<typename T>
+class Holder
+{
+public:
+  Holder(T value) : value(value) {}
+  virtual ~Holder() { std::println("", "gone ", this.value); }
+  T twice() const { return this.value * 2; }
+  virtual T thrice() const { return this.value * 3; }
+
+  T value;
+};
+
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+};
+
+Holder<f64> holder = Holder<f64>(1.5);
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
+// expect: gone 1.5

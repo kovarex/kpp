@@ -5696,7 +5696,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // function with a Boxed<Point> was edited (specs
     // kpp/server_class_instance_that_only_a_constant_measures_follows_its_member_s_class,
     // kpp/server_class_instance_that_only_a_size_names_follows_its_member_s_class).
-    std::unordered_set<const Ty*> keptInstances;
+    // (A member of an instance that stays uses what it uses, whatever that instance is made of: the clear() of a hash table that its class
+    // holds, whose std::Pair<i32, Order> nothing else asks for since the table's last use was taken out.)
+    std::unordered_set<const Ty*> instances, keptInstances;
+    auto ofGoneInstance = [&](const Ty* classTy) { return classTy && goneInstances.count(e.types.unqualified(classTy)) != 0; };
     std::unordered_map<const Ty*, const Ty*> keyOf; // (a noted type, an array's elements, -> its layout's key: memo)
     auto layoutOfHeld = [&](const Ty* t)
     {
@@ -5726,7 +5729,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return otherIn[t] = found;
       };
       const bool failed = e.global.hasCheckerErrors();
-      std::unordered_set<const Ty*> instances;
       for (auto& [key, info] : sh.structs)
         if (!key->args.empty() && mentions(key) && !other(key) && (failed || !madeOfGoneClass(key)))
           instances.insert(key);
@@ -5747,11 +5749,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         const std::vector<std::vector<uint32_t>> users = definitionsWhere([&](const Shared::Definition& d) { return (d.layoutBits & bits) != 0; });
         for (unsigned k = 0; k < sh.moduleCount; ++k)
           for (uint32_t i : users[k])
-            if (const Shared::Definition& d = sh.definitions[k][i]; !d.emitted || !madeOfGoneInstance(d.emitted->classTy))
+            if (const Shared::Definition& d = sh.definitions[k][i]; !d.emitted || !ofGoneInstance(d.emitted->classTy))
               for (const Ty* t : d.layouts)
                 keep(t);
         for (const auto& [name, c] : sh.constantGlobals)
-          if (!madeOfGoneInstance(c.classTy))
+          if (!ofGoneInstance(c.classTy))
             for (const Ty* t : c.layouts)
               keep(t);
         for (auto& [key, info] : sh.structs)
@@ -5770,7 +5772,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             keep(t);
       }
     }
-    // (what goes: a type made of one taken out that does not stay; `Node<X>*` in a kept `Node<X>` stays with it)
+    // (what goes: a type made of one taken out that does not stay; `Node<X>*` in a kept `Node<X>` stays with it. An instance laid out
+    // stays or goes as itself, whatever its arguments are: until 2026-12-23 the edit that took out the last use of a std::Map<i32, Order>
+    // whose class stays took out the instance std::Pair<i32, Order> with it, which the map's tree, held by the class, names, and codegen
+    // ran in full; spec kpp/server_last_use_of_a_member_that_stays_taken_out_is_incremental)
     std::unordered_map<const Ty*, bool> goneIn;
     std::function<bool(const Ty*)> gone = [&](const Ty* t)
     {
@@ -5780,8 +5785,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return known->second;
       goneIn[t] = false;
       const Ty* u = e.types.unqualified(t);
-      bool found = ((droppedTypes.count(t) || droppedTypes.count(u)) && !keptInstances.count(layoutOfHeld(u))) ||
-                   goneDecl(t->decl) || gone(t->inner);
+      if (const Ty* key = u->kind == TyKind::Class && !u->args.empty() ? layoutOfHeld(u) : nullptr; key && instances.count(key))
+        return goneIn[t] = !keptInstances.count(key);
+      bool found = droppedTypes.count(t) || droppedTypes.count(u) || goneDecl(t->decl) || gone(t->inner);
       for (const Ty* a : t->args)
         found = found || gone(a);
       return goneIn[t] = found;

@@ -126,6 +126,9 @@
     // taken out): their records go (dropUnusedInstances), also when no request of an old walk is gone, as when codegen made the
     // only one (a generic lambda converted to a pointer to function). See remapKeptFile.
     bool closureInstancesGone = false;
+    // The instances' copies that an incremental build did not map to a file's new version (remapKeptFile's old ones): made of what the
+    // edit replaced or took out, their tokens those of the text before it. Code generation keeps none (dropUnusedInstances).
+    std::unordered_set<const Node*> oldCopies;
     // --debug-info: the kept functions whose lines an edit moved (emitted again for their line tables, not for their code).
     std::vector<FunctionDecl*> movedLines;
     // The files whose lines an edit moved, with their lines before and after (remapKeptFile): the kept objects of the modules

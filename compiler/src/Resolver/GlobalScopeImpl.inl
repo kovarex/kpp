@@ -923,6 +923,8 @@
     std::atomic<int> queued{0};         // 1: its check is queued, not started; taken by whoever exchanges it to 0 first
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
     bool constant = false;              // the copy of a constant's expression that the evaluator reads (constWalkedCopy)
+    std::atomic<bool> generated{false}; // code generation asked for it (claimInstance): what it wrote may be made of it
+    bool left = false;                  // late since an edit after which no walk asks for it, while code generation may hold it (keptForCodegen)
     std::unique_ptr<Recheck> recheck;
     const Decl* of = nullptr; // what it is an instance of (claimInstance's f)
     // Where the program's own code asked for it in the end, through the instances that asked for one
@@ -1100,8 +1102,11 @@
     auto found = [&](InstanceRecord* record)
     {
       producer = false;
-      if (record->late && rewalking.load(std::memory_order_relaxed))
+      const bool rewalk = rewalking.load(std::memory_order_relaxed);
+      if (record->late && rewalk)
         askedLate({record, nullptr});
+      if (!rewalk && afterResolve.load(std::memory_order_relaxed) && !record->generated.load(std::memory_order_relaxed))
+        record->generated.store(true, std::memory_order_relaxed);
       recordUse(USE_Instance, record);
       return record;
     };
@@ -1136,6 +1141,7 @@
     }
     auto& [ownKey, slot] = *shard.map.emplace(std::string(keyView), std::make_unique<InstanceRecord>()).first;
     slot->late = afterResolve.load(std::memory_order_relaxed) && !rewalking.load(std::memory_order_relaxed);
+    slot->generated.store(slot->late, std::memory_order_relaxed);
     slot->of = f;
     slot->shard = uint8_t(&shard - instanceShards);
     slot->key = &ownKey;
@@ -1416,6 +1422,7 @@
     Dependencies deps; // what checking it read
     const Ty* classTy = nullptr; // a class instance's type (its template's declaration: classTy->decl)
     bool counted = false;        // added to instClasses
+    bool gone = false;           // taken out of the tables (takeOutClass)
   };
   struct InstShard
   {
@@ -1429,7 +1436,9 @@
   std::atomic<uint64_t> instNanos{0};
   // Step 3b (the compile server's fast path): the resolve is over (what is made from now on is
   // codegen's), and a changed file's walk is being redone (what it makes or reuses of codegen's).
-  std::atomic<bool> afterResolve{false}, rewalking{false};
+  // (on a cache line of their own: every request of an instance reads them, claimInstance, and the counters above are written all the time)
+  alignas(64) std::atomic<bool> afterResolve{false};
+  std::atomic<bool> rewalking{false};
   // A rewalk's `for constexpr` whose copies of its body (copyElementBodies: one with a local class or a static) were made for
   // another number of elements than its list has now (members(T), enumerators(E) of an edited class or enumeration): a build
   // from scratch makes them anew (endRewalk).
@@ -1471,6 +1480,28 @@
   {
     return r.state.load(std::memory_order_acquire) == 2 && r.late && r.body && !r.constant && !r.recheck && !r.lambda && !r.init;
   }
+  // The class instance whose member function, no template of its own, a record is an instance of: null for another's.
+  static const Ty* memberInstanceOf(const InstanceRecord& r)
+  {
+    const Ty* thisType = nullptr;
+    if (r.key && r.key->size() >= 2 * sizeof(thisType))
+      std::memcpy(&thisType, r.key->data() + sizeof(thisType), sizeof(thisType)); // (InstanceKey: what it is of, and then this)
+    const bool member = thisType && thisType->kind == TyKind::Pointer && thisType->inner && thisType->inner->kind == TyKind::Class &&
+                        r.of && r.of->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(r.of)->templateParams.empty();
+    return member ? thisType->inner : nullptr;
+  }
+  // f(t) for the type of `this` and each argument that a record in the tables is an instance for (InstanceKey).
+  template<typename F>
+  static void forEachTypeOf(const InstanceRecord& r, F&& f)
+  {
+    for (size_t at = 8; at + sizeof(const Ty*) <= r.key->size(); at += 16)
+    {
+      const Ty* t;
+      std::memcpy(&t, r.key->data() + at, sizeof(t));
+      if (t)
+        f(t);
+    }
+  }
   std::vector<LateAsked> rewalkAskedLate; // (rewalkMadeMutex)
   void askedLate(const LateAsked& asked)
   {
@@ -1488,6 +1519,7 @@
     InstShard& shard = instShards[(reinterpret_cast<uintptr_t>(instance->classTy) >> 4) % instShardCount];
     std::lock_guard lock(shard.mutex);
     auto it = shard.classes.find(instance->classTy);
+    it->second->gone = true;
     droppedClasses.push_back(std::move(it->second));
     shard.classes.erase(it);
   }
@@ -1575,6 +1607,9 @@
   void indexAskers();
   void forgetAskers();
   void takeOutLate(std::unordered_set<InstanceRecord*>& drop);
+  void forgetReportsOf(const std::vector<const InstanceRecord*>& records);
+  std::vector<InstanceRecord*> keptForCodegen(const std::unordered_set<const void*>& unused, const std::unordered_set<const void*>& ofRemoved,
+                                              const std::unordered_set<const Node*>& oldCopies, const std::function<bool(const Decl*)>& closureGone);
   std::vector<InstanceRecord*> functionInstancesAsking(const void* instance);
   bool askedByAny(const void* instance);
   bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);

@@ -531,7 +531,10 @@ makes it. Each candidate's askers are followed back, each as it asks now, throug
 that the server makes at its first edit that needs it and keeps from then on as each unit's record is merged; so an edit of
 one function looks at the askers of what that function no longer asks for, not at every walk's requests. An instance made
 for a closure that an edited body took out goes whatever asks for it, found by the closures each instance's arguments name,
-and so do the member functions' instances of a class instance that goes.
+and so do the member functions' instances of a class instance that goes. One that only code generation asks for any
+more (a class's destructor and copies, the `begin` and `end` of a range-based for loop once the code's own call of
+them is out) stays as long as codegen's code names it, as it was typed, and is followed as before: an edit of what it
+reads drops it, and codegen makes it anew.
 
 ### Codegen's kept session
 

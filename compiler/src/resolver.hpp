@@ -653,17 +653,20 @@ public:
   // again asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from
   // scratch never makes them): what the report counted of them added to dropped, their templates to
-  // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
-  // makes again from its template: the same code, made after the resolve.) One call for all the files: what is used is
+  // templates. One that code generation asked for stays, as one made after the resolve, unless it is made of what the edit took
+  // out (ofRemoved: of a function; of a class; of a closure) or its copy is of what the edit replaced (oldCopies). One call for all
+  // the files: what is used is
   // found by following the candidates' askers back (the index of instances' askers, made at the first call that needs it),
   // not by a pass over every unit's recorded uses. And every instance made for a closure the files no longer have, with
   // closuresGone also when no instance is given (an edit took out a closure that codegen alone made an instance for).
   void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
                            bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
-                           std::vector<const Ty*>& droppedClasses);
-  // The function instances that codegen typed for itself (instanceBody: no walk asked for them) and whose definitions it has dropped since:
-  // taken out of the tables, but for one that something asks for. A build from scratch never makes them, and a later walk that asks for one
-  // makes it, checked. (Until 2026-12-22 they stayed, and that walk's build was one from scratch: endRewalk.)
+                           std::vector<const Ty*>& droppedClasses, const std::vector<const void*>& ofRemoved,
+                           const std::unordered_set<const Node*>& oldCopies);
+  // The function instances that codegen alone asked for (made by instanceBody, or left to it by dropUnusedInstances) and whose
+  // definitions it has dropped since: taken out of the tables, but for one that something asks for. A build from scratch never makes
+  // them, and a later walk that asks for one makes it, checked. (Until 2026-12-22 they stayed, and that walk's build was one from
+  // scratch: endRewalk.)
   struct TypedInstance
   {
     FunctionDecl* f;

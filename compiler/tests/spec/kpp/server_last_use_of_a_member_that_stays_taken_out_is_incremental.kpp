@@ -1,0 +1,201 @@
+// spec: the last use of a container taken out, its data member still in its class: what the class's own functions need of it (the
+// member's destructor) stays, and what the use alone asked for goes. Until 2026-12-23 the program's code was generated in full.
+// steps: incremental
+//--- step: members that code uses
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.byId[id] = Order(id);
+    this.count += i32(this.byId.size());
+    this.table[id] = Order(id);
+    this.count += i32(this.table.size());
+    this.last = std::makeUnique<Order>(id);
+    this.count += this.last->id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 8
+//--- step: the map's last use taken out
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.table[id] = Order(id);
+    this.count += i32(this.table.size());
+    this.last = std::makeUnique<Order>(id);
+    this.count += this.last->id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 7
+//--- step: the hash map's too
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.last = std::makeUnique<Order>(id);
+    this.count += this.last->id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 6
+//--- step: the unique pointer's too
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
+//--- step: all used again
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+    this.byId[id] = Order(id);
+    this.count += i32(this.byId.size());
+    this.table[id] = Order(id);
+    this.count += i32(this.table.size());
+    this.last = std::makeUnique<Order>(id);
+    this.count += this.last->id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 8
+//--- step: all three at once
+struct Order
+{
+  i32 id = 0;
+};
+
+class Depot
+{
+public:
+  void add(i32 id)
+  {
+    this.count += id;
+  }
+
+  i32 count = 0;
+
+private:
+  std::Map<i32, Order> byId;
+  std::HashMap<i32, Order> table;
+  std::UniquePtr<Order> last;
+};
+
+i32 main()
+{
+  Depot depot;
+  depot.add(3);
+  std::println("", depot.count);
+  return 0;
+}
+// expect: 3
