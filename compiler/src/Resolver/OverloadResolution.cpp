@@ -4687,7 +4687,10 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
   // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
   // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
+  std::vector<uint32_t> lambdas; // (those of e, by their tokens)
   forEachNode(e, [&](Node* n) {
+    if (n->kind == NodeKind::LambdaExpr)
+      lambdas.push_back(n->token);
     const bool operand = n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->sizeofOperand; // (`sizeof(proj)`, read as a type)
     if (n->kind != NodeKind::NameExpr && !operand)
       return;
@@ -4698,11 +4701,33 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
     if (r->kind != NodeKind::ParamDecl && !local)
       return;
-    if (Decl* held = probe.locals.find(name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
+    const LocalStack::Item* held = probe.locals.innermost(name.parts[0].symbol);
+    if (!held || (held->decl != r && (held->decl->token != r->token || held->decl->file != r->file)))
+    {
+      probe.locals.push(name.parts[0].symbol, r);
+      held = &probe.locals.items.back();
+    }
+    // (an `auto` variable's type is the one that the walk of the code gave it: the names around a lambda, namesAround, are
+    // those of the body as it is written, which has none; an init-capture may be among them twice, declContextFor's and
+    // collectLambdaBodyAliases')
+    if (!held->type && containsAuto(declaredTypeOf(r, ctx.subst, 0)))
+      for (LocalStack::Item& item : probe.locals.items)
+        if (item.decl == held->decl && item.symbol == name.parts[0].symbol && !item.type)
+          item.type = walkedTypeOf(r);
+    // Over it the copy that a lambda around e holds, const where the lambda is not mutable. Until 2026-12-24 the variable
+    // alone: in a template `decltype((x))` and `decltype(pick(x))` were another type for the code generator and for a constant
+    // than for the walk, silently.
+    if (name.copiedBy == UINT32_MAX || held->copiedBy == name.copiedBy || std::find(lambdas.begin(), lambdas.end(), name.copiedBy) != lambdas.end())
       return;
-    probe.locals.push(name.parts[0].symbol, r);
+    if (!probe.pushCopy(size_t(held - probe.locals.items.data()), false, name.copiedBy))
+    {
+      probe.locals.push(name.parts[0].symbol, r);
+      probe.locals.items.back().type = types.unknown();
+    }
   });
   const Ty* t = probe.walkExpr(copy);
+  if (ofDecltype)
+    t = probe.declaredTypeOfName(copy, t);
   --nesting.depth;
   if (typed)
     *typed = copy;

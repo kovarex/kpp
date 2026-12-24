@@ -491,6 +491,9 @@
   // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in
   // declaredShards (DeclaredAnswer).
   const Ty* declaredTypeOf(Decl* d, const Subst* subst, int depth);
+  // The type that the walk of a function's body deduced for its local d, for whoever types a part of that body anew: of a
+  // structured binding the object's. types.unknown() where it has none.
+  const Ty* walkedTypeOf(Decl* d);
   // A declaration's type under a substitution (a class template's member given its instance's arguments: a member
   // function's signature, a member alias, a data member's type), kept by the declaration and the substitution, as a scope
   // chain's answer is (keptChain): computed as if asked from the top (a CachedEvaluation, as each one is), its names looked

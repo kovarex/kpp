@@ -308,7 +308,31 @@ auto GlobalScope::Impl::Walker::typeOfReflectionIndex(IndexExpr* i) -> const Ty*
 
 auto GlobalScope::Impl::Walker::decltypeOf(Expr* e, const Ty* t) -> const Ty*
 {
-  return Impl::decltypeOfExpression(e, t, types);
+  return Impl::decltypeOfExpression(e, declaredTypeOfName(e, t), types);
+}
+
+auto GlobalScope::Impl::Walker::declaredTypeOfName(const Expr* e, const Ty* t) -> const Ty*
+{
+  auto* n = e && e->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(e) : nullptr;
+  const LocalStack::Item* innermost = n && n->name.alone() ? locals.innermost(n->name.parts[0].symbol) : nullptr;
+  if (!innermost || innermost->decl != n->resolved)
+    return t;
+  const LocalStack::Item copy = *innermost;
+  auto ofVariable = [&](const LocalStack::Item& item) { return item.decl == copy.decl && item.symbol == copy.symbol; };
+  const LocalStack::Item own = *std::find_if(locals.items.begin(), locals.items.end(), ofVariable);
+  // (an element of an init-capture's pack in a pattern, whose item is over the pack's: localTypeAt)
+  if (own.type && own.type->kind == TyKind::Pack && copy.type && copy.type->kind != TyKind::Pack)
+    return types.unqualified(types.stripRef(copy.type));
+  // Until 2026-12-24 the copy's: in `[x] { decltype(x) sum = 0; ... }` of an int x sum was const, and of an `int& x` no
+  // reference, so a template chose its specialization for another type, silently.
+  const std::vector<LocalStack::Item> copies = locals.items;
+  std::replace_if(locals.items.begin(), locals.items.end(), ofVariable, own);
+  Lookup variable;
+  variable.found = Found::Local;
+  variable.decl = own.decl;
+  const Ty* declared = typeOfResolvedName(variable, n->name.parts[0], const_cast<Expr*>(e));
+  locals.items = copies;
+  return declared;
 }
 
 auto GlobalScope::Impl::Walker::memberOfEveryAlternative(Stmt* body) -> std::string
@@ -1934,7 +1958,7 @@ auto GlobalScope::Impl::Walker::localTypeAt(size_t i, bool own) -> const Ty*
   return t && t->isKnown() && !impl.containsAuto(t) ? types.stripRef(t) : nullptr;
 }
 
-auto GlobalScope::Impl::Walker::pushCopy(size_t i, bool isMutable) -> bool
+auto GlobalScope::Impl::Walker::pushCopy(size_t i, bool isMutable, uint32_t lambda) -> bool
 {
   const Ty* t = localTypeAt(i, true);
   if (!t)
@@ -1954,6 +1978,7 @@ auto GlobalScope::Impl::Walker::pushCopy(size_t i, bool isMutable) -> bool
     item.type = types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
   }
   item.constCopies = t->kind == TyKind::Pack && !isMutable;
+  item.copiedBy = isMutable ? UINT32_MAX : lambda;
   locals.items.push_back(item);
   if (!isMutable)
     constCopyCaptures.push_back(item.decl);
@@ -5843,6 +5868,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     if (VariableDecl* primary = impl.primaryVariableTemplate(l))
       l.decl = primary;
   e->resolved = l.decl;
+  if (const LocalStack::Item* named = l.found == Found::Local && e->name.alone() ? locals.innermost(e->name.parts[0].symbol) : nullptr)
+    e->name.copiedBy = named->copiedBy;
   l.closedPart = closedPart; // (also of a name that the lookup did not find itself)
   noteNamingClass(e, e->name, l);
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
@@ -21286,8 +21313,11 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
       walkingTemplateArgument = false;
       {
         Restore operand(unmade);
-        unmade = madeLast(static_cast<DecltypeType*>(t)->expr);
-        walkExpr(static_cast<DecltypeType*>(t)->expr);
+        Expr* e = static_cast<DecltypeType*>(t)->expr;
+        unmade = madeLast(e);
+        walkExpr(e);
+        if (e)
+          e->ty = declaredTypeOfName(e, e->ty);
       }
       walkingTemplateArgument = outer;
       break;
@@ -25448,7 +25478,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         auto copy = [&](size_t i) {
           if (std::optional<Impl::CapturedAs> noted = capturedAt(i, l))
             seenAs.push_back(*noted);
-          pushCopy(i, l->isMutable);
+          pushCopy(i, l->isMutable, l->token);
         };
         auto outer = [&](uint32_t symbol) -> std::optional<size_t> {
           for (size_t i = std::min(mark, locals.items.size()); i-- > 0;)
@@ -25468,7 +25498,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             for (size_t i = cap.byRef || l->isMutable ? mark : locals.items.size(); i-- > mark;)
               if (locals.items[i].decl == cap.decl)
               {
-                pushCopy(i, false);
+                pushCopy(i, false, l->token);
                 break;
               }
           }

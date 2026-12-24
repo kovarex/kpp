@@ -264,7 +264,7 @@
     const Ty* localTypeAt(size_t i, bool own);
     // Pushes over that local the copy a lambda holds of it, as the lambda's body sees it ([expr.prim.lambda.closure] 12): of the
     // variable's own type, const unless isMutable; a parameter pack's elements alike. False: its type is not told here.
-    bool pushCopy(size_t i, bool isMutable);
+    bool pushCopy(size_t i, bool isMutable, uint32_t lambda);
     // How the code here gives that local to a lambda that captures it by copy (Impl::capturedAs), where that is to be noted.
     std::optional<CapturedAs> capturedAt(size_t i, const LambdaExpr* l);
     // The packs that a pattern names of those that the lambdas around it hold by an initializer (`[...held = args]`), each with
@@ -277,6 +277,10 @@
     // or member named without parentheses has its declared type, any other lvalue is a reference
     // to its type, a call or cast keeps the reference its type has.
     const Ty* decltypeOf(Expr* e, const Ty* t);
+    // The type of the name e as decltype takes it, given t, its type as an expression: that of the variable itself, as it is
+    // declared, where e names a copy of it that a lambda around holds, const in one that is not mutable
+    // ([dcl.type.decltype] 1.3, [expr.prim.id.unqual] 3). t for anything else.
+    const Ty* declaredTypeOfName(const Expr* e, const Ty* t);
 
     // A typed union (`union enum`, design.md 8.5), given its class type; null for anything else.
     static ClassDecl* typedUnionOf(const Ty* t);

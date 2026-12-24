@@ -559,7 +559,7 @@
   // expansion's pattern (constExpand's). objectType: the object `this` is there, if any.
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   // through: set to the classes the typed copy's names name members through and to what it uses unnamed, for their access
-  // (Walker::asksAccess, namesOnlyAccessible). ofDecltype: e is a decltype's operand.
+  // (Walker::asksAccess, namesOnlyAccessible). ofDecltype: e is a decltype's operand (Walker::declaredTypeOfName).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, bool ofDecltype = false);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
