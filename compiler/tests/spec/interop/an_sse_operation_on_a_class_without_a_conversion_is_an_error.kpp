@@ -1,0 +1,8 @@
+// spec: an SSE operation given an object of a class that converts to no register is an error, as in C++: until 2026-12-23 the class's first member was read as the register
+// found by the classes of interop/an_sse_operation_takes_a_class_by_its_conversion
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: an_sse_operation_on_a_class_without_a_conversion_is_an_error.kpp:7: error: an SSE operation on Held, a class without a conversion to __m128
+extern "C" import "intrin.h";
+struct Held { __m128 value; };
+f32 first(const Held &held) { return _mm_cvtss_f32(_mm_sqrt_ps(held)); }
+i32 main() { return i32(first(Held{_mm_set1_ps(4.0f)})); }
