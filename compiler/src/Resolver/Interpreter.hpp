@@ -1285,10 +1285,6 @@
     return std::any_of(bindings.begin(), bindings.end(), [](const ConstBinding& b) { return b.listArray; });
   }
 
-  // The member symbol of an object of the class type object, a base's as the instance's bases have it: a partial
-  // specialization that the class's arguments pick is not among the scopes' bases (lookupThroughBaseInstances).
-  Lookup constMemberNamed(const Ty* object, uint32_t symbol, int depth);
-
   // `Flags f = {A, B};`: the object of class u the InitializerList constructor the list chooses (chooseListConstructor,
   // [over.match.list] 1.1) makes of the elements (written: as written, where given, by which the walk typed them), nullopt
   // inside for no constant; nothing when none takes the list, whose elements then choose a constructor (1.2).

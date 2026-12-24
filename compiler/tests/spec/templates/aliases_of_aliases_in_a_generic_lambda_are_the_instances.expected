@@ -1,0 +1,14 @@
+4 0.5 1 false
+8 12 24 true
+nothing
+1.5 2.5
+34 56
+plain 4 4 20 20 20 4 20
+plain 1 1 1 1 1 1 1
+plain 2 2 300 300 300 8 300
+lambda 4 4 20 20 20 4 20
+lambda 1 1 1 1 1 1 1
+lambda 2 2 300 300 300 8 300
+one 4 100000
+one 1 -96
+one 2 -31072

@@ -1,0 +1,72 @@
+// spec: an alias in a generic lambda's body that names a member through another alias of the body is that of the specialization the lambda's argument picks
+// found by Blender's conversion (Cycles, attribute_convert: 70 errors of void pointers): a variable's type was the general template's Made for every argument, silently where that one is a type of its own
+struct Color { f32 r = 1, g = 2; };
+template<typename T> struct Converter { using Made = void; };
+template<> struct Converter<i32> { using Made = f32; static constexpr bool same = false; static Made convert(const i32 &value) { return f32(value) + 0.5f; } };
+template<> struct Converter<Color> { using Made = f64; static constexpr bool same = true; static Made convert(const Color &value) { return f64(value.r) * 10 + value.g; } };
+template<typename F> void each(i32 which, F &&f)
+{
+  if (which == 0) f.template operator()<i32>();
+  if (which == 1) f.template operator()<Color>();
+  if (which == 2) f.template operator()<i64>();
+}
+void run(i32 which)
+{
+  each(which, [&]<typename From>() {
+    using C = Converter<From>;
+    using Made = C::Made;
+    if constexpr (!std::isVoid<Made>)
+    {
+      Made store[2] = {};
+      Made *data = reinterpret_cast<Made *>(&store[0]);
+      *data = C::convert(From());
+      data[1] = C::convert(From()) * 2;
+      std::println(sizeof(Made), " ", *data, " ", data[1], " ", C::same);
+    }
+    else
+      std::println("nothing");
+  });
+}
+template<typename From> bool sync(const std::Vector<From> &from)
+{
+  using C = Converter<From>;
+  using Made = C::Made;
+  Made store[2] = {};
+  Made *data = static_cast<Made *>(&store[0]);
+  for (const i32 i : std::Array<i32, 2>{0, 1})
+    data[i] = C::convert(from[i]);
+  std::println(store[0], " ", store[1]);
+  return true;
+}
+template<typename T> struct Table { using Made = i8; static constexpr i32 n = 1; enum { e = 1 }; struct Inner { i8 x = 1; }; };
+template<> struct Table<i32> { using Made = i32; static constexpr i32 n = 20; enum { e = 20 }; struct Inner { i32 x = 20; }; };
+template<typename T> struct Table<T *> { using Made = T; static constexpr i32 n = 300; enum { e = 300 }; struct Inner { f64 x = 300; }; };
+template<typename F> void eachOf(F &&f) { f.template operator()<i32>(); f.template operator()<f64>(); f.template operator()<i16 *>(); }
+template<typename From> void inFunction()
+{
+  using C = Table<From>;
+  using D = C;
+  using Made = C::Made;
+  using Other = D::Made;
+  std::println("plain ", sizeof(Made), " ", sizeof(Other), " ", C::n, " ", D::n, " ", i32(C::e), " ", sizeof(typename C::Inner), " ", i32(typename D::Inner().x));
+}
+i32 main()
+{
+  run(0); run(1); run(2);
+  sync<i32>({1, 2});
+  sync<Color>({Color{3, 4}, Color{5, 6}});
+  inFunction<i32>(); inFunction<f64>(); inFunction<i16 *>();
+  eachOf([]<typename From>() {
+    using C = Table<From>;
+    using D = C;
+    using Made = C::Made;
+    using Other = D::Made;
+    std::println("lambda ", sizeof(Made), " ", sizeof(Other), " ", C::n, " ", D::n, " ", i32(C::e), " ", sizeof(typename C::Inner), " ", i32(typename D::Inner().x));
+  });
+  eachOf([]<typename From>() {
+    using Made = Table<From>::Made;
+    Made m = {};
+    m = Made(100000);
+    std::println("one ", sizeof(m), " ", i64(m));
+  });
+}

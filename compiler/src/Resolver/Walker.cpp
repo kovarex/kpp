@@ -5684,10 +5684,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
       (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class)) // (`using A::x;` in a class: A's field)
   {
-    const LocalStack ofDeclaration(l.decl);
     // (through another namespace's using-declaration too, `using lib::mid::limit;` with mid's `using lib::limit;`)
-    Lookup target = impl.throughNamespaceUsing(
-      impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0), 0);
+    Lookup target = impl.throughNamespaceUsing(impl.namedByUsing(static_cast<UsingNameDecl*>(l.decl), 0), 0);
     bool noneInInstance = false;
     bool enumeratorInInstance = false;
     // Named through a class template's instance (`Holder<i32[4]>::counter`, `This::counter` in its code), a class's
@@ -6111,10 +6109,7 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
     return;
   Decl* d = l.decl;
   if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
-  {
-    const LocalStack ofDeclaration = impl.namesAround(d);
-    d = impl.lookupQualified(static_cast<UsingNameDecl*>(d)->name, impl.lexicalScopeOf(d), &ofDeclaration, 0).decl;
-  }
+    d = impl.namedByUsing(static_cast<UsingNameDecl*>(d), 0).decl;
   if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
     return; // (types, enumerators and nested classes need no `this.`: design.md 23c)
   // (`operator=(other)`: the operator's symbol; a destructor's or a conversion's name has none to give)
@@ -7253,10 +7248,13 @@ auto GlobalScope::Impl::Walker::usingQualifierIn(const UsingNameDecl* u, const T
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
   const LocalStack ofDeclaration = impl.namesAround(const_cast<UsingNameDecl*>(u));
-  const Ty* generic = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
-  if (!generic || !generic->isKnown() || !types.isDependent(generic))
+  const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
+  if (!q || !q->isKnown())
+    return nullptr;
+  if (types.isDependent(q))
+    q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, &args, toks, text}, 0);
+  else if (!impl.instanceSubstOf(u)) // (a class that a function's instance declares has that instance's types without args)
     return nullptr; // (the class a lookup without the arguments finds)
-  const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, &args, toks, text}, 0);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || !q->isKnown() || types.isDependent(q) || (q->kind != TyKind::Class && q->kind != TyKind::Lambda))
     return nullptr;
@@ -7531,8 +7529,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       }
       continue;
     }
-    const LocalStack ofDeclaration(e.decl);
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(e.decl)->name, l.foundIn, &ofDeclaration, 0);
+    Lookup target = impl.namedByUsing(static_cast<UsingNameDecl*>(e.decl), 0, l.foundIn);
     // The instance's arguments of the base the using-declaration names (Targeter<T>'s, as the instance
     // makes T), for its functions' types.
     Subst targetArgs;
@@ -7902,8 +7899,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     const Ty* owner = !l.foundIn || l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
     if (const Ty* q = usingQualifierIn(static_cast<UsingNameDecl*>(l.decl), owner))
       return memberOf(q, symbol, nullptr, token, countMissing);
-    const LocalStack ofDeclaration(l.decl);
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, l.foundIn ? l.foundIn : cls, &ofDeclaration, 0);
+    Lookup target = impl.namedByUsing(static_cast<UsingNameDecl*>(l.decl), 0, l.foundIn ? l.foundIn : cls);
     if (target.found != Found::No && target.decl)
     {
       l.decl = target.decl;
@@ -15416,8 +15412,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
         (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class))
     {
-      const LocalStack ofDeclaration(l.decl);
-      Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0);
+      Lookup target = impl.namedByUsing(static_cast<UsingNameDecl*>(l.decl), 0);
       // A namespace's object (`using lib::twice;` then `twice(4)`): the object, called as its qualified name calls it (its
       // operator(), or the function its pointer holds); until 2026-12-20 codegen's "taking the address of twice".
       if (Decl* t = target.decl; t && (t->kind == NodeKind::ClassDecl || t->kind == NodeKind::EnumDecl || t->kind == NodeKind::UsingAliasDecl ||
@@ -22673,8 +22668,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
         else
         {
           checkDeclaredOnce(l.decl, symbol, v->token); // (beside another extern of the variable: one entity)
-          locals.push(symbol, l.decl);
-          locals.items.back().token = v->token;
+          locals.push(symbol, l.decl, v->token);
         }
         // (`extern int x = 5;` in a block, which C++ refuses: until 2026-12-05 its initializer was dropped silently)
         if (v->init)
@@ -22734,7 +22728,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       break;
     case NodeKind::UsingDirectiveDecl: // `using namespace Helpers;`
       if (Scope* named = namespaceOfDirective(static_cast<UsingDirectiveDecl*>(d)); named && named->owner)
-        locals.push(LocalStack::usingDirective, named->owner);
+        locals.push(LocalStack::usingDirective, named->owner, d->token);
       break;
     case NodeKind::UsingNameDecl:
     {
@@ -22749,7 +22743,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       if (u->name.empty())
         break;
       if (Decl* target = impl.localUsingTarget(u, scope, &locals))
-        locals.push(u->name.last().symbol, target);
+        locals.push(u->name.last().symbol, target, u->token);
       else
         locals.push(u->name.last().symbol, u); // functions: the overload set it names, through the using-declaration (lookupUnqualified)
       break;

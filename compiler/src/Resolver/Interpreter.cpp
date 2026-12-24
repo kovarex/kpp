@@ -1341,7 +1341,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       Scope* foundIn = d && d->parent ? d->parent->ownScope : nullptr;
       const Ty* object = m->base && (!d || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::EnumeratorDecl) ? constObjectType(m->base, ctx, m->op == P::Arrow) : nullptr;
       if (!d && object)
-        if (Lookup l = constMemberNamed(object, m->member.parts[0].symbol, depth); l.found != Found::No) // (`object.N`: a member, never the template's N)
+        if (Lookup l = instanceMember(object, m->member.parts[0].symbol, depth); l.found != Found::No) // (`object.N`: a member, never the template's N)
         {
           d = l.decl;
           foundIn = l.foundIn;
@@ -4142,7 +4142,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   // (`a.operator<(b)`: an operator by its symbol, functionSymbol's; until 2026-12-01 by the part's, none, "cannot evaluate yet")
   if (!s)
     return std::nullopt;
-  if (!qualified && (l = constMemberNamed(object, functionSymbol(m->member), depth)).found == Found::No)
+  if (!qualified && (l = instanceMember(object, functionSymbol(m->member), depth)).found == Found::No)
     return std::nullopt;
   if (!qualified && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)))
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, returnPlace); // `this->hasher(key)`: a member object's operator()
@@ -4389,9 +4389,10 @@ auto GlobalScope::Impl::constQualifierPath(const Ty*& objectType, const Qualifie
 auto GlobalScope::Impl::constMembersNamed(const Ty* t, uint32_t symbol, Subst& subst, int depth, bool templates) -> std::vector<FunctionDecl*>
 {
   std::vector<FunctionDecl*> out;
-  Scope* s = classScopeOf(t);
-  Lookup l;
-  if (!s || !lookupInScope(s, symbol, l, depth + 1))
+  // (Until 2026-12-23 a static lookup's: an operator called in a constant on a class derived from a template that derives from a
+  // specialization was the general template's.)
+  Lookup l = instanceMember(t, symbol, depth);
+  if (l.found == Found::No)
     return out;
   subst = memberSubst(types.unqualified(types.stripRef(t)), l.foundIn, depth + 1);
   if (l.overloads)
@@ -8851,17 +8852,6 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   return constRunInherited(ctor, inheritedFrom, t, args, chosenTypes, depth, places, categories, target);
 }
 
-auto GlobalScope::Impl::constMemberNamed(const Ty* object, uint32_t symbol, int depth) -> Lookup
-{
-  Lookup l;
-  if (Scope* s = classScopeOf(object))
-  {
-    lookupMember(s, symbol, l, depth + 1);
-    lookupThroughBaseInstances(object, symbol, l, depth + 1);
-  }
-  return l;
-}
-
 auto GlobalScope::Impl::constBraceList(BraceInitExpr* b, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places,
                                        std::vector<uint8_t>* categories, const ConstParameters* parameters) -> std::optional<ConstValue>
 {
@@ -10869,8 +10859,7 @@ auto GlobalScope::Impl::constMemberPointerRead(BinaryExpr* b, const TypeContext&
 
 auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object, uint32_t symbol, const ConstPlace& at, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
-  Scope* cls = classScopeOf(range.type);
-  if (Lookup begin, end; cls && lookupInScope(cls, symBegin, begin, depth + 1) && lookupInScope(cls, symEnd, end, depth + 1))
+  if (instanceMember(range.type, symBegin, depth).found != Found::No && instanceMember(range.type, symEnd, depth).found != Found::No)
   {
     Subst subst;
     bool ambiguous = false;
@@ -13288,10 +13277,7 @@ auto GlobalScope::Impl::constFieldNamed(Decl* resolved, const QualifiedName& nam
   }
   if (!name.alone() || name.parts[0].hasTemplateArgs)
     return nullptr;
-  Scope* s = objectType ? classScopeOf(objectType) : nullptr;
-  Lookup l;
-  if (!s || !lookupInScope(s, name.parts[0].symbol, l, 1))
-    return nullptr;
+  const Lookup l = objectType ? instanceMember(objectType, name.parts[0].symbol, 0) : Lookup{};
   return l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)) ? l.decl : nullptr;
 }
 
@@ -14827,9 +14813,8 @@ auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int dep
 auto GlobalScope::Impl::constOperatorCall(const ConstValue& object, const ConstOperand& operand, uint32_t name, Span<Expr*> args, const TypeContext& ctx, int depth,
                                            const Ty* objectType) -> std::optional<ConstValue>
 {
-  Scope* s = classScopeOf(object.type);
-  Lookup l;
-  if (!s || !lookupInScope(s, name, l, depth + 1))
+  Lookup l = instanceMember(object.type, name, depth);
+  if (l.found == Found::No)
     return std::nullopt;
   // The arguments where they are, a prvalue's as a temporary of the full expression, destroyed at
   // its end (`names[String("b")]`'s heap block was never freed), a class object's lvalue typed as one.

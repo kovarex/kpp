@@ -617,8 +617,7 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
     return ++lookupCuts, nullptr;
   targetsLookedUp.push_back(u);
-  const LocalStack ofDeclaration = namesAround(u);
-  Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
+  Lookup l = namedByUsing(u, depth + 1);
   targetsLookedUp.pop_back();
   return l.decl && l.decl->kind == NodeKind::EnumeratorDecl ? l.decl : nullptr;
 }
@@ -629,27 +628,49 @@ auto GlobalScope::Impl::collectLambdaBodyAliases(Decl* context, uint32_t at, Loc
     return;
   LambdaExpr* l = static_cast<ClassDecl*>(context)->lambda;
   if (l && l->body && l->body->token < at)
+  {
+    pushLambdaNames(l, out, false);
     collectVisibleLocalAliases(l->body, at, out);
+  }
 }
 
-auto GlobalScope::Impl::initializerLambdaBody(FunctionDecl* f, uint32_t at) -> Stmt*
+auto GlobalScope::Impl::pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables) -> void
+{
+  for (Decl* p : l->templateParams)
+    out.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (!variables)
+    return;
+  for (const LambdaCapture& capture : l->captures)
+    if (capture.decl)
+      out.push(capture.symbol, capture.decl);
+  for (Decl* p : l->params)
+    if (p && p->kind == NodeKind::ParamDecl)
+      out.push(static_cast<ParamDecl*>(p)->name, p);
+}
+
+auto GlobalScope::Impl::initializerLambda(FunctionDecl* f, uint32_t at) -> LambdaExpr*
 {
   if (!f || f->ctorInits.empty() || (f->body && f->body->token <= at))
     return nullptr;
-  Stmt* found = nullptr;
+  LambdaExpr* found = nullptr;
   for (const FunctionDecl::CtorInit& init : f->ctorInits)
     for (Expr* a : init.args)
       forEachLambda(a, [&](LambdaExpr* l)
       {
         if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
-          found = l->body;
+          found = l;
       });
   return found;
 }
 
-auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element) -> void
+auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element, bool variables) -> bool
 {
-  collectVisibleLocalAliases(initializerLambdaBody(f, at), at, out, 0, element);
+  LambdaExpr* l = initializerLambda(f, at);
+  if (!l)
+    return false;
+  pushLambdaNames(l, out, variables);
+  collectVisibleLocalAliases(l->body, at, out, 0, element, variables);
+  return true;
 }
 
 auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals) -> void
@@ -662,7 +683,7 @@ auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, Local
     return;
   for (Decl* en : enumeratorsRead(static_cast<EnumDecl*>(e))) // (what its names find is no lookup that records them)
     if (en->kind == NodeKind::EnumeratorDecl)
-      locals.push(static_cast<EnumeratorDecl*>(en)->name, en);
+      locals.push(static_cast<EnumeratorDecl*>(en)->name, en, u->token);
 }
 
 auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
@@ -688,12 +709,12 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
   else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
   {
     if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
-      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
+      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target, d->token); // `using Graphics::Architecture;`
   }
   else if (d->kind == NodeKind::UsingDirectiveDecl)
   {
     if (Scope* named = namespaceNamed(static_cast<UsingDirectiveDecl*>(d)->name, lexicalScopeOf(d), &out, 0); named && named->owner)
-      out.push(LocalStack::usingDirective, named->owner); // `using namespace Verse;`, as the walk has it
+      out.push(LocalStack::usingDirective, named->owner, d->token); // `using namespace Verse;`, as the walk has it
   }
 }
 
@@ -727,7 +748,9 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
   // what it declares before `at` is seen there too, after what is declared around the lambda, as a function's body
   // declares it (its classes indexed with the body: indexLocalTypes). Until 2026-12-01 none was, so `Box box;` in a
   // lambda whose body declares `struct Box` was of the program's Box, which the lookup found instead, silently: its
-  // layout, its members and their default initializers (a lambda's aliases had the walk's own, convertType).
+  // layout, its members and their default initializers (a lambda's aliases had the walk's own, convertType). After the lambda's
+  // own template parameters: until 2026-12-23 none were seen, and in `[]<typename T>() { using C = Traits<T>; using Made =
+  // C::Made; Made x; }` x had the general Traits's Made for every T, silently (Cycles' AttributeConverter).
   auto lambdaBodies = [&](Node* e)
   {
     if (e && e->kind == NodeKind::VariableDecl)
@@ -737,6 +760,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
       {
+        pushLambdaNames(l, out, variables);
         inner(l->body);
         found = true;
       }
@@ -915,14 +939,17 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
       continue;
     auto* f = static_cast<FunctionDecl*>(chain[i]);
     const Decl* nested = i > 0 ? chain[i - 1] : d; // the declaration in f's body that holds d
-    Stmt* body = f->body && f->body->token <= nested->token ? f->body : initializerLambdaBody(f, nested->token);
-    if (!body || (f->endToken && nested->token >= f->endToken))
+    const bool ofBody = f->body && f->body->token <= nested->token;
+    if ((f->endToken && nested->token >= f->endToken) || (!ofBody && !initializerLambda(f, nested->token)))
       continue; // (a lambda's in a default argument)
     inBody = true;
     for (Decl* p : f->params)
       if (p && p->kind == NodeKind::ParamDecl)
         out.push(static_cast<ParamDecl*>(p)->name, p);
-    collectVisibleLocalAliases(body, nested->token, out, 0, element, true);
+    if (ofBody)
+      collectVisibleLocalAliases(f->body, nested->token, out, 0, element, true);
+    else
+      collectInitializerLambdaAliases(f, nested->token, out, element, true);
     for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
       frame(chain[j]);
   }
