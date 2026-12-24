@@ -1,0 +1,79 @@
+// spec: braces assigned to an object at compile time are what they are at run time: the operator= that takes them runs, and where that is the implicit one, the braces make a temporary of the class, whose members the members' own operator= take, and which is destroyed ([expr.assign] 8)
+// found by the compile-time half of library/strings_made_from_and_assigned_a_braced_list: `text = {};` was no constant ("memory is never freed"), and `two = {a, b};` of a struct wrote the new object over the old one, no operator= or destructor of a member run, so a count of them was wrong without a word
+struct Counted
+{
+  int *count = nullptr;
+  constexpr Counted() {}
+  implicit constexpr Counted(int *given) : count(given) { ++*this.count; }
+  implicit constexpr Counted(const Counted &other) : count(other.count) { if (this.count) ++*this.count; }
+  constexpr Counted &operator=(const Counted &other)
+  {
+    if (other.count)
+      ++*other.count;
+    if (this.count)
+      --*this.count;
+    this.count = other.count;
+    return this;
+  }
+  constexpr ~Counted() { if (this.count) --*this.count; }
+};
+
+struct Two
+{
+  Counted a, b;
+};
+
+struct Entry
+{
+  std::String name = "none";
+  std::Vector<std::String> parts;
+};
+
+// An operator= of the class's own.
+constexpr int own()
+{
+  int n = 0, m = 0;
+  Counted c(&n);
+  c = {&m};
+  int result = n * 10 + m;
+  c = {};
+  return result * 100 + n * 10 + m;
+}
+
+// The implicit one, which runs its members'.
+constexpr int members()
+{
+  int n = 0, m = 0;
+  Two two{Counted(&n), Counted(&n)};
+  two = {Counted(&m), Counted(&n)};
+  int result = n * 10 + m;
+  two = {&m, &m};
+  result = result * 100 + n * 10 + m;
+  two = {};
+  return result * 100 + n * 10 + m;
+}
+
+constexpr usize entries()
+{
+  Entry entry;
+  entry.name = "a name that is too long for the string's own room";
+  entry = {};
+  usize result = entry.name.size() * 10 + entry.parts.size();
+  entry = {"ab", {"c", "d"}};
+  result = result * 100 + entry.name.size() * 10 + entry.parts.size();
+  Entry others[2];
+  others[1] = {"abc", {}};
+  others[0] = others[1];
+  others[1] = {};
+  return result * 100 + others[0].name.size() * 10 + others[1].name.size();
+}
+
+static_assert(own() == 100);
+static_assert(members() == 110200);
+static_assert(entries() == 402234);
+
+int main()
+{
+  std::println(own(), " ", members(), " ", entries());
+  return 0;
+}
