@@ -1,0 +1,11 @@
+namespace mesh
+{
+  template<typename T> i32 kind(const T) { return 1; }
+  template<> i32 kind<bool>(const bool) { return 2; }
+  template<typename T> i32 only(const T) { return 3; }
+  template<> i32 only<f64>(const f64) { return 4; }
+  template<typename T> i32 wide(const T) { return 5; }
+  i32 useProgram() { return kind(1) * 1000 + kind(true) * 100 + only(1) * 10 + only(1.5); }
+}
+template<typename T> i32 count(T) { return 1; }
+i32 useCount(f64 v) { return count(v); }

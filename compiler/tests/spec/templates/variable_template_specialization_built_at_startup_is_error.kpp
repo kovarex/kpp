@@ -3,7 +3,7 @@
 // error: variable_template_specialization_built_at_startup_is_error.kpp:33: error: codegen does not support a variable template built at startup (counter) yet
 // error: variable_template_specialization_built_at_startup_is_error.kpp:34: error: codegen does not support a variable template built at startup (LIMIT) yet
 // error: variable_template_specialization_built_at_startup_is_error.kpp:35: error: codegen does not support a variable template built at startup (object) yet
-// error: variable_template_specialization_built_at_startup_is_error.kpp:36: error: codegen does not support a variable template built at startup (held) yet
+// error: variable_template_specialization_built_at_startup_is_error.kpp:36: error: codegen does not support a variable template built at startup (Holder::held) yet
 i32 note(const char* name)
 {
   std::println(name);

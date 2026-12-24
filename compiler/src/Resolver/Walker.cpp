@@ -12772,6 +12772,18 @@ auto GlobalScope::Impl::Walker::kppSpelling(const Ty* t, int depth) -> std::stri
   }
 }
 
+auto GlobalScope::Impl::Walker::kppEnumeratorSpelling(const Ty* type, int64_t value, int depth) -> std::string
+{
+  std::string enumeration = kppSpelling(types.unqualified(type), depth + 1);
+  if (enumeration.empty())
+    return {};
+  const Subst of = impl.substFor(type); // (of a class template's instance)
+  for (Decl* d : static_cast<EnumDecl*>(type->decl)->enumerators)
+    if (std::optional<int64_t> v = d->kind == NodeKind::EnumeratorDecl ? impl.constOfDecl(d, ctx(), 0, &of) : std::nullopt; v && *v == value)
+      return enumeration + "::" + std::string(symbols.name(static_cast<EnumeratorDecl*>(d)->name));
+  return enumeration + "(" + std::to_string(value) + ")"; // (flags joined, a value of no enumerator)
+}
+
 auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth) -> std::string
 {
   if (!d || depth > 8 || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
@@ -12879,7 +12891,9 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     {
       if (a->inner && a->inner->kind == TyKind::Float)
         return {}; // (a float's value is its bits, which no number written says: `V<0.5>` was `V<4602678819172646912>`)
-      if (a->inner && a->inner->kind == TyKind::Bool)
+      if (a->inner && a->inner->kind == TyKind::Enum)
+        arg = kppEnumeratorSpelling(a->inner, a->value, depth);
+      else if (a->inner && a->inner->kind == TyKind::Bool)
         arg = a->value ? "true" : "false";
       else if (a->inner && a->inner->kind == TyKind::Int && a->inner->isUnsigned)
       {
@@ -22242,6 +22256,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // was written in: `value()` called the global namespace's value, silently, where C++ calls a::value.
         scope = v->parent->ownScope;
       }
+      else if (member && !v->name.parts.empty() && v->name.last().hasTemplateArgs && v->parent->ownScope)
+        scope = v->parent->ownScope; // (a specialization of a static data member template outside its class: finishIndex made its name the member's)
       declaredTypes += member;
       walkType(v->type);
       declaredTypes -= member;
@@ -24133,18 +24149,25 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     }
     case NodeKind::LiteralExpr: return record(e, typeOfLiteral(static_cast<LiteralExpr*>(e)));
     case NodeKind::ThisExpr:
-      // A static or a friend function's body has no object: `this` there is an error ([expr.prim.this] 3), never the
+      // A static, a friend or a free function's body has no object: `this` there is an error ([expr.prim.this] 3), never the
       // code generator's "a member used outside a method" or "this sizeof".
-      if (!thisType && bodyOf && (bodyOf->flags & (DF_Static | DF_Friend)) && file && !probing && !substituting)
-        impl.reportCheckerError(file, e->token, "`this` in " + std::string(symbols.name(bodyOf->name.last().symbol)) + ", a " +
-                                                    ((bodyOf->flags & DF_Friend) ? "friend" : "static member") +
-                                                    " function, which has no object: name the object, or a data member in an "
-                                                    "unevaluated operand by its class (`sizeof This::x`)");
-      // Nor has a default argument ([dcl.fct.default] 8). Until 2026-12-23 it was the object of the function that calls,
-      // whatever its class: `i32 scaled(i32 by = this.scale)` of Box called in a member function of Room read a Room, silently.
-      else if (!thisType && inDefaultArgument && file && !probing && !substituting)
-        impl.reportCheckerError(file, e->token, "`this` in a default argument, which each call evaluates, where `this` is the caller's own object or none "
-                                                "([dcl.fct.default] 8): give the value in an overload without this parameter");
+      if (!thisType && file && !probing && !substituting)
+      {
+        const bool named = bodyOf && !bodyOf->name.empty(), friendFunction = named && (bodyOf->flags & DF_Friend);
+        const bool member = named && impl.owningClassOf(bodyOf);
+        if (friendFunction || (member && (bodyOf->flags & DF_Static)))
+          impl.reportCheckerError(file, e->token, "`this` in " + impl.namePartText(bodyOf->name.last()) + ", a " + (friendFunction ? "friend" : "static member") +
+                                                      " function, which has no object: name the object, or a data member in an "
+                                                      "unevaluated operand by its class (`sizeof This::x`)");
+        // Nor has a default argument ([dcl.fct.default] 8). Until 2026-12-23 it was the object of the function that calls,
+        // whatever its class: `i32 scaled(i32 by = this.scale)` of Box called in a member function of Room read a Room, silently.
+        else if (inDefaultArgument)
+          impl.reportCheckerError(file, e->token, "`this` in a default argument, which each call evaluates, where `this` is the caller's own object or none "
+                                                  "([dcl.fct.default] 8): give the value in an overload without this parameter");
+        else if (named && !member && !bodyOf->name.qualified() && !(bodyOf->parent && bodyOf->parent->kind == NodeKind::EnumDecl))
+          impl.reportCheckerError(file, e->token, bodyOf->testCode == 2 ? "`this` in a test without a fixture, which has no object"
+                                                                        : "`this` in " + impl.namePartText(bodyOf->name.last()) + ", a member of no class, which has no object");
+      }
       return record(e, thisType ? thisType : unknown(Why::Unsupported));
     case NodeKind::HeldExpr:
     {
