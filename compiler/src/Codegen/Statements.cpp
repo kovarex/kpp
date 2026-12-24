@@ -1329,7 +1329,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
           keptOnReturn = sretAddr;
         }
         else if (returnedLocalObject(r->value))
-          moveConstruct(sretAddr, lvalue(r->value), currentReturn, s); // `return result;`: the local is moved, as in C++
+          constructFromLocal(sretAddr, r->value, currentReturn, s); // `return result;`: the local is moved, as in C++
         else if (const Ty* local = localObjectOfOtherClass(r->value); local && returnTakesRvalue(local, s))
         {
           // `return obj;` with obj a local of another class (UniquePtr<Derived> returned as
@@ -1720,7 +1720,8 @@ auto codegen::Emitter::elementIsOfVariable(const Ty* elementTy, const Ty* vt, No
   const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
   if (element != variable && !(isClass(element) && isClass(variable) && sameClass(element, variable, at)))
     return elementIsOwnerRead(elementTy, vt);
-  return vt->isReference() || !(isLambda(variable) || templateTakesObjectOf(vt, elementTy, at, true));
+  TemplateArgs args;
+  return vt->isReference() || !(isLambda(variable) || constructorTakingObject(vt, elementTy, at, true, args));
 }
 
 auto codegen::Emitter::variableRefersToElement(const Ty* elementTy, const Ty* vt, Node* at) -> bool
@@ -1770,10 +1771,10 @@ auto codegen::Emitter::declareLoopVariable(VariableDecl* v, const std::string& i
         slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
       else
         append(allocas, "  ", slot, " = alloca ", llType(vt, v), alignSuffix(vt, variableAlignment(v, typingContext(), v), v), "\n");
-      if (isClass(vt))
-        copyConstruct(slot, element, vt, v);
+      if (isAggregate(vt))
+        constructFrom(slot, element, vt, GlobalScope::givenAs(elementTy), v);
       else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
-        transferArray(slot, element, array, v, false, false); // (`for (auto [u, w] : pairs)` over arrays, [dcl.struct.bind] 1)
+        transferArray(slot, element, array, v, GlobalScope::givenAs(elementTy), false); // (`for (auto [u, w] : pairs)` over arrays, [dcl.struct.bind] 1)
       else
         store(load(element, elementTy, v), slot, vt, v);
       locals[v] = {slot, vt, false, scopes.size()};
@@ -1878,7 +1879,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     if (canonicalClass(begin.ty, f) != in)
       baseAddress(begin.ty, in, begin.text, thisArg, f);
     // (a comparison taking the iterator by value gets a copy of the end, its own: argumentCopy)
-    std::string endArg = "ptr " + (isClass(end.ty) && compareSig.paramTys.size() > 1 ? argumentCopy(compareSig.paramTys[1], end.text, f) : end.text);
+    std::string endArg = "ptr " + (isClass(end.ty) && compareSig.paramTys.size() > 1 ? argumentCopy(compareSig.paramTys[1], end.text, f, Given::Lvalue) : end.text);
     if (!isClass(end.ty) && compareSig.paramTys.size() > 1 && compareSig.paramTys[1])
     {
       const Ty* pt = compareSig.paramTys[1];

@@ -191,6 +191,25 @@
     std::string callerLocation(const Ty* pt, Node* at);
     // The same for the call whose default arguments are being emitted (callerSiteAt), from its own file.
     std::string callerSiteLocation(const Ty* pt);
+    // Around a default argument, written in `file`, of the call at `at`: `caller` in it, and in the defaults of the calls in it,
+    // is that call's location, the outermost one's where that call is in a default argument itself. What it reports is of its
+    // own file.
+    struct DefaultArgumentScope
+    {
+      DefaultArgumentScope(Emitter& e, Node* at, ParsedFile* file) : siteAt(e.callerSiteAt), siteFile(e.callerSiteFile), fileNow(e.currentFile)
+      {
+        if (!e.callerSiteAt)
+        {
+          e.callerSiteAt = at;
+          e.callerSiteFile = e.currentFile;
+        }
+        e.currentFile = file;
+      }
+
+      Restore<Node*> siteAt;
+      Restore<ParsedFile*> siteFile;
+      Restore<ParsedFile*> fileNow;
+    };
     void noteTestCall(FunctionDecl* f, const TemplateArgs& args, Node* at);
     std::string holdTestCall(const FunctionDecl* f);
     void releaseTestCall(const std::string& held);

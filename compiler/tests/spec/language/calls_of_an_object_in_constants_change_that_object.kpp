@@ -1,0 +1,144 @@
+// spec: in a constant expression, as in the program, a call of an object changes the object the expression names, whichever way it names it (through a pointer, an element, a call's reference result, a conditional, a cast), and evaluates it once ([expr.call] 1, [over.call.object])
+// factorio: none; until 2026-12-22 a call of any object but one named by itself changed a copy of it, silently
+struct Counter
+{
+  constexpr i32 operator()() { return ++this.count; }
+  constexpr i32 operator()(i32 step) { return this.count = this.count + step; }
+  constexpr i32 operator()() const { return this.count * 1000; }
+
+  constexpr i32 twice()
+  {
+    this();
+    return this();
+  }
+
+  i32 count = 0;
+};
+
+struct Qualified
+{
+  constexpr i32 operator()() & { return this.count = this.count + 1; }
+  constexpr i32 operator()() && { return this.count = this.count + 10; }
+
+  i32 count = 0;
+};
+
+struct Holder
+{
+  constexpr Counter& get()
+  {
+    ++this.asked;
+    return this.counter;
+  }
+
+  constexpr const Counter& fixed()
+  {
+    ++this.asked;
+    return this.counter;
+  }
+
+  constexpr i32 inside() { return this.counter() * 10 + (*this.pointer)(); }
+
+  Counter counter;
+  Counter* pointer = nullptr;
+  i32 asked = 0;
+};
+
+constexpr i32 made(i32 way)
+{
+  Counter one;
+  Counter several[3];
+  Counter* pointer = &one;
+  Holder holder{.pointer = &one};
+  i32 at = 0;
+  i32 result = 0;
+  switch (way)
+  {
+    case 0:
+      (*pointer)();
+      result = (*pointer)();
+    case 1:
+      several[at++]();
+      several[at++](5);
+      result = several[1]();
+    case 2:
+      holder.get()();
+      holder.get()(5);
+      result = holder.fixed()();
+    case 3:
+      Counter* it = &several[0];
+      (*it++)();
+      (*it++)();
+      (*it)();
+    case 4:
+      (at++ == 0 ? one : several[0])();
+      (at++ == 0 ? one : several[0])();
+    case 5:
+      (one)();
+      ((++at, one))();
+      static_cast<Counter&>(one)();
+    case 6:
+      Qualified qualified;
+      qualified();
+      std::move(qualified)();
+      result = qualified.count * 100 + Qualified{5}();
+    case 7:
+      result = holder.inside() * 100;
+      result = result + one.twice();
+    case 8:
+      Counter grid[2][2];
+      grid[1][0]();
+      (grid[1])[0]();
+      result = grid[1][0].count * 10 + grid[0][0].count;
+    case 9:
+      auto f = [count = 0]() mutable { return ++count; };
+      auto* closure = &f;
+      auto& reference = f;
+      decltype(f) closures[2] = {f, f};
+      (*closure)();
+      reference();
+      closures[1]();
+      result = f() * 100 + closures[1]() * 10 + closures[0]();
+    case 10:
+      std::Vector<Counter> list(3);
+      list[1]();
+      list.back()();
+      (*list.begin())(4);
+      result = list[0].count * 100 + list[1].count * 10 + list[2].count;
+    case 11:
+      std::Optional<Counter> maybe = Counter();
+      (*maybe)();
+      maybe.value()();
+      std::UniquePtr<Counter> owned = std::makeUnique<Counter>();
+      (*owned)();
+      result = maybe->count * 10 + owned->count;
+    case 12:
+      auto choose = [&one]() -> Counter& { return one; };
+      choose()();
+      choose()(5);
+    default:
+      auto [first, second] = std::Pair<Counter, i32>(Counter(), 1);
+      first();
+      first();
+      result = first.count + second;
+  }
+  for (i32 number : {one.count, several[0].count, several[1].count, several[2].count, holder.counter.count, holder.asked, at})
+    result = (result * 7 + number) % 1000003;
+  return result;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 14>());
+  return 0;
+}

@@ -170,6 +170,11 @@
       std::vector<uint32_t> inits; // scopeInits at the goto
       Node* at = nullptr;
     };
+    // The call whose default arguments are being emitted, the outermost one through nested defaults (Unreal's
+    // `FSourceLocation::Current(Impl = FSourceLocationImpl::current())`, as C++ has it): `caller` in them is its location.
+    // Not that of a call in the body of a lambda in them, a function of its own.
+    Node* callerSiteAt = nullptr;
+    ParsedFile* callerSiteFile = nullptr;
     // The operator expression whose result initializes an object, and that object: its operator
     // function's result is built there (initializeFrom; operatorResult gives it to the call).
     const Node* inPlaceOperator = nullptr;

@@ -1,0 +1,106 @@
+// spec: an implicit copy or move constructor is deleted where a part cannot be copied or moved from the implicit copy constructor ([class.copy.ctor] 10): a member of an anonymous struct or union, a base, an element of an array, a member that this configuration has (design.md 19), and one whose copy constructor is protected in a class that is no base
+// factorio: none; until 2026-12-22 a member of an anonymous struct and a protected copy constructor counted for nothing, silently
+struct Fixed
+{
+  Fixed() = default;
+  Fixed(const Fixed&) = delete;
+
+  i32 number = 0;
+};
+
+struct FromLvalue
+{
+  FromLvalue() = default;
+  FromLvalue(FromLvalue& other) : number(other.number) {}
+
+  i32 number = 0;
+};
+
+class Guarded
+{
+public:
+  Guarded() = default;
+
+  i32 number = 0;
+
+protected:
+  Guarded(const Guarded&) = default;
+};
+
+struct Plain
+{
+  i32 number = 0;
+};
+
+struct InAnonymous
+{
+  i32 before = 0;
+  struct
+  {
+    i32 inner = 0;
+    Fixed fixed;
+  };
+};
+
+struct PlainInAnonymous
+{
+  struct
+  {
+    Plain plain;
+  };
+};
+
+struct FromLvalueInAnonymous
+{
+  struct
+  {
+    FromLvalue part;
+  };
+};
+
+struct WithGuarded
+{
+  Guarded guarded;
+};
+
+struct OfGuarded : Guarded
+{
+};
+
+struct Row
+{
+  Fixed row[2];
+};
+
+struct Configured
+{
+  when (config::tests || !config::tests) Fixed there;
+  Plain plain;
+};
+
+struct NotConfigured
+{
+  when (config::tests && !config::tests) Fixed never;
+  Plain plain;
+};
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", std::isCopyConstructible<T>, " ", std::isConstructible<T, T&>, " ", std::isMoveConstructible<T>, " ",
+               std::isTriviallyCopyConstructible<T>);
+}
+
+i32 main()
+{
+  show<Plain>("plain");
+  show<InAnonymous>("in an anonymous struct");
+  show<PlainInAnonymous>("plain in an anonymous struct");
+  show<FromLvalueInAnonymous>("copied from no const object, in an anonymous struct");
+  show<WithGuarded>("a protected copy constructor's class");
+  show<OfGuarded>("derived from it");
+  show<Row>("an array");
+  show<Configured>("a member there");
+  show<NotConfigured>("a member not there");
+  return 0;
+}

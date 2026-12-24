@@ -1,0 +1,149 @@
+// spec: a reference member of an aggregate refers to the object it is given in a constant expression as in the program, whether the aggregate is made with braces, by its members' names, in parentheses, inside another one, of a pack's elements or by an inherited constructor: that object's changes are seen through it and a write through it changes the object ([dcl.init.aggr] 4, [dcl.init.general] 16.6.2.2)
+// factorio: none; until 2026-12-22 only one made with braces by position did, the others kept a copy, silently
+struct Counter
+{
+  constexpr Counter(i32 count) : count(count) {}
+
+  i32 count = 0;
+};
+
+template<typename T>
+struct Owner
+{
+  T reference;
+};
+
+template<typename T>
+struct Outer
+{
+  i32 first = 0;
+  Owner<T> owner;
+  i32 last = 4;
+};
+
+template<typename T>
+struct Constructed
+{
+  constexpr Constructed(T given) : reference(given) {}
+
+  T reference;
+};
+
+template<typename T>
+struct Inherited : Constructed<T>
+{
+  using Constructed<T>::Constructed;
+};
+
+template<typename T>
+struct Around
+{
+  constexpr Around(T given) : owner{.reference = given} {}
+
+  Owner<T> owner;
+};
+
+template<typename T>
+constexpr T inBraces(auto&&... given) { return T{std::forward<decltype(given)>(given)...}; }
+template<typename T>
+constexpr T inParentheses(auto&&... given) { return T(std::forward<decltype(given)>(given)...); }
+template<typename T>
+constexpr Owner<T> byName(T given) { return Owner<T>{.reference = given}; }
+constexpr void change(Counter& counter) { counter.count = counter.count * 3 + 1; }
+constexpr void change(i32& number) { number = number * 3 + 1; }
+constexpr i32 value(const Counter& counter) { return counter.count; }
+constexpr i32 value(const i32& number) { return number; }
+
+// changes it through the member, then the object itself, and reads both
+template<typename T>
+constexpr i32 used(T& reference, T& object)
+{
+  change(reference);
+  i32 result = value(object);
+  change(object);
+  return (result * 100 + value(reference)) * 10 + (&reference == &object ? 1 : 0);
+}
+
+template<typename T>
+constexpr i32 made(i32 way, T& object)
+{
+  switch (way)
+  {
+    case 0:
+      Owner<T&> owner{object};
+      return used(owner.reference, object);
+    case 1:
+      Owner<T&> owner{.reference = object};
+      return used(owner.reference, object);
+    case 2:
+      Owner<T&> owner(object);
+      return used(owner.reference, object);
+    case 3:
+      auto owner = byName<T&>(object);
+      return used(owner.reference, object);
+    case 4:
+      Outer<T&> outer{.first = 1, .owner = {.reference = object}};
+      return used(outer.owner.reference, object);
+    case 5:
+      Outer<T&> outer(1, Owner<T&>(object));
+      return used(outer.owner.reference, object);
+    case 6:
+      Owner<T&> owners[2] = {Owner<T&>(object), {.reference = object}};
+      const i32 result = used(owners[0].reference, object);
+      return result * 7 + used(owners[1].reference, object);
+    case 7:
+      auto owner = inBraces<Owner<T&>>(object);
+      return used(owner.reference, object);
+    case 8:
+      auto owner = inParentheses<Owner<T&>>(object);
+      return used(owner.reference, object);
+    case 9:
+      auto outer = inBraces<Outer<T&>>(1, object);
+      return used(outer.owner.reference, object);
+    case 10:
+      auto* owner = new Owner<T&>(object);
+      const i32 result = used(owner->reference, object);
+      delete owner;
+      return result;
+    case 11:
+      std::Vector<Owner<T&>> owners;
+      owners.emplace_back(object);
+      return used(owners[0].reference, object);
+    case 12:
+      Inherited<T&> inherited(object);
+      return used(inherited.reference, object);
+    case 13:
+      Around<T&> around(object);
+      Around<T&> copy = around;
+      return used(copy.owner.reference, object);
+    default:
+      Owner<const T&> owner(object);
+      change(object);
+      return value(owner.reference);
+  }
+}
+
+constexpr i32 madeOf(i32 way)
+{
+  Counter counter(5);
+  Counter several[2] = {Counter(6), Counter(7)};
+  i32 number = 8;
+  const i32 result = made(way, counter) + made(way, several[1]) * 3 + made(way, number) * 5;
+  return result % 100003 * 7 + counter.count + several[1].count + number;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = madeOf(way);
+  std::println(way, " ", CONSTANT, " ", madeOf(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 15>());
+  return 0;
+}
