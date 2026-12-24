@@ -368,11 +368,16 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   return size > llvmSize ? size - offset : 0;
 }
 
-auto codegen::Emitter::variableAlignment(VariableDecl* v, Decl* context, Node* at) -> uint64_t
+auto codegen::Emitter::variableAlignment(VariableDecl* v, const Ty* t, Decl* context, Node* at) -> uint64_t
 {
-  if (!v || !v->alignment)
-    return 0;
-  return alignmentValue(v->alignment, context, currentArgs ? *currentArgs : TemplateArgs{}, sym(v->name.last().symbol), at);
+  if (v && v->alignment)
+    return alignmentValue(v->alignment, context, currentArgs ? *currentArgs : TemplateArgs{}, sym(v->name.last().symbol), at);
+  // x86-64's ABI aligns an array variable of 16 bytes or more to 16, whatever its type asks for (3.1.2), and clang does so
+  // for Windows too: code that reads `f32 v[4]` through an __m128* counts on it, and C that clang compiled where it reads a
+  // global array it only declares. Until 2026-12-23 such a variable had its elements' alignment, and debug code that read
+  // it so crashed where the stack gave it 8 (Blender's linearrgb_to_srgb_v3_v3).
+  t = types.unqualified(t);
+  return !sh.target.arm64() && t->kind == TyKind::Array && sizeOf(t, at) >= 16 ? 16 : 0;
 }
 
 auto codegen::Emitter::declaredOnly(const Ty* t) -> bool

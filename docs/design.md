@@ -4449,19 +4449,20 @@ compiler bug at the class (Emitter::checkFrontLayouts), so the two copies of the
 change to one is made in the other.
 
 *alignas* on a class, a data member, a global, a static or a local, as C++. LLVM aligns a struct field only to its
-type's ABI alignment, so where alignas asks for more (on the class, on a member, or a member's class has it) the
-padding C++ puts before such a member, and at the end of the class, is written out as `[n x i8]` fields, and the
-class keeps the size and the alignment sizeof and alignof give; an object of such a class, and a variable with its
-own alignas, gets an explicit `align` (its alloca, its global). A union's storage is integers of its alignment up to
-i128, so a member aligned to more makes the union over-aligned the same way. The heap is malloc's 16 bytes; `new` of
-a type aligned to more (C++17's aligned allocation) takes a block of its alignment, _aligned_malloc on Windows and
-aligned_alloc elsewhere, and delete, a delete through a virtual destructor (the class's deleter) and the unwinding of
-a throwing constructor give it back by _aligned_free or free; new[] of one too, with a cookie of the element's
-alignment before elements that have a destructor, as clang's. In a program with allocation functions of its own
-they are the global ones taking a std::align_val_t after the size, the library's (allocateBytes and freeBytes) or the
-program's (see "Allocation functions"). The library's containers take the blocks and nodes of such elements the same
-way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any element's size and alignment, is
-allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
+type's ABI alignment, so where alignas asks for more (on the class, on a member, or a member's class has it) the padding
+C++ puts before such a member, and at the end of the class, is written out as `[n x i8]` fields, and the class keeps the
+size and the alignment sizeof and alignof give; an object of such a class, and a variable with its own alignas, gets an
+explicit `align` (its alloca, its global). So does an array variable of 16 bytes or more on x86-64, whose ABI aligns it
+to 16 whatever its elements ask for: code that reads `f32 r[4]` through an `__m128*` counts on it (the type keeps its
+own alignment). A union's storage is integers of its alignment up to i128, so a member aligned to more makes the union
+over-aligned the same way. The heap is malloc's 16 bytes; `new` of a type aligned to more (C++17's aligned allocation)
+takes a block of its alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a
+virtual destructor (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or
+free; new[] of one too, with a cookie of the element's alignment before elements that have a destructor, as clang's. In
+a program with allocation functions of its own they are the global ones taking a std::align_val_t after the size, the
+library's (allocateBytes and freeBytes) or the program's (see "Allocation functions"). The library's containers take the
+blocks and nodes of such elements the same way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any
+element's size and alignment, is allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
 
 *Constant data.* The interpreter computes a global's or static member's value as the type it initializes
 (GlobalScope::evaluateInitializer, the declared type given, so that `Flags f = {A, B};` is a Flags); the code
