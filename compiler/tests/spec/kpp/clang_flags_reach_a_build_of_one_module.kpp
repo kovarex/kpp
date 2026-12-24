@@ -1,0 +1,5 @@
+// spec: `--clang-flags` are for clang's compile of the program's modules, of its only one too (`--modules 1`, compiled and linked by one command): one that clang does not know is an error
+// target: windows (macOS's cross build defers its links, and with them the compile of an only module)
+// kpp: --modules 1 --clang-flags -fno-such-flag
+// error: unknown argument: '-fno-such-flag'
+int main() { return 0; }

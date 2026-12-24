@@ -1526,17 +1526,17 @@ void runCodegen(Build& build)
       }
       source = cppCompileFlags() + (options.debugInfo ? cppDebugFlags(options) : std::string()) + " \"" + cppPath + "\" -x none" + cppLinkFlags(options);
     }
-    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + source + " -o \"" + options.exe + "\" " +
+    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " " + source + " -o \"" + options.exe + "\" " +
                           (fullLTO ? "-fuse-ld=lld " + ltoLinkFlags(options) + " " : std::string()) + linkFlags(options, wideEntry(parsed, symbols, options.target)) +
                           splitDebugInfoCommand(options);
     // --toolchain xcode: the module compiled by kpp's clang into an object, which Xcode's clang links (two
     // commands: the one above would link through kpp's clang).
     if (xcodeToolchain())
-      command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " -c " + source + " -o \"" + options.exe + ".o\" && \"" +
+      command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " -c " + source + " -o \"" + options.exe + ".o\" && \"" +
                 platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     // --emit-asm: the module compiled to assembly as the command above compiles it, or, when the link generates its
     // code (--lto full), that link writing assembly.
-    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + source;
+    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " " + source;
     if (asmFromLink)
       asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     else
