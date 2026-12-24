@@ -1,0 +1,39 @@
+// spec: a C header's constant of the integer 0 (zlib's `#define Z_NULL 0`, X11's `#define None 0L`) is no pointer in kpp code, as the literal 0 is none: an initializer, an assignment, a comparison either way round, an argument of a function, of an overloaded one and of a constructor, a member initializer and a return are each an error at its name that says to write nullptr; for an integer it is the 0 it is
+// found by Blender's OpenXR and GLX code (`context_ != None`) and OpenImageIO's `stream.zalloc = Z_NULL;`: some 30 places that only the code generator refused until 2026-12-22, one in each function
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:22: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:24: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:30: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:32: error: an integer 0, `KPP_SPEC_NONE`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:33: error: an integer 0, `KPP_SPEC_NONE`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:34: error: an integer 0, `KPP_SPEC_NONE`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:35: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:35: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// error: c_constant_of_0_for_a_pointer_is_an_error.kpp:36: error: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+extern "C" import "c_constant_of_0_for_a_pointer_is_an_error.h";
+
+i32 take(const char *name) { return name ? 1 : 0; }
+i32 pick(const char *name, i32) { return name ? 1 : 2; }
+i32 pick(std::StringView name, i32) { return i32(name.size()); }
+struct Named
+{
+  const char *name;
+  i32 count;
+  Named(const char *name) : name(name), count(KPP_SPEC_NULL) {}
+  Named() : name(KPP_SPEC_NULL), count(1) {}
+};
+const char *nothing() { return KPP_SPEC_NULL; }
+i32 fits(i32 a, i64 b) { return a == KPP_SPEC_NULL && b != KPP_SPEC_ONE ? 1 : 0; }
+
+i32 main()
+{
+  kpp_spec_stream stream{};
+  stream.allocate = KPP_SPEC_NULL;
+  stream.window = KPP_SPEC_NONE;
+  void *context = KPP_SPEC_NONE;
+  bool none = context == KPP_SPEC_NONE;
+  bool any = KPP_SPEC_NONE != context;
+  i32 given = take(KPP_SPEC_NULL) + kpp_spec_given((KPP_SPEC_NULL));
+  Named named(KPP_SPEC_NULL);
+  std::println(none, any, given, named.count, nothing() == nullptr, fits(KPP_SPEC_NULL, KPP_SPEC_NONE), stream.window, pick("a", KPP_SPEC_NULL));
+  return KPP_SPEC_NULL;
+}

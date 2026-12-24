@@ -165,9 +165,12 @@ def fixes_of(paths):
     for path in paths:
         for line in open(path, encoding='utf-8', errors='replace').read().splitlines():
             m = (THIS_LOCATION if THIS_MODE else LOCATION).match(line)
-            # (a template's instance adds which one it is: ` (in T = ScriptPosition)`)
-            message = re.sub(r' \(in [^()]*(\([^()]*\)[^()]*)*\)$', '', m.group('message')) if m else ''
+            message = m.group('message') if m else ''
             tail = APPEND_TAIL if APPEND.search(message) else TAIL
+            # (a template's instance adds which one it is: ` (in T = ScriptPosition)`, ` (in f<i32>(void (*)(i32)), requested
+            # by ...)`)
+            at = message.find(tail + ' (in ')
+            message = message[:at + len(tail)] if at >= 0 else re.sub(r' \(in [^()]*(\([^()]*\)[^()]*)*\)$', '', message)
             if not m or not (THIS_MODE or message.endswith(tail)):
                 continue
             if not THIS_MODE:

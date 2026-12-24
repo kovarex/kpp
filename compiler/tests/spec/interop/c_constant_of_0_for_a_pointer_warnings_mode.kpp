@@ -1,0 +1,26 @@
+// spec: --zero-null-warnings, the conversion's nullptr pass (fix-null.py): a C header's constant of the integer 0 (`#define KPP_SPEC_NULL 0`) for a pointer is a warning at its name, which the pass writes nullptr for, and the program runs with the null pointer; for an integer it is none, and of two overloads the one that takes an integer has it
+// found by Blender's OpenXR code (`!= XR_NULL_HANDLE`)
+// kpp: --zero-null-warnings --diagnostic-columns
+// warning: c_constant_of_0_for_a_pointer_warnings_mode.kpp:19:21: warning: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// warning: c_constant_of_0_for_a_pointer_warnings_mode.kpp:20:26: warning: an integer 0, `KPP_SPEC_NONE`, is no pointer: write nullptr (design.md, "The core language")
+// warning: c_constant_of_0_for_a_pointer_warnings_mode.kpp:21:31: warning: an integer 0, `KPP_SPEC_NULL`, is no pointer: write nullptr (design.md, "The core language")
+// no-warning: c_constant_of_0_for_a_pointer_warnings_mode.kpp:22
+// no-warning: c_constant_of_0_for_a_pointer_warnings_mode.kpp:23
+extern "C" import "c_constant_of_0_for_a_pointer_is_an_error.h";
+
+const char *pick(const char *name) { return name ? name : "null"; }
+const char *pick(i32) { return "number"; }
+
+i32 main()
+{
+  kpp_spec_stream stream{};
+  stream.opaque = &stream;
+  void *context = &stream;
+  stream.allocate = KPP_SPEC_NULL;
+  bool none = context == KPP_SPEC_NONE;
+  i32 given = kpp_spec_given((KPP_SPEC_NULL));
+  stream.window = KPP_SPEC_NONE;
+  const char *picked = pick(KPP_SPEC_NULL);
+  std::println(none, " ", given, " ", stream.allocate == nullptr, " ", stream.window, " ", std::StringView(picked));
+  return 0;
+}
