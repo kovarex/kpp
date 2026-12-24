@@ -256,8 +256,9 @@ struct MovedPositions
 // assembleModules false: a build that writes nothing (CodegenOptions::assemble): the changed modules are left unassembled.
 CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
-                          const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed, const std::vector<const Decl*>& changedLayouts,
-                          const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
-                          const std::vector<const Decl*>& removedConstants, const std::vector<const Decl*>& changedEnums,
+                          const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
+                          const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
+                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedGlobals,
+                          const std::vector<const Decl*>& addedGlobals, const std::vector<const Decl*>& changedEnums,
                           const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules = true,
                           ModuleForm form = ModuleForm::Text);

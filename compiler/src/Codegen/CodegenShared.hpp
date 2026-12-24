@@ -541,6 +541,8 @@ namespace codegen
       const Ty* classTy = nullptr;
       std::vector<const void*> ran;
       std::vector<const Ty*> layouts;
+      const Expr* init = nullptr; // the initializer evaluated: its declaration has another once an edit gave it one
+      bool onDemand = false;      // the program's, which a build from scratch defines only where code names it (considerStartupGlobal)
     };
     NameKeyMap<ConstantGlobal> constantGlobals;
     // The variable templates' values the code took (ConstHooks::variable: a fold, an object's data), by the definition each
@@ -675,10 +677,11 @@ namespace codegen
     // Each of those by its name: the member and the instance (--debug-info: an edit that moves the member's line makes its
     // DIGlobalVariable again, rebuildLLVM, as it does a global's).
     NameKeyMap<std::pair<VariableDecl*, const Ty*>> instanceGlobalMembers;
-    // A compile server's: the global constants that the text of the shared declarations still defines and nothing else here
-    // knows any more, a static member of a class template's instance or a variable template's object, made for a type that is
-    // no more (an old lambda's closure) or that no text names. A use makes one anew: its new definition takes the old one's
-    // place in the text, or the old one goes from it once no text is found to name it (rebuildModules).
+    // A compile server's: the globals that the text of the shared declarations still defines and nothing else here knows any
+    // more: a static member of a class template's instance or a variable template's object, made for a type that is no more (an
+    // old lambda's closure) or that no text names, and a variable of the program that an edit took out or gave another
+    // initializer, or a constant of it that no text names. A use makes one anew: its new definition takes the old one's place in
+    // the text, or the old one goes from it once no text is found to name it (rebuildModules).
     std::set<std::string> globalsGone;
     // Those, and the strings that such a constant or an edited enumeration's function named, that an edit's dropped texts named
     // and no text emitted since does: whether another text does is asked by the first build without errors that writes its

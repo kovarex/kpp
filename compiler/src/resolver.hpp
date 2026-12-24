@@ -710,6 +710,8 @@ public:
   // aliasNameOf's table is made again: an alias's access is another now.
   void forgetAliasNames();
   bool membersReadOutsideUnits(const Decl* cls);
+  // Whether a namespace declares a variable of it with `extern` beside v: the index ties the two, one variable.
+  bool declaredExtern(const VariableDecl* v);
   bool indexFunctions(const std::vector<FunctionDecl*>& added);
   // A class taken out or put in whole (step 4: a plain class of a namespace added, removed or renamed, BodyGraft's plainClass;
   // a fixture test's class, which the parser declares beside its test function): unindexClass takes its entry out of its
@@ -854,6 +856,9 @@ public:
   // Of functions, those the evaluator ran from their own bodies, of which it makes no copy (an enum's methods): a body edit of
   // one has what ran it found, as a constexpr one's.
   std::vector<FunctionDecl*> ranFromOwnBodies(const std::vector<FunctionDecl*>& functions);
+  // Whether no other file writes one of these constants too, whose initializers an edit replaced: whether the two are one, written
+  // alike, is left to a whole index. (One private to its file is another than theirs.)
+  bool writtenOnce(const std::vector<const Decl*>& variables, std::string& why);
   // Constants whose initializers a compile server's graft replaced (BodyGraft): the copies of their old initializers that
   // constant evaluation reads (instance records of the variables, Walker's constInitializerOf) taken out of the table with
   // their errors and statistics, so that the next reader makes one of the new initializer. False when one is unfinished.

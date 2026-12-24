@@ -1,0 +1,75 @@
+// spec: a constant or a variable that an edit leaves named by no code goes from the objects, as a build from scratch, which defines
+// it only where code names it, has none; the next use makes it anew. Until 2026-12-23 its data stayed.
+// steps: incremental
+//--- step: named
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main", " ", LIMIT, " ", SIDE, " ", level, " ", zero);
+  return 0;
+}
+// expect: main 3 4 5 0
+//--- step: without the constexpr one
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main", " ", SIDE, " ", level, " ", zero);
+  return 0;
+}
+// expect: main 4 5 0
+//--- step: without the constant
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main", " ", level, " ", zero);
+  return 0;
+}
+// expect: main 5 0
+//--- step: without the variable
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main", " ", zero);
+  return 0;
+}
+// expect: main 0
+//--- step: without any
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main");
+  return 0;
+}
+// expect: main
+//--- step: all again
+constexpr i32 LIMIT = 3;
+const i32 SIDE = 4;
+i32 level = 5;
+i32 zero;
+
+i32 main()
+{
+  std::println("", "main", " ", LIMIT, " ", SIDE, " ", level, " ", zero);
+  return 0;
+}
+// expect: main 3 4 5 0

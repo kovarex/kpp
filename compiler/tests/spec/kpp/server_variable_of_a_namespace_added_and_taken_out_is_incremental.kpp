@@ -1,0 +1,207 @@
+// spec: a variable of a namespace or the file's top level, `const` or not, that an edit puts in, takes out or gives another type is
+// followed: what names it is checked and emitted again. Until 2026-12-23 only a constexpr one was, and one put in under the name
+// of another with another value or type took code generation of the whole program.
+// steps: incremental
+//--- step: none
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+
+i32 main()
+{
+  std::println("", base());
+  return 0;
+}
+// expect: 7
+//--- step: a constant that nothing names
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const i32 SIDE = 3;
+
+i32 main()
+{
+  std::println("", base());
+  return 0;
+}
+// expect: 7
+//--- step: named
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const i32 SIDE = 3;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE);
+  return 0;
+}
+// expect: 7 3
+//--- step: another value, and one more
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const i32 SIDE = 4;
+const auto CORNERS = 6;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE, " ", CORNERS);
+  return 0;
+}
+// expect: 7 4 6
+//--- step: of another type
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const u8 SIDE = 5;
+const auto CORNERS = 2.5;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE, " ", CORNERS);
+  return 0;
+}
+// expect: 7 5 2.5
+//--- step: a variable for the one, the other gone
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+i32 SIDE = 8;
+
+i32 main()
+{
+  std::println("", base(), " ", ++SIDE);
+  return 0;
+}
+// expect: 7 9
+//--- step: constexpr now
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+constexpr i32 SIDE = 9;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE);
+  return 0;
+}
+// expect: 7 9
+//--- step: constexpr of another type
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+constexpr u16 SIDE = 10;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE, " ", sizeof(SIDE));
+  return 0;
+}
+// expect: 7 10 2
+//--- step: a constant again
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const i32 SIDE = 11;
+
+i32 main()
+{
+  std::println("", base(), " ", SIDE);
+  return 0;
+}
+// expect: 7 11
+//--- step: and gone
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+
+i32 main()
+{
+  std::println("", base());
+  return 0;
+}
+// expect: 7
+//--- step: one named as an enumerator that a data member's default names
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+const i32 none = base();
+
+i32 main()
+{
+  std::println("", base(), " ", i32(Listing().mode));
+  return 0;
+}
+// expect: 7 0
+//--- step: and gone
+enum class Mode { none, all };
+
+struct Listing
+{
+  Mode mode = Mode::none;
+};
+
+i32 base() { return 7; }
+
+i32 main()
+{
+  std::println("", base());
+  return 0;
+}
+// expect: 7

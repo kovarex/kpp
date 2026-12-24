@@ -794,6 +794,11 @@
   void forgetUnitsOf(const Decl* d);
   // Forgets what typing a declaration taken out read: a changed name in its type is no one's declared type now.
   void forgetTyping(const Decl* d);
+  // The scope whose names a declaration that an edit takes out or puts in is among: its container's, or, for one private to its
+  // file (design.md 15), its file's private scope there. scopeToIndexIn makes that one with the file's first private name, as the
+  // index does.
+  Scope* scopeOfEntry(const Decl* d);
+  Scope* scopeToIndexIn(Decl* d);
   // Takes d's entry of that name out of the scope it is in.
   void takeOutEntry(const Decl* d, uint32_t symbol);
 

@@ -1,0 +1,219 @@
+// spec: a parenthesized name before a unary operator (`(Small) -x`) is a cast where the name is a type and a subtraction where it is
+// none: an edit that puts one in, in a function's body, a default argument, an initializer, is decided where it stands and is
+// followed as any other. Until 2026-12-23 an edit of a function that held one was a build from scratch.
+// steps: incremental
+//--- step: no cast
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return *at; }
+};
+
+i32 narrowed(i32 x) { return x; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: 300 300
+//--- step: a cast of a minus in a function's body
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return *at; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: -44 300
+//--- step: one of what a pointer points to in a member function's
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return (Small) *at; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: -44 44
+//--- step: other code beside each
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return (Small) *at + 1; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x + 2; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: -42 45
+//--- step: a function put in with one, in a default argument too
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return (Small) *at + 1; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x + 2; }
+
+i32 shifted(i32 x, i32 by = (Small) -200) { return (Small) +x + by; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value), " ", shifted(value));
+  return 0;
+}
+// expect: -42 45 100
+//--- step: a data member and a constant with one
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 level = (Small) -301;
+
+  i32 read(const i32* at) const { return (Small) *at + this.level; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x + 2; }
+
+constexpr i32 LIMIT = (Small) -302;
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value), " ", LIMIT);
+  return 0;
+}
+// expect: -42 -1 -46
+//--- step: another value of each
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 level = (Small) -303;
+
+  i32 read(const i32* at) const { return (Small) *at + this.level; }
+};
+
+i32 narrowed(i32 x) { return (Small) -x + 2; }
+
+constexpr i32 LIMIT = (Small) -304;
+static_assert((Small) -304 == LIMIT);
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value), " ", LIMIT);
+  return 0;
+}
+// expect: -42 -3 -48
+//--- step: a name that is no type now: a subtraction
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 level = 1;
+
+  i32 read(const i32* at) const { return *at + this.level; }
+};
+
+i32 narrowed(i32 x) { return (Little) - x; }
+
+constexpr i32 Little = 5;
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: -295 301
+//--- step: neither
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return *at; }
+};
+
+i32 narrowed(i32 x) { return x; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: 300 300
+//--- step: a type of that name
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return *at; }
+};
+
+i32 narrowed(i32 x) { return (Little) -x; }
+
+using Little = i16;
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: -300 300
+//--- step: no cast
+using Small = i8;
+
+class Meter
+{
+public:
+  i32 read(const i32* at) const { return *at; }
+};
+
+i32 narrowed(i32 x) { return x; }
+
+i32 main()
+{
+  i32 value = 300;
+  std::println("", narrowed(value), " ", Meter().read(&value));
+  return 0;
+}
+// expect: 300 300

@@ -3017,7 +3017,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     session->usable = true;
     auto start = std::chrono::steady_clock::now();
     bool rebuilt = false;
-    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
+    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     shared = std::move(session->shared);
     emitters = std::move(session->emitters);
@@ -3282,9 +3282,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedGlobals,
+                                    const std::vector<const Decl*>& addedGlobals, const std::vector<const Decl*>& changedEnums,
+                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
+                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
                                     const std::vector<const Ty*>& unusedBefore, std::vector<const Ty*>& unusedNow);
 
 // The copies of template instances' code by which an error or a warning counts (GlobalScope::countingUses) that nothing the
@@ -3371,9 +3372,9 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                          const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules, ModuleForm form)
+                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedGlobals,
+                          const std::vector<const Decl*>& addedGlobals, const std::vector<const Decl*>& changedEnums,
+                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules, ModuleForm form)
 {
   KeptThreadsScope keptThreadsScope; // (over the rounds below and what follows them)
   session.shared->form = form;
@@ -3381,7 +3382,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
-                                     changedGlobals, removedConstants, changedEnums, droppedClasses, rebuilt, assembleModules, {}, unreached, {}, unused);
+                                     changedGlobals, removedGlobals, addedGlobals, changedEnums, droppedClasses, rebuilt, assembleModules, {},
+                                     unreached, {}, unused);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
   // found some and assembled no module): dropped by a rebuild of their own, as a removed function is, each with its lambdas, its
   // static locals and the instances made for its closures, and its name released, so that a later use makes it anew. That rebuild
@@ -3397,7 +3399,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached, unusedBefore, unused);
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached,
+                         unusedBefore, unused);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
   }
@@ -3522,9 +3525,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedGlobals,
+                                    const std::vector<const Decl*>& addedGlobals, const std::vector<const Decl*>& changedEnums,
+                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
+                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
                                     const std::vector<const Ty*>& unusedBefore, std::vector<const Ty*>& unusedNow)
 {
   KeptThreadsScope keptThreadsScope;
@@ -3821,11 +3825,59 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::map<std::string, std::string> constantLines;
   ExitFunctions exitsChanged; // (the constant data's that is destroyed at the program's end, now or no more)
   std::vector<Shared::GlobalInit> globalsAgain;
+  // The program's variables whose definitions go (globalsGone), by their names: those the edit took out (removedGlobals), and
+  // those whose initializers it edited, which are made anew as a build from scratch makes them, by the first use or, one built
+  // at startup or not named by a literal alone, whether or not code names it (startupGlobals): what names one is emitted again
+  // with it. Until 2026-12-23 an edited one had its value or its constructor made again in its place: one naming another string
+  // (`const char* VERSION = "1.2";`), and one that was constant data and is built at startup now, or the reverse, was codegen in
+  // full, and one that no code names and that had a literal was not built at startup, silently (spec
+  // kpp/server_global_takes_an_edited_initializer_of_another_kind).
+  std::set<std::string, std::less<>> globalsGoing;
+  std::vector<VariableDecl*> globalsAnew, startupGlobals;
+  for (const Decl* d : removedGlobals)
+    if (auto named = sh.globals.find(const_cast<Decl*>(d)); named != sh.globals.end())
+      globalsGoing.insert(named->second);
+  for (const Decl* d : addedGlobals)
+    if (d->kind == NodeKind::VariableDecl)
+      e.considerStartupGlobal(static_cast<VariableDecl*>(const_cast<Decl*>(d)), startupGlobals);
+  // Whether it is one of those: a variable of the program defined with another initializer than it has now. One defined nowhere,
+  // its value folded into the code or named by none, is only asked whether it is built now.
+  auto madeAnew = [&](const Decl* g)
+  {
+    if (g->kind != NodeKind::VariableDecl)
+      return false;
+    auto* v = const_cast<VariableDecl*>(static_cast<const VariableDecl*>(g));
+    if (const VariableDecl* member = e.global.memberDefinedBy(v))
+      v = const_cast<VariableDecl*>(member); // (what its uses name)
+    // (nor a data member's default, which its constructors read, nor a variable template's specialization: its object's value is asked
+    // for again below, valuesChanged)
+    Decl* owner = e.global.owningClass(v);
+    if (Emitter::isStaticLocal(v) || Emitter::specializesVariableTemplate(v) || e.global.isTemplateContext(v) ||
+        (owner && (!(v->flags & DF_Static) || !owner->templateParams.empty() || e.global.isTemplateContext(owner))))
+      return false;
+    const auto named = sh.globals.find(v);
+    if (named == sh.globals.end())
+    {
+      e.considerStartupGlobal(v, startupGlobals);
+      return true;
+    }
+    const Expr* now = e.variableDefinition(v)->init;
+    bool another = false;
+    if (const auto constant = sh.constantGlobals.find(named->second); constant != sh.constantGlobals.end())
+      another = constant->second.init != now;
+    else if (const auto built = sh.globalInitsOf.find(v); built != sh.globalInitsOf.end())
+      another = std::any_of(built->second.begin(), built->second.end(), [&](const std::string& f) { return sh.globalInits.at(f).init != now; });
+    if (another && globalsGoing.insert(named->second).second)
+      globalsAnew.push_back(v);
+    return another;
+  };
   // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
   // changed ones are dropped below, as the constant globals that ran an edited function are, remakeRanEdited)
   std::vector<const Decl*> changedConstants;
   for (const Decl* g : changedGlobals)
   {
+    if (madeAnew(g))
+      continue;
     auto it = sh.globalInitsOf.find(g);
     if (it == sh.globalInitsOf.end())
     {
@@ -3876,7 +3928,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // template's instance kept its value: Yes::size taken out, `Total<Yes, No>::value`, whose class template's member is
   // `(0 + ... + B::size)`, kept 7 where a build from scratch has the error that it is no constant, and the server's build
   // gave none (found by the edit fuzzer, seed 167; kpp/server_constant_read_through_an_instance_taken_out_is_an_error).
-  edited.insert(removedConstants.begin(), removedConstants.end());
+  edited.insert(removedGlobals.begin(), removedGlobals.end());
   // An instance whose template's body (the definition it is emitted from, as written: an
   // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
   // resolver checked again.
@@ -4032,7 +4084,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // which made it again here, and so did the code's `sz<Holder>` (kpp/server_variable_template_value_follows_an_edit).
   std::vector<std::string> ranEdited;
   for (const auto& [name, c] : sh.constantGlobals)
-    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const void* f) { return edited.count(static_cast<const Decl*>(f)) != 0; }))
+    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const void* f) { return edited.count(static_cast<const Decl*>(f)) != 0; }) &&
+        !globalsGoing.count(name))
       ranEdited.push_back(name);
   std::sort(ranEdited.begin(), ranEdited.end());
   auto remakeRanEdited = [&](const std::set<std::string>& madeAgainAlready)
@@ -4881,6 +4934,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // (kpp/server_constant_global_of_a_class_size_follows_its_layout).
     for (const auto& [name, keys] : measuredDropped)
     {
+      if (globalsGoing.count(name))
+        continue;
       for (const Ty* key : keys)
         if (!sh.structs.count(key))
           try
@@ -4902,7 +4957,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // definition, zeros until it runs, stays when the class has the zeros and the alignment it had. (One that is constant data
     // now is codegen in full where the constructor is emitted: constantNow.)
     for (const auto& [function, g] : sh.globalInits)
-      if (auto naming = globalsNaming.find(g.name); naming != globalsNaming.end() && !sh.constantGlobals.count(g.name) && !g.classTy)
+      if (auto naming = globalsNaming.find(g.name);
+          naming != globalsNaming.end() && !sh.constantGlobals.count(g.name) && !g.classTy && !globalsGoing.count(g.name))
       {
         bool stands = false;
         try
@@ -5099,8 +5155,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // The functions the dropped texts name that are defined and no program function: one of them made on demand may have lost its
   // last naming (a call the edit took out), which the texts emitted now say (unreachedOnDemand, once they are).
   NameKeySet lost;
-  // And the global constants made on demand that they name, a static member of a class template's instance or a variable
-  // template's object: asked about as those are (globalsUnchecked, below).
+  // And the global constants made on demand that they name, a static member of a class template's instance, a variable
+  // template's object or a constant of the program: asked about as those are (globalsUnchecked, below).
   std::set<std::string, std::less<>> lostGlobals;
   std::optional<NameKeyMap<const Ty*>> ownOperatorNames; // (those operators' closures by the operators' names, once one is asked for)
   auto ownOperatorOf = [&](std::string_view name) -> const Ty*
@@ -5117,6 +5173,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     auto it = ownOperatorNames->find(name);
     return it == ownOperatorNames->end() ? nullptr : it->second;
   };
+  auto onDemand = [&](std::string_view name)
+  {
+    const auto constant = sh.constantGlobals.find(name);
+    return constant != sh.constantGlobals.end() && constant->second.onDemand;
+  };
   auto noteLost = [&](std::string_view name, const std::string& own)
   {
     if (name == own || sh.programFunctions.count(name))
@@ -5129,7 +5190,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (auto writer = sh.constantOperators.find(name); writer != sh.constantOperators.end())
         lost.insert(writer->second);
     }
-    else if (name.starts_with("@\"") && (sh.instanceGlobals.count(name) || sh.variableObjects.find(name) != sh.variableObjects.end()))
+    else if (name.starts_with("@\"") &&
+             (sh.instanceGlobals.count(name) || sh.variableObjects.find(name) != sh.variableObjects.end() || onDemand(name)))
       lostGlobals.insert(std::string(name));
   };
   // (the rebuild that drops what the one before it left unreached: whether it drops more than those and what they own)
@@ -5180,7 +5242,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Shared::globalsUnchecked), and those that alone still named their member (the rebuild before this one: startupsUnnamed):
   // each its own owner, with no record of an emission. The member itself goes below (globalsGone), and a first use of it makes
   // it anew, with its functions. Until 2026-12-22 a member that the program names no more was built at its start and destroyed
-  // at its end all the same, silently (spec kpp/server_static_member_with_a_destructor_goes_with_its_last_use).
+  // at its end all the same, silently (spec kpp/server_static_member_with_a_destructor_goes_with_its_last_use). And those of a
+  // variable of the program that goes (globalsGoing).
   {
     const bool instancesGo = !goneInstances.empty() && !e.global.hasCheckerErrors();
     auto goes = [&](const Ty* t) { return oldClosure(t) || madeOfGoneClass(t) || (instancesGo && madeOfGoneInstance(t)); };
@@ -5192,7 +5255,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     };
     std::vector<std::string> old;
     for (const auto& [function, g] : sh.globalInits)
-      if ((g.classTy && goes(g.classTy)) || objectGoes(g.name) || (!unreachedNames.empty() && unreachedNames.count(function)))
+      if ((g.classTy && goes(g.classTy)) || objectGoes(g.name) || (!unreachedNames.empty() && unreachedNames.count(function)) || globalsGoing.count(g.name))
         old.push_back(function);
     // (and those of constant data that its class destroys no more; one that it destroys now has its first)
     for (const auto& [function, now] : exitsChanged)
@@ -5430,7 +5493,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       sh.instanceGlobals.erase(name);
       sh.instanceGlobalMembers.erase(name);
-      sh.constantGlobals.erase(name);
+      if (const auto constant = sh.constantGlobals.find(name); constant != sh.constantGlobals.end())
+      {
+        if (constant->second.onDemand)
+          sh.globals.erase(constant->second.v);
+        sh.constantGlobals.erase(name);
+      }
       if (sh.variableObjects.erase(name))
         sh.declaredNames.release(name);
       globalsForgotten.insert(name);
@@ -5470,6 +5538,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     return functions;
   };
   auto builtAtStartup = [&](const std::string& name) { return !functionsOf(name).empty(); };
+  // Those of the variables that go (globalsGoing): what named them is emitted again. Another put in under the name of one taken out
+  // (`constexpr i32 LIMIT = 3;` made a `const u8`) is made by its first use, or its start where it is built there, as one with
+  // another initializer is. Until 2026-12-23 a constant taken out left its data in the module that had it, and one put in for it
+  // with another value or type was codegen in full (spec kpp/server_variable_of_a_namespace_added_and_taken_out_is_incremental).
+  if (!globalsGoing.empty())
+  {
+    std::erase_if(sh.globals, [&](const auto& global) { return globalsGoing.count(global.second) != 0; });
+    for (const std::string& name : globalsGoing)
+      dropGlobal(name);
+    forgetGlobals();
+    for (VariableDecl* v : globalsAnew)
+      e.considerStartupGlobal(v, startupGlobals);
+  }
   // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
   // made again is named by kept code is asked once the modules are assembled (below).
   std::vector<std::string> goneHelpers;
@@ -6081,7 +6162,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     // (depth 0 runs for the globals' constructors and the closures' operators alone: until 2026-12-12 constructors with no
     // function to emit again went unemitted, their globals undefined at the link)
-    if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty())))
+    if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty() && startupGlobals.empty())))
     {
       if (!holding.empty())
       {
@@ -6119,6 +6200,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         emitInstantiation(*emitters[i], level[k]);
     };
     onThreads(level.size() < 64 ? 1u : session.threads, work);
+    if (depth == 0)
+      for (VariableDecl* v : startupGlobals)
+        emitters[0]->emitStartupGlobal(v);
     if (depth == 0)
       for (const Shared::GlobalInit& g : globalsAgain)
       {
@@ -6529,9 +6613,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         {
           // (an explicit specialization that is built at startup is, whether anything names it or not: buildSpecialization)
           auto object = sh.variableObjects.find(name);
-          return object != sh.variableObjects.end() &&
-                 !(Emitter::specializesVariableTemplate(object->second.source) && !(object->second.source->flags & (DF_Constexpr | DF_ThreadLocal)) &&
-                   builtAtStartup(name));
+          return onDemand(name) ||
+                 (object != sh.variableObjects.end() &&
+                  !(Emitter::specializesVariableTemplate(object->second.source) && !(object->second.source->flags & (DF_Constexpr | DF_ThreadLocal)) &&
+                    builtAtStartup(name)));
         }
         const VariableDecl* definition = e.variableDefinition(member->second.first, member->second.second);
         return !(definition && (definition->flags & DF_Specialization)) && !sh.instanceStartupPlaces.count(name);
@@ -7735,10 +7820,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (size_t i = 0; i < asked.size(); ++i)
           if (namedBy[part][i])
           {
-            // (a constant's definition that names such a type: the modules that name the constant take the type's line)
+            // (a constant's definition that names such a type: the modules that name the constant take the type's line; one that
+            // holds such a global's address: the module that defines it declares the global)
             if (part < sh.moduleCount)
               declarationModules.push_back(unsigned(part));
-            else if (i < typesChanged.size())
+            else
               everyModule = true;
           }
     }

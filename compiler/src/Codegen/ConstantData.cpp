@@ -1598,8 +1598,12 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     std::vector<const Ty*> layouts = globalLayouts ? *globalLayouts : std::vector<const Ty*>();
     std::sort(layouts.begin(), layouts.end());
     layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
+    std::vector<VariableDecl*> built; // (one that a build from scratch builds whether or not code names it)
+    if (!classTy)
+      considerStartupGlobal(v, built);
+    const bool onDemand = !classTy && !isStaticLocal(v) && built.empty();
     auto lock = sharedLock();
-    sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, std::move(bodies), std::move(layouts)};
+    sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, std::move(bodies), std::move(layouts), value, onDemand};
   }
   // Defined in every module, merged by the linker (one instance per program). Two entries: the
   // shared text is sorted, and the definition (an `@` line) has to come after the struct types

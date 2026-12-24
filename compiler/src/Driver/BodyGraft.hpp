@@ -124,8 +124,8 @@
     std::vector<std::pair<Body, Body>> bodies;
     std::vector<std::pair<VariableDecl*, ClassDecl*>> removedMembers; // kept data members, with their kept class
     std::vector<std::pair<VariableDecl*, ClassDecl*>> addedMembers;   // new data members, with the kept class they go into
-    std::vector<std::pair<VariableDecl*, Decl*>> removedConstants; // kept constants of namespaces, with their kept namespace (null: the top level)
-    std::vector<std::pair<VariableDecl*, Decl*>> addedConstants;   // new constants of namespaces, with the kept namespace they go into
+    std::vector<std::pair<VariableDecl*, Decl*>> removedVariables; // kept variables of namespaces, with their kept namespace (null: the top level)
+    std::vector<std::pair<VariableDecl*, Decl*>> addedVariables;   // new variables of namespaces, with the kept namespace they go into
     std::vector<std::pair<ClassDecl*, Decl*>> removedClasses; // kept classes taken out whole, with the kept namespace they are in (null: the file's top level)
     std::vector<std::pair<ClassDecl*, Decl*>> addedClasses;   // new classes put in whole, with the kept namespace they go into
     // An enumeration whose enumerators changed (plainEnum), kept: its first `kept` enumerators are as they were, the ones after
@@ -195,10 +195,11 @@
   bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
 
 
-  // Whether a variable of a namespace (its top level too) can come or go with what reads its name found: a `constexpr` one
-  // that no template declares, not private to its file, with a type written out and an initializer that declares nothing, one
-  // to its declaration (as plainStaticConstant's). Constant data: codegen defines it where code that is emitted names it.
-  bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
+  // Whether a variable of a namespace (its top level too) can come or go with what reads its name found: one that no template
+  // declares, private to its file or not, no thread_local or `extern` one, its initializer, if any, declaring nothing, one to its
+  // declaration (as plainStaticConstant's). Constant data codegen defines where code that is emitted names it; one built at
+  // startup it builds, named or not (Build::addedGlobals).
+  bool plainVariable(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
 
 
   // Whether a function can come or go without anything but its name's readers seeing it: no

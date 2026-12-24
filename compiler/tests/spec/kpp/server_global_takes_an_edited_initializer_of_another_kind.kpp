@@ -1,0 +1,265 @@
+// spec: a global whose initializer an edit makes another kind (a constant one computed at the program's start, a computed one a
+// constant, a string another string) is what a build from scratch makes of it, whether or not code names it, and the rest of the
+// program stays. Until 2026-12-23 one that nothing names, `const i32 PLAIN = 3;` made `= compute(1)`, was not computed, silently,
+// and one that code names generated the code of the whole program again.
+// steps: incremental
+//--- step: constants, one that nothing names
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "one";
+i32 level = 4;
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 0 one 4 5
+//--- step: that one built at startup
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = compute(1);
+const char* title = "one";
+i32 level = 4;
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 1 one 4 5
+//--- step: from another value, and another string
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = compute(2);
+const char* title = "two";
+i32 level = 4;
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 2 two 4 5
+//--- step: a constant again, the variable built at startup
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "two";
+i32 level = compute(6);
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 6 two 6 5
+//--- step: that a constant again, the class's built at startup
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "two";
+i32 level = 7;
+const i32 Meter::LIMIT = compute(8);
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 8 two 7 8
+//--- step: all constants
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "three";
+i32 level = 7;
+const i32 Meter::LIMIT = 9;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 0 three 7 9
+//--- step: all built at startup
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = compute(1);
+const char* title = compute(2) == 2 ? "four" : "five";
+i32 level = compute(3);
+const i32 Meter::LIMIT = compute(4);
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 1234 four 3 4
+//--- step: that nothing names
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = compute(1);
+const char* title = compute(2) == 2 ? "four" : "five";
+i32 level = compute(3);
+const i32 Meter::LIMIT = compute(4);
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 1234
+//--- step: constants that nothing names
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "one";
+i32 level = 4;
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 0
+//--- step: and named again
+i32 seen = 0;
+
+i32 compute(i32 x)
+{
+  seen = seen * 10 + x;
+  return x;
+}
+
+class Meter
+{
+public:
+  static const i32 LIMIT;
+};
+
+const i32 PLAIN = 3;
+const char* title = "one";
+i32 level = 4;
+const i32 Meter::LIMIT = 5;
+
+i32 main()
+{
+  std::println("", seen, " ", title, " ", level, " ", Meter::LIMIT);
+  return 0;
+}
+// expect: 0 one 4 5

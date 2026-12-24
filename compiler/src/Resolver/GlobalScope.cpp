@@ -5439,12 +5439,11 @@ std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<Funct
   return out;
 }
 
-bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
+bool GlobalScope::writtenOnce(const std::vector<const Decl*>& variables, std::string& why)
 {
-  std::unordered_set<const Decl*> of(variables.begin(), variables.end());
-  // (a constant that another file writes too: whether the two are one, written alike, which the index decides)
   for (const Decl* d : variables)
-    if (auto* v = static_cast<const VariableDecl*>(d); (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) && v->name.parts.size() == 1 && v->file)
+    if (auto* v = static_cast<const VariableDecl*>(d);
+        !v->filePrivate && (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) && v->name.parts.size() == 1 && v->file)
     {
       uint32_t symbol = v->name.last().symbol;
       Scope::Shard& shard = (v->parent && v->parent->ownScope ? v->parent->ownScope : &impl->root)->shardFor(symbol);
@@ -5454,6 +5453,12 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
                                                               { return e.decl != v && e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Extern) && e.decl->templateParams.empty(); }))
         return why = "an edited constant is written in another file too: " + impl->accessName(const_cast<Decl*>(d)), false;
     }
+  return true;
+}
+
+bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
+{
+  std::unordered_set<const Decl*> of(variables.begin(), variables.end());
   std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
   forEachParallel(std::size(impl->instanceShards), [&](size_t i)
   {
@@ -6077,33 +6082,56 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   }
   else if (f->name.parts.size() == 1)
   {
-    uint32_t symbol = impl->functionSymbol(f->name);
-    // (a file's private function: its file's private scope, which stays when it holds nothing more, as the global one
-    // seen through it)
-    Scope* scope =
-      f->filePrivate && f->file && f->file->privateScope && !f->parent ? f->file->privateScope : containerScope(f->parent, impl->root);
-    // (one private in a namespace: its file's private scope there, design.md 15)
-    if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace)
-      if (Scope* own = Impl::filePrivateScopeIn(f->file, scope))
-        scope = own;
-    Scope::Shard& shard = scope->shardFor(symbol);
-    std::lock_guard lock(shard.mutex);
-    if (auto it = shard.map.find(symbol); it != shard.map.end())
-    {
-      size_t before = it->second.size();
-      it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& e) { return e.decl == f; }), it->second.end());
-      impl->entries -= before - it->second.size();
-      if (it->second.empty())
-        shard.map.erase(it);
-    }
+    impl->takeOutEntry(f, impl->functionSymbol(f->name));
   }
   impl->forgetUnitsOf(f);
   impl->forgetMergedOverloads();
 }
 
-void GlobalScope::Impl::takeOutEntry(const Decl* d, uint32_t symbol)
+Scope* GlobalScope::Impl::scopeOfEntry(const Decl* d)
 {
   Scope* scope = containerScope(d->parent, root);
+  if (!d->filePrivate || !d->file)
+    return scope;
+  // (a private scope stays when it holds nothing more, as the global one seen through it)
+  if (!d->parent)
+    return d->file->privateScope ? d->file->privateScope : scope;
+  if (d->parent->kind == NodeKind::NamespaceDecl && d->parent != d->file->libraryNamespace)
+    if (Scope* own = filePrivateScopeIn(d->file, scope))
+      return own;
+  return scope;
+}
+
+Scope* GlobalScope::Impl::scopeToIndexIn(Decl* d)
+{
+  Scope* scope = containerScope(d->parent, root);
+  if (!d->filePrivate || !d->file)
+    return scope;
+  // A file's private name is in its file's private scope, listed with the file's first one, as indexFile lists it (the file's
+  // view of the global scope: what read the name is walked again from it).
+  if (!d->parent)
+  {
+    ParsedFile& file = *d->file;
+    if (std::none_of(privateScopes.begin(), privateScopes.end(), [&](const auto& listed) { return listed.first == &file; }))
+    {
+      privateScopes.push_back({&file, file.privateScope});
+      std::sort(privateScopes.begin(), privateScopes.end(), [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+    }
+    return file.privateScope;
+  }
+  // (one in a namespace: its file's private scope there, which its file's first private name there makes)
+  if (d->parent->kind == NodeKind::NamespaceDecl && d->parent != d->file->libraryNamespace && scope != &root)
+  {
+    scope = namespacePrivateScopeMade(*d->file, scope);
+    std::stable_sort(namespacePrivateScopes.begin(), namespacePrivateScopes.end(),
+                     [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  }
+  return scope;
+}
+
+void GlobalScope::Impl::takeOutEntry(const Decl* d, uint32_t symbol)
+{
+  Scope* scope = scopeOfEntry(d);
   Scope::Shard& shard = scope->shardFor(symbol);
   std::lock_guard lock(shard.mutex);
   auto it = shard.map.find(symbol);
@@ -6496,11 +6524,20 @@ void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
   std::vector<std::pair<Scope*, uint32_t>> names;
   NotedEntries noting(&names);
   for (VariableDecl* v : added)
-    impl->indexDecl(v, containerScope(v->parent, impl->root));
+    impl->indexDecl(v, impl->scopeToIndexIn(v));
   for (VariableDecl* v : added)
     impl->classifyLambdasIn(v); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   impl->sortAdded(names, {});
   impl->forgetMergedOverloads();
+}
+
+bool GlobalScope::declaredExtern(const VariableDecl* v)
+{
+  const std::vector<Entry>* entries = v->name.empty() ? nullptr : impl->scopeOfEntry(v)->find(v->name.last().symbol);
+  return entries && std::any_of(entries->begin(), entries->end(), [&](const Entry& e)
+  {
+    return e.decl && e.decl != v && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Extern);
+  });
 }
 
 bool GlobalScope::membersReadOutsideUnits(const Decl* cls)
@@ -6516,31 +6553,7 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   std::vector<std::pair<Scope*, uint32_t>> names;
   NotedEntries noting(&names);
   for (FunctionDecl* f : added)
-  {
-    Scope* scope = containerScope(f->parent, impl->root);
-    // A file's private function (design.md 15) is in its file's private scope, listed with the file's first private name, as
-    // indexFile lists it (the file's view of the global scope: what read the name is walked again from it).
-    if (f->filePrivate && f->file && !f->parent)
-    {
-      ParsedFile& file = *f->file;
-      if (std::none_of(impl->privateScopes.begin(), impl->privateScopes.end(), [&](const auto& listed) { return listed.first == &file; }))
-      {
-        impl->privateScopes.push_back({&file, file.privateScope});
-        std::sort(impl->privateScopes.begin(), impl->privateScopes.end(),
-                  [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
-      }
-      scope = file.privateScope;
-    }
-    else if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace &&
-             scope != &impl->root)
-    {
-      // (one in a namespace: its file's private scope there, which its file's first private name there makes)
-      scope = impl->namespacePrivateScopeMade(*f->file, scope);
-      std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
-                       [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
-    }
-    impl->indexDecl(f, scope);
-  }
+    impl->indexDecl(f, impl->scopeToIndexIn(f));
   // A function template's parameters, as finishIndex tells a parsed file's once every name is indexed: `template<Kind K>` a
   // constant of the type Kind, or a type constrained by the concept Kind (classifyTemplateParam), with their names.
   for (FunctionDecl* f : added)

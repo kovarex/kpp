@@ -82,6 +82,12 @@ uint32_t initializerStart(const VariableDecl* v, const std::vector<Token>& token
   return UINT32_MAX;
 }
 
+// Whether a node declares something of its file, numbered in it: a declaration, a lambda.
+static bool declaresInFile(const Node* n)
+{
+  return (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl) || n->kind == NodeKind::LambdaExpr;
+}
+
 // Whether an edit of a variable's initializer (from open) is followed (BodyGraft: the constant's readers found, step 4):
 // not when its type is deduced from the initializer (`auto`, `decltype`, an array of no bound), it is a template's (its
 // instances copy it) or one instance's member's (`template<> const i32 Box<i32>::LIMIT = 3;`), a thread_local's (built for each
@@ -95,10 +101,7 @@ bool initializerEligible(VariableDecl* v, uint32_t open, const std::vector<Token
     if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_) || (tokens[k].is(P::LBracket) && k + 1 < open && tokens[k + 1].is(P::RBracket)))
       return false;
   bool declares = false;
-  forEachInitializerNode(v, [&](Node* n)
-  {
-    declares = declares || (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl) || n->kind == NodeKind::LambdaExpr;
-  });
+  forEachInitializerNode(v, [&](Node* n) { declares = declares || declaresInFile(n); });
   return !declares;
 }
 
@@ -1104,19 +1107,22 @@ bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& toke
   return open != UINT32_MAX && initializerEligible(v, open, tokens, false);
 }
 
-bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
+bool plainVariable(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
 {
   VariableDecl* v = d.v;
   if ((d.container && d.container->kind != NodeKind::NamespaceDecl) || d.templated || v->isTemplate || !v->templateParams.empty() ||
-      v->parent != d.container || !(v->flags & DF_Constexpr) ||
-      (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC | DF_Inline)) || v->name.parts.size() != 1 ||
-      !v->structuredBindings.empty() || v->when || v->builtin || v->filePrivate || v->audience || v->tupleBinding)
+      v->parent != d.container || (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC | DF_Inline)) ||
+      v->name.parts.size() != 1 || !v->structuredBindings.empty() || v->when || v->builtin || v->audience || v->tupleBinding ||
+      (v->attributes & ATTR_Deprecated))
     return false;
   for (const DeclaredMember* other : same)
     if (other != &d && other->v->token == v->token)
       return false;
-  uint32_t open = initializerStart(v, tokens, false);
-  return open != UINT32_MAX && initializerEligible(v, open, tokens, false);
+  if (v->init ? initializerStart(v, tokens, false) == UINT32_MAX : (v->flags & DF_Constexpr) != 0)
+    return false;
+  bool declares = false;
+  forEachNode(v, [&](Node* n) { declares = declares || (n != v && declaresInFile(n)); });
+  return !declares;
 }
 
 // A declaration's first token with the attributes written before it (`[[nodiscard]] int f()`, a test's registration
@@ -1609,7 +1615,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     for (const DeclaredFunction& d : functions)
       mark(declarationStart(tokens, d.f), d.f->endToken);
     for (const DeclaredMember& d : members)
-      mark(d.v->token, memberEnd(d.v, tokens));
+      mark(withAttributes(tokens, d.v->token), memberEnd(d.v, tokens));
     for (const DeclaredAside& d : aside)
       mark(withAttributes(tokens, d.d->token), d.d->endToken);
     for (const Decl* c : containers)
@@ -1871,7 +1877,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     std::map<uint32_t, MemberDeclaration> byToken;
     for (const DeclaredMember& d : members)
     {
-      MemberDeclaration& m = byToken[d.v->token];
+      MemberDeclaration& m = byToken[withAttributes(tokens, d.v->token)];
       m.declarators.push_back(&d);
       m.end = std::max(m.end, memberEnd(d.v, tokens));
     }
@@ -2031,13 +2037,15 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       {
         const DeclaredMember& d = *variables[k];
         // (a data member's initializer is its class's layout's default; those of one declaration are side by side)
-        const bool several = (k > 0 && variables[k - 1]->v->token == d.v->token) || (k + 1 < variables.size() && variables[k + 1]->v->token == d.v->token);
+        auto beside = [&](size_t other) { return other < variables.size() && variables[other]->v->token == d.v->token; };
+        const bool several = beside(k - 1) || beside(k + 1);
         const bool isStatic = !d.container || d.container->kind == NodeKind::NamespaceDecl ||
                               (d.container->kind == NodeKind::ClassDecl && (d.v->flags & DF_Static));
         const uint32_t open = isStatic ? initializerStart(d.v, tokens, several) : UINT32_MAX;
         if (open == UINT32_MAX || !initializerEligible(d.v, open, tokens, d.templated))
           continue;
-        Candidate c{d.v, d.container, d.v->token, d.v->endToken + 1, Body{nullptr, open, d.v->endToken - 1, true, false, false}};
+        Candidate c{d.v, d.container, withAttributes(tokens, d.v->token), d.v->endToken + 1,
+                    Body{nullptr, open, d.v->endToken - 1, true, false, false}};
         c.body.v = d.v;
         add(c);
       }
@@ -2062,7 +2070,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     auto sameDeclared = [&](const Candidate& a, const Candidate& b)
     {
       if (a.body.v || b.body.v)
-        return a.body.v && b.body.v && a.d->filePrivate == b.d->filePrivate && a.d->audience == b.d->audience && a.d->audienceList == b.d->audienceList;
+        return a.body.v && b.body.v && a.d->filePrivate == b.d->filePrivate && a.d->audience == b.d->audience &&
+               a.d->audienceList == b.d->audienceList;
       return sameDeclaration(a.body.f, b.body.f);
     };
     for (size_t j = 0; j < now.size(); ++j)
@@ -2148,14 +2157,14 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!reached[k] && !newCovered[k])
       return why = "a change outside whole functions and data members", false;
   for (const DeclaredMember* d : removedMembers)
-    if (!plainDataMember(*d) && !plainStaticConstant(*d, oldTokens, removedMembers) && !plainConstant(*d, oldTokens, removedMembers))
-      return why = "a removed or changed variable: a data member of a template or a union, a static one or one of a namespace (not a constexpr "
-                   "one), an alias",
+    if (!plainDataMember(*d) && !plainStaticConstant(*d, oldTokens, removedMembers) && !plainVariable(*d, oldTokens, removedMembers))
+      return why = "a removed or changed variable: a data member of a template or a union, a static one (not a constexpr one), or a namespace's "
+                   "that a template declares, a thread_local or `extern` one, one with a lambda in it, or an alias",
              false;
   for (const DeclaredMember* d : addedMembers)
-    if (!plainDataMember(*d) && !plainStaticConstant(*d, out.tokens, addedMembers) && !plainConstant(*d, out.tokens, addedMembers))
-      return why = "an added or changed variable: a data member of a template or a union, a static one or one of a namespace (not a constexpr "
-                   "one), an alias",
+    if (!plainDataMember(*d) && !plainStaticConstant(*d, out.tokens, addedMembers) && !plainVariable(*d, out.tokens, addedMembers))
+      return why = "an added or changed variable: a data member of a template or a union, a static one (not a constexpr one), or a namespace's "
+                   "that a template declares, a thread_local or `extern` one, one with a lambda in it, or an alias",
              false;
   for (const auto* list : {&removedAside, &addedAside})
     for (const DeclaredAside* d : *list)
@@ -2273,15 +2282,9 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
                  false;
   for (const DeclaredFunction* d : removed)
     out.removed.push_back({d->f, d->container});
-  // (A constant's name declared elsewhere in its namespace, by an `extern` declaration or by the constant written alike in
-  // another file, is one variable with that: which of them defines it is left to a whole index.)
-  std::unordered_set<const Decl*> removedConstants;
-  for (const DeclaredMember* d : removedMembers)
-    if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
-      removedConstants.insert(d->v);
   for (const DeclaredMember* d : addedMembers)
   {
-    // (a constant of a namespace: its kept namespace, or the top level; plainConstant)
+    // (a variable of a namespace: its kept namespace, or the top level; plainVariable)
     if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
     {
       Decl* keptContainer = nullptr;
@@ -2289,16 +2292,14 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       {
         auto it = keptContainerAt.find(d->container->token);
         if (it == keptContainerAt.end() || it->second->kind != NodeKind::NamespaceDecl)
-          return why = "an added constant's namespace is new", false;
+          return why = "an added variable's namespace is new", false;
         keptContainer = it->second;
       }
       else if (out.parsed->libraryScope != UINT32_MAX)
-        return why = "an added or removed constant is a top-level one of a scoped library", false;
+        return why = "an added or removed variable is a top-level one of a scoped library", false;
       if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
-        return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
-      if (!d->v->name.empty() && !kept.global->declaredOnlyBy(keptContainer, d->v->name.last().symbol, removedConstants))
-        return why = "an added constant's name is declared elsewhere in its namespace too", false;
-      out.addedConstants.push_back({d->v, keptContainer});
+        return why = "an added or removed variable has an elaborated type specifier's name, which decides whether it declares a class", false;
+      out.addedVariables.push_back({d->v, keptContainer});
       continue;
     }
     auto it = keptContainerAt.find(d->container->token);
@@ -2311,12 +2312,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
     {
       if (!d->container && out.parsed->libraryScope != UINT32_MAX)
-        return why = "an added or removed constant is a top-level one of a scoped library", false;
+        return why = "an added or removed variable is a top-level one of a scoped library", false;
       if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
-        return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
-      if (!d->v->name.empty() && !kept.global->declaredOnlyBy(d->container, d->v->name.last().symbol, removedConstants))
-        return why = "a removed constant's name is declared elsewhere in its namespace too", false;
-      out.removedConstants.push_back({d->v, d->container});
+        return why = "an added or removed variable has an elaborated type specifier's name, which decides whether it declares a class", false;
+      out.removedVariables.push_back({d->v, d->container});
       continue;
     }
     out.removedMembers.push_back({d->v, static_cast<ClassDecl*>(d->container)});
@@ -2470,8 +2469,10 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     global.unindexMember(v);
     forEachNode(v, [&](Node* n) { dropped.insert(n); });
   }
-  for (auto& [v, container] : c.removedConstants)
+  for (auto& [v, container] : c.removedVariables)
   {
+    if (global.declaredExtern(v))
+      return why = "a variable taken out that its namespace declares with `extern` too", false;
     removed.insert(v);
     global.unindexMember(v); // (its namespace's scope: a namespace's variable is in it as a class's member is in its class's)
     forEachNode(v, [&](Node* n) { dropped.insert(n); });
@@ -2513,7 +2514,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     castsOf(f, container);
   for (auto& [v, container] : c.addedMembers)
     castsOf(v, container);
-  for (auto& [v, container] : c.addedConstants)
+  for (auto& [v, container] : c.addedVariables)
     castsOf(v, container);
   for (auto& [cls, container] : c.addedClasses)
     castsOf(cls, container);
@@ -2554,7 +2555,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     into[container].push_back(v);
     addedMembers.push_back(v);
   }
-  for (auto& [v, container] : c.addedConstants)
+  for (auto& [v, container] : c.addedVariables)
   {
     ownNodes(v);
     v->parent = container;
@@ -2597,7 +2598,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     touched.insert(container);
   for (auto& [v, container] : c.removedMembers)
     touched.insert(container);
-  for (auto& [v, container] : c.removedConstants)
+  for (auto& [v, container] : c.removedVariables)
     touched.insert(container);
   for (auto& [cls, container] : c.removedClasses)
     touched.insert(container);
@@ -2661,6 +2662,9 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   kept.grafts.push_back(std::move(c.parsed));
   moveStatisticsPlaces(kept, i, c.map);
   global.indexMembers(addedMembers);
+  for (auto& [v, container] : c.addedVariables)
+    if (global.declaredExtern(v))
+      return why = "an added variable that its namespace declares with `extern` too", false;
   global.indexAside(addedAside);
   for (const FunctionChange::EnumEdit& edit : c.enumEdits)
     global.indexEnumerators(edit.enumeration, edit.added);
@@ -2773,6 +2777,32 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         return false;
       }
     }
+  // A variable's name declared elsewhere in its namespace, by an `extern` declaration or by the constant written alike in another file, is
+  // one variable with that: which of them defines it is left to a whole index. (Asked of all files' edits together, as one may take the
+  // constant out of a file and put it into another. One private to its file is another variable than theirs.)
+  {
+    std::unordered_set<const Decl*> takenOut;
+    for (const FunctionChange& c : functionEdits)
+      for (const auto& [v, container] : c.removedVariables)
+        takenOut.insert(v);
+    std::set<std::pair<const Scope*, uint32_t>> putIn;
+    for (const FunctionChange& c : functionEdits)
+    {
+      auto alone = [&](const VariableDecl* v, const Decl* container)
+      { return v->filePrivate || v->name.empty() || kept.global->declaredOnlyBy(container, v->name.last().symbol, takenOut); };
+      bool elsewhere = false;
+      for (const auto& [v, container] : c.removedVariables)
+        elsewhere = elsewhere || !alone(v, container);
+      for (const auto& [v, container] : c.addedVariables)
+        elsewhere = elsewhere || !alone(v, container) ||
+                    (!v->filePrivate && !v->name.empty() && !putIn.insert({container ? container->ownScope : nullptr, v->name.last().symbol}).second);
+      if (elsewhere)
+      {
+        logBuildNote("not incremental: " + files[c.index].path.string() + ": an added or removed variable's name is declared elsewhere in its namespace too");
+        return false;
+      }
+    }
+  }
   double parseTime = seconds(Clock::now() - start);
   keptChanged = true;
   // The last build generated no code (parse errors, a clash): what it changed, codegen's kept
@@ -2792,8 +2822,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedReplaced = kept.replacedBodies;
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
-    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedConstants.empty() ||
-                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() || kept.positionalCodegenInFull;
+    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedGlobals.empty() ||
+                    !kept.addedGlobals.empty() || !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() ||
+                    kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
   kept.movedLines.clear();
@@ -2806,7 +2837,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.changedLayouts.clear();
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
-  kept.removedConstants.clear();
+  kept.removedGlobals.clear();
+  kept.addedGlobals.clear();
   kept.changedEnums.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
@@ -2909,7 +2941,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // arguments deduced from it).
   if (!changedInitializers.empty())
   {
-    if (!global.takeOutInitializerCopies(changedInitializers, why))
+    if (!global.writtenOnce(changedInitializers, why) || !global.takeOutInitializerCopies(changedInitializers, why))
     {
       logBuildNote("not incremental: " + why);
       return false;
@@ -3035,7 +3067,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // (a static constant, plainStaticConstant: in no layout; --debug-info's type of its class lists it, made again with a
     // changed layout's)
     // (a static constant's value, which codegen's evaluations read where no walk named it: through a template's instance,
-    // `B::size` of `Total<Yes, No>`, removedConstants)
+    // `B::size` of `Total<Yes, No>`, removedGlobals)
     for (auto& [v, cls] : c.removedMembers)
     {
       names.push_back(global.changedNameOf(v));
@@ -3043,17 +3075,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       if (!(v->flags & DF_Static) || kept.options.debugInfo)
         kept.changedLayouts.push_back(cls);
       if (v->flags & DF_Static)
-        kept.removedConstants.push_back(v);
+        kept.removedGlobals.push_back(v);
       taken.push_back(v);
     }
-    // A constant of a namespace taken out: its name is what readers read (plainConstant: what the evaluator read of it, it
-    // read by its name), its value what codegen's evaluations read.
-    for (auto& [v, container] : c.removedConstants)
+    // A variable of a namespace taken out: its name is what readers read (plainVariable: what the evaluator read of it, it
+    // read by its name), its value what codegen's evaluations read. (Until 2026-12-23 only a constexpr one could go or come.)
+    for (auto& [v, container] : c.removedVariables)
     {
       names.push_back(global.changedNameOf(v));
       gone.push_back(v);
       taken.push_back(v);
-      kept.removedConstants.push_back(v);
+      kept.removedGlobals.push_back(v);
     }
     // An alias taken out: its name is what readers read, its declared type what they read through it. A static_assert's walk
     // goes with it.
@@ -3146,8 +3178,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       if (!(v->flags & DF_Static) || kept.options.debugInfo)
         kept.changedLayouts.push_back(cls);
     }
-    for (auto& [v, container] : c.addedConstants)
+    for (auto& [v, container] : c.addedVariables)
+    {
       names.push_back(global.changedNameOf(v));
+      if (!(v->flags & DF_Constexpr))
+        kept.addedGlobals.push_back(v);
+    }
     for (auto& [cls, container] : c.addedClasses)
       names.push_back(global.changedNameOf(cls));
     for (auto& [d, container] : c.addedAside)

@@ -1,0 +1,287 @@
+// spec: a variable that is built at the program's start, put in by an edit, is built in its place among the others whether or not
+// code names it, and destroyed at the end; one taken out is neither. Until 2026-12-23 such an edit was a build from scratch.
+// steps: incremental
+//--- step: none
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 0
+//--- file: other.kpp
+i32 nothing() { return 1; }
+//--- step: one that nothing names
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+Meter first = Meter(1);
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 1
+// expect: gone 1
+//--- file: other.kpp
+i32 nothing() { return 1; }
+//--- step: named
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+Meter first = Meter(1);
+
+i32 main()
+{
+  std::println("", seen, " ", first.read());
+  return 0;
+}
+// expect: 1 1
+// expect: gone 1
+//--- file: other.kpp
+i32 nothing() { return 1; }
+//--- step: one before it
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+const Meter zeroth = Meter(5);
+Meter first = Meter(1);
+
+i32 main()
+{
+  std::println("", seen, " ", first.read());
+  return 0;
+}
+// expect: 51 1
+// expect: gone 1
+// expect: gone 5
+//--- file: other.kpp
+i32 nothing() { return 1; }
+//--- step: one after it
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+const Meter zeroth = Meter(5);
+Meter first = Meter(1);
+private const Meter second = Meter(2);
+
+i32 main()
+{
+  std::println("", seen, " ", first.read());
+  return 0;
+}
+// expect: 512 1
+// expect: gone 2
+// expect: gone 1
+// expect: gone 5
+//--- file: other.kpp
+i32 nothing() { return 1; }
+//--- step: in another file too
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+const Meter zeroth = Meter(5);
+Meter first = Meter(1);
+private const Meter second = Meter(2);
+
+i32 main()
+{
+  std::println("", seen, " ", second.read());
+  return 0;
+}
+// expect: 5129 2
+// expect: gone 9
+// expect: gone 2
+// expect: gone 1
+// expect: gone 5
+//--- file: other.kpp
+Meter last = Meter(9);
+//--- step: the middle one gone
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+const Meter zeroth = Meter(5);
+private const Meter second = Meter(2);
+
+i32 main()
+{
+  std::println("", seen, " ", second.read());
+  return 0;
+}
+// expect: 529 2
+// expect: gone 9
+// expect: gone 2
+// expect: gone 5
+//--- file: other.kpp
+Meter last = Meter(9);
+//--- step: a pointer to one
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+const Meter zeroth = Meter(5);
+const Meter* which = &zeroth;
+
+i32 main()
+{
+  std::println("", seen, " ", which->read());
+  return 0;
+}
+// expect: 59 5
+// expect: gone 9
+// expect: gone 5
+//--- file: other.kpp
+Meter last = Meter(9);
+//--- step: one of another type under its name
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+i32 zeroth = seen + 100;
+i32* which = &zeroth;
+
+i32 main()
+{
+  std::println("", seen, " ", *which);
+  return 0;
+}
+// expect: 9 100
+// expect: gone 9
+//--- file: other.kpp
+Meter last = Meter(9);
+//--- step: all gone
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 9
+// expect: gone 9
+//--- file: other.kpp
+Meter last = Meter(9);
+//--- step: and the other file's
+i32 seen = 0;
+
+class Meter
+{
+public:
+  Meter(i32 value) : value(value) { seen = seen * 10 + value; }
+  ~Meter() { std::println("", "gone ", this.value); }
+  i32 read() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+
+i32 main()
+{
+  std::println("", seen);
+  return 0;
+}
+// expect: 0
+//--- file: other.kpp
+i32 nothing() { return 1; }

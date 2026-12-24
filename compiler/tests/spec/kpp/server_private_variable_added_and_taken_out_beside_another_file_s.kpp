@@ -1,0 +1,112 @@
+// spec: a variable private to its file is another than one of its name in another file or the program's: an edit that puts one in or
+// takes one out changes what its own file's code names alone. One that another file declares with `extern` is built from scratch.
+//--- step: a constant here, one of its name there
+private const i32 SIZE = 1;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 2
+//--- file: other.kpp
+private const i32 SIZE = 2;
+
+i32 shared() { return SIZE; }
+//--- step: there none
+private const i32 SIZE = 1;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 3
+// log: file(s) changed
+//--- file: other.kpp
+i32 shared() { return 3; }
+//--- step: here none, there one
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 4
+// log: file(s) changed
+//--- file: other.kpp
+private const i32 SIZE = 4;
+
+i32 shared() { return SIZE; }
+//--- step: here the program's
+const i32 SIZE = 5;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 5
+// log: file(s) changed
+//--- file: other.kpp
+i32 shared() { return SIZE; }
+//--- step: here the program's, there its own
+const i32 SIZE = 5;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 6
+// log: file(s) changed
+//--- file: other.kpp
+private const i32 SIZE = 6;
+
+i32 shared() { return SIZE; }
+//--- step: there the program's
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 7
+// log: file(s) changed
+//--- file: other.kpp
+const i32 SIZE = 7;
+
+i32 shared() { return SIZE; }
+//--- step: there declared extern, here defined
+i32 SIZE = 8;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 8
+//--- file: other.kpp
+extern i32 SIZE;
+
+i32 shared() { return SIZE; }
+//--- step: declared alone
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 9
+//--- file: other.kpp
+i32 shared() { return 9; }
+//--- step: one again
+i32 SIZE = 10;
+
+i32 main()
+{
+  std::println("", shared());
+  return 0;
+}
+// expect: 10
+// log: file(s) changed
+//--- file: other.kpp
+i32 shared() { return SIZE; }
