@@ -5362,24 +5362,9 @@ namespace
 
     Decl* parseParameter()
     {
-      // (its own attributes, not its function's, nor an earlier parameter's: `[[maybe_unused]] int x`)
-      Restore<uint16_t> restoreAttributes(pendingAttributes);
-      pendingAttributes = 0;
-      // (its alignment and GCC's attributes too: `void (*cb)(int x __attribute__((aligned(16))))` aligns no cb)
-      Restore<Expr*> restoreAlignment(pendingAlignment);
-      Restore<bool> restoreGnuPacked(pendingGnuPacked);
-      Restore<Expr*> restoreGnuAlignment(pendingGnuAlignment);
-      Restore<bool> restoreGnuMode(pendingGnuMode);
-      Restore<uint32_t> restoreGnuTarget(pendingGnuTarget);
-      Restore<bool> restoreGnuReturnsTwice(pendingGnuReturnsTwice);
-      Restore<bool> restoreGnuConstructor(pendingGnuConstructor);
-      Restore<bool> restoreGnuWeak(pendingGnuWeak);
-      pendingGnuPacked = false;
-      pendingGnuAlignment = nullptr;
-      pendingGnuMode = false;
-      pendingGnuTarget = UINT32_MAX;
-      pendingGnuReturnsTwice = false;
-      pendingGnuConstructor = false;
+      // (its own attributes, not its function's, nor an earlier parameter's: `[[maybe_unused]] int x`; its alignment and GCC's
+      // attributes too: `void (*cb)(int x __attribute__((aligned(16))))` aligns no cb)
+      const MarksOfItsOwn marks(*this);
       uint32_t start = pos;
       skipAttributes();
       uint32_t flags = 0;
@@ -11645,6 +11630,9 @@ namespace
 
     Expr* parseLambda(uint32_t start)
     {
+      // (the declarations of its body are not the one whose initializer it stands in: until 2026-12-23 they took that one's
+      // alignment away, and `alignas(128) const Table table = [] { ... }();` had its type's, silently)
+      const MarksOfItsOwn marks(*this);
       LambdaExpr* l = node<LambdaExpr>(start);
       expect(P::LBracket, "expected '['");
       std::vector<LambdaCapture> captures;
@@ -12174,6 +12162,29 @@ namespace
     bool pendingGnuReturnsTwice = false; // GCC's returns_twice attribute in the declaration (finishFunction)
     bool pendingGnuConstructor = false; // GCC's constructor attribute in the declaration (finishFunction)
     bool pendingGnuWeak = false; // GCC's weak attribute in it (finishFunction, pushDecl); a declarator's own: Declarator::gnuWeak
+    // The attributes and the alignment of the declaration being read, put aside while another one is read inside it (a parameter,
+    // a lambda's body), which starts with none, and set back after it.
+    struct MarksOfItsOwn
+    {
+      Restore<uint16_t> attributes;
+      Restore<uint32_t> deprecation;
+      Restore<Expr*> alignment, gnuAlignment;
+      Restore<bool> gnuPacked, gnuMode;
+      Restore<uint32_t> gnuTarget;
+      Restore<bool> gnuReturnsTwice, gnuConstructor, gnuWeak;
+
+      explicit MarksOfItsOwn(Parser& p) :
+          attributes(p.pendingAttributes), deprecation(p.pendingDeprecation), alignment(p.pendingAlignment), gnuAlignment(p.pendingGnuAlignment),
+          gnuPacked(p.pendingGnuPacked), gnuMode(p.pendingGnuMode), gnuTarget(p.pendingGnuTarget), gnuReturnsTwice(p.pendingGnuReturnsTwice),
+          gnuConstructor(p.pendingGnuConstructor), gnuWeak(p.pendingGnuWeak)
+      {
+        p.pendingAttributes = 0;
+        p.pendingDeprecation = UINT32_MAX;
+        p.pendingAlignment = p.pendingGnuAlignment = nullptr;
+        p.pendingGnuPacked = p.pendingGnuMode = p.pendingGnuReturnsTwice = p.pendingGnuConstructor = p.pendingGnuWeak = false;
+        p.pendingGnuTarget = UINT32_MAX;
+      }
+    };
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them

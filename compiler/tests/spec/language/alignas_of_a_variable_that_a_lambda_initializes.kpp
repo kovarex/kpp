@@ -1,0 +1,50 @@
+// spec: design.md 14: `alignas` before a variable is that variable's, whatever its initializer holds: a lambda's body there declares its own
+// found by Blender, whose shader tool reads `alignas(128) const std::array<CharClass, 128> table = [] { ... }();` with aligned SSE loads
+struct Table
+{
+  static const std::Array<u8, 100> values;
+  static u8 plain[3];
+};
+
+template<typename T>
+struct Box
+{
+  static const T one;
+};
+
+struct Held
+{
+  u8 before = 1;
+  alignas(32) u8 value = [] { const u8 two = 2; return two; }();
+};
+
+i32 seed() { return 3; }
+
+alignas(128) const std::Array<u8, 100> Table::values = [] { std::Array<u8, 100> all{}; all[1] = u8(seed()); return all; }();
+alignas(64) u8 Table::plain[3] = {1, [] { u8 given = 2; return given; }(), 3};
+template<typename T>
+alignas(64) const T Box<T>::one = [] { T given = T(seed()); return given; }();
+
+u8 before = 1;
+alignas(64) const u8 folded = [] { const u8 four = 4; return four; }();
+u8 between = 2;
+alignas(64) u8 atStartup = [] { u8 given = u8(seed()); return given; }(), second = 7;
+u8 after = 3;
+
+i32 offBy(const void* p, usize alignment) { return i32(usize(p) % alignment); }
+
+i32 main()
+{
+  u8 first = 1;
+  alignas(64) u8 local = [&first] { u8 given = u8(first + seed()); return given; }();
+  u8 last = 2;
+  static alignas(64) u8 kept = [] { u8 given = u8(seed()); return given; }();
+  std::println(offBy(&Table::values, 128), " ", offBy(&Table::plain, 64), " ", offBy(&Box<u8>::one, 64), " ", offBy(&folded, 64), " ",
+               offBy(&atStartup, 64), " ", offBy(&second, 64), " ", offBy(&local, 64), " ", offBy(&kept, 64));
+  std::println(sizeof(Held), " ", alignof(Held), " ", i32(Held().value));
+  std::println(i32(Table::values[1]), " ", i32(Table::plain[1]), " ", i32(Box<u8>::one), " ", i32(folded), " ", i32(atStartup), " ", i32(second), " ",
+               i32(local), " ", i32(kept), " ", before + between + after + first + last);
+  // (the attributes too: neither of the two needs a use)
+  [[maybe_unused]] const i32 unread = [] { const i32 one = 1; return one; }(), unreadToo = 2;
+  return 0;
+}
