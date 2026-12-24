@@ -10577,6 +10577,8 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       type = closureTy->args[i];
     if (type && containsAuto(type))
       return std::nullopt;
+    if (run != l && i >= values.size() && p->defaultValue)
+      useCopy(p); // (its errors, which the instance's walk found, count)
     if (!constBindLambdaParameter(p, type, i, values, places, categories, fctx, depth, env))
       return std::nullopt;
   }

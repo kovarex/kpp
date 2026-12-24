@@ -1,0 +1,62 @@
+// spec: the code of a label's list of functions and classes (design.md 15) uses the members below the label where nothing names them too: a constructor that converts an argument, a conversion function, a copy constructor, an assignment, a destructor, an operator, the `begin` and `end` of a range-for, and the functions that a listed class, or one in it, has for a part of such a class without writing them
+// factorio: none; a guard: master takes this too
+class Item
+{
+public:
+  i32 weight = 1;
+  static i32 ended = 0;
+
+private(Belt, count):
+  implicit Item(i32 weight) : weight(weight) {}
+  Item(const Item& other) : weight(other.weight + 10) {}
+  Item& operator=(const Item& other)
+  {
+    this.weight = other.weight + 100;
+    return this;
+  }
+  ~Item() { ++Item::ended; }
+
+  implicit operator i32() const { return this.weight; }
+  i32 operator[](i32 at) const { return this.weight + at; }
+  const i32* begin() const { return &this.weight; }
+  const i32* end() const { return &this.weight + 1; }
+};
+i32 weigh(const Item& item) { return item.weight; }
+i32 count(i32 n)
+{
+  i32 sum = weigh(n);
+  const Item item = n;
+  for (const i32 value : item)
+    sum += value;
+  return sum + item[1];
+}
+class Belt
+{
+public:
+  struct Slot
+  {
+    Item held;
+    i32 place = 2;
+  };
+
+  Belt() : slot{3} {}
+  i32 carry()
+  {
+    Slot other = this.slot;
+    const i32 copied = other.held;
+    other = this.slot;
+    const auto lift = [other]() { return weigh(other.held); };
+    return copied * 1000 + other.held.weight + lift();
+  }
+
+  Slot slot;
+};
+i32 main()
+{
+  std::println(count(4));
+  Belt belt;
+  Belt second = belt;
+  std::println(belt.carry(), " ", second.slot.held.weight, " ", second.slot.place);
+  std::println(Item::ended);
+  return 0;
+}

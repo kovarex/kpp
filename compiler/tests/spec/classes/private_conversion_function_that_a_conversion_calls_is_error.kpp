@@ -1,0 +1,76 @@
+// spec: a conversion function that a conversion calls without naming it is called by the code that the conversion is in ([class.access] 4): a private one is an error for a variable, an argument, a function's result, an assignment, an operand, a condition, a switch, a subscript, an array's length, a delete, a cast, an element of a list and the reference that a range-for's object converts to; the class's members and friends convert
+// factorio: none; until 2026-12-24 each of these compiled
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:45: error: Number::operator int32 is private, named in the function result
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:47: error: Number::operator int32 is private, named in converted
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:54: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:55: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:56: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:57: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:58: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:59: error: Flag::operator bool is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:61: error: Flag::operator bool is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:62: error: Flag::operator bool is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:64: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:70: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:71: error: Owner::operator int32* is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:72: error: Owner::operator int32* is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:73: error: Number::operator int32 is private, named in the function main
+// error: private_conversion_function_that_a_conversion_calls_is_error.kpp:74: error: Number::operator int32 is private, named in the function main
+class Number
+{
+public:
+  Number(i32 n) : n(n) {}
+  static i32 own(const Number& number) { return number + 1; }
+
+private:
+  implicit operator i32() const { return this.n; }
+  friend i32 friendly(const Number& number);
+
+  i32 n = 0;
+};
+class Flag
+{
+  operator bool() const { return true; }
+};
+class Owner
+{
+public:
+  i32* pointer = nullptr;
+
+private:
+  implicit operator i32*() const { return this.pointer; }
+};
+i32 friendly(const Number& number) { return number; }
+i32 take(i32 n) { return n; }
+i32 result(const Number& number) { return number; }
+Number global{3};
+i32 converted = global;
+i32 main()
+{
+  const Number number(2);
+  const Flag flag;
+  const Owner owner;
+  i32 sum = Number::own(number) + friendly(number);
+  const i32 variable = number;
+  sum += take(number);
+  sum = number;
+  sum += number + 1;
+  sum += -number;
+  if (flag)
+    sum += 1;
+  sum += flag ? 1 : 0;
+  while (!flag)
+    sum += 1;
+  switch (number)
+  {
+    case 1: sum += 1;
+    default: sum += 2;
+  }
+  const i32 table[3] = {1, 2, 3};
+  sum += table[number];
+  sum += owner[0];
+  delete owner;
+  sum += i32(number);
+  const i32 list[1] = {number};
+  return sum + variable + list[0] + result(number) + converted;
+}

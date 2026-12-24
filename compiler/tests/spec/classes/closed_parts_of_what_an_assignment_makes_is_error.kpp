@@ -1,0 +1,65 @@
+// spec: the object that `a = {5}` and `a = 5` make for the assignment ends in the code of the assignment, and so asks for the class's destructor there; a class whose member's or base's operator= takes its value by copy makes that copy in its implicit or defaulted assignment, which asks for the member's copy or move constructor and destructor ([class.dtor] 14, [class.copy.assign] 12)
+// factorio: none; until 2026-12-24 each was taken, silently
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:54: error: Kept::~Kept is private, named in the function setList
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:55: error: Kept::~Kept is private, named in the function setEmpty
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:56: error: Kept::~Kept is private, named in the function setNumber
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:57: error: Holder is assigned by its implicit assignment, which may not make what the operator= of its member item takes by copy, a ByCopy, whose copy constructor is private
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:58: error: Holder is assigned by its implicit assignment, which may not make what the operator= of its member item takes by copy, a ByCopy, whose copy constructor is private
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:59: error: Derived is assigned by its defaulted operator=, which may not make what the operator= of its base ByCopy takes by copy, a ByCopy, whose copy constructor is private
+// error: closed_parts_of_what_an_assignment_makes_is_error.kpp:60: error: Outer is assigned by its implicit assignment, which may not make what the operator= of its member holders's member item takes by copy, a ByCopy, whose copy constructor is private
+class Kept
+{
+public:
+  static Kept& one();
+  implicit Kept(i32 weight) : weight(weight) {}
+  Kept() {}
+  i32 weight = 1;
+
+private:
+  ~Kept() {}
+};
+Kept& Kept::one()
+{
+  static Kept kept(10);
+  return kept;
+}
+class ByCopy
+{
+public:
+  ByCopy(i32 weight) : weight(weight) {}
+  ByCopy& operator=(ByCopy other)
+  {
+    this.weight = other.weight;
+    return this;
+  }
+  i32 weight = 1;
+
+private:
+  ByCopy(const ByCopy& other) : weight(other.weight) {}
+};
+struct Holder
+{
+  ByCopy item{1};
+};
+class Derived : public ByCopy
+{
+public:
+  Derived() : ByCopy(2) {}
+  Derived& operator=(const Derived&) = default;
+};
+struct Outer
+{
+  Holder holders[2];
+};
+void setList(Kept& kept) { kept = {5}; }
+void setEmpty(Kept& kept) { kept = {}; }
+void setNumber(Kept& kept) { kept = 5; }
+void copy(Holder& a, const Holder& b) { a = b; }
+void move(Holder& a, Holder& b) { a = std::move(b); }
+void copyDerived(Derived& a, const Derived& b) { a = b; }
+void copyOuter(Outer& a, const Outer& b) { a = b; }
+i32 main()
+{
+  setList(Kept::one());
+  return 0;
+}

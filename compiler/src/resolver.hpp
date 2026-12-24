@@ -427,15 +427,6 @@ public:
   // note for each use a friend declaration allows and for each friend declaration, and in summary
   // their counts.
   void enableAccessWarnings();
-  // A constructor codegen calls in the code of `in` (the function or the global's initializer being
-  // emitted), at node at: checked as a use of the member it is (the checker does not choose
-  // constructors, codegen does). With access errors on, what it denies, the error codegen reports;
-  // else empty (a warning of the report with enableAccessWarnings()). self: the class instance the code is in, whose bases
-  // its arguments choose (`class Derived : public P::Extras` calling the base's protected constructor), or null.
-  // inheritedBy: the class constructed when ctor is a base's constructor it inherits (`using Base::Base;`), which names
-  // it: callable where constructing that class through the base's constructor would be, so in its friends when protected,
-  // whatever the using-declaration's own access ([namespace.udecl] 19, as clang and g++ have it); else null.
-  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self = nullptr, const Ty* inheritedBy = nullptr);
   // A use of a private or protected member its code may not name is an error (design.md "struct and
   // class": the default, not for a conversion's C++). Before the resolve.
   void enableAccessErrors();

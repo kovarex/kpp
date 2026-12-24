@@ -177,6 +177,9 @@ struct Scope
   // parameters (`D<T> : B<T>`), which an unqualified name never searches ([temp.dep] 3, design.md 23c).
   std::vector<uint8_t> baseScopeDependent;
   std::atomic<int> baseState{0};         // 0 untouched, 1 resolving, 2 done
+  // Whether a base or a using-declaration of the class, or of one it derives from, is not public (GlobalScope::Impl::closesMembers):
+  // 0 not asked yet, 1 none is, 2 one is or may be.
+  std::atomic<uint8_t> closedMembers{0};
   std::thread::id baseResolver;
   std::vector<UsingDirectiveDecl*> usingDirectives;
   std::vector<Scope*> usingScopes;

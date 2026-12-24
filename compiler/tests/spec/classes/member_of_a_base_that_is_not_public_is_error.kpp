@@ -1,0 +1,59 @@
+// spec: a member that a class has from a base is named through the class only by code that the base is open to ([class.access.base] 4 to 6): of a private or a protected base neither a data member nor a function, a static one, a type, an enumerator or a member's address, through an object, a pointer or the class's name, nor through a class that derives from it, nor by the base's own name (`derived.Base::count`: the object does not convert to Base)
+// factorio: none; until 2026-12-24 each of these compiled
+// error: member_of_a_base_that_is_not_public_is_error.kpp:37: error: Base::total is a member of a base of Derived that is not accessible, named in copied
+// error: member_of_a_base_that_is_not_public_is_error.kpp:38: error: Base::count is a member of a base of Derived that is not accessible, named in the function ofPointer
+// error: member_of_a_base_that_is_not_public_is_error.kpp:38: error: Base::give is a member of a base of Derived that is not accessible, named in the function ofPointer
+// error: member_of_a_base_that_is_not_public_is_error.kpp:45: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:46: error: Base::give is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:47: error: Base::shared is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:48: error: Base is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:49: error: Base::shared is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:50: error: Base::total is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:51: error: Base::Kind is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:52: error: Base::Number is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:53: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:54: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:55: error: Base::count is a member of a base of Guarded that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:56: error: Base::give is a member of a base of Below that is not accessible, named in the function main
+// error: member_of_a_base_that_is_not_public_is_error.kpp:57: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+class Base
+{
+public:
+  i32 give() const { return this.count; }
+  static i32 shared() { return 2; }
+  enum class Kind : u8 { One, Two };
+  using Number = i32;
+
+  i32 count = 3;
+  static i32 total = 4;
+};
+class Derived : Base
+{
+public:
+  i32 own() const { return this.count + this.give() + This::shared() + Derived::total + i32(Kind::Two); }
+};
+class Guarded : protected Base {};
+class Below : public Derived {};
+i32 copied = Derived::total;
+i32 ofPointer(const Derived* derived) { return derived->count + derived->give(); }
+i32 main()
+{
+  Derived derived;
+  Guarded guarded;
+  Below below;
+  i32 sum = derived.own() + Base::total + copied + ofPointer(&derived);
+  sum += derived.count;
+  sum += derived.give();
+  sum += derived.shared();
+  sum += derived.Base::count;
+  sum += Derived::shared();
+  sum += Derived::total;
+  sum += i32(Derived::Kind::Two);
+  const Derived::Number number = 1;
+  i32 Base::*const member = &Derived::count;
+  sum += i32(sizeof(Derived::count));
+  sum += guarded.count;
+  sum += below.give();
+  derived.count = 5;
+  return sum + number + Base().*member;
+}

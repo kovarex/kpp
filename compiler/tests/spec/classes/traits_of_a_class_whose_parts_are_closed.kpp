@@ -1,0 +1,73 @@
+// spec: the traits of a class whose implicit constructors, assignments or destructor a part closes ([class.default.ctor] 2, [class.copy.ctor] 10, [class.copy.assign] 7, [class.dtor] 7): a member's protected function is as closed as a private one, a base's protected one open; a class whose destructor is deleted is made by nothing ([meta.unary.prop] 9), though it is copied to where nothing ends it
+// factorio: none; until 2026-12-24 a class with a part that it may not end was destructible and constructible, and one with a member's protected default constructor default constructible
+class Made
+{
+public:
+  Made(const Made&) {}
+
+protected:
+  Made() {}
+};
+class Copied
+{
+public:
+  Copied() {}
+
+protected:
+  Copied(const Copied&) {}
+  Copied& operator=(const Copied&) { return this; }
+};
+class Ended
+{
+public:
+  Ended() {}
+  Ended(const Ended&) {}
+  Ended& operator=(const Ended&) { return this; }
+
+protected:
+  ~Ended() {}
+};
+class Kept
+{
+public:
+  Kept() {}
+  ~Kept() = delete;
+};
+template<typename T> struct Member { T part; };
+template<typename T> struct Several { T part[2]; };
+template<typename T> struct Base : T {};
+template<typename T>
+struct Written
+{
+  Written() = default;
+  Written(const Written&) = default;
+  Written& operator=(const Written&) = default;
+  ~Written() = default;
+
+  T part;
+};
+template<typename T>
+void say()
+{
+  std::print(std::isDefaultConstructible<T> ? "default " : "", std::isCopyConstructible<T> ? "copy " : "", std::isMoveConstructible<T> ? "move " : "");
+  std::print(std::isCopyAssignable<T> ? "assign " : "", std::isMoveAssignable<T> ? "moveAssign " : "", std::isDestructible<T> ? "end" : "", "; ");
+}
+template<typename T>
+void all(const char* name)
+{
+  std::print(name, ": ");
+  say<T>();
+  say<Member<T>>();
+  say<Several<T>>();
+  say<Base<T>>();
+  say<Written<T>>();
+  std::println();
+}
+i32 main()
+{
+  all<Made>("Made");
+  all<Copied>("Copied");
+  all<Ended>("Ended");
+  all<Kept>("Kept");
+  return 0;
+}

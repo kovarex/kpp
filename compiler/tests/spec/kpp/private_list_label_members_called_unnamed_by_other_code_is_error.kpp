@@ -1,0 +1,77 @@
+// spec: a member under a label's list of functions and classes (design.md 15) that other code calls without naming it, an error as where it is named: a constructor that converts an argument, a conversion function, a copy constructor, an assignment, a destructor, an operator and the `begin` and `end` of a range-for, and the member of a class that the list lets nobody else copy
+// factorio: none; until 2026-12-24 only the operators and the constructor that operands choose were refused: the destructor, the conversion function, begin and end and what an array or a class holds were taken
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:64: error: the destructor of Crate, called in Crane::lift, is deleted: its member held of type Item has a private destructor
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:65: error: Item::operator= is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:66: error: Item::Item is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:66: error: Item::operator[] is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:66: error: Item::~Item is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:67: error: Item::operator int32 is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:68: error: Item::begin is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:68: error: Item::end is private to its class and to Belt, named in Crane::lift
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:75: error: Item::~Item is private to its class and to Belt, named in the function main
+// error: private_list_label_members_called_unnamed_by_other_code_is_error.kpp:64: error: copying Crate, whose implicit copy constructor is deleted: its member held of type Item, whose copy constructor is private (in Crane::lift(const Crate&) const)
+class Item
+{
+public:
+  static Item& shared();
+  i32 weight = 1;
+
+private(Belt):
+  implicit Item(i32 weight) : weight(weight) {}
+  Item(const Item& other) : weight(other.weight) {}
+  Item& operator=(const Item& other)
+  {
+    this.weight = other.weight;
+    return this;
+  }
+  ~Item() {}
+
+  implicit operator i32() const { return this.weight; }
+  i32 operator[](i32 at) const { return this.weight + at; }
+  const i32* begin() const { return &this.weight; }
+  const i32* end() const { return &this.weight + 1; }
+};
+Item& Item::shared()
+{
+  static Item item = 1;
+  return item;
+}
+i32 weigh(const Item& item) { return item.weight; }
+class Belt
+{
+public:
+  i32 carry() const
+  {
+    Item first = 4;
+    Item second = first;
+    second = Item::shared();
+    i32 sum = weigh(5) + second[2] + i32(second);
+    for (const i32 value : first)
+      sum += value;
+    return sum;
+  }
+};
+struct Crate
+{
+  Item held;
+};
+class Crane
+{
+public:
+  i32 lift(const Crate& crate) const
+  {
+    Item& item = Item::shared();
+    const Crate copy = crate;
+    item = crate.held;
+    i32 sum = weigh(5) + item[2] + copy.held.weight;
+    const i32 number = item;
+    for (const i32 value : item)
+      sum += value;
+    return sum + number;
+  }
+};
+i32 main()
+{
+  delete &Item::shared();
+  return Belt().carry() + Crane().lift(*reinterpret_cast<const Crate*>(&Item::shared()));
+}

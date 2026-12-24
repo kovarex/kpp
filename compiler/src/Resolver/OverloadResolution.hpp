@@ -356,7 +356,9 @@
   // The conversion function of class a (or of a base, whose arguments subst gets) to exactly the
   // type target, as a conversion-function-id names it: `commands.operator AllowedCommands::Enum()`.
   FunctionDecl* conversionFunctionTo(const Ty* a, const Ty* target, Subst& subst, int baseDepth = 0);
-  const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous);
+  // The function type or the pointer to one that a conversion function of object gives and that takes args, as the call `object(args)`
+  // calls it ([over.call.object] 2); chosen: set to that conversion function.
+  const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen = nullptr);
 
   struct Candidate
   {

@@ -152,6 +152,7 @@ auto GlobalScope::Impl::overrideResultError(FunctionDecl* f, const Ty* self, con
     const Ty* s = resultOf(g, base);
     if (!s || s == r)
       continue;
+    bool covariant = false;
     // (covariant: both pointers, both lvalue or both rvalue references, the same cv themselves, to the class or one derived from
     // it, as cv-qualified or less)
     if (r->kind == s->kind && (r->kind == TyKind::Pointer || r->isReference()) && r->isConst == s->isConst && r->isVolatile == s->isVolatile &&
@@ -160,15 +161,22 @@ auto GlobalScope::Impl::overrideResultError(FunctionDecl* f, const Ty* self, con
     {
       const Ty* rc = types.unqualified(r->inner);
       const Ty* sc = types.unqualified(s->inner);
-      if (rc == sc || derivesFrom(rc, sc))
+      covariant = rc == sc || derivesFrom(rc, sc);
+      // (its base accessible in the code of the class that overrides, [class.virtual] 8)
+      std::vector<Scope*> context;
+      accessContext(f, context);
+      if (covariant && (rc == sc || !accessErrors || baseAccessibleAt(rc, sc, f, context, self)))
         continue;
     }
     const NamePart& n = f->name.last();
     std::string name = n.special ? std::string("this operator") : debugName(n.symbol);
     std::string other = types.toString(base, &symbols) + (n.special ? std::string("'s") : "::" + name);
     return name + (instance.empty() ? std::string() : " in " + instance) + " returns " + types.toString(r, &symbols) + " and overrides " + other +
-           ", which returns " + types.toString(s, &symbols) + " (" + placeFrom(file, g->file, g->token) +
-           "): an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the class that one does";
+           ", which returns " + types.toString(s, &symbols) + " (" + placeFrom(file, g->file, g->token) + "): " +
+           (covariant ? types.toString(types.unqualified(s->inner), &symbols) + " is a base of " + types.toString(types.unqualified(r->inner), &symbols) +
+                          " that is not accessible in " + codeName(f)
+                      : std::string("an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the "
+                                    "class that one does"));
   }
   return {};
 }
@@ -3407,12 +3415,12 @@ auto GlobalScope::Impl::conversionFunctionTo(const Ty* a, const Ty* target, Subs
 // what a conversion function of it gives, a pointer or a reference to a function: the type (as the
 // conversion gives it) of the one whose parameters take them best; null for none. A surrogate never
 // beats a call operator that takes them (the object's conversion is the worse), so these are asked after.
-auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous) -> const Ty*
+auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen) -> const Ty*
 {
   ambiguous = false;
   bool constObject = isConstObject(types.stripRef(object));
   bool volatileObject = object && types.stripRef(object)->isVolatile;
-  std::vector<const Ty*> given;
+  std::vector<std::pair<const Ty*, FunctionDecl*>> given;
   std::function<void(const Ty*, int)> collect = [&](const Ty* cls, int depth)
   {
     Scope* s = cls && cls->kind == TyKind::Class && depth <= 8 ? classScopeOf(cls) : nullptr;
@@ -3432,8 +3440,8 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
       const Ty* callee = types.unqualified(types.stripRef(t));
       if (callee->kind == TyKind::Pointer)
         callee = types.unqualified(callee->inner);
-      if (callee->kind == TyKind::Function && std::find(given.begin(), given.end(), t) == given.end())
-        given.push_back(t);
+      if (callee->kind == TyKind::Function && std::none_of(given.begin(), given.end(), [&](const auto& g) { return g.first == t; }))
+        given.push_back({t, static_cast<FunctionDecl*>(m)});
     }
     ClassDecl* def = classDefinition(cls);
     std::vector<const Ty*> bases;
@@ -3444,7 +3452,7 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
   collect(types.unqualified(types.stripRef(object)), 0);
   const Ty* best = nullptr;
   std::vector<int> bestRanks;
-  for (const Ty* t : given)
+  for (const auto& [t, function] : given)
   {
     const Ty* callee = types.unqualified(types.stripRef(t));
     callee = callee->kind == TyKind::Pointer ? types.unqualified(callee->inner) : callee;
@@ -3462,7 +3470,11 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
       worse = worse || ranks[i] > bestRanks[i];
     }
     if (better && !worse)
+    {
       best = t, bestRanks = ranks, ambiguous = false;
+      if (chosen)
+        *chosen = function;
+    }
     else if (better == worse)
       ambiguous = true;
   }

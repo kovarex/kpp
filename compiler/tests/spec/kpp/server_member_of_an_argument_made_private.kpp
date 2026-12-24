@@ -1,0 +1,124 @@
+// spec: a member of the class that a template is given made private: its instances may no longer name it, in the build after the edit as in one from scratch
+// factorio: none; until 2026-12-24 the edited program was taken
+// steps: any
+//--- step: public
+i32 main()
+{
+  Holder<Item> holder;
+  std::println(holder.id + i32(sizeof(holder.n)) + total<Item>());
+  return 0;
+}
+// expect: 23
+//--- file: item.kpp
+class Item
+{
+public:
+  using Id = i32;
+  static constexpr i32 count = 4;
+
+public:
+  i32 own = 1;
+};
+//--- file: hold.kpp
+template<typename T>
+struct Holder
+{
+  typename T::Id id = 2;
+  i32 n[T::count] = {};
+};
+template<typename T>
+i32 total()
+{
+  return i32(T::count) + 1;
+}
+//--- step: private
+i32 main()
+{
+  Holder<Item> holder;
+  std::println(holder.id + i32(sizeof(holder.n)) + total<Item>());
+  return 0;
+}
+// error: hold.kpp:4: error: Item::Id is private, named in Holder::id (in Holder<Item>)
+// error: hold.kpp:5: error: Item::count is private, named in Holder::n (in Holder<Item>)
+// error: hold.kpp:10: error: Item::count is private, named in the function total (in T = Item)
+//--- file: item.kpp
+class Item
+{
+private:
+  using Id = i32;
+  static constexpr i32 count = 4;
+
+public:
+  i32 own = 1;
+};
+//--- file: hold.kpp
+template<typename T>
+struct Holder
+{
+  typename T::Id id = 2;
+  i32 n[T::count] = {};
+};
+template<typename T>
+i32 total()
+{
+  return i32(T::count) + 1;
+}
+//--- step: public again
+i32 main()
+{
+  Holder<Item> holder;
+  std::println(holder.id + i32(sizeof(holder.n)) + total<Item>());
+  return 0;
+}
+// expect: 23
+//--- file: item.kpp
+class Item
+{
+public:
+  using Id = i32;
+  static constexpr i32 count = 4;
+
+public:
+  i32 own = 1;
+};
+//--- file: hold.kpp
+template<typename T>
+struct Holder
+{
+  typename T::Id id = 2;
+  i32 n[T::count] = {};
+};
+template<typename T>
+i32 total()
+{
+  return i32(T::count) + 1;
+}
+//--- step: the holder names it no longer
+i32 main()
+{
+  Holder<Item> holder;
+  std::println(holder.id + total<Item>());
+  return 0;
+}
+// error: hold.kpp:9: error: Item::count is private, named in the function total (in T = Item)
+//--- file: item.kpp
+class Item
+{
+private:
+  using Id = i32;
+  static constexpr i32 count = 4;
+
+public:
+  i32 own = 1;
+};
+//--- file: hold.kpp
+template<typename T>
+struct Holder
+{
+  i32 id = 2;
+};
+template<typename T>
+i32 total()
+{
+  return i32(T::count) + 1;
+}

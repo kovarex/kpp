@@ -2141,15 +2141,6 @@ auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<
     unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from one of several bases, none chosen for these arguments");
   if (!through)
     through = inheriting[0]; // (no inherited one chosen: the one base's construction from the arguments says why)
-  // Its access, where it is called: named in the class it builds, a protected one callable in that class's friends (TPromise
-  // calling TFuture's, which TFuture inherits from TFutureBase's protected one by a private using-declaration); the base's
-  // construction below is checked as the class's own part.
-  if (chosen && declaring)
-    if (std::string denied = global.checkConstructorAccess(chosen, implicitConstructionOf ? implicitConstructionOf : typingContext(),
-                                                           implicitConstructionOf ? implicitConstructionOf : at,
-                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy, cls);
-        !denied.empty())
-      error(at, denied);
   QualifiedName base = through->name;
   base.parts.count -= 1;
   return base;

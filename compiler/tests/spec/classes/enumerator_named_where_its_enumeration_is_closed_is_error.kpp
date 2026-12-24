@@ -1,0 +1,77 @@
+// spec: an enumerator of an enumeration without `class` is a member of its class, as accessible as the enumeration ([class.access] 4, [enum] 13), through a base that is not public as closed as the base's other members; one that `using enum` brings into a class is as accessible as that declaration ([enum.udecl] 3), and `using Base::Plain;` opens the enumeration, not its enumerators
+// factorio: none; until 2026-12-24 one named through a class whose base is not public, and one that `using enum` brings below `private:`, compiled
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:35: error: Small is a member of a base of Below that is not accessible, named in Below::own
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:52: error: Base::Hidden is private, named in Heir::own
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:59: error: Large is a member of a base of Derived that is not accessible, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:60: error: Large is a member of a base of Derived that is not accessible, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:61: error: Large is a member of a base of Opens that is not accessible, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:62: error: Base::Hidden is private, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:63: error: Base::Hidden is private, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:64: error: Base::Shared is protected, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:65: error: Base::Secret is private, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:66: error: Brings::Kind is private, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:67: error: Large is a member of a base of Derived that is not accessible, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:68: error: Base::Shared is protected, named in the function main
+// error: enumerator_named_where_its_enumeration_is_closed_is_error.kpp:71: error: Small is a member of a base of Derived that is not accessible, named in the function main
+class Base
+{
+public:
+  enum Plain { Small = 5, Large = 6 };
+  enum class Kind : u8 { One, Two };
+
+protected:
+  enum Shared { Third = 9, Fourth = 10 };
+
+private:
+  enum Hidden { First = 7, Second = 8 };
+  enum class Secret : u8 { Low, High };
+};
+class Derived : Base
+{
+};
+class Below : public Derived
+{
+public:
+  static i32 own() { return Below::Small; }
+};
+class Opens : Base
+{
+public:
+  using Base::Plain;
+};
+class Brings
+{
+  using enum Base::Kind;
+
+public:
+  static i32 own() { return i32(One); }
+};
+class Heir : public Base
+{
+public:
+  static i32 own() { return Heir::First + Heir::Third; }
+};
+i32 main()
+{
+  Derived derived;
+  Base base;
+  i32 sum = Below::own() + Brings::own() + Heir::own();
+  sum += Derived::Large;
+  sum += derived.Large;
+  sum += Opens::Large;
+  sum += Base::First;
+  sum += base.Second;
+  sum += Base::Third;
+  sum += i32(Base::Secret::High);
+  sum += i32(Brings::Two);
+  constexpr i32 LARGE = Derived::Large;
+  static_assert(Base::Fourth == 10);
+  switch (sum)
+  {
+    case Derived::Small:
+      sum += LARGE;
+    default:
+      sum += 1;
+  }
+  return sum;
+}

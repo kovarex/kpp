@@ -1,0 +1,60 @@
+// spec: a template's instance names a member of its argument as any code outside that class does ([class.access] 1): a private one, one of a base that is not public, and one through a private nested class, are errors in a function's instance, a generic lambda's, a class's member function, and in the declarations that a class's instance makes: its members' types, its base, its static members' initializers. A friend's instance names them
+// factorio: none; until 2026-12-24 the names that the last one goes through and a base's access were not checked, and a class instance's declarations not at all
+// error: private_name_in_an_instance_is_error.kpp:29: error: Base::count is a member of a base of Shut that is not accessible, named in the function counted (in T = Shut)
+// error: private_name_in_an_instance_is_error.kpp:30: error: Shut::Hidden is private, named in the function sized (in T = Shut)
+// error: private_name_in_an_instance_is_error.kpp:35: error: Shut::Hidden is private, named in Keeps::kept (in Keeps<Shut>)
+// error: private_name_in_an_instance_is_error.kpp:38: error: Shut::Hidden is private, named in Derives (in Derives<Shut>)
+// error: private_name_in_an_instance_is_error.kpp:46: error: Shut::Hidden is private, named in Measures::SIZE
+// error: private_name_in_an_instance_is_error.kpp:52: error: Base::count is a member of a base of Shut that is not accessible, named in Calls::call (in T = Shut)
+// error: private_name_in_an_instance_is_error.kpp:57: error: Base::count is a member of a base of Shut that is not accessible, named in the function main (in __auto_0 = Shut)
+class Base
+{
+public:
+  i32 count = 1;
+};
+class Shut : Base
+{
+public:
+  i32 open = 2;
+
+private:
+  struct Hidden
+  {
+    static constexpr i32 SIZE = 3;
+    i32 n = 4;
+  };
+  template<typename T> friend i32 friendly(const T& object);
+};
+template<typename T> i32 friendly(const T& object) { return object.count + T::Hidden::SIZE; }
+template<typename T> i32 counted(const T& object) { return object.count; }
+template<typename T> i32 sized() { return T::Hidden::SIZE; }
+template<typename T> i32 open(const T& object) { return object.open; }
+template<typename T>
+struct Keeps
+{
+  typename T::Hidden kept;
+};
+template<typename T>
+struct Derives : T::Hidden
+{
+  i32 own = 5;
+};
+template<typename T>
+struct Measures
+{
+  static i32 measured() { return This::SIZE; }
+  static constexpr i32 SIZE = T::Hidden::SIZE;
+};
+template<typename T>
+class Calls
+{
+public:
+  static i32 call(const T& object) { return object.count; }
+};
+i32 main()
+{
+  const Shut shut;
+  const auto read = [](const auto& object) { return object.count; };
+  return friendly(shut) + open(shut) + counted(Base()) +
+         counted(shut) + sized<Shut>() + read(shut) + Keeps<Shut>().kept.n + Derives<Shut>().own + Measures<Shut>::measured() + Calls<Shut>::call(shut);
+}

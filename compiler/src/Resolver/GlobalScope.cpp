@@ -966,6 +966,18 @@ size_t GlobalScope::checkClassInstances(size_t from)
         return true;
     return false;
   };
+  // What the declarations of each class template write that its instances' access is checked in, found once: most have none.
+  std::unordered_map<const ClassDecl*, std::vector<Impl::WrittenPart>> written;
+  if (impl->accessErrors || impl->accessWarnings)
+  {
+    std::vector<std::pair<ClassDecl*, std::vector<Impl::WrittenPart>*>> classes;
+    for (const Ty* cls : instances)
+      if (auto* c = cls->decl && cls->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls->decl) : nullptr; c && c->file && !c->file->isImported)
+        if (auto [it, first] = written.try_emplace(c); first)
+          classes.push_back({c, &it->second});
+    parallelFor(classes.size(), unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, classes.size() / 256))),
+                [&](size_t i) { *classes[i].second = impl->writtenThroughArguments(classes[i].first); });
+  }
   auto checkOne = [&](const Ty* cls)
   {
     if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || cls->isConst || cls->isVolatile || !cls->isKnown() ||
@@ -1046,6 +1058,8 @@ size_t GlobalScope::checkClassInstances(size_t from)
         std::any_of(membersRead(c).begin(), membersRead(c).end(),
                     [](Decl* m) { return m->kind == NodeKind::UsingNameDecl && Impl::Walker::namesBaseMember(static_cast<UsingNameDecl*>(m)); }))
       impl->checkInstanceUsingDeclarations(cls, c);
+    if (auto it = written.find(c); it != written.end() && !it->second.empty())
+      impl->checkInstanceDeclarations(cls, c, it->second);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);
@@ -1330,20 +1344,6 @@ void GlobalScope::setCodeGenerated(bool generated)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->codeGenerated = generated;
-}
-
-std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self, const Ty* inheritedBy)
-{
-  if ((!impl->accessWarnings && !impl->accessErrors) || !ctor || !in || !at || !in->file)
-    return {};
-  std::vector<Scope*> context;
-  impl->accessContext(in, context);
-  // (an inherited constructor named in the class it builds: its friends may call a protected one)
-  inheritedBy = inheritedBy ? impl->types.unqualified(impl->types.stripRef(inheritedBy)) : nullptr;
-  Scope* naming = inheritedBy && inheritedBy->kind == TyKind::Class && !impl->types.isDependent(inheritedBy) ? impl->classScopeOf(inheritedBy) : nullptr;
-  std::string denied =
-    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, naming, self);
-  return impl->accessErrors ? denied : std::string();
 }
 
 void GlobalScope::enableAccessErrors() { impl->accessErrors = true; }
@@ -3736,6 +3736,8 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& subst, Ex
     {
       w.bindTemplateAddresses(copy, declared);
       w.checkInitialization(v, copy, copy->ty ? copy->ty : initTy, declared); // (the type of the function chosen)
+      if (!v->parent || v->parent->kind != NodeKind::ClassDecl || (v->flags & DF_Static))
+        w.noteDestroyed(copy, declared);
     }
     // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
     // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).

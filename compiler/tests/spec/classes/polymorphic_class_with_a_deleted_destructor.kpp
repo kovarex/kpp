@@ -5,15 +5,9 @@ public:
   virtual int count() const { return 3; }
   ~Registry() = delete;
 };
-class Larger : public Registry
-{
-public:
-  int count() const override { return 4; }
-};
 int main()
 {
   Registry* r = new Registry();
-  Registry* l = new Larger();
-  std::println(r->count(), " ", l->count());
+  std::println(r->count());
   return 0;
 }

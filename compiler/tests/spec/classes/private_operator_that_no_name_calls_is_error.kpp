@@ -1,0 +1,101 @@
+// spec: a private function that is called where nothing names it is refused as one that is named ([class.access] 4): the operator== that `a != b` calls, the operator<=> of `a < b`, the begin and the end of a range-for, each operator-> of a chain, the operator new and the operator delete of a class, the conversion of a condition and of an index; a friend uses them
+// factorio: none; until 2026-12-24 each of these compiled but the two comparisons and `(*this).n`
+// error: private_operator_that_no_name_calls_is_error.kpp:85: error: Number::operator== is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:87: error: Number::operator<=> is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:89: error: List::begin is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:89: error: List::end is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:92: error: Pointer::operator-> is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:93: error: Pooled::operator delete is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:93: error: Pooled::operator new is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:95: error: Pooled::operator delete is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:97: error: Index::operator int32 is private, named in the function main
+// error: private_operator_that_no_name_calls_is_error.kpp:98: error: Flag::operator bool is private, named in the function main
+class Number
+{
+public:
+  Number(i32 n) : n(n) {}
+
+  i32 n = 0;
+
+private:
+  friend i32 friendly(const Number& a, const Number& b);
+  bool operator==(const Number& other) const { return this.n == other.n; }
+  std::strong_ordering operator<=>(const Number& other) const { return this.n <=> other.n; }
+};
+class List
+{
+private:
+  friend i32 friendlySum(const List& list);
+  const i32* begin() const { return this.values; }
+  const i32* end() const { return this.values + 2; }
+
+  i32 values[2] = {1, 2};
+};
+class Pointer
+{
+public:
+  Pointer(const Number* number) : number(number) {}
+
+private:
+  const Number* operator->() const { return this.number; }
+
+  const Number* number = nullptr;
+};
+class Holder
+{
+public:
+  Holder(const Number* number) : pointer(number) {}
+  const Pointer& operator->() const { return this.pointer; }
+
+private:
+  Pointer pointer;
+};
+class Pooled
+{
+public:
+  i32 n = 3;
+
+private:
+  void* operator new(usize size) { return ::operator new(size); }
+  void operator delete(void* memory) { ::operator delete(memory); }
+};
+class Flag
+{
+private:
+  operator bool() const { return true; }
+};
+class Index
+{
+private:
+  implicit operator i32() const { return 1; }
+};
+i32 friendly(const Number& a, const Number& b) { return (a != b ? 1 : 0) + (a < b ? 2 : 0); }
+i32 friendlySum(const List& list)
+{
+  i32 sum = 0;
+  for (const i32 value : list)
+    sum += value;
+  return sum;
+}
+i32 main()
+{
+  const Number one(1);
+  const Number two(2);
+  i32 sum = friendly(one, two);
+  if (one != two)
+    sum += 1;
+  if (one < two)
+    sum += 1;
+  for (const i32 value : List())
+    sum += value;
+  const Holder holder(&one);
+  sum += holder->n;
+  Pooled* pooled = new Pooled();
+  sum += pooled->n;
+  delete pooled;
+  const i32 numbers[3] = {1, 2, 3};
+  sum += numbers[Index()];
+  while (Flag())
+    return sum + friendlySum(List());
+  return 0;
+}

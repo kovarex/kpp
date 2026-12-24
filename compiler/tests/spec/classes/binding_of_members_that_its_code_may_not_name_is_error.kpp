@@ -1,0 +1,90 @@
+// spec: `auto [a, b] = object;` names each member that it binds as `object.member` does ([dcl.struct.bind] 5): one that is private, or a member of a base that the code may not name, is an error, in a range-for, a condition, a lambda and a template's instance too; so is a protected one of an object of another class than the code's ([class.protected]), and a tuple-like object's private member `get`, which `auto [a, b] = point;` calls
+// factorio: none; until 2026-12-24 each of these compiled
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:41: error: Guarded::number is protected, named in Reader::other
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:53: error: Half::closed is private, named in the function opened (in T = Half)
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:53: error: Pair::first is a member of a base of Shut that is not accessible, named in the function opened (in T = Shut)
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:53: error: Pair::second is a member of a base of Shut that is not accessible, named in the function opened (in T = Shut)
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:53: error: Point::get is private, named in the function opened (in T = Point)
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:73: error: Half::closed is private, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:74: error: Half::closed is private, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:76: error: Pair::first is a member of a base of Shut that is not accessible, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:76: error: Pair::second is a member of a base of Shut that is not accessible, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:79: error: Half::closed is private, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:83: error: Half::closed is private, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:86: error: Box::value is private, named in the function main
+// error: binding_of_members_that_its_code_may_not_name_is_error.kpp:88: error: Point::get is private, named in the function main
+class Half
+{
+public:
+  i32 open = 1;
+
+private:
+  [[maybe_unused]] i32 closed = 2;
+};
+class Pair
+{
+public:
+  i32 first = 1;
+  i32 second = 2;
+};
+class Shut : private Pair {};
+class Guarded
+{
+protected:
+  i32 number = 3;
+};
+class Reader : public Guarded
+{
+public:
+  static i32 other(const Guarded& guarded)
+  {
+    auto [number] = guarded;
+    return number;
+  }
+};
+template<typename T>
+class Box
+{
+  T value{};
+};
+template<typename T>
+i32 opened(const T& object)
+{
+  const auto& [first, second] = object;
+  return first + second;
+}
+class Point
+{
+public:
+  Point(i32 a, i32 b) : a(a), b(b) {}
+
+private:
+  template<usize I> i32 get() const { return I == 0 ? this.a : this.b; }
+
+  i32 a = 0;
+  i32 b = 0;
+};
+template<> struct std::TupleSize<Point> { static constexpr i32 value = 2; };
+template<> struct std::TupleElement<0, Point> { using Type = i32; };
+template<> struct std::TupleElement<1, Point> { using Type = i32; };
+i32 main()
+{
+  Half half;
+  auto [a, b] = half;
+  auto& [c, d] = half;
+  Shut shut;
+  auto [e, f] = shut;
+  i32 sum = a + b + c + d + e + f + Reader::other(Guarded());
+  std::Vector<Half> halves(2);
+  for (const auto& [open, closed] : halves)
+    sum += open + closed;
+  auto lambda = [&]
+  {
+    auto [open, closed] = half;
+    return open + closed;
+  };
+  auto [value] = Box<i32>();
+  const Point point(3, 4);
+  auto [x, y] = point;
+  return sum + lambda() + value + opened(half) + opened(shut) + x + y + opened(point);
+}

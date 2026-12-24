@@ -24,12 +24,15 @@
   // classes around it, also through the function d is local to (a local class's members, like a
   // lambda's body, belong to their function), each by its scope.
   void accessContext(Decl* d, std::vector<Scope*>& out);
+  // The function that declaration d, a local class or one of its functions, stands in; null where it stands in none. Its rights
+  // are the local class's too ([class.local] 1).
+  static FunctionDecl* functionAround(const Decl* d);
 
   static bool sameNamePart(const NamePart& a, const NamePart& b);
 
   // The friend declaration of class owner that lets the code of fn, or of the classes whose scopes
   // context holds, name owner's private members: a friend class one of them is, by name, or a
-  // friend function fn is, by name (one qualified by a class, `friend void A::f();`, names a member
+  // friend function that fn or a function around it is, by name (one qualified by a class, `friend void A::f();`, names a member
   // of a class named A, or a function outside classes; an unqualified one no member). Null if none
   // does. A friend that a parameter of owner's template names (`friend Owner;`) is the class the argument of ownerType, the
   // instance of owner whose member is named, is, where it is known; one of the context classes, and the instance self
@@ -40,7 +43,7 @@
   std::string namePartText(const NamePart& p) const;
 
   // A declaration's name for an access warning, with the classes around it (`Surface::Chunk::tiles`).
-  std::string accessName(Decl* d) const;
+  std::string accessName(Decl* d);
 
   // Where a use is, for the counts: the game's tests (and UnitTest++), the standard library, or the game.
   static const char* accessGroup(const ParsedFile* file);
@@ -63,8 +66,31 @@
     Decl* grantedBy = nullptr; // the friend declaration that allows it
     bool byAudience = false;   // allowed by the audience of member's label
   };
+  // object: of a data member or a function that is not static, the class of the object it is named on, which a protected one needs
+  // to be the code's class or one deriving from it ([class.protected]: a Circle's code reads the `count` of a Circle, not of any
+  // Shape); null of any other member.
+  // What the lookup in naming finds is what makes used a member there: a using-declaration, the nearest to it, where a class
+  // between has one (`private: using Base::count;` closes a public member, `public: using Base::count;` opens a protected one).
   AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
-                          const Ty* namingType = nullptr, const Decl* from = nullptr);
+                          const Ty* namingType = nullptr, const Decl* from = nullptr, const Ty* object = nullptr);
+  // Whether what has access `access` in class owner (of: its instance, where known) is open to the code itself, no friend's:
+  // the code of owner, and for what is protected there of a class deriving from it (object: accessOf's).
+  bool openToOwnCode(Access access, Decl* owner, const Ty* of, const std::vector<Scope*>& context, const Ty* self, const Ty* object = nullptr);
+  // accessOf's decision by the audience of a label and by friend declarations, for declared, a member of class owner or a
+  // using-declaration of it.
+  AccessDecision grantedAccess(Decl* declared, Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
+                               const Ty* namingType, const Decl* from);
+  // Whether a base or a using-declaration that is not public is, or may be, among those of class cls and the classes it derives
+  // from: only then does a member's access depend on the class naming it and not on its own alone. (An edit of either is a build
+  // from scratch in a compile server: read without recording it.)
+  bool closesMembers(Scope* cls, int depth = 0);
+  // Whether used, named in class scope naming, is a class named by its own name there: in its own scope or in that of a class
+  // deriving from it (`Derived::Base`, the injected class name), a public member of the class itself, however it was declared.
+  bool ownNameIn(const Decl* used, Scope* naming);
+  static bool publicBase(const ClassDecl* c, const ClassDecl::Base& b)
+  {
+    return b.access == Access::Public || (b.access == Access::Default && c->keyword != Kw::class_); // (a class's are private unless written public)
+  }
 
   // Whether the code of the declaration code is in the audience a class's label gives member beside its class
   // (Decl::labelAudience, design.md 15): `private(file):` its file's, `private(package):` its package's and those of the
@@ -77,10 +103,10 @@
 
   // A use of the declaration used at node at, in the code of d (fn: the function it is in, if any)
   // whose context classes are context: what accessOf denies (`Account::balance is private, named in
-  // the function thief`), else empty; a warning of the report too unless access errors are on, a
-  // note when a friend declaration allows it.
+  // the function thief`), or a member of a base that is not accessible there (reachesMember), else empty; a warning of the
+  // report too unless access errors are on, a note when a friend declaration allows it.
   std::string checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self = nullptr,
-                             const Ty* namingType = nullptr);
+                             const Ty* namingType = nullptr, const Ty* object = nullptr);
 
   // The object `a->b` names b of, for the access checks: a pointer's pointee, or what a class's
   // operator-> gives, followed (`handle->forceID` with a Handle<Character> names Character's);
@@ -104,17 +130,96 @@
   // `Derived::count()` with count a base's, `T` of `&T::count` with T a local alias or a template's parameter), which the
   // walk alone knows, having the locals and the arguments the qualifier names (Walker::noteNamingClass). Of a name whose
   // access may depend on it, none kept for another.
-  using NamingClasses = std::unordered_map<const Node*, const Ty*>;
+  // And the members beside the one that the node itself names whose access counts as well, each with the class it is named
+  // through (null where that decides nothing): those that the names before the last one name (`Hidden` of
+  // `Shut::Hidden::count`), every function that a using-declaration names, and the data member that a structured binding stands for.
+  // An enumerator that is named in its enumeration (`Kind::First`, also through an alias of a private one) is no member of a
+  // class there: the names before it alone decide.
+  // And what a node's conversions use without naming it, where that is not open to all code (usedUnnamed).
+  struct NamingClasses
+  {
+    struct Part
+    {
+      Decl* member;
+      const Ty* through;
+      const Ty* object = nullptr; // (the class of the object it is a member of, where the node names none: a structured binding's)
+    };
+    // A function that is called, a constructor, a destructor, a conversion function or an operator, with the class of the object it
+    // is called on or makes, where that is a base's part of the object the base's class (base); without a function, a base that an
+    // object, a pointer or a member pointer of a derived class (object) is converted to, or (undestroyed) an object that is
+    // destroyed though its class's destructor is deleted.
+    struct Unnamed
+    {
+      FunctionDecl* function = nullptr;
+      const Ty* object = nullptr;
+      const Ty* base = nullptr;
+      bool undestroyed = false;
+      bool operator==(const Unnamed&) const = default;
+    };
+    std::unordered_map<const Node*, const Ty*> classes;
+    std::unordered_map<const Node*, std::vector<Part>> others;
+    std::unordered_map<const Node*, std::vector<Unnamed>> unnamed;
+    std::unordered_set<const Node*> ofEnumeration;
+  };
+  // Adds to out what the conversion of a value of type given (an lvalue's a reference to it) to type to uses and not all code has
+  // access to ([class.access] 4 to 6, [class.access.base] 4, [conv.ptr] 3, [conv.mem] 2): a base that is not public, the copy or
+  // move constructor for an object, the converting constructor and the conversion function for one of another class, what the
+  // parameter of the one and the result of the other convert by, and the destructor of each object that one of them makes.
+  // direct: of `T x(v)` and a cast, which take explicit functions too.
+  void usedUnnamed(const Ty* given, const Ty* to, bool direct, std::vector<NamingClasses::Unnamed>& out, int depth = 0);
+  // Adds function f, called on an object of class object or making one (its base's part: base), where not all code may call it.
+  void addUnnamed(FunctionDecl* f, const Ty* object, std::vector<NamingClasses::Unnamed>& out, const Ty* base = nullptr);
+  // Adds the destructor of an object of type t (an array's elements'), where not all code may call it or it is deleted; object: the
+  // object whose base's part it destroys.
+  void addDestroyed(const Ty* t, std::vector<NamingClasses::Unnamed>& out, const Ty* object = nullptr);
+  // Adds the base of class derived whose class is base, where it is one, and not public. Whether it is a base at all.
+  bool addUnnamedBase(const Ty* derived, const Ty* base, std::vector<NamingClasses::Unnamed>& out);
+  // Whether a constructor of def may be closed to some code: one that is not public, or one it inherits.
+  bool closesConstruction(ClassDecl* def);
+  // Whether a conversion function of class t, a base's too, may be closed to some code.
+  bool closesConversion(const Ty* t, int depth = 0);
+  // Whether a constructor, a conversion function or the destructor of class t may be closed to some code.
+  bool closesObject(const Ty* t) { return traitValue("closesObject", {t}) == std::optional<bool>(true); }
+  bool closesObjectUncached(const Ty* t);
+  // Whether a copy of an object of type t, its end or a conversion of it may be closed to some code, or that of a pointer to one to a base.
+  bool closesUses(const Ty* t);
+  // Whether that is so of an argument of one of the types given or of a parameter of function type fnTy.
+  bool closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given);
+  // Whether the destructor of class t is closed to some code, or deleted.
+  bool closesEnd(const Ty* t) { return traitValue("isDestructible", {t}) == std::optional<bool>(false); }
+  // Whether a constructor or the destructor of a base or member of class t, or of one of an aggregate among them, may be closed to
+  // some code or missing: a list that makes a t makes and ends each of them in its own code's name. So may a reference be unbound.
+  bool closesParts(const Ty* t) { return traitValue("closesParts", {t}) == std::optional<bool>(true); }
+  bool closesPartsUncached(const Ty* t);
 
-  // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
-  // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
-  // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent),
-  // and namingType, where given, that class's type, an instance's with its arguments (null where not known); for a
-  // qualified name both are its qualifier's class where through has it.
+  // What a node names, for the access checks (usedAt): a name's, a member's or a type name's declaration, and for a member the
+  // class it is named through: its object's, a pointer's pointee, what an operator-> gives (under the arguments of the instance
+  // whose walk named it, where the object's type is dependent); a qualified name's the class of its qualifier.
+  struct NamedAt
+  {
+    Decl* used = nullptr;
+    Scope* naming = nullptr;
+    const Ty* type = nullptr;   // that class's type, an instance's with its arguments (null where not known)
+    const Ty* object = nullptr; // the class of the object, for a member of one (`o.x`, `o == p`; `o.Base::x` too): ObjectOfName
+  };
   // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
   // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
-  Decl* usedAt(Node* n, Scope*& naming, const NamingClasses& through, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr,
-               const Ty** namingType = nullptr);
+  NamedAt usedAt(Node* n, const NamingClasses& through, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr);
+  // The object of what a node names (NamedAt::object), while a tree is walked from its root down: that of a data member or a
+  // function which is not static alone, and where the name has none, for `&Base::count` one of the class it is qualified with,
+  // for `Base::update()` the code's own (`this`).
+  struct ObjectOfName
+  {
+    const Ty* own = nullptr;         // the class of the code's `this`; null where it has none
+    const Node* addressed = nullptr; // the operand of the last & that takes the address of a name
+
+    void visit(const Node* n);
+    // member: what at.used names, through a using-declaration what that one names.
+    void complete(const Node* n, const Decl* member, NamedAt& at) const;
+  };
+  // The class of the object that `this` is in the code of d, a function or a data member's initializer (self: as the instance the
+  // code is of has it); null where there is none.
+  const Ty* thisClassIn(Decl* d, const Ty* self);
 
   // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
   // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
@@ -139,10 +244,12 @@
   // accessible there (accessOf, reachesMember); true for a name through no class. why: as namesOnlyAccessible's. unreached:
   // whether only a base between them is not accessible.
   bool mayName(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType, const Decl* from,
-               std::string* why, bool* unreached = nullptr);
+               std::string* why, bool* unreached = nullptr, const Ty* object = nullptr);
   // The declaration that part `part` of a written name names as a member of the class its qualifier gives under ctx (through:
   // that class); null where the qualifier is no class (a namespace, an enumeration) or has no such member.
   Decl* memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through);
+  // The member named symbol of class cls, or of one of its bases; null for none.
+  Decl* memberNamedIn(const Ty* cls, uint32_t symbol, int depth);
   // The class whose code ctx's is, under its arguments, for the protected members of a base that they choose; null for none.
   const Ty* selfUnder(const TypeContext& ctx);
 
@@ -150,20 +257,33 @@
   // functionSymbol (its name part has none); none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with
   // the base's access.
   uint32_t usingSymbol(Decl* member) const;
-  // The using-declarations of a member named symbol (usingSymbol) in the class naming it and in each
-  // class between that one and owner, the member's class, with the class declaring each: `class C : public M` naming B's
+  // The using-declarations of a member named symbol (usingSymbol) that the class naming it has, or on each way from it to
+  // owner, the member's class, the first class with one, with the class declaring each: `class C : public M` naming B's
   // operator[], M's `public: using B::operator[];`. The bases' own accesses on the way are not followed.
-  void usingsOnPath(Scope* naming, Scope* owner, uint32_t symbol, std::vector<std::pair<UsingNameDecl*, Scope*>>& out);
+  // enumeration: of an enumerator, its enumeration's scope, whose enumerators a `using enum` makes members of its class as
+  // well ([enum.udecl] 2): one in owner too, and one in a class that has nothing to do with owner (null for none).
+  void usingsOnPath(Scope* naming, Scope* owner, uint32_t symbol, std::vector<std::pair<UsingNameDecl*, Scope*>>& out, const Scope* enumeration = nullptr);
+  // Whether class cls, or a base of it, has the enumerators of enumeration by a `using enum`.
+  bool usesEnumeration(Scope* cls, const Scope* enumeration, int depth = 0);
   // Whether member, named through an object of class object, is reached through bases accessible from the code of fn in the
   // classes of context ([class.access.base] 5, 6): a member of the object's class itself, or of a base on an accessible
   // path (baseAccessibleAt), or one a class on such a path makes its own public member by a using-declaration (`class C :
   // public M`, M's `public: using B::get;`; C's own as well). Not known: reached.
-  bool reachesMember(const Ty* object, Decl* member, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // instance: accessOf's object.
+  bool reachesMember(const Ty* object, Decl* member, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self = nullptr,
+                     const Ty* instance = nullptr);
+  // How f, an operator or a conversion function of an object of class part, is closed to the code of class def, whose defaulted
+  // comparison calls it on a base or a member of that class: "a private", "a protected", "an inaccessible"; empty where it is open.
+  std::string closedPartOperator(FunctionDecl* f, const Ty* part, ClassDecl* def);
+  // How an access error names the code that d is, with the class around it: `Belt::update`, `the function main`, `a static_assert`.
+  std::string codeName(Decl* d);
   // Whether base, a base class of derived, is accessible from the code of fn in the classes of context ([class.access.base]
-  // 4): through a public path; else from a member or friend of derived, of a class between them or of a class deriving from
-  // one of them, taken as accessible without following the accesses along the path (4.2 to 4.4 would). Not known (an
-  // instance not made, a class without a definition): accessible.
-  bool baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // 4): on one of the ways to it each class is a base of the one before that this code may name, a public one, or in the code
+  // of the class deriving from it and of that class's friends, a protected one in the code of the classes deriving from that
+  // class too (of a member named through the base, on an object of class instance, where that is of such a class: accessOf's
+  // object). Not known (an instance not made, a class without a definition): accessible.
+  bool baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self = nullptr,
+                        const Ty* instance = nullptr);
   // Class t itself, or the base of it (followed through its bases) whose class cls is; null when none is found.
   const Ty* baseOfClass(const Ty* t, Decl* cls, int depth = 0);
   // Whether node n of a typed requirement converts a derived class's object, reference or pointer to a base only where that
@@ -180,8 +300,25 @@
   // function also its signature, member initializers and the lambdas and local classes of its
   // body) checked against the access of what it names, through the walk's own naming classes. root: the walked copy of a
   // part of d to check in its place, as d's code (a class template instance's copy of a static member's initializer,
-  // GlobalScope::instanceInitializer).
-  void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr);
+  // GlobalScope::instanceInitializer; a generic lambda's for a call). apart: the parts of it left out. report: says what is
+  // refused where that is an instance's (Walker::checkInstanceAccess), none: the walk's unit's.
+  using AccessReport = std::function<void(uint32_t token, const std::string& message)>;
+  void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr,
+                     const std::vector<const Node*>& apart = {}, const AccessReport& report = {});
+
+  // A type or a constant that a declaration in a class template's class writes and that may name another class's member once an
+  // instance gives the parameters their arguments (`typename T::Hidden n;`, `enum { One = T::count };`, a base, an array's
+  // length, a static_assert's condition).
+  struct WrittenPart
+  {
+    Decl* code;   // the declaration it is in, whose access it is named with
+    Node* node;
+    Scope* scope; // where its names are looked up from
+  };
+  std::vector<WrittenPart> writtenThroughArguments(ClassDecl* c);
+  // What those parts of c name in its instance cls, against its access: C++ makes the declarations with the instance, a function's
+  // body, a default argument and an initializer where they are used (Walker::checkInstanceAccess, checkInitializer).
+  void checkInstanceDeclarations(const Ty* cls, ClassDecl* c, const std::vector<WrittenPart>& parts);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one

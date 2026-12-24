@@ -1,0 +1,76 @@
+// spec: a class with a private destructor is ended by its members and friends, one with a protected one by the classes that derive from it as well, as a base's part of their own objects ([class.dtor] 15); the class that befriends its holder has its member in it, and is ended with it; what is only made by new, referred to or named for its size ends nowhere
+// factorio: none; a guard: what C++ takes beside private_destructor_that_other_code_calls_is_error
+class Handle
+{
+public:
+  Handle(i32 n) : n(n) {}
+  Handle(const Handle& other) : n(other.n + 100) {}
+  static void drop(Handle* handle) { delete handle; }
+  static i32 inside()
+  {
+    const Handle local(1);
+    const Handle copied = local;
+    return local.n + Handle(2).n + copied.n;
+  }
+
+  i32 n = 0;
+
+private:
+  ~Handle() { std::println("dropped ", this.n); }
+  friend class Holder;
+  friend i32 friendly(const Handle& handle);
+};
+class Holder
+{
+public:
+  Holder(i32 n) : handle(n) {}
+
+  Handle handle;
+};
+i32 friendly(const Handle& handle)
+{
+  const Handle copied(handle);
+  const auto read = [copied]() { return copied.n; };
+  return read();
+}
+class Counted
+{
+public:
+  void release()
+  {
+    if (--this.count == 0)
+      delete &this;
+  }
+
+  i32 count = 1;
+
+protected:
+  virtual ~Counted() { std::println("released"); }
+};
+class Named : public Counted
+{
+public:
+  ~Named() { std::println("named"); }
+};
+class Shared : public Counted
+{
+protected:
+  ~Shared() { std::println("shared"); }
+};
+i32 main()
+{
+  std::println(Handle::inside());
+  {
+    const Holder holder(3);
+    std::println(friendly(holder.handle));
+  }
+  Handle* handle = new Handle(4);
+  const Handle& reference = *handle;
+  std::println(reference.n, " ", sizeof(Handle), " ", sizeof(*handle));
+  Handle::drop(handle);
+  const Named named;
+  Shared* shared = new Shared;
+  shared->release();
+  std::println(named.count);
+  return 0;
+}

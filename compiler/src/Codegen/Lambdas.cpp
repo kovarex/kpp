@@ -1714,6 +1714,8 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     OwnNodes own(*this);
     const Span<Decl*> params = parametersOfDefault(declared, t, parameter, args);
     Expr* value = static_cast<ParamDecl*>(params[parameter])->defaultValue;
+    if (genericBody)
+      useCopy(pd); // (its errors, which the instance's walk found, count)
     Restore<Decl*> lambdaRestore(lambdaContext);
     Restore<Decl*> contextRestore(initializerOf);
     if (declared->closure)

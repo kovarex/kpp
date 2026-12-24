@@ -114,6 +114,13 @@
   // x and y in its base Vector2<double, Vector2D>); null when no class or several do.
   const Ty* bindingMembersClass(const Ty* t, int depth = 0);
 
+  // Whether member m of that class is one that a name binds. (An unnamed bit field is no member: `unsigned : 0;` before `double y;`
+  // gave y's binding the type unsigned, and codegen read y's double through it.)
+  static bool bindsMember(const Decl* m)
+  {
+    return m && m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<const VariableDecl*>(m)->name.empty();
+  }
+
   // The type of the name symbol of `auto [a, b] = e;` (v), whose hidden object is of type object (a reference to it, or one of its
   // own): the data member's, or the array element's, that it stands for, const where the object is. Null when symbol is no
   // binding of v, unknown when the object has no such member. (A tuple-like binding names a variable of its own: tupleBindings.)

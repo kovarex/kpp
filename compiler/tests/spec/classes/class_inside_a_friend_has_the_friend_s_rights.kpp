@@ -1,0 +1,126 @@
+// spec: a class that a friend class holds, an unnamed one and a class declared in a friend function or in a lambda there too, has the friend's rights ([class.friend] 2, [class.local] 1): its functions use the private members, the functions that it has without writing them make, copy, assign and end a part whose own are private, and the type traits say so
+// factorio: none; until 2026-12-24 such a part was refused, and std::isCopyConstructible and the like were false, so that a program went its other way silently
+class Shut
+{
+  friend class Keeper;
+  friend void run();
+
+  Shut() {}
+  Shut(const Shut& other) : n(other.n + 10) {}
+  Shut& operator=(const Shut& other)
+  {
+    this.n = other.n + 100;
+    return this;
+  }
+  ~Shut() { ++Shut::ended; }
+
+  i32 change() { return ++this.n; }
+
+  i32 n = 1;
+
+public:
+  static i32 ended = 0;
+};
+template<typename T>
+void say(const char* name)
+{
+  std::println(name, ": ", std::isDefaultConstructible<T>, " ", std::isCopyConstructible<T>, " ", std::isCopyAssignable<T>, " ", std::isDestructible<T>);
+}
+template<typename T>
+i32 used()
+{
+  T first;
+  T second = first;
+  i32 sum = second.count();
+  second = first;
+  return sum * 1000 + second.count();
+}
+class Keeper
+{
+public:
+  struct Inner
+  {
+    i32 count() { return this.part.change(); }
+
+    Shut part;
+  };
+  struct Several
+  {
+    i32 count() { return this.parts[0].change() + this.parts[1].n; }
+
+    Shut parts[2];
+  };
+  class Derived : Shut
+  {
+  public:
+    i32 count() { return this.change(); }
+  };
+  struct Deep
+  {
+    struct Below
+    {
+      i32 count() { return this.part.change(); }
+
+      Shut part;
+    };
+  };
+  struct
+  {
+    i32 count() { return this.part.change(); }
+
+    Shut part;
+  } unnamed;
+
+  static void run()
+  {
+    struct Local
+    {
+      i32 count() { return this.part.change(); }
+
+      Shut part;
+    };
+    say<Local>("a class of a friend's function");
+    std::println(used<Local>());
+  }
+};
+void run()
+{
+  struct Local
+  {
+    i32 count() { return this.part.change(); }
+
+    Shut part;
+  };
+  say<Local>("a class of a friend function");
+  std::println(used<Local>());
+  const auto lambda = []()
+  {
+    struct Below
+    {
+      i32 count() { return this.part.change(); }
+
+      Shut part;
+    };
+    say<Below>("a class of a lambda in it");
+    return used<Below>();
+  };
+  std::println(lambda());
+}
+struct Outside
+{
+  Shut part;
+};
+i32 main()
+{
+  say<Keeper::Inner>("a class in a friend");
+  say<Keeper::Several>("one with an array");
+  say<Keeper::Derived>("one with a base");
+  say<Keeper::Deep::Below>("a class in that");
+  say<decltype(Keeper::unnamed)>("an unnamed one");
+  say<Outside>("a class outside");
+  std::println(used<Keeper::Inner>(), " ", used<Keeper::Several>(), " ", used<Keeper::Derived>(), " ", used<Keeper::Deep::Below>(), " ", used<decltype(Keeper::unnamed)>());
+  Keeper::run();
+  run();
+  std::println(Shut::ended);
+  return 0;
+}

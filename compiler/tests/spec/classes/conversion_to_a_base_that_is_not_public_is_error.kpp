@@ -1,0 +1,81 @@
+// spec: an object, a reference or a pointer of a class converts to a base of it only in code that the base is open to ([conv.ptr] 3, [class.access.base] 4), wherever the conversion stands: a variable, an argument, a function's result, an assignment, a branch of a conditional, a comparison, a cast by static_cast or by the class's name, a list's element, a member initializer, a call through a function pointer, a lambda or a call operator, and a global's initializer; a base's member's address converts to one of the derived class so too. A cast in C's notation takes any base ([expr.cast] 4)
+// factorio: none; until 2026-12-24 each of these compiled
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:46: error: Base is a base of Derived that is not accessible, converted to in Holds::Holds
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:52: error: Base is a base of Derived that is not accessible, converted to in global
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:53: error: Base is a base of Guarded that is not accessible, converted to in globalPointer
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:56: error: Base is a base of Derived that is not accessible, converted to in the function result
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:57: error: Base is a base of Derived that is not accessible, converted to in the function value
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:61: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:62: error: Base is a base of Guarded that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:63: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:64: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:65: error: Base is a base of Guarded that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:66: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:67: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:68: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:69: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:70: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:71: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:72: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:73: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:75: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:77: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:78: error: Base is a base of Derived that is not accessible, converted to in the function main
+// error: conversion_to_a_base_that_is_not_public_is_error.kpp:79: error: Base is a base of Derived that is not accessible, converted to in the function main
+class Base
+{
+public:
+  Base() {}
+
+  i32 count = 1;
+};
+class Derived : Base {};
+class Guarded : protected Base {};
+struct Pair { const Base& base; const Base* pointer; };
+class Takes
+{
+public:
+  Takes(const Base& base) : count(base.count) {}
+  i32 operator()(const Base* base) const { return base->count; }
+
+  i32 count = 0;
+};
+class Holds
+{
+public:
+  Holds(Derived& derived) : base(derived) {}
+
+  Base& base;
+};
+Derived derived;
+Guarded guarded;
+Base& global = derived;
+const Base* globalPointer = &guarded;
+i32 take(const Base& base) { return base.count; }
+i32 takeValue(Base base) { return base.count; }
+Base& result() { return derived; }
+Base value() { return derived; }
+i32 main()
+{
+  i32 sum = ((Base&)derived).count + ((Base*)&guarded)->count;
+  Base& reference = derived;
+  const Base* pointer = &guarded;
+  Base copied = derived;
+  sum += take(derived);
+  sum += takeValue(guarded);
+  pointer = &derived;
+  copied = derived;
+  const Base* chosen = sum ? pointer : &derived;
+  const bool same = pointer == &derived;
+  sum += static_cast<Base&>(derived).count;
+  sum += Base(derived).count;
+  const Pair pair{derived, nullptr};
+  sum += Takes(derived).count;
+  const Takes takes(reference);
+  sum += takes(&derived);
+  i32 (*const function)(const Base&) = take;
+  sum += function(derived);
+  sum += [](const Base& base) { return base.count; }(derived);
+  i32 Derived::*member = &Base::count;
+  return sum + copied.count + chosen->count + i32(same) + pair.base.count + derived.*member + result().count + value().count;
+}

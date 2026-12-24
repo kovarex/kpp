@@ -1,0 +1,98 @@
+// spec: a fold calls the operator function that each of its steps chooses and converts, makes and ends what that step takes, each as the expression `a op b` does, and so asks for their access in the code around the fold ([temp.variadic] 10, [class.access.general] 4)
+// factorio: none; until 2026-12-24 no step's was asked for, silently
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:72: error: Sum::operator* is private, named in the function product (in T = Sum, Sum)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:73: error: Truth::operator bool is private, named in the function all (in T = Truth, Truth)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:74: error: Truth::operator bool is private, named in the function any (in T = Truth, bool)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:75: error: ByCopy::ByCopy is private, named in the function assign (in T = ByCopy, ByCopy)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:75: error: Sum::operator= is private, named in the function assign (in T = Sum, Sum)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:76: error: Counter::operator<< is private, named in the function shift (in T = int32, char[5])
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:77: error: Money::operator int32 is private, named in the function add (in T = int32, Money)
+// error: closed_member_that_a_fold_calls_unnamed_is_error.kpp:78: error: Money::operator int32 is private, named in the function set (in T = Money)
+class Sum
+{
+public:
+  Sum(i32 value) : value(value) {}
+  Sum operator+(const Sum& other) const { return Sum(this.value + other.value); }
+  i32 value = 0;
+
+private:
+  Sum operator*(const Sum& other) const { return Sum(this.value * other.value); }
+  Sum& operator=(const Sum& other)
+  {
+    this.value = other.value;
+    return this;
+  }
+};
+class Truth
+{
+public:
+  Truth(bool holds) : holds(holds) {}
+
+private:
+  implicit operator bool() const { return this.holds; }
+  bool holds = false;
+};
+class ByCopy
+{
+public:
+  ByCopy(i32 value) : value(value) {}
+  ByCopy& operator=(ByCopy other)
+  {
+    this.value = other.value;
+    return this;
+  }
+  i32 value = 0;
+
+private:
+  ByCopy(const ByCopy& other) : value(other.value) {}
+};
+class Counter
+{
+public:
+  Counter& operator<<(i32 n)
+  {
+    this.sum += n;
+    return this;
+  }
+  i32 sum = 0;
+
+private:
+  Counter& operator<<(const char*) { return this; }
+};
+class Money
+{
+public:
+  Money(i32 cents) : cents(cents) {}
+
+private:
+  implicit operator i32() const { return this.cents; }
+  i32 cents = 0;
+};
+template<typename... T> i32 total(const T&... items) { return (items + ...).value; }
+template<typename... T> i32 product(const T&... items) { return (items * ...).value; }
+template<typename... T> bool all(const T&... items) { return (items && ...); }
+template<typename... T> bool any(const T&... items) { return (items || ...); }
+template<typename... T> void assign(T&... items) { (items = ...); }
+template<typename... T> void shift(Counter& counter, const T&... items) { (counter << ... << items); }
+template<typename... T> void add(i32& sum, const T&... items) { (sum += ... += items); }
+template<typename... T> void set(i32& sum, const T&... items) { (sum = ... = items); }
+i32 main()
+{
+  std::println(total(Sum(1), Sum(2)));
+  std::println(product(Sum(1), Sum(2)));
+  std::println(all(Truth(true), Truth(false)));
+  std::println(any(Truth(true), true));
+  Sum a(1);
+  Sum b(2);
+  assign(a, b);
+  ByCopy c(1);
+  ByCopy d(2);
+  assign(c, d);
+  Counter counter;
+  shift(counter, 1, 2);
+  shift(counter, 1, "text");
+  i32 sum = 0;
+  add(sum, 1, Money(2));
+  set(sum, Money(2));
+  return 0;
+}

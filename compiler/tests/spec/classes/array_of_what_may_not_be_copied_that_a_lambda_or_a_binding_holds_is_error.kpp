@@ -1,0 +1,50 @@
+// spec: a lambda that holds an array by copy, by its name or by `=`, and a structured binding of an array copy its elements one by one ([expr.prim.lambda.capture] 15, [dcl.struct.bind] 1): elements whose copy constructor is private are refused, a reference to the array copies none
+// factorio: none; until 2026-12-24 the elements were copied, silently
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:41: error: Shut::Shut is private, named in the function main
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:42: error: Shut::Shut is private, named in the function main
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:43: error: Shut::Shut is private, named in the function main
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:45: error: Shut::Shut is private, named in the function main
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:46: error: Shut::Shut is private, named in the function main
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:28: error: copying Pair, whose implicit copy constructor is deleted: its member both of type Shut, whose copy constructor is private (in whole(const Pair&))
+// error: array_of_what_may_not_be_copied_that_a_lambda_or_a_binding_holds_is_error.kpp:33: error: copying Pair, whose implicit copy constructor is deleted: its member both of type Shut, whose copy constructor is private (in bound(const Pair&))
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 n = 0;
+
+private:
+  Shut(const Shut& other) : n(other.n + 10) {}
+  Shut(Shut&& other) : n(other.n + 20) {}
+};
+struct Pair
+{
+  Shut both[2];
+  i32 count = 2;
+};
+i32 whole(const Pair& held)
+{
+  const auto copy = [held]() { return held.both[1].n; };
+  return copy();
+}
+i32 bound(const Pair& held)
+{
+  auto [both, count] = held;
+  return both[0].n + count;
+}
+i32 main()
+{
+  Shut pair[2] = {Shut(1), Shut(2)};
+  const Shut fixed[2] = {Shut(3), Shut(4)};
+  Shut grid[2][2] = {{Shut(1), Shut(2)}, {Shut(3), Shut(4)}};
+  const auto byName = [pair]() { return pair[1].n; };
+  const auto all = [=]() { return fixed[1].n; };
+  const auto nested = [grid]() { return grid[1][1].n; };
+  const auto named = [&pair]() { return pair[1].n; };
+  auto [a, b] = pair;
+  auto [c, d] = std::move(pair);
+  auto& [e, f] = pair;
+  const Pair held{{Shut(5), Shut(6)}};
+  return byName() + all() + nested() + named() + a.n + b.n + c.n + d.n + e.n + f.n + whole(held) + bound(held);
+}

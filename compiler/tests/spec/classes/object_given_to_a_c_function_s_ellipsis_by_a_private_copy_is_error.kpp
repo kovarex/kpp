@@ -1,0 +1,27 @@
+// spec: an object given to the `...` of a C function is a copy that the call makes: a private copy constructor is an error there, through a pointer to the function and in a template's instance too, and open to the class's own code
+// factorio: none; until 2026-12-24 it compiled
+// error: object_given_to_a_c_function_s_ellipsis_by_a_private_copy_is_error.kpp:17: error: Kept::Kept is private, named in the function printed (in T = Kept)
+// error: object_given_to_a_c_function_s_ellipsis_by_a_private_copy_is_error.kpp:23: error: Kept::Kept is private, named in the function main
+// error: object_given_to_a_c_function_s_ellipsis_by_a_private_copy_is_error.kpp:24: error: Kept::Kept is private, named in the function main
+extern "C" import "stdio.h";
+class Kept
+{
+public:
+  Kept() {}
+  static i32 own(const Kept& kept) { return printf("%d\n", kept); }
+
+private:
+  Kept(const Kept& other) = default;
+  [[maybe_unused]] i32 n = 7;
+};
+template<typename T> i32 printed(const T& value) { return printf("%d\n", value); }
+i32 main()
+{
+  const Kept kept;
+  i32 (*print)(const char*, ...) = printf;
+  i32 length = Kept::own(kept) + printf("%d\n", Kept());
+  length += printf("%d %d\n", 1, kept);
+  length += print("%d\n", kept);
+  length += printed(kept);
+  return length;
+}

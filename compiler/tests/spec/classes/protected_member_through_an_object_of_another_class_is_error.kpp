@@ -1,0 +1,50 @@
+// spec: a member or friend of a derived class names a protected member of its base through an object, a reference, a pointer or a member's address of the derived class alone ([class.protected]): not of the base, nor of another class that derives from it; a static member it names through any of them
+// factorio: none; until 2026-12-24 each of these compiled
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:27: error: Base::count is protected, named in Derived::ofBase
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:28: error: Base::count is protected, named in Derived::ofOther
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:29: error: Base::give is protected, named in Derived::ofPointer
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:30: error: Base::count is protected, named in Derived::ofAddress
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:31: error: Base::count is protected, named in Derived::inLambda
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:32: error: Base::count is protected, named in Derived::change
+// error: protected_member_through_an_object_of_another_class_is_error.kpp:41: error: Base::count is protected, named in the function friendly
+class Base
+{
+protected:
+  i32 give() const { return 2; }
+  static i32 shared() { return 3; }
+
+  i32 count = 1;
+};
+class Other : public Base {};
+class Derived : public Base
+{
+public:
+  static i32 ofDerived(const Derived& derived) { return derived.count + derived.give(); }
+  static i32 ofBelow(const Below& below) { return below.count + below.give(); }
+  static i32 ofStatic(const Base& base, const Other& other) { return base.shared() + other.shared() + Base::shared(); }
+  static i32 ofMember(const Derived& derived) { return derived.*(&Derived::count); }
+
+  static i32 ofBase(const Base& base) { return base.count; }
+  static i32 ofOther(const Other& other) { return other.count; }
+  static i32 ofPointer(const Base* base) { return base->give(); }
+  static i32 ofAddress(const Base& base) { return base.*(&Base::count); }
+  static i32 inLambda(const Base& base) { return [&base]() { return base.count; }(); }
+  void change(Base& base) { base.count = this.count; }
+
+private:
+  friend i32 friendly(const Derived& derived, const Base& base);
+};
+class Below : public Derived {};
+i32 friendly(const Derived& derived, const Base& base)
+{
+  return derived.count +
+         base.count;
+}
+i32 main()
+{
+  Derived derived;
+  Other other;
+  derived.change(other);
+  return Derived::ofDerived(derived) + Derived::ofBelow(Below()) + Derived::ofStatic(other, other) + Derived::ofMember(derived) + Derived::ofBase(other) +
+         Derived::ofOther(other) + Derived::ofPointer(&other) + Derived::ofAddress(other) + Derived::inLambda(other) + friendly(derived, other);
+}

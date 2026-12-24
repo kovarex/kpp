@@ -1,0 +1,73 @@
+// spec: a private base is open to its class's own members, to its friends, its nested classes and the lambdas in all of these, a protected one to the classes that derive from it too ([class.access.base] 5): they name the base's members through the class and through an object of it, in constants and default arguments too; a using-declaration in a public section opens a name to all code, a type and an enumeration's enumerators as well, and `public: using Open = Hidden;` what a private class has
+// factorio: none; until 2026-12-24 `public: using Base::Kind;` of a private base's enumeration, and a member of a class that a public alias names, were refused
+class Base
+{
+public:
+  i32 give() const { return this.count; }
+  static i32 shared() { return 2; }
+  enum class Kind : u8 { One, Two };
+  enum Plain { Small = 5, Large = 6 };
+  struct Part { static i32 made() { return 7; } i32 n = 8; };
+
+  i32 count = 3;
+  static i32 total = 4;
+  static constexpr i32 LENGTH = 9;
+};
+class Derived : Base
+{
+public:
+  Derived(i32 n) { this.count = n; }
+  i32 own() const
+  {
+    const auto read = [&this]() { return this.count + this.Base::give(); };
+    return read() + i32(Kind::Two) + Derived::total;
+  }
+  static i32 ofAnother(const Derived& other, i32 n = Derived::LENGTH) { return other.count + other.give() + n; }
+
+  class Inner
+  {
+  public:
+    static i32 read(const Derived& derived) { return derived.count + Derived::shared(); }
+  };
+
+  using Base::give;
+  using Base::Kind;
+  using Base::Plain;
+  using Base::Large;
+  using Base::Part;
+  using Base::total;
+  using Base::LENGTH;
+
+private:
+  friend i32 friendly(const Derived& derived);
+};
+i32 friendly(const Derived& derived) { return derived.count + (&derived)->Base::count + Derived::shared(); }
+class Guarded : protected Base {};
+class Below : public Guarded
+{
+public:
+  i32 own() const { return this.count + Below::shared() + Below::total; }
+};
+class Holder
+{
+  struct Hidden
+  {
+    static i32 made() { return 10; }
+    enum class Size : u8 { Small, Large };
+  };
+  enum class Shade : u8 { Dark, Light };
+
+public:
+  using Open = Hidden;
+  using Tint = Shade;
+};
+i32 main()
+{
+  Derived derived(30);
+  std::println(derived.own(), " ", Derived::ofAnother(derived), " ", Derived::Inner::read(derived), " ", friendly(derived), " ", Below().own());
+  std::println(derived.give(), " ", i32(Derived::Kind::Two), " ", i32(Derived::Large), " ", Derived::Part::made(), " ", Derived::Part().n);
+  const i32 lengths[Derived::LENGTH] = {1};
+  std::println(Derived::total, " ", lengths[0], " ", derived.total);
+  std::println(Holder::Open::made(), " ", i32(Holder::Open::Size::Large), " ", i32(Holder::Tint::Light));
+  return 0;
+}

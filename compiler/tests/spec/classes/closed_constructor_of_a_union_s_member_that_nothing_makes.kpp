@@ -1,0 +1,47 @@
+// spec: a constructor of a union, or of a class with an unnamed one, makes no member of the union that it does not name, and its destructor ends none ([class.base.init] 9): a member whose default constructor and destructor are private is no obstacle, so std::Optional holds an object of such a class where the class's own code makes it
+// factorio: none; a guard: PingReplyMessage in std::Optional is such a class
+class Message
+{
+public:
+  Message(i32 n) : n(n) {}
+
+  i32 n = 0;
+
+private:
+  Message() {}
+};
+union Storage
+{
+  Storage() : empty(true) {}
+  Storage(i32 n) : message(n) {}
+  ~Storage() {}
+
+  bool empty;
+  Message message;
+};
+struct Slot
+{
+  Slot() {}
+  Slot(i32 n) : message(n), taken(true) {}
+  ~Slot() {}
+
+  union
+  {
+    u8 bytes = 7;
+    Message message;
+  };
+  bool taken = false;
+};
+i32 main()
+{
+  Storage none;
+  Storage one(5);
+  Slot free;
+  Slot taken(6);
+  std::println(none.empty, " ", one.message.n, " ", free.bytes, " ", taken.message.n, " ", taken.taken);
+  std::Optional<Message> held;
+  std::print(held.has_value(), " ");
+  held.emplace(8);
+  std::println(held->n);
+  return 0;
+}

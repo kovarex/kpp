@@ -1,0 +1,144 @@
+// spec: `auto [a, b] = object;` binds private members in the code of their class, of its friends and of a list that they are private to, those of a private base in the code of the class that derives from it, protected ones of an object of the code's class, a tuple-like object's private member `get` in the code of its class and its friends
+// factorio: none; a guard: a binding names its members as `object.member` does, so all that may name them may bind them
+class Half
+{
+public:
+  i32 sum() const
+  {
+    auto [open, closed] = this;
+    return open + closed;
+  }
+
+  static i32 ofOther(const Half& other)
+  {
+    const auto& [open, closed] = other;
+    return open * closed;
+  }
+
+private:
+  i32 open = 1;
+  i32 closed = 2;
+  friend i32 friendly(Half& half);
+  friend class Friend;
+};
+i32 friendly(Half& half)
+{
+  auto& [open, closed] = half;
+  closed = 5;
+  auto lambda = [&]
+  {
+    auto [first, second] = half;
+    return first * 10 + second;
+  };
+  return lambda() + open + closed;
+}
+class Friend
+{
+public:
+  class Nested
+  {
+  public:
+    static i32 read(const Half& half)
+    {
+      auto [open, closed] = half;
+      return open * 100 + closed;
+    }
+  };
+};
+class Pair
+{
+public:
+  i32 first = 3;
+  i32 second = 4;
+};
+class Shut : private Pair
+{
+public:
+  i32 own() const
+  {
+    auto [a, b] = this;
+    return a * b;
+  }
+};
+class Guarded
+{
+protected:
+  i32 number = 6;
+};
+class Reader : public Guarded
+{
+public:
+  i32 own() const
+  {
+    auto [number] = this;
+    return number;
+  }
+
+  static i32 other(const Reader& reader)
+  {
+    auto [number] = reader;
+    return number + 1;
+  }
+};
+class Listed
+{
+private(reads):
+  i32 a = 7;
+  i32 b = 8;
+};
+i32 reads(const Listed& listed)
+{
+  auto [a, b] = listed;
+  return a * b;
+}
+template<typename T>
+class Box
+{
+public:
+  Box(T value) : value(value) {}
+
+  template<typename U>
+  static U open(const Box<U>& box)
+  {
+    auto [value] = box;
+    return value;
+  }
+
+private:
+  T value{};
+  template<typename U> friend class Box;
+};
+class Point
+{
+public:
+  Point(i32 a, i32 b) : a(a), b(b) {}
+  i32 sum() const
+  {
+    auto [x, y] = this;
+    return x + y;
+  }
+
+private:
+  template<usize I> i32 get() const { return I == 0 ? this.a : this.b; }
+
+  i32 a = 0;
+  i32 b = 0;
+  template<typename T> friend i32 product(const T& point);
+};
+template<> struct std::TupleSize<Point> { static constexpr i32 value = 2; };
+template<> struct std::TupleElement<0, Point> { using Type = i32; };
+template<> struct std::TupleElement<1, Point> { using Type = i32; };
+template<typename T>
+i32 product(const T& point)
+{
+  auto [x, y] = point;
+  return x * y;
+}
+i32 main()
+{
+  Half half;
+  std::println(half.sum(), " ", Half::ofOther(half), " ", friendly(half), " ", Friend::Nested::read(half));
+  std::println(Shut().own(), " ", Reader().own(), " ", Reader::other(Reader()), " ", reads(Listed()));
+  std::println(Box<i32>::open(Box<i32>(9)), " ", Box<u8>::open(Box<i32>(10)));
+  std::println(Point(3, 4).sum(), " ", product(Point(5, 6)));
+}

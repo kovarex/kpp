@@ -1187,25 +1187,6 @@ auto codegen::Emitter::constructFromInitializer(const std::string& addr, const T
 auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built) -> void
 {
   const StructInfo& info = structFor(t, at);
-  struct ImplicitScope
-  {
-    ~ImplicitScope()
-    {
-      e.implicitConstructionOf = saved;
-      e.implicitConstructionTy = savedTy;
-    }
-
-    Emitter& e;
-    Decl* saved;
-    const Ty* savedTy;
-  } implicitScope{*this, implicitConstructionOf, implicitConstructionTy};
-  if (isClass(t) && t->decl)
-    if (Decl* own = currentFunction && (currentFunction->flags & DF_Constructor) ? global.owningClass(currentFunction) : nullptr;
-        !own || classDef(own, at) != classDef(t->decl, at))
-    {
-      implicitConstructionOf = classDef(t->decl, at);
-      implicitConstructionTy = t;
-    }
   // Each base and member made is destroyed if a later one's initializer throws ([except.ctor] 3):
   // an unwind-only cleanup. In a constructor's own body (built) its scope ends with the function.
   // Done inline (an implicit or defaulted constructor's work, no function of its own) the cleanups go
@@ -1727,11 +1708,6 @@ auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t,
     UsingNameDecl* through = global.inheritingDeclaration(cls, inheritedFrom);
     if (!through)
       unsupported(at, "constructing " + types.toString(t, &symbols) + " by an InitializerList constructor it inherits through no using-declaration found");
-    if (std::string denied = global.checkConstructorAccess(ctor, implicitConstructionOf ? implicitConstructionOf : typingContext(),
-                                                           implicitConstructionOf ? implicitConstructionOf : at,
-                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy, cls);
-        !denied.empty())
-      error(at, denied);
     FunctionDecl::CtorInit init{};
     init.member = through->name;
     init.member.parts.count -= 1;

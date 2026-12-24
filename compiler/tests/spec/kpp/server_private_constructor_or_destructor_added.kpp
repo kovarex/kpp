@@ -1,0 +1,98 @@
+// spec: a private constructor that an edit adds is chosen, and refused, where an argument converts by it, and a private destructor is refused wherever an object ends, in the build after the edit as in one from scratch
+// factorio: none; until 2026-12-24 the edited programs ran them
+// steps: any
+//--- step: public
+i32 main()
+{
+  std::println(lengthOf(5));
+  return 0;
+}
+// expect: 8
+//--- file: text.kpp
+class Text
+{
+public:
+  implicit Text(i64 length) : length(length) {}
+
+  i64 length = 0;
+};
+//--- file: use.kpp
+i64 lengthOf(const Text& text) { return text.length + 3; }
+i64 made(i32 n)
+{
+  const Text text(i64(n));
+  return text.length;
+}
+//--- step: private constructor
+i32 main()
+{
+  std::println(lengthOf(5));
+  return 0;
+}
+// error: server_private_constructor_or_destructor_added.kpp:3: error: Text::Text is private, named in the function main
+//--- file: text.kpp
+class Text
+{
+public:
+  implicit Text(i64 length) : length(length) {}
+
+  i64 length = 0;
+
+private:
+  implicit Text(i32 length) : length(length * 2) {}
+};
+//--- file: use.kpp
+i64 lengthOf(const Text& text) { return text.length + 3; }
+i64 made(i32 n)
+{
+  const Text text(i64(n));
+  return text.length;
+}
+//--- step: private destructor
+i32 main()
+{
+  std::println(lengthOf(5));
+  return 0;
+}
+// error: server_private_constructor_or_destructor_added.kpp:3: error: Text::~Text is private, named in the function main
+// error: use.kpp:4: error: Text::~Text is private, named in the function made
+//--- file: text.kpp
+class Text
+{
+public:
+  implicit Text(i64 length) : length(length) {}
+
+  i64 length = 0;
+
+private:
+  ~Text() {}
+};
+//--- file: use.kpp
+i64 lengthOf(const Text& text) { return text.length + 3; }
+i64 made(i32 n)
+{
+  const Text text(i64(n));
+  return text.length;
+}
+//--- step: public again
+i32 main()
+{
+  std::println(lengthOf(5));
+  return 0;
+}
+// expect: 8
+//--- file: text.kpp
+class Text
+{
+public:
+  implicit Text(i64 length) : length(length) {}
+
+  i64 length = 0;
+};
+//--- file: use.kpp
+i64 lengthOf(const Text& text) { return text.length + 3; }
+i64 made(i32 n)
+{
+  const Text text(i64(n));
+  return text.length;
+}
