@@ -1006,6 +1006,14 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
     if (c->kind == NodeKind::ClassDecl && c->ownScope && !static_cast<const ClassDecl*>(c)->isClosure)
       out.classFrames.push_back({out.mark(), c->ownScope});
   };
+  // (a lambda's own template parameters, for its parameters' types: declContextFor)
+  auto around = [&](const Decl* c)
+  {
+    frame(c);
+    if (c->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(c)->isClosure)
+      for (Decl* p : c->templateParams)
+        out.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  };
   bool inBody = false;
   for (size_t i = chain.size(); i-- > 0;)
   {
@@ -1026,7 +1034,7 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
     else
       collectInitializerLambdaAliases(f, nested->token, out, element, true);
     for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
-      frame(chain[j]);
+      around(chain[j]);
   }
   if (inBody)
     frame(d); // (d a class of the body itself, whose members a walk of it reaches)

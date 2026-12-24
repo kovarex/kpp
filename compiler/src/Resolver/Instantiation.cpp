@@ -4383,7 +4383,12 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
       else
         collectInitializerLambdaAliases(f, place, out.params, element);
     }
-    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && chain[i]->ownScope && !static_cast<ClassDecl*>(chain[i])->isClosure)
+    // (a lambda's template parameters, which its parameters' types name, hide what the function around it declares: until
+    // 2026-12-24 `using U = i64; auto f = []<typename U>(U x) { ... };` took an i64)
+    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(chain[i])->isClosure)
+      for (Decl* tp : chain[i]->templateParams)
+        out.params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && chain[i]->ownScope)
       out.params.classFrames.push_back({out.params.mark(), chain[i]->ownScope});
 }
 
