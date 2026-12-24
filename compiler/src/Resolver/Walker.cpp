@@ -2257,13 +2257,16 @@ auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from,
     // static_cast converts the operand, the reference is bound to what it gives.)
     std::function<const Ty*(const Ty*, const Ty*)> qualifiedAs = [&](const Ty* s, const Ty* t) -> const Ty*
     {
-      const Ty* own = types.unqualified(s);
+      // (an array is as const as its elements: `reinterpret_cast<const f32 (*)[3]>(points)` of a `const Float3* points` drops none)
+      if (s->kind == TyKind::Array && t->kind == TyKind::Array && s->inner && t->inner)
+        return types.arrayLike(s, qualifiedAs(s->inner, t->inner));
+      const Ty* own = impl.unqualifiedDeep(s);
       const Ty* as = types.unqualified(t);
       if (own->kind == TyKind::Pointer && as->kind == TyKind::Pointer)
         own = types.pointer(qualifiedAs(own->inner, as->inner));
       else if (own->kind == TyKind::MemberPointer && as->kind == TyKind::MemberPointer && !own->args.empty())
         own = types.memberPointer(qualifiedAs(own->inner, as->inner), own->args[0]);
-      return types.qualified(own, t->isConst, t->isVolatile);
+      return types.qualified(own, Impl::isConstObject(t), Impl::isVolatileObject(t));
     };
     const Ty* from = types.pointer(source);
     const Ty* as = types.pointer(qualifiedAs(source, target));

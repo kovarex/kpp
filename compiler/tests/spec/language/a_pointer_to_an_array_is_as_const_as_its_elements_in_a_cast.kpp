@@ -1,0 +1,44 @@
+// spec: a pointer to an array is as const as the array's elements: `reinterpret_cast<const f32 (*)[3]>(points)` of a `const Float3* points` and `static_cast<const f32 (*)[3]>(bytes)` of a `const void* bytes` drop no const, `reinterpret_cast<f32 (*)[3]>(points)` does ([basic.type.qualifier] 5, [expr.const.cast] 7)
+// found by Blender's 74 places that give a `const float3*` to a function of `const float (*)[3]`
+struct Float3 { f32 x; f32 y; f32 z; };
+
+f32 sum(const f32 (*values)[3], i32 count)
+{
+  f32 total = 0;
+  for (i32 i = 0; i < count; ++i)
+    total += values[i][0] + values[i][1] + values[i][2];
+  return total;
+}
+
+template<typename To, typename From> concept Reinterprets = requires(From f) { reinterpret_cast<To>(f); };
+template<typename To, typename From> concept Statics = requires(From f) { static_cast<To>(f); };
+
+using Points = Float3*;
+using ConstPoints = const Float3*;
+using Rows = f32 (*)[3];
+using ConstRows = const f32 (*)[3];
+using VolatileRows = volatile f32 (*)[3];
+using ConstVolatileRows = const volatile f32 (*)[3];
+using Blocks = f32 (*)[2][3];
+using ConstBlocks = const f32 (*)[2][3];
+using Pointers = i32* (*)[2];
+using PointersToConst = const i32* (*)[2];
+using ConstPointersToConst = const i32* const (*)[2];
+using PlaceOfRow = i32 (**)[3];
+using PlaceOfConstRow = const i32 (**)[3];
+using ConstPlaceOfConstRow = const i32 (* const*)[3];
+
+i32 main()
+{
+  Float3 two[2] = {{1, 2, 3}, {4, 5, 6}};
+  const Float3* points = two;
+  const void* bytes = two;
+  std::println(sum(reinterpret_cast<const f32 (*)[3]>(points), 2), " ", sum(static_cast<const f32 (*)[3]>(bytes), 2));
+  std::println(Reinterprets<ConstRows, ConstPoints>, " ", Reinterprets<Rows, ConstPoints>, " ", Reinterprets<ConstRows, Points>, " ", Reinterprets<Rows, Points>);
+  std::println(Reinterprets<VolatileRows, ConstPoints>, " ", Reinterprets<ConstVolatileRows, ConstPoints>, " ", Reinterprets<ConstRows, volatile Float3*>);
+  std::println(Reinterprets<ConstBlocks, ConstPoints>, " ", Reinterprets<Blocks, ConstPoints>);
+  std::println(Reinterprets<ConstPointersToConst, Pointers>, " ", Reinterprets<PointersToConst, Pointers>, " ", Reinterprets<Pointers, PointersToConst>);
+  std::println(Reinterprets<ConstPlaceOfConstRow, PlaceOfRow>, " ", Reinterprets<PlaceOfConstRow, PlaceOfRow>, " ", Reinterprets<PlaceOfRow, PlaceOfConstRow>);
+  std::println(Statics<ConstRows, const void*>, " ", Statics<Rows, const void*>, " ", Statics<ConstBlocks, const void*>);
+  return 0;
+}
