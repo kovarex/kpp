@@ -1482,7 +1482,7 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
 {
   auto it = fileModule.find(v->file);
   currentModule = it == fileModule.end() ? 0 : it->second;
-  currentFunctionName = "@\"kpp.init." + (classTy ? irString(classTy) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "\"";
+  currentFunctionName = "@\"kpp.init." + (classTy ? irString(classTy) + "::" + sym(v->name.last().symbol) : symbolName(v)) + "\"";
   currentRequestedBy.clear();
   currentContext = "the initializer of " + shownVariable(v, classTy);
   currentRequestedByContext.clear();

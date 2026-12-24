@@ -121,6 +121,8 @@
 
     // The generated `const char* str() const` of a kpp enum: a switch over the enumerators.
     void emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy);
+    // One of those written for enumeration e (Shared::enumFunctions).
+    void noteEnumFunction(const Ty* e, const std::string& name);
 
     // The class a friend function defined in a class (a hidden friend, a static member to the
     // compiler) is called through: for one of a class template, the instance among the arguments'

@@ -1,0 +1,170 @@
+// spec: an enumeration's `values` and `count` are constant data of the program, defined once: an edit that brings their first use, or takes the last one out, writes that code alone (until 2026-12-23 every module had its own copy of each, and the first use wrote the whole program's code again)
+// steps: incremental
+//--- step: nothing uses its values
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 1 1
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  return n;
+}
+//--- step: a first use
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 66 1
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  return n;
+}
+//--- step: one in another file
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 66 66
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- step: an enumerator more
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 523 523
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off, Broken } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- step: the first use taken out
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 1 523
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off, Broken } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}
+//--- step: the last one too
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 1 1
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off, Broken } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  return n;
+}
+//--- step: used again
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+// expect: 1 66
+//--- file: Mode.kpp
+enum class Mode : u8 { { On, Off } };
+//--- file: First.kpp
+i32 first()
+{
+  i32 n = 1;
+  return n;
+}
+//--- file: Second.kpp
+i32 second()
+{
+  i32 n = 1;
+  const auto& count = Mode::count;
+  for (Mode each : Mode::values)
+    n = n * 7 + i32(each) + i32(count);
+  return n;
+}

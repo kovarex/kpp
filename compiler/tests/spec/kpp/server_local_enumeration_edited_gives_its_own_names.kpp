@@ -1,0 +1,183 @@
+// spec: an enumeration declared in a function is that function's own after an edit too: its enumerators edited, twice, give its str(), isValid(), `values` and `count` anew, and leave alone the one of its name that another function declares. Until 2026-12-23 the names of the first build stayed: `Mode(1).str()` gave "Green" once the edit had made it Yellow, without a message
+// steps: incremental in debug builds
+//--- step: the program
+i32 main()
+{
+  show(1);
+  other(1);
+  measure<u8>(1);
+  measure<i32>(4);
+  return 0;
+}
+// expect: Green Green true
+// expect: Red of 3
+// expect: Green of 3
+// expect: Blue of 3
+// expect: Fast Fast false
+// expect: Small Small 10
+// expect: Small Small 40
+//--- file: Show.kpp
+void show(i32 v)
+{
+  enum class Mode : u8 { { Red, Green, Blue } };
+  const Mode mode = Mode(v);
+  std::println("", mode.str(), " ", mode, " ", mode.isValid());
+  for (Mode each : Mode::values)
+    std::println("", each, " of ", Mode::count);
+}
+//--- file: Other.kpp
+void other(i32 v)
+{
+  enum class Mode : u8 { { Slow, Fast } };
+  std::println("", Mode(v).str(), " ", Mode(v), " ", Mode(2).isValid());
+}
+//--- file: Measure.kpp
+template<typename T>
+void measure(T value)
+{
+  enum class Size : T { { Small = T(sizeof(T)), Large = T(sizeof(T) * 10) } };
+  std::println("", Size(value), " ", Size::values[0].str(), " ", i32(Size::values[Size::count - 1]));
+}
+//--- step: show has other enumerators, and so has the template
+i32 main()
+{
+  show(1);
+  other(1);
+  measure<u8>(1);
+  measure<i32>(4);
+  return 0;
+}
+// expect: Yellow Yellow true
+// expect: Red of 3
+// expect: Yellow of 3
+// expect: Blue of 3
+// expect: Fast Fast false
+// expect: Tiny Tiny 10
+// expect: Tiny Tiny 40
+//--- file: Show.kpp
+void show(i32 v)
+{
+  enum class Mode : u8 { { Red, Yellow, Blue } };
+  const Mode mode = Mode(v);
+  std::println("", mode.str(), " ", mode, " ", mode.isValid());
+  for (Mode each : Mode::values)
+    std::println("", each, " of ", Mode::count);
+}
+//--- file: Other.kpp
+void other(i32 v)
+{
+  enum class Mode : u8 { { Slow, Fast } };
+  std::println("", Mode(v).str(), " ", Mode(v), " ", Mode(2).isValid());
+}
+//--- file: Measure.kpp
+template<typename T>
+void measure(T value)
+{
+  enum class Size : T { { Tiny = T(sizeof(T)), Middle = T(sizeof(T) * 4), Huge = T(sizeof(T) * 10) } };
+  std::println("", Size(value), " ", Size::values[0].str(), " ", i32(Size::values[Size::count - 1]));
+}
+//--- step: and others once more
+i32 main()
+{
+  show(1);
+  other(1);
+  measure<u8>(1);
+  measure<i32>(4);
+  return 0;
+}
+// expect: Black Black true
+// expect: Red of 4
+// expect: Black of 4
+// expect: Blue of 4
+// expect: White of 4
+// expect: Fast Fast false
+// expect: Some Some 4
+// expect: Some Some 16
+//--- file: Show.kpp
+void show(i32 v)
+{
+  enum class Mode : u8 { { Red, Black, Blue, White } };
+  const Mode mode = Mode(v);
+  std::println("", mode.str(), " ", mode, " ", mode.isValid());
+  for (Mode each : Mode::values)
+    std::println("", each, " of ", Mode::count);
+}
+//--- file: Other.kpp
+void other(i32 v)
+{
+  enum class Mode : u8 { { Slow, Fast } };
+  std::println("", Mode(v).str(), " ", Mode(v), " ", Mode(2).isValid());
+}
+//--- file: Measure.kpp
+template<typename T>
+void measure(T value)
+{
+  enum class Size : T { { Some = T(sizeof(T)), Other = T(sizeof(T) * 4) } };
+  std::println("", Size(value), " ", Size::values[0].str(), " ", i32(Size::values[Size::count - 1]));
+}
+//--- step: show has no enumeration
+i32 main()
+{
+  show(1);
+  other(1);
+  measure<u8>(1);
+  measure<i32>(4);
+  return 0;
+}
+// expect: 1
+// expect: Fast Fast false
+// expect: Some Some 4
+// expect: Some Some 16
+//--- file: Show.kpp
+void show(i32 v) { std::println("", v); }
+//--- file: Other.kpp
+void other(i32 v)
+{
+  enum class Mode : u8 { { Slow, Fast } };
+  std::println("", Mode(v).str(), " ", Mode(v), " ", Mode(2).isValid());
+}
+//--- file: Measure.kpp
+template<typename T>
+void measure(T value)
+{
+  enum class Size : T { { Some = T(sizeof(T)), Other = T(sizeof(T) * 4) } };
+  std::println("", Size(value), " ", Size::values[0].str(), " ", i32(Size::values[Size::count - 1]));
+}
+//--- step: as it was
+i32 main()
+{
+  show(1);
+  other(1);
+  measure<u8>(1);
+  measure<i32>(4);
+  return 0;
+}
+// expect: Green Green true
+// expect: Red of 3
+// expect: Green of 3
+// expect: Blue of 3
+// expect: Fast Fast false
+// expect: Small Small 10
+// expect: Small Small 40
+//--- file: Show.kpp
+void show(i32 v)
+{
+  enum class Mode : u8 { { Red, Green, Blue } };
+  const Mode mode = Mode(v);
+  std::println("", mode.str(), " ", mode, " ", mode.isValid());
+  for (Mode each : Mode::values)
+    std::println("", each, " of ", Mode::count);
+}
+//--- file: Other.kpp
+void other(i32 v)
+{
+  enum class Mode : u8 { { Slow, Fast } };
+  std::println("", Mode(v).str(), " ", Mode(v), " ", Mode(2).isValid());
+}
+//--- file: Measure.kpp
+template<typename T>
+void measure(T value)
+{
+  enum class Size : T { { Small = T(sizeof(T)), Large = T(sizeof(T) * 10) } };
+  std::println("", Size(value), " ", Size::values[0].str(), " ", i32(Size::values[Size::count - 1]));
+}

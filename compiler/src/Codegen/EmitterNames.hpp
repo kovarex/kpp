@@ -40,6 +40,11 @@
     Decl* lambdaContext = nullptr;
     Decl* typingContext() const { return initializerOf ? initializerOf : lambdaContext ? lambdaContext : static_cast<Decl*>(currentFunction); }
 
+    // A variable's or an enumeration's name in the IR: its path with a specialisation's arguments (withSpecialisationArgs), or, for an
+    // enumeration that a function declares and for a member of such a one or of a local class, that type as types print it, its
+    // function and its number in it: two functions' `enum class Mode` are two enumerations.
+    std::string symbolName(Decl* d);
+
     // A class declared in a function body, or a member of one: the main pass does not reach its
     // member functions (they are emitted when used), and its name alone is not unique.
     static bool declaredInFunction(const Decl* d);

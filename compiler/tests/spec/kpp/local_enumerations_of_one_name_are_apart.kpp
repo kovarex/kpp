@@ -1,0 +1,96 @@
+// spec: design.md 8.4 (an enumeration's str(), isValid(), enumeratorName(), values and count)
+// Two functions that each declare an enumeration of one name declare two: each has its own str(), isValid(), enumeratorName(), values
+// and methods. Until 2026-12-23 they were one function and one array for both, the first one's: `Mode::Fast.str()` was "On" or "?",
+// with no message, and `values` of both in one program was refused by LLVM ("redefinition of global '@Mode::values'").
+void lamp()
+{
+  enum class Mode : u8
+  {
+    { Off, On }
+    i32 watts() const
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 10; ++i)
+        sum += i32(this) * 6;
+      return sum;
+    }
+  };
+  std::println("", Mode(1).str(), " ", Mode(1).isValid(), " ", Mode(2).isValid(), " ", Mode(1).enumeratorName(), " ", Mode(1).watts(), " ", Mode(1));
+  for (Mode m : Mode::values)
+    std::println("lamp: ", m, " of ", Mode::count);
+}
+
+void gear()
+{
+  enum class Mode : i32
+  {
+    { Slow = 5, Middle, Fast }
+    i32 watts() const
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 10; ++i)
+        sum += i32(this) * 100;
+      return sum;
+    }
+  };
+  std::println("", Mode(6).str(), " ", Mode(1).isValid(), " ", Mode(6).isValid(), " ", Mode(6).enumeratorName(), " ", Mode(6).watts(), " ", Mode(6));
+  for (Mode m : Mode::values)
+    std::println("gear: ", m, " of ", Mode::count);
+}
+
+// In a class that a function declares, in a lambda, and in the instances of a function template, whose values may differ.
+void inClasses()
+{
+  struct Door
+  {
+    enum class State : u8 { { Open, Shut } };
+    State state = State::Shut;
+  };
+  std::println("", Door().state.str(), " ", Door().state);
+}
+
+void inOtherClasses()
+{
+  struct Door
+  {
+    enum class State : u8 { { Locked, Ajar } };
+    State state = State::Ajar;
+  };
+  std::println("", Door().state.str(), " ", Door().state);
+}
+
+void inLambdas(i32 which)
+{
+  auto one = [](i32 v)
+  {
+    enum class Word : u8 { { Uno, Dos } };
+    std::println("", Word(v).str(), " ", Word(v));
+  };
+  auto other = [](i32 v)
+  {
+    enum class Word : u8 { { Eins, Zwei } };
+    std::println("", Word(v).str(), " ", Word(v));
+  };
+  one(which);
+  other(which);
+}
+
+template <typename T>
+void inTemplate(T value)
+{
+  enum class Size : T { { Small = T(sizeof(T)), Large = T(sizeof(T) * 10) } };
+  std::println("", Size(value).str(), " ", Size::Large.str(), " ", i64(Size::Large), " ", Size(value), " ", Size(value).isValid());
+}
+
+i32 main()
+{
+  lamp();
+  gear();
+  inClasses();
+  inOtherClasses();
+  inLambdas(1);
+  inTemplate<u8>(1);
+  inTemplate<i32>(40);
+  inTemplate<i64>(8);
+  return 0;
+}

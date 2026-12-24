@@ -136,11 +136,13 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
         q = head + prefix + tail;
     }
     q = withSpecialisationArgs(q, f);
-    if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl && declaredInFunction(owner))
+    if (Decl* owner = global.owningClass(f);
+        owner && (owner->kind == NodeKind::ClassDecl || owner->kind == NodeKind::EnumDecl) && declaredInFunction(owner))
     {
       // A local class's member: the class as types print it (its function and place), with
       // the arguments of the function template instance it is in, then the member's own name;
       // two local classes named Visitor are two classes, and so is one in two instances.
+      // A local enumeration's likewise (until 2026-12-23 not: symbolName).
       std::string instance;
       std::vector<std::string> printed;
       for (auto& [d, ty] : args.pairs)
@@ -152,7 +154,8 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
       if (!instance.empty())
         instance += ">";
       size_t pos = q.rfind("::");
-      q = irString(classTy ? classTy : types.classType(owner, {})) + instance + (pos == std::string::npos ? "::" + q : q.substr(pos));
+      const Ty* self = classTy ? classTy : owner->kind == NodeKind::EnumDecl ? types.enumType(owner) : types.classType(owner, {});
+      q = irString(self) + instance + (pos == std::string::npos ? "::" + q : q.substr(pos));
     }
   }
   if (!f->templateParams.empty())

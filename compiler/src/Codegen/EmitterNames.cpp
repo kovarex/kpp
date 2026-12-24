@@ -32,6 +32,22 @@ auto codegen::Emitter::declaredInFunction(const Decl* d) -> bool
   return false;
 }
 
+auto codegen::Emitter::symbolName(Decl* d) -> std::string
+{
+  // Until 2026-12-23 its path alone: str(), isValid() and `values` of the enumerations named Mode that two functions declare were
+  // one function and one array for both, the first one's, silently: `Mode::Fast.str()` was "On" or "?" (specs
+  // kpp/local_enumerations_of_one_name_are_apart, kpp/local_classes_static_members_of_one_name_are_apart).
+  Decl* type = d->kind == NodeKind::EnumDecl ? d : global.owningClass(d);
+  if (!type || !declaredInFunction(type))
+    return withSpecialisationArgs(qualifiedName(d), d);
+  const std::string printed = irString(type->kind == NodeKind::EnumDecl ? types.enumType(type) : types.classType(type, {}));
+  if (type == d)
+    return printed;
+  const std::string& path = qualifiedName(d);
+  const size_t pos = path.rfind("::");
+  return printed + (pos == std::string::npos ? "::" + path : path.substr(pos));
+}
+
 auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
 {
   if (!t)

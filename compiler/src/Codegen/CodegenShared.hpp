@@ -735,6 +735,9 @@ namespace codegen
     // writes it anew (rebuildModules). Under the shared lock. So is the function that destroys an array of static storage
     // (`@"kpp.dtor.Item[2]"`, Emitter::destructorThunk), which has its elements' class's offsets in it.
     NameKeyMap<const Ty*> layoutThunks;
+    // The functions written for each enumeration (str(), isValid(), enumeratorName(), the enum-name intrinsic's `kpp.enumName.E`), by
+    // its type: a compile server's rebuild that takes the enumeration out takes them out with it. Under the shared lock.
+    std::unordered_map<const Ty*, std::set<std::string>> enumFunctions;
     std::string exceptionTypeinfo;                       // typeinfo of the library's Exception, once seen
     std::string exceptionMessageOffset = "0"; // where the message is in an Exception, after its vtable pointer
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small

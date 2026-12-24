@@ -1383,7 +1383,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   std::string name = classTy        ? instanceName
                      : macroConstant ? "@\"kpp.macro." + sym(v->name.last().symbol) + "\""
                      : cName         ? "@\"" + sym(v->name.last().symbol) + "\""
-                                     : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
+                                     : "@\"" + symbolName(v) + "\"";
   {
     // Its name, which a use inside its own definition takes (one that named it by another declaration of the member defines it
     // meanwhile: its name, once).
@@ -1404,6 +1404,17 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   if (classTy)
     if (auto place = sh.instanceStartupPlaces.find(name); place != sh.instanceStartupPlaces.end())
       startupAt = place->second;
+  // What the compiler makes for an enumeration is constant data as any constant's, defined once for the program by its first use. (Until
+  // 2026-12-23 every module had its own copy of each one, and an edit that brought the first use of one, `for (Mode m : Mode::values)`,
+  // wrote all code again; spec kpp/server_enumeration_s_values_first_used_and_no_more_used_is_incremental.)
+  auto generated = [&](const std::string& data)
+  {
+    auto lock = sharedLock();
+    sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, {}, {}, nullptr, !classTy};
+    append(decls, "$", name.substr(1), " = comdat any\n");
+    append(decls, name, " = linkonce_odr constant ", data, ", comdat\n");
+    return name;
+  };
   if (v->builtin == BUILTIN_EnumValues && v->parent)
   {
     // E::values: a constant array of the enumerators in declaration order.
@@ -1413,8 +1424,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     for (Decl* d : e->enumerators)
       if (d->kind == NodeKind::EnumeratorDecl)
         elements += std::string(elements.empty() ? "" : ", ") + element + " " + std::to_string(enumeratorValue(static_cast<EnumeratorDecl*>(d), enumeration));
-    append(decls, name, " = internal constant ", llType(t, at), " [", elements, "]\n");
-    return name;
+    return generated(llType(t, at) + " [" + elements + "]");
   }
   if (v->builtin == BUILTIN_EnumCount && v->parent && v->parent->kind == NodeKind::EnumDecl)
   {
@@ -1423,8 +1433,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     size_t n = 0;
     for (Decl* d : static_cast<EnumDecl*>(v->parent)->enumerators)
       n += d->kind == NodeKind::EnumeratorDecl;
-    decls += name + " = internal constant " + llType(types.stripRef(t), at) + " " + std::to_string(n) + "\n";
-    return name;
+    return generated(llType(types.stripRef(t), at) + " " + std::to_string(n));
   }
   if (v->builtin)
     unsupported(at, "the object of the generated member " + writtenName(v)); // its value is the compiler's, not an initializer's

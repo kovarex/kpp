@@ -1,0 +1,45 @@
+// spec: [class.static.data] (kpp takes a static data member of a class that a function declares, which C++ does not)
+// Two functions that each declare a class of one name with a static member of one name have two objects. Until 2026-12-23 they were
+// one name, "Holder::kept": LLVM refused the program ("redefinition of comdat '$Holder::kept'") where one module held both.
+void first()
+{
+  struct Holder
+  {
+    static constexpr i32 kept = 11;
+    i32 v = 1;
+  };
+  const i32* const p = &Holder::kept;
+  std::println("", *p, " ", Holder().v);
+}
+
+void second()
+{
+  struct Holder
+  {
+    static constexpr i32 kept = 22;
+    i32 v = 2;
+  };
+  const i32* const p = &Holder::kept;
+  std::println("", *p, " ", Holder().v);
+}
+
+template <typename T>
+void inTemplate()
+{
+  struct Holder
+  {
+    static constexpr i32 kept = i32(sizeof(T)) * 100;
+    i32 v = 3;
+  };
+  const i32* const p = &Holder::kept;
+  std::println("", *p, " ", Holder().v);
+}
+
+i32 main()
+{
+  first();
+  second();
+  inTemplate<u8>();
+  inTemplate<i64>();
+  return 0;
+}

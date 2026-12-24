@@ -1219,8 +1219,7 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
   if (of.holder)
     named.push_back(of.holder);
-  const std::string name =
-    "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  const std::string name = "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : symbolName(v)) + "<" + spelled + ">\"";
   // Being defined here: a constant that holds its own address (`template<typename T> constexpr Node ring{&ring<T>};`) was
   // defined inside its definition without end, a crash, until 2026-12-23. Or built at startup, or by each thread, and defined
   // for good by an earlier use of this emitter's or of another's, as globalFor knows a global.

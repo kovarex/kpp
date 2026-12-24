@@ -3639,6 +3639,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em.forgetLines();              // the edited files' lines moved
     em.forgetDeclarationAnswers(); // and the classes' declarations may have changed
   });
+  auto debugClassKey = [&](const Ty* t) // (an enumeration's too)
+  {
+    uint64_t key = 14695981039346656037ull; // (Emitter::debugType's)
+    for (unsigned char c : e.irString(t))
+      key = (key ^ c) * 1099511628211ull;
+    return key;
+  };
+  // --debug-info: an enumeration that goes, one that a replaced body declares, has another of its name in its place, whose type this
+  // build makes: where it is another then, the modules that hold it are assembled again too, for the code in them that is written as
+  // it was (`std::println("", mode)`'s instances, whose texts name the type alone). Its type as it was, noted before this build makes
+  // any: a constant global of its type, made again before the functions, asks for the new one.
+  std::vector<std::pair<uint64_t, std::string>> enumDebugBefore;
+  if (sh.fullDebugInfo)
+    for (const Ty* t : droppedClasses)
+      if (t && t->kind == TyKind::Enum)
+        if (const Shared::DebugTypeText* held = sh.findDebugType(debugClassKey(t)))
+          enumDebugBefore.push_back({debugClassKey(t), held->text});
   sh.lineStarts.clear();
   // What a pass over everything the program has looks at first: work(part) for each part in [0, parts), on threads (a module's
   // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
@@ -3951,6 +3968,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const Decl* d : removedGlobals)
     if (auto named = sh.globals.find(const_cast<Decl*>(d)); named != sh.globals.end())
       globalsGoing.insert(named->second);
+  // And `values` and `count` of an enumeration that goes, a class's static members with it: those that a replaced body declares.
+  for (const Ty* t : droppedClasses)
+    if (const Decl* d = t && t->args.empty() ? t->decl : nullptr; d && (d->kind == NodeKind::EnumDecl || d->kind == NodeKind::ClassDecl))
+      for (Decl* m : d->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(d)->members : static_cast<const ClassDecl*>(d)->members)
+        if (m && m->kind == NodeKind::VariableDecl)
+          if (auto named = sh.globals.find(m); named != sh.globals.end())
+            globalsGoing.insert(named->second);
   for (const Decl* d : addedGlobals)
     if (d->kind == NodeKind::VariableDecl)
       e.considerStartupGlobal(static_cast<VariableDecl*>(const_cast<Decl*>(d)), startupGlobals);
@@ -5854,6 +5878,40 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "a changed layout's helper " + droppedHelpers[i] + ", which is in every module's shared definitions";
       return out;
     }
+  // What was written for an enumeration that goes (Shared::enumFunctions), one that a replaced body or the old copy of a template's body
+  // declares: the new one of its name is another, and its first use writes them from its enumerators. Until 2026-12-23 they stayed, and
+  // an edit of the enumerators left the names as they had been, silently: `Mode(1).str()` was "On" once the edit had made it Dim (spec
+  // kpp/server_local_enumeration_edited_gives_its_own_names).
+  bool sharedReplaced = false; // (the shared definitions that every module carries have one less, or another text of one: changedEnums, below)
+  NameKeySet writtenForGone;
+  for (const Ty* t : droppedClasses)
+  {
+    const auto written = t && t->kind == TyKind::Enum ? sh.enumFunctions.find(e.types.unqualified(t)) : sh.enumFunctions.end();
+    if (written == sh.enumFunctions.end())
+      continue;
+    for (const std::string& name : written->second)
+    {
+      std::string text;
+      if (sh.definedIn.count(name))
+        dropDestructorHelper(name, &text);
+      else if (text = sharedEntryOf(sh.shared.text, name); !text.empty())
+      {
+        sh.shared.text.erase(sh.shared.text.starts_with(text) ? 0 : sh.shared.text.find("\n" + text) + 1, text.size());
+        sharedReplaced = true;
+      }
+      // (a string that they alone named goes too: asked below)
+      irNamesIn(text, [&](size_t at, size_t length)
+      {
+        if (const std::string_view named = std::string_view(text).substr(at, length); named.starts_with("@.str."))
+          sh.globalsUnchecked.insert(std::string(named));
+      });
+      sh.declaredNames.release(name);
+      writtenForGone.insert(name);
+    }
+    sh.enumFunctions.erase(written);
+  }
+  if (!writtenForGone.empty())
+    forgetReleased(writtenForGone);
   // A global constant of the shared declarations made on demand goes (Shared::globalsGone): one made for a type that is no more,
   // or one that no text names any more. What its definition named may have lost its last naming: a function made on demand
   // (noteLost), another such constant, a string (one is among the shared declarations while a text of theirs names it).
@@ -6435,13 +6493,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // of this build, homed below as those are, in the module its name hashes to. A string of an enumerator's name that they name
   // first goes into the shared declarations with them (below); one they named and name no more would stay there, where a build
   // from scratch has none: codegen in full (an enumerator taken out or renamed). Its values and its count, where code took their
-  // addresses (`@"E::values" = internal constant [3 x i8] [...]`), are constant data in the shared declarations, in every module:
-  // their new definitions take the kept ones' places (constantLines), every module assembled again. With --debug-info its debug
+  // addresses (`@"E::values" = linkonce_odr constant [3 x i8] [...], comdat`), are constant data as a constant's whose value
+  // changed: their new definitions take the kept ones' places (constantLines). With --debug-info its debug
   // type lists its enumerators, in each module piece that holds it (Shared::PieceTrace): made again for this build, and those
   // modules assembled again (enumDebugModules). What read its list or its enumerators the resolver walked again, emitted again
   // here (changedBodies, instancesOf).
   std::vector<unsigned> enumDebugModules;
-  bool sharedReplaced = false; // (one of the functions, in the shared definitions every module carries, has a new text there)
+  // (a piece with no trace, or one not complete, may hold it: its module assembled again too; a piece given to an edited
+  // file now has none, its module assembled again anyway)
+  auto holdersAgain = [&](uint64_t key)
+  {
+    const unsigned outputs = sh.outputModules();
+    for (unsigned piece = 0; piece < outputs; ++piece)
+    {
+      bool holds = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete;
+      if (!holds)
+        for (const Shared::TakenDebugType& taken : sh.pieceTraces[piece].debugTypes)
+          holds = holds || taken.key == key;
+      if (holds)
+        enumDebugModules.push_back(piece < 2 * sh.moduleCount ? piece % sh.moduleCount : sh.editModule(piece - 2 * sh.moduleCount));
+    }
+  };
   if (!changedEnums.empty())
   {
     auto stringsIn = [](std::string_view text)
@@ -6522,60 +6594,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       if (!writtenAgain(e.enumNameFunctionName(en, t), [&] { e.enumNameFunction(en, t, en); }))
         return out;
+      // (where no code took its address its reads are folded, emitted again with their readers)
       for (Decl* m : en->members)
-      {
-        if (m->kind != NodeKind::VariableDecl || (m->builtin != BUILTIN_EnumValues && m->builtin != BUILTIN_EnumCount))
-          continue;
-        auto* v = static_cast<VariableDecl*>(m);
-        auto it = sh.globals.find(v);
-        if (it == sh.globals.end())
-          continue; // (no code took its address: its reads are folded, emitted again with their readers)
-        const std::string name = it->second;
-        const std::string head = name + " = internal constant ";
-        std::string_view text = sh.decls.text, kept;
-        for (size_t at = text.find(head); at != std::string_view::npos && kept.empty(); at = text.find(head, at + 1))
-          if (at == 0 || text[at - 1] == '\n')
-            kept = text.substr(at, text.find('\n', at) - at + 1);
-        const size_t entriesBefore = sh.decls.entries.size();
-        std::string line;
-        sh.globals.erase(it);
-        try
+        if (m->kind == NodeKind::VariableDecl && (m->builtin == BUILTIN_EnumValues || m->builtin == BUILTIN_EnumCount) && sh.globals.count(m) &&
+            !keptConstantGlobal(sh, e, m, constantLines, exitsChanged))
         {
-          e.globalForOnce(v, v, nullptr);
-        }
-        catch (Emitter::Unsupported&)
-        {
-        }
-        if (sh.decls.entries.size() == entriesBefore + 1)
-          line = sh.decls.entries.back();
-        sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
-        sh.globals[v] = name;
-        if (kept.empty() || !line.starts_with(head) || !line.ends_with('\n') || std::count(line.begin(), line.end(), '\n') != 1)
-        {
-          out.declined = "the constant data " + name + " of an edited enumeration, which cannot be made again";
+          out.declined = "the constant data " + sh.globals.at(m) + " of an edited enumeration, which cannot be made again";
           return out;
         }
-        if (line != kept)
-          constantLines[std::string(kept)] = line;
-      }
       if (sh.fullDebugInfo)
       {
         (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
-        uint64_t key = 14695981039346656037ull;
-        for (unsigned char c : e.irString(t))
-          key = (key ^ c) * 1099511628211ull;
-        // (a piece with no trace, or one not complete, may hold it: its module assembled again too; a piece given to an edited
-        // file now has none, its module assembled again anyway)
-        const unsigned outputs = sh.outputModules();
-        for (unsigned piece = 0; piece < outputs; ++piece)
-        {
-          bool holds = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete;
-          if (!holds)
-            for (const Shared::TakenDebugType& taken : sh.pieceTraces[piece].debugTypes)
-              holds = holds || taken.key == key;
-          if (holds)
-            enumDebugModules.push_back(piece < 2 * sh.moduleCount ? piece % sh.moduleCount : sh.editModule(piece - 2 * sh.moduleCount));
-        }
+        holdersAgain(debugClassKey(t));
       }
     }
   }
@@ -7481,13 +7511,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // defined again below (homeDebugClasses, which marks the home of a definition that changed unassembled), as a build from
   // scratch defines them.
   bool classesNamedAgain = false;
-  auto debugClassKey = [&](const Ty* ct)
-  {
-    uint64_t key = 14695981039346656037ull; // (Emitter::debugType's)
-    for (unsigned char c : e.irString(ct))
-      key = (key ^ c) * 1099511628211ull;
-    return key;
-  };
   // Which of these classes a definition's text or a global's metadata names, itself or through the types it names and the
   // definitions of the classes among them: from the classes back, 64 at once.
   auto debugNamed = [&](const std::vector<uint64_t>& asked)
@@ -7741,7 +7764,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // names them). Each new type line replaces the old one in the shared declarations' text, where it
   // sorts the same (its name), and the modules are assembled again with them. So does a constant's
   // definition whose value changed (constantLines), which its home module has as a build from scratch's.
-  bool layoutsReplaced = sharedReplaced || tablesReplaced; // (sharedReplaced: an edited enumeration's function, changedEnums, above)
+  bool layoutsReplaced = sharedReplaced || tablesReplaced; // (sharedReplaced: an enumeration's function, above)
   for (const auto& [old, now] : constantLines)
   {
     size_t at = sh.decls.text.starts_with(old) ? 0 : sh.decls.text.find("\n" + old);
@@ -8578,6 +8601,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (the modules that what changed in the shared declarations, or an edited enumeration's debug type, changes, whatever their
   // definitions: above. One whose definitions only moved too is compiled, not patched: until 2026-12-23 its object kept, in a
   // debug build for Windows, the constant it defines as it was, spec kpp/server_constant_made_again_beside_moved_lines.)
+  for (const auto& [key, before] : enumDebugBefore)
+    if (const Shared::DebugTypeText* now = sh.findDebugType(key); now && now->text != before)
+      holdersAgain(key);
   for (const std::vector<unsigned>* more : {&declarationModules, &enumDebugModules})
     for (unsigned k : *more)
       if (k < sh.moduleCount)

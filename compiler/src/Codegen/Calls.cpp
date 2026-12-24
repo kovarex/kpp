@@ -537,7 +537,7 @@ auto codegen::Emitter::enumNameFunctionName(EnumDecl* en, const Ty* e) -> std::s
 {
   // (An enumeration of a class template's: each instance has its values, and a function of its own. One in a specialisation:
   // the specialisation's arguments, `Box<T*>::Kind` beside Box's own, withSpecialisationArgs.)
-  return "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+  return "@\"kpp.enumName." + symbolName(en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
 }
 
 auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> std::string
@@ -546,6 +546,7 @@ auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> 
   std::string name = enumNameFunctionName(en, e);
   if (declaredNames.claim(name))
   {
+    noteEnumFunction(e, name);
     emittingShared = true;
     std::string cases, blocks;
     int i = 0;
@@ -569,11 +570,18 @@ auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> 
   return name;
 }
 
+auto codegen::Emitter::noteEnumFunction(const Ty* e, const std::string& name) -> void
+{
+  auto lock = sharedLock();
+  sh.enumFunctions[types.unqualified(e)].insert(name);
+}
+
 auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy) -> void
 {
   emittingShared = true;
   auto* e = static_cast<EnumDecl*>(f->parent);
   const Ty* et = enumInstance(classTy) ? enumInstance(classTy) : types.enumType(e); // (of a class template's enumeration, the instance's values)
+  noteEnumFunction(et, name);
   std::string k = llType(enumUnderlying(et), f), cases, blocks;
   int i = 0;
   std::set<std::string> seen; // (of enumerators of one value, the first names it)
