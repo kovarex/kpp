@@ -1,0 +1,131 @@
+// spec: An `auto` constant has its type and its value wherever a template names it: in the arguments of a specialization, in a requires
+// spec: clause and in the bound of an array, and it does not matter whether kpp has come to the constant's own declaration by then.
+// spec: (Until 2026-12-24 a constant that holds a lambda or that a lambda's call makes, and an `auto*`, had no type there before kpp had
+// spec: come to it: a requires clause that names it could not be evaluated, and a specialization was not taken, SILENT. The lambda of a
+// spec: class template's instance was no constant at all, nor was sizeof of a variable template's `auto` once kpp had come to it.)
+i32 main()
+{
+  askLater();
+  askEarlier();
+  return 0;
+}
+
+// What asker.kpp names: kpp has come to it by then.
+namespace earlier
+{
+struct Number { i32 value; };
+constexpr Number EIGHT = Number{8};
+struct Counted { i32 copies = 7; constexpr Counted() {} constexpr implicit Counted(const Counted& other) : copies(other.copies + 1) {} };
+constexpr Counted NONE = Counted();
+
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+constexpr auto THE_SAME = TWICE;
+constexpr auto WIDE = []() { return i64(1); }();
+constexpr auto* ADDRESS = &EIGHT;
+constexpr auto COPY = NONE;
+struct Holder { static constexpr auto LAMBDA = [](i32 p = 8) { return p; }; };
+template<typename U>
+struct HolderOf { static constexpr auto LAMBDA = [](i32 p = i32(sizeof(U))) { return p; }; };
+template<typename U>
+constexpr auto MADE = U(1);
+}
+
+template<typename T, i32 N>
+struct LaterLambda { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterLambda<T, (later::TWICE(4))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::TWICE(4)) == 8)
+i32 ofLaterLambda(T) { return 2; }
+template<typename T>
+i32 ofLaterLambda(T) { return 1; }
+template<typename T>
+struct LaterLambdaBytes { u8 values[(later::TWICE(4))]; };
+
+template<typename T, i32 N>
+struct LaterSame { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterSame<T, (later::THE_SAME(4))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::THE_SAME(4)) == 8)
+i32 ofLaterSame(T) { return 2; }
+template<typename T>
+i32 ofLaterSame(T) { return 1; }
+template<typename T>
+struct LaterSameBytes { u8 values[(later::THE_SAME(4))]; };
+
+template<typename T, i32 N>
+struct LaterWide { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterWide<T, (i32(sizeof(later::WIDE)))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((i32(sizeof(later::WIDE))) == 8)
+i32 ofLaterWide(T) { return 2; }
+template<typename T>
+i32 ofLaterWide(T) { return 1; }
+template<typename T>
+struct LaterWideBytes { u8 values[(i32(sizeof(later::WIDE)))]; };
+
+template<typename T, i32 N>
+struct LaterAddress { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterAddress<T, (later::ADDRESS->value)> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::ADDRESS->value) == 8)
+i32 ofLaterAddress(T) { return 2; }
+template<typename T>
+i32 ofLaterAddress(T) { return 1; }
+template<typename T>
+struct LaterAddressBytes { u8 values[(later::ADDRESS->value)]; };
+
+template<typename T, i32 N>
+struct LaterCopy { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterCopy<T, (later::COPY.copies)> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::COPY.copies) == 8)
+i32 ofLaterCopy(T) { return 2; }
+template<typename T>
+i32 ofLaterCopy(T) { return 1; }
+template<typename T>
+struct LaterCopyBytes { u8 values[(later::COPY.copies)]; };
+
+template<typename T, i32 N>
+struct LaterStatic { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterStatic<T, (later::Holder::LAMBDA())> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::Holder::LAMBDA()) == 8)
+i32 ofLaterStatic(T) { return 2; }
+template<typename T>
+i32 ofLaterStatic(T) { return 1; }
+template<typename T>
+struct LaterStaticBytes { u8 values[(later::Holder::LAMBDA())]; };
+
+template<typename T, i32 N>
+struct LaterInstance { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterInstance<T, (later::HolderOf<i64>::LAMBDA())> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((later::HolderOf<i64>::LAMBDA()) == 8)
+i32 ofLaterInstance(T) { return 2; }
+template<typename T>
+i32 ofLaterInstance(T) { return 1; }
+template<typename T>
+struct LaterInstanceBytes { u8 values[(later::HolderOf<i64>::LAMBDA())]; };
+
+template<typename T, i32 N>
+struct LaterMade { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct LaterMade<T, (i32(sizeof(later::MADE<i64>)))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((i32(sizeof(later::MADE<i64>))) == 8)
+i32 ofLaterMade(T) { return 2; }
+template<typename T>
+i32 ofLaterMade(T) { return 1; }
+template<typename T>
+struct LaterMadeBytes { u8 values[(i32(sizeof(later::MADE<i64>)))]; };
+
+void askLater()
+{
+  std::println("", LaterLambda<i32, 8>::VALUE, " ", ofLaterLambda(1), " ", sizeof(LaterLambdaBytes<i32>));
+  std::println("", LaterSame<i32, 8>::VALUE, " ", ofLaterSame(1), " ", sizeof(LaterSameBytes<i32>));
+  std::println("", LaterWide<i32, 8>::VALUE, " ", ofLaterWide(1), " ", sizeof(LaterWideBytes<i32>));
+  std::println("", LaterAddress<i32, 8>::VALUE, " ", ofLaterAddress(1), " ", sizeof(LaterAddressBytes<i32>));
+  std::println("", LaterCopy<i32, 8>::VALUE, " ", ofLaterCopy(1), " ", sizeof(LaterCopyBytes<i32>));
+  std::println("", LaterStatic<i32, 8>::VALUE, " ", ofLaterStatic(1), " ", sizeof(LaterStaticBytes<i32>));
+  std::println("", LaterInstance<i32, 8>::VALUE, " ", ofLaterInstance(1), " ", sizeof(LaterInstanceBytes<i32>));
+  std::println("", LaterMade<i32, 8>::VALUE, " ", ofLaterMade(1), " ", sizeof(LaterMadeBytes<i32>));
+}

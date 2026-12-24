@@ -2145,9 +2145,19 @@ auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Exp
   // constructor skipped (a counting copy constructor counted 0 at compile time, 1 at run time, D
   // 2026-11-06). A closure's type the same (`auto g = f;`, copied with what it holds). Not a brace list's (`auto x = {1, 2}`)
   // or a reference's.
+  // The type of the copy that is evaluated first (`walked`, typed by a walk of its own under the arguments asked for). Until 2026-12-24
+  // only what the declaration's own walk had stored was asked: nothing yet where its file is walked later, so `constexpr auto* FIRST =
+  // &NUMBERS;` had the type `auto*`, which no address has, and was no constant (`Pair<T, (FIRST->value)>` matched no specialization,
+  // SILENT); and in a class template the closure type of the template's own walk, which no instance's closure has:
+  // `Holder<i64>::LAMBDA()` was no constant (spec templates/auto_constant_named_under_arguments_before_its_declaration_is_walked).
   if (written && !written->isReference() && containsAuto(written) && v->init && v->init->kind != NodeKind::BraceInitExpr)
   {
-    const Ty* deduced = concrete(cached) ? cached : concrete(v->init->ty) ? types.qualified(types.unqualified(types.stripRef(v->init->ty)), written->isConst, written->isVolatile) : nullptr;
+    const Ty* made = walked && walked != v->init && walked->kind != NodeKind::BraceInitExpr && concrete(walked->ty) ? deduceVariable(v, written, walked->ty, walked) : nullptr;
+    if (made && !made->isReference() && (v->flags & DF_Constexpr))
+      made = types.qualified(made, true, made->isVolatile);
+    const Ty* deduced = concrete(made) && !containsAuto(made) ? made
+                      : concrete(cached) ? cached
+                      : concrete(v->init->ty) ? types.qualified(types.unqualified(types.stripRef(v->init->ty)), written->isConst, written->isVolatile) : nullptr;
     if (deduced && !deduced->isReference() && isObjectType(types.unqualified(deduced)))
       return deduced;
     if (deduced && types.unqualified(written)->kind == TyKind::Pointer && types.unqualified(deduced)->kind == TyKind::Pointer)

@@ -1,0 +1,29 @@
+// kpp comes to what is below last: the other files have named it by then.
+static_assert(slowly(60000) >= 0);
+
+namespace later
+{
+struct Number { i32 value; };
+constexpr Number EIGHT = Number{8};
+struct Counted { i32 copies = 7; constexpr Counted() {} constexpr implicit Counted(const Counted& other) : copies(other.copies + 1) {} };
+constexpr Counted NONE = Counted();
+
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+constexpr auto THE_SAME = TWICE;
+constexpr auto WIDE = []() { return i64(1); }();
+constexpr auto* ADDRESS = &EIGHT;
+constexpr auto COPY = NONE;
+struct Holder { static constexpr auto LAMBDA = [](i32 p = 8) { return p; }; };
+template<typename U>
+struct HolderOf { static constexpr auto LAMBDA = [](i32 p = i32(sizeof(U))) { return p; }; };
+template<typename U>
+constexpr auto MADE = U(1);
+}
+
+constexpr i32 slowly(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum = (sum + i) % 1000;
+  return sum;
+}

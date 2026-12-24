@@ -1,5 +1,4 @@
 // spec: a class template's static constexpr member of `auto` type initialized by a lambda has its instance's closure: each instance's member calls its own lambda, also named from another instance
-// pending: the definition of every instance's member is "a closure initialised from another lambda's closure", and each use of it "a use of the global Table::thrice, whose definition failed"; found writing the spec of a call through another instance's static member, 2026-12-04; OpenTTD thread
 template<typename T>
 struct Table
 {

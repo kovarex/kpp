@@ -4441,6 +4441,13 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   const bool ofElement = elementClosures && boundToElement(d, subst, element);
   if (ofElement)
     subst = &element.element;
+  // A variable outside every template, a class's data member too, has one type under any asker's arguments: the one without any, as
+  // an alias has (typeOfTypeDecl). Until 2026-12-24 it was computed under them, where an initializer that holds a lambda gave none
+  // before its file's walk had typed it: a function's `requires (GIVEN() == 1)` that calls a constant lambda of another file could not
+  // be evaluated, or could, by which file was walked first, and a partial specialization `Size<sizeof(GIVEN)>` matched nothing, SILENT
+  // (spec templates/auto_constant_named_under_arguments_before_its_declaration_is_walked).
+  else if (subst && !subst->empty() && d->kind == NodeKind::VariableDecl && d->templateParams.empty() && outsideTemplates(d))
+    subst = nullptr;
   bool useCache = !subst || subst->empty();
   if (useCache)
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire))
@@ -4935,8 +4942,30 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
               if (const Ty* deduced = deduceVariable(v, t, list, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
                 return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       }
-      if (containsAuto(t) && v->init && subst && !subst->empty() && v->parent && v->parent->kind == NodeKind::ClassDecl &&
-          (v->flags & DF_Static))
+      // `auto migrate = [](auto& value, auto from, auto to) { ... };` at namespace scope, named above
+      // it (a member function's body before it, order-independent symbols): its closure type from
+      // a walk of its own of the initializer (constInitializerOf: a copy that keeps the walk's
+      // closures, typed once and shared), the lambda's environment registered there, so that the
+      // use above can call it. (Without it the use saw an unknown type until its file's walk
+      // reached the declaration, by the walks' order.) So a class's static member too, a class template's from the copy for its
+      // instance's arguments, whose closures are the ones that the instance's member holds (instanceInitializer): until 2026-12-24
+      // it had the closure type of a copy made for the question alone, "a closure initialised from another lambda's closure".
+      const bool staticMember = v->parent && v->parent->kind == NodeKind::ClassDecl && (v->flags & DF_Static);
+      const bool ofNamespace = !v->parent || v->parent->kind == NodeKind::NamespaceDecl;
+      if (containsAuto(t) && v->init && v->templateParams.empty() && (ofNamespace || staticMember) && hasLambda(v->init))
+      {
+        Span<Decl*> classParams = staticMember ? effectiveParams(v->parent) : Span<Decl*>{};
+        Subst ofClass; // (the class's arguments alone, the record's key)
+        for (Decl* p : classParams)
+          if (const Ty* a = subst ? subst->find(p) : nullptr)
+            ofClass.pairs.push_back({p, a});
+        if (ofClass.pairs.size() == classParams.size() && (!ofClass.empty() || !v->init->ty || !v->init->ty->isKnown()))
+          if (Expr* walked = constInitializerOf(v, ofClass.empty() ? nullptr : &ofClass);
+              walked && walked != v->init && walked->ty && walked->ty->isKnown() && !types.isDependent(walked->ty))
+            if (const Ty* deduced = deduceVariable(v, t, walked->ty, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
+              return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
+      }
+      if (containsAuto(t) && v->init && subst && !subst->empty() && staticMember)
       {
         // `static constexpr auto FOLD = fold;` in a class template: the initializer's type under
         // this instance's arguments (the walker deduces it only for the template itself).
@@ -4945,8 +4974,11 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
             return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       }
       // (Also when its own file's walk typed the initializer as unknown: that walk came before
-      // some uses and after others, so the uses saw it or this deduction by the threads' order.)
-      if (containsAuto(t) && v->init && (!v->init->ty || !v->init->ty->isKnown()) && v->init->kind != NodeKind::BraceInitExpr &&
+      // some uses and after others, so the uses saw it or this deduction by the threads' order. And a variable template's for the
+      // arguments asked for, whose own walk types it for its parameters: until 2026-12-24 `sizeof(GIVEN<i64>)` of `template<typename T>
+      // constexpr auto GIVEN = T(8);` was no constant once that walk had come.)
+      const bool forArguments = subst && !subst->empty() && v->init && v->init->ty && types.isDependent(v->init->ty);
+      if (containsAuto(t) && v->init && (!v->init->ty || !v->init->ty->isKnown() || forArguments) && v->init->kind != NodeKind::BraceInitExpr &&
           (!subst || subst->empty() || !v->parent || v->parent->kind == NodeKind::NamespaceDecl) && !(v->parent && v->parent->kind == NodeKind::FunctionDecl) && !hasLambda(v->init))
       {
         // `const auto CONTEXT_FULL = (CONTEXT_CONTROL | ...);` naming `const auto` globals the
@@ -4957,17 +4989,6 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
           if (const Ty* deduced = deduceVariable(v, t, init, v->init); deduced && deduced->isKnown() && !containsAuto(deduced))
             return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       }
-      // `auto migrate = [](auto& value, auto from, auto to) { ... };` at namespace scope, named above
-      // it (a member function's body before it, order-independent symbols): its closure type from
-      // a walk of its own of the initializer (constInitializerOf: a copy that keeps the walk's
-      // closures, typed once and shared), the lambda's environment registered there, so that the
-      // use above can call it. (Without it the use saw an unknown type until its file's walk
-      // reached the declaration, by the walks' order.)
-      if (containsAuto(t) && v->init && hasLambda(v->init) && (!subst || subst->empty()) && (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) &&
-          v->templateParams.empty() && (!v->init->ty || !v->init->ty->isKnown()))
-        if (Expr* walked = constInitializerOf(v, nullptr); walked && walked != v->init && walked->ty && walked->ty->isKnown() && !types.isDependent(walked->ty))
-          if (const Ty* deduced = deduceVariable(v, t, walked->ty, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
-            return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       // A namespace-scope variable's initializer that its file's walk has typed, while that walk has not stored the type it
       // deduces from it yet (Walker's cachedType.store, just after): that deduction, from the type the walk gave the
       // initializer, as the walker's own uses of a global's name take it. Until 2026-12-03 the declared `auto`, which a use
@@ -4975,10 +4996,11 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // type's name, was codegen's "typeid of an unknown type (operand: NamedType, auto)", in
       // kpp/lambda_names_with_a_file_left_out once on CI's Windows debug-info run and in 8 of 1,000 Linux builds of it, and
       // for an `auto` global without a lambda in 4 of 2,000. Not for the forms whose deduction the walk takes from a part of
-      // the initializer (`auto f{e}`, `auto& r(x)`, a list's elements).
+      // the initializer (`auto f{e}`, `auto& r(x)`, a list's elements). (Nor a class template's static member, whose instances have
+      // each their own.)
       if (containsAuto(t) && v->init && v->init->kind != NodeKind::BraceInitExpr &&
           !(v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type) &&
-          (!subst || subst->empty()) && (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) && v->templateParams.empty())
+          (!subst || subst->empty()) && (ofNamespace || (staticMember && outsideTemplates(v))) && v->templateParams.empty())
         if (const Ty* typed = v->init->ty; typed && typed->isKnown() && !types.isDependent(typed))
           if (const Ty* deduced = deduceVariable(v, t, typed, v->init); deduced && deduced->isKnown() && !containsAuto(deduced))
             return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;

@@ -1,0 +1,101 @@
+static_assert(slowly(60000) >= 0);
+
+template<typename T, i32 N>
+struct EarlierLambda { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierLambda<T, (earlier::TWICE(4))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::TWICE(4)) == 8)
+i32 ofEarlierLambda(T) { return 2; }
+template<typename T>
+i32 ofEarlierLambda(T) { return 1; }
+template<typename T>
+struct EarlierLambdaBytes { u8 values[(earlier::TWICE(4))]; };
+
+template<typename T, i32 N>
+struct EarlierSame { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierSame<T, (earlier::THE_SAME(4))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::THE_SAME(4)) == 8)
+i32 ofEarlierSame(T) { return 2; }
+template<typename T>
+i32 ofEarlierSame(T) { return 1; }
+template<typename T>
+struct EarlierSameBytes { u8 values[(earlier::THE_SAME(4))]; };
+
+template<typename T, i32 N>
+struct EarlierWide { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierWide<T, (i32(sizeof(earlier::WIDE)))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((i32(sizeof(earlier::WIDE))) == 8)
+i32 ofEarlierWide(T) { return 2; }
+template<typename T>
+i32 ofEarlierWide(T) { return 1; }
+template<typename T>
+struct EarlierWideBytes { u8 values[(i32(sizeof(earlier::WIDE)))]; };
+
+template<typename T, i32 N>
+struct EarlierAddress { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierAddress<T, (earlier::ADDRESS->value)> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::ADDRESS->value) == 8)
+i32 ofEarlierAddress(T) { return 2; }
+template<typename T>
+i32 ofEarlierAddress(T) { return 1; }
+template<typename T>
+struct EarlierAddressBytes { u8 values[(earlier::ADDRESS->value)]; };
+
+template<typename T, i32 N>
+struct EarlierCopy { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierCopy<T, (earlier::COPY.copies)> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::COPY.copies) == 8)
+i32 ofEarlierCopy(T) { return 2; }
+template<typename T>
+i32 ofEarlierCopy(T) { return 1; }
+template<typename T>
+struct EarlierCopyBytes { u8 values[(earlier::COPY.copies)]; };
+
+template<typename T, i32 N>
+struct EarlierStatic { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierStatic<T, (earlier::Holder::LAMBDA())> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::Holder::LAMBDA()) == 8)
+i32 ofEarlierStatic(T) { return 2; }
+template<typename T>
+i32 ofEarlierStatic(T) { return 1; }
+template<typename T>
+struct EarlierStaticBytes { u8 values[(earlier::Holder::LAMBDA())]; };
+
+template<typename T, i32 N>
+struct EarlierInstance { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierInstance<T, (earlier::HolderOf<i64>::LAMBDA())> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((earlier::HolderOf<i64>::LAMBDA()) == 8)
+i32 ofEarlierInstance(T) { return 2; }
+template<typename T>
+i32 ofEarlierInstance(T) { return 1; }
+template<typename T>
+struct EarlierInstanceBytes { u8 values[(earlier::HolderOf<i64>::LAMBDA())]; };
+
+template<typename T, i32 N>
+struct EarlierMade { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct EarlierMade<T, (i32(sizeof(earlier::MADE<i64>)))> { static constexpr i32 VALUE = 2; };
+template<typename T> requires ((i32(sizeof(earlier::MADE<i64>))) == 8)
+i32 ofEarlierMade(T) { return 2; }
+template<typename T>
+i32 ofEarlierMade(T) { return 1; }
+template<typename T>
+struct EarlierMadeBytes { u8 values[(i32(sizeof(earlier::MADE<i64>)))]; };
+
+void askEarlier()
+{
+  std::println("", EarlierLambda<i32, 8>::VALUE, " ", ofEarlierLambda(1), " ", sizeof(EarlierLambdaBytes<i32>));
+  std::println("", EarlierSame<i32, 8>::VALUE, " ", ofEarlierSame(1), " ", sizeof(EarlierSameBytes<i32>));
+  std::println("", EarlierWide<i32, 8>::VALUE, " ", ofEarlierWide(1), " ", sizeof(EarlierWideBytes<i32>));
+  std::println("", EarlierAddress<i32, 8>::VALUE, " ", ofEarlierAddress(1), " ", sizeof(EarlierAddressBytes<i32>));
+  std::println("", EarlierCopy<i32, 8>::VALUE, " ", ofEarlierCopy(1), " ", sizeof(EarlierCopyBytes<i32>));
+  std::println("", EarlierStatic<i32, 8>::VALUE, " ", ofEarlierStatic(1), " ", sizeof(EarlierStaticBytes<i32>));
+  std::println("", EarlierInstance<i32, 8>::VALUE, " ", ofEarlierInstance(1), " ", sizeof(EarlierInstanceBytes<i32>));
+  std::println("", EarlierMade<i32, 8>::VALUE, " ", ofEarlierMade(1), " ", sizeof(EarlierMadeBytes<i32>));
+}
