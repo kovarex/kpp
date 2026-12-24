@@ -101,9 +101,9 @@ kpp game release --profile-use counts         # the program optimized for these 
   a `--lto full` one.
 - **A profile ages with the program.** A function whose code changed since is optimized without its counts, never with
   wrong ones: it is no error, and a note says how far the profile fits: `note: since the profile was made 12
-  function(s) changed and 3 are gone: 4.1% of its counts are not used`. The counts are taken after small functions are
-  inlined, so a function also changes with what it calls, with the number of modules (`--modules`), which decides what
-  is inlined before, and with the target.
+  function(s) changed and 3 are gone: 4.1% of its counts are not used`. A function is counted before anything is
+  inlined into it, so its counts fit as long as its own code is the same: with another toolchain or number of modules
+  (`--modules`) too, and for the most part on another platform, whose exceptions take other ways through a function.
 - **What it needs:** the library that writes the counts, compiler-rt's `profile`, and llvm-profdata, which merges them.
   The Windows release has both; elsewhere they are clang's own (Ubuntu's libclang-rt-19-dev and llvm-19), and an error
   says where they come from. A build with a merged profile needs neither.

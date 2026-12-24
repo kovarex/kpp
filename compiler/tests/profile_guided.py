@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Profile guided optimization (docs/build.md, "Profile guided optimization"): --profile-generate and --profile-use.
 # - a program prints the same built plainly, counting what it runs, and optimized for the counts; its runs' counts are one file;
-# - a ThinLTO build's counts serve a full LTO build; what ran is in the hot section, what never ran is not;
+# - a ThinLTO build's counts serve a full LTO build, and three modules' one module; what ran is in the hot section, what
+#   never ran is not;
 # - the same counts compile nothing again, other counts in the same directory do, through a compile server too;
 # - functions that changed since the counts were made are reported, with the share of the counts they lose;
 # - counts that are missing or broken, and builds that have none, are errors;
@@ -149,6 +150,9 @@ def main():
         said = build('one module with its counts', *one)
         check('nothing changed since in one module', 'since the profile was made' not in said, said)
         prints('one module with its counts', 'one', less)
+        said = build('one module with the counts of three', '--modules', '1', '--exe', 'fewer' + SUFFIX, '--profile-use', 'the counts')
+        check('the counts fit another number of modules', 'since the profile was made' not in said, said)
+        prints('one module with the counts of three', 'fewer', less)
 
         write('sources/often.kpp', OFTEN.replace('n / 3 :', '(n > 6 ? n / 3 : n) :'))
         def ages(how, changed, gone, *options):
