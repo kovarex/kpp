@@ -1,0 +1,140 @@
+// spec: a defaulted operator== or <=> of a class, a struct's implicit == and a typed union's operators call those of the bases, the members and the alternatives in the class's own code ([class.compare.default] 2): one that is private there, or protected, or a private conversion function that the comparison would use, makes the defaulted operator deleted, for a class that inherits it too; as a base's reference member does
+// factorio: none; until 2026-12-24 each of these compiled and called the private operator, and two objects with one reference member's value compared by their addresses
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:124: error: Holds is compared by its defaulted operator==, which C++ defines as deleted: its member closed has a private operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:125: error: Holds is compared by its defaulted operator==, which C++ defines as deleted: its member closed has a private operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:126: error: Below is compared by the defaulted operator== of Holds, which C++ defines as deleted: its member closed has a private operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:127: error: Derived is compared by its defaulted operator==, which C++ defines as deleted: its base Guarded has a protected operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:128: error: Ordered is ordered by its defaulted operator<=>, which C++ defines as deleted: its member closed has a private operator<=> ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:129: error: Ordered is compared by its defaulted operator==, which C++ defines as deleted: its member closed has a private operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:130: error: Ordered is ordered by its defaulted operator<=>, which C++ defines as deleted: its member closed has a private operator<=> ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:131: error: ByLess is ordered by its defaulted operator<=>, which C++ defines as deleted: its member less has a private operator< ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:132: error: ByConversion is compared by its defaulted operator==, which C++ defines as deleted: its member converts has a private conversion function to int32 ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:133: error: Box<Closed> is compared by its defaulted operator==, which C++ defines as deleted: its member value has a private operator== ([class.compare.default] 2)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:134: error: Implicit has no operator==: a struct's implicit == leaves it out, as its member closed, a Closed, has a private operator== (design.md 31); declare one to compare it
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:135: error: ImplicitKept has no operator==: a struct's implicit == leaves it out, as its member kept, a Kept, has a protected operator== (design.md 31); declare one to compare it
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:136: error: Either compares by its alternatives' values, but its alternative A has a private operator== (design.md 8.5)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:137: error: Either compares by its alternatives' values, but its alternative A has a private operator<=> (design.md 8.5)
+// error: comparison_by_a_member_s_closed_operator_is_error.kpp:138: error: BelowRefers is compared by the defaulted operator== of Refers, which C++ defines as deleted: its member n is a reference ([class.compare.default] 2)
+class Closed
+{
+public:
+  Closed(i32 n) : n(n) {}
+
+private:
+  bool operator==(const Closed& other) const { return this.n == other.n; }
+  std::strong_ordering operator<=>(const Closed& other) const { return this.n <=> other.n; }
+  i32 n = 0;
+};
+class Guarded
+{
+protected:
+  bool operator==(const Guarded&) const { return true; }
+};
+class Kept : public Guarded {};
+class Converts
+{
+  implicit operator i32() const { return 1; }
+};
+class Less
+{
+public:
+  bool operator==(const Less&) const { return false; }
+
+private:
+  bool operator<(const Less&) const { return true; }
+};
+class Holds
+{
+public:
+  bool operator==(const Holds&) const = default;
+  Closed closed{1};
+};
+class Below : public Holds {};
+class Derived : public Guarded
+{
+public:
+  bool operator==(const Derived&) const = default;
+};
+class Ordered
+{
+public:
+  auto operator<=>(const Ordered&) const = default;
+  Closed closed[2] = {Closed(1), Closed(2)};
+};
+class ByLess
+{
+public:
+  std::strong_ordering operator<=>(const ByLess&) const = default;
+  Less less;
+};
+class ByConversion
+{
+public:
+  bool operator==(const ByConversion&) const = default;
+  Converts converts;
+};
+template<typename T>
+class Box
+{
+public:
+  bool operator==(const Box&) const = default;
+  T value{1};
+};
+struct Implicit
+{
+  Closed closed{1};
+};
+struct ImplicitKept
+{
+  Kept kept;
+};
+union enum class Either : u8
+{
+  { {A, Closed}, {B, i32} }
+};
+class Refers
+{
+public:
+  Refers(i32& n) : n(n) {}
+  bool operator==(const Refers&) const = default;
+  i32& n;
+};
+class BelowRefers : public Refers
+{
+public:
+  BelowRefers(i32& n) : Refers(n) {}
+};
+template<typename T> constexpr bool COMPARES = requires (const T& t) { t == t; };
+static_assert(COMPARES<i32> && !COMPARES<Holds> && !COMPARES<Below> && !COMPARES<Implicit> && !COMPARES<BelowRefers>);
+i32 main()
+{
+  i32 n = 1;
+  const Holds holds;
+  const Below below;
+  const Derived derived;
+  const Ordered ordered;
+  const ByLess byLess;
+  const ByConversion byConversion;
+  const Box<Closed> box;
+  const Implicit implicitly;
+  const ImplicitKept kept;
+  const Either either = Either::A(Closed(1));
+  const BelowRefers refers(n);
+  i32 count = 0;
+  count += holds == holds;
+  count += holds != holds;
+  count += below == below;
+  count += derived == derived;
+  count += ordered < ordered;
+  count += ordered == ordered;
+  count += (ordered <=> ordered) == 0;
+  count += byLess >= byLess;
+  count += byConversion == byConversion;
+  count += box == box;
+  count += implicitly == implicitly;
+  count += kept == kept;
+  count += either == either;
+  count += either < either;
+  count += refers == refers;
+  return count;
+}

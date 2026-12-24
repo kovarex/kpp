@@ -1340,14 +1340,6 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (global.isExternC(f))
     if (std::optional<Value> v = atomicBuiltin(f, callArgs, at))
       return *v;
-  // (in a class template's instance, the instance: a base its arguments choose, `class Derived : public P::Extras`, may
-  // have its protected constructor called; until 2026-11-30 refused, the scopes not linking such a base: Unreal's
-  // TMulticastDelegateRegistration, spec classes/protected_constructor_of_a_base_its_arguments_choose)
-  if (f->flags & DF_Constructor) // (access: the checker does not choose constructors)
-    if (std::string denied = global.checkConstructorAccess(f, implicitConstructionOf ? implicitConstructionOf : typingContext(), implicitConstructionOf ? implicitConstructionOf : at,
-                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy);
-        !denied.empty())
-      error(at, denied); // (at the construction: an implicit one's names the class whose constructor it is)
   if (f->flags & DF_Default)
     return defaultedCall(f, classTy, thisArg, callArgs, at);
   if (!conditionHolds(f))
@@ -1938,7 +1930,7 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
     return memberwiseEqual(a, b, t, at);
   // A class with no == compares as `a == b` does in C++: by the built-in == on its conversion (the game's
   // TechnologyWithCount, by its operator bool, in ResearchCondition's defaulted ==), never member by member (the
-  // checker refuses a defaulted == over a class that has neither: Walker::deletedDefaultedEquality).
+  // checker refuses a defaulted == over a class that has neither: Walker::deletedComparison).
   return convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
 }
 

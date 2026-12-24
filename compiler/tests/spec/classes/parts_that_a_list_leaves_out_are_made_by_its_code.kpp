@@ -1,0 +1,26 @@
+// spec: a list that makes an aggregate makes each of its parts in its own code's name ([dcl.init.aggr] 5, 8): a friend of a member's class makes `Holder{}`, `Holder{1}`, `new Holder{1}` and `Holder{.count = 1}` though the member's default constructor and destructor are private, as it makes and ends a member of its own
+// factorio: none; until 2026-12-24 "Shut::Shut is private, named in Holder"
+class Shut
+{
+public:
+  i32 n = 3;
+
+private:
+  Shut() {}
+  friend i32 friendly();
+};
+struct Holder { i32 count = 5; Shut shut; };
+struct Around { i32 first = 7; Holder holder; Shut both[2]; };
+i32 friendly()
+{
+  const Holder empty{};
+  const Holder given{1};
+  const Holder named{.count = 2};
+  const Holder* made = new Holder{4};
+  const Around around{6};
+  const Around elided{8, 9};
+  std::println(empty.count, empty.shut.n, " ", given.count, given.shut.n, " ", named.count, named.shut.n, " ", made->count, made->shut.n);
+  std::println(around.first, around.holder.count, around.holder.shut.n, around.both[1].n, " ", elided.holder.count, elided.both[0].n, " ", Holder{}.count);
+  return 0;
+}
+i32 main() { return friendly(); }

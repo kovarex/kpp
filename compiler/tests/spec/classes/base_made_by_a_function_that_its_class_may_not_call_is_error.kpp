@@ -1,0 +1,90 @@
+// spec: a constructor's initializer for a base, or for another constructor of its own class, converts its arguments in that constructor's name: a private conversion function to the base's class, to a reference to it or to what its constructor takes is an error, as for a member, in parentheses, in braces, for a base named by an alias or `super`, and for the bases of an expansion
+// factorio: none; until 2026-12-24 each of these compiled but for the members and `Whole{number}`
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:43: error: ToPart::operator Part is private, named in A::A
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:44: error: ToNumber::operator int32 is private, named in A::A
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:45: error: ToReference::operator const Part& is private, named in A::A
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:46: error: ToNumber::operator int32 is private, named in A::A
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:52: error: ToPart::operator Part is private, named in B::B
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:53: error: ToNumber::operator int32 is private, named in B::B
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:54: error: ToReference::operator const Part& is private, named in B::B
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:55: error: ToNumber::operator int32 is private, named in B::B
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:62: error: ToPart::operator Part is private, named in C::C
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:63: error: ToNumber::operator int32 is private, named in C::C
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:70: error: ToPart::operator Part is private, named in Member::Member
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:71: error: ToNumber::operator int32 is private, named in Member::Member
+// error: base_made_by_a_function_that_its_class_may_not_call_is_error.kpp:78: error: ToPart::operator Part is private, named in All::All (in Bases = Part, Args = ToPart)
+class Part
+{
+public:
+  Part(i32 n) : n(n) {}
+  Part(const Part& other) : n(other.n) {}
+  Part(i32 a, i32 b) : n(a + b) {}
+  i32 n = 0;
+};
+class ToPart
+{
+  implicit operator Part() const { return Part(3); }
+};
+class ToNumber
+{
+  implicit operator i32() const { return 4; }
+};
+class ToReference
+{
+  implicit operator const Part&() const
+  {
+    static Part part(7);
+    return part;
+  }
+};
+class A : public Part
+{
+public:
+  A(const ToPart& s) : Part(s) {}
+  A(const ToNumber& s) : Part(s) {}
+  A(const ToReference& s) : Part(s) {}
+  A(const ToNumber& s, i32 n) : Part(n, s) {}
+  A(const ToPart& s, i32) : A(s) {}
+};
+class B : public Part
+{
+public:
+  B(const ToPart& s) : Part{s} {}
+  B(const ToNumber& s) : Part{s} {}
+  B(const ToReference& s) : Part{s} {}
+  B(const ToNumber& s, i32 n) : super(n, s) {}
+};
+class C : public Part
+{
+  using Named = Part;
+
+public:
+  C(const ToPart& s) : Named(s) {}
+  C(const ToNumber& s, i32 n) : Named(n, s) {}
+  C(i32 n) : Part(n) {}
+  C(const ToNumber& s) : C{s} {}
+};
+class Member
+{
+public:
+  Member(const ToPart& s) : part(s) {}
+  Member(const ToNumber& s) : part{s} {}
+  Part part;
+};
+template<typename... Bases>
+class All : public Bases...
+{
+public:
+  template<typename... Args> All(const Args&... args) : Bases(args)... {}
+};
+i32 main()
+{
+  const ToPart part;
+  const ToNumber number;
+  const ToReference reference;
+  i32 sum = A(part).n + A(number).n + A(reference).n + A(number, 1).n + A(part, 1).n;
+  sum += B(part).n + B(number).n + B(reference).n + B(number, 1).n;
+  sum += C(part).n + C(number, 1).n + C(number).n;
+  sum += Member(part).part.n + Member(number).part.n;
+  return sum + All<Part>(part).n;
+}

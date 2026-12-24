@@ -1,0 +1,62 @@
+// spec: a fold of assignments assigns as `a = b` does: an object whose implicit or defaulted assignment C++ defines as deleted, for a const or a reference member, a member's deleted operator= or a declared move, is assigned by none ([temp.variadic] 10, [class.copy.assign] 7)
+// factorio: none; until 2026-12-24 a fold copied the bytes over the const members, silently
+// error: fold_assigns_an_object_whose_assignment_is_deleted_is_error.kpp:43: error: Fixed is assigned by its implicit assignment, which C++ defines as deleted: its member number is const ([class.copy.assign] 2, 7) (in T = Fixed, Fixed)
+// error: fold_assigns_an_object_whose_assignment_is_deleted_is_error.kpp:43: error: Moved is assigned by its implicit assignment, which C++ defines as deleted: it declares a move constructor, so its copy assignment is deleted ([class.copy.assign] 2, 7) (in T = Moved, Moved)
+// error: fold_assigns_an_object_whose_assignment_is_deleted_is_error.kpp:44: error: Referring is assigned by its implicit assignment, which C++ defines as deleted: its member number is a reference ([class.copy.assign] 2, 7) (in T = Referring, Referring)
+// error: fold_assigns_an_object_whose_assignment_is_deleted_is_error.kpp:45: error: Defaulted is assigned by its defaulted operator=, which C++ defines as deleted: its member number is const ([class.copy.assign] 7) (in T = Defaulted, Rest = Defaulted)
+// error: fold_assigns_an_object_whose_assignment_is_deleted_is_error.kpp:45: error: Holding is assigned by its implicit assignment, which C++ defines as deleted: its member closed has a deleted copy assignment ([class.copy.assign] 2, 7) (in T = Holding, Rest = Holding, Holding)
+struct Fixed
+{
+  const i32 number = 1;
+  i32 other = 2;
+};
+struct Referring
+{
+  i32& number;
+};
+class Closed
+{
+public:
+  Closed() {}
+  Closed& operator=(const Closed&) = delete;
+  i32 number = 3;
+};
+struct Holding
+{
+  Closed closed;
+  i32 more = 4;
+};
+class Defaulted
+{
+public:
+  Defaulted() {}
+  Defaulted& operator=(const Defaulted&) = default;
+  const i32 number = 5;
+};
+class Moved
+{
+public:
+  Moved() {}
+  Moved(Moved&&) {}
+  i32 number = 6;
+};
+template<typename... T> void toTheRight(T&... items) { (items = ...); }
+template<typename... T> void toTheLeft(T&... items) { (... = items); }
+template<typename T, typename... Rest> void toTheFirst(T& first, const Rest&... rest) { (first = ... = rest); }
+i32 main()
+{
+  Fixed a, b{5, 6};
+  toTheRight(a, b);
+  std::println(a.number, " ", a.other);
+  i32 one = 1, two = 2;
+  Referring c{one}, d{two};
+  toTheLeft(c, d);
+  std::println(c.number);
+  Holding e, f;
+  toTheFirst(e, f, e);
+  Defaulted g, h;
+  toTheFirst(g, h);
+  Moved i, j;
+  toTheRight(i, j);
+  return 0;
+}

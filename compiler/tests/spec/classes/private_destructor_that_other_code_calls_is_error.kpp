@@ -1,0 +1,72 @@
+// spec: a destructor is called by the code that ends the object ([class.dtor] 15): a private one, and a protected one outside the class and the classes that derive from it, is an error for a variable, a static and a global one, a temporary (`Handle(1);`, a call's result), an argument taken by value, a lambda's copy, a range-for's variable, what is thrown and what is caught, a function's own result (`return local;`), an array that new makes, `delete` and `object.~Handle()`; `new Handle(1)`, a reference and a pointer end nothing
+// factorio: none; until 2026-12-24 each of these compiled, and ran the destructor
+// error: private_destructor_that_other_code_calls_is_error.kpp:40: error: Handle::~Handle is private, named in global
+// error: private_destructor_that_other_code_calls_is_error.kpp:42: error: Handle::~Handle is private, named in the function result
+// error: private_destructor_that_other_code_calls_is_error.kpp:50: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:51: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:52: error: Guarded::~Guarded is protected, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:53: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:54: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:55: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:56: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:57: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:58: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:62: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:64: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:68: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:69: error: Handle::~Handle is private, named in the function main
+// error: private_destructor_that_other_code_calls_is_error.kpp:70: error: Handle::~Handle is private, named in the function main
+class Handle
+{
+public:
+  Handle(i32 n) : n(n) {}
+  static Handle* made(i32 n) { return new Handle(n); }
+  static void drop(Handle* handle) { delete handle; }
+
+  i32 n = 0;
+
+private:
+  ~Handle() { std::println("dropped ", this.n); }
+};
+class Guarded
+{
+public:
+  i32 n = 2;
+
+protected:
+  ~Guarded() {}
+};
+class Derived : public Guarded {};
+Handle global{1};
+i32 take(Handle handle) { return handle.n; }
+Handle result(const Handle& handle) { return handle; }
+i32 main()
+{
+  Handle* handle = new Handle(3);
+  Handle& reference = *Handle::made(4);
+  const Derived derived;
+  i32 sum = handle->n + reference.n + derived.n;
+  Handle::drop(handle);
+  const Handle variable(5);
+  static const Handle once(6);
+  const Guarded guarded;
+  Handle(7);
+  sum += Handle(8).n;
+  sum += take(reference);
+  sum += result(reference).n;
+  sum += [reference]() { return reference.n; }();
+  for (const Handle element : std::Span<const Handle>(&reference, 1))
+    sum += element.n;
+  try
+  {
+    throw reference;
+  }
+  catch (Handle caught)
+  {
+    sum += caught.n;
+  }
+  const Handle* array = new Handle[2]{Handle(1), Handle(2)};
+  delete[] array;
+  (&reference)->~Handle();
+  return sum + variable.n + once.n + guarded.n;
+}

@@ -1,0 +1,58 @@
+// spec: an override's result may be a pointer to a class whose private base the overridden function's result refers to in the code that this base is open to: a friend of that class, the class itself, a class nested in it, and for a protected one a class deriving from it ([class.virtual] 8, [class.access.base] 4)
+// factorio: none; a guard: `class Shape { friend class ShapeMaker; }` with a private base lets the maker's override give a Shape
+class Base
+{
+public:
+  virtual ~Base() {}
+  virtual i32 number() const { return 1; }
+};
+class Maker
+{
+public:
+  virtual ~Maker() {}
+  virtual Base* make() = 0;
+};
+class Shape : private Base
+{
+public:
+  class Nested : public Maker
+  {
+  public:
+    virtual Shape* make() override { return new Shape(); }
+  };
+  virtual i32 number() const override { return 2; }
+
+private:
+  friend class ShapeMaker;
+};
+class ShapeMaker : public Maker
+{
+public:
+  virtual Shape* make() override { return new Shape(); }
+};
+class Itself : private Base, public Maker
+{
+public:
+  virtual Itself* make() override { return new Itself(); }
+  virtual i32 number() const override { return 3; }
+};
+class Guarded : protected Base
+{
+public:
+  virtual i32 number() const override { return 4; }
+};
+class Heir : public Guarded, public Maker
+{
+public:
+  virtual Heir* make() override { return new Heir(); }
+  virtual i32 number() const override { return 5; }
+};
+i32 made(Maker&& maker)
+{
+  const std::UniquePtr<Base> base(maker.make());
+  return base->number();
+}
+i32 main()
+{
+  std::println(made(ShapeMaker()), " ", made(Shape::Nested()), " ", made(Itself()), " ", made(Heir()));
+}

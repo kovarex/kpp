@@ -1,0 +1,53 @@
+// spec: every name that a qualified name goes through is checked for access as the last one is ([class.access] 1): a private nested class, enumeration or alias is named for nothing outside its class, be it a static member, a function, a constant, an enumerator, a type nested in it or an array's length; the class's own code and its friends name it
+// factorio: none; until 2026-12-24 the last name alone was checked, and each of these compiled
+// error: name_through_a_private_nested_class_is_error.kpp:38: error: Shut::Hidden is private, named in table
+// error: name_through_a_private_nested_class_is_error.kpp:39: error: Shut::Hidden is private, named in copied
+// error: name_through_a_private_nested_class_is_error.kpp:40: error: Shut::Hidden is private, named in the function length
+// error: name_through_a_private_nested_class_is_error.kpp:44: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:45: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:46: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:47: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:48: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:49: error: Shut::Other is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:50: error: Shut::Hidden is private, named in the function main
+// error: name_through_a_private_nested_class_is_error.kpp:51: error: Shut::Hidden is private, named in the function main
+class Shut
+{
+public:
+  struct Open
+  {
+    static i32 give() { return 1; }
+    enum class Kind : u8 { One, Two };
+  };
+
+  static i32 own() { return Hidden::total + Hidden::give() + i32(Hidden::Kind::Two) + Hidden::Deep{}.n + Other::SIZE; }
+
+private:
+  struct Hidden
+  {
+    static i32 give() { return 2; }
+    enum class Kind : u8 { One, Two };
+    struct Deep { i32 n = 5; };
+    static constexpr i32 SIZE = 4;
+    static i32 total = 3;
+  };
+  using Other = Hidden;
+  friend i32 friendly();
+};
+i32 friendly() { return Shut::Hidden::total + i32(Shut::Hidden::Kind::Two) + Shut::Other::give(); }
+i32 table[Shut::Hidden::SIZE];
+i32 copied = Shut::Hidden::total;
+i32 length(i32 n = Shut::Hidden::SIZE) { return n; }
+i32 main()
+{
+  i32 sum = Shut::own() + friendly() + Shut::Open::give() + i32(Shut::Open::Kind::Two) + table[0] + copied + length();
+  sum += Shut::Hidden::total;
+  sum += Shut::Hidden::give();
+  sum += i32(Shut::Hidden::Kind::Two);
+  sum += Shut::Hidden::Deep{}.n;
+  sum += i32(sizeof(Shut::Hidden::Deep));
+  sum += Shut::Other::total;
+  i32 (*const pointer)() = &Shut::Hidden::give;
+  Shut::Hidden::total = 5;
+  return sum + pointer();
+}

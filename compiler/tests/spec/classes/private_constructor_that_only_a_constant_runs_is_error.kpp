@@ -1,0 +1,46 @@
+// spec: a private constructor, conversion function or destructor that only a constant expression uses is refused as one that runs: in a constexpr variable's initializer, an enumerator, a static_assert, a case and an `if constexpr`
+// factorio: none; until 2026-12-24 each of these compiled
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:29: error: Size::operator int32 is private, named in FIRST
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:30: error: Text::Text is private, named in SECOND
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:31: error: Text::Text is private, named in Kind
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:34: error: Text::Text is private, named in the function main
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:38: error: Text::Text is private, named in the function main
+// error: private_constructor_that_only_a_constant_runs_is_error.kpp:43: error: Text::Text is private, named in the function main
+class Size
+{
+public:
+  constexpr Size(i32 n) : n(n) {}
+  static constexpr i32 LARGE = Size(3) + 1;
+
+private:
+  constexpr implicit operator i32() const { return this.n; }
+
+  i32 n = 0;
+};
+class Text
+{
+public:
+  i32 length = 0;
+
+private:
+  constexpr implicit Text(i32 length) : length(length) {}
+};
+constexpr i32 lengthOf(Text text) { return text.length; }
+constexpr i32 FIRST = Size(4);
+constexpr Text SECOND = 5;
+enum class Kind : u8 { One = lengthOf(6), Two };
+i32 main()
+{
+  static_assert(lengthOf(7) == 7);
+  i32 sum = FIRST + SECOND.length + i32(Kind::Two) + Size::LARGE;
+  switch (sum)
+  {
+    case lengthOf(9):
+      sum += 1;
+    default:
+      sum += 2;
+  }
+  if constexpr (lengthOf(1) == 1)
+    sum += 3;
+  return sum;
+}

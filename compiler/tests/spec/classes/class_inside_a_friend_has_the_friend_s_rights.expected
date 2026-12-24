@@ -1,0 +1,14 @@
+a class in a friend: true true true true
+one with an array: true true true true
+one with a base: true true true true
+a class in that: true true true true
+an unnamed one: true true true true
+a class outside: false false false false
+12102 23203 12102 12102 12102
+a class of a friend's function: true true true true
+12102
+a class of a friend function: true true true true
+12102
+a class of a lambda in it: true true true true
+12102
+18

@@ -1051,7 +1051,8 @@ a `template<class T> operator<<(const T&)` beside an `operator<<(Serialiser&, vo
 
 *Comparisons* are std::variant's. `a == b` holds when both hold the same alternative and its values are equal (`!=`
 is its negation); `a < b`, `>`, `<=`, `>=` and `<=>` order by the alternative held, in declaration order, then by
-the values of it (their `<=>`, or their `==` and `<`). A union's own operator takes precedence; a class whose
+the values of it (their `<=>`, or their `==` and `<`, each of which the union may call: one private to an
+alternative's class is an error at the comparison). A union's own operator takes precedence; a class whose
 defaulted `==` or `<=>` has a typed union member compares it so. A union whose alternatives are each void or one
 integer compared by value (an integer, an enumeration over one, a class with no base whose one data member is such
 and fills it, compared by a defaulted `==` and, for an order, a defaulted `<=>` and unsigned), none kept on the heap,
@@ -3672,9 +3673,9 @@ Optional) would prefer an implicit `<=>` to them.
 
 - None where a base or member, nested structs included, is a pointer (`T*`, a member or function pointer), a
   reference, an owning pointer (`T^`, std::UniquePtr, std::SharedPtr), an anonymous union or struct, or of a type with
-  no `==`. Comparing one is an error naming the member: "Node has no operator==: a struct's implicit == leaves it out,
-  as its member next is a pointer (design.md 31); declare one to compare it", and a requirement `requires { a == b; }`
-  is not met.
+  no `==`, or with one that the struct may not call (a private one, unless the struct is a friend). Comparing one is an
+  error naming the member: "Node has no operator==: a struct's implicit == leaves it out, as its member next is a
+  pointer (design.md 31); declare one to compare it", and a requirement `requires { a == b; }` is not met.
 - None where the struct declares or inherits an `operator==` of any parameter (deleted ones too; the one a defaulted
   `<=>` implies), nor where it converts implicitly (`implicit operator i32()`): its `a == b` stays the conversion's. So
   nothing that compiles with a written `==` changes meaning.
@@ -4014,19 +4015,41 @@ without an access. A struct that a macro's text defines is written so where the 
 `#define DEG_COMPONENT_NODE_DECLARE_GENERIC(name) struct name##ComponentNode : public ComponentNode { ... }`), its bases
 known by their names. It keeps friend declarations and hidden friends as written.
 
-**Access is checked as in C++**, private and protected, with friend classes and friend functions. A use of a private
-or protected member that its code may not name is an error: in a function's or variable's walk an error of that
-walk, a constructor's from codegen. The checker does not choose constructors, codegen does, so codegen checks each
-one it calls in the code it emits it for: direct initialization, default construction, `new`, a base or member
-initializer. A class's implicit construction emitted where its object is made calls its bases' and members'
-constructors as the class (a protected base constructor is the derived class's to call). A copy or move through a
-user copy constructor is not checked. A static data member's initializer is checked in its member's scope, in each
-instance of a class template too. `--access-warnings` adds notes of the uses that friends allow, with counts. A
-conversion's resolve of the C++ it reads does not check.
+**Access is checked as in C++** ([class.access]), private and protected, with friend classes and friend functions. A
+use that its code may not make is an error that names the member and that code: "Shut::count is private, named in the
+function main", "Map::Id is a member of a base of Hidden that is not accessible, named in the function first (in C =
+Hidden)". The checker alone checks it, in plain code, in each instance of a template as its arguments make it, and in
+what only a constant expression runs, so `kpp query check` and the editor show every one. `--access-warnings` adds
+notes of the uses that friends allow, with counts. A conversion's resolve of the C++ it reads does not check.
 
-A member that a qualified name names (`Derived::count()`, `&T::field`, `typename T::Kind`, `decltype(x)::count()`) is
-named through its qualifier's class, not through the class that declares it ([class.access.base] 5): the friends and
-members of Derived may name what a base gives it, and what `public: using Base::count;` in it opens is public there.
+- **A name** is a member of the class that it is named through, its qualifier's (`Derived::count()`, `&T::field`,
+  `typename T::Kind`, `decltype(x)::count()`), its object's or the one whose code it is in, not of the class that
+  declares it ([class.access.base] 5): a member of a base is accessible where the base is, too, from the code of the
+  class that derives from it privately or of one between them. Each class that a qualified name goes through is
+  checked (`Shut::Hidden::count` of a private `Hidden`). A using-declaration in a class on the way decides alone:
+  `public: using Base::count;` opens a private base's member, and one below `private:` closes it. An enumerator of an
+  enumeration without `class` is a member of its class, as accessible as the enumeration, and one that `using enum`
+  brings into a class as accessible as that declaration; named through the enumeration (`Kind::Large`), the
+  enumeration alone is checked.
+- **A protected member of an object** is open to the code of a derived class through an object of that class, or of
+  one deriving from it, alone ([class.protected]): `other.count` of a `Base& other` is an error in Derived's
+  functions.
+- **What is used without being named** is checked as if it were named: a constructor that makes an object, a base
+  or a member or converts a value, a conversion function, the copy or move of an argument, a result, a capture or an
+  array's elements, the operator functions of an operator, each step of a fold, a condition or an index, the `begin`
+  and `end` of a range-for, a class's own `operator new` and `operator delete`, the conversion of a derived class's
+  object, pointer or reference to a base and of a pointer to a member the other way, but for a cast in C's notation of
+  pointers and references ([expr.cast] 4), the members, or a tuple-like object's `get`, that `auto [a, b] = object;`
+  binds, and the destructor wherever an object ends: a variable, a temporary, a parameter, the object that `delete`
+  names, the parts that a constructor or a list ends where a later one throws. The class that an override's result
+  points to has the overridden function's as a base that the override may name ([class.virtual] 8).
+- **The functions that a class has without writing them**, or with `= default`, are its own code: a base or member
+  whose constructor, assignment, destructor or comparison they may not call deletes them ("Row has no default
+  constructor: its member 'held' (Shut) has none"), and std::isCopyConstructible and the other traits say so. A list
+  that makes an aggregate makes its parts, those it leaves out included, in its own code's name ([dcl.init.aggr] 5, 8).
+- **The code of a class** is that of its members, of the classes in it, and of the lambdas and local classes in all of
+  these; that of a friend, function or class, the same.
+- An explicit specialization or instantiation names private types freely in its declaration ([temp.spec.general] 6).
 
 **Hidden friends, as C++ has them.** A friend function defined in its class is a function of the class's namespace
 that no ordinary lookup finds: only argument-dependent lookup, through an argument of the class, of a class deriving
@@ -4079,13 +4102,11 @@ result) take a derived class's reference or pointer to a base only through publi
 conversion only by a public converting constructor or conversion operator; a requirement's built-in assignment of a
 pointer (`std::isAssignable<Base*&, Hidden*>`) converts a derived class's pointer through an accessible base alone.
 
-Not checked yet: in plain code, a conversion to a base through a base that is not public and a member named through
-it, also in the type of a template that a call takes (`template<typename C> C::Id first(const C&)`, called where no
-other function takes the arguments), a conversion operator or converting constructor an implicit conversion calls
-(`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites (`a != b` of a private operator==); in
-a requirement, the conversion a cast, a braced construction, a condition or a built-in operator's operand makes
-(`static_cast<i32>(t)`, `Sealed{t}`, `!t`, `t + 1` through a private conversion), and the object [class.protected]
-requires of a protected member named in a member or friend of a derived class.
+Not checked yet: in a template's instance, the type that an alias template or a variable template makes of its
+arguments, a default template argument, and a member of an object that a concept's or a requires-clause's own
+condition makes (`concept Positive = T().value > 0;`); in a requirement, the conversion a cast, a condition or a
+built-in operator's operand makes (`static_cast<i32>(t)`, `!t`, `t + 1` through a private conversion), and the object
+[class.protected] requires of a protected member named in a member or friend of a derived class.
 
 **isStruct, isInstanceOf, hasConstructor.** Compiler traits for generic code that works by inspection:
 - `std::isStruct<T>` is true for a class declared `struct` (through const and a reference, a class template's

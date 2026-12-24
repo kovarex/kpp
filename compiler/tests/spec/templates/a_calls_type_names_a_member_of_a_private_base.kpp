@@ -1,4 +1,4 @@
-// spec: design.md "struct and class" (access; not checked yet: in plain code, a member named through a base that is not public): a function template whose type names such a member of its argument's class, `template<typename C> C::Id first(const C&)`, is called where it is the only one that takes the arguments; beside another one that takes them it is no candidate, and a requirement or a signature that calls it does not hold, as in C++ ([temp.deduct] 8)
+// spec: design.md "struct and class" (access): a function template whose type names a member that its argument's class has from a base which is not public, `template<typename C> C::Id first(const C&)`, is no candidate beside another one that takes the arguments, and a requirement or a signature that calls it does not hold, as in C++ ([temp.deduct] 8)
 // found 2026-12-22 in the game Factorio: `Util::getMapOrDefault(map, key)` with the result type `const MapType::mapped_type&`, called with a `class Const : std::Conditional<...>`: "no matching function"
 class Map
 {
@@ -19,6 +19,6 @@ template<typename C> i32 calls(...) { return 0; }
 i32 main()
 {
   std::println(kind(Hidden{}, 1), " ", kind(Open{}, 1), " ", other(Hidden{}, 1), " ", other(Open{}, 1));
-  std::println(first(Hidden{}), " ", first(Open{}));
+  std::println(first(Open{}));
   std::println(HasFirst<Hidden>, " ", HasFirst<Open>, " ", calls<Hidden>(0), " ", calls<Open>(0));
 }

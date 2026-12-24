@@ -1,0 +1,69 @@
+// spec: a defaulted operator== or <=>, a struct's implicit == and a typed union's operators may call a private operator of a member's class that names their class a friend, or whose class they are nested in, and a base's protected one through an object of their own class only: a class's own operator that calls it
+// factorio: none; a guard: `class Tag { friend class Item; bool operator==...` private compares in Item's defaulted ==
+class Closed
+{
+public:
+  Closed(i32 n) : n(n) {}
+  class Nested
+  {
+  public:
+    auto operator<=>(const Nested&) const = default;
+    Closed closed{3};
+  };
+
+private:
+  bool operator==(const Closed& other) const { return this.n == other.n; }
+  std::strong_ordering operator<=>(const Closed& other) const { return this.n <=> other.n; }
+  i32 n = 0;
+  friend class Holds;
+  friend struct Implicit;
+  friend class Either;
+  template<typename T> friend class Box;
+};
+class Holds
+{
+public:
+  Holds(i32 n) : closed(n) {}
+  auto operator<=>(const Holds&) const = default;
+  Closed closed;
+};
+class Below : public Holds
+{
+public:
+  Below(i32 n) : Holds(n) {}
+};
+struct Implicit
+{
+  Closed closed{1};
+};
+union enum class Either : u8
+{
+  { {A, Closed}, {B, i32} }
+};
+template<typename T>
+class Box
+{
+public:
+  Box(i32 n) : value(n) {}
+  bool operator==(const Box&) const = default;
+  T value;
+};
+class Guarded
+{
+protected:
+  bool operator==(const Guarded&) const { return true; }
+};
+class Derived : public Guarded
+{
+public:
+  Derived(i32 n) : n(n) {}
+  bool operator==(const Derived& other) const { return Guarded::operator==(other) && this.n == other.n; }
+  i32 n = 0;
+};
+i32 main()
+{
+  std::println(Holds(1) == Holds(1), " ", Holds(1) < Holds(2), " ", Below(2) == Below(3), " ", Below(2) < Below(3));
+  std::println(Closed::Nested() == Closed::Nested(), " ", Implicit() == Implicit(), " ", Box<Closed>(4) == Box<Closed>(5));
+  std::println(Either::A(Closed(1)) == Either::A(Closed(1)), " ", Either::A(Closed(1)) < Either::A(Closed(2)));
+  std::println(Derived(1) == Derived(1));
+}

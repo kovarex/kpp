@@ -1,0 +1,79 @@
+// spec: a constructor that an initialization calls without naming it is called by the code that it is in ([class.access] 4): a private converting constructor marked implicit, copy constructor or move constructor is an error for a variable, an argument, a function's result, an element of a list, a lambda's copy of a variable, a range-for's variable, what is thrown and what is caught, also where the copy would be left out (`return local;`); an object that a call returns is the object itself and copied by nothing
+// factorio: none; until 2026-12-24 each of these compiled
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:45: error: Text::Text is private, named in the function result
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:49: error: Unique::Unique is private, named in the function local
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:52: error: Unique::Unique is private, named in copied
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:58: error: Text::Text is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:59: error: Text::Text is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:60: error: Text::Text is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:61: error: Text::Text is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:62: error: Text::Text is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:63: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:64: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:65: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:66: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:68: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:72: error: Unique::Unique is private, named in the function main
+// error: private_constructor_that_a_conversion_calls_is_error.kpp:74: error: Unique::Unique is private, named in the function main
+class Text
+{
+public:
+  static Text made() { return Text("own"); }
+  static i32 own() { return take("own") + take(Text("own")); }
+  static i32 take(Text text) { return text.length; }
+
+  i32 length = 0;
+
+private:
+  implicit Text(const char* text) : length(i32(std::strlen(text))) {}
+};
+class Unique
+{
+public:
+  Unique() {}
+  static Unique copied(const Unique& unique) { return unique; }
+
+  i32 n = 1;
+
+private:
+  Unique(const Unique& other) : n(other.n) {}
+};
+struct Pair { Text text; i32 n = 0; };
+i32 take(Text text) { return text.length; }
+i32 takeReference(const Text& text) { return text.length; }
+i32 takeUnique(Unique unique) { return unique.n; }
+Text result() { return "result"; }
+Unique local()
+{
+  Unique unique;
+  return unique;
+}
+Unique global;
+Unique copied = global;
+i32 main()
+{
+  const Text made = Text::made();
+  const Unique unique;
+  i32 sum = made.length + Text::own() + Unique::copied(unique).n;
+  const Text text = "text";
+  const Text& reference = "reference";
+  sum += take("argument");
+  sum += takeReference("argument");
+  const Pair pair{"pair"};
+  const Unique copy = unique;
+  const Unique direct(unique);
+  sum += takeUnique(unique);
+  sum += [unique]() { return unique.n; }();
+  const Unique* list[1] = {&unique};
+  for (const Unique element : std::Span<const Unique>(list[0], 1))
+    sum += element.n;
+  try
+  {
+    throw unique;
+  }
+  catch (Unique caught)
+  {
+    sum += caught.n;
+  }
+  return sum + text.length + reference.length + pair.text.length + copy.n + direct.n + result().length + local().n;
+}

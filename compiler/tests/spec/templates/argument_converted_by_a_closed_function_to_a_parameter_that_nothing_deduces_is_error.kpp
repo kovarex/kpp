@@ -1,0 +1,102 @@
+// spec: an argument of a constructor that a class inherits, of a constructor template and of a function template converts to its parameter in the code of the call, and so does each element of `T made(std::forward<Args>(args)...)`: a private conversion function, converting constructor or copy constructor is an error there too
+// factorio: none; until 2026-12-24 each of these compiled but for `Two{...}` and the ones of a single argument
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:65: error: Number::operator int32 is private, named in the function make (in T = Two, Args = int32, const Number&)
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:71: error: Number::operator int32 is private, named in the function makeNew (in T = Two, Args = int32, const Number&)
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:77: error: Number::operator int32 is private, named in the function makeUnnamed (in T = Two, Args = int32, const Number&)
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:88: error: Number::operator int32 is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:89: error: Number::operator int32 is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:90: error: Kept::Kept is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:91: error: Number::operator int32 is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:92: error: Kept::Kept is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:94: error: Number::operator int32 is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:95: error: Kept::Kept is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:96: error: Kept::Kept is private, named in the function main
+// error: argument_converted_by_a_closed_function_to_a_parameter_that_nothing_deduces_is_error.kpp:100: error: Taken::Taken is private, named in the function main
+class Number
+{
+public:
+  Number() = default;
+
+private:
+  implicit operator i32() const { return 4; }
+};
+class Kept
+{
+public:
+  Kept() = default;
+
+private:
+  Kept(const Kept&) {}
+};
+class Taken
+{
+public:
+  i32 n = 0;
+
+private:
+  implicit Taken(i32 n) : n(n) {}
+};
+class Two
+{
+public:
+  Two(i32 a, i32 b) : n(a + b) {}
+  i32 n = 0;
+};
+class Heir : public Two
+{
+public:
+  using Two::Two;
+};
+class Deduced
+{
+public:
+  template<typename T> Deduced(T a, i32 b) : n(i32(sizeof(a)) + b) {}
+  i32 n = 0;
+};
+class Rest
+{
+public:
+  template<typename... T> Rest(i32 a, T... b) : n(a + i32(sizeof...(b))) {}
+  i32 n = 0;
+};
+template<typename T, typename... Args>
+i32 make(Args&&... args)
+{
+  T made(std::forward<Args>(args)...);
+  return made.n;
+}
+template<typename T, typename... Args>
+i32 makeNew(Args&&... args)
+{
+  const std::UniquePtr<T> made(new T(std::forward<Args>(args)...));
+  return made->n;
+}
+template<typename T, typename... Args>
+i32 makeUnnamed(Args&&... args)
+{
+  return T(std::forward<Args>(args)...).n;
+}
+template<typename T>
+i32 taken(T a, Taken b)
+{
+  return i32(sizeof(a)) + b.n;
+}
+i32 main()
+{
+  const Number number;
+  const Kept kept;
+  Heir heir(1, number);
+  Deduced deduced(1, number);
+  Deduced copied(kept, 1);
+  Rest rest(number, 1, 2);
+  Rest copiedRest(1, 2, kept);
+  i32 sum = heir.n + deduced.n + copied.n + rest.n + copiedRest.n;
+  sum += Heir(1, number).n;
+  sum += Deduced(kept, 1).n;
+  sum += Rest(1, 2, kept).n;
+  sum += make<Two>(1, number);
+  sum += makeNew<Two>(1, number);
+  sum += makeUnnamed<Two>(1, number);
+  sum += taken(1, 5);
+  return sum;
+}

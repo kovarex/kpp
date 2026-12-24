@@ -1,0 +1,45 @@
+// spec: the code that a list is in makes and ends the parts of the aggregate that it makes ([dcl.init.aggr] 5, 8): one whose default constructor or destructor is private or protected is an error there, a base with a protected one too, which the class's own implicit constructor may call (`Derived derived;`, `Derived()`, `new Derived`)
+// factorio: none; until 2026-12-24 a base's protected constructor and destructor were taken as the class's
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:31: error: Base::Base is protected, named in the function result
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:36: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:37: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:38: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:39: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:40: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:41: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:42: error: Base::Base is protected, named in the function main
+// error: parts_that_a_list_leaves_out_that_its_code_may_not_make_is_error.kpp:43: error: Ended::~Ended is protected, named in the function main
+class Base
+{
+public:
+  i32 n = 1;
+
+protected:
+  Base() {}
+};
+class Ended
+{
+public:
+  i32 n = 2;
+
+protected:
+  ~Ended() {}
+};
+struct Derived : Base { i32 own = 3; };
+struct Ends : Ended { i32 own = 4; };
+struct Holds { i32 first = 5; Derived derived; };
+Derived result() { return {}; }
+i32 main()
+{
+  Derived derived;
+  i32 sum = derived.n + Derived().own + (new Derived)->own + Ends().own;
+  const Derived empty{};
+  const Derived copied = {};
+  sum += Derived{}.own;
+  const Derived* made = new Derived{};
+  const Derived array[2] = {};
+  const Holds holds{6};
+  const Holds named{.first = 7};
+  const Ends ends{};
+  return sum + empty.n + copied.n + made->n + array[0].n + holds.first + named.first + ends.n + result().n;
+}

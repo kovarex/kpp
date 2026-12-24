@@ -1,0 +1,25 @@
+// spec: an element that an array's list leaves out is made from an empty list ([dcl.init.aggr] 5), and so are its members: a reference or a class without a default constructor that nothing initializes is an error, in an array in a class and in a new-expression too
+// factorio: none; until 2026-12-24 code generation's "does not support a reference member without an initializer yet"
+// error: reference_that_a_list_leaves_out_of_an_array_s_element_is_error.kpp:19: error: the reference member at of Named is given no value here and has no default member initializer: a reference is bound where its object is made ([dcl.init.aggr] 5)
+// error: reference_that_a_list_leaves_out_of_an_array_s_element_is_error.kpp:20: error: the reference member at of Named is given no value here and has no default member initializer: a reference is bound where its object is made ([dcl.init.aggr] 5)
+// error: reference_that_a_list_leaves_out_of_an_array_s_element_is_error.kpp:21: error: the reference member at of Named is given no value here and has no default member initializer: a reference is bound where its object is made ([dcl.init.aggr] 5)
+// error: reference_that_a_list_leaves_out_of_an_array_s_element_is_error.kpp:22: error: the reference member at of Named is given no value here and has no default member initializer: a reference is bound where its object is made ([dcl.init.aggr] 5)
+struct Named
+{
+  i32 n = 0;
+  i32& at;
+};
+struct Whole
+{
+  Named named[2];
+};
+i32 main()
+{
+  i32 value = 3;
+  Named one[2] = {{1, value}};
+  Named none[2] = {};
+  Whole whole{{{1, value}}};
+  const Named* there = new Named[2]{{1, value}};
+  Named right[2] = {{1, value}, {2, value}};
+  return one[0].at + none[0].n + whole.named[0].at + there->at + right[1].at;
+}

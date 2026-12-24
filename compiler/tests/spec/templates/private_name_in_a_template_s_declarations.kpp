@@ -1,0 +1,27 @@
+// spec: an explicit specialization, an explicit instantiation and the arguments that name a specialization's template name private types freely ([temp.spec.general] 6), and what is not made is not checked: a default argument that no call takes, a member function that nothing calls ([temp.inst] 5)
+// factorio: none; until 2026-12-24 `take<Shut::Hidden>(Shut::Hidden)`'s specialization and a default argument that nothing takes were refused
+class Shut
+{
+  struct Hidden { i32 n = 0; };
+
+public:
+  static Hidden give() { return Hidden{5}; }
+};
+template<typename T> i32 take(T) { return 1; }
+template<> i32 take<Shut::Hidden>(Shut::Hidden hidden) { return hidden.n; }
+template<typename T> struct Measure { static i32 of() { return 2; } };
+template<> struct Measure<Shut::Hidden> { static i32 of() { return 6; } };
+template<typename T> i32 count(i32 n = T::Hidden::missing) { return n; }
+template<typename T>
+struct Holds
+{
+  i32 unused(const T& object) const { return object.missing + T::Hidden::missing; }
+  i32 used() const { return this.n; }
+
+  i32 n = 7;
+};
+i32 main()
+{
+  std::println(take(3), " ", take(Shut::give()), " ", Measure<i32>::of(), " ", Measure<decltype(Shut::give())>::of(), " ", count<Shut>(8), " ", Holds<Shut>().used());
+  return 0;
+}

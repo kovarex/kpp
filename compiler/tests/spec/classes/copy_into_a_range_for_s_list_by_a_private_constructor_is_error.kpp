@@ -1,0 +1,54 @@
+// spec: the list of a range-for, `{first, second}`, holds copies that the code around it makes, and an enumerator's value converts in the code of its enumeration: a private copy constructor and a private conversion function are errors there, and open to a friend
+// factorio: none; until 2026-12-24 both compiled
+// error: copy_into_a_range_for_s_list_by_a_private_constructor_is_error.kpp:38: error: Number::operator int32 is private, named in Kind
+// error: copy_into_a_range_for_s_list_by_a_private_constructor_is_error.kpp:42: error: Number::operator int32 is private, named in Around::(anonymous enum)
+// error: copy_into_a_range_for_s_list_by_a_private_constructor_is_error.kpp:48: error: Kept::Kept is private, named in the function main
+// error: copy_into_a_range_for_s_list_by_a_private_constructor_is_error.kpp:52: error: Number::operator int32 is private, named in the function main
+class Kept
+{
+public:
+  Kept() {}
+  static i32 own(const Kept& a, const Kept& b)
+  {
+    i32 sum = 0;
+    for (const Kept& each : {a, b})
+      sum += each.n;
+    return sum;
+  }
+
+private:
+  Kept(const Kept& other) : n(other.n) {}
+  i32 n = 1;
+};
+class Number
+{
+public:
+  constexpr Number() {}
+
+private:
+  constexpr implicit operator i32() const { return 3; }
+  friend class Friend;
+};
+constexpr Number NUMBER;
+class Friend
+{
+public:
+  enum class Open : u8 { Three = NUMBER };
+};
+enum class Kind : u8 { First, Three = NUMBER };
+class Around
+{
+public:
+  enum { Four = NUMBER };
+};
+i32 main()
+{
+  const Kept first, second;
+  i32 count = Kept::own(first, second);
+  for (const Kept& each : {first, second})
+    count += &each == &first;
+  for (const Kept& each : {Kept(), Kept()})
+    count += &each == &first;
+  enum class Local : u8 { Three = NUMBER };
+  return count;
+}

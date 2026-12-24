@@ -1,0 +1,69 @@
+// spec: the members of an unnamed struct are parts of the class that holds it: one whose default constructor is private leaves the class none ([class.default.ctor] 2), one whose assignment is private leaves it none ([class.copy.assign] 7), and std::isDefaultConstructible and std::isCopyAssignable say so
+// factorio: none; until 2026-12-24 the first was refused by code generation alone, the assignment ran silently and both traits were true
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:60: error: Row has no default constructor: its member 'first' (Shut) has none
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:61: error: Row has no default constructor: its member 'first' (Shut) has none
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:62: error: Table has no default constructor: its member 'row' (Row) has none
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:63: error: Row has no default constructor: its member 'first' (Shut) has none
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:64: error: Row has no default constructor: its member 'first' (Shut) has none
+// error: unnamed_struct_s_parts_that_its_class_may_not_make_is_error.kpp:67: error: Cell is assigned by its implicit assignment, which C++ defines as deleted: its member held has a private copy assignment ([class.copy.assign] 2, 7)
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 n = 0;
+
+private:
+  Shut() {}
+};
+class Fixed
+{
+public:
+  Fixed() {}
+
+  i32 n = 0;
+
+private:
+  Fixed& operator=(const Fixed& other)
+  {
+    this.n = other.n;
+    return this;
+  }
+};
+struct Row
+{
+  struct
+  {
+    Shut first;
+    i32 second = 2;
+  };
+  i32 third = 3;
+};
+struct Table
+{
+  Row row;
+};
+struct Cell
+{
+  struct
+  {
+    Fixed held;
+  };
+};
+static_assert(!std::isDefaultConstructible<Row>);
+static_assert(!std::isDefaultConstructible<Table>);
+static_assert(std::isDefaultConstructible<Cell>);
+static_assert(!std::isCopyAssignable<Cell>);
+static_assert(std::isCopyConstructible<Cell>);
+i32 main()
+{
+  Row row;
+  Row rows[2];
+  Table table;
+  const i32 made = Row().third;
+  const Row* there = new Row;
+  Cell one;
+  Cell other;
+  one = other;
+  return row.third + rows[1].third + table.row.third + made + there->third + one.held.n;
+}

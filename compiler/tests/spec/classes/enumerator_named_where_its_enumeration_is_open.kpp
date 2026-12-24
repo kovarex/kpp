@@ -1,0 +1,57 @@
+// spec: an enumerator is open where its class's member would be ([enum] 13): to the class's own code, its friends and nested classes, a protected one to the derived classes, one of a private base through a using-declaration that names it or `using enum`, and one named through the enumeration wherever that can be named ([basic.lookup.qual] 1)
+// factorio: none; until 2026-12-24 `public: using Base::Large;` of a private base's enumerator was refused, and so was one that `using enum` brings
+class Base
+{
+public:
+  enum Plain { Small = 5, Large = 6 };
+  enum class Kind : u8 { One = 1, Two };
+
+  static i32 own() { return First + Base::Second + i32(Secret::High); }
+
+  class Inner
+  {
+  public:
+    static i32 read() { return Base::First + Second; }
+  };
+
+protected:
+  enum Shared { Third = 9, Fourth = 10 };
+
+private:
+  friend i32 friendly();
+  enum Hidden { First = 7, Second = 8 };
+  enum class Secret : u8 { Low, High };
+};
+i32 friendly() { return Base::First + i32(Base::Secret::High); }
+class Heir : public Base
+{
+public:
+  static i32 own() { return Third + Heir::Fourth + Base::Third; }
+};
+class Closed : Base
+{
+public:
+  using Base::Plain;
+  using Base::Large;
+  using enum Base::Kind;
+
+  static i32 own() { return Small + Closed::Third + i32(Two); }
+};
+class Alias
+{
+  enum Hidden { Deep = 11 };
+
+public:
+  using Open = Hidden;
+};
+i32 main()
+{
+  std::println(i32(Base::Small), " ", Base::own(), " ", Base::Inner::read(), " ", friendly());
+  std::println(i32(Heir::Large), " ", Heir::own());
+  std::println(i32(Closed::Large), " ", i32(Closed::Plain::Small), " ", i32(Closed::Two), " ", Closed::own());
+  std::println(i32(Alias::Open::Deep));
+  constexpr i32 LARGE = Closed::Large;
+  i32 list[LARGE] = {Closed::Plain::Large};
+  std::println(list[0], " ", list[5]);
+  return 0;
+}

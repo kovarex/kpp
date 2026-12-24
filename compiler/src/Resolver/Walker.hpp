@@ -47,6 +47,7 @@
     const Ty* deducedLocal = nullptr;  // the `auto` type walkDecl just deduced, for walkLocalDecl
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
+    const Expr* unmade = nullptr;       // the call that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
     size_t blockLocals = 0;            // where the innermost block's locals start (checkDeclaredOnce's message)
     std::vector<size_t> blockStarts;   // where each enclosing block's locals start, the innermost last (whenUse)
     // Where the locals of the scope a declaration is in start, which it may not declare again (checkDeclaredOnce): the
@@ -444,7 +445,7 @@
     // and a name of functions none of which is the pointer's; direct: `T x(v)`, `T x{v}`, `new T(v)`, a constructor's `x(v)`; constant:
     // where a constant is wanted, whose conversion code generation does not see. Whether it is one: that of an instance's code is
     // code generation's to say, which names who asked for the instance.
-    bool checkConverts(const Ty* given, const Ty* to, uint32_t token, const Expr* source, bool direct, bool constant = false);
+    bool checkConverts(const Ty* given, const Ty* to, uint32_t token, const Expr* source, bool direct, bool constant = false, bool ends = true);
     // The same of the one value that args, of a construction `T x(v)`, `new T(v)`, `: x(v)`, gives an object of type to; cast: a
     // variable's parentheses, which are a cast where one of the two is an explicit type (castsExplicitType).
     void checkConvertsDirectly(const Span<Expr*>& args, const Ty* to, bool cast = false);
@@ -807,10 +808,90 @@
     // substituting: a type each, or a constant.
     bool argumentsForm(const QualifiedName& name);
     const Ty* resolveName(NameExpr* e);
-    // The class n's qualified name, which l found, names its member through, kept in namingClasses for the member's access
-    // where that may depend on it (Impl::NamingClasses).
+    // Notes that node n names d through class cls. In an expansion's pattern each element's walk names one of its own through its
+    // own class: each of them counts.
+    void nameThrough(Node* n, Decl* d, const Ty* cls);
+    // The class n's name, which l found, names its member through, kept in namingClasses for the member's access
+    // where that may depend on it (Impl::NamingClasses), and what the names before the last one name.
     void noteNamingClass(Node* n, const QualifiedName& name, const Lookup& l);
+    void noteNamesBefore(Node* n, const QualifiedName& name);
+    // The same of a member access on an object of type object, whose qualifier (`o.Base::x`) is looked up in the object's class first.
+    void noteMemberQualifier(MemberExpr* m, const Ty* object);
+    // What a using-declaration names, which l found: each function of an overloaded name.
+    void noteUsingNames(UsingNameDecl* u, const Lookup& l);
+    // The class that a name alone, which l found, names its member through, where its access may depend on it: of the classes
+    // around the code the innermost that is the member's or derives from it.
+    const Ty* classNamedAlone(const Lookup& l);
+    // Notes what the conversion at node `at` of a value of type given to type to uses without naming it, for its access
+    // (Impl::usedUnnamed; direct: its). ofBases: a base too, which a C-style cast of a pointer or a reference takes from any code.
+    // ends: the end of the object it makes too, which of an object that a declaration or a new-expression makes is not this
+    // conversion's to say.
+    void noteConversion(const Node* at, const Ty* given, const Ty* to, bool direct, bool ofBases = true, bool ends = true);
+    void noteUnnamed(const Node* at, const std::vector<Impl::NamingClasses::Unnamed>& used);
+    // The same of the destructor of an object of type t, an array's elements', that node `at` makes or ends (object: the object
+    // whose base's part it is).
+    void noteDestroyed(const Node* at, const Ty* t, const Ty* object = nullptr);
+    // The same of the bases and members of its class that f destroys: a destructor each one, a constructor those made before one
+    // that throws ([class.base.init] 12).
+    void noteDestroyedParts(FunctionDecl* f);
+    // The same of a list, at node `at`, that makes an aggregate c ([dcl.init.aggr] 5, 8): the default constructor of each part that
+    // it leaves out, and the destructor of each part, as if its code made and ended them one by one. The list gives the first
+    // `given` parts, and those that named holds.
+    void noteAggregate(const Node* at, const Ty* c, size_t given, const std::vector<const Decl*>& named = {}, int depth = 0);
+    // Whether args, in braces or in parentheses, make an aggregate c part by part, not as a copy of another ([dcl.init.list] 3.1).
+    bool makesByParts(const Ty* c, const Span<Expr*>& args, bool braced);
+    // The same of the object of class type t that expression e makes, a call's result, a cast's or an operator's.
+    void noteMade(const Expr* e, const Ty* t);
+    // The same of a cast of operand to type to: static_cast's, dynamic_cast's, or one in C's notation or by the type's name (Kw::Count).
+    void noteCast(const Expr* operand, const Ty* to, Kw kind);
+    // The same of a function that node `at` calls on an object of class object (base: on the part of it that is this base's).
+    void noteCalled(const Node* at, FunctionDecl* f, const Ty* object, const Ty* base = nullptr);
+    // The same of the default constructor that node `at` calls for an object of type t, the elements' of an array.
+    void noteDefaultConstructor(const Node* at, const Ty* t, const Ty* base = nullptr);
+    // The same of the conversion of e, a value of class type, to the type its place takes of some kind: what a switch takes, an
+    // array's length (ToIntegral), a delete-expression (ToPointer).
+    void noteConvertedTo(const Expr* e, GlobalScope::ConversionKind kind);
+    // The same of what the operator, the subscript, the cast or the conditional e, just typed, converts its operands to, and of the
+    // comparison that a rewritten one calls.
+    void noteOperands(const Expr* e);
+    // Whether target, the left operand of an assignment, is an alternative of a typed union (`u[Move] = x`): where another one is held
+    // it is made from the value, not assigned (design.md 8.5).
+    bool setsAlternative(Expr* target);
+    // The same of the variables that the closure of type closure copies.
+    void noteCaptures(const LambdaExpr* l, const Ty* closure);
+    // The same of the constructor that initializer init of constructor f, which names a base or f's own class (named), makes that part
+    // by, and of what its arguments convert by.
+    void noteBaseConstructor(const FunctionDecl::CtorInit& init, Decl* named, const FunctionDecl* f);
+    // That of each base of an expansion, `Bs(args)...`, in an instance.
+    void noteBaseConstructors(const FunctionDecl::CtorInit& init, Decl* named, const FunctionDecl* f);
+    // The same of the operators that a range-for calls on its iterators, a begin of type begin and an end of type end: !=, ++, *.
+    void noteIterators(const RangeForStmt* f, const Ty* begin, const Ty* end);
+    // The members of an object of class object that the names of v bind, `auto [a, b] = object;`, each as `object.member` in this code
+    // ([dcl.struct.bind] 5).
+    void noteBoundMembers(const VariableDecl* v, const Ty* object);
+    // The same of a call's arguments, converted to the types of the parameters, and copied where a C variadic function's `...` takes them.
+    void noteArguments(const Span<const Ty*>& params, const Span<Expr*>& args, bool variadic = false);
+    // The same of the placement arguments of n, which the operator new of type fnTy takes.
+    void notePlacement(const NewExpr* n, const Ty* fnTy);
+    // The same for the parameters of a function template, of type fnTy, whose types its arguments s make.
+    void noteDeducedArguments(const Ty* fnTy, const Subst& s, const Span<Expr*>& args);
+    // The same of the arguments that constructor chosen takes for an object of class c: one of c's own, or one that it inherits from
+    // class inheritedFrom, or a template.
+    void noteConstructorArguments(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, const Span<Expr*>& args);
+    // Whether this walk's uses are checked for their access.
+    bool notesAccess() const { return impl.accessErrors && !probing && !substituting && !retypingElements && file && !file->isImported; }
+    // Checks the access of what root names, a part of the declaration d that no function's check comes to: d's code is a class (its
+    // bases), an alias, an enumeration, ... outside every function or in a class declared in one.
+    void checkDeclaredAccess(Decl* d, Node* root);
+    // The access of what the function f just walked names. own: f is what is instantiated, no function of a class in its body.
+    void checkFunctionAccess(FunctionDecl* f, bool own);
+    // The access of what an instance's copy names, a function's or a generic lambda's for a call (copy, its parameters params), as
+    // the code of the declaration code. What is refused is that instance's (reportInInstance): it counts where the program uses the
+    // instance, in a default argument where a call takes that, as C++ instantiates a body and each default argument.
+    void checkInstanceAccess(Decl* code, Node* copy, Span<Decl*> params, const Ty* self, std::vector<const Node*> apart = {});
     Impl::NamingClasses namingClasses;
+    // The fold whose step is typed, by an expression made for that alone: what the step uses without naming is noted at the fold.
+    const Node* notedAt = nullptr;
     // The type of a data member a name finds without an object (`v`, `Base::b`, l's) in a member
     // function, `this->v`: t made const where `this` points at const (a const member function's,
     // also in a lambda in it), as memberOf makes a const object's members; a mutable, static or
@@ -1266,6 +1347,12 @@
       bool ofArray;
       bool elided;
     };
+    // An aggregate that a list makes, its first `given` parts from the elements, or an element of an array that it has none for.
+    struct ListedWhole
+    {
+      const Ty* type;
+      size_t given;
+    };
     // The elements of a list handed to the parts of an aggregate or an array in order, as code generation and the interpreter
     // hand them: each to one part, or, where it is no list and makes no object of a part that is an aggregate or an array, to
     // the first of that one's own parts (brace elision, [dcl.init.aggr] 13 to 15).
@@ -1277,8 +1364,9 @@
     // element of the InitializerList that a constructor of t takes, a parameter of the constructor that they choose, or, where
     // none takes them, a base or member of a struct beside its constructors (design.md 30). The elements whose part is not known
     // here are left out, and all where they make a copy of one. braced false: the arguments `(elements)`, which no
-    // InitializerList constructor takes as its list.
-    std::vector<ListedPart> listedParts(const Ty* t, Span<Expr*> elements, const ListedValues& values, bool braced = true);
+    // InitializerList constructor takes as its list. made: what the list makes besides of parts.
+    std::vector<ListedPart> listedParts(const Ty* t, Span<Expr*> elements, const ListedValues& values, bool braced = true,
+                                        std::vector<ListedWhole>* made = nullptr);
     // The parameters of constructor f, of class `of`, that the values are for; the bases and members of struct t that they are for
     // beside its constructors, one each (design.md 30), or none.
     std::vector<ListedPart> constructorParts(FunctionDecl* f, const Ty* of, const ListedValues& values);
@@ -1458,8 +1546,8 @@
     // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
     // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
     // takes): codegen still reports those.
-    // initialized: what a member initializer making it names (checkBracedConstruction).
-    void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token, Decl* initialized = nullptr);
+    // at: the node it is written as; initialized: what a member initializer making it names (checkBracedConstruction).
+    void checkConstruction(const Ty* t, Span<Expr*> args, const Node* at, Decl* initialized = nullptr);
     // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember); a
     // constructor template's instance for the arguments' types (instantiateFunction).
     void demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes);
@@ -1475,7 +1563,7 @@
     // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
     // Of a reference to a class from a value of no class, `static_cast<const Text&>(5)`: the temporary that a constructor marked
     // implicit makes ([dcl.init.ref] 5.4.1); a C-style cast of an lvalue reads its bytes where none does ([expr.cast] 4).
-    bool castConstructs(const Ty* t, Expr* operand, uint32_t token, bool cStyle = false);
+    bool castConstructs(const Ty* t, Expr* operand, const Node* at, bool cStyle = false);
     // `T(args)` and `T{args}` with t, the reference type that T names: `T(x)` is the cast `(T)x` and `T{x}` what a variable of the
     // type is bound to ([expr.type.conv] 2), so each names one object. False in a requirement where it does not.
     bool castByNameFormed(const Expr* cast, const Ty* t, Span<Expr*> args, bool braced);
@@ -1484,7 +1572,7 @@
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
     // A list's elements for class t (token: the list's, UINT32_MAX for the first element's): an aggregate's members take them,
     // and a class with constructors one of those (checkListConstruction).
-    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX);
+    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX, bool ofBase = false);
     void checkListedParts(const std::vector<ListedPart>& parts, const ListedValues& values, int depth);
     // Whether a literal 0 for a pointer in the list being checked is let pass: the list is an element of an array or of an
     // InitializerList, or a constructor's argument, as in a C library's tables of tables (`{{0}, {0, 0, &book}}`).
@@ -1492,10 +1580,14 @@
     void checkListLength(ClassDecl* def, const Ty* c, const std::vector<ListedPart>& given, const ListedValues& values, uint32_t token);
     // A braced list for a class: checkAggregateElements by position, checkDesignatedElements for one naming members.
     void checkAggregateList(const Ty* t, BraceInitExpr* list, int depth = 0);
+    // An empty list for a t (`Guard guard{};`), at node `at`: an aggregate's parts from empty lists of their own ([dcl.init.aggr]
+    // 5.2), a class's default constructor.
+    void checkEmptyList(const Ty* t, const Node* at, int depth = 0);
     // A list's construction of class c by a constructor ([over.match.list]): an InitializerList constructor that takes the
     // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
     // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
-    void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // ofBase: the list of a constructor's initializer for a base, whose constructor noteBaseConstructor notes.
+    void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token, bool ofBase = false);
     // Whether a reference of type t binds the one element of its list (`const Shape& shape{circle};`), an object of the class
     // or of one derived from it, so that no object is constructed ([dcl.init.list] 3.9).
     bool bindsElement(const Ty* t, Span<Expr*> elements);
@@ -1508,20 +1600,24 @@
     FunctionDecl* listConstructorFor(const Ty* c, Span<Expr*> elements, uint32_t token, const Ty** list = nullptr, const Ty** element = nullptr,
                                      const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr);
     // The arguments of a construction of class c by chosen, one of its own constructors: each copy-initialises its
-    // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
-    void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
-                             int depth = 0);
+    // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction). Of one that c
+    // inherits from class inheritedFrom, and of a template, what the arguments convert by is noted (noteConstructorArguments).
+    void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, const Ty* inheritedFrom, Span<Expr*> args,
+                             const std::vector<const Ty*>& argTypes, int depth = 0);
     // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
     void checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth);
     // `new T`, `new T()`, `new (p) T()`, `new T[n]`: T's default constructor, one class t does not have an error, in
     // an instance too (as that instance's), where codegen said it "does not support" it, and inside the noexcept
     // operator, which answered 1 (K's spec language/noexcept_operator_of_a_construction_without_a_constructor_is_error).
-    void checkDefaultConstruction(const Ty* t, uint32_t token);
+    void checkDefaultConstruction(const Ty* t, const Node* at);
     // Why class t has no default constructor ([class.default.ctor]): a deleted one, or an implicit or defaulted one
     // that a part deletes (other constructors leave the implicit one in kpp, kovarex 2026-11-17) (a reference or const scalar
     // member without an initializer, a member or base without one). Empty where it has one or that is not known
     // (its access is not judged: `new T()` in T's own members takes a private one).
     std::string missingDefaultConstructor(const Ty* t);
+    // The default constructor that `T()`, or `T{}` of a class that is no aggregate, calls: checkDefaultConstruction of one that some
+    // code may not call or that is missing.
+    void checkDefaultConstructor(const Ty* t, const Node* at);
     // C++20's parentheses for an array ([dcl.init.general] 16.5: `int a[3](1, 2)`, a member's `values(4, 5)`,
     // `new int[3](8, 9)`): each value copy-initializes an element, narrowing allowed and no braces elided, as
     // many values as elements at most, and the rest value-initialized. An error for what does not fit.
@@ -1966,12 +2062,14 @@
     // struct's implicit == (design.md 31).
     bool implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function = nullptr, bool* member = nullptr);
 
-    // Why C++ defines the defaulted operator== that compares two objects of class cls (its own `= default`, or the one
-    // a defaulted operator<=> implies) as deleted ([class.compare.default] 2, [class.eq] 2), or nothing: a reference
+    // Why C++ defines the defaulted operator op, == or <=>, that compares two objects of class cls (its own `= default`, or the ==
+    // that a defaulted operator<=> implies) as deleted ([class.compare.default] 2, [class.eq] 2), or nothing: a reference
     // member, or a base or member whose type has no usable `==` (no operator== of its own or a free one, no defaulted
-    // one that C++ keeps, no built-in == on a conversion: a union, a class that declares no ==). level 0 is the
+    // one that C++ keeps, no built-in == on a conversion: a union, a class that declares no ==), or an operator that is not open
+    // to cls. (A base or member without a <=> is code generation's error.) Of a typed union, whose operators compare the
+    // alternatives' values, why one of those may not be called. level 0 is the
     // compared class; above it, prefix names the member whose class is compared by its own defaulted ==.
-    std::string deletedDefaultedEquality(const Ty* cls, uint32_t token, int level = 0, const std::string& prefix = {});
+    std::string deletedComparison(P op, const Ty* cls, uint32_t token, int level = 0, const std::string& prefix = {});
 
     // Whether `lhs op rhs`, a comparison, is a rewritten candidate over operator f, which the lookup
     // found: `(lhs <=> rhs) op 0` or the reversed `0 op (rhs <=> lhs)` for a relational operator,
@@ -2015,7 +2113,14 @@
     // implicit or defaulted and C++ defines it as deleted. level 0 is the assigned class; above it,
     // prefix names the base or member in the reason (`its member f's member c is const`).
     // defaulted: cls's own operator= the walk calls is defaulted, and what it assigns is checked.
-    std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false);
+    // from: the class whose implicit assignment assigns cls as a part of its objects, a base (isBase) or a member. unmade, where
+    // it is given: what an assignment that is not deleted does and C++ refuses, worded to follow "which": a part's own operator=
+    // takes its value by copy, and the class around the part may not make that copy or end it.
+    std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false, ClassDecl* from = nullptr,
+                                  bool isBase = false, std::string* unmade = nullptr);
+    // Whether class cls's implicit assignment (move: from an rvalue), or its defaulted operator= f, assigns an object as C++ has it;
+    // says at token why not, but in a probe.
+    bool checkAssignmentOf(const Ty* cls, bool move, FunctionDecl* f, uint32_t token);
     // `a = {5, 6}`, `a = {}`, `a += {5}` (b) of an object of a class (left: a's type): the operator function that overload
     // resolution chooses for the list, given what the list copy-list-initializes ([expr.ass] 10, [over.ics.list]), or the
     // class's implicit assignment from a temporary made as `T tmp = {5, 6};` would. The list is checked as that function's
@@ -2027,7 +2132,7 @@
     // Why C++ defines cls's defaulted operator= f (`S& operator=(const S&) = default;`, the one an
     // assignment calls) as deleted, as it would the implicit one ([class.copy.assign] 7), or nothing.
     // A defaulted move assignment defined as deleted leaves the rvalue to the copy assignment.
-    std::string deletedDefaultedAssignment(const Ty* cls, FunctionDecl* f);
+    std::string deletedDefaultedAssignment(const Ty* cls, FunctionDecl* f, std::string* unmade = nullptr);
     // A requirement's probe of `a = b` that no operator function takes (l: a's type without its reference; lhsOperand:
     // a as an argument, a reference when an lvalue, or null): whether C++ allows it. A scalar must be a modifiable
     // lvalue. A class assigns by its implicit copy or move assignment ([class.copy.assign]): none for a const object,
@@ -2526,7 +2631,7 @@
     std::vector<const Ty*> params;
     for (Decl* p : l->params)
     {
-      sub.walkParam(static_cast<ParamDecl*>(p));
+      sub.walkParam(static_cast<ParamDecl*>(p), true); // (its default argument's errors count where a call takes it)
       const Ty* pt = declaredTypeOf(p, &full, 0);
       if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
         params.push_back(pt);
@@ -2543,6 +2648,11 @@
     sub.returnFrames.pop_back();
     sub.lambdaReturns.pop_back();
     sub.decltypeReturns.pop_back();
+    if (Decl* code = const_cast<Decl*>(sub.locals.code); code && (accessWarnings || accessErrors)) // (the code it is written in)
+    {
+      Decl* cls = enclosingClassDecl(sub.scope);
+      sub.checkInstanceAccess(code, l, l->params, cls && cls->kind == NodeKind::ClassDecl ? substitute(selfType(cls), full) : nullptr);
+    }
     if (!result)
       result = deduced ? types.decay(deduced) : types.voidType();
     else if (containsAuto(result))
@@ -2827,6 +2937,8 @@
   std::pair<const InstanceRecord*, const void*> checkReadInitializer(const InitializerRead& read);
   // f's instance for args, as code generation asks for it: a copy typed once, by whoever asks first (GlobalScope::instanceBody).
   InstanceRecord* functionInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
+  // Sets up w, a walk of the declarations in class template c's class, for the arguments subst of an instance of it.
+  void setUpDeclarationsWalk(Walker& w, ClassDecl* c, const Subst& subst);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);

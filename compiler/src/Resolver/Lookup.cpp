@@ -3757,6 +3757,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   const Ty* currentTy = nullptr; // the class current is the scope of, when its arguments are known
   Scope* qualifierTwiceIn = nullptr; // (a qualifier's injected class name that two bases reach: Lookup::twiceQualifier)
   Scope* qualifierTwiceOf = nullptr;
+  bool closedPart = false;       // (Lookup::closedPart)
   if (name.typeQualifier)
   {
     // `decltype(this->inventories)::mapped_type`: the name inside the class the type names.
@@ -3894,8 +3895,14 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       out.found = Found::Dependent;
       return out; // `T::type`: dependent on a template parameter.
     }
+    if (!last && step.decl && step.foundIn && step.foundIn->kind == ScopeKind::Class)
+      closedPart = closedPart || step.decl->access == Access::Private || step.decl->access == Access::Protected ||
+                   step.decl->kind == NodeKind::UsingNameDecl ||
+                   (current ? current != step.foundIn && closesMembers(current) : !inCodeOf(context, step.foundIn));
     if (last)
     {
+      step.namedIn = current;
+      step.closedPart = closedPart;
       if (qualifierTwiceIn && !step.twiceIn)
       {
         step.twiceIn = qualifierTwiceIn;

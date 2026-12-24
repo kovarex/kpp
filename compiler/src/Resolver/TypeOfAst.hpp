@@ -303,9 +303,9 @@
   // The definition of a class type (the declaration it names may be a forward one), or null.
   ClassDecl* classDefinition(const Ty* t);
 
-  // The direct bases of a class type, with its template arguments substituted; false when one
-  // is not known.
-  bool directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out);
+  // The direct bases of a class type, with its template arguments substituted, and the access of each, public, protected or
+  // private; false when one is not known.
+  bool directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses = nullptr);
 
   // The types of the non-static data members, with the class's template arguments substituted;
   // false when one is not known.
@@ -318,6 +318,11 @@
     const Decl* member;
   };
   bool dataMembers(const Ty* t, ClassDecl* def, std::vector<DataMember>& out);
+  // The anonymous struct or union that a class's member m is, whose members are the class's own; null for another member.
+  static ClassDecl* anonymousMember(Decl* m);
+  // The class of closure type t, a local one of the code around its lambda ([expr.prim.lambda.closure] 2), whose private members it
+  // may use as that code does; null for another type.
+  static ClassDecl* closureClass(const Ty* t);
   // directBases' types (bases: how many), then dataMembers'.
   bool subobjectTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, size_t* bases = nullptr);
 
@@ -401,9 +406,12 @@
   // Whether the class's own copy or move constructor, declared or implicit, takes an object of t given so exactly: no
   // constructor template takes it better, and none is chosen where it takes it as well ([over.match.best] 2.5).
   bool ownConstructorTakes(ClassDecl* def, const Ty* t, GlobalScope::Given given);
-  // Whether class from, whose implicit or defaulted constructor makes a part of class def (isBase: its base), reaches that part's
-  // constructor f.
-  bool partReaches(const FunctionDecl* f, ClassDecl* def, ClassDecl* from, bool isBase);
+  // Whether class from, whose implicit or defaulted function makes, assigns or ends a part of type part (isBase: its base), an
+  // instance of class def, reaches the function f of that part's class.
+  bool partReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, ClassDecl* from, bool isBase);
+  // Whether the code of class from may name f, which part's class, an instance of def, does not have public: as code of def, of a
+  // friend of it or of its label's audience, a class nested in one and one that a function declares included.
+  bool classReaches(const FunctionDecl* f, ClassDecl* def, const Ty* part, ClassDecl* from);
   // Whether the implicit copy constructor of class or closure t is T(const T&), as where each part's class has a copy
   // constructor that takes a const object, or else T(T&) ([class.copy.ctor] 7).
   bool implicitCopyTakesConst(const Ty* t, int depth = 0);
@@ -418,6 +426,10 @@
     const Ty* declared; // as it is declared
   };
   bool objectParts(const Ty* t, std::vector<ObjectPart>& out);
+  // The part p of class def, a closure's of none, as an error names it: `member lock`, `base`, `alternative text`, `capture`.
+  std::string partText(const ObjectPart& p, const ClassDecl* def);
+  // Class t as a message names it, an anonymous struct or union with the class around it.
+  std::string classText(const Ty* t);
   // Whether function f of a class, given a's arguments, is chosen over function g, which takes what it takes: f is the more
   // constrained ([over.match.best.general] 2.6).
   bool chosenByConstraints(FunctionDecl* f, FunctionDecl* g, const Subst& args);
@@ -504,9 +516,9 @@
   }
   // Whether class def (or a base) declares an operator== (deleted ones too) or an implicit conversion operator.
   bool declaresEqualityOrConversion(const Ty* t, ClassDecl* def, int depth);
-
-  // Whether code outside class def (of type of) can destroy one: no deleted, private or protected destructor.
-  bool destructibleOutside(ClassDecl* def, const Ty* of);
+  // The operator== that class t declares, or else a base of it: the one that takes another object of its class, if there is one;
+  // null for none.
+  FunctionDecl* declaredEquality(const Ty* t, int depth = 0);
 
   // A user-declared special member chosen for the trait: deleted is false; a user-provided one
   // is not trivial, and nothrow as declared; a defaulted one is as the implicit one (nullopt:
@@ -529,12 +541,13 @@
                                         FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
-  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
+  // isBase: t is a base of from, whose protected operator= serves it, that of a member's class does not.
+  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr, bool isBase = false);
 
   // The implicit (or defaulted) special member of a class exists, is trivial or nothrow, when
   // every base and member's does; an assignment also needs no reference or const member, and a
-  // trivial one no virtual function or base.
-  std::optional<bool> membersAllow(const Ty* t, ClassDecl* def, TraitForm form, const std::function<std::optional<bool>(const Ty*, int)>& each, bool assignment, int depth);
+  // trivial one no virtual function or base. each: asked of a part's type, the depth it is at, and whether the part is a base.
+  std::optional<bool> membersAllow(const Ty* t, ClassDecl* def, TraitForm form, const std::function<std::optional<bool>(const Ty*, int, bool)>& each, bool assignment, int depth);
 
   // The class an object of type t is made of for the triviality traits (arrays by element), or
   // the answer itself for a type that is no class: nullopt result means "not decided here".
@@ -617,9 +630,9 @@
   // others, else by the implicit one, which needs every base and member default-constructible (or
   // initialised in the class), no reference or const scalar left uninitialised, and for a typed
   // union its first alternative (design.md 8.5: default construction builds that one).
-  // constructing: the class whose implicit (or defaulted) constructor builds t, as a base or a member, which reaches
+  // constructing: the class whose implicit (or defaulted) constructor builds t, as a base (isBase) or a member, which reaches
   // t's private default constructor when t's class declares it its friend (Unreal's LowLevelTasks::FTask : FTaskBase).
-  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, ClassDecl* constructing = nullptr);
+  std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, ClassDecl* constructing = nullptr, bool isBase = false);
   // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
   bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 
@@ -634,9 +647,11 @@
   std::optional<bool> standardLayout(const Ty* t, int depth = 0);
 
   // isDestructible ([meta.unary.prop]): a reference, a scalar, or a class whose destructor code outside it may call, neither
-  // deleted nor private or protected, an implicit one with every base's and member's (a base's may be protected: derived is
-  // the class it is destroyed in); an array of such with a bound.
-  std::optional<bool> destructible(const Ty* t, const ClassDecl* derived = nullptr, int depth = 0);
+  // deleted nor private or protected, an implicit one with every base's and member's; an array of such with a bound.
+  // from: of a part, the class whose implicit destructor destroys it, which may call a protected one of its base (isBase) and
+  // that of a class whose friend it is. why: set to the part that deletes it, "its member lock of type Lock has a private
+  // destructor", and to nothing where its own is the reason.
+  std::optional<bool> destructible(const Ty* t, ClassDecl* from = nullptr, bool isBase = false, int depth = 0, std::string* why = nullptr);
 
   // hasUniqueObjectRepresentations ([meta.unary.prop]): trivially copyable, and two objects have the same value only with the
   // same bytes: an integer, a character, a bool, an enumeration, a pointer; a class whose bases and members are such

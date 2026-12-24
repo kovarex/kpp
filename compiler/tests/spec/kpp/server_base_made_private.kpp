@@ -1,0 +1,109 @@
+// spec: a class whose base is made private no longer gives its members to other code, in the build after the edit as in one from scratch
+// factorio: none; until 2026-12-24 the edited program was taken
+// steps: any
+//--- step: public
+i32 main()
+{
+  Derived derived;
+  std::println(derived.count + countOf(derived));
+  return 0;
+}
+// expect: 6
+//--- file: base.kpp
+class Base
+{
+public:
+  i32 count = 3;
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  i32 own = 1;
+  i32 get() const { return this.count; }
+};
+//--- file: use.kpp
+i32 countOf(const Derived& derived)
+{
+  return derived.count;
+}
+//--- step: private
+i32 main()
+{
+  Derived derived;
+  std::println(derived.count + countOf(derived));
+  return 0;
+}
+// error: server_base_made_private.kpp:4: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+// error: use.kpp:3: error: Base::count is a member of a base of Derived that is not accessible, named in the function countOf
+//--- file: base.kpp
+class Base
+{
+public:
+  i32 count = 3;
+};
+//--- file: derived.kpp
+class Derived : private Base
+{
+public:
+  i32 own = 1;
+  i32 get() const { return this.count; }
+};
+//--- file: use.kpp
+i32 countOf(const Derived& derived)
+{
+  return derived.count;
+}
+//--- step: public again
+i32 main()
+{
+  Derived derived;
+  std::println(derived.count + countOf(derived));
+  return 0;
+}
+// expect: 6
+//--- file: base.kpp
+class Base
+{
+public:
+  i32 count = 3;
+};
+//--- file: derived.kpp
+class Derived : public Base
+{
+public:
+  i32 own = 1;
+  i32 get() const { return this.count; }
+};
+//--- file: use.kpp
+i32 countOf(const Derived& derived)
+{
+  return derived.count;
+}
+//--- step: protected
+i32 main()
+{
+  Derived derived;
+  std::println(derived.count + countOf(derived));
+  return 0;
+}
+// error: server_base_made_private.kpp:4: error: Base::count is a member of a base of Derived that is not accessible, named in the function main
+// error: use.kpp:3: error: Base::count is a member of a base of Derived that is not accessible, named in the function countOf
+//--- file: base.kpp
+class Base
+{
+public:
+  i32 count = 3;
+};
+//--- file: derived.kpp
+class Derived : protected Base
+{
+public:
+  i32 own = 1;
+  i32 get() const { return this.count; }
+};
+//--- file: use.kpp
+i32 countOf(const Derived& derived)
+{
+  return derived.count;
+}

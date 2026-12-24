@@ -1,0 +1,80 @@
+// spec: `a = b` calls the class's operator= alone: a private copy constructor or destructor is no matter where the value is an object that is there already, a variable, a member, an element, through a reference to a derived object, in an implicit assignment's parts and in a fold; a value that is made for the assignment, `a = 5`, is made and ended by the code of the assignment ([over.ass], [class.access.general] 4)
+// factorio: none; a guard: master takes this too
+class Item
+{
+public:
+  implicit Item(i32 weight) : weight(weight) {}
+  Item& operator=(const Item& other)
+  {
+    this.weight = other.weight;
+    return this;
+  }
+  ~Item() {}
+
+  i32 weight = 1;
+
+private:
+  Item(const Item& other) : weight(other.weight) {}
+};
+class Heavy : public Item
+{
+public:
+  Heavy(i32 weight) : Item(weight) {}
+};
+class Kept
+{
+public:
+  static Kept& one();
+  static Kept& two();
+  i32 weight = 1;
+
+private:
+  Kept(i32 weight) : weight(weight) {}
+  Kept(const Kept& other) : weight(other.weight) {}
+  ~Kept() {}
+};
+Kept& Kept::one()
+{
+  static Kept kept(10);
+  return kept;
+}
+Kept& Kept::two()
+{
+  static Kept kept(20);
+  return kept;
+}
+struct Crate
+{
+  Item held;
+  Item others[2];
+};
+template<typename... T> void assignAll(T&... items) { (items = ...); }
+void set(Item& item, const Crate& crate) { item = crate.held; }
+void setElement(Item& item, const Crate& crate) { item = crate.others[1]; }
+void setFromDerived(Item& item, const Heavy& heavy) { item = heavy; }
+void setCrate(Crate& crate, const Crate& other) { crate = other; }
+i32 main()
+{
+  Item a(1);
+  Item b(2);
+  a = b;
+  std::println(a.weight);
+  Crate crate{Item(3), {Item(4), Item(5)}};
+  set(a, crate);
+  std::println(a.weight);
+  setElement(a, crate);
+  std::println(a.weight);
+  setFromDerived(a, Heavy(6));
+  std::println(a.weight);
+  a = 7;
+  std::println(a.weight);
+  Crate second{Item(8), {Item(9), Item(10)}};
+  setCrate(crate, second);
+  std::println(crate.held.weight, " ", crate.others[0].weight, " ", crate.others[1].weight);
+  Item c(11);
+  assignAll(a, b, c);
+  std::println(a.weight, " ", b.weight, " ", c.weight);
+  Kept::one() = Kept::two();
+  std::println(Kept::one().weight);
+  return 0;
+}

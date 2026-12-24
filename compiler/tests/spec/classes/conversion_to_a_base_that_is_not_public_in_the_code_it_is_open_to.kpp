@@ -1,0 +1,53 @@
+// spec: a class converts to its private base in its members, its friends, its nested classes and their lambdas, to a protected one in the classes that derive from it too ([class.access.base] 4, 5), and anywhere by a cast in C's notation ([expr.cast] 4); a template that the class befriends as well, and a public base through any class on the way
+// factorio: none; a guard: until 2026-12-24 every code converted, and here C++ has it so
+class Base
+{
+public:
+  i32 count = 1;
+};
+i32 take(const Base& base) { return base.count; }
+i32 takePointer(const Base* base) { return base->count; }
+class Derived : Base
+{
+public:
+  Derived(i32 n) { this.count = n; }
+  Base& own() { return this; }
+  i32 passed() const { return take(this) + takePointer(&this) + [&this]() { return take(this); }(); }
+  static i32 ofAnother(const Derived& other)
+  {
+    const Base& base = other;
+    i32 Derived::*const member = &Base::count;
+    return base.count + static_cast<const Base&>(other).count + other.*member;
+  }
+
+  class Inner
+  {
+  public:
+    static i32 read(const Derived& derived) { return takePointer(&derived); }
+  };
+
+private:
+  friend i32 friendly(const Derived& derived);
+  template<typename T> friend i32 generic(const T& object);
+};
+i32 friendly(const Derived& derived)
+{
+  const Base copied = derived;
+  return copied.count + take(derived);
+}
+template<typename T> i32 generic(const T& object) { return take(object); }
+class Guarded : protected Base {};
+class Below : public Guarded
+{
+public:
+  i32 own() const { return take(this) + static_cast<const Base&>(this).count; }
+};
+class Open : public Base {};
+class Far : public Open {};
+i32 main()
+{
+  Derived derived(10);
+  std::println(derived.own().count, " ", derived.passed(), " ", Derived::ofAnother(derived), " ", Derived::Inner::read(derived), " ", friendly(derived), " ", generic(derived));
+  std::println(Below().own(), " ", take(Far()), " ", ((const Base&)derived).count, " ", ((const Base*)&derived)->count);
+  return 0;
+}

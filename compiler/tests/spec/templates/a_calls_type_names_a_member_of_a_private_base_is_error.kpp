@@ -1,0 +1,37 @@
+// spec: a function template whose type names a member that its argument's class has from a base which is not public ([temp.deduct] 8) takes no such argument: called as the only one of its name, an error that names the member
+// factorio: until 2026-12-24 the call compiled: `Util::getMapOrDefault(map, key)`, whose result type is `const MapType::mapped_type&`, with a `class Const : std::Conditional<...>`
+// error: a_calls_type_names_a_member_of_a_private_base_is_error.kpp:22: error: Map::Id is a member of a base of Hidden that is not accessible, named in the function first (in C = Hidden)
+// error: a_calls_type_names_a_member_of_a_private_base_is_error.kpp:23: error: Map::Id is a member of a base of Hidden that is not accessible, named in the function at (in C = Hidden)
+// error: a_calls_type_names_a_member_of_a_private_base_is_error.kpp:26: error: Map::Id is a member of a base of Hidden that is not accessible, named in the function inside (in C = Hidden)
+// error: a_calls_type_names_a_member_of_a_private_base_is_error.kpp:26: error: Map::first is a member of a base of Hidden that is not accessible, named in the function inside (in C = Hidden)
+// error: a_calls_type_names_a_member_of_a_private_base_is_error.kpp:27: error: Map::LENGTH is a member of a base of Hidden that is not accessible, named in the function inside (in C = Hidden)
+class Map
+{
+public:
+  using Id = i32;
+  static constexpr i32 LENGTH = 4;
+
+  i32 first() const { return 7; }
+};
+class Hidden : Map
+{
+};
+class Open : public Map
+{
+};
+template<typename C> C::Id first(const C&) { return 1; }
+template<typename C> i32 at(const C&, C::Id id) { return id; }
+template<typename C> i32 inside(const C& c)
+{
+  const typename C::Id id = c.first();
+  i32 list[C::LENGTH] = {id};
+  return list[0];
+}
+i32 main()
+{
+  i32 sum = first(Open()) + at(Open(), 2) + inside(Open());
+  sum += first(Hidden());
+  sum += at(Hidden(), 2);
+  sum += inside(Hidden());
+  return sum;
+}

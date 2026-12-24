@@ -1,0 +1,59 @@
+// spec: an override may return a pointer or a reference to a class derived from the one that the overridden function's result refers to, where that base is accessible in the class that overrides ([class.virtual] 8): private or protected there it is an error, in a class template's instance too
+// factorio: none; until 2026-12-24 each of these compiled, and a call through the base class gave the base that nothing else may name
+// error: override_s_result_through_a_base_its_class_may_not_name_is_error.kpp:29: error: make returns Closed* and overrides Maker::make, which returns Base* (line 20): Base is a base of Closed that is not accessible in OfClosed::make
+// error: override_s_result_through_a_base_its_class_may_not_name_is_error.kpp:30: error: give returns const Closed& and overrides Maker::give, which returns const Base& (line 21): Base is a base of Closed that is not accessible in OfClosed::give
+// error: override_s_result_through_a_base_its_class_may_not_name_is_error.kpp:38: error: make returns Guarded* and overrides Maker::make, which returns Base* (line 20): Base is a base of Guarded that is not accessible in OfGuarded::make
+// error: override_s_result_through_a_base_its_class_may_not_name_is_error.kpp:43: error: make returns Below* and overrides Maker::make, which returns Base* (line 20): Base is a base of Below that is not accessible in OfBelow::make
+// error: override_s_result_through_a_base_its_class_may_not_name_is_error.kpp:49: error: make in Of<Closed> returns Closed* and overrides Maker::make, which returns Base* (line 20): Base is a base of Closed that is not accessible in Of::make
+class Base
+{
+public:
+  virtual ~Base() {}
+};
+class Closed : private Base {};
+class Guarded : protected Base {};
+class Below : public Closed {};
+class Maker
+{
+public:
+  virtual ~Maker() {}
+  virtual Base* make() { return nullptr; }
+  virtual const Base& give() const { return this.base; }
+
+private:
+  Base base;
+};
+class OfClosed : public Maker
+{
+public:
+  virtual Closed* make() override { return nullptr; }
+  virtual const Closed& give() const override { return this.closed; }
+
+private:
+  Closed closed;
+};
+class OfGuarded : public Maker
+{
+public:
+  virtual Guarded* make() override { return nullptr; }
+};
+class OfBelow : public Maker
+{
+public:
+  virtual Below* make() override { return nullptr; }
+};
+template<typename T>
+class Of : public Maker
+{
+public:
+  virtual T* make() override { return nullptr; }
+};
+i32 main()
+{
+  OfClosed closed;
+  OfGuarded guarded;
+  OfBelow below;
+  Of<Closed> instance;
+  Maker* maker = &closed;
+  return maker->make() || guarded.make() || below.make() || instance.make();
+}
