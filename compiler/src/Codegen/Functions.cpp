@@ -6,10 +6,21 @@
 auto codegen::Emitter::functionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> const std::string&
 {
   NameKey key{f, classTy, args.pairs};
-  auto it = functionNames.find(key);
-  if (it == functionNames.end())
-    it = functionNames.emplace(std::move(key), computeFunctionName(f, args, classTy)).first;
-  return it->second;
+  if (auto known = functionNames.find(key); known != functionNames.end())
+    if (known->second.checked == sh.debugGeneration || (args.empty() && (!classTy || classTy->args.empty())))
+      return known->second.name;
+  std::string name = computeFunctionName(f, args, classTy); // (which asks for other names)
+  auto [it, isNew] = functionNames.try_emplace(std::move(key)); // (which takes the key only when it is new)
+  if (!isNew && it->second.name != name)
+  {
+    retiredNames.push_back(functionNames.extract(it));
+    it = functionNames.try_emplace(std::move(key)).first;
+    isNew = true;
+  }
+  if (isNew)
+    it->second.name = std::move(name);
+  it->second.checked = sh.debugGeneration;
+  return it->second.name;
 }
 
 auto codegen::Emitter::withSpecialisationArgs(std::string q, Decl* d) -> std::string

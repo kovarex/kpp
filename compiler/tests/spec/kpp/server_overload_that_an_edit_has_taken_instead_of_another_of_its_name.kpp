@@ -1,0 +1,350 @@
+// spec: two overloads that differ in their requires clause alone have one name in the object files: a function template's, a constructor's,
+// a member function's, one with a static and a class of its own. An edit that has the arguments take the other one, `i32 toText() const`
+// put in Item, has it made in place of the one before. Until 2026-12-23 the program went on with that one, silently wrong code.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", shown(Item()), " ", made(Item()), " ", held(Item()), " ", next(Item()), " ", next(Item()));
+  return 0;
+}
+// expect: 4 5 6 209 210
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: text.kpp
+template<typename T>
+concept Shown = requires (const T& t) { t.toText(); };
+
+template<typename T>
+i32 textOf(const T& t) requires Shown<T> { return t.toText(); }
+template<typename T>
+i32 textOf(const T& t) { return i32(sizeof(t)); }
+
+struct Text
+{
+  template<Shown T>
+  Text(const T& t) : count(t.toText() + 1) {}
+  template<typename T>
+  Text(const T& t) : count(i32(sizeof(t)) + 1) {}
+
+  i32 count;
+};
+
+template<typename T>
+struct Texts
+{
+  i32 of(const T& t) const requires Shown<T> { return t.toText() + 2; }
+  i32 of(const T& t) const { return i32(sizeof(t)) + 2; }
+};
+
+// (each with a static and a class of its own)
+template<typename T>
+i32 nextOf(const T& t) requires Shown<T>
+{
+  static i32 asked = 100;
+  struct Own
+  {
+    i32 get() const { return this.n + 3; }
+
+    i32 n;
+  };
+  return Own(t.toText() + ++asked).get();
+}
+template<typename T>
+i32 nextOf(const T& t)
+{
+  static i32 asked = 200;
+  struct Own
+  {
+    i32 get() const { return i32(this.n) + 4; }
+
+    i64 n;
+  };
+  return Own(i64(sizeof(t)) + ++asked).get();
+}
+//--- file: calls.kpp
+i32 shown(const Item& item) { return textOf(item); }
+i32 made(const Item& item) { return Text(item).count; }
+i32 held(const Item& item) { return Texts<Item>().of(item); }
+i32 next(const Item& item) { return nextOf(item); }
+//--- step: the function that the requirement asks for
+i32 main()
+{
+  std::println("", shown(Item()), " ", made(Item()), " ", held(Item()), " ", next(Item()), " ", next(Item()));
+  return 0;
+}
+// expect: 80 81 82 184 185
+//--- file: item.kpp
+struct Item
+{
+  i32 toText() const { return 80; }
+
+  i32 value = 3;
+};
+//--- file: text.kpp
+template<typename T>
+concept Shown = requires (const T& t) { t.toText(); };
+
+template<typename T>
+i32 textOf(const T& t) requires Shown<T> { return t.toText(); }
+template<typename T>
+i32 textOf(const T& t) { return i32(sizeof(t)); }
+
+struct Text
+{
+  template<Shown T>
+  Text(const T& t) : count(t.toText() + 1) {}
+  template<typename T>
+  Text(const T& t) : count(i32(sizeof(t)) + 1) {}
+
+  i32 count;
+};
+
+template<typename T>
+struct Texts
+{
+  i32 of(const T& t) const requires Shown<T> { return t.toText() + 2; }
+  i32 of(const T& t) const { return i32(sizeof(t)) + 2; }
+};
+
+// (each with a static and a class of its own)
+template<typename T>
+i32 nextOf(const T& t) requires Shown<T>
+{
+  static i32 asked = 100;
+  struct Own
+  {
+    i32 get() const { return this.n + 3; }
+
+    i32 n;
+  };
+  return Own(t.toText() + ++asked).get();
+}
+template<typename T>
+i32 nextOf(const T& t)
+{
+  static i32 asked = 200;
+  struct Own
+  {
+    i32 get() const { return i32(this.n) + 4; }
+
+    i64 n;
+  };
+  return Own(i64(sizeof(t)) + ++asked).get();
+}
+//--- file: calls.kpp
+i32 shown(const Item& item) { return textOf(item); }
+i32 made(const Item& item) { return Text(item).count; }
+i32 held(const Item& item) { return Texts<Item>().of(item); }
+i32 next(const Item& item) { return nextOf(item); }
+//--- step: its body edited
+i32 main()
+{
+  std::println("", shown(Item()), " ", made(Item()), " ", held(Item()), " ", next(Item()), " ", next(Item()));
+  return 0;
+}
+// expect: 90 91 92 194 195
+//--- file: item.kpp
+struct Item
+{
+  i32 toText() const { return 90; }
+
+  i32 value = 3;
+};
+//--- file: text.kpp
+template<typename T>
+concept Shown = requires (const T& t) { t.toText(); };
+
+template<typename T>
+i32 textOf(const T& t) requires Shown<T> { return t.toText(); }
+template<typename T>
+i32 textOf(const T& t) { return i32(sizeof(t)); }
+
+struct Text
+{
+  template<Shown T>
+  Text(const T& t) : count(t.toText() + 1) {}
+  template<typename T>
+  Text(const T& t) : count(i32(sizeof(t)) + 1) {}
+
+  i32 count;
+};
+
+template<typename T>
+struct Texts
+{
+  i32 of(const T& t) const requires Shown<T> { return t.toText() + 2; }
+  i32 of(const T& t) const { return i32(sizeof(t)) + 2; }
+};
+
+// (each with a static and a class of its own)
+template<typename T>
+i32 nextOf(const T& t) requires Shown<T>
+{
+  static i32 asked = 100;
+  struct Own
+  {
+    i32 get() const { return this.n + 3; }
+
+    i32 n;
+  };
+  return Own(t.toText() + ++asked).get();
+}
+template<typename T>
+i32 nextOf(const T& t)
+{
+  static i32 asked = 200;
+  struct Own
+  {
+    i32 get() const { return i32(this.n) + 4; }
+
+    i64 n;
+  };
+  return Own(i64(sizeof(t)) + ++asked).get();
+}
+//--- file: calls.kpp
+i32 shown(const Item& item) { return textOf(item); }
+i32 made(const Item& item) { return Text(item).count; }
+i32 held(const Item& item) { return Texts<Item>().of(item); }
+i32 next(const Item& item) { return nextOf(item); }
+//--- step: as it was
+i32 main()
+{
+  std::println("", shown(Item()), " ", made(Item()), " ", held(Item()), " ", next(Item()), " ", next(Item()));
+  return 0;
+}
+// expect: 4 5 6 209 210
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: text.kpp
+template<typename T>
+concept Shown = requires (const T& t) { t.toText(); };
+
+template<typename T>
+i32 textOf(const T& t) requires Shown<T> { return t.toText(); }
+template<typename T>
+i32 textOf(const T& t) { return i32(sizeof(t)); }
+
+struct Text
+{
+  template<Shown T>
+  Text(const T& t) : count(t.toText() + 1) {}
+  template<typename T>
+  Text(const T& t) : count(i32(sizeof(t)) + 1) {}
+
+  i32 count;
+};
+
+template<typename T>
+struct Texts
+{
+  i32 of(const T& t) const requires Shown<T> { return t.toText() + 2; }
+  i32 of(const T& t) const { return i32(sizeof(t)) + 2; }
+};
+
+// (each with a static and a class of its own)
+template<typename T>
+i32 nextOf(const T& t) requires Shown<T>
+{
+  static i32 asked = 100;
+  struct Own
+  {
+    i32 get() const { return this.n + 3; }
+
+    i32 n;
+  };
+  return Own(t.toText() + ++asked).get();
+}
+template<typename T>
+i32 nextOf(const T& t)
+{
+  static i32 asked = 200;
+  struct Own
+  {
+    i32 get() const { return i32(this.n) + 4; }
+
+    i64 n;
+  };
+  return Own(i64(sizeof(t)) + ++asked).get();
+}
+//--- file: calls.kpp
+i32 shown(const Item& item) { return textOf(item); }
+i32 made(const Item& item) { return Text(item).count; }
+i32 held(const Item& item) { return Texts<Item>().of(item); }
+i32 next(const Item& item) { return nextOf(item); }
+//--- step: the function again
+i32 main()
+{
+  std::println("", shown(Item()), " ", made(Item()), " ", held(Item()), " ", next(Item()), " ", next(Item()));
+  return 0;
+}
+// expect: 70 71 72 174 175
+//--- file: item.kpp
+struct Item
+{
+  i32 toText() const { return 70; }
+
+  i32 value = 3;
+};
+//--- file: text.kpp
+template<typename T>
+concept Shown = requires (const T& t) { t.toText(); };
+
+template<typename T>
+i32 textOf(const T& t) requires Shown<T> { return t.toText(); }
+template<typename T>
+i32 textOf(const T& t) { return i32(sizeof(t)); }
+
+struct Text
+{
+  template<Shown T>
+  Text(const T& t) : count(t.toText() + 1) {}
+  template<typename T>
+  Text(const T& t) : count(i32(sizeof(t)) + 1) {}
+
+  i32 count;
+};
+
+template<typename T>
+struct Texts
+{
+  i32 of(const T& t) const requires Shown<T> { return t.toText() + 2; }
+  i32 of(const T& t) const { return i32(sizeof(t)) + 2; }
+};
+
+// (each with a static and a class of its own)
+template<typename T>
+i32 nextOf(const T& t) requires Shown<T>
+{
+  static i32 asked = 100;
+  struct Own
+  {
+    i32 get() const { return this.n + 3; }
+
+    i32 n;
+  };
+  return Own(t.toText() + ++asked).get();
+}
+template<typename T>
+i32 nextOf(const T& t)
+{
+  static i32 asked = 200;
+  struct Own
+  {
+    i32 get() const { return i32(this.n) + 4; }
+
+    i64 n;
+  };
+  return Own(i64(sizeof(t)) + ++asked).get();
+}
+//--- file: calls.kpp
+i32 shown(const Item& item) { return textOf(item); }
+i32 made(const Item& item) { return Text(item).count; }
+i32 held(const Item& item) { return Texts<Item>().of(item); }
+i32 next(const Item& item) { return nextOf(item); }

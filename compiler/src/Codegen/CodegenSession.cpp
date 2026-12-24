@@ -3488,17 +3488,25 @@ bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functio
 {
   std::unordered_set<const Decl*> asked(functions.begin(), functions.end());
   for (auto& em : session.emitters)
+  {
+    // A conversion operator's own name holds the type it converts to (`operator Held<Bytes<4>>`), and each emitter keeps the names it
+    // worked out (Emitter::qualifiedNames). Until 2026-12-23 the kept one was compared, so a constant in that type edited left every name
+    // as it was: an emitter that had named the operator before wrote it, and called it, by the old name, one that had not by the new
+    // one, and its old code stayed (spec kpp/server_conversion_operator_is_named_by_the_type_an_edit_gave_it).
+    for (const Decl* f : functions)
+      em->qualifiedNames.erase(const_cast<Decl*>(f));
     for (auto& [key, name] : em->functionNames)
       if (asked.count(key.f))
       {
         TemplateArgs args;
         args.pairs = key.args;
-        if (em->computeFunctionName(key.f, args, key.classTy) != name)
+        if (em->computeFunctionName(key.f, args, key.classTy) != name.name)
         {
-          changed = name;
+          changed = name.name;
           return false;
         }
       }
+  }
   return true;
 }
 

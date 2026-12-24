@@ -1,0 +1,183 @@
+// spec: [class.conv.fct] a conversion operator is named by the type it converts to, which an edit of a constant changes: `operator
+// spec: Held<Bytes<4>>` is `operator Held<Bytes<8>>` once SIZE is 8. A thread of code generation kept the name it had worked out before,
+// spec: so the operator was written again under one name and its old code stayed under the other, unused (until 2026-12-23).
+//--- step: the program
+// expect: 4 4
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+//--- file: item.kpp
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+};
+template<i32 N>
+struct Bytes
+{
+  u8 bytes[N] = {};
+};
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+//--- file: cell.kpp
+struct Cell
+{
+  i32 m = 2;
+  operator Held<Bytes<Item::SIZE>>() const { return {}; }
+  i32 size() const { Held<Bytes<Item::SIZE>> h = Held<Bytes<Item::SIZE>>(this); return i32(sizeof(h)); }
+};
+//--- file: first.kpp
+i32 first()
+{
+  Cell cell;
+  return cell.size();
+}
+//--- file: second.kpp
+i32 second()
+{
+  Cell cell;
+  auto held = Held<Bytes<Item::SIZE>>(cell);
+  i32 sum = 0;
+  for (u8 b : held.held.bytes)
+    sum += i32(b) + 1;
+  return sum;
+}
+//--- step: the constant that the type's name holds edited
+// expect: 8 8
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+//--- file: item.kpp
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+};
+template<i32 N>
+struct Bytes
+{
+  u8 bytes[N] = {};
+};
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+//--- file: cell.kpp
+struct Cell
+{
+  i32 m = 2;
+  operator Held<Bytes<Item::SIZE>>() const { return {}; }
+  i32 size() const { Held<Bytes<Item::SIZE>> h = Held<Bytes<Item::SIZE>>(this); return i32(sizeof(h)); }
+};
+//--- file: first.kpp
+i32 first()
+{
+  Cell cell;
+  return cell.size();
+}
+//--- file: second.kpp
+i32 second()
+{
+  Cell cell;
+  auto held = Held<Bytes<Item::SIZE>>(cell);
+  i32 sum = 0;
+  for (u8 b : held.held.bytes)
+    sum += i32(b) + 1;
+  return sum;
+}
+//--- step: back
+// expect: 4 4
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+//--- file: item.kpp
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+};
+template<i32 N>
+struct Bytes
+{
+  u8 bytes[N] = {};
+};
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+//--- file: cell.kpp
+struct Cell
+{
+  i32 m = 2;
+  operator Held<Bytes<Item::SIZE>>() const { return {}; }
+  i32 size() const { Held<Bytes<Item::SIZE>> h = Held<Bytes<Item::SIZE>>(this); return i32(sizeof(h)); }
+};
+//--- file: first.kpp
+i32 first()
+{
+  Cell cell;
+  return cell.size();
+}
+//--- file: second.kpp
+i32 second()
+{
+  Cell cell;
+  auto held = Held<Bytes<Item::SIZE>>(cell);
+  i32 sum = 0;
+  for (u8 b : held.held.bytes)
+    sum += i32(b) + 1;
+  return sum;
+}
+//--- step: a third value
+// expect: 16 16
+i32 main()
+{
+  std::println("", first(), " ", second());
+  return 0;
+}
+//--- file: item.kpp
+struct Item
+{
+  static constexpr i32 SIZE = 16;
+};
+template<i32 N>
+struct Bytes
+{
+  u8 bytes[N] = {};
+};
+template<typename X>
+struct Held
+{
+  X held = {};
+};
+//--- file: cell.kpp
+struct Cell
+{
+  i32 m = 2;
+  operator Held<Bytes<Item::SIZE>>() const { return {}; }
+  i32 size() const { Held<Bytes<Item::SIZE>> h = Held<Bytes<Item::SIZE>>(this); return i32(sizeof(h)); }
+};
+//--- file: first.kpp
+i32 first()
+{
+  Cell cell;
+  return cell.size();
+}
+//--- file: second.kpp
+i32 second()
+{
+  Cell cell;
+  auto held = Held<Bytes<Item::SIZE>>(cell);
+  i32 sum = 0;
+  for (u8 b : held.held.bytes)
+    sum += i32(b) + 1;
+  return sum;
+}

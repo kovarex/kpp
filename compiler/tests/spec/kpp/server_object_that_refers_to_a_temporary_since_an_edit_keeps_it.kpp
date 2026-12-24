@@ -1,0 +1,129 @@
+// spec: [class.temporary] a temporary that a reference member of an object made by a brace list is bound to lives as long as the object,
+// spec: when an edit has made that member a reference too, in a function that the edit did not touch. A thread of code generation kept what
+// spec: it had found before, that such an object refers to nothing: the temporary was destroyed at once, silently (until 2026-12-24).
+// steps: incremental
+// kpp: -j 1
+//--- step: a value
+i32 main()
+{
+  std::println(held(3));
+  return 0;
+}
+// expect: made 4
+// expect: inside 3
+// expect: gone 4
+// expect: 4
+//--- file: held.kpp
+i32 held(i32 level)
+{
+  Holder holder{level, Item(level + 1)};
+  std::println("inside ", holder.count);
+  return holder.item.level;
+}
+//--- file: holder.kpp
+struct Holder
+{
+  i32 count;
+  Item item;
+};
+//--- file: item.kpp
+struct Item
+{
+  Item(i32 level) : level(level) { std::println("made ", level); }
+  ~Item() { std::println("gone ", this.level); }
+
+  i32 level;
+};
+//--- step: a reference to it
+i32 main()
+{
+  std::println(held(3));
+  return 0;
+}
+// expect: made 4
+// expect: inside 3
+// expect: gone 4
+// expect: 4
+//--- file: held.kpp
+i32 held(i32 level)
+{
+  Holder holder{level, Item(level + 1)};
+  std::println("inside ", holder.count);
+  return holder.item.level;
+}
+//--- file: holder.kpp
+struct Holder
+{
+  i32 count;
+  const Item& item;
+};
+//--- file: item.kpp
+struct Item
+{
+  Item(i32 level) : level(level) { std::println("made ", level); }
+  ~Item() { std::println("gone ", this.level); }
+
+  i32 level;
+};
+//--- step: a value again
+i32 main()
+{
+  std::println(held(3));
+  return 0;
+}
+// expect: made 4
+// expect: inside 3
+// expect: gone 4
+// expect: 4
+//--- file: held.kpp
+i32 held(i32 level)
+{
+  Holder holder{level, Item(level + 1)};
+  std::println("inside ", holder.count);
+  return holder.item.level;
+}
+//--- file: holder.kpp
+struct Holder
+{
+  i32 count;
+  Item item;
+};
+//--- file: item.kpp
+struct Item
+{
+  Item(i32 level) : level(level) { std::println("made ", level); }
+  ~Item() { std::println("gone ", this.level); }
+
+  i32 level;
+};
+//--- step: a reference again
+i32 main()
+{
+  std::println(held(3));
+  return 0;
+}
+// expect: made 4
+// expect: inside 3
+// expect: gone 4
+// expect: 4
+//--- file: held.kpp
+i32 held(i32 level)
+{
+  Holder holder{level, Item(level + 1)};
+  std::println("inside ", holder.count);
+  return holder.item.level;
+}
+//--- file: holder.kpp
+struct Holder
+{
+  i32 count;
+  const Item& item;
+};
+//--- file: item.kpp
+struct Item
+{
+  Item(i32 level) : level(level) { std::println("made ", level); }
+  ~Item() { std::println("gone ", this.level); }
+
+  i32 level;
+};

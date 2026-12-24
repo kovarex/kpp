@@ -1004,6 +1004,9 @@ auto codegen::Emitter::forgetLayoutAnswers() -> void
   destructionCallCounts.clear();
   memberwiseCallCounts.clear();
   objectCopies.clear();
+  objectsFrom.clear();
+  referencesFrom.clear();
+  bindingCache.clear();
   boxedAlternatives.clear();
   throwingDestructionCache.clear();
   bitwiseRelocation.clear();
@@ -1021,11 +1024,26 @@ auto codegen::Emitter::forgetDeclarationAnswers() -> void
   // (kpp/server_pointer_to_a_member_function_follows_a_member_added_to_an_empty_base); an object whose member was made a
   // pointer to a data member was zeroed without its -1
   // (kpp/server_zeroed_object_holding_a_pointer_to_a_data_member_follows_its_member_s_type).
+  // And until 2026-12-23 which alternatives of a typed union are boxed, the definitions that a type's values need, and the
+  // enumerators' values. And until 2026-12-24 what makes an object of another class's object or what a reference is bound to for it,
+  // and whether an object may refer to temporaries that live as long as it: `Holder holder{level, Item(level + 1)};` destroyed the Item
+  // at once, SILENT, after an edit had made Holder's item a reference (spec
+  // kpp/server_object_that_refers_to_a_temporary_since_an_edit_keeps_it).
   constructors.clear();
   dataMemberPointerHolders.clear();
   baseAtOffsetCache.clear();
   objectCopies.clear();
+  objectsFrom.clear();
+  referencesFrom.clear();
+  bindingCache.clear();
+  bindingPending.clear(); // (this and the next three: an emission that failed may have left them)
+  bindingGuessed = false;
+  inheritedChoice = {};
+  conversionChoice = {};
   boxedAlternatives.clear();
+  definitionsCache.clear();
+  enumeratorValues.clear();
+  instanceEnumerators.clear();
 }
 
 auto codegen::Emitter::noteLayout(const Ty* classTy) -> void

@@ -22,9 +22,21 @@
         return h;
       }
     };
-    // Never erased, cleared or rewritten: usedFunctions' keys are views of its values. Its keys' declarations stay allocated
+    // Its values stay where they are: usedFunctions' keys are views of them. Its keys' declarations stay allocated
     // while the session lives (nothing of a kept build is freed), so no address is reused under a cached name.
-    std::unordered_map<NameKey, std::string, NameKeyHash> functionNames;
+    // An instance's is worked out again by each edit's build that asks for it (checked: the Shared::debugGeneration of the last
+    // time), as an edit can give its member another parameter type (`take(const Held<typename Pick<HIDES<T>>::Type>& held)`); one that
+    // changed is kept aside. Until 2026-12-23 an emitter that had the name from an earlier build went on with it, and the program had the
+    // function under both names (--verify-incremental: "what it wrote differs"; spec
+    // kpp/server_member_of_an_instance_given_another_parameter_type_is_named_anew).
+    struct FunctionName
+    {
+      std::string name;
+      uint32_t checked = 0;
+    };
+    using FunctionNames = std::unordered_map<NameKey, FunctionName, NameKeyHash>;
+    FunctionNames functionNames;
+    std::vector<FunctionNames::node_type> retiredNames;
 
     const std::string& functionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
 

@@ -1,0 +1,220 @@
+// spec: a member function of a class template's instance goes by its new parameter type, when an edit gives it another through the template's argument, and by the old one again after the next
+// steps: incremental
+// Until 2026-12-23 the code generator could go on with the name that it had made for the old type, beside the new one
+// (--verify-incremental: "what it wrote differs").
+//--- step: the program
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Cell
+{
+  i32 size = 0;
+
+  Cell(typename Pick<HIDES<T>>::Type n)
+  {
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      this.size += i32(n);
+  }
+  i32 take(typename Pick<HIDES<T>>::Type n) const
+  {
+    i32 result = 0;
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      result += i32(n) + this.size;
+    return result;
+  }
+};
+i32 main()
+{
+  Cell<Item> cell(1);
+  std::println("", cell.size, " ", cell.take(2), " ", other(cell), " ", another());
+  return 0;
+}
+// expect: 4 24 284 36
+//--- file: other.kpp
+i32 other(const Cell<Item>& cell)
+{
+  return cell.take(3) * 10 + Cell<Item>(1).size;
+}
+//--- file: another.kpp
+i32 another()
+{
+  Cell<Item> cell(2);
+  return cell.take(1);
+}
+//--- step: a function put in
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Cell
+{
+  i32 size = 0;
+
+  Cell(typename Pick<HIDES<T>>::Type n)
+  {
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      this.size += i32(n);
+  }
+  i32 take(typename Pick<HIDES<T>>::Type n) const
+  {
+    i32 result = 0;
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      result += i32(n) + this.size;
+    return result;
+  }
+};
+i32 main()
+{
+  Cell<Item> cell(1);
+  std::println("", cell.size, " ", cell.take(2), " ", other(cell), " ", another());
+  return 0;
+}
+// expect: 8 80 888 136
+//--- file: other.kpp
+i32 other(const Cell<Item>& cell)
+{
+  return cell.take(3) * 10 + Cell<Item>(1).size;
+}
+//--- file: another.kpp
+i32 another()
+{
+  Cell<Item> cell(2);
+  return cell.take(1);
+}
+//--- step: taken out
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Cell
+{
+  i32 size = 0;
+
+  Cell(typename Pick<HIDES<T>>::Type n)
+  {
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      this.size += i32(n);
+  }
+  i32 take(typename Pick<HIDES<T>>::Type n) const
+  {
+    i32 result = 0;
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      result += i32(n) + this.size;
+    return result;
+  }
+};
+i32 main()
+{
+  Cell<Item> cell(1);
+  std::println("", cell.size, " ", cell.take(2), " ", other(cell), " ", another());
+  return 0;
+}
+// expect: 4 24 284 36
+//--- file: other.kpp
+i32 other(const Cell<Item>& cell)
+{
+  return cell.take(3) * 10 + Cell<Item>(1).size;
+}
+//--- file: another.kpp
+i32 another()
+{
+  Cell<Item> cell(2);
+  return cell.take(1);
+}
+//--- step: put in again
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+constexpr bool HIDES = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Cell
+{
+  i32 size = 0;
+
+  Cell(typename Pick<HIDES<T>>::Type n)
+  {
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      this.size += i32(n);
+  }
+  i32 take(typename Pick<HIDES<T>>::Type n) const
+  {
+    i32 result = 0;
+    for (i32 i = 0; i < i32(sizeof(n)); ++i)
+      result += i32(n) + this.size;
+    return result;
+  }
+};
+i32 main()
+{
+  Cell<Item> cell(1);
+  std::println("", cell.size, " ", cell.take(2), " ", other(cell), " ", another());
+  return 0;
+}
+// expect: 8 80 888 136
+//--- file: other.kpp
+i32 other(const Cell<Item>& cell)
+{
+  return cell.take(3) * 10 + Cell<Item>(1).size;
+}
+//--- file: another.kpp
+i32 another()
+{
+  Cell<Item> cell(2);
+  return cell.take(1);
+}
