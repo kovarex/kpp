@@ -93,9 +93,9 @@ struct Array
   {
     for (ContainerSize i = 0; i < N; ++i)
     {
-      T held = move(this.items[i]);
-      this.items[i] = move(other.items[i]);
-      other.items[i] = move(held);
+      T held = std::move(this.items[i]);
+      this.items[i] = std::move(other.items[i]);
+      other.items[i] = std::move(held);
     }
   }
 };
@@ -115,7 +115,7 @@ bool operator==(const Array<T, N>& a, const Array<T, N>& b)
 }
 
 template<typename T, ContainerSize N>
-strong_ordering operator<=>(const Array<T, N>& a, const Array<T, N>& b) { return lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
+strong_ordering operator<=>(const Array<T, N>& a, const Array<T, N>& b) { return std::lexicographicalCompareThreeWay(a.begin(), a.end(), b.begin(), b.end()); }
 
 // An Array of no elements (std::array<T, 0>, as the noise expressions' constant arrays of
 // operations without constants): no storage, so T needs no constructor; begin() == end(), at()
@@ -182,7 +182,7 @@ template<typename T, ContainerSize N>
 Array<RemoveConst<T>, N> toArray(T (&source)[N])
 {
   if constexpr (!toArrayAssigns<RemoveConst<T>>)
-    return toArrayCopied(source, MakeIndexSequence<i32(N)>{});
+    return std::toArrayCopied(source, MakeIndexSequence<i32(N)>{});
   Array<RemoveConst<T>, N> result;
   for (ContainerSize i = 0; i < N; ++i)
     result[i] = source[i];
@@ -193,10 +193,10 @@ template<typename T, ContainerSize N>
 Array<T, N> toArray(T (&&source)[N])
 {
   if constexpr (!toArrayAssigns<T>)
-    return toArrayMoved(source, MakeIndexSequence<i32(N)>{});
+    return std::toArrayMoved(source, MakeIndexSequence<i32(N)>{});
   Array<T, N> result;
   for (ContainerSize i = 0; i < N; ++i)
-    result[i] = move(source[i]);
+    result[i] = std::move(source[i]);
   return result;
 }
 
@@ -205,7 +205,7 @@ constexpr bool toArrayAssigns = isTriviallyDefaultConstructible<T> && isTriviall
 template<typename T, ContainerSize N, i32... I>
 Array<RemoveConst<T>, N> toArrayCopied(T (&source)[N], IndexSequence<I...>) { return Array<RemoveConst<T>, N>{{source[I]...}}; }
 template<typename T, ContainerSize N, i32... I>
-Array<T, N> toArrayMoved(T (&source)[N], IndexSequence<I...>) { return Array<T, N>{{move(source[I])...}}; }
+Array<T, N> toArrayMoved(T (&source)[N], IndexSequence<I...>) { return Array<T, N>{{std::move(source[I])...}}; }
 
 // The extent of a Span whose length is known only when the program runs (std::dynamic_extent).
 constexpr ContainerSize dynamicExtent = ContainerSize(-1);

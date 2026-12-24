@@ -61,7 +61,7 @@ public:
     // (A Function cannot be used in a constant evaluation yet; one would read the bytes as the lambda's own type.)
     if constexpr (sizeof(F) <= This::capacity && alignof(F) <= alignof(void*) && isNothrowMoveConstructible<F>)
     {
-      ::new ((void*)&this.storage) F(move(callable));
+      ::new ((void*)&this.storage) F(std::move(callable));
       this.invoke = &FunctionImpl<R, Args...>::callInPlace<F>;
       if constexpr (!(isTriviallyCopyConstructible<F> && isTriviallyMoveConstructible<F> && isTriviallyDestructible<F>))
         this.operations = &FunctionInPlace<F>::operations;
@@ -77,7 +77,7 @@ public:
     }
     else
     {
-      this.storage[0] = new F(move(callable));
+      this.storage[0] = new F(std::move(callable));
       this.operations = &FunctionOnHeap<F>::operations;
     }
     this.invoke = &FunctionImpl<R, Args...>::callOnHeap<F>;
@@ -130,7 +130,7 @@ public:
   {
     if (!this.invoke)
       throw BadFunctionCall();
-    return this.invoke((void*)&this.storage, forward<Args>(args)...);
+    return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
   }
 
   // Empty first, then the callable destroyed: a callable whose destruction reaches this Function finds it empty.
@@ -158,9 +158,9 @@ public:
 
   // The call of a callable of type F held in the storage or on the heap, taken by address in the constructor.
   template<typename F>
-  static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(forward<Args>(args)...); }
+  static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(std::forward<Args>(args)...); }
   template<typename F>
-  static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(forward<Args>(args)...); }
+  static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(std::forward<Args>(args)...); }
 };
 
 // The operations of a callable of type F held in a Function's storage: copied, moved and destroyed by its own
@@ -179,7 +179,7 @@ struct FunctionInPlace
 
   static void relocate(void* from, void* to) noexcept
   {
-    ::new (to) F(move(*(F*)from));
+    ::new (to) F(std::move(*(F*)from));
     ((F*)from)->~F();
   }
 
@@ -243,7 +243,7 @@ public:
   template<typename... CallArgs>
   decltype(auto) operator()(CallArgs&&... args) const
   {
-    return (*this.pointer)(forward<CallArgs>(args)...);
+    return (*this.pointer)(std::forward<CallArgs>(args)...);
   }
 };
 
@@ -274,9 +274,9 @@ template<typename F, typename... Args> requires isInvocable<F, Args...>
 decltype(auto) invoke(F&& f, Args&&... args)
 {
   if constexpr (isMemberPointer<Decay<F>>)
-    return invokeMember(f, forward<Args>(args)...);
+    return std::invokeMember(f, std::forward<Args>(args)...);
   else
-    return forward<F>(f)(forward<Args>(args)...);
+    return std::forward<F>(f)(std::forward<Args>(args)...);
 }
 
 template<typename M, typename T, typename... Args>
@@ -286,20 +286,20 @@ decltype(auto) invokeMember(M member, T&& object, Args&&... args)
   if constexpr (isMemberFunctionPointer<M>)
   {
     if constexpr (isBaseOf<Class, Decay<T>>)
-      return (forward<T>(object).*member)(forward<Args>(args)...);
+      return (std::forward<T>(object).*member)(std::forward<Args>(args)...);
     else if constexpr (IsReferenceWrapper<Decay<T>>::value)
-      return (object.get().*member)(forward<Args>(args)...);
+      return (object.get().*member)(std::forward<Args>(args)...);
     else
-      return ((*forward<T>(object)).*member)(forward<Args>(args)...);
+      return ((*std::forward<T>(object)).*member)(std::forward<Args>(args)...);
   }
   else
   {
     if constexpr (isBaseOf<Class, Decay<T>>)
-      return (forward<T>(object).*member);
+      return (std::forward<T>(object).*member);
     else if constexpr (IsReferenceWrapper<Decay<T>>::value)
       return (object.get().*member);
     else
-      return ((*forward<T>(object)).*member);
+      return ((*std::forward<T>(object)).*member);
   }
 }
 
@@ -355,7 +355,7 @@ constexpr bool invokesToWithoutThrowing()
   else if constexpr (isVoid<R>)
     return isNothrowInvocable<F, Args...>;
   else
-    return isNothrowInvocable<F, Args...> && noexcept(takeNoexcept<R>(invokeResultOf<F, Args...>()));
+    return isNothrowInvocable<F, Args...> && noexcept(std::takeNoexcept<R>(invokeResultOf<F, Args...>()));
 }
 
 template<typename R, typename F, typename... Args>
@@ -371,18 +371,18 @@ class NotFn
   F f;
 
 public:
-  NotFn(F f) : f(move(f)) {}
+  NotFn(F f) : f(std::move(f)) {}
 
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) & { return !invoke(this.f, forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) & { return !std::invoke(this.f, std::forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) const& { return !invoke(this.f, forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) const& { return !std::invoke(this.f, std::forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) && { return !invoke(move(this.f), forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) && { return !std::invoke(std::move(this.f), std::forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) const&& { return !invoke(move(this.f), forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) const&& { return !std::invoke(std::move(this.f), std::forward<Args>(args)...); }
 };
 
 // The negation of f (std::not_fn): a NotFn holding a copy of f, moved from an rvalue.
 template<typename F>
-NotFn<Decay<F>> notFn(F&& f) { return NotFn<Decay<F>>(forward<F>(f)); }
+NotFn<Decay<F>> notFn(F&& f) { return NotFn<Decay<F>>(std::forward<F>(f)); }

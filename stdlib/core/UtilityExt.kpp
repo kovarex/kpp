@@ -17,7 +17,7 @@ T* launder(T* p) noexcept { return p; }
 template<typename T>
 constexpr Conditional<!isNothrowMoveConstructible<T> && isCopyConstructible<T>, const T&, T&&> moveIfNoexcept(T& value) noexcept
 {
-  return move(value);
+  return std::move(value);
 }
 
 // std::assume_aligned: the pointer as it is, whose address the program says is a multiple of N (kpp's optimizer makes no
@@ -37,7 +37,7 @@ auto toAddress(const P& ptr)
   if constexpr (isPointer<P>)
     return ptr;
   else
-    return toAddress(ptr.operator->());
+    return std::toAddress(ptr.operator->());
 }
 
 // mem_fn: wraps a member function pointer into a callable object.

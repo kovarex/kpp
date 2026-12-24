@@ -147,7 +147,7 @@ namespace platform
       copies->first = kept;
     }
     if (kept->value != value)
-      kept->value = move(value);
+      kept->value = std::move(value);
     return kept->value.data();
   }
 

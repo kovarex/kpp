@@ -1513,7 +1513,7 @@ std::FunctionImpl: invoke, storage (3)
 calls deeper than depth 2, not followed (3)
 calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
   std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:99: this.operations->destroy(&this.storage);
 
 > effects Depot::paint
@@ -1729,7 +1729,7 @@ Factory::run calls 8 functions at 8 places in its own code (a virtual call: ever
 calls deeper than depth 1, not followed (8)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
 
 > path Factory::run showAlert
 Factory::run reaches showAlert through 3 calls, a shortest chain (calls at: the line of the next call):
@@ -1780,7 +1780,7 @@ Factory::run calls 7 functions in its own code (a virtual call: the overrides of
 calls deeper than depth 1, not followed (5)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
 
 > callees Factory::run --types Miner --types-under Machine,Tank
 Factory::run calls 6 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
@@ -1793,7 +1793,7 @@ Factory::run calls 6 functions in its own code (a virtual call: the overrides of
 calls deeper than depth 1, not followed (2)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
 
 > callees Machine::stop --types Tank
 Machine::stop calls 0 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
@@ -2183,7 +2183,7 @@ Factory::run calls 6 functions in its own code (a virtual call: every override; 
 calls deeper than depth 1, not followed (2)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
 note: `Factory::run -> Machine::update = Miner`: 2 calls kept to its classes
 
 > reach Factory::run --lambdas --cut-file edits/cuts.txt --cut "std::*"
@@ -2225,7 +2225,7 @@ Factory::run calls 7 functions in its own code (a virtual call: every override; 
 calls deeper than depth 1, not followed (5)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);
 note: no call reached is one of `Factory::watch -> showAlert`: the rule left nothing out
 note: no call reached is one of `Factory::run -> Machine::work = Miner`: the rule left nothing out
 
@@ -2257,16 +2257,16 @@ typesAt: a caller, a virtual function and its receivers' classes, `Inserter::upd
 {"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"std::Vector::begin()","how":"call","instance":"T = Item","file":"src/Reached.kpp","line":58,"column":60,"depth":1,"receiverClass":"std::Vector","object":"items","root":"parameter"}
 {"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"std::Vector::end()","how":"call","instance":"T = Item","file":"src/Reached.kpp","line":58,"column":75,"depth":1,"receiverClass":"std::Vector","object":"items","root":"parameter"}
 {"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"byName(const Item&, const Item&)","how":"named","file":"src/Reached.kpp","line":58,"column":82,"depth":1}
-{"record":"call","from":"std::sort(It, It, F)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":690,"column":3,"depth":2}
-{"record":"call","from":"std::sort(It, It, F)","to":"std::insertionSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":691,"column":3,"depth":2}
+{"record":"call","from":"std::sort(It, It, F)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":690,"column":8,"depth":2}
+{"record":"call","from":"std::sort(It, It, F)","to":"std::insertionSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":691,"column":8,"depth":2}
 {"record":"call","from":"byName(const Item&, const Item&)","to":"std::String::operator<(const S&) const","how":"operator","instance":"S = std::String","file":"src/Reached.kpp","line":56,"column":59,"depth":2,"receiverClass":"std::String","object":"a.name","root":"parameter"}
-{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::heapSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":709,"column":7,"depth":3}
-{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::moveMedianToFirst(It, It, It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":713,"column":5,"depth":3}
-{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::partitionAroundFirst(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":714,"column":14,"depth":3}
-{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":715,"column":5,"depth":3}
-{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":15,"depth":3}
-{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":777,"column":15,"depth":3}
-{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":780,"column":13,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::heapSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":709,"column":12,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::moveMedianToFirst(It, It, It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":713,"column":10,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::partitionAroundFirst(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":714,"column":19,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":715,"column":10,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":20,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":777,"column":20,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":780,"column":18,"depth":3}
 {"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::String(std::String&&)","how":"construction","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":5,"depth":3,"receiverClass":"std::String"}
 {"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::operator=(std::String&&)","how":"operator","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":777,"column":13,"depth":3,"receiverClass":"std::String"}
 {"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::operator=(std::String&&)","how":"operator","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":780,"column":11,"depth":3,"receiverClass":"std::String"}

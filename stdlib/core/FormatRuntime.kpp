@@ -140,7 +140,7 @@ It formatRuntimeTo(It out, StringView pattern, const Values&... values)
                 "formatRuntimeTo: a value whose type has no text is no argument of a run-time format");
   if constexpr (!(IsFormatArgument<Values>::value && ...))
     return out;
-  String written = formatRuntime(pattern, values...);
+  String written = std::formatRuntime(pattern, values...);
   for (char c : written)
   {
     *out = c;
@@ -705,7 +705,7 @@ private void appendDecimal(String& out, const DecimalDigits& d, const FieldSpecs
 // hexadecimal digits half up, trailing zeros removed.
 private String hexFloatText(f64 value, const FieldSpecs& specs)
 {
-  u64 bits = bitCast<u64>(value);
+  u64 bits = std::bitCast<u64>(value);
   u64 fraction = bits & ((1ull << 52) - 1);
   i32 biased = i32((bits >> 52) & 0x7ff);
   if (biased == 0)

@@ -196,7 +196,7 @@ u64 uniformUpTo(Engine& engine, u64 top)
   u64 perCall = span + 1;
   while (true)
   {
-    u64 high = perCall * uniformUpTo(engine, top / perCall);
+    u64 high = perCall * std::uniformUpTo(engine, top / perCall);
     u64 result = high + ((u64)engine() - low);
     if (result <= top && result >= high)
       return result;
@@ -219,7 +219,7 @@ public:
   IntType operator()(Engine& engine)
   {
     // In u64, where the difference cannot wrap.
-    return (IntType)((u64)this.low + uniformUpTo(engine, (u64)this.high - (u64)this.low));
+    return (IntType)((u64)this.low + std::uniformUpTo(engine, (u64)this.high - (u64)this.low));
   }
 
   IntType a() const { return this.low; }
@@ -269,7 +269,7 @@ public:
   template<typename Engine>
   Real operator()(Engine& engine)
   {
-    Real result = generateCanonical<Real, Limits<Real>::digits>(engine) * (this.high - this.low) + this.low;
+    Real result = std::generateCanonical<Real, Limits<Real>::digits>(engine) * (this.high - this.low) + this.low;
     // (the rounding of a number close to b is b)
     return result < this.high || this.high <= this.low ? result : Real(isSame<Real, f32> ? nextafterf(this.high, this.low) : nextafter(this.high, this.low));
   }
@@ -310,8 +310,8 @@ public:
     Real square;
     do
     {
-      x = Real(2) * generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
-      y = Real(2) * generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
+      x = Real(2) * std::generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
+      y = Real(2) * std::generateCanonical<Real, Limits<Real>::digits>(engine) - Real(1);
       square = x * x + y * y;
     } while (square > Real(1) || square == Real(0));
     Real factor = sqrt(Real(-2) * log(square) / square);
@@ -340,7 +340,7 @@ public:
   BernoulliDistribution(f64 probability) : probability(probability) {}
 
   template<typename Engine>
-  bool operator()(Engine& engine) { return generateCanonical<f64, 53>(engine) < this.probability; }
+  bool operator()(Engine& engine) { return std::generateCanonical<f64, 53>(engine) < this.probability; }
 
   f64 p() const { return this.probability; }
   bool min() const { return false; }
@@ -357,7 +357,7 @@ void shuffle(It first, It last, G&& g)
   {
     i64 j = UniformIntDistribution<i64>(0, i)(g);
     if (j != i)
-      iterSwap(first + i, first + j);
+      std::iterSwap(first + i, first + j);
   }
 }
 
@@ -370,7 +370,7 @@ OutIt sample(InIt first, InIt last, OutIt out, i64 n, G&& g)
 {
   if constexpr (isBaseOf<ForwardIteratorTag, typename IteratorTraits<InIt>::iterator_category>)
   {
-    i64 remaining = (i64)distance(first, last);
+    i64 remaining = (i64)std::distance(first, last);
     i64 needed = n < remaining ? n : remaining;
     for (; needed > 0; ++first, --remaining)
       if (UniformIntDistribution<i64>(0, remaining - 1)(g) < needed)

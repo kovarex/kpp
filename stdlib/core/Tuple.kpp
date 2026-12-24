@@ -32,7 +32,7 @@ struct TupleLeaf
 
   TupleLeaf() : value() {}
   template<typename U> requires (!isSame<RemoveCvRef<U>, TupleLeaf<I, T>>)
-  TupleLeaf(U&& v) : value(forward<U>(v)) {}
+  TupleLeaf(U&& v) : value(std::forward<U>(v)) {}
 };
 
 template<typename... T>
@@ -68,7 +68,7 @@ struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
   // (`Tuple<String, UniquePtr<Sprite>>("name", move(sprite))`).
   template<typename UH, typename... UT>
     requires (sizeof...(UT) == sizeof...(T) && !isSame<RemoveCvRef<UH>, Tuple<H, T...>> && isConstructible<H, UH&&>)
-  implicit Tuple(UH&& head, UT&&... tail) : Leaf(forward<UH>(head)), Rest(forward<UT>(tail)...)
+  implicit Tuple(UH&& head, UT&&... tail) : Leaf(std::forward<UH>(head)), Rest(std::forward<UT>(tail)...)
   {
   }
 
@@ -89,7 +89,7 @@ struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
   template<typename U1, typename U2> requires (sizeof...(T) == 1)
   implicit Tuple(const Pair<U1, U2>& pair) : Leaf(pair.first), Rest(pair.second) {}
   template<typename U1, typename U2> requires (sizeof...(T) == 1)
-  implicit Tuple(Pair<U1, U2>&& pair) : Leaf(forward<U1>(pair.first)), Rest(forward<U2>(pair.second)) {}
+  implicit Tuple(Pair<U1, U2>&& pair) : Leaf(std::forward<U1>(pair.first)), Rest(std::forward<U2>(pair.second)) {}
   Tuple(const Tuple<H, T...>& other) = default;
   Tuple(Tuple<H, T...>&& other) = default;
 
@@ -167,8 +167,8 @@ struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
   template<typename U1, typename U2> requires (sizeof...(T) == 1)
   Tuple<H, T...>& operator=(Pair<U1, U2>&& pair)
   {
-    static_cast<Leaf&>(this).value = forward<U1>(pair.first);
-    static_cast<Rest&>(this).template get<0>() = forward<U2>(pair.second);
+    static_cast<Leaf&>(this).value = std::forward<U1>(pair.first);
+    static_cast<Rest&>(this).template get<0>() = std::forward<U2>(pair.second);
     return this;
   }
 
@@ -180,7 +180,7 @@ struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
 
   strong_ordering operator<=>(const Tuple<H, T...>& other) const
   {
-    strong_ordering order = synthThreeWay(this.template get<0>(), other.template get<0>());
+    strong_ordering order = std::synthThreeWay(this.template get<0>(), other.template get<0>());
     return order != 0 ? order : static_cast<const Rest&>(this) <=> static_cast<const Rest&>(other);
   }
 };
@@ -233,19 +233,19 @@ struct TypeIndex<T, H, Rest...> { static constexpr i32 value = isSame<T, H> ? 0 
 template<typename T, typename... Types> requires (TypeCount<T, Types...>::value == 1)
 decltype(auto) get(Tuple<Types...>& t)
 {
-  return get<TypeIndex<T, Types...>::value>(t);
+  return std::get<TypeIndex<T, Types...>::value>(t);
 }
 
 template<typename T, typename... Types> requires (TypeCount<T, Types...>::value == 1)
 decltype(auto) get(const Tuple<Types...>& t)
 {
-  return get<TypeIndex<T, Types...>::value>(t);
+  return std::get<TypeIndex<T, Types...>::value>(t);
 }
 
 template<typename T, typename... Types> requires (TypeCount<T, Types...>::value == 1)
 decltype(auto) get(Tuple<Types...>&& t)
 {
-  return get<TypeIndex<T, Types...>::value>(move(t));
+  return std::get<TypeIndex<T, Types...>::value>(std::move(t));
 }
 
 // A Tuple of the values, each moved in when it is an rvalue (std::make_tuple): of their types
@@ -254,7 +254,7 @@ decltype(auto) get(Tuple<Types...>&& t)
 template<typename... Args>
 Tuple<UnwrapRefDecay<Args>...> makeTuple(Args&&... args)
 {
-  return Tuple<UnwrapRefDecay<Args>...>(forward<Args>(args)...);
+  return Tuple<UnwrapRefDecay<Args>...>(std::forward<Args>(args)...);
 }
 
 // A Tuple of references to the variables (std::tie): `tie(speed, force) = calculate(...)` assigns
@@ -280,7 +280,7 @@ const Ignore ignore;
 template<typename... Args>
 Tuple<Args&&...> forwardAsTuple(Args&&... args)
 {
-  return Tuple<Args&&...>(forward<Args>(args)...);
+  return Tuple<Args&&...>(std::forward<Args>(args)...);
 }
 
 // The indices of the elements of the tuple-like T (a reference to one too), MakeIndexSequence<tupleSize<T>>.
@@ -292,13 +292,13 @@ using TupleIndices = MakeIndexSequence<tupleSize<RemoveReference<T>>>;
 template<typename F, typename T>
 decltype(auto) apply(F&& f, T&& t)
 {
-  return applyIndexed(forward<F>(f), forward<T>(t), TupleIndices<T>{});
+  return std::applyIndexed(std::forward<F>(f), std::forward<T>(t), TupleIndices<T>{});
 }
 
 template<typename F, typename T, i32... I>
 decltype(auto) applyIndexed(F&& f, T&& t, IndexSequence<I...>)
 {
-  return invoke(forward<F>(f), get<I>(forward<T>(t))...);
+  return std::invoke(std::forward<F>(f), std::get<I>(std::forward<T>(t))...);
 }
 
 // The Tuple of the element types of the tuple-like E, in order.
@@ -329,7 +329,7 @@ template<typename T, typename... Ts>
 TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...> tupleCat(T&& t, Ts&&... ts)
 {
   using R = TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...>;
-  return tupleCatGather<R>(tupleCatRefs(forward<T>(t), TupleIndices<T>{}), forward<Ts>(ts)...);
+  return std::tupleCatGather<R>(std::tupleCatRefs(std::forward<T>(t), TupleIndices<T>{}), std::forward<Ts>(ts)...);
 }
 
 Tuple<> tupleCat() { return Tuple<>(); }
@@ -337,32 +337,32 @@ Tuple<> tupleCat() { return Tuple<>(); }
 template<typename T, i32... J>
 auto tupleCatRefs(T&& t, IndexSequence<J...>)
 {
-  return forwardAsTuple(get<J>(forward<T>(t))...);
+  return std::forwardAsTuple(std::get<J>(std::forward<T>(t))...);
 }
 
 template<typename R, typename... Refs>
 R tupleCatGather(Tuple<Refs...>&& refs)
 {
-  return tupleCatMake<R>(move(refs), IndexSequenceFor<Refs...>{});
+  return std::tupleCatMake<R>(std::move(refs), IndexSequenceFor<Refs...>{});
 }
 
 template<typename R, typename... Refs, typename T, typename... Rest>
 R tupleCatGather(Tuple<Refs...>&& refs, T&& t, Rest&&... rest)
 {
-  return tupleCatGather<R>(tupleCatAppend(move(refs), IndexSequenceFor<Refs...>{}, forward<T>(t), TupleIndices<T>{}),
-                           forward<Rest>(rest)...);
+  return std::tupleCatGather<R>(std::tupleCatAppend(std::move(refs), IndexSequenceFor<Refs...>{}, std::forward<T>(t), TupleIndices<T>{}),
+                                std::forward<Rest>(rest)...);
 }
 
 template<typename... Refs, i32... I, typename T, i32... J>
 auto tupleCatAppend(Tuple<Refs...>&& refs, IndexSequence<I...>, T&& t, IndexSequence<J...>)
 {
-  return forwardAsTuple(get<I>(move(refs))..., get<J>(forward<T>(t))...);
+  return std::forwardAsTuple(std::get<I>(std::move(refs))..., std::get<J>(std::forward<T>(t))...);
 }
 
 template<typename R, typename... Refs, i32... I>
 R tupleCatMake(Tuple<Refs...>&& refs, IndexSequence<I...>)
 {
-  return R(get<I>(move(refs))...);
+  return R(std::get<I>(std::move(refs))...);
 }
 
 // Array is tuple-like too (std::array): `auto [x, y] = array`, tupleSize<Array<T, N>>.
@@ -375,7 +375,7 @@ T& get(Array<T, N>& a) { return a[I]; }
 template<i32 I, typename T, ContainerSize N> requires (I >= 0 && I < N)
 const T& get(const Array<T, N>& a) { return a[I]; }
 template<i32 I, typename T, ContainerSize N> requires (I >= 0 && I < N)
-T&& get(Array<T, N>&& a) { return move(a[I]); }
+T&& get(Array<T, N>&& a) { return std::move(a[I]); }
 
 // Pair's members by index or by type (std::get on a pair): of a const pair, a const one, but a reference member is the
 // reference it is, as an element of a Tuple (`const auto [i, node] = Pair<i32, Node&>(...)` binds node to a Node&).
@@ -401,9 +401,9 @@ template<i32 I, typename A, typename B> requires (I == 0 || I == 1)
 auto&& get(Pair<A, B>&& p)
 {
   if constexpr (I == 0)
-    return forward<A>(p.first);
+    return std::forward<A>(p.first);
   else
-    return forward<B>(p.second);
+    return std::forward<B>(p.second);
 }
 
 // Pair is tuple-like, as std::pair: two elements, first and second.
@@ -437,9 +437,9 @@ template<typename T, typename A, typename B> requires (isSame<T, A> != isSame<T,
 T&& get(Pair<A, B>&& p)
 {
   if constexpr (isSame<T, A>)
-    return forward<A>(p.first);
+    return std::forward<A>(p.first);
   else
-    return forward<B>(p.second);
+    return std::forward<B>(p.second);
 }
 
 // A sequence of int constants as a type (std::integer_sequence of int): `IndexSequence<0, 1, 2>`;

@@ -24,7 +24,7 @@ auto& variantPlace(Storage& storage) noexcept
   if constexpr (I == 0)
     return storage.first;
   else
-    return variantPlace<I - 1>(storage.rest);
+    return std::variantPlace<I - 1>(storage.rest);
 }
 
 // The alternative of Ts that a value of type T sets, by its index: the one whose type is T's without its reference and
@@ -86,14 +86,14 @@ public:
   Variant(Variant<Ts...>&& other) noexcept((isNothrowMoveConstructible<Ts> && ...))
     requires (!(isTriviallyMoveConstructible<Ts> && ...) && (isMoveConstructible<Ts> && ...))
   {
-    this.buildAs(move(other), Indices());
+    this.buildAs(std::move(other), Indices());
   }
 
   // From a value of an alternative's type, or of one that converts to an alternative alone (variantChoice).
   template<typename T> requires (!isSame<RemoveCvRef<T>, Variant<Ts...>> && variantChoice<T, Ts...>() >= 0)
   implicit Variant(T&& value)
   {
-    this.build<variantChoice<T, Ts...>()>(forward<T>(value));
+    this.build<variantChoice<T, Ts...>()>(std::forward<T>(value));
   }
 
   ~Variant() requires ((isTriviallyDestructible<Ts> && ...)) = default;
@@ -117,14 +117,14 @@ public:
   Variant<Ts...>& operator=(Variant<Ts...>&& other) noexcept(((isNothrowMoveConstructible<Ts> && isNothrowMoveAssignable<Ts>) && ...))
     requires (!(isTriviallyCopyable<Ts> && ...) && ((isMoveConstructible<Ts> && isMoveAssignable<Ts>) && ...))
   {
-    this.assignFrom(move(other), Indices());
+    this.assignFrom(std::move(other), Indices());
     return this;
   }
 
   template<typename T> requires (!isSame<RemoveCvRef<T>, Variant<Ts...>> && variantChoice<T, Ts...>() >= 0)
   Variant<Ts...>& operator=(T&& value)
   {
-    this.assignHeld<variantChoice<T, Ts...>()>(forward<T>(value));
+    this.assignHeld<variantChoice<T, Ts...>()>(std::forward<T>(value));
     return this;
   }
 
@@ -143,14 +143,14 @@ public:
   template<typename T> requires (TypeCount<T, Ts...>::value == 1)
   const T& get() const& { return this.get<TypeIndex<T, Ts...>::value>(); }
   template<typename T> requires (TypeCount<T, Ts...>::value == 1)
-  T&& get() && { return move(this.get<TypeIndex<T, Ts...>::value>()); }
+  T&& get() && { return std::move(this.get<TypeIndex<T, Ts...>::value>()); }
 
   template<i32 I> requires (I >= 0 && I < i32(sizeof...(Ts)))
   auto& get() &
   {
     if (this.held != I)
       throw BadVariantAccess();
-    return variantPlace<I>(this.storage);
+    return std::variantPlace<I>(this.storage);
   }
 
   template<i32 I> requires (I >= 0 && I < i32(sizeof...(Ts)))
@@ -158,37 +158,37 @@ public:
   {
     if (this.held != I)
       throw BadVariantAccess();
-    return variantPlace<I>(this.storage);
+    return std::variantPlace<I>(this.storage);
   }
 
   template<i32 I> requires (I >= 0 && I < i32(sizeof...(Ts)))
-  auto&& get() && { return move(this.get<I>()); }
+  auto&& get() && { return std::move(this.get<I>()); }
 
   // The alternative T, or null where another one is held.
   template<typename T> requires (TypeCount<T, Ts...>::value == 1)
-  T* getIf() noexcept { return this.holds<T>() ? &variantPlace<TypeIndex<T, Ts...>::value>(this.storage) : nullptr; }
+  T* getIf() noexcept { return this.holds<T>() ? &std::variantPlace<TypeIndex<T, Ts...>::value>(this.storage) : nullptr; }
   template<typename T> requires (TypeCount<T, Ts...>::value == 1)
-  const T* getIf() const noexcept { return this.holds<T>() ? &variantPlace<TypeIndex<T, Ts...>::value>(this.storage) : nullptr; }
+  const T* getIf() const noexcept { return this.holds<T>() ? &std::variantPlace<TypeIndex<T, Ts...>::value>(this.storage) : nullptr; }
 
   // The alternative T, or the I-th, built in place from args, after the one held is destroyed (none is held when the
   // building throws).
   template<typename T, typename... Args> requires (TypeCount<T, Ts...>::value == 1 && isConstructible<T, Args...>)
-  T& emplace(Args&&... args) { return this.emplace<TypeIndex<T, Ts...>::value>(forward<Args>(args)...); }
+  T& emplace(Args&&... args) { return this.emplace<TypeIndex<T, Ts...>::value>(std::forward<Args>(args)...); }
 
   template<i32 I, typename... Args> requires (I >= 0 && I < i32(sizeof...(Ts)))
   auto& emplace(Args&&... args)
   {
     this.destroyHeld(Indices());
     this.held = This::size;
-    this.build<I>(forward<Args>(args)...);
-    return variantPlace<I>(this.storage);
+    this.build<I>(std::forward<Args>(args)...);
+    return std::variantPlace<I>(this.storage);
   }
 
   void swap(Variant<Ts...>& other)
   {
-    Variant<Ts...> kept(move(other));
-    other = move(this);
-    this = move(kept);
+    Variant<Ts...> kept(std::move(other));
+    other = std::move(this);
+    this = std::move(kept);
   }
 
   // Equal where both hold the same alternative and its values are equal, or both none; ordered by the alternative, in Ts's
@@ -208,7 +208,7 @@ private:
   template<i32 I, typename... Args>
   void build(Args&&... args)
   {
-    ::new (&variantPlace<I>(this.storage)) TupleElementType<I, Tuple<Ts...>>(forward<Args>(args)...);
+    ::new (&std::variantPlace<I>(this.storage)) TupleElementType<I, Tuple<Ts...>>(std::forward<Args>(args)...);
     this.held = I;
   }
 
@@ -219,7 +219,7 @@ private:
     switch (other.held)
     {
       for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-        case Index::value: this.build<Index::value>(forward<Other>(other).template get<Index::value>());
+        case Index::value: this.build<Index::value>(std::forward<Other>(other).template get<Index::value>());
       default: this.held = This::size;
     }
   }
@@ -230,7 +230,7 @@ private:
     switch (this.held)
     {
       for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-        case Index::value: destroyAt(&variantPlace<Index::value>(this.storage));
+        case Index::value: std::destroyAt(&std::variantPlace<Index::value>(this.storage));
       default:
     }
   }
@@ -241,11 +241,11 @@ private:
   {
     using Alternative = TupleElementType<I, Tuple<Ts...>>;
     if (this.held == I)
-      variantPlace<I>(this.storage) = forward<T>(value);
+      std::variantPlace<I>(this.storage) = std::forward<T>(value);
     else if constexpr (isNothrowConstructible<Alternative, T> || !isNothrowMoveConstructible<Alternative>)
-      this.emplace<I>(forward<T>(value));
+      this.emplace<I>(std::forward<T>(value));
     else
-      this.emplace<I>(Alternative(forward<T>(value)));
+      this.emplace<I>(Alternative(std::forward<T>(value)));
   }
 
   template<typename Other, i32... I>
@@ -254,7 +254,7 @@ private:
     switch (other.held)
     {
       for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-        case Index::value: this.assignHeld<Index::value>(forward<Other>(other).template get<Index::value>());
+        case Index::value: this.assignHeld<Index::value>(std::forward<Other>(other).template get<Index::value>());
       default:
         this.destroyHeld(Indices());
         this.held = This::size;
@@ -267,7 +267,7 @@ private:
     switch (this.held)
     {
       for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-        case Index::value: return variantPlace<Index::value>(this.storage) == variantPlace<Index::value>(other.storage);
+        case Index::value: return std::variantPlace<Index::value>(this.storage) == std::variantPlace<Index::value>(other.storage);
       default: return true;
     }
   }
@@ -278,7 +278,7 @@ private:
     switch (this.held)
     {
       for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-        case Index::value: return synthThreeWay(variantPlace<Index::value>(this.storage), variantPlace<Index::value>(other.storage));
+        case Index::value: return std::synthThreeWay(std::variantPlace<Index::value>(this.storage), std::variantPlace<Index::value>(other.storage));
       default: return strong_ordering::equal;
     }
   }
@@ -314,7 +314,7 @@ template<typename T, typename V> requires (!isLvalueReference<V> && requires (V&
 
 T&& get(V&& variant)
 {
-  return move(variant.template get<T>());
+  return std::move(variant.template get<T>());
 }
 
 // get<I>(v): a Variant's I-th alternative (std::get), an rvalue's as an rvalue; BadVariantAccess where another is held.
@@ -323,7 +323,7 @@ auto& get(Variant<Ts...>& variant) { return variant.template get<I>(); }
 template<i32 I, typename... Ts> requires (I >= 0 && I < i32(sizeof...(Ts)))
 const auto& get(const Variant<Ts...>& variant) { return variant.template get<I>(); }
 template<i32 I, typename... Ts> requires (I >= 0 && I < i32(sizeof...(Ts)))
-auto&& get(Variant<Ts...>&& variant) { return move(variant).template get<I>(); }
+auto&& get(Variant<Ts...>&& variant) { return std::move(variant).template get<I>(); }
 
 template<typename T, typename V> requires requires (V& v) { v.template holds<T>(); }
 
@@ -377,11 +377,11 @@ public:
 // `switch` (design.md 8.5).
 template<typename Visitor, typename V> requires requires (V& v) { v.index(); }
 
-auto visit(Visitor&& vis, V&& variant) -> decltype(forward<Visitor>(vis)(forward<V>(variant).template get<0>()))
+auto visit(Visitor&& vis, V&& variant) -> decltype(std::forward<Visitor>(vis)(std::forward<V>(variant).template get<0>()))
 {
   constexpr i32 count = variantSize<RemoveCvRef<V>>;
-  using Result = decltype(forward<Visitor>(vis)(forward<V>(variant).template get<0>()));
-  return visitIndexed<Result>(forward<Visitor>(vis), forward<V>(variant), MakeIndexSequence<count>());
+  using Result = decltype(std::forward<Visitor>(vis)(std::forward<V>(variant).template get<0>()));
+  return std::visitIndexed<Result>(std::forward<Visitor>(vis), std::forward<V>(variant), MakeIndexSequence<count>());
 }
 
 // One case per alternative. (A switch, as nesting an instantiation per alternative runs out of the
@@ -392,7 +392,7 @@ Result visitIndexed(Visitor&& vis, V&& variant, IndexSequence<I...>)
   switch (variant.index())
   {
     for constexpr (typename Index : types<IntegralConstant<i32, I>...>)
-      case Index::value: return visitAlternative<Index::value, Result>(forward<Visitor>(vis), forward<V>(variant));
+      case Index::value: return std::visitAlternative<Index::value, Result>(std::forward<Visitor>(vis), std::forward<V>(variant));
   }
   throw BadVariantAccess();
 }
@@ -400,6 +400,6 @@ Result visitIndexed(Visitor&& vis, V&& variant, IndexSequence<I...>)
 template<i32 I, typename Result, typename Visitor, typename V>
 Result visitAlternative(Visitor&& vis, V&& variant)
 {
-  static_assert(isSame<decltype(forward<Visitor>(vis)(forward<V>(variant).template get<I>())), Result>, "visit: the visitor must give the same type for every alternative");
-  return forward<Visitor>(vis)(forward<V>(variant).template get<I>());
+  static_assert(isSame<decltype(std::forward<Visitor>(vis)(std::forward<V>(variant).template get<I>())), Result>, "visit: the visitor must give the same type for every alternative");
+  return std::forward<Visitor>(vis)(std::forward<V>(variant).template get<I>());
 }
