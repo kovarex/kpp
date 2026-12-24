@@ -1,0 +1,202 @@
+// spec: A class held by a polymorphic one that gets a destructor, by an edit, and loses it again: the program is the one of a build from
+// spec: scratch. The table of the class that holds it names the destructor then, and what the old table alone had named goes.
+// (The compile server's build kept the function that does nothing, which a class's table names while the class needs no destructor;
+// until 2026-12-23. --verify-incremental: "what it wrote differs".)
+// steps: incremental in debug builds
+//--- step: no destructor
+// expect: 1
+struct Stock
+{
+  i32 count = 1;
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}
+//--- step: a destructor
+// expect: 1
+// expect: gone 1
+// expect: gone 1
+struct Stock
+{
+  i32 count = 1;
+  ~Stock() { std::println("", "gone ", this.count); }
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}
+//--- step: without it again
+// expect: 1
+struct Stock
+{
+  i32 count = 1;
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}
+//--- step: a member that has one
+// expect: 2
+struct Stock
+{
+  i32 count = 2;
+  std::String name = std::String("n");
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}
+//--- step: without that member again
+// expect: 1
+struct Stock
+{
+  i32 count = 1;
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}
+//--- step: a member that has none
+// expect: 3
+struct Stock
+{
+  i32 more = 2;
+  i32 count = 3;
+};
+
+class Task
+{
+public:
+  virtual i32 run() = 0;
+  virtual ~Task() = default;
+};
+
+template<typename T>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const T& held) : held(held) {}
+  i32 run() override { return this.held.count; }
+private:
+  T held;
+};
+
+i32 main()
+{
+  Stock stock;
+  TaskOf<Stock> task(stock);
+  Task* base = &task;
+  std::println("", base->run());
+  return 0;
+}

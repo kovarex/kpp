@@ -721,6 +721,9 @@ public:
   // unindexMember and unindexClass forget what they read): candidates the rewalk's dropUnusedInstances takes out when nothing
   // else asks for them, as a build from scratch never makes them (a fixture test's __kppRunFixture<its class>).
   std::vector<const void*> instancesUsedBy(const std::vector<const Decl*>& decls);
+  // The instances of these function templates and the evaluator's copies of these functions' bodies, whoever asked for them:
+  // codegen's evaluation of a constant asks for one with no unit that says so.
+  std::vector<const void*> instancesMadeOf(const std::vector<const Decl*>& decls);
   // Whether every declaration of a name in a namespace (its scope's entries; container null: the global namespace) is one of
   // those given: a class added or removed whole whose name nothing else there declares (a forward declaration, a clash).
   bool declaredOnlyBy(const Decl* container, uint32_t symbol, const std::unordered_set<const Decl*>& decls);

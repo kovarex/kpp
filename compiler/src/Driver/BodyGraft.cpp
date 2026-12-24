@@ -2862,6 +2862,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // for, the instances to take out when nothing asks for them now (the instance a removed fixture test's function asked for,
   // __kppRunFixture<its class>, which until 2026-11-27 stayed in the server's index, counted in its report).
   std::map<size_t, std::vector<const void*>> removedUses;
+  // And those made of the functions taken out: a template's instances, and the copies of a function's body that a constant's
+  // evaluation ran. Until 2026-12-22 a copy that codegen's evaluation of a global had asked for stayed, as no unit had asked
+  // for it: `Money kept;` ran the constructor `Money(i32 whole = 4)`, the next edit took it out, and the one after it was a
+  // build from scratch ("a kept node's token has no place in the new version"; spec
+  // kpp/server_constructor_added_and_changed_is_incremental).
+  std::vector<const void*> madeOfTaken;
   // An override taken out or added (plainOverride): its class's tables change, which its layout made again makes anew in
   // codegen, with the tables of every class holding it (one derived from it), and so does what the evaluator dispatched to the
   // functions it overrides, or to it: those are found as an edited body's runs are (constantBodies), and codegen emits them
@@ -3025,17 +3031,26 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       std::vector<const void*> uses = global.instancesUsedBy(taken);
       std::vector<const void*>& into = removedUses[c.index];
       into.insert(into.end(), uses.begin(), uses.end());
+      if (std::any_of(taken.begin(), taken.end(), [](const Decl* d) { return d->kind == NodeKind::FunctionDecl; }))
+      {
+        std::vector<const void*> made = global.instancesMadeOf(taken);
+        madeOfTaken.insert(madeOfTaken.end(), made.begin(), made.end());
+      }
     }
     // The copies of a taken-out variable's initializer that constant evaluation read (a data member's default initializer that
     // a constant's aggregate initialization ran: Walker's constInitializerOf) go with it, as an edited initializer's do: nothing
     // asks for them again (a member added in its place is another declaration), and they hold the tokens of the version they
     // were made from. Until 2026-12-14 they stayed: a data member whose type an edit changed (taken out and added again), then
     // taken out by the next edit, had the first version's copy mapped as a kept node, and that build was one from scratch ("a
-    // kept node's token has no place in the new version"; the edit fuzzer, seed 131).
+    // kept node's token has no place in the new version"; the edit fuzzer, seed 131). So do those of a taken-out function's
+    // default arguments (spec kpp/server_constructor_added_and_changed_is_incremental).
     std::vector<const Decl*> takenVariables;
     for (const Decl* d : taken)
       if (d->kind == NodeKind::VariableDecl)
         takenVariables.push_back(d);
+      else if (d->kind == NodeKind::FunctionDecl)
+        for (const Decl* p : static_cast<const FunctionDecl*>(d)->params)
+          takenVariables.push_back(p);
     if (!takenVariables.empty() && !global.takeOutInitializerCopies(takenVariables, why))
     {
       logBuildNote("not incremental: " + why);
@@ -3073,7 +3088,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // that of a constructor, a destructor, a conversion or an operator, which what chooses it finds in the class's member list.
     for (auto& [m, cls] : c.accessChanged)
     {
-      if (global.isTemplateContext(m))
+      if (global.isTemplateContext(cls))
       {
         logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": the access of a member of a class template changed");
         return false;
@@ -3576,6 +3591,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   for (size_t n = 0; same && n < aloneFiles.size(); ++n)
     walkedFiles.push_back(kept.parsed[aloneFiles[n]].get()); // (the typing of its functions' locals: those of an old body go)
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
+  staleUses.insert(staleUses.end(), madeOfTaken.begin(), madeOfTaken.end());
   if (same)
   {
     global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,

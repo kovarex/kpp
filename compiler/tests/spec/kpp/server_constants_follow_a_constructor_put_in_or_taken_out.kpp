@@ -1,0 +1,245 @@
+// spec: a compile server's builds after edits that put in, change or take out a default constructor that constants run, through a function too: a global's data, an array's bound, a template argument, a static_assert, an `if constexpr` and a template's static constant follow (until 2026-12-22 each was a build from scratch: 3 s for the game, not 0.5)
+// steps: incremental
+//--- step: the program
+class Money
+{
+public:
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+i32 worth() { Money money; return money.whole * 100 + money.cents; }
+
+const i32 WORTH = worth();
+
+template<i32 N>
+i32 size() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += N; return all; }
+
+template<typename T>
+i32 built()
+{
+  static constexpr T VALUE = T();
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += VALUE.whole;
+  return all;
+}
+
+i32 kept = worth();
+Money pair[2];
+
+i32 main()
+{
+  u8 bytes[WORTH / 100 + 1];
+  bytes[0] = 1;
+  if constexpr (WORTH == 105)
+    std::print("plain ");
+  std::println(WORTH, " ", sizeof(bytes), " ", size<WORTH>(), " ", kept, " ", pair[1].whole, " ", built<Money>(), " ", bytes[0], " ", other());
+  return 0;
+}
+// expect: plain 105 2 105 105 1 1 1 106
+//--- file: other.kpp
+i32 other()
+{
+  static const i32 AT_START = worth() + 1;
+  static_assert(WORTH > 0);
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += AT_START;
+  return all;
+}
+//--- step: a default constructor put in
+class Money
+{
+public:
+  Money() { this.whole = 3; }
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+i32 worth() { Money money; return money.whole * 100 + money.cents; }
+
+const i32 WORTH = worth();
+
+template<i32 N>
+i32 size() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += N; return all; }
+
+template<typename T>
+i32 built()
+{
+  static constexpr T VALUE = T();
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += VALUE.whole;
+  return all;
+}
+
+i32 kept = worth();
+Money pair[2];
+
+i32 main()
+{
+  u8 bytes[WORTH / 100 + 1];
+  bytes[0] = 1;
+  if constexpr (WORTH == 105)
+    std::print("plain ");
+  std::println(WORTH, " ", sizeof(bytes), " ", size<WORTH>(), " ", kept, " ", pair[1].whole, " ", built<Money>(), " ", bytes[0], " ", other());
+  return 0;
+}
+// expect: 305 4 305 305 3 3 1 306
+//--- file: other.kpp
+i32 other()
+{
+  static const i32 AT_START = worth() + 1;
+  static_assert(WORTH > 0);
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += AT_START;
+  return all;
+}
+//--- step: another in its place
+class Money
+{
+public:
+  Money() : whole(4), cents(9) {}
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+i32 worth() { Money money; return money.whole * 100 + money.cents; }
+
+const i32 WORTH = worth();
+
+template<i32 N>
+i32 size() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += N; return all; }
+
+template<typename T>
+i32 built()
+{
+  static constexpr T VALUE = T();
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += VALUE.whole;
+  return all;
+}
+
+i32 kept = worth();
+Money pair[2];
+
+i32 main()
+{
+  u8 bytes[WORTH / 100 + 1];
+  bytes[0] = 1;
+  if constexpr (WORTH == 105)
+    std::print("plain ");
+  std::println(WORTH, " ", sizeof(bytes), " ", size<WORTH>(), " ", kept, " ", pair[1].whole, " ", built<Money>(), " ", bytes[0], " ", other());
+  return 0;
+}
+// expect: 409 5 409 409 4 4 1 410
+//--- file: other.kpp
+i32 other()
+{
+  static const i32 AT_START = worth() + 1;
+  static_assert(WORTH > 0);
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += AT_START;
+  return all;
+}
+//--- step: it takes a number: the default one is the implicit one again
+class Money
+{
+public:
+  Money(i32 whole) : whole(whole) {}
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+i32 worth() { Money money; return money.whole * 100 + money.cents; }
+
+const i32 WORTH = worth();
+
+template<i32 N>
+i32 size() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += N; return all; }
+
+template<typename T>
+i32 built()
+{
+  static constexpr T VALUE = T();
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += VALUE.whole;
+  return all;
+}
+
+i32 kept = worth();
+Money pair[2];
+
+i32 main()
+{
+  u8 bytes[WORTH / 100 + 1];
+  bytes[0] = 1;
+  if constexpr (WORTH == 105)
+    std::print("plain ");
+  std::println(WORTH, " ", sizeof(bytes), " ", size<WORTH>(), " ", kept, " ", pair[1].whole, " ", built<Money>(), " ", bytes[0], " ", other());
+  return 0;
+}
+// expect: plain 105 2 105 105 1 1 1 106
+//--- file: other.kpp
+i32 other()
+{
+  static const i32 AT_START = worth() + 1;
+  static_assert(WORTH > 0);
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += AT_START;
+  return all;
+}
+//--- step: taken out
+class Money
+{
+public:
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+i32 worth() { Money money; return money.whole * 100 + money.cents; }
+
+const i32 WORTH = worth();
+
+template<i32 N>
+i32 size() { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += N; return all; }
+
+template<typename T>
+i32 built()
+{
+  static constexpr T VALUE = T();
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += VALUE.whole;
+  return all;
+}
+
+i32 kept = worth();
+Money pair[2];
+
+i32 main()
+{
+  u8 bytes[WORTH / 100 + 1];
+  bytes[0] = 1;
+  if constexpr (WORTH == 105)
+    std::print("plain ");
+  std::println(WORTH, " ", sizeof(bytes), " ", size<WORTH>(), " ", kept, " ", pair[1].whole, " ", built<Money>(), " ", bytes[0], " ", other());
+  return 0;
+}
+// expect: plain 105 2 105 105 1 1 1 106
+//--- file: other.kpp
+i32 other()
+{
+  static const i32 AT_START = worth() + 1;
+  static_assert(WORTH > 0);
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += AT_START;
+  return all;
+}

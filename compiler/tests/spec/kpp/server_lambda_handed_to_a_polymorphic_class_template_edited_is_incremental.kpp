@@ -1,0 +1,491 @@
+// spec: a compile server's builds after edits of a function that hands a lambda to a class template with virtual functions (a hook run by its base): the instance made for the old lambda goes with its tables, its member functions and its base's instance, and the new lambda's is made, as from scratch, and no build generates the program in full (until 2026-12-22 each did: 1.9 s of an edit of the game, not 0.04)
+// steps: incremental
+//--- step: the program
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On on([&] { return a * 2; });
+  return runAll() + 0 * (a + b);
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 14 true
+//--- step: the lambda gives another value
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On on([&] { return a * 3; });
+  return runAll() + 0 * (a + b);
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 17 true
+//--- step: it takes another variable too
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On on([&] { return a * 3 + b; });
+  return runAll() + 0 * (a + b);
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 29 true
+//--- step: a second one beside it, its second base asked too
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On on([&] { return a * 3 + b; });
+  On other([=] { return b; });
+  return runAll() + lettersOf(other) + 0 * a;
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 8033 true
+//--- step: the first taken out
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On other([=] { return b; });
+  return runAll() + lettersOf(other) + 0 * a;
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 12 true
+//--- step: the one left taken out
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  return runAll() + a + b;
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 7 true
+//--- step: one put in again
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  On on([&] { return a * b; });
+  return runAll();
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 28 true
+//--- step: a line above it
+class Hook;
+Hook* first = nullptr;
+
+class Hook
+{
+public:
+  Hook() { this.next = first; first = &this; }
+  virtual ~Hook() { first = this.next; }
+  virtual i32 run() const = 0;
+  Hook* next = nullptr;
+};
+
+class Named
+{
+public:
+  virtual ~Named() {}
+  virtual i32 letters() const { return 1; }
+};
+
+template<typename F>
+class Holding : public Hook
+{
+public:
+  Holding(F f) : f(f) {}
+  virtual i32 twice() const { return 2 * this.f(); }
+protected:
+  F f;
+};
+
+template<typename F>
+class On : public Holding<F>, public Named
+{
+public:
+  On(F f) : Holding<F>(f) {}
+  i32 run() const override { return this.f() + this.letters(); }
+  i32 letters() const override { return i32(sizeof(F)); }
+};
+
+i32 runAll()
+{
+  i32 all = 0;
+  for (Hook* hook = first; hook; hook = hook->next)
+    all = all * 1000 + hook->run();
+  return all;
+}
+
+i32 lettersOf(const Named& named) { return named.letters(); }
+
+i32 work(i32 a, i32 b)
+{
+  // a line
+  On on([&] { return a * b; });
+  return runAll();
+}
+
+i32 main()
+{
+  std::println(work(3, 4), " ", first == nullptr);
+  return 0;
+}
+// expect: 28 true

@@ -1837,9 +1837,16 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
   return slot;
 }
 
+thread_local std::vector<codegen::Shared::GlobalInit>* codegen::Emitter::constructorsWanted = nullptr;
+
 auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread, VariableDecl* definition,
                                              Shared::GlobalBuild build) -> void
 {
+  if (constructorsWanted)
+  {
+    constructorsWanted->push_back(Shared::GlobalInit{v, name, t, init, at, perThread, definition, startupAt, build, currentClassTy});
+    return;
+  }
   OwnNodes own(*this); // (before the state is saved, which is put back first)
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;

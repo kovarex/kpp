@@ -1,0 +1,253 @@
+// spec: a compile server's builds after edits that put in, change or take out a data member of a class that globals have as their type: constant data, an array, what is built at startup, a static member, a thread's own and what holds one are made again with the new layout, in the modules that define them (until 2026-12-22 each was codegen in full: 2 s for the game, not 0.3)
+// steps: incremental
+//--- step: the program
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 105 708 105 105 105 309 404 303 203 24 1242
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }
+//--- step: a data member put in at the end
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+  i32 more = 2;
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high + this.more * 1000; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 2105 2708 2105 2105 2105 2309 2404 4303 2203 36 13242
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }
+//--- step: its initial value changed
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+  i32 more = 3;
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high + this.more * 1000; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 3105 3708 3105 3105 3105 3309 3404 6303 3203 36 19242
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }
+//--- step: its type changed
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+  i64 more = 3;
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high + i32(this.more) * 1000; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 3105 3708 3105 3105 3105 3309 3404 6303 3203 48 19242
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }
+//--- step: taken out
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 105 708 105 105 105 309 404 303 203 24 1242
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }
+//--- step: a constructor of its own
+struct Level
+{
+  i32 low = 1;
+  i32 high = 5;
+
+  Level() { this.high = 6; }
+
+  i32 sum() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.low * 100 + this.high; return all; }
+};
+
+class Holder
+{
+public:
+  static Level shared;
+
+  Level levels[2];
+};
+
+Level Holder::shared{2, 3};
+
+extern "C" i32 abs(i32 value);
+
+Level plain;
+const Level fixed{7, 8};
+constexpr Level KNOWN;
+Level rows[3];
+Holder holder;
+Level built{abs(-3), 9};
+thread_local Level ofThread{4, 4};
+std::Vector<Level> many = {Level{1, 1}, Level{2, 2}};
+
+i32 main()
+{
+  i32 all = 0;
+  for (const Level& level : many)
+    all += level.sum();
+  std::println(plain.sum(), " ", fixed.sum(), " ", KNOWN.sum(), " ", rows[2].sum(), " ", holder.levels[1].sum(), " ", built.sum(), " ", ofThread.sum(), " ", all, " ", Holder::shared.sum(), " ", sizeof(rows), " ", other());
+  return 0;
+}
+// expect: 106 708 106 106 106 309 404 303 203 24 1245
+//--- file: other.kpp
+i32 other() { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += rows[i].sum() + built.sum(); return all; }

@@ -1,0 +1,873 @@
+// spec: a compile server's builds after edits that start and stop using an instance of a class template with virtual functions, whose base is one too: constructed, laid out for its size alone, made on the heap by a function template, a data member's type, a static local's, what a dynamic_cast names. Used no more, it goes with its base's instance, their tables and their member functions, as from scratch, and no build generates the program in full (until 2026-12-22 each that stopped using it did)
+// steps: incremental
+//--- step: the program
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3
+//--- step: another instance constructed
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  Square<i64> b(4);
+  std::println(areaOf(a), " ", use(holder), " ", areaOf(b));
+  return 0;
+}
+// expect: 13 3 20
+//--- step: its size alone asked for
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder), " ", sizeof(Square<i64>));
+  return 0;
+}
+// expect: 13 3 24
+//--- step: used no more
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3
+//--- step: made on the heap by a function template
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  Shape* b = made(i64(4));
+  std::println(areaOf(a), " ", use(holder), " ", b->area());
+  delete b;
+  return 0;
+}
+// expect: 13 3 20
+//--- step: used no more
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3
+//--- step: a data member of its type
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+  Square<i64> square = Square<i64>(2);
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n + areaOf(holder.square);
+  return all;
+}
+
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 11
+//--- step: a line above main
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+  Square<i64> square = Square<i64>(2);
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n + areaOf(holder.square);
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 11
+//--- step: the data member taken out
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3
+//--- step: a static local of its type
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  static Square<i64> b(3);
+  std::println(areaOf(a), " ", use(holder), " ", areaOf(b));
+  return 0;
+}
+// expect: 13 3 13
+//--- step: taken out
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3
+//--- step: a dynamic_cast to it
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  const Shape* shape = &a;
+  std::println(areaOf(a), " ", use(holder), " ", dynamic_cast<const Square<i64>*>(shape) == nullptr);
+  return 0;
+}
+// expect: 13 3 true
+//--- step: taken out too
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+struct Corner
+{
+  i32 x = 1;
+};
+
+template<typename T>
+class Sides : public Shape
+{
+public:
+  Sides(T side) : side(side) {}
+  virtual i32 corners() const { return 4 * this.corner.x; }
+protected:
+  T side;
+  Corner corner;
+};
+
+template<typename T>
+class Square : public Sides<T>
+{
+public:
+  Square(T side) : Sides<T>(side) {}
+  i32 area() const override
+  {
+    i32 all = 0;
+    for (T i = 0; i < this.side; ++i)
+      all += i32(this.side);
+    return all + this.corners();
+  }
+};
+
+template<typename T>
+Shape* made(T side) { return new Square<T>(side); }
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+bool isWhole(const Shape* shape) { return dynamic_cast<const Square<i32>*>(shape) != nullptr; }
+
+struct Holder
+{
+  i32 n = 3;
+};
+
+i32 use(const Holder& holder)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += holder.n;
+  return all;
+}
+
+// a line
+i32 main()
+{
+  Holder holder;
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", use(holder));
+  return 0;
+}
+// expect: 13 3

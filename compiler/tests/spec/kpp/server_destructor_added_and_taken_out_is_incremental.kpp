@@ -1,0 +1,482 @@
+// spec: a compile server's builds after edits that put in, change or take out a destructor: every block, `delete`, array, global and class that destroys an object of its class is built again, and nothing else (until 2026-12-22 each was a build from scratch: 3 s for the game, not 0.5)
+// steps: incremental
+//--- step: the program
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get(); return all; }
+
+  Handle first;
+  Handle second;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 10 0 true 7
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: a destructor put in
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  ~Handle() { if (this.number == 7) std::println("the last one"); closed += this.number; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get(); return all; }
+
+  Handle first;
+  Handle second;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 10 14 false 7
+// expect: the last one
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: it is the default one
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  ~Handle() = default;
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get(); return all; }
+
+  Handle first;
+  Handle second;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 10 0 true 7
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: its own again, with a data member that has one
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  ~Handle() { if (this.number == 7) std::println("the last one"); closed += 10 * this.number; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get() + this.third.get(); return all; }
+
+  Handle first;
+  Handle second;
+  Handle third;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 12 160 false 7
+// expect: the last one
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: taken out
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get() + this.third.get(); return all; }
+
+  Handle first;
+  Handle second;
+  Handle third;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 12 0 true 7
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: one of the class that holds them
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get() + this.third.get(); return all; }
+
+  ~Pair() { closed += 1; }
+
+  Handle first;
+  Handle second;
+  Handle third;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 12 1 false 7
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: one of each
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  ~Handle() { if (this.number == 7) std::println("the last one"); closed += this.number; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get() + this.third.get(); return all; }
+
+  ~Pair() { closed += 1; }
+
+  Handle first;
+  Handle second;
+  Handle third;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 12 17 false 7
+// expect: the last one
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}
+//--- step: both taken out
+i32 closed = 0;
+
+class Handle
+{
+public:
+  i32 number = 2;
+
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.number; return all; }
+};
+
+class Pair
+{
+public:
+  i32 both() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.first.get() + this.second.get() + this.third.get(); return all; }
+
+  Handle first;
+  Handle second;
+  Handle third;
+};
+
+template<typename T>
+i32 used()
+{
+  T value;
+  i32 all = 0;
+  for (i32 i = 0; i < 1; ++i)
+    all += value.get();
+  return all;
+}
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyDestructible<T>;
+
+Handle kept;
+
+i32 main()
+{
+  kept.number = 7;
+  i32 sum = used<Handle>();
+  {
+    Pair pair;
+    sum += pair.both();
+    Handle handles[3];
+    sum += handles[2].get();
+  }
+  sum += other();
+  std::println(sum, " ", closed, " ", PLAIN<Pair>, " ", kept.number);
+  return 0;
+}
+// expect: 12 0 true 7
+//--- file: other.kpp
+i32 other()
+{
+  Handle* handle = new Handle();
+  i32 all = handle->get();
+  delete handle;
+  return all;
+}

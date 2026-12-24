@@ -1,0 +1,106 @@
+// spec: a class that an edit gives another name keeps the helper function that its table alone names, @kpp.nodtor, which stands for the destructor of a class that declares none: a compile server's build of it links, as one from scratch does
+// steps: incremental
+//--- step: the program
+// expect: area 3 boxed 6
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+class Box : public Shape
+{
+public:
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Box()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: another name
+// expect: area 3 boxed 6
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+class Crate : public Shape
+{
+public:
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Crate()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: back
+// expect: area 3 boxed 6
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+class Box : public Shape
+{
+public:
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Box()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: a third
+// expect: area 3 boxed 6
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+class Chest : public Shape
+{
+public:
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Chest()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}

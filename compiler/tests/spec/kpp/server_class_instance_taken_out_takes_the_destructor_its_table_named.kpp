@@ -1,0 +1,280 @@
+// spec: @kpp.nodtor, which stands in a table for the destructor of a class that declares none, goes with the last use of a class template's polymorphic instance whose table alone named it, and stays while a class is laid out whose table names it, one that no code constructs too, as in a build from scratch. Until 2026-12-23 it stayed with the first ("what it wrote differs") and went with the second
+// steps: incremental in debug builds
+//--- step: the program
+// expect: rack 3, shelf 0
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+i32 rack()
+{
+  Item^ item(new Rack<i32>());
+  return item->weight();
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", 0);
+  return 0;
+}
+//--- step: the instance out
+// expect: rack 0, shelf 0
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+i32 rack()
+{
+  return 0;
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", 0);
+  return 0;
+}
+//--- step: in again, and a class that nothing constructs
+// expect: rack 3, shelf 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+class Shelf : public Item
+{
+public:
+  i32 weight() const override { return this.boards; }
+
+  i32 boards = 5;
+};
+
+i32 rack()
+{
+  Item^ item(new Rack<i32>());
+  return item->weight();
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", i32(sizeof(Shelf)));
+  return 0;
+}
+//--- step: the instance out, that class stays
+// expect: rack 0, shelf 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+class Shelf : public Item
+{
+public:
+  i32 weight() const override { return this.boards; }
+
+  i32 boards = 5;
+};
+
+i32 rack()
+{
+  return 0;
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", i32(sizeof(Shelf)));
+  return 0;
+}
+//--- step: that class out too
+// expect: rack 0, shelf 0
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+i32 rack()
+{
+  return 0;
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", 0);
+  return 0;
+}
+//--- step: a class of a function's body whose table names it, beside the other
+// expect: rack 7, shelf 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+class Shelf : public Item
+{
+public:
+  i32 weight() const override { return this.boards; }
+
+  i32 boards = 5;
+};
+
+i32 rack()
+{
+  class Local : public Item
+  {
+  public:
+    i32 weight() const override { return 7; }
+  };
+  Item^ item(new Local());
+  return item->weight();
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", i32(sizeof(Shelf)));
+  return 0;
+}
+//--- step: the function's class out, the other stays
+// expect: rack 0, shelf 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return 2; }
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < i32(this.own); ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(3);
+};
+
+class Shelf : public Item
+{
+public:
+  i32 weight() const override { return this.boards; }
+
+  i32 boards = 5;
+};
+
+i32 rack()
+{
+  return 0;
+}
+
+i32 main()
+{
+  std::println("rack ", rack(), ", shelf ", i32(sizeof(Shelf)));
+  return 0;
+}

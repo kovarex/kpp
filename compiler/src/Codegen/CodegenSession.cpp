@@ -1403,6 +1403,10 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
     for (const auto& [type, closure] : sh.closures)
       for (const Ty* field : closure.fieldTypes)
         held(none, field);
+    // (a constant global whose evaluation measured it: a build from scratch lays it out for that alone, its tables with it)
+    for (const auto& [name, constant] : sh.constantGlobals)
+      for (const Ty* measured : constant.layouts)
+        use(found[0], none, layoutOf(measured));
   }
   // Reached: named by a text of no function made on demand, or by a reached one's.
   std::vector<std::vector<uint32_t>> uses(names.size() + layouts.size());
@@ -3096,8 +3100,12 @@ static bool sameConstValue(const ConstValue& a, const ConstValue& b)
 // zeroinitializer` as its new value's line, and its constructor stayed with the definitions: emitted a second time where the
 // rebuild emitted it again for the edited function it calls (clang: `invalid redefinition of function 'kpp.init.ch'`), and kept
 // beside the constant data after a build with an error had made a constexpr global no constant and the next build fixed it,
-// storing into the data at startup (the program crashed: kpp/server_constant_global_that_stops_being_a_constant).
-static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain)
+// storing into the data at startup (the program crashed: kpp/server_constant_global_that_stops_being_a_constant). Constant data
+// destroyed at the program's end has a function for that (`kpp.atexit.X`): one that it needs and has not, its class given a
+// destructor, or that it has and needs no more, goes to exits, by its name (with none: it goes). Until 2026-12-22 the function
+// it has was emitted a second time where only the value changed (kpp/server_constant_data_destroyed_at_exit_gets_another_value).
+using ExitFunctions = std::map<std::string, std::optional<Shared::GlobalInit>>;
+static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain, ExitFunctions& exits)
 {
   if (g->kind != NodeKind::VariableDecl)
     return false;
@@ -3131,7 +3139,10 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
     return false;
   auto lock = e.sharedLock();
   size_t entriesBefore = sh.decls.entries.size(), errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size();
-  size_t hiddenBefore = e.hiddenErrors, startupsBefore = sh.globalInits.size();
+  size_t hiddenBefore = e.hiddenErrors;
+  std::vector<Shared::GlobalInit> wanted;
+  Restore<std::vector<Shared::GlobalInit>*> wantedRestore(e.constructorsWanted);
+  e.constructorsWanted = &wanted;
   bool same = false;
   std::string another; // (its definition now, where its value alone changed)
   sh.globals.erase(named);
@@ -3164,7 +3175,8 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
         lines.push_back(rest.substr(0, end));
         rest.remove_prefix(end);
       }
-    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore && sh.globalInits.size() == startupsBefore)
+    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore &&
+        (wanted.empty() || (wanted.size() == 1 && wanted[0].build == Shared::GlobalBuild::ExitOnly)))
     {
       size_t definition = lines[0] == comdat ? 1 : lines[1] == comdat ? 0 : SIZE_MAX;
       if (definition != SIZE_MAX)
@@ -3185,6 +3197,13 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
   sh.globals[v] = name;
+  if (same || !another.empty())
+  {
+    const std::string function = "@\"kpp.atexit." + name.substr(2, name.size() - 3) + "\"";
+    exits.erase(function);
+    if ((sh.globalInits.count(function) != 0) != !wanted.empty())
+      exits.emplace(function, wanted.empty() ? std::nullopt : std::optional(wanted[0]));
+  }
   if (!same && !another.empty())
   {
     madeAgain[std::string(kept)] = std::move(another);
@@ -3201,7 +3220,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
                                     const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
+                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
+                                    const std::vector<const Ty*>& unusedBefore, std::vector<const Ty*>& unusedNow);
 
 // The copies of template instances' code by which an error or a warning counts (GlobalScope::countingUses) that nothing the
 // program is made of uses now: no definition, no constant global's data, no function whose emission failed.
@@ -3293,31 +3313,35 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   KeptThreadsScope keptThreadsScope; // (over the rounds below and what follows them)
   session.shared->form = form;
   std::vector<std::string> unreached;
+  std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
-                                     changedGlobals, removedConstants, changedEnums, droppedClasses, rebuilt, assembleModules, {}, unreached);
+                                     changedGlobals, removedConstants, changedEnums, droppedClasses, rebuilt, assembleModules, {}, unreached, {}, unused);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
   // found some and assembled no module): dropped by a rebuild of their own, as a removed function is, each with its lambdas, its
   // static locals and the instances made for its closures, and its name released, so that a later use makes it anew. That rebuild
-  // assembles the modules both changed; what it leaves unreached in turn, the next one drops.
+  // assembles the modules both changed; what it leaves unreached in turn, the next one drops. With the member functions of a
+  // polymorphic class's instance that no text uses any more goes its layout, with its tables (unused).
   size_t dropped = 0;
-  for (int round = 0; rebuilt && !unreached.empty() && round < 16; ++round)
+  for (int round = 0; rebuilt && (!unreached.empty() || !unused.empty()) && round < 16; ++round)
   {
     const std::vector<std::string> unreachedBefore = std::move(unreached);
+    const std::vector<const Ty*> unusedBefore = std::move(unused);
     unreached.clear();
+    unused.clear();
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached, unusedBefore, unused);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
   }
-  if (rebuilt && !unreached.empty())
+  if (rebuilt && (!unreached.empty() || !unused.empty()))
   {
     // (never seen: sixteen rounds each left functions unreached; no module was assembled)
     rebuilt = false;
     session.usable = false;
     out = CodegenResult();
-    out.declined = "the functions made on demand that no text reaches did not end (" + unreached.front() + ")";
+    out.declined = "the functions made on demand that no text reaches did not end" + (unreached.empty() ? std::string() : " (" + unreached.front() + ")");
   }
   out.droppedUnreached = dropped;
   for (const std::unique_ptr<Emitter>& em : session.emitters)
@@ -3425,11 +3449,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
                                     const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
+                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
+                                    const std::vector<const Ty*>& unusedBefore, std::vector<const Ty*>& unusedNow)
 {
   KeptThreadsScope keptThreadsScope;
   rebuilt = false;
   unreachedNow.clear();
+  unusedNow.clear();
   CodegenResult out;
   if (!session.usable || !session.shared || session.emitters.empty())
   {
@@ -3709,6 +3735,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     it = sh.namesWritten.erase(it); // (written again where the code holding it is emitted again)
   }
   std::map<std::string, std::string> constantLines;
+  ExitFunctions exitsChanged; // (the constant data's that is destroyed at the program's end, now or no more)
   std::vector<Shared::GlobalInit> globalsAgain;
   // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
   // changed ones are dropped below, as the constant globals that ran an edited function are, remakeRanEdited)
@@ -3733,7 +3760,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto remakeChangedConstants = [&]
   {
     for (const Decl* g : changedConstants)
-      if (!keptConstantGlobal(sh, e, g, constantLines))
+      if (!keptConstantGlobal(sh, e, g, constantLines, exitsChanged))
       {
         out.declined = "the global " + e.global.writtenName(const_cast<Decl*>(g)) +
                        " read an edited function or has an edited initializer, and it has no constructor to emit again";
@@ -3926,7 +3953,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (madeAgainAlready.count(name))
         continue;
       const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
-      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
+      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines, exitsChanged))
       {
         out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
         return false;
@@ -3941,10 +3968,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // base (transitively), are dropped and laid out again by their first use; every function whose
   // emission used one of them (Shared::Definition::layouts) is emitted again. A polymorphic one's tables
   // stay in the modules that stored them (keptTables, below); the destructor helper of one is written
-  // again (droppedHelpers). Declined (codegen in full): one that a text other than a function's, those
-  // tables and that helper names (a global's definition), a closure holding one by value.
+  // again (droppedHelpers); a global of its type has its definition made again (globalsNaming, below). Declined (codegen in
+  // full): one that another text names (a C function's declaration, a variable template's object), a closure holding one by
+  // value.
   std::unordered_set<const StructInfo*> droppedLayouts;
   std::vector<const Ty*> droppedKeys;
+  std::map<std::string, std::vector<const Ty*>> globalsNaming; // a global whose definition names dropped layouts -> their keys
+  std::vector<std::vector<uint32_t>> ownedNaming; // per module, its functions' own declarations (Shared::ownedEntries) that name one
   // What the dropped layouts held as they were (their fields' types, a union's members'): one that the layouts laid out again
   // hold no more goes when nothing else holds or uses it (unusedLayouts, below).
   std::vector<const Ty*> heldBefore;
@@ -4089,36 +4119,43 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = why;
       return out;
     };
-    std::vector<std::string> droppedNames;
+    std::unordered_map<std::string_view, const Ty*> keyNamed; // by the layout's name, "%struct." and it
     for (const Ty* key : droppedKeys)
     {
       const StructInfo& info = sh.structs[key];
       if (!info.vtableText.empty() || !info.descriptorText.empty())
         keptTables.push_back({key, info.vtableText, info.descriptorText, info.vtableName, info.typeInfoName});
-      droppedNames.push_back(info.name);
+      keyNamed.emplace(info.name, key);
     }
-    // A text other than a function's that names one of them.
-    auto namesOne = [&](std::string_view text, bool typeLinesToo) -> std::string
+    // The places of a text that name one of them, each with its key, until found says that is enough; whether it said so.
+    auto eachNamed = [&](std::string_view text, const auto& found)
     {
-      for (const std::string& name : droppedNames)
-        for (size_t at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1))
-        {
-          size_t after = at + name.size();
-          if (after < text.size() && (std::isalnum((unsigned char)text[after]) || text[after] == '.' || text[after] == '_'))
-            continue; // (a longer name)
-          size_t lineStart = text.rfind('\n', at);
-          lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
-          if (!typeLinesToo && text.substr(lineStart, 8) == "%struct." && text.find(" = type ", lineStart) < text.find('\n', lineStart))
-            continue; // a type line (the layouts holding it are dropped too)
-          return name;
-        }
-      return {};
+      constexpr std::string_view prefix = "%struct.";
+      for (size_t at = text.find(prefix); at != std::string_view::npos; at = text.find(prefix, at + 1))
+      {
+        size_t end = at + prefix.size();
+        while (end < text.size() && (std::isalnum((unsigned char)text[end]) || text[end] == '.' || text[end] == '_'))
+          ++end;
+        if (auto named = keyNamed.find(text.substr(at, end - at)); named != keyNamed.end() && found(at, named->second))
+          return true;
+      }
+      return false;
+    };
+    auto namesOne = [&](std::string_view text)
+    {
+      std::string name;
+      eachNamed(text, [&](size_t, const Ty* key)
+      {
+        name = sh.structs[key].name;
+        return true;
+      });
+      return name;
     };
     for (auto& [name, done] : sh.emittedShared)
-      for (const std::string& dropped : droppedNames)
+      for (const auto& [dropped, key] : keyNamed)
         if (name.find(dropped.substr(8)) != std::string::npos)
         {
-          if (name == "@kpp.dtor." + dropped.substr(8))
+          if (name == "@kpp.dtor." + std::string(dropped.substr(8)))
           {
             if (done)
               droppedHelpers.push_back(name);
@@ -4136,24 +4173,57 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (auto it = sh.structs.find(slotClass); it != sh.structs.end() && droppedLayouts.count(&it->second))
         if (auto done = sh.emittedShared.find(name); done != sh.emittedShared.end() && done->second)
           droppedHelpers.push_back(name);
-    if (std::string named = namesOne(sh.decls.text, false); !named.empty())
-      return decline("a changed layout that the shared declarations name: " + named);
-    if (std::string named = namesOne(sh.shared.text, true); !named.empty())
-      return decline("a changed layout that a shared definition names: " + named);
-    // (a module's declarations but the kept tables, each an entry of its own there)
-    auto withoutTables = [&](std::string text)
+    // The shared declarations' lines that name one. (Until 2026-12-22 a global of a changed class, or of one that holds it, was
+    // codegen in full: specs kpp/server_constructor_added_and_changed_is_incremental,
+    // kpp/server_data_member_of_a_globals_class_added_is_incremental.)
     {
-      for (const KeptTables& t : keptTables)
-        for (const std::string* table : {&t.vtableText, &t.descriptorText})
-          if (!table->empty())
-            for (size_t at; (at = text.find(*table)) != std::string::npos;)
-              text.erase(at, table->size());
-      return text;
-    };
+      std::unordered_map<std::string_view, const Shared::GlobalInit*> builtAtStartup;
+      for (const auto& [function, g] : sh.globalInits)
+        if (!g.classTy && g.build != Shared::GlobalBuild::ExitOnly)
+          builtAtStartup.emplace(g.name, &g);
+      const std::string_view text = sh.decls.text;
+      std::string other; // a line that names one and is no such global's
+      eachNamed(text, [&](size_t at, const Ty* key)
+      {
+        size_t lineStart = text.rfind('\n', at);
+        lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+        std::string_view line = text.substr(lineStart, text.find('\n', at) - lineStart);
+        if (line.starts_with("%struct.") && line.find(" = type ") != std::string_view::npos)
+          return false; // a type line (the layouts holding it are dropped too)
+        const size_t is = line.find(" = linkonce_odr ");
+        const std::string name(line.substr(0, line.starts_with("@") && is != std::string_view::npos ? is : 0));
+        auto constant = sh.constantGlobals.find(name);
+        if (name.empty() || (constant == sh.constantGlobals.end() ? !builtAtStartup.count(name) : constant->second.classTy != nullptr))
+        {
+          other = line.substr(0, 160);
+          return true;
+        }
+        globalsNaming[name].push_back(key);
+        return false;
+      });
+      if (!other.empty())
+        return decline("a changed layout that the shared declarations name: " + other);
+    }
+    if (std::string named = namesOne(sh.shared.text); !named.empty())
+      return decline("a changed layout that a shared definition names: " + named);
+    // A module's declarations: its own but the kept tables, each an entry there, and its functions' own, which go with the
+    // function that is emitted again (ownedNaming). (Until 2026-12-22 those too were codegen in full:
+    // `static constexpr Money VALUE = Money();` in a function and any edit of Money's layout; spec
+    // kpp/server_constants_follow_a_constructor_put_in_or_taken_out.)
+    std::unordered_set<std::string_view> tableTexts;
+    for (const KeptTables& t : keptTables)
+      for (const std::string* table : {&t.vtableText, &t.descriptorText})
+        tableTexts.insert(*table);
     std::vector<std::string> namedIn(sh.moduleCount);
+    ownedNaming.resize(sh.moduleCount);
     onParts(sh.moduleCount, [&](size_t k)
     {
-      namedIn[k] = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true);
+      for (const std::string& entry : sh.keptModuleEntries[k])
+        if (namedIn[k].empty() && !tableTexts.count(entry))
+          namedIn[k] = namesOne(entry);
+      for (uint32_t i = 0; i < sh.ownedEntries[k].size(); ++i)
+        if (eachNamed(sh.ownedEntries[k][i].text, [](size_t, const Ty*) { return true; }))
+          ownedNaming[k].push_back(i);
     });
     for (unsigned k = 0; k < sh.moduleCount; ++k)
       if (!namedIn[k].empty())
@@ -4687,6 +4757,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (const Ty* t : c.layouts)
           if (auto it = keyOf.find(layoutFor(t)); it != keyOf.end())
             measuredDropped[name].push_back(it->second);
+      for (const auto& [name, keys] : globalsNaming)
+        if (sh.constantGlobals.count(name))
+          measuredDropped[name].insert(measuredDropped[name].end(), keys.begin(), keys.end());
     }
     // The layouts go, with every answer computed from them (each emitter's and the published ones).
     forgetSpellings(droppedLayouts);
@@ -4720,23 +4793,55 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           {
           }
       const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
-      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
+      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines, exitsChanged))
       {
         out.declined = "the constant global " + name + " measured a changed layout, and its value is not the one kept";
         return out;
       }
       madeForLayouts.insert(name);
     }
+    // The other globals of their types are built at startup: the constructor used the layout and is emitted again, and the
+    // definition, zeros until it runs, stays when the class has the zeros and the alignment it had. (One that is constant data
+    // now is codegen in full where the constructor is emitted: constantNow.)
+    for (const auto& [function, g] : sh.globalInits)
+      if (auto naming = globalsNaming.find(g.name); naming != globalsNaming.end() && !sh.constantGlobals.count(g.name) && !g.classTy)
+      {
+        bool stands = false;
+        try
+        {
+          for (const Ty* key : naming->second)
+            if (!sh.structs.count(key))
+              e.structFor(key, key->decl);
+          const Ty* st = e.types.stripRef(g.t);
+          VariableDecl* def = g.definition ? g.definition : e.variableDefinition(g.v);
+          const std::string line = g.name + " = linkonce_odr " + (g.perThread ? "thread_local " : "") + "global " + e.llType(st, g.at) + " " +
+                                   e.zeroImage(st, g.at) + ", comdat" + e.alignSuffix(st, e.variableAlignment(def, st, def, g.at), g.at);
+          for (size_t at = sh.decls.text.find(line); at != std::string::npos && !stands; at = sh.decls.text.find(line, at + 1))
+          {
+            std::string_view after = std::string_view(sh.decls.text).substr(at + line.size(), 7);
+            stands = (at == 0 || sh.decls.text[at - 1] == '\n') && (after.starts_with("\n") || after.starts_with(", !dbg ") || after.starts_with(" !dbg "));
+          }
+        }
+        catch (Emitter::Unsupported&)
+        {
+        }
+        if (!stands)
+        {
+          out.declined = "the global " + g.name + ", of a changed layout, has another definition now";
+          return out;
+        }
+      }
   }
   if (!changedLayouts.empty() && (!remakeChangedConstants() || !remakeRanEdited(madeForLayouts)))
     return out;
-  // An edited function that a build from scratch inlines into every caller now (trivialDefinition, trivialConstructor) and that
-  // no kept code inlined before (the definitions' records name what each inlined): the kept code that calls it is emitted again,
-  // to inline it (a constructor's callers name its class, not it, so its walk's readers are not they), and an instance of an
-  // edited template goes, its name released, unless code that cannot be emitted again names it (a caller's emission asks for it
-  // again where the caller still calls it, an address taken). Until 2026-11-10 identity gaps: a kept caller still called a
-  // constructor made trivial, and a template's instance made trivial stayed defined beside the calls that inlined it (the
-  // program the same, its code not a build from scratch's).
+  // An edited function that a build from scratch inlines into every caller now (trivialDefinition, trivialConstructor): the kept
+  // code that calls it is emitted again, to inline it (a constructor's callers name its class, not it, so its walk's readers are
+  // not they; one that inlined it before does not name it), and an instance of an edited template goes, its name released, unless
+  // code that cannot be emitted again names it (a caller's emission asks for it again where the caller still calls it, an address
+  // taken). Until 2026-11-10 identity gaps: a kept caller still called a constructor made trivial, and a template's instance made
+  // trivial stayed defined beside the calls that inlined it (the program the same, its code not a build from scratch's). (Until
+  // 2026-12-22 also where a constant's evaluation had run the constructor before, which is noted as an inlined body is; spec
+  // kpp/server_constants_follow_a_constructor_put_in_or_taken_out.)
   {
     struct MadeTrivial
     {
@@ -4745,19 +4850,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool kept = false;                  // named where it cannot be emitted again: emitted again itself, as before
     };
     std::vector<MadeTrivial> madeTrivial;
-    std::unordered_set<const void*> inlinedBefore;
-    bool inlinedKnown = false;
-    auto wasInlined = [&](const FunctionDecl* f)
-    {
-      if (!inlinedKnown)
-      {
-        for (unsigned k = 0; k < sh.moduleCount; ++k)
-          for (const Shared::Definition& d : sh.definitions[k])
-            inlinedBefore.insert(d.inlined.begin(), d.inlined.end());
-        inlinedKnown = true;
-      }
-      return inlinedBefore.count(f) != 0;
-    };
     auto trivialNow = [&](FunctionDecl* f, const TemplateArgs& args, const Ty* classTy)
     {
       try
@@ -4772,7 +4864,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     };
     for (FunctionDecl* f : replaced)
-      if ((f->flags & DF_Constructor) && e.isProgramFunction(f) && !wasInlined(f))
+      if ((f->flags & DF_Constructor) && e.isProgramFunction(f))
         if (Decl* cls = e.global.owningClass(f); cls && cls->kind == NodeKind::ClassDecl && cls->templateParams.empty())
           if (const Ty* classTy = e.canonicalClass(e.types.classType(cls, {}), f); trivialNow(f, {}, classTy))
             madeTrivial.push_back({e.functionName(f, {}, nullptr), nullptr});
@@ -4807,21 +4899,26 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       holding[inst.depth].push_back(inst);
     }
     for (const Shared::Definition* d : editedInstances)
-    {
-      const FunctionDecl* written = writtenOf(*d);
-      if (!(d->emitted->f->flags & DF_Virtual) && !wasInlined(written) && trivialNow(d->emitted->f, d->emitted->args, d->emitted->classTy))
+      if (!(d->emitted->f->flags & DF_Virtual) && trivialNow(d->emitted->f, d->emitted->args, d->emitted->classTy))
         madeTrivial.push_back({d->name, d});
       else
         holding[d->emitted->depth].push_back(*d->emitted);
-    }
     if (!madeTrivial.empty())
     {
       NameViewKeyMap<size_t> byName;
       for (size_t i = 0; i < madeTrivial.size(); ++i)
         byName.emplace(madeTrivial[i].name, i);
+      const std::vector<std::vector<uint32_t>> naming = definitionsWhere([&](const Shared::Definition& d)
+      {
+        for (auto [at, length] : d.names)
+          if (byName.count(std::string_view(d.text).substr(at, length)))
+            return !owners.holdsOwnerOf(d);
+        return false;
+      });
       for (unsigned k = 0; k < sh.moduleCount; ++k)
-        for (const Shared::Definition& d : sh.definitions[k])
+        for (uint32_t i : naming[k])
         {
+          const Shared::Definition& d = sh.definitions[k][i];
           if (owners.holdsOwnerOf(d))
             continue;
           for (auto [at, length] : d.names)
@@ -4994,6 +5091,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const auto& [function, g] : sh.globalInits)
       if ((g.classTy && goes(g.classTy)) || objectGoes(g.name) || (!unreachedNames.empty() && unreachedNames.count(function)))
         old.push_back(function);
+    // (and those of constant data that its class destroys no more; one that it destroys now has its first)
+    for (const auto& [function, now] : exitsChanged)
+      if (!now)
+        old.push_back(function);
+      else
+        globalsAgain.push_back(*now);
     for (const std::string& function : old)
     {
       droppedBeyond = true; // (what their texts named was reached until now, whatever the rebuild before this one found)
@@ -5027,6 +5130,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(sh.ownedEntries[k][i]))
         goneOwned[k].push_back(i);
   });
+  for (size_t k = 0; k < ownedNaming.size(); ++k)
+    for (uint32_t i : ownedNaming[k])
+      if (const Shared::OwnedEntry& entry = sh.ownedEntries[k][i]; !owners.holdsOwnerOf(entry))
+      {
+        out.declined = "a changed layout that a declaration of " + entry.owner + " names, which is not emitted again";
+        return out;
+      }
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];
@@ -5289,6 +5399,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       tablesTakenOut[k].push_back(name);
     }
   };
+  // A shared function or constant (Shared::emittedShared) made for a class laid out under key, its destructor helper aside, which goes
+  // with its layout; empty when there is none. (Named by its layout's name, or by the class's own where it is a pointer's:
+  // `@"kpp.ti.Boom*"`.)
+  auto sharedMadeFor = [&](const Ty* key) -> std::string
+  {
+    auto names = [](const std::string& name, const std::string& what)
+    {
+      auto part = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+      for (size_t at = what.empty() ? std::string::npos : name.find(what); at != std::string::npos; at = name.find(what, at + 1))
+        if ((at == 0 || (!part(name[at - 1]) && name[at - 1] != ':')) && (at + what.size() == name.size() || !part(name[at + what.size()])))
+          return true;
+      return false;
+    };
+    const std::string& structName = sh.structs[key].name;
+    const std::string own = structName.substr(std::min<size_t>(8, structName.size())), shown = e.types.toString(key, &e.symbols);
+    std::string made;
+    for (const auto& [name, done] : sh.emittedShared)
+      if (done && name != "@kpp.dtor." + own && (made.empty() || name < made) && (names(name, own) || names(name, shown)))
+        made = name;
+    return made;
+  };
   auto ofDropped = [&](const auto& closure) // (a generic lambda's operators are instances: by its writer)
   {
     if (droppedNames.count(closure.second.functionName))
@@ -5337,7 +5468,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (auto known = mentionsIn.find(t); known != mentionsIn.end())
         return known->second;
       mentionsIn[t] = false;
-      bool found = droppedTypes.count(t) || droppedTypes.count(e.types.unqualified(t)) || goneDecl(t->decl) || mentions(t->inner);
+      // (inGoneClass: of an instance of a class template taken out that only codegen has, laid out for its size, nothing else says so)
+      bool found = droppedTypes.count(t) || droppedTypes.count(e.types.unqualified(t)) || goneDecl(t->decl) || (!t->args.empty() && inGoneClass(t->decl)) ||
+                   mentions(t->inner);
       for (const Ty* a : t->args)
         found = found || mentions(a);
       return mentionsIn[t] = found;
@@ -5350,30 +5483,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "a member function of a polymorphic class made for an edited function's lambda, which its kept vtable names (" + name + ")";
         return out;
       }
-    // A polymorphic class instance the resolver took out (`Square<int64>` that main constructs no more, the instance asked for
-    // by the check of the constructor a construction chose or of a member function a call names, Walker::demandMember) leaves
-    // more than its layout and its name: its tables in the modules that stored them and the member functions they name, which
-    // a build from scratch does not have, and which the instance made again would take for made (an undefined
-    // `Square<int64>::area() const` at the link of the build that uses it again). Codegen in full, as for one that no text uses
-    // any more (lostLayouts, below; until 2026-12-01 its layout alone went, and kpp/server_polymorphic_class_instance_no_longer_used
-    // failed once constructions asked for their instance). A class that is no instance (one an edit removed or renamed) has the
-    // program's own functions for members, which go with their texts.
-    for (const Ty* t : droppedClasses)
-    {
-      if (!t || t->args.empty())
-        continue;
-      const StructInfo* info = nullptr;
-      if (auto it = sh.structs.find(e.types.unqualified(t)); it != sh.structs.end())
-        info = &it->second;
-      else if (auto by = sh.structsByType.find(t); by != sh.structsByType.end())
-        info = by->second;
-      if (info && info->polymorphic && !info->vtableText.empty())
-      {
-        out.declined = "a polymorphic class instance that no text uses any more (" + e.types.toString(t, &e.symbols) +
-                       "): its member functions, its tables and what was made for them go";
-        return out;
-      }
-    }
     // In a build whose checker found errors, the class instances the resolver took out (droppedClasses' instances:
     // `std::Vector<std::String>` once main declares none) whose layouts a definition that stays still uses, with what those
     // layouts hold: functions made on demand for them, which a build with errors keeps (its texts lack those of the functions
@@ -5384,7 +5493,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // and once its edit was undone the kept `Vector<String>(InitializerList<String>)` named a debug class that no emission
     // named again, which no module defined (--verify-incremental with --debug-info: "what it wrote differs"; spec
     // kpp/server_class_instance_of_a_build_with_errors_is_defined_after_the_edit_is_undone). A build without errors drops them
-    // here (what was made for them, a static member's exit function, goes as the layouts do, or codegen runs in full).
+    // here (what was made for them, a static member's exit function, goes as the layouts do, or codegen runs in full), but for
+    // one whose size the program still takes, which asks the resolver for no instance: the constant data that measured it, a
+    // function that did, no member of such an instance itself, or a layout that holds or measured it. Until 2026-12-22 those
+    // went too, and the next edit of a class it holds, a data member added, found no layout to follow, SILENT:
+    // `SIZES[] = {sizeof(Boxed<Point>), 1}` and `return 2 * sizeof(Boxed<T>);` kept the size of the old Point, once the last
+    // function with a Boxed<Point> was edited (specs
+    // kpp/server_class_instance_that_only_a_constant_measures_follows_its_member_s_class,
+    // kpp/server_class_instance_that_only_a_size_names_follows_its_member_s_class).
     std::unordered_set<const Ty*> keptInstances;
     std::unordered_map<const Ty*, const Ty*> keyOf; // (a noted type, an array's elements, -> its layout's key: memo)
     auto layoutOfHeld = [&](const Ty* t)
@@ -5414,22 +5530,42 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           found = found || other(a);
         return otherIn[t] = found;
       };
+      const bool failed = e.global.hasCheckerErrors();
       std::unordered_set<const Ty*> instances;
-      if (e.global.hasCheckerErrors())
-        for (auto& [key, info] : sh.structs)
-          if (!key->args.empty() && mentions(key) && !other(key))
-            instances.insert(key);
+      for (auto& [key, info] : sh.structs)
+        if (!key->args.empty() && mentions(key) && !other(key) && (failed || !madeOfGoneClass(key)))
+          instances.insert(key);
       std::vector<const Ty*> pending;
       auto keep = [&](const Ty* t)
       {
         if (const Ty* key = layoutOfHeld(t); key && instances.count(key) && keptInstances.insert(key).second)
           pending.push_back(key);
       };
-      if (!instances.empty())
+      if (!instances.empty() && failed)
         for (unsigned k = 0; k < sh.moduleCount; ++k)
           for (const Shared::Definition& d : sh.definitions[k])
             for (const Ty* t : d.layouts)
               keep(t);
+      else if (!instances.empty())
+      {
+        const uint64_t bits = Shared::listBits(instances);
+        const std::vector<std::vector<uint32_t>> users = definitionsWhere([&](const Shared::Definition& d) { return (d.layoutBits & bits) != 0; });
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          for (uint32_t i : users[k])
+            if (const Shared::Definition& d = sh.definitions[k][i]; !d.emitted || !madeOfGoneInstance(d.emitted->classTy))
+              for (const Ty* t : d.layouts)
+                keep(t);
+        for (const auto& [name, c] : sh.constantGlobals)
+          if (!madeOfGoneInstance(c.classTy))
+            for (const Ty* t : c.layouts)
+              keep(t);
+        for (auto& [key, info] : sh.structs)
+          if (!mentions(key))
+            for (const std::vector<const Ty*>* held : {&info.fieldTypes, &info.memberTypes, &info.measured})
+              for (const Ty* t : *held)
+                if (mentions(t))
+                  keep(t);
+      }
       while (!pending.empty())
       {
         const StructInfo& info = sh.structs[pending.back()];
@@ -5506,26 +5642,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // SILENT: a Boom whose base std::Exception was made private was still caught by `catch (std::Exception&)`, and a
       // pointer to it by `catch (std::Exception*)` (found by the edit fuzzer, seed 159;
       // kpp/server_thrown_class_whose_base_is_made_private_is_caught_as_from_scratch).
-      // (named by its layout's name, or by the class's own where it is a pointer's: `@"kpp.ti.Boom*"`)
-      auto names = [](const std::string& name, const std::string& what)
-      {
-        auto part = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
-        for (size_t at = what.empty() ? std::string::npos : name.find(what); at != std::string::npos; at = name.find(what, at + 1))
-          if ((at == 0 || (!part(name[at - 1]) && name[at - 1] != ':')) && (at + what.size() == name.size() || !part(name[at + what.size()])))
-            return true;
-        return false;
-      };
       for (const Ty* key : goneKeys)
-      {
-        const std::string& structName = sh.structs[key].name;
-        std::string own = structName.substr(std::min<size_t>(8, structName.size())), shown = e.types.toString(key, &e.symbols);
-        for (auto& [name, done] : sh.emittedShared)
-          if (done && name != "@kpp.dtor." + own && (names(name, own) || names(name, shown)))
-          {
-            out.declined = "the class " + shown + ", which an edit took out, has " + name + " made for it";
-            return out;
-          }
-      }
+        if (const std::string made = sharedMadeFor(key); !made.empty())
+        {
+          out.declined = "the class " + e.types.toString(key, &e.symbols) + ", which an edit took out, has " + made + " made for it";
+          return out;
+        }
       // Their tables go from the modules that stored them, with each module's record of them (Shared::vtablesIn, tableUsers):
       // what stored a vtable or named a descriptor named the class, and is emitted again or went, so that a class of the same
       // name gives a module its own tables where its code asks for them, as a build from scratch does: a class whose head an
@@ -5535,10 +5657,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // went on finding it, and a call through the base of the template's class given an override ran the base's function
       // (found by the edit fuzzer, seed 149; kpp/server_dynamic_cast_follows_a_class_whose_base_is_made_private_or_renamed,
       // kpp/server_override_added_to_a_class_a_function_template_declares_is_called).
+      // The member functions that the tables of a class template's instance name (`Square<int64>`, which main constructs no more)
+      // were made on demand for them: each has lost that naming (noteLost), and goes in the next rebuild unless another text
+      // reaches it, its name released, so that the instance used again makes its own. What the class held goes with it when
+      // nothing else holds or uses it (heldBefore). Until 2026-12-22 codegen ran in full for such an instance: 1.9 s of an edit
+      // of the game, not 0.04, for each function that hands a lambda to a polymorphic class template (`Hook<F>`), whose
+      // instance is another one after an edit of that function (specs
+      // kpp/server_lambda_handed_to_a_polymorphic_class_template_edited_is_incremental,
+      // kpp/server_polymorphic_class_instance_called_by_name_no_longer_used).
       for (const Ty* key : goneKeys)
       {
-        takeTableOut(sh.structs[key].vtableName, sh.structs[key].vtableText);
-        takeTableOut(sh.structs[key].typeInfoName, sh.structs[key].descriptorText);
+        const StructInfo& info = sh.structs[key];
+        takeTableOut(info.vtableName, info.vtableText);
+        takeTableOut(info.typeInfoName, info.descriptorText);
+        irNamesIn(info.vtableText, [&](size_t at, size_t length) { noteLost(std::string_view(info.vtableText).substr(at, length), std::string()); });
+        heldBefore.insert(heldBefore.end(), info.fieldTypes.begin(), info.fieldTypes.end());
+        heldBefore.insert(heldBefore.end(), info.memberTypes.begin(), info.memberTypes.end());
       }
       forgetSpellings(goneLayouts);
       for (const Ty* key : goneKeys)
@@ -5599,11 +5733,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // function its base overrides now, a slot its base adds). Until 2026-12-15 they stayed, the module's record of their names
   // keeping the new class's out, SILENT: a function template's local class went on calling its base's base's function through
   // its table once an override of it was added to its base (kpp/server_local_class_of_an_instance_follows_its_base_s_table).
+  // What such a table alone named goes with it, as above: until 2026-12-23 a class that lost its base in the edit that gave the
+  // base a data member left the base's functions (spec kpp/server_class_losing_its_base_as_that_gets_a_member_leaves_no_code).
   for (const KeptTables& kept : keptTables)
     if (layoutsGone.count(kept.key))
     {
+      irNamesIn(kept.vtableText, [&](size_t at, size_t length) { noteLost(std::string_view(kept.vtableText).substr(at, length), std::string()); });
       takeTableOut(kept.vtableName, kept.vtableText);
       takeTableOut(kept.typeInfoName, kept.descriptorText);
+    }
+  // And of a polymorphic class instance that the rebuild before this one found used by no text, whose layout goes below: until
+  // 2026-12-23 the destructor that does nothing, which its table alone had named (@kpp.nodtor), stayed (spec
+  // kpp/server_class_instance_taken_out_takes_the_destructor_its_table_named).
+  for (const Ty* t : unusedBefore)
+    if (auto it = sh.structs.find(t); it != sh.structs.end())
+    {
+      const StructInfo& info = it->second;
+      irNamesIn(info.vtableText, [&](size_t at, size_t length) { noteLost(std::string_view(info.vtableText).substr(at, length), std::string()); });
+      takeTableOut(info.vtableName, info.vtableText);
+      takeTableOut(info.typeInfoName, info.descriptorText);
     }
   for (const std::string& name : droppedNames.names)
   {
@@ -6060,11 +6208,24 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // by the functions (kpp/server_polymorphic_class_instance_no_longer_used: `Square<int64>` gone from main left its area()).
   // A class that is no instance has the program's own functions for members, which are always emitted. One whose layout a
   // definition emitted now uses lost nothing, as a name does not.
+  // So may one that a layout held which went or changed (`class Square<T> : public Sides<T>`, a data member taken out).
   std::unordered_set<const Ty*> lostLayouts;
-  for (const Ty* used : droppedUses)
-    if (const Ty* t = layoutKey(used); t && !t->args.empty())
+  auto layoutLost = [&](const Ty* used)
+  {
+    while (used && used->kind == TyKind::Array)
+      used = used->inner;
+    if (const Ty* t = used ? layoutKey(used) : nullptr; t && !t->args.empty())
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
         lostLayouts.insert(t);
+  };
+  for (const std::vector<const Ty*>* list : {&std::as_const(droppedUses), &std::as_const(heldBefore), &unusedBefore})
+    for (const Ty* used : *list)
+      layoutLost(used);
+  for (const Ty* t : unusedBefore)
+    if (auto it = sh.structs.find(t); it != sh.structs.end())
+      for (const std::vector<const Ty*>* fields : {&it->second.fieldTypes, &it->second.memberTypes})
+        for (const Ty* f : *fields)
+          layoutLost(f);
   // Which texts name each of `asked`, global constants (`@X`) and types (`%X`) of the shared declarations: per part, the modules
   // first (a module's definitions, static locals and own declarations), then the shared texts; per name, NamedByModule where a
   // module's own text does, NamedByShared where a shared one does, among them a function of the shared definitions homed in the
@@ -6165,6 +6326,36 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     });
     return namedBy;
   };
+  // The tables of a class with a changed layout that this build's code laid out again: a module's entry of the kept text takes the new
+  // one here (keptTables; one laid out later does below), and what the old text alone named may be named by no text now. Until
+  // 2026-12-23 the destructor that does nothing (@kpp.nodtor), which such a table had named while the class needed none, stayed
+  // in the program once a class it holds got one (spec kpp/server_class_held_by_a_polymorphic_one_given_a_destructor_leaves_no_code).
+  bool tablesReplaced = false;
+  for (const KeptTables& t : keptTables)
+  {
+    auto now = layoutsGone.count(t.key) ? sh.structs.end() : sh.structs.find(t.key);
+    if (now == sh.structs.end() || now->second.failed)
+      continue;
+    for (auto [old, made] : {std::pair{&t.vtableText, &now->second.vtableText}, std::pair{&t.descriptorText, &now->second.descriptorText}})
+    {
+      if (old->empty() || made->empty() || *made == *old)
+        continue;
+      NameViewKeySet names;
+      irNamesIn(*made, [&](size_t at, size_t length) { names.insert(std::string_view(*made).substr(at, length)); });
+      irNamesIn(*old, [&](size_t at, size_t length)
+      {
+        if (std::string_view name = std::string_view(*old).substr(at, length); !names.count(name))
+          noteLost(name, std::string());
+      });
+      for (std::vector<std::string>& entries : sh.keptModuleEntries)
+        for (std::string& entry : entries)
+          if (entry == *old)
+          {
+            entry = *made;
+            tablesReplaced = true;
+          }
+    }
+  }
   std::set<std::string> globalsUnnamed;     // (those of Shared::globalsGone that this build found named by no text)
   std::vector<std::string> startupsUnnamed; // (the functions that build or destroy one that no other text names: the next rebuild drops them)
   if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty() || !lostGlobals.empty() ||
@@ -6351,9 +6542,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           from = end;
         }
       };
+      // (A class's table names its destructor wherever the class is laid out, as in a build from scratch, which makes the table's text
+      // with the layout: also one that no module stores, no code constructing the class. Not that of an instance that goes below.)
+      const std::unordered_set<const Ty*> goingBelow(unusedBefore.begin(), unusedBefore.end());
+      std::vector<const std::string*> tables;
+      for (const auto& [key, info] : sh.structs)
+        if (!info.vtableText.empty() && !goingBelow.count(key))
+          tables.push_back(&info.vtableText);
+      std::atomic<size_t> nextTable{0};
       std::atomic<unsigned> nextModule{0};
       auto byModules = [&](unsigned t)
       {
+        for (size_t i; (i = nextTable++) < tables.size();)
+          scan(namedBy[t], *tables[i]);
         for (unsigned k; (k = nextModule++) < sh.moduleCount;)
         {
           for (const Shared::Definition& d : sh.definitions[k])
@@ -6364,8 +6565,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           }
           for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
             scan(namedBy[t], o.text);
-          for (const std::string& entry : sh.keptModuleEntries[k])
-            scan(namedBy[t], entry);
+          for (const std::vector<std::string>* entries : {&sh.keptModuleEntries[k], &sh.moduleDecls[k].entries}) // (this build's tables too)
+            for (const std::string& entry : *entries)
+              scan(namedBy[t], entry);
         }
       };
       onThreads(workers, byModules);
@@ -6455,20 +6657,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (open || !candidates.empty() || !lostLayouts.empty())
         unreachedNow = unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()), &unusedLayouts);
       out.unreachedAsked = std::chrono::duration<double>(std::chrono::steady_clock::now() - asked).count();
-      // A polymorphic class instance that no text uses any more left more than its member functions: its tables in the modules
-      // that stored them, its destructor helper in the shared definitions, its descriptor's name in the shared declarations.
-      // A build from scratch has none of them, and taking each back here would be a rule of its own for a rare edit: codegen
-      // in full, as for a polymorphic class's changed layout (until 2026-11-25 they stayed, the program right and its code
-      // not a build from scratch's).
-      if (!unusedLayouts.empty())
-      {
-        std::vector<std::string> classes;
-        for (const Ty* t : unusedLayouts)
-          classes.push_back(e.types.toString(t, &e.symbols));
-        std::sort(classes.begin(), classes.end());
-        out.declined = "a polymorphic class instance that no text uses any more (" + classes.front() + "): its member functions, its tables and what was made for them go";
-        return out;
-      }
+      // A polymorphic class instance that no text uses any more: its member functions are among the unreached ones, which go in the
+      // next rebuild, and its layout goes there with its destructor helper, once none of their texts uses it (unusedBefore, below);
+      // its tables go from the modules as their askers do (dropUnusedTables). Until 2026-11-25 they all stayed, the program right
+      // and its code not a build from scratch's, and until 2026-12-22 codegen ran in full.
+      unusedNow = std::move(unusedLayouts);
+      std::sort(unusedNow.begin(), unusedNow.end(), [&](const Ty* a, const Ty* b) { return e.types.toString(a, &e.symbols) < e.types.toString(b, &e.symbols); });
     }
     unreachedNow.insert(unreachedNow.end(), startupsUnnamed.begin(), startupsUnnamed.end());
     // An instance whose emission failed is no error of the program once no text reaches it: the edit took its last naming
@@ -6673,7 +6867,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // names them). Each new type line replaces the old one in the shared declarations' text, where it
   // sorts the same (its name), and the modules are assembled again with them. So does a constant's
   // definition whose value changed (constantLines), which its home module has as a build from scratch's.
-  bool layoutsReplaced = sharedReplaced; // (an edited enumeration's function: changedEnums, above)
+  bool layoutsReplaced = sharedReplaced || tablesReplaced; // (sharedReplaced: an edited enumeration's function, changedEnums, above)
   for (const auto& [old, now] : constantLines)
   {
     size_t at = sh.decls.text.starts_with(old) ? 0 : sh.decls.text.find("\n" + old);
@@ -6733,6 +6927,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.typeIndex.clear();
     e.prepareModuleTexts();
   }
+  // (what the next rebuild drops is no code the build keeps: the constructor of a polymorphic class instance taken out, which
+  // stores the table that went with it)
+  const NameKeySet goingNext(unreachedNow.begin(), unreachedNow.end());
   // Whether code the build keeps names a helper that went (droppedHelpers, goneHelpers) and that nothing made again:
   // a build from scratch defines it, and the link would find it undefined.
   auto keptNamesGone = [&](const std::string& helper)
@@ -6748,9 +6945,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       for (const Shared::Definition& d : sh.definitions[k])
         for (auto [at, length] : d.names)
-          named = named || std::string_view(d.text).substr(at, length) == helper;
+          named = named || (std::string_view(d.text).substr(at, length) == helper && !goingNext.count(d.owner));
       for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
-        names(o.text);
+        if (!goingNext.count(o.owner))
+          names(o.text);
       for (const std::string& entry : sh.keptModuleEntries[k])
         names(entry);
     }
@@ -6844,12 +7042,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // fields held, those of the layouts that went too, and the bases stayed laid out and defined in the debug information:
   // kpp/server_bases_of_a_class_instance_no_longer_used_go_with_it). (One needed for a use no definition notes is laid
   // out again by that use.)
-  if (!droppedUses.empty() || !heldBefore.empty())
+  if (!droppedUses.empty() || !heldBefore.empty() || !unusedBefore.empty())
   {
     std::unordered_set<const Ty*> unusedLayouts;
-    for (const Ty* used : droppedUses)
-      if (const Ty* t = layoutKey(used); t && sh.structs.count(t))
-        unusedLayouts.insert(t);
+    for (const std::vector<const Ty*>* list : {&std::as_const(droppedUses), &unusedBefore})
+      for (const Ty* used : *list)
+        if (const Ty* t = layoutKey(used); t && sh.structs.count(t))
+          unusedLayouts.insert(t);
     // (and the layouts that one of them holds, and that a changed layout held as it was (heldBefore), each with the ones it
     // holds: `Storage<i64> storage;` taken out of Holder takes Storage<i64> with it, and that one its `Bytes<8>`, when nothing
     // else holds or uses them. A definition notes the layouts its emission laid out, which an emission after the first does
@@ -6923,10 +7122,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           held(f);
     // (a global's class, also its array's elements: the global's definition names it, constant data in the shared
     // declarations too, which the emission that first named the global laid out as that definition's use; emitted again,
-    // that function names the global that is there, and `const void* at() { return &entries; }` names no class)
+    // that function names the global that is there, and `const void* at() { return &entries; }` names no class. Not a static
+    // local's, whose function's definition noted it: that of a body an edit replaced is still in the list, and until 2026-12-22
+    // it held its class's layout: spec kpp/server_polymorphic_class_instance_used_and_then_not_is_incremental)
     if (!unusedLayouts.empty())
       for (auto& [decl, name] : sh.globals)
-        if (decl->kind == NodeKind::VariableDecl)
+        if (decl->kind == NodeKind::VariableDecl && !Emitter::isStaticLocal(static_cast<VariableDecl*>(decl)))
           held(e.global.typeOfDecl(decl));
     if (!unusedLayouts.empty())
       for (auto& [name, member] : sh.instanceGlobalMembers)
@@ -6960,6 +7161,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       forgetSpellings(gone);
       for (const Ty* t : unusedLayouts)
       {
+        if (sh.structs[t].polymorphic && !t->args.empty())
+          if (const std::string made = sharedMadeFor(t); !made.empty())
+          {
+            out.declined = "a polymorphic class instance that no text uses any more, " + e.types.toString(t, &e.symbols) + ", has " + made + " made for it";
+            return out;
+          }
         // (and its destructor helper: a base's of a fixture class taken out, which only the fixture class's helper called)
         if (!dropDestructorHelper("@kpp.dtor." + sh.structs[t].name.substr(std::min<size_t>(8, sh.structs[t].name.size()))))
         {
@@ -6978,6 +7185,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalDestruction.clear();
     }
   }
+  // The polymorphic class instances that the rebuild before this one found used by no text: their member functions went above, so
+  // their layouts have to go too, or the instance used again would store a table whose functions nothing makes. One that something
+  // else holds, a global's type or a constant that measured it: codegen in full.
+  for (const Ty* t : unusedBefore)
+    if (sh.structs.count(t))
+    {
+      out.declined = "a polymorphic class instance that no text uses any more, " + e.types.toString(t, &e.symbols) + ", stays laid out";
+      return out;
+    }
+  std::erase_if(unusedNow, [&](const Ty* t) { return !sh.structs.count(t); });
   if ((!exceptionsBefore && sh.usesExceptions) || (!noexceptFilterBefore && sh.usesNoexceptFilter))
   {
     out.declined = !exceptionsBefore && sh.usesExceptions ? "a first throw: the exception runtime is written again"
@@ -7361,9 +7578,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       };
       for (const Shared::Definition& d : sh.definitions[k])
         for (auto [at, length] : d.names)
-          named = named || std::string_view(d.text).substr(at, length) == name;
+          named = named || (std::string_view(d.text).substr(at, length) == name && !goingNext.count(d.owner));
       for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
-        names(o.text);
+        if (!goingNext.count(o.owner))
+          names(o.text);
       for (const std::string& entry : sh.keptModuleEntries[k])
         names(entry);
       if (named)

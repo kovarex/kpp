@@ -231,6 +231,9 @@
     // thread_local wrapper). Destroyed at no thread's exit yet.
     void emitGlobalConstructor(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread = false, VariableDecl* definition = nullptr,
                                Shared::GlobalBuild build = Shared::GlobalBuild::BuildAndExit);
+    // While set, it notes what a global's definition asks for on this thread and emits nothing: a compile server's build that
+    // makes the kept definition of constant data again (keptConstantGlobal), which has its function or has none yet.
+    static thread_local std::vector<Shared::GlobalInit>* constructorsWanted;
 
     // The llvm.global_ctors array, all of it in module 0: the globals built at startup in
     // definition order within a file (design.md section 2: a global's initializer may read the ones

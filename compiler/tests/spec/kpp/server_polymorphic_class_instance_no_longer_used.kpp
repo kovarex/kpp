@@ -1,4 +1,5 @@
-// spec: a compile server's build after an edit that stops using a polymorphic class template's instance is what a build from scratch gives: the functions its vtables alone named, its destructor helper and its name's string are in neither, whether the program constructed the instance or only laid it out (its size), and the instance used again is made anew. Such a class's member functions and its tables keep each other (the functions named by the vtables, the layout used by the functions), so the server asks whether a text still uses the layout of a polymorphic class instance that a dropped text used, and with none generates the program in full, as for a polymorphic class's changed layout (until 2026-11-25 they stayed in the server's build, the program right)
+// spec: a compile server's build after an edit that stops using a polymorphic class template's instance is what a build from scratch gives: the functions its vtables alone named, its destructor helper and its name's string are in neither, whether the program constructed the instance or only laid it out (its size), and the instance used again is made anew. Such a class's member functions and its tables keep each other (the functions named by the vtables, the layout used by the functions), so the server asks whether a text still uses the layout of a polymorphic class instance that a dropped text used, and with none takes its member functions, its tables and its layout out (until 2026-12-22 it generated the program in full, and until 2026-11-25 they stayed in the server's build, the program right)
+// steps: incremental
 //--- step: the program
 class Shape
 {
@@ -21,6 +22,7 @@ public:
 private:
   T side = 0;
 };
+void show(const Square<i64>* shown) { (void)shown; } // (names the instance to the debugger in each step)
 i32 areaOf(const Shape& shape)
 {
   return shape.area();
@@ -55,6 +57,7 @@ public:
 private:
   T side = 0;
 };
+void show(const Square<i64>* shown) { (void)shown; } // (names the instance to the debugger in each step)
 i32 areaOf(const Shape& shape)
 {
   return shape.area();
@@ -88,6 +91,7 @@ public:
 private:
   T side = 0;
 };
+void show(const Square<i64>* shown) { (void)shown; } // (names the instance to the debugger in each step)
 i32 areaOf(const Shape& shape)
 {
   return shape.area();
@@ -122,6 +126,7 @@ public:
 private:
   T side = 0;
 };
+void show(const Square<i64>* shown) { (void)shown; } // (names the instance to the debugger in each step)
 i32 areaOf(const Shape& shape)
 {
   return shape.area();
@@ -155,6 +160,7 @@ public:
 private:
   T side = 0;
 };
+void show(const Square<i64>* shown) { (void)shown; } // (names the instance to the debugger in each step)
 i32 areaOf(const Shape& shape)
 {
   return shape.area();

@@ -1,0 +1,710 @@
+// spec: a compile server's builds after edits that start and stop using an instance of a class template with virtual functions for which more than its tables is made: thrown and caught (the exception runtime's type information), called through a pointer to its member function (a thunk through its slot), measured by a constant or by a table's data (laid out as long as they are there): what a build from scratch gives
+//--- step: the program
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i32>(a);
+  }
+  catch (Failure<i32>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 5
+//--- step: another instance thrown
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 9
+//--- step: the first one again
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i32>(a);
+  }
+  catch (Failure<i32>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 5
+//--- step: the other again
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 9
+//--- step: an instance called through a pointer to its member function
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  i32 (Square<i64>::*f)() const = &Square<i64>::area;
+  Square<i64> b(4);
+  std::println(areaOf(a), " ", thrown(1), " ", (b.*f)());
+  return 0;
+}
+// expect: 9 9 16
+//--- step: no more
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 9
+//--- step: a constant measures it
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+constexpr usize SIZE = sizeof(Square<i64>);
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1), " ", SIZE);
+  return 0;
+}
+// expect: 9 9 16
+//--- step: constructed too
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+constexpr usize SIZE = sizeof(Square<i64>);
+
+i32 main()
+{
+  Square<i32> a(3);
+  Square<i64> b(2);
+  std::println(areaOf(a), " ", thrown(1), " ", SIZE + usize(areaOf(b)));
+  return 0;
+}
+// expect: 9 9 20
+//--- step: only measured again
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+constexpr usize SIZE = sizeof(Square<i64>);
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1), " ", SIZE);
+  return 0;
+}
+// expect: 9 9 16
+//--- step: measured by the data of a table
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+const usize SIZES[] = {sizeof(Square<i64>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1), " ", sizes()[0]);
+  return 0;
+}
+// expect: 9 9 16
+//--- step: constructed too
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+const usize SIZES[] = {sizeof(Square<i64>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Square<i32> a(3);
+  Square<i64> b(2);
+  std::println(areaOf(a), " ", thrown(1), " ", sizes()[0] + usize(areaOf(b)));
+  return 0;
+}
+// expect: 9 9 20
+//--- step: only measured by the table again
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+const usize SIZES[] = {sizeof(Square<i64>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1), " ", sizes()[0]);
+  return 0;
+}
+// expect: 9 9 16
+//--- step: nothing of it left
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  std::println(areaOf(a), " ", thrown(1));
+  return 0;
+}
+// expect: 9 9
+//--- step: constructed
+template<typename T>
+class Failure : public std::Exception
+{
+public:
+  Failure(T code) : Exception("failed"), code(code) {}
+  virtual i32 number() const { return i32(this.code) + i32(sizeof(T)); }
+private:
+  T code;
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const = 0;
+};
+
+template<typename T>
+class Square : public Shape
+{
+public:
+  Square(T side) : side(side) {}
+  i32 area() const override { i32 all = 0; for (T i = 0; i < this.side; ++i) all += i32(this.side); return all; }
+private:
+  T side;
+};
+
+i32 areaOf(const Shape& shape) { return shape.area(); }
+
+i32 thrown(i32 a)
+{
+  try
+  {
+    throw Failure<i64>(a);
+  }
+  catch (Failure<i64>& failure)
+  {
+    return failure.number();
+  }
+}
+
+i32 main()
+{
+  Square<i32> a(3);
+  Square<i64> b(4);
+  std::println(areaOf(a), " ", thrown(1), " ", areaOf(b));
+  return 0;
+}
+// expect: 9 9 16

@@ -1,0 +1,226 @@
+// spec: a class that loses its base in the same edit that gives the base's own base another data member leaves nothing of what its table alone named: the base's member functions, and @kpp.nodtor, which stands for the destructor of a class that declares none. Until 2026-12-23 they stayed until the next build from scratch ("what it wrote differs")
+// steps: incremental in debug builds
+//--- step: the program
+// expect: weight 3, box 1, item 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box : public Rack<i32>
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}
+//--- step: the base out, a member in its base
+// expect: weight 3, box 1, item 24
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+  i64 more = 2;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}
+//--- step: both back
+// expect: weight 3, box 1, item 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box : public Rack<i32>
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}
+//--- step: the base out alone
+// expect: weight 3, box 1, item 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}
+//--- step: the base in, the member too
+// expect: weight 3, box 1, item 24
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+  i64 more = 2;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box : public Rack<i32>
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}
+//--- step: both out
+// expect: weight 3, box 1, item 16
+class Item
+{
+public:
+  virtual ~Item() = default;
+  virtual i32 weight() const { return this.value; }
+
+  i32 value = 3;
+};
+
+template<typename T>
+class Rack : public Item
+{
+public:
+  i32 weight() const override
+  {
+    i32 sum = 0;
+    for (i32 i = i32(this.own); i < 9; ++i)
+      sum += i;
+    return sum;
+  }
+
+  T own = T(1);
+};
+
+class Box
+{
+public:
+  i32 last = 1;
+};
+
+i32 main()
+{
+  std::println("weight ", Item().weight(), ", box ", Box().last, ", item ", i32(sizeof(Item)));
+  return 0;
+}

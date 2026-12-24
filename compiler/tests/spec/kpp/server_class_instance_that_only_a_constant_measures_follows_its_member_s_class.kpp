@@ -1,0 +1,132 @@
+// spec: a compile server's builds after edits that leave an instance of a class template to a constant table that holds its size, and change the class it holds: the table has the new size
+// steps: incremental
+//--- step: the program
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  T value;
+  i32 more = 3;
+};
+
+const usize SIZES[] = {sizeof(Boxed<Point>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Point p;
+  Boxed<Point> b;
+  std::println(sizes()[0], " ", p.x + p.y + b.more);
+  return 0;
+}
+// expect: 12 6
+//--- step: only the table measures the instance
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  T value;
+  i32 more = 3;
+};
+
+const usize SIZES[] = {sizeof(Boxed<Point>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Point p;
+  std::println(sizes()[0], " ", p.x + p.y);
+  return 0;
+}
+// expect: 12 3
+//--- step: the class it holds gets a data member
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+  i32 z = 3;
+};
+
+template<typename T>
+struct Boxed
+{
+  T value;
+  i32 more = 3;
+};
+
+const usize SIZES[] = {sizeof(Boxed<Point>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Point p;
+  std::println(sizes()[0], " ", p.x + p.y);
+  return 0;
+}
+// expect: 16 3
+//--- step: used again
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+  i32 z = 3;
+};
+
+template<typename T>
+struct Boxed
+{
+  T value;
+  i32 more = 3;
+};
+
+const usize SIZES[] = {sizeof(Boxed<Point>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Point p;
+  Boxed<Point> b;
+  std::println(sizes()[0], " ", p.x + p.y + b.more);
+  return 0;
+}
+// expect: 16 6
+//--- step: the data member taken out
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+template<typename T>
+struct Boxed
+{
+  T value;
+  i32 more = 3;
+};
+
+const usize SIZES[] = {sizeof(Boxed<Point>), 1};
+
+const usize* sizes() { return SIZES; }
+
+i32 main()
+{
+  Point p;
+  Boxed<Point> b;
+  std::println(sizes()[0], " ", p.x + p.y + b.more);
+  return 0;
+}
+// expect: 12 6

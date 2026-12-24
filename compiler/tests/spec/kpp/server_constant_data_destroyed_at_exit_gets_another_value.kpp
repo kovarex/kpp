@@ -1,0 +1,115 @@
+// spec: a compile server's builds after edits that give constant data with a destructor another value, by a constant or by a size it reads: the function that destroys it at the program's end is defined once
+// steps: incremental
+//--- step: the program
+i32 closed = 0;
+
+struct Big
+{
+  i32 first = 1;
+};
+
+struct Handle
+{
+  i32 id = 2;
+  ~Handle() { closed += this.id; std::println("closed ", closed); }
+};
+
+constexpr i32 START = 3;
+
+Handle kept{START};
+Handle size{i32(sizeof(Big))};
+
+i32 main()
+{
+  Big big;
+  std::println(kept.id, " ", size.id, " ", big.first);
+  return 0;
+}
+// expect: 3 4 1
+// expect: closed 4
+// expect: closed 7
+//--- step: the constant changed
+i32 closed = 0;
+
+struct Big
+{
+  i32 first = 1;
+};
+
+struct Handle
+{
+  i32 id = 2;
+  ~Handle() { closed += this.id; std::println("closed ", closed); }
+};
+
+constexpr i32 START = 5;
+
+Handle kept{START};
+Handle size{i32(sizeof(Big))};
+
+i32 main()
+{
+  Big big;
+  std::println(kept.id, " ", size.id, " ", big.first);
+  return 0;
+}
+// expect: 5 4 1
+// expect: closed 4
+// expect: closed 9
+//--- step: the size measured
+i32 closed = 0;
+
+struct Big
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+struct Handle
+{
+  i32 id = 2;
+  ~Handle() { closed += this.id; std::println("closed ", closed); }
+};
+
+constexpr i32 START = 5;
+
+Handle kept{START};
+Handle size{i32(sizeof(Big))};
+
+i32 main()
+{
+  Big big;
+  std::println(kept.id, " ", size.id, " ", big.first);
+  return 0;
+}
+// expect: 5 8 1
+// expect: closed 8
+// expect: closed 13
+//--- step: both
+i32 closed = 0;
+
+struct Big
+{
+  i32 first = 1;
+};
+
+struct Handle
+{
+  i32 id = 2;
+  ~Handle() { closed += this.id; std::println("closed ", closed); }
+};
+
+constexpr i32 START = 6;
+
+Handle kept{START};
+Handle size{i32(sizeof(Big))};
+
+i32 main()
+{
+  Big big;
+  std::println(kept.id, " ", size.id, " ", big.first);
+  return 0;
+}
+// expect: 6 4 1
+// expect: closed 4
+// expect: closed 10

@@ -799,8 +799,9 @@ void GlobalScope::finishIndex()
     if (!cls || (cls->kind != NodeKind::ClassDecl && cls->kind != NodeKind::EnumDecl))
       continue;
     // Constructors, destructors and conversions are no entries of the class's scope: its members.
-    // (Not a read of the member list: the answer is the special members', whose edits a compile
-    // server never builds from the kept program, so a data member's edit cannot change it.)
+    // (Not a read of the member list: a special member that another definition outside the class defines is asked about here
+    // alone, and an edit of one defined outside its class, or only declared in it, is never built from the kept program:
+    // BodyGraft's plainSpecialMember.)
     const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
     bool declared = false;
     if (f->flags & special)
@@ -6182,6 +6183,24 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
   return out;
 }
 
+std::vector<const void*> GlobalScope::instancesMadeOf(const std::vector<const Decl*>& decls)
+{
+  std::unordered_set<const Decl*> of(decls.begin(), decls.end());
+  std::vector<std::vector<const void*>> found(std::size(impl->instanceShards));
+  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+  {
+    Impl::InstanceShard& shard = impl->instanceShards[i];
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+      if ((record->of && of.count(record->of)) || (record->recheck && of.count(record->recheck->source)))
+        found[i].push_back(record.get());
+  });
+  std::vector<const void*> out;
+  for (const std::vector<const void*>& ofShard : found)
+    out.insert(out.end(), ofShard.begin(), ofShard.end());
+  return out;
+}
+
 bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
 {
   ++impl->indexVersion;
@@ -6457,18 +6476,21 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
               reads = reads || types.count(what);
             else if (kind == USE_RanBody && ran.count(what))
             {
-              // A changed constant's value read: followed where a changed name's would be (a function's declared type), as
-              // its readers may not have named it (`*pointer` of a pointer to it).
-              if (static_cast<const Decl*>(what)->kind == NodeKind::VariableDecl && typeChangeFollowed(owner))
+              // A changed body run, or a changed constant's value read: followed where a changed name's would be (a function's
+              // declared type, a local's: `u8 bytes[size()]`), as its readers may not have named it (`*pointer` of a pointer to
+              // it). (A body until 2026-12-22 was a build from scratch: spec
+              // kpp/server_constants_follow_a_constructor_put_in_or_taken_out.)
+              if (typeChangeFollowed(owner))
                 reads = true;
               else
                 failed[c] = "a declared type ran a changed body or read a changed constant (an array bound, a constant template argument)";
             }
             else if (kind == USE_ClassMembers && lists.count(what))
             {
-              // An edited enumeration's enumerators read (its count: `std::Array<i32, Color::count>`): followed where a
-              // changed name's would be (a function's declared type), as a changed constant's value is.
-              if (static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl && typeChangeFollowed(owner))
+              // A changed class's member list read (the constructor that a constant's evaluation ran), or an edited
+              // enumeration's enumerators (its count: `std::Array<i32, Color::count>`): followed where a changed name's would be
+              // (a function's declared type), as a changed constant's value is.
+              if (typeChangeFollowed(owner))
                 reads = true;
               else
                 failed[c] = static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl
