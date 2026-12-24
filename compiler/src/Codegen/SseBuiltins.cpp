@@ -22,12 +22,14 @@ auto codegen::Emitter::sseArg(Expr* arg, const Ty* vecTy, Node* at) -> std::stri
   const Ty* vt = v.ty ? types.unqualified(types.stripRef(v.ty)) : nullptr;
   if (vt && vt->kind == TyKind::Class)
   {
-    StructInfo& info = structFor(vt, at);
-    if (info.fieldDecls.empty())
-      unsupported(at, "an SSE operation on " + types.toString(vt, &symbols) + ", a class without a vector member");
-    std::string r = newTemp();
-    append(fn, "  ", r, " = load ", llType(vecTy, at), ", ptr ", gep(info.name, v.text, 0), "\n"); // the __m128/__m128d/__m128i member
-    return r;
+    // By the class's conversion to the register's type, as the headers' macros cast an operand (`(__m128)(X)`): an integer
+    // register is an __m128i or __m256i, whatever lanes the operation works on.
+    const Ty* element = types.unqualified(vecTy->inner);
+    const Ty* reg = element->kind == TyKind::Int ? types.vectorType(types.intType(32), element->bits * vecTy->count / 32) : vecTy;
+    if (!conversionOperator(conversionObject(v), reg, at, nullptr, true))
+      error(at, "an SSE operation on " + types.toString(vt, &symbols) + ", a class without a conversion to " + types.toString(reg, &symbols));
+    v = explicitConvert(v, reg, at);
+    vt = types.unqualified(types.stripRef(v.ty));
   }
   if (!vt || vt->kind != TyKind::Vector)
     unsupported(at, "an SSE operation on " + (vt ? types.toString(vt, &symbols) : std::string("an operand without a type")) + ", which is not a vector");

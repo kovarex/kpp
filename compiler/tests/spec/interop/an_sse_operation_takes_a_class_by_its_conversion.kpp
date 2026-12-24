@@ -1,0 +1,70 @@
+// spec: an SSE operation given an object of a class takes the register that its conversion function gives, an inherited or an explicit one too (the headers' macros cast their operands), wherever the class keeps it
+// found by Blender's OpenImageIO (_mm_ceil_ps of a vfloat3, derived from a class with the conversion): "a class without a vector member"; a class whose first member is another was read as if that were the register, silently
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+// A class that converts to a register, one derived from it, one whose register is not its first member, and one that gives
+// another register than the one it holds first.
+class V4
+{
+  __m128 m_simd;
+public:
+  implicit V4(__m128 v) : m_simd(v) {}
+  implicit operator __m128() const { return this.m_simd; }
+};
+class V3 : public V4
+{
+public:
+  V3(__m128 v) : V4(v) {}
+};
+class Late
+{
+  i32 tag = 7;
+  __m128 value;
+public:
+  Late(__m128 v) : value(v) {}
+  operator __m128() const { return this.value; }
+  i32 tagOf() const { return this.tag; }
+};
+class Second
+{
+  __m128 first;
+  __m128 second;
+public:
+  Second(__m128 a, __m128 b) : first(a), second(b) {}
+  implicit operator __m128() const { return this.second; }
+  __m128 firstOf() const { return this.first; }
+};
+class Whole
+{
+  __m128i bits;
+public:
+  Whole(__m128i v) : bits(v) {}
+  implicit operator __m128i() const { return this.bits; }
+};
+f32 lane(__m128 v, i32 i)
+{
+  f32 out[4];
+  _mm_storeu_ps(out, v);
+  return out[i];
+}
+i32 laneOf(__m128i v, i32 i)
+{
+  i32 out[4];
+  _mm_storeu_si128((__m128i *)out, v);
+  return out[i];
+}
+i32 main()
+{
+  __m128 x = _mm_setr_ps(1.25f, -2.5f, 3.75f, 4.0f);
+  __m128 y = _mm_setr_ps(10.25f, 20.5f, 30.75f, 40.0f);
+  V4 four(x);
+  V3 three(x);
+  Late late(x);
+  Second second(x, y);
+  Whole whole(_mm_setr_epi32(1, 2, 3, 4));
+  std::println(lane(_mm_ceil_ps(four), 0), " ", lane(_mm_ceil_ps(three), 1), " ", lane(_mm_floor_ps(three), 2));
+  std::println(lane(_mm_ceil_ps(late), 0), " ", late.tagOf());
+  std::println(lane(_mm_shuffle_ps(second, second, _MM_SHUFFLE(0, 1, 2, 3)), 0), " ", lane(second.firstOf(), 0));
+  std::println(laneOf(_mm_shuffle_epi32(whole, _MM_SHUFFLE(0, 1, 2, 3)), 0), " ", laneOf(_mm_slli_si128(whole, 4), 1));
+  return 0;
+}
