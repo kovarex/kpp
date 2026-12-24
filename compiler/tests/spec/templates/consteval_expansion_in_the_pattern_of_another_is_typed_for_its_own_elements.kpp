@@ -1,0 +1,27 @@
+// spec: in a constant too, an expansion in the pattern of another one that expands the same pack is typed for each of its own elements, as at run time: the evaluator typed it for the outer one's element, whose function it then called for all
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+template<typename T> struct Code { static constexpr i32 give(i32 v) { return v * 5 * i32(sizeof(T)); } };
+
+template<typename... Ts> constexpr i32 types(i32 one) { return total((pick(Ts(one)) * total(pick(Ts(one))...))...); }
+template<typename... Ts> constexpr i32 values(Ts... ts) { return total((pick(ts) * total(pick(ts)...))...); }
+template<typename... Ts> constexpr i32 folds(Ts... ts) { return (0 + ... + (pick(ts) * (0 + ... + pick(ts)))); }
+template<typename... Ts> constexpr i32 statics(i32 one) { return total((Code<Ts>::give(one) * total(Code<Ts>::give(one)...))...); }
+template<typename... Ts> constexpr i32 thrice(Ts... ts) { return total((pick(ts) * total((pick(ts) + total(pick(ts)...))...))...); }
+template<typename... Ts> struct Of
+{
+  template<typename... Us> static constexpr i32 two(Us... us) { return total((pick(us) * total(pick(Ts(1))...) + total(pick(us)...))...); }
+};
+
+static_assert(types<i8, i32>(1) == 90601);
+i32 main()
+{
+  constexpr i32 a = types<i8, i32>(1), b = values(i8(1), 1), c = folds(i8(1), 1.0, 1), d = statics<i8, f64>(1), e = thrice(i8(1), 1), f = Of<i8, i32>::two(1.0, 1);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f);
+  i32 one = 1;
+  std::println(types<i8, i32>(one), " ", values(i8(one), one), " ", folds(i8(one), f64(one), one), " ", statics<i8, f64>(one), " ", thrice(i8(one), one), " ",
+               Of<i8, i32>::two(f64(one), one));
+  return 0;
+}

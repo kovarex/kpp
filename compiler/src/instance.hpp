@@ -19,6 +19,12 @@ public:
   // copy that keeps the types where the nodes hold what their walk made of its own (keepTypes): it is
   // given up before its references are fixed, which would point the closures kept at it.
   FunctionDecl* function(const FunctionDecl* f);
+  // The same without its body and constructor initializers: its default arguments, to be typed again on their own.
+  FunctionDecl* declaration(const FunctionDecl* f)
+  {
+    bodiless = f;
+    return function(f);
+  }
 
   // One expression on its own (a default member initializer, a static member's initializer), the
   // references inside it to its own declarations (a lambda's parameters) pointed at the copies.
@@ -112,5 +118,6 @@ private:
   bool copiedAtMade = false;
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs
   const Decl* root = nullptr;             // the function being copied
+  const Decl* bodiless = nullptr;         // it too, where its body is left out (declaration)
   size_t nodes = 0;
 };

@@ -1050,7 +1050,7 @@
     // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
     Decl* capturedElementPack(const LambdaCapture& cap);
     // Whether an expansion's or a fold's pattern is typed for the one element the code generator
-    // emits: the pattern it names (elementPattern), or any outside such a pattern.
+    // emits: the pattern it names (elementPattern), one around that (patternsAround), or any outside such a pattern.
     bool typedForElement(const Node* pattern) const;
     // Which element it is typed for (expansionTrail): elementIndex, or a pattern's around it its own.
     uint32_t elementOf(const Node* pattern) const;
@@ -2392,8 +2392,8 @@
     return callTy;
   }
 
-  // Types l, a copy of a generic lambda's parameters and body (GlobalScope::privateLambdaInstance),
-  // for full in the environment the lambda was written in, as runLambdaInstance types an instance's
+  // Types l, a copy of a lambda's parameters and body, or of its parameters alone (GlobalScope::privateLambdaInstance),
+  // for full in the environment the lambda was written in, as runLambdaInstance types a generic one's instance's
   // own copy; element: again, for one element of a pack bound (its elementPacks and index, the
   // `if constexpr` branches the whole instance took kept when keepBranches), as typeFunctionFor
   // retypes a function's copy (GlobalScope::retypeLambdaFor).
@@ -2401,10 +2401,13 @@
   {
     ResolveStats scratch;
     Walker sub(*this, scratch, env.locals, *env.tokens, env.text);
-    sub.file = env.file;
+    if (l->templateParams.empty())
+      sub.lambdaFile = env.file; // (the walk of the function or initializer around it has checked it)
+    else
+      sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
-    sub.activeSubst = &full;
+    sub.activeSubst = l->templateParams.empty() && full.pairs.empty() ? nullptr : &full;
     sub.instantiationDepth = env.depth + 1;
     if (element)
     {
@@ -2428,8 +2431,8 @@
     sub.returnFrames.pop_back();
   }
 
-  // The environment a generic lambda of type lambdaTy was written in (its enclosing walk's), or
-  // false when none is known.
+  // The environment the lambda of type lambdaTy was written in (its enclosing walk's), or false when none is known
+  // (Walker's walk of a lambda says for which one is).
   bool lambdaEnvOf(const Ty* lambdaTy, LambdaEnv& out)
   {
     std::lock_guard lock(lambdaEnvMutex);

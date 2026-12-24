@@ -3240,15 +3240,16 @@ A member is named through the class, so that a new local or global never changes
   lookup is made again outside every class around the code, Walker::bareMemberRule).
 - **Where it does not apply** (a constructor's `:` list always means this object): the member a member initializer
   names (`: speed(speed)` is the member from the parameter), `using` declarations, and the types in declarations. The
-  initializer's arguments, default member initializers, default arguments and lambda bodies are code and need `this.`
-  or `This::`. "The types in declarations" are those where `this` is no value: a parameter's type, a data member's type
-  and a function's leading return type keep a bare name as the member (`char bytes[limit];`, `decltype(limit) f();`). A
-  trailing return type is code, where `this` is in scope: a bare name there follows the rule, as in the body. A
-  requires-expression follows the rule too, as the code around it does: the global, or the error, never a requirement
-  silently unmet. Which names the rule takes is a mark the parser's last step sets (QualifiedName::requiresThis),
-  because the evaluator meets a name in an array bound or a template argument before the walk has been there; every
-  reader of the name applies it: the walk, the evaluator, a template argument and a constant the parser read as a type
-  (`Box<limit>`, `sizeof(limit)`).
+  initializer's arguments, default member initializers and lambda bodies are code and need `this.` or `This::`. So are
+  default arguments, which need `This::`: they have no object, as in C++ ([dcl.fct.default] 8), each call evaluating
+  them in its own function, and `this` in one is an error. "The types in declarations" are those where `this` is no
+  value: a parameter's type, a data member's type and a function's leading return type keep a bare name as the member
+  (`char bytes[limit];`, `decltype(limit) f();`). A trailing return type is code, where `this` is in scope: a bare
+  name there follows the rule, as in the body. A requires-expression follows the rule too, as the code around it does:
+  the global, or the error, never a requirement silently unmet. Which names the rule takes is a mark the parser's last
+  step sets (QualifiedName::requiresThis), because the evaluator meets a name in an array bound or a template argument
+  before the walk has been there; every reader of the name applies it: the walk, the evaluator, a template argument
+  and a constant the parser read as a type (`Box<limit>`, `sizeof(limit)`).
 - **Whose code:** all kpp code, programs, the stdlib and libraries. Imported C and C++ headers are exempt, so C++
   libraries stay usable.
 - **Converting code:** `--this-pointer` keeps C++'s `this` (the pointer, a bare name a member) in the program's own
@@ -4152,7 +4153,11 @@ claim-once record keyed by (declaration, arguments in any order, `this` type), b
   instantiation's closure types, and its nodes the types the instantiation's walk wrote. A copy holding what that walk
   made of its own (a local class or enum, a tuple-like binding's hidden variables, a call's arguments arranged by
   type) is copied again without the types and walked; KPP_CHECK_PRIVATE_COPY=1 compares each copy that kept them with
-  one walked so.
+  one walked so. Code that is written outside a function's body and typed per element has such a copy too, for each
+  place that emits it: a data member's, a static member's or a global's initializer (privateInitializer), a function's
+  default arguments (privateDefaultArguments), a lambda's call operator and default arguments (privateLambdaInstance).
+  It is typed again there alone, never the function that uses it (Emitter::OwnNodes), and under the arguments of the
+  instance that it is written in, whichever function calls (a lambda's: GlobalScope::closurePlace).
 
 **Member bodies where they are used.** A class instance's member bodies are copied and typed where they are used, as
 C++ instantiates a member function's definition ([temp.inst] 11): a call, an operator, range-for's begin/end,

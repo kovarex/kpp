@@ -44,19 +44,82 @@
     size_t expandedCount(Span<Expr*> args, Node* at);
 
     // Retypes the body being emitted for args (a pack bound to one element, or the instance's own
-    // arguments again): the function's copy (currentFunction), or a generic lambda's private copy
-    // (retypedLambda) when its call operator is emitted.
+    // arguments again): the function's copy (currentFunction), or what is retyped instead of it (retyped).
     // path: a `for constexpr`'s or a pack expansion's statement path (statementPath, elementPath), the rest of a
     // function's body left as it is typed.
-    void retypeForElement(const TemplateArgs& args, bool packElement = false, const std::vector<Stmt*>* path = nullptr)
+    void retypeForElement(const TemplateArgs& args, bool packElement = false, const std::vector<Stmt*>* path = nullptr);
+    // Whether that is the function's body, whose statements a path names.
+    bool retypesFunction() const { return !retyped.lambda && !retyped.outsideFunction && currentFunction && currentFunction->body; }
+
+    // While it lives, the code emitted is an initializer's or a default argument's: no part of the function that uses it (a
+    // constructor, one that makes an object or leaves out an argument; none for a global built at startup), nor typed for an
+    // element of an expansion that the use is written in. What it types again per element is a copy of its own
+    // (nodesOfInitializer, parametersOfDefault). Until 2026-12-22 an expansion in `i32 total = (0 + ... + pick(Ts(1)));`, a data
+    // member of Row<Ts...>, retyped the function that made a Row, whose calls were then unresolved or another function's, and
+    // called one element's pick for all of them, silently.
+    struct OwnNodes
     {
-      if (retypedLambda)
-        global.retypeLambdaFor(retypedLambdaTy, retypedLambda, args, packElement);
-      else
-        global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
-      if (retypedLambda || !path || path->empty())
-        ++wholeRetypes;
-    }
+      explicit OwnNodes(Emitter& e)
+        : retyped(e.retyped), element(e.elementInEffect), path(e.elementPathInEffect), typing(e.elementTyping), retypes(e.wholeRetypes)
+      {
+        e.retyped = {};
+        e.retyped.outsideFunction = true;
+        e.elementInEffect = nullptr;
+        e.elementPathInEffect = nullptr;
+        e.elementTyping = {};
+      }
+
+      Restore<Retyped> retyped;
+      Restore<const TemplateArgs*> element;
+      Restore<const std::vector<Stmt*>*> path;
+      Restore<ElementTyping> typing;
+      Restore<uint64_t> retypes; // (the function that uses it was not retyped)
+    };
+    // Whether emitting code (an initializer, a default argument, a lambda's body) under args types it again per element: it
+    // expands a pack that args bind, or has a `for constexpr`.
+    bool retypedPerElement(Node* code, const TemplateArgs& args);
+    // What init is emitted from, v's initializer for args as every thread reads it, while an OwnNodes lives: a copy of its own
+    // where it is typed again per element, else init.
+    Expr* nodesOfInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args);
+    // The parameters of f, the function called or its instance for args and classTy, whose default argument i is emitted: those
+    // of a copy of its own where that is typed again per element, else f's.
+    Span<Decl*> parametersOfDefault(FunctionDecl* f, size_t i, const TemplateArgs& args, const Ty* classTy);
+    // The same of l, the lambda of type t (a generic one's instance's copy), whose closure was made for args.
+    Span<Decl*> parametersOfDefault(LambdaExpr* l, const Ty* t, size_t i, const TemplateArgs& args);
+
+    // While it lives, the code emitted is a default argument of one of params, under the arguments of the function called: it
+    // names them in unevaluated operands alone ([dcl.fct.default] 9), a pack too, `(0 + ... + i32(sizeof(values)))`, whose
+    // elements have their types here, and no place.
+    struct UnevaluatedPacks
+    {
+      UnevaluatedPacks(Emitter& e, Span<Decl*> params) : e(e)
+      {
+        for (Decl* d : params)
+          if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
+            if (const Ty* pack = e.declType(d); pack && pack->kind == TyKind::Pack)
+            {
+              auto found = e.packLocals.find(d); // (a call of the function in its own body, which has them)
+              outer.push_back({d, found != e.packLocals.end() ? std::optional(std::move(found->second)) : std::nullopt});
+              std::vector<Local>& elements = e.packLocals[d];
+              elements.clear();
+              for (const Ty* element : pack->args)
+                elements.push_back({std::string(), element, false});
+            }
+      }
+      ~UnevaluatedPacks()
+      {
+        for (auto& [d, elements] : outer)
+          if (elements)
+            e.packLocals[d] = std::move(*elements);
+          else
+            e.packLocals.erase(d);
+      }
+      UnevaluatedPacks(const UnevaluatedPacks&) = delete;
+      UnevaluatedPacks& operator=(const UnevaluatedPacks&) = delete;
+
+      Emitter& e;
+      std::vector<std::pair<Decl*, std::optional<std::vector<Local>>>> outer;
+    };
 
     // The statements a pack expansion's elements retype instead of the whole function (retypeForElement's path): from
     // the body down to the statement being emitted (requestingStatement), which holds the pattern, walked whole, and
@@ -70,8 +133,7 @@
       if (elementPathInEffect)
         return *elementPathInEffect;
       std::vector<Stmt*> path;
-      if (!retypedLambda && currentFunction && currentFunction->body && requestingStatement &&
-          !statementPath(currentFunction->body, static_cast<Stmt*>(requestingStatement), path))
+      if (retypesFunction() && requestingStatement && !statementPath(currentFunction->body, static_cast<Stmt*>(requestingStatement), path))
         path.clear();
       return path;
     }

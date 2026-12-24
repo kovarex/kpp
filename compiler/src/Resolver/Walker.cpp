@@ -5171,9 +5171,9 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
   // A data member named in a static or a friend function's body, which has no object: C++ names one there in an
   // unevaluated operand alone (`sizeof Id`, Unreal's FIoChunkId's friend GetTypeHash), and its fix is its class's, as a
   // static's is, never `this.`, which such a function has none of (the --this-warnings pass wrote `sizeof this.Id`); an
-  // outer class's likewise.
+  // outer class's likewise, and one in a default argument.
   bool noObject = !isStatic && d->kind == NodeKind::VariableDecl &&
-                  (outerMember || (!thisType && bodyOf && (bodyOf->flags & (DF_Static | DF_Friend))));
+                  (outerMember || (!thisType && (inDefaultArgument || (bodyOf && (bodyOf->flags & (DF_Static | DF_Friend))))));
   if (!isStatic && !noObject)
     return "this.";
   Scope* innermost = nullptr;
@@ -16788,7 +16788,12 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
 
 auto GlobalScope::Impl::Walker::typedForElement(const Node* pattern) const -> bool
 {
-  return pattern && (pattern == elementPattern || !inElementPattern);
+  if (!pattern || pattern == elementPattern || !inElementPattern)
+    return pattern;
+  // (Until 2026-12-23 not a pattern between the outermost one and the one emitted: typed with its packs whole, it typed the
+  // one emitted, inside it, for the last element each time, silently: `total((pick(ts) * total((pick(ts) +
+  // total(pick(ts)...))...))...)` gave numbers from nowhere for an i8 and an i32.)
+  return patternsAround && std::any_of(patternsAround->begin(), patternsAround->end(), [&](const auto& around) { return around.first == pattern; });
 }
 
 auto GlobalScope::Impl::Walker::elementOf(const Node* pattern) const -> uint32_t
@@ -19026,10 +19031,14 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
     const ParamDecl* outerDefault = defaultArgumentOf;
     if (instanceDefault && p->defaultValue)
       defaultArgumentOf = p; // (an instance's own parameter: its errors count where a call uses it)
-    walkExpr(p->defaultValue);
-    // (`void h(f64 (*p)(f64) = &f)`: the parameter's type chooses among f's functions, [over.over] 1, as an initializer's)
-    if (p->defaultValue && p->type)
-      bindTemplateAddresses(p->defaultValue, typeOf(p->type));
+    {
+      Restore objectRestore(thisType);
+      thisType = nullptr; // (no object: `this` in it is an error)
+      walkExpr(p->defaultValue);
+      // (`void h(f64 (*p)(f64) = &f)`: the parameter's type chooses among f's functions, [over.over] 1, as an initializer's)
+      if (p->defaultValue && p->type)
+        bindTemplateAddresses(p->defaultValue, typeOf(p->type));
+    }
     inDefaultArgument = outer;
     // `void f(Number n = 5)`: the value copy-initialises the parameter in each call leaving it out
     if (Expr* v = p->defaultValue; v && v->kind != NodeKind::BraceInitExpr && v->ty && v->ty->isKnown() && !types.isDependent(v->ty) && p->type)
@@ -21594,6 +21603,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                                                     ((bodyOf->flags & DF_Friend) ? "friend" : "static member") +
                                                     " function, which has no object: name the object, or a data member in an "
                                                     "unevaluated operand by its class (`sizeof This::x`)");
+      // Nor has a default argument ([dcl.fct.default] 8). Until 2026-12-23 it was the object of the function that calls,
+      // whatever its class: `i32 scaled(i32 by = this.scale)` of Box called in a member function of Room read a Room, silently.
+      else if (!thisType && inDefaultArgument && file && !probing && !substituting)
+        impl.reportCheckerError(file, e->token, "`this` in a default argument, which each call evaluates, where `this` is the caller's own object or none "
+                                                "([dcl.fct.default] 8): give the value in an overload without this parameter");
       return record(e, thisType ? thisType : unknown(Why::Unsupported));
     case NodeKind::HeldExpr: return record(e, static_cast<HeldExpr*>(e)->holder->ty);
     case NodeKind::CallExpr: return record(e, typeOfCall(static_cast<CallExpr*>(e)));
@@ -22323,9 +22337,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
       if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
         elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
+      // What the lambda can see, kept for typing its body for each call, or, of one written outside any function whose call
+      // operator may be emitted on its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor), and for its
+      // default arguments, which a call anywhere uses (GlobalScope::closurePlace).
+      const bool keepsEnvironment = generic || l->ownFunction ||
+                                    std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->defaultValue; });
       LocalStack environment = LocalStack::unknown();
-      if (generic)
-        environment = locals; // what the body can see, kept for typing it for each call
+      if (keepsEnvironment)
+        environment = locals;
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
       for (const LambdaCapture& cap : l->captures)
@@ -22357,7 +22376,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         auto copy = [&](size_t i) {
           if (std::optional<Impl::CapturedAs> noted = capturedAt(i, l))
             seenAs.push_back(*noted);
-          if (pushCopy(i, l->isMutable) && generic)
+          if (pushCopy(i, l->isMutable) && keepsEnvironment)
             environment.items.push_back(locals.items.back());
         };
         auto outer = [&](uint32_t symbol) -> std::optional<size_t> {
@@ -22541,7 +22560,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else
           impl.capturedAs.insert_or_assign(lambdaTy, std::move(seenAs));
       }
-      if (generic && !closuresKept)
+      if (keepsEnvironment && !closuresKept)
       {
         Impl::LambdaEnv env;
         env.lambda = l;
