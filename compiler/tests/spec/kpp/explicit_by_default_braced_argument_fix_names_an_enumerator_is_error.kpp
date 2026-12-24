@@ -1,9 +1,9 @@
 // spec: the fix of a braced argument without its type names an enumeration's value among the type's template arguments by its enumerator, `Color<Alpha::Premultiplied>{1, 2}`, an enumeration nested in a class or of a class template's instance as well, and a value of no enumerator as `Flags(3)` (design.md "Explicit by default")
 // found by converting Blender: `blender::ColorSceneLinear4f<1>{0.0f, 0.0f, 0.0f, 0.0f}` for ColorSceneLinear4f<eAlpha::Premultiplied>, which the fix pass wrote in 7 places ("a template argument of type int32 does not convert to eAlpha")
-// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:20: error: the braces of a function argument name their type: write `Color<Alpha::Premultiplied>{1, 2}`, not `{1, 2}`
-// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:21: error: the braces of a function argument name their type: write `Sized<Shape::Kind::Round, 3>{4}`, not `{4}`
-// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:22: error: the braces of a function argument name their type: write `Tagged<Of<i32>::Kind::Second>{5}`, not `{5}`
-// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:23: error: the braces of a function argument name their type: write `Marked<Flags(3)>{6}`, not `{6}`
+// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:21: error: the braces of a function argument name their type: write `Color<Alpha::Premultiplied>{1, 2}`, not `{1, 2}`
+// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:22: error: the braces of a function argument name their type: write `Sized<Shape::Kind::Round, 3>{4}`, not `{4}`
+// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:23: error: the braces of a function argument name their type: write `Tagged<Of<i32>::Kind::Second>{5}`, not `{5}`
+// error: explicit_by_default_braced_argument_fix_names_an_enumerator_is_error.kpp:24: error: the braces of a function argument name their type: write `Marked<Flags(3)>{6}`, not `{6}`
 enum class Alpha { Straight, Premultiplied };
 struct Shape { enum class Kind { Square = 2, Round = 5 }; };
 template<typename T> struct Of { enum class Kind { First, Second }; };

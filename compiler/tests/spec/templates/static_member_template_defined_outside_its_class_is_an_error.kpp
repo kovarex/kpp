@@ -1,0 +1,24 @@
+// spec: the definition of a static data member template outside its class, whose initializer every instance would have, is not supported yet: an error, never instances that are zero. One written there again without an initializer declares it once more (C++17's redundant declaration of a constexpr member)
+// found 2026-12-22 testing specializations written outside the class: `template<typename T> int Plain::made = 6;` gave every instance 0, without a word
+// error: static_member_template_defined_outside_its_class_is_an_error.kpp:17: error: kpp does not support a definition of the static data member template made outside its class yet: write its initializer in the class
+// error: static_member_template_defined_outside_its_class_is_an_error.kpp:18: error: kpp does not support a definition of the static data member template count outside its class yet: write its initializer in the class
+// error: static_member_template_defined_outside_its_class_is_an_error.kpp:19: error: kpp does not support a definition of the static data member template sized outside its class yet: write its initializer in the class
+struct Plain
+{
+  template<typename T> static i32 made;
+  template<typename... Ts> static i32 count;
+  template<typename T> static constexpr i32 rank = 5;
+};
+template<typename T> struct Box
+{
+  template<typename U> static i32 sized;
+};
+template<typename T> constexpr i32 Plain::rank;
+template<typename T> i32 Plain::made = 6;
+template<typename... Ts> i32 Plain::count = i32(sizeof...(Ts));
+template<typename T> template<typename U> i32 Box<T>::sized = i32(sizeof(T) + sizeof(U));
+i32 main()
+{
+  std::println(Plain::made<i32>, " ", Plain::count<i32, u8>, " ", Box<i64>::sized<i16>, " ", Plain::rank<i32>);
+  return 0;
+}

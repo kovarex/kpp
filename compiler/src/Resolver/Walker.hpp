@@ -1211,7 +1211,28 @@
     // The pack of its elements' types, under subst: an init-capture's as the walk of its lambda typed it.
     const Ty* packType(Decl* pack, const Subst* subst);
     // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
-    void forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk);
+    // around: the substitution of the code around the pattern, in a pattern itself where it binds packs to an element.
+    void forEachElement(const std::vector<Decl*>& packs, size_t count, const Subst* around, const std::function<void()>& walk);
+    // While a pattern is walked for one element: the locals pushed so far are around it, in code under subst.
+    struct AroundPattern
+    {
+      AroundPattern(Walker& w, const Subst* subst) : walker(w), pushed(subst != nullptr)
+      {
+        if (pushed)
+          w.locals.patterns.push_back({w.locals.mark(), std::make_shared<const Subst>(*subst)});
+      }
+      ~AroundPattern()
+      {
+        if (pushed)
+          walker.locals.patterns.pop_back();
+      }
+      AroundPattern(const AroundPattern&) = delete;
+      AroundPattern& operator=(const AroundPattern&) = delete;
+      Walker& walker;
+      bool pushed;
+    };
+    // The type of the variable or parameter d where the walk names it.
+    const Ty* declaredHere(Decl* d) { return impl.declaredTypeOf(d, locals.substOf(d, activeSubst), 0); }
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
     void walkExpansionPattern(Node* pattern);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
@@ -1261,6 +1282,7 @@
       ElementBinding(const ElementBinding&) = delete;
       ElementBinding& operator=(const ElementBinding&) = delete;
       Walker& walker;
+      AroundPattern around;
       Subst bound;
       const Subst* subst;
       const Subst* whole;

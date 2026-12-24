@@ -4,8 +4,8 @@ template<typename T, T... Values> struct Seq
 {
   template<T Value> static constexpr bool contains() { return ((Value == Values) || ...); }
   template<T Value> constexpr T above() const { return Value + 1; }
-  // named without the class, in the class's own code and in a class derived from an instance
-  template<T Value> static constexpr i32 rank() { return contains<Value>() ? 1 : 0; }
+  // named through This, in the class's own code and in a class derived from an instance
+  template<T Value> static constexpr i32 rank() { return This::contains<Value>() ? 1 : 0; }
   static constexpr usize size() { return sizeof...(Values); }
 };
 template<i32 N> struct Num { static constexpr i32 value = N; };
@@ -17,8 +17,8 @@ template<usize J> struct Of
 };
 struct Three : Seq<i64, 3>
 {
-  static constexpr bool three = contains<3>();
-  static constexpr bool four = contains<4>();
+  static constexpr bool three = This::contains<3>();
+  static constexpr bool four = This::contains<4>();
 };
 // The elements of a pack, each a constant argument: a sequence with Second where First's indexes are not.
 template<typename T, T First, T Second, usize... FirstIndices, usize... I>
