@@ -340,31 +340,10 @@ namespace projects
     text += "}\n";
     if (readText(file) == text)
       return true;
-    // Written to a name of this process's and moved into place: Visual Studio builds two targets at once,
-    // and a reader never sees half a file.
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    fs::path temporary = file;
-    temporary += "." + std::to_string(host::processId()) + ".tmp";
-    if (!writeText(temporary, text, "buildInfo()"))
-    {
-      error = what + ": " + temporary.string() + " could not be written";
-      return false;
-    }
-    for (int attempt = 0; attempt < 20; ++attempt)
-    {
-      fs::rename(temporary, file, ec);
-      if (!ec || readText(file) == text)
-        break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    fs::remove(temporary, ec);
-    if (readText(file) != text)
-    {
-      error = what + ": " + file.string() + " could not be written";
-      return false;
-    }
-    return true;
+    if (replaceText(file, text, "buildInfo()"))
+      return true;
+    error = what + ": " + file.string() + " could not be written";
+    return false;
   }
 
   bool runSteps(const fs::path& root, const Program& p, const fs::path& exe)

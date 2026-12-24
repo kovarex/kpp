@@ -4,6 +4,7 @@
 // FreeBSD, macOS) do differently, behind one interface, so that the rest of kpp has no #ifdef. The
 // Windows side is what kpp did before, moved here unchanged; host.cpp has both.
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -242,6 +243,8 @@ namespace host
     bool shared(const std::filesystem::path& path);
     // Opens path alone: false while anyone else holds it. Windows deletes it when let go.
     bool alone(const std::filesystem::path& path);
+    // The same, waiting while anyone else holds it, for at most so long: false after that, and at once where it cannot be made.
+    bool aloneWithin(const std::filesystem::path& path, std::chrono::milliseconds wait);
     // Sets the file's last write time to now (the time of last use run.cpp's cleanup orders by).
     void touch();
     void release();

@@ -68,6 +68,30 @@ namespace projects
     return true;
   }
 
+  // writeText, but to a name of this process's that is moved into place: another kpp that builds the project at the same time
+  // (Visual Studio builds two targets at once), which may write the file too, never reads half of it.
+  bool replaceText(const fs::path& path, const std::string& text, const char* what)
+  {
+    fs::path temporary = path;
+    temporary += "." + std::to_string(host::processId()) + ".tmp";
+    if (!writeText(temporary, text, what))
+      return false;
+    std::error_code ec;
+    for (int attempt = 0; attempt < 20; ++attempt) // (Windows moves nothing over a file that is being read)
+    {
+      fs::rename(temporary, path, ec);
+      if (!ec || readText(path) == text)
+      {
+        fs::remove(temporary, ec);
+        return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    fprintf(stderr, "error: kpp cannot write %s (%s): %s\n", path.string().c_str(), what, ec.message().c_str());
+    fs::remove(temporary, ec);
+    return false;
+  }
+
   std::vector<FileDeclarations> configDeclarationsOf(const std::vector<fs::path>& files, const std::vector<FileStamp>& stamps,
                                                      const fs::path& cache)
   {
@@ -136,8 +160,8 @@ namespace projects
         changed = true;
     }
     // A cache: one not written is read again next time, and the declarations are right either way, so
-    // a failure is a warning (writeText's line says which file), not a failed build.
-    if (changed && !writeText(cache, written, "a cache of the config:: declarations"))
+    // a failure is a warning (replaceText's line says which file), not a failed build.
+    if (changed && !replaceText(cache, written, "a cache of the config:: declarations"))
       fprintf(stderr, "warning: the config:: declarations are read from the sources again next time\n");
     return out;
   }
@@ -329,14 +353,18 @@ namespace projects
   // build.kpp's description, every cell (describeArguments). Kept in build\kpp\describe.txt with a key
   // of everything it depends on, so that a build after no change of them compiles nothing. False,
   // with the errors printed, when it has an error line or names a target and a configuration alike.
-  // The cache (describe.txt, its key, settings.kpp, the config:: declarations) is in cache, else in
+  // The cache (describe.txt, settings.kpp, the config:: declarations) is in cache, else in
   // root's build\kpp: a used library's is in the using project's build\kpp\uses\NAME (resolveUses),
   // never in the library's directory, which may be read-only (an installed kpp's libraries).
-  // build.kpp's description in its cache (descriptionCache: describe.txt, its key, settings.kpp) made again when the
+  // text is build.kpp's description in its cache (descriptionCache: describe.txt, settings.kpp), made again when the
   // key of what it depends on changed (describeArguments, threads its -j). With quietly, nothing is said: a description
   // that fails or says anything on stderr (an error, a warning) is not kept, and false is returned, so that describe()
   // makes it again and says it in its place (describeUsesAhead).
-  bool freshDescription(const fs::path& root, const Request& request, const fs::path& cache, bool quietly, unsigned threads = 0)
+  // Another kpp may describe the project at the same time, with settings of its own: the key is describe.txt's first line,
+  // so that no description is taken for another key's, and one kpp at a time writes settings.kpp and has it read. Until
+  // 2026-12-24 the key was a file of its own and each kpp wrote settings.kpp when it came to it: of six started at once with a
+  // `--set` each, five built what another's settings said, silently, or read half of the file ("'kppHostTarget' is not declared").
+  bool freshDescription(const fs::path& root, const Request& request, const fs::path& cache, bool quietly, std::string& text, unsigned threads = 0)
   {
     fs::path self = compilerPath();
     fs::path library = defaultStdlib(self).parent_path() / "projectlib";
@@ -350,17 +378,27 @@ namespace projects
       key = hashText(key, readText(file));
     key = hashText(key, self.string() + std::to_string(fs::file_size(self, ec)) +
                             std::to_string(int64_t(fs::last_write_time(self, ec).time_since_epoch().count())));
-    std::string keyText = std::to_string(key);
+    const std::string keyLine = "key " + std::to_string(key) + "\n";
     fs::path described = directory / "describe.txt";
-    if (readText(directory / "describe.key") == keyText && fs::exists(described, ec))
+    auto kept = [&]
+    {
+      text = readText(described);
+      return text.starts_with(keyLine);
+    };
+    if (kept())
       return true;
+    fs::create_directories(directory, ec);
+    host::FileLock lock;
+    lock.aloneWithin(directory / "describe.lock", std::chrono::minutes(2)); // (without it where none can be made or one hangs)
+    if (kept())
+      return true; // (another kpp's, meanwhile)
     std::string what = "the description of " + (root / "build.kpp").string();
-    if (!writeText(directory / "settings.kpp", source, what.c_str()))
+    if (!replaceText(directory / "settings.kpp", source, what.c_str()))
       return false;
     std::vector<std::string> command = describeArguments(root, request, cache, threads);
     if (request.server)
       command.insert(command.begin() + 1, "--server");
-    std::string text;
+    text.clear();
     fs::path said = directory / "describe.said"; // (what a quiet description said on stderr, removed after)
     // (a project's own takes longer than any library's: those its text names are described beside it)
     std::vector<Use> named;
@@ -382,13 +420,13 @@ namespace projects
       fprintf(stderr, "%s: error: build.kpp did not describe the build (above)\n", (root / "build.kpp").string().c_str());
       return false;
     }
-    // describe.txt first, its key last: a key is never kept beside a description it is not the key of.
-    return writeText(described, text, what.c_str()) && writeText(directory / "describe.key", keyText, what.c_str());
+    fs::remove(directory / "describe.key", ec); // (a kpp of before 2026-12-24 would take this description for the one it kept)
+    text = keyLine + text;
+    return replaceText(described, text, what.c_str());
   }
 
   bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache)
   {
-    fs::path directory = descriptionCache(root, cache);
     std::error_code ec;
     // The project's minimumKpp, as build.kpp's text gives it, before anything is compiled (a used library's,
     // described with a cache of its own, resolveUses checks naming the library).
@@ -396,10 +434,10 @@ namespace projects
       for (const std::string& minimum : literalMinimums(readText(root / "build.kpp")))
         if (!kppNewEnough(minimum, (root / "build.kpp").string(), "this project"))
           return false;
-    if (!freshDescription(root, request, cache, false))
+    std::string text;
+    if (!freshDescription(root, request, cache, false, text))
       return false;
-    fs::path described = directory / "describe.txt";
-    out = parse(readText(described));
+    out = parse(text);
     std::string file = (root / "build.kpp").string();
     if (cache.empty() && !kppNewEnough(out.minimumKpp, file, "this project"))
       return false;
@@ -518,7 +556,7 @@ namespace projects
           if (rootFiles[i].lexically_normal() != (root / "build.kpp").lexically_normal())
             files.push_back(rootFiles[i]), stamps.push_back(i < rootStamps.size() ? rootStamps[i] : FileStamp{});
       }
-      std::vector<FileDeclarations> found = configDeclarationsOf(files, stamps, directory / ("config-" + l.name + ".txt"));
+      std::vector<FileDeclarations> found = configDeclarationsOf(files, stamps, descriptionCache(root, cache) / ("config-" + l.name + ".txt"));
       for (size_t f = 0; f < files.size(); ++f)
         {
           const fs::path& path = files[f];
@@ -999,6 +1037,7 @@ namespace projects
             jobs.push_back({directory, use.name});
         }
       std::vector<uint8_t> made(jobs.size(), 0);
+      std::vector<std::string> texts(jobs.size());
       // (a small build.kpp's description gains nothing from more threads than two: the game's 14 at once took 0.20 s with
       // the machine's 32 each, 0.13 s with two)
       const unsigned machine = std::max(1u, std::thread::hardware_concurrency()), threads = std::max(2u, machine / std::max(1u, unsigned(jobs.size())));
@@ -1006,7 +1045,7 @@ namespace projects
       auto worker = [&]
       {
         for (size_t i = next.fetch_add(1); i < jobs.size(); i = next.fetch_add(1))
-          made[i] = freshDescription(jobs[i].first, serverless, project / "build" / "kpp" / "uses" / jobs[i].second, true, threads);
+          made[i] = freshDescription(jobs[i].first, serverless, project / "build" / "kpp" / "uses" / jobs[i].second, true, texts[i], threads);
       };
       std::vector<std::thread> others;
       for (size_t t = 1; t < std::min<size_t>(jobs.size(), machine); ++t)
@@ -1018,8 +1057,7 @@ namespace projects
       for (size_t i = 0; i < jobs.size(); ++i)
         if (made[i])
         {
-          fs::path described = project / "build" / "kpp" / "uses" / jobs[i].second / "describe.txt";
-          kept.push_back(std::make_unique<Description>(parse(readText(described))));
+          kept.push_back(std::make_unique<Description>(parse(texts[i])));
           for (const KppLibrary& l : kept.back()->libraries)
             level.push_back({jobs[i].first, &l.uses});
         }

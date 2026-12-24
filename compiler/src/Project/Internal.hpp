@@ -397,6 +397,7 @@ namespace projects
   std::vector<std::string> describeArguments(const fs::path& root, const Request& request, const fs::path& cache = {}, unsigned threads = 0);
   bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache = {});
   bool writeText(const fs::path& path, const std::string& text, const char* what);
+  bool replaceText(const fs::path& path, const std::string& text, const char* what);
   fs::path rooted(const fs::path& root, const std::string& path);
   bool isInside(const fs::path& directory, const fs::path& path);
   bool versionNumbers(const std::string& text, std::vector<unsigned long>& numbers);

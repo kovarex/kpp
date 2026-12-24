@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -554,6 +555,28 @@ namespace host
     if (h == INVALID_HANDLE_VALUE)
       return false;
     handle_ = intptr_t(h), path_ = path;
+    return true;
+  }
+
+  bool FileLock::aloneWithin(const fs::path& path, std::chrono::milliseconds wait)
+  {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point until = Clock::now() + wait;
+    std::optional<Clock::time_point> denied; // since when ERROR_ACCESS_DENIED
+    while (!alone(path))
+    {
+      // ERROR_SHARING_VIOLATION: held. ERROR_ACCESS_DENIED: let go, but not deleted yet, which is over in a moment, or a
+      // directory where no file can be made.
+      const DWORD why = GetLastError();
+      const Clock::time_point now = Clock::now();
+      if (why != ERROR_ACCESS_DENIED)
+        denied.reset();
+      else if (!denied)
+        denied = now;
+      if (now >= until || (denied ? now - *denied > std::chrono::seconds(1) : why != ERROR_SHARING_VIOLATION))
+        return false;
+      Sleep(5);
+    }
     return true;
   }
 
@@ -1285,7 +1308,7 @@ namespace host
   }
 
   // flock: shared by every run, exclusive for the cleanup. A lock taken on a file the cleanup deleted
-  // meanwhile (the path now another file, or none) is let go and taken again.
+  // meanwhile (the path now another file, or none) is let go and taken again. errno is EWOULDBLOCK where another holds it.
   namespace
   {
     intptr_t lockFile(const fs::path& path, int how)
@@ -1297,7 +1320,9 @@ namespace host
           return -1;
         if (flock(fd, how | LOCK_NB) != 0)
         {
+          const int why = errno;
           close(fd);
+          errno = why;
           return -1;
         }
         struct stat held{}, now{};
@@ -1305,6 +1330,7 @@ namespace host
           return fd;
         close(fd);
       }
+      errno = EWOULDBLOCK; // (others take it and let it go, one after the other)
       return -1;
     }
   }
@@ -1328,6 +1354,17 @@ namespace host
     if (fd == -1)
       return false;
     handle_ = -2 - fd, path_ = path;
+    return true;
+  }
+
+  bool FileLock::aloneWithin(const fs::path& path, std::chrono::milliseconds wait)
+  {
+    for (const auto until = std::chrono::steady_clock::now() + wait; !alone(path);)
+    {
+      if (errno != EWOULDBLOCK || std::chrono::steady_clock::now() >= until)
+        return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     return true;
   }
 

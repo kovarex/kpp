@@ -1348,6 +1348,10 @@ jobs:
       - name: a project's links
         run: python3 compiler/tests/project_links.py
 
+      # Several kpp at once in one project (tests/projects_at_once.py), each with settings of its own: each builds what they say.
+      - name: several kpp at once in a project
+        run: python3 compiler/tests/projects_at_once.py
+
       # An edit's link that changes a debug build's executable in place (tests/link_in_place.py), each compared with a full one.
       - name: links in place
         run: |
