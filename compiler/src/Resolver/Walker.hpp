@@ -121,17 +121,15 @@
     // walked, what else is in the function keeping its typing: an element's re-typing costs the loop's body, not the
     // function around it (kovarex, 2026-11-17: 400 alternatives beside a 2,000-case switch, 0.47 s of codegen).
     const std::vector<Stmt*>* retypePath = nullptr;
-    // Of that re-typing: the packs whose mentions name one element (TemplateArgs::elementPacks),
-    // activeSubst binding them whole; null otherwise.
+    // Of that re-typing for one element of an expansion: the pattern the code generator emits for it, and those around that
+    // one (TemplateArgs::elementPattern, patternsAround). Each is typed for its element (ElementScope); what is around them
+    // keeps its packs whole, as the walk of the instance typed it. Null otherwise, and in the pattern emitted, which holds
+    // no other.
+    const TemplateArgs* elementArgs = nullptr;
+    // In a pattern typed so: the packs whose mentions name one element, activeSubst binding them whole. Null outside, and in an
+    // expansion or a fold inside it, which takes its packs whole.
     const std::vector<Decl*>* elementPacks = nullptr;
     uint32_t elementIndex = 0;
-    // The pattern the code generator emits for that element (TemplateArgs::elementPattern), and whether
-    // the walk is inside a pattern typed for the element: an expansion or fold there takes its packs
-    // whole, its elementPacks set aside while it is walked (an expansion in an expansion's pattern).
-    const Node* elementPattern = nullptr;
-    bool inElementPattern = false;
-    // The patterns around that one, each with the element it is emitted for (TemplateArgs::patternsAround).
-    const std::vector<std::pair<const Node*, uint32_t>>* patternsAround = nullptr;
     // The lambdas of patterns whose call operators the code generator is emitting, the innermost first.
     const ElementClosure* elementClosure = nullptr;
     // While an expansion's pattern is typed for one of its elements (typeOfExpansion): the substitution
@@ -269,14 +267,11 @@
     bool pushCopy(size_t i, bool isMutable);
     // How the code here gives that local to a lambda that captures it by copy (Impl::capturedAs), where that is to be noted.
     std::optional<CapturedAs> capturedAt(size_t i, const LambdaExpr* l);
-    // Declares l's init-captures, as its body sees them.
-    void walkInitCaptures(LambdaExpr* l);
-    // The packs that the lambdas around a generic lambda hold by an initializer (`[...held = args]`), whole in its
-    // environment, while its copy is typed for one element of an expansion: each its element there, as the walk of a
-    // function's copy types them.
-    void bindCapturedElements();
-    // Whether an expansion of this pack expands one of elementPacks (a captured one's: what its initializer expands).
-    bool expandsElementPack(Decl* pack);
+    // The packs that a pattern names of those that the lambdas around it hold by an initializer (`[...held = args]`), each with
+    // the types of its elements.
+    std::vector<std::pair<Decl*, const Ty*>> capturedPacksIn(Node* pattern);
+    // Pushes over each of those its element i, which the pattern typed for that element names.
+    void pushCapturedElements(const std::vector<std::pair<Decl*, const Ty*>>& packs, size_t i);
 
     // The type `decltype(e)` names, for a `decltype(auto)` return, given e's type t: a variable
     // or member named without parentheses has its declared type, any other lvalue is a reference
@@ -1219,7 +1214,8 @@
     // Lvalues present themselves as lvalue references (argumentType).
     // The parameter pack an expansion pattern expands (the first pack parameter named in it, or init-capture's pack), or null.
     Decl* packParamIn(Node* n, int depth = 0);
-    // The pack of its elements' types, under subst: an init-capture's as the walk of its lambda typed it.
+    // The pack of its elements' types, under subst: an init-capture's as the walk of its lambda typed it, whole also in a
+    // pattern where its name is an element's.
     const Ty* packType(Decl* pack, const Subst* subst);
     // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
     // around: the substitution of the code around the pattern, in a pattern itself where it binds packs to an element.
@@ -1263,37 +1259,27 @@
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
     // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
     Decl* capturedElementPack(const LambdaCapture& cap);
-    // Whether an expansion's or a fold's pattern is typed for the one element the code generator
-    // emits: the pattern it names (elementPattern), one around that (patternsAround), or any outside such a pattern.
-    bool typedForElement(const Node* pattern) const;
-    // Which element it is typed for (expansionTrail): elementIndex, or a pattern's around it its own.
-    uint32_t elementOf(const Node* pattern) const;
+    // The element that the code generator types an expansion's or a fold's pattern for: the pattern it emits or one around that
+    // (elementArgs), each its own. None (packs null) for any other pattern.
+    struct PatternElement
+    {
+      const std::vector<Decl*>* packs = nullptr;
+      uint32_t index = 0;
+      explicit operator bool() const { return packs; }
+    };
+    PatternElement elementOf(const Node* pattern) const;
+    // While such a pattern is walked: the packs it expands name that element, one that a lambda around it holds by an
+    // initializer too, and a lambda in it is that element's closure (expansionTrail), as typeOfExpansion types the pattern for
+    // each element. Any other pattern: nothing.
+    struct ElementScope;
+    // Whether e, an expansion or a fold met in the walk for one element beside the pattern emitted, keeps the types that the walk
+    // of the instance gave it: walked for all its elements again for each element of that pattern, n of them would cost n * n.
+    bool keepsTypes(Expr* e) const;
     // The types of a fold's pattern for each element (right: the pattern is on the left, `(args + ... + init)`), null where it
     // cannot be typed so (outside an instance), and the fold's type from them and from its initial value's: null where the
     // walk's rule for operands of a class decides.
     const Ty* foldElements(FoldExpr* f, bool right);
     const Ty* foldType(FoldExpr* f, const Ty* elements, bool right, const Ty* initType);
-    // While an expansion inside a pattern typed for one element is walked: its packs whole.
-    struct ElementPacksAside
-    {
-      ElementPacksAside(Walker& w, bool aside) : walker(w), packs(w.elementPacks), flag(w.inElementPattern)
-      {
-        if (aside)
-        {
-          w.elementPacks = nullptr;
-          w.inElementPattern = false;
-        }
-      }
-      ~ElementPacksAside()
-      {
-        walker.elementPacks = packs;
-        walker.inElementPattern = flag;
-      }
-      Walker& walker;
-      const std::vector<Decl*>* packs;
-      bool flag;
-    };
-
     // While a lambda in a pattern that the code generator types for one element is walked: its packs bound to that element,
     // as forEachElement's walk of the instance binds them, so that what the lambda declares is of the element's types too;
     // an expansion in it takes them whole. own: the lambda's call operator is being emitted (elementClosure), whose element
@@ -1311,7 +1297,6 @@
       const Subst* subst;
       const Subst* whole;
       const std::vector<Decl*>* packs;
-      bool pattern;
       bool branches;
       std::optional<ElementClosure> closure; // (of the element walked)
     };
@@ -1324,6 +1309,22 @@
       Walker& walker;
       Subst again;
       const Subst* subst;
+    };
+
+    struct ElementScope
+    {
+      ElementScope(Walker& w, Node* pattern);
+      ~ElementScope();
+      ElementScope(const ElementScope&) = delete;
+      ElementScope& operator=(const ElementScope&) = delete;
+      Walker& walker;
+      const TemplateArgs* args;
+      const std::vector<Decl*>* packs;
+      uint32_t index;
+      size_t locals;
+      std::optional<AroundPattern> around;
+      std::optional<ElementPacksWhole> whole;
+      std::optional<TrailScope> trail;
     };
 
     // `f(forward<Args>(args)...)` under an instantiation with an empty Args: no argument at all.
@@ -2800,7 +2801,7 @@
     sub.activeSubst = &full;
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
-    sub.walkInitCaptures(l);
+    sub.constCopyCaptures = env.constCopies;
     size_t ownLocals = sub.locals.mark();
     sub.pushTemplateParams(l->templateParams);
     std::vector<const Ty*> params;
@@ -2871,15 +2872,19 @@
       sub.retypingElements = true;
       sub.keepConstexprBranches = keepBranches;
       if (!element->elementPacks.empty())
-      {
-        sub.elementPacks = &element->elementPacks;
-        sub.elementIndex = element->elementIndex;
-        sub.elementPattern = element->elementPattern;
-        sub.patternsAround = &element->patternsAround;
-        sub.bindCapturedElements();
-      }
+        sub.elementArgs = element;
     }
-    sub.walkInitCaptures(l);
+    sub.constCopyCaptures = env.constCopies;
+    // The variables of its init-captures are l's own: the environment is of the walk that made the closure last, which may have
+    // been of another copy of the function around.
+    for (size_t i = 0; i < std::min(l->captures.size(), env.lambda->captures.size()); ++i)
+      if (Decl *own = l->captures[i].decl, *noted = env.lambda->captures[i].decl; own != noted)
+      {
+        for (LocalStack::Item& item : sub.locals.items)
+          if (item.decl == noted)
+            item.decl = own;
+        std::replace(sub.constCopyCaptures.begin(), sub.constCopyCaptures.end(), noted, own);
+      }
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
       sub.walkParam(static_cast<ParamDecl*>(p));

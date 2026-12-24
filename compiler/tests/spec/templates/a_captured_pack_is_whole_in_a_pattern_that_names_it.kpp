@@ -1,0 +1,47 @@
+// spec: [temp.variadic] 5: `total(held...)` inside a pattern that names held, the pack that a lambda holds by an initializer, expands it whole there, as it expands a parameter pack: in a generic lambda, a lambda in a lambda that holds the pack again, and a lambda in a pattern
+// found by a probe after Blender's ThreadPool.kpp (2026-12-24): "codegen does not support a call with 3 arguments of a function that takes 1 yet"
+template<typename... T>
+i64 total(T... values) { return (i64(values) + ... + 0); }
+
+template<typename... T>
+struct Bytes { u8 bytes[(sizeof(T) + ...)]; };
+template<typename... T>
+Bytes<T...> bytesOf(T...) { return {}; }
+
+template<typename... Args>
+i64 inner(Args... args)
+{
+  auto g = [...held = args] { return ((i64(held) * total(held...)) + ...); };
+  return g();
+}
+
+template<typename... Args>
+i64 generic(Args... args)
+{
+  auto g = [...held = args](auto x) { return ((i64(held) * total(held..., x)) + ...); };
+  return g(i8(1));
+}
+
+template<typename... Args>
+i64 again(Args... args)
+{
+  auto g = [...held = args] { return [...kept = held] { return ((i64(kept) * total(kept...)) + ...); }(); };
+  return g();
+}
+
+template<typename... Args>
+i64 inPattern(Args... args)
+{
+  i64 sum = 0;
+  ([&](auto... more) {
+    auto all = bytesOf(more...);
+    sum = sum * 1000 + i64(sizeof(all)) + (i64(sizeof(all) * sizeof(more)) + ...) + i64(args);
+  }(args, i8(1), 2.0), ...);
+  return sum;
+}
+
+i32 main()
+{
+  std::println(inner(i8(1), 2.5, i32(3)), " ", generic(i8(1), 2.5, i32(3)), " ", again(i8(1), 2.5, i32(3)), " ", inPattern(i8(1), 2.5, i32(3)));
+  return 0;
+}

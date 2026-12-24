@@ -1,0 +1,88 @@
+// spec: [temp.variadic] 8: an expansion instantiates its own pattern alone for each element: what stands around it, a local made of the whole pack (`auto t = std::makeTuple(args...);`) and a fold over it, has one type for all of them, in a fold's pattern, an expansion's, one inside another, a lambda's body, of types and of constants
+// found by Blender's extern/audaspace/include/util/ThreadPool.kpp (2026-12-24): the walk that types a pattern for one element made such a local of that element alone, so that `(use(t, args) + ...)` called use for a Tuple<i8>, silently, in every kpp until then
+template<typename... T>
+constexpr usize countOf(const std::Tuple<T...>&) { return sizeof...(T); }
+
+template<typename T, typename U>
+i64 use(const T& t, U u) { return i64(countOf(t)) * 1000 + i64(sizeof(T)) * 10 + i64(u); }
+
+template<typename... T>
+i64 total(T... values) { return (i64(0) + ... + i64(values)); }
+
+template<typename... Args>
+i64 folded(Args... args)
+{
+  auto t = std::makeTuple(args...);
+  return (use(t, args) + ...);
+}
+
+template<typename... Args>
+i64 expanded(Args... args)
+{
+  const auto t = std::makeTuple(args...);
+  return total(use(t, args)...);
+}
+
+template<typename... Args>
+i64 nested(Args... args)
+{
+  auto t = std::makeTuple(args...);
+  return ((i64(args) * total(use(t, args)...)) + ...);
+}
+
+template<typename... Args>
+f64 summed(Args... args)
+{
+  auto sum = (args + ...);
+  return ((sum * sizeof(sum) + args) + ...);
+}
+
+template<typename... Args>
+i64 inLambda(Args... args)
+{
+  auto each = [&] {
+    auto t = std::makeTuple(args...);
+    return (use(t, args) + ...);
+  };
+  auto one = [&](auto x) {
+    auto t = std::makeTuple(args..., x);
+    return use(t, x);
+  };
+  return each() * 100 + (one(args) + ...);
+}
+
+template<typename... Ts>
+i64 ofTypes()
+{
+  auto t = std::Tuple<Ts...>();
+  return (use(t, sizeof(Ts)) + ...);
+}
+
+template<i32... numbers>
+i64 ofNumbers()
+{
+  auto all = std::Array{numbers...};
+  return ((i64(all.size()) * numbers) + ...);
+}
+
+template<typename... Args>
+i64 inStatements(Args... args)
+{
+  i64 sum = 0;
+  if (auto t = std::makeTuple(args...); countOf(t) > 2)
+    for (i32 i = 0; i < 2; ++i)
+    {
+      auto both = std::makeTuple(t, args...);
+      ((sum += use(t, args) + use(both, i)), ...);
+    }
+  auto [first, second, third] = std::makeTuple(args...);
+  ((sum += i64(sizeof(second) * 10 + sizeof(args)) + i64(first) + i64(third)), ...);
+  return sum;
+}
+
+i32 main()
+{
+  std::println(folded(i8(1), 2.5, i32(3)), " ", expanded(i8(1), 2.5, i32(3)), " ", nested(i8(1), 2.5, i32(3)), " ", summed(i8(1), 2.5, i32(3)));
+  std::println(inLambda(i8(1), 2.5, i32(3)), " ", ofTypes<i8, f64, i32>(), " ", ofNumbers<4, 5, 6>(), " ", inStatements(i8(1), 2.5, i32(3)));
+  return 0;
+}

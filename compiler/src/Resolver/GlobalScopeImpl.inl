@@ -1637,8 +1637,10 @@
     LambdaExpr* lambda = nullptr;
     // The enclosing locals, template parameters included, and the frames of the classes a function's body declares around the
     // lambda (a member function's of one): a name in the body finds the class's members before the function's locals below a
-    // frame, as the walk of the lambda has it. And whose code it is (LocalStack::writtenIn, code).
+    // frame, as the walk of the lambda has it. And whose code it is (LocalStack::writtenIn, code). Over them what its
+    // captures declare, as its body sees them: the variables of the init-captures, the copies it holds.
     LocalStack locals = LocalStack::unknown();
+    std::vector<Decl*> constCopies; // (Walker::constCopyCaptures there)
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
     Subst subst;                          // the enclosing instantiation's arguments
