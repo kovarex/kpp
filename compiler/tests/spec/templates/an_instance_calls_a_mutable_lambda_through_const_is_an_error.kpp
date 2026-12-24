@@ -1,0 +1,15 @@
+// spec: [expr.prim.lambda.closure] 5 — a mutable lambda's call operator is not const, so that a function template that calls its const parameter is an error in the instance for a mutable lambda, and none in the one for a lambda that is not mutable
+// found by checking the converter's std::bind (see mutable_lambda_called_through_const_is_error): the call ran and changed the const closure's copy
+// error: an_instance_calls_a_mutable_lambda_through_const_is_an_error.kpp:6: error: the call operator of a mutable lambda is not const, and the object it is called on is const (in F = __lambda_
+template<typename F> i32 callThrough(const F& f)
+{
+  return f();
+}
+
+i32 main()
+{
+  i32 x = 5;
+  auto changing = [x]() mutable { return ++x; };
+  auto reading = [x]() { return x; };
+  return callThrough(reading) + changing() + callThrough(changing);
+}

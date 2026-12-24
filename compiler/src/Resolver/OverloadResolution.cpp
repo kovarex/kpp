@@ -3587,6 +3587,24 @@ auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void
         own.push(static_cast<ParamDecl*>(p)->name, p);
 }
 
+auto GlobalScope::Impl::constraintLocals(Decl* d, bool parameters) -> LocalStack
+{
+  LambdaEnv env;
+  ClosureCall* closure = maybeClosureCall(d) ? closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr;
+  const bool placed = closure && lambdaEnvOf(closure->closure, env);
+  LocalStack own = placed ? std::move(env.locals) : namesAround(d);
+  if (placed || declaredInFunction(d))
+  {
+    for (Decl* p : d->templateParams)
+      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  }
+  else
+    pushEnclosingTemplateParams(d, own);
+  if (parameters)
+    pushFunctionParams(d, own);
+  return own;
+}
+
 auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local, bool* failed) -> std::optional<bool>
 {
   if (!e || depth > 16)
@@ -3660,9 +3678,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     default:
       break;
   }
-  LocalStack own(f);
-  pushEnclosingTemplateParams(f, own);
-  pushFunctionParams(f, own);
+  LocalStack own = constraintLocals(f, true);
   for (Decl* p : local) // (the requires-expression's own parameters: `sizeof(t)` of `requires(T t)`)
     if (p && p->kind == NodeKind::ParamDecl)
       own.push(static_cast<ParamDecl*>(p)->name, p);
@@ -4225,20 +4241,17 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     return std::nullopt;
   OrdinaryLayout ordinary;
   ResolveStats scratch;
-  Walker probe(*this, scratch, LocalStack(owner), *file->tokens, file->text);
+  // (its locals: a function's own parameters too, which its requires clause names, `requires requires { range.size(); }` of
+  // `f(R&& range)`, as constraintValue has them for its other atomic constraints. Until 2026-12-15 the probe did not know them,
+  // and such a requirement did not hold: a call took another overload of the function, silently, or none, Blender's
+  // threading::parallel_for_each: "its constraints are not satisfied")
+  Walker probe(*this, scratch, constraintLocals(owner, true), *file->tokens, file->text);
   probe.file = file;
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
   probe.asksAccess = true;
   probe.probedBody = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
-  pushEnclosingTemplateParams(owner, probe.locals);
-  // A function's own parameters, which its requires clause names (`requires requires { range.size(); }` of `f(R&& range)`:
-  // a trailing requires clause is in their scope, [dcl.decl] 4), as constraintValue has them for its other atomic
-  // constraints. Until 2026-12-15 the probe did not know them, and such a requirement did not hold: a call took another
-  // overload of the function, silently, or none (Blender's threading::parallel_for_each: "its constraints are not
-  // satisfied").
-  pushFunctionParams(owner, probe.locals);
   for (Decl* p : r->params)
     probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
   // Each requirement probed on a copy of its own (the template's nodes, which other probes share,
@@ -4359,8 +4372,7 @@ auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, 
 {
   if (!constraint || constraint->kind != NodeKind::NamedType || !type || !type->isKnown() || types.isDependent(type))
     return std::nullopt;
-  LocalStack own(owner);
-  pushEnclosingTemplateParams(owner, own);
+  LocalStack own = constraintLocals(owner, false);
   TypeContext ctx = contextOf(owner, own, &s);
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
   VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, &own, 1, &s), 1).decl);
@@ -4608,8 +4620,7 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   }
   // The arguments written after the concept's name (`SameAs<U> T`: U), under s; the parameter's
   // own argument comes first.
-  LocalStack own(owner);
-  pushEnclosingTemplateParams(owner, own);
+  LocalStack own = constraintLocals(owner, false);
   TypeContext ctx = contextOf(owner, own, &s);
   std::vector<const Ty*> rest;
   const NamePart& part = constraintWritten(p)->name.last();
@@ -4787,7 +4798,37 @@ auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& dedu
   return std::nullopt;
 }
 
+auto GlobalScope::Impl::constrainedName(const FunctionDecl* f) const -> std::string
+{
+  return f->name.empty() ? std::string("?") : maybeClosureCall(f) ? std::string("a lambda") : namePartText(f->name.last());
+}
+
+auto GlobalScope::Impl::constrainedClosure(const Ty* closure) -> ClosureCall*
+{
+  LambdaExpr* l = lambdaOf(closure);
+  if (!l || (!l->requiresClause && std::none_of(l->templateParams.begin(), l->templateParams.end(),
+                                                [](Decl* p) { return constraintWritten(static_cast<TemplateParamDecl*>(p)) != nullptr; })))
+    return nullptr;
+  return closureCall(types.unqualified(closure));
+}
+
 auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -> bool
+{
+  // A lambda's name the parameters of the template that it is written in too: under the arguments of the instance that made the
+  // closure, which its type tells and whoever asks does not know (`[](auto x) requires (sizeof(x) <= sizeof(T)) {...}`).
+  if (ClosureCall* call = maybeClosureCall(f) ? closureCallOf(f) : nullptr)
+    if (LambdaEnv env; lambdaEnvOf(call->closure, env) && !env.subst.pairs.empty())
+    {
+      Subst all = deduced;
+      for (const Subst::Pair& p : env.subst.pairs)
+        if (!all.find(p.param))
+          all.pairs.push_back(p);
+      return constraintsHoldFor(f, all);
+    }
+  return constraintsHoldFor(f, deduced);
+}
+
+auto GlobalScope::Impl::constraintsHoldFor(FunctionDecl* f, const Subst& deduced) -> bool
 {
   // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
   // them ([temp.constr.decl] 3). One that cannot be told while an argument is not known holds for
@@ -4807,7 +4848,7 @@ auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -
     const Ty* t = deduced.find(p);
     if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
       continue;
-    std::string name = f->name.empty() ? std::string("?") : debugName(f->name.last().symbol);
+    std::string name = constrainedName(f);
     std::string param(symbols.name(p->name));
     reportCheckerError(f->file, p->token, "the constraint on " + param + " of " + name + " cannot be evaluated for " + param + " = " + types.toString(t, &symbols));
     return false;
@@ -4843,8 +4884,7 @@ auto GlobalScope::Impl::normalizeConstraint(NormalConstraint& n, const Node* e, 
       auto* name = static_cast<const NameExpr*>(e);
       if (!name->name.last().hasTemplateArgs)
         break;
-      LocalStack own(owner);
-      pushEnclosingTemplateParams(owner, own);
+      LocalStack own = constraintLocals(owner, false);
       VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name->name, lexicalScopeOf(owner), &own, depth + 1), depth).decl);
       if (!concept_)
         break;
@@ -4924,8 +4964,7 @@ auto GlobalScope::Impl::associatedConstraints(NormalConstraint& n, Decl* f, cons
       continue;
     }
     // `template<C<X> T>` is `C<T, X>`: the concept's definition with T and the written arguments.
-    LocalStack own(f);
-    pushEnclosingTemplateParams(f, own);
+    LocalStack own = constraintLocals(f, false);
     TypeContext ctx = contextOf(f, own, &s);
     const Ty* self = s.find(p);
     std::vector<const Ty*> args{self ? self : types.param(p)};
@@ -5190,15 +5229,13 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return true;
     }
-  LocalStack own(f);
-  pushEnclosingTemplateParams(f, own);
-  pushFunctionParams(f, own);
+  LocalStack own = constraintLocals(f, true);
   std::string undeclared = undeclaredNameIn(f->requiresClause, f, own);
-  std::string name = f->name.empty() ? std::string("?") : debugName(f->name.last().symbol);
+  std::string name = constrainedName(f);
   if (undeclared.empty())
   {
     std::string args;
-    for (Decl* p = f; p; p = p->parent)
+    for (Decl* p = maybeClosureCall(f) ? f->parent : f; p; p = p->parent) // (a closure's template parameters are its call operator's)
       for (Decl* tp : p->templateParams)
         args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " +
                 types.toString(deduced.find(tp), &symbols);
@@ -5473,6 +5510,7 @@ auto GlobalScope::Impl::closureCall(const Ty* lambdaTy) -> ClosureCall*
   f.access = Access::Public;
   f.flags = DF_Operator | (l->isMutable ? 0u : uint32_t(DF_Const)) | (l->isNoexcept ? uint32_t(DF_Noexcept) : 0u);
   f.noexceptCondition = l->noexceptCondition;
+  f.requiresClause = l->requiresClause;
   f.templateParams = l->templateParams;
   f.isTemplate = !l->templateParams.empty();
   f.params = l->params;
