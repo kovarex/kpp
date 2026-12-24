@@ -1,0 +1,54 @@
+// spec: GCC's `weak` attribute: the address of a function or variable declared with it is null where the link has no definition of it, and a weak definition gives way to a C library's of its name
+// found by Blender's oneTBB, which asks for the functions of four other libraries with `#pragma weak` and does without those that are missing (2026-12-23): the attribute was skipped, and each missing one was an undefined symbol
+// target: linux (macOS's linker wants every undefined symbol found, a weak one too, as clang's users know it)
+// The .c file defines present, presentCount, replaced, callKept, fromHeader and headerCount, and calls kept.
+extern "C" import "gcc_weak_declarations.h";
+extern "C" i32 absent(i32 x) __attribute__((weak));
+extern "C" __attribute__((weak)) i32 present(i32 x);
+
+extern "C"
+{
+  extern __attribute__((weak)) i32 absentCount;
+  extern i32 presentCount __attribute__((__weak__));
+  [[gnu::weak]] void* absentOpen(const char* name);
+  __attribute__((weak)) i32 replaced() { return 1; }
+  __attribute__((weak)) i32 kept() { return 2; }
+  i32 callKept();
+}
+
+// (one declaration that says it is enough)
+extern "C" i32 later(i32 x);
+extern "C" __attribute__((weak)) i32 later(i32 x);
+
+using Handler = void (*)();
+struct Link
+{
+  const char* name;
+  Handler function;
+};
+
+private const Link links[] = {{"absent", (Handler)&absent}, {"present", (Handler)&present}, {"absentOpen", (Handler)&absentOpen}, {"later", (Handler)&later}};
+
+private i32 callIfThere(i32 (*function)(i32), i32 x)
+{
+  return function ? function(x) : -1;
+}
+
+i32 main()
+{
+  std::println("absent ", absent == nullptr, " ", &absentCount == nullptr, " ", absentOpen ? "found" : "missing", " ", later != nullptr);
+  std::println("present ", present != nullptr, " ", &presentCount != nullptr);
+  if (absent)
+    std::println("never ", absent(1));
+  if (!absent && present)
+    std::println("called ", present(4), " ", presentCount);
+  if (&absentCount)
+    std::println("never ", absentCount);
+  std::println("given ", callIfThere(absent, 5), " ", callIfThere(present, 5));
+  for (const Link& link : links)
+    std::println(link.name, link.function ? " found" : " missing");
+  std::println("header ", fromHeader ? fromHeader(1) : -1, " ", absentFromHeader ? absentFromHeader(1) : -1, " ", &headerCount != nullptr, " ",
+               &absentHeaderCount != nullptr);
+  std::println("definitions ", replaced(), " ", kept(), " ", callKept());
+  return 0;
+}

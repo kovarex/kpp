@@ -41,6 +41,7 @@ namespace
     // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
     Expr* gnuAlignment = nullptr;
     bool gnuPacked = false;
+    bool gnuWeak = false; // (its weak attribute too)
   };
 
   class Parser
@@ -1131,7 +1132,9 @@ namespace
     // (FunctionDecl::target; until 2026-12-01 skipped, so that LLVM selected none of SDL3's SSSE3 and AVX2
     // instructions). returns_twice is a function's whose call returns twice, in pendingGnuReturnsTwice (MinGW-w64's
     // __intrinsic_setjmpex, FunctionDecl::returnsTwice; until 2026-12-05 skipped, a call of it a plain one). constructor
-    // makes a function run at startup (FunctionDecl::constructorAttribute), and those that would run other code, or give a
+    // makes a function run at startup (FunctionDecl::constructorAttribute), weak makes a function or a global variable one
+    // that the link may miss, or replace (FunctionDecl::weak, VariableDecl::weak; until 2026-12-23 skipped, so that a missing
+    // one was an undefined symbol), and those that would run other code, or give a
     // name other code, are errors in kpp (until 2026-12-22 all were skipped, silently). The others say nothing a
     // declaration's type, layout or behaviour keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
     // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
@@ -1213,6 +1216,8 @@ namespace
         pendingAttributes |= ATTR_NoInline;
       else if (name == "returns_twice")
         pendingGnuReturnsTwice = true;
+      else if (name == "weak")
+        pendingGnuWeak = true;
       else if (name == "constructor" && isKpp())
       {
         pendingGnuConstructor = true;
@@ -2310,6 +2315,7 @@ namespace
         // constructor there)
         pendingGnuReturnsTwice = false;
         pendingGnuConstructor = false;
+        d->weak = d->weak || pendingGnuWeak;
         // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
         // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
         // in d->alignment), or MSVC's `__declspec(align(16))` before its type (pendingAlignment: Unreal's `typedef
@@ -3431,6 +3437,7 @@ namespace
       pendingGnuTarget = UINT32_MAX;
       pendingGnuReturnsTwice = false;
       pendingGnuConstructor = false;
+      pendingGnuWeak = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
       // `private(package) i32 helper();`, `private(library) ...`, `private(Inserter::update, Belt) ...`: its package's, its
@@ -4394,6 +4401,7 @@ namespace
       v->alignment = d.gnuAlignment;
       if (d.gnuPacked)
         v->attributes |= ATTR_Packed;
+      v->weak = d.gnuWeak;
     }
 
     Type* stripSuffixes(Type* t)
@@ -4698,6 +4706,7 @@ namespace
       Expr* alignment = pendingAlignment;
       Expr* gnuAlignment = std::exchange(pendingGnuAlignment, nullptr);
       bool gnuPacked = std::exchange(pendingGnuPacked, false);
+      bool gnuWeak = std::exchange(pendingGnuWeak, false);
       parseDeclaratorParts(d, scope);
       if (pendingGnuAlignment)
       {
@@ -4705,6 +4714,8 @@ namespace
         pendingAlignment = alignment;
       }
       d.gnuPacked = pendingGnuPacked;
+      d.gnuWeak = pendingGnuWeak;
+      pendingGnuWeak = gnuWeak;
       pendingGnuAlignment = gnuAlignment;
       pendingGnuPacked = gnuPacked;
     }
@@ -5362,6 +5373,7 @@ namespace
       Restore<uint32_t> restoreGnuTarget(pendingGnuTarget);
       Restore<bool> restoreGnuReturnsTwice(pendingGnuReturnsTwice);
       Restore<bool> restoreGnuConstructor(pendingGnuConstructor);
+      Restore<bool> restoreGnuWeak(pendingGnuWeak);
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
@@ -5519,6 +5531,7 @@ namespace
       f->target = std::exchange(pendingGnuTarget, UINT32_MAX);
       f->returnsTwice = std::exchange(pendingGnuReturnsTwice, false);
       f->constructorAttribute = std::exchange(pendingGnuConstructor, false);
+      f->weak = std::exchange(pendingGnuWeak, false) || d.gnuWeak;
       setTemplateParams(f, templ.params);
       f->isTemplate = templ.present;
       // `void f(const auto& x)`, `int get(lua_State* L, auto PrototypeT::*... members)`: an
@@ -9023,6 +9036,7 @@ namespace
       pendingGnuTarget = UINT32_MAX;
       pendingGnuReturnsTwice = false;
       pendingGnuConstructor = false;
+      pendingGnuWeak = false;
       // `[[fallthrough]];`: C++'s spelling of `fallthrough;`.
       if (at(P::LBracket) && at(P::LBracket, 1) && atIdent(kwFallthrough, 2) && at(P::RBracket, 3) && at(P::RBracket, 4) && at(P::Semi, 5))
       {
@@ -12159,6 +12173,7 @@ namespace
     uint32_t pendingGnuTarget = UINT32_MAX; // GCC's target attribute in the declaration, its text interned (finishFunction)
     bool pendingGnuReturnsTwice = false; // GCC's returns_twice attribute in the declaration (finishFunction)
     bool pendingGnuConstructor = false; // GCC's constructor attribute in the declaration (finishFunction)
+    bool pendingGnuWeak = false; // GCC's weak attribute in it (finishFunction, pushDecl); a declarator's own: Declarator::gnuWeak
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them
@@ -12560,6 +12575,8 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
             else if (a == "noreturn") // (kept for the parser, which reads it: the function never returns)
               typeAttribute = true;
             else if (a == "returns_twice") // (and this: a call of the function returns twice, FunctionDecl::returnsTwice)
+              typeAttribute = true;
+            else if (a == "weak") // (and this: the link may have no definition of it, FunctionDecl::weak)
               typeAttribute = true;
           }
         }

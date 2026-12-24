@@ -1081,7 +1081,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     bool headerInline = original->file && original->file->isImported;
     // (a narrow result extended by the callee, as a C caller of it reads it: narrowExtension)
     const char* resultExtension = s.resultExtension; // (signatureOf's, as its declarations have it)
-    std::string header = std::string("define ") + (headerInline ? "weak_odr " : "") + (*resultExtension ? resultExtension + 1 + std::string(" ") : "") +
+    std::string header = std::string("define ") + (headerInline ? "weak_odr " : original->weak ? "weak " : "") + (*resultExtension ? resultExtension + 1 + std::string(" ") : "") +
                          returnType + " " + name + "(" + params + ") " +
                          attributeText(f) + "{\nentry:\n";
     targetAttribute(f); // (its instruction sets, functionText's "target-features")

@@ -83,6 +83,10 @@ struct ConstValue
   // A condition's value: a scalar's, or a pointer's (into an array, or a declaration's address:
   // never null).
   bool truthy() const { return isFloat() ? f != 0.0 : isPointer() || isAddress() || isMemberPointer() || i != 0; }
+  // Whether truthy() is known here: the address of a weak declaration (GCC's attribute) is null where the link finds no
+  // definition of it.
+  bool truthKnown() const;
+  static constexpr const char* unknownTruth = "whether the address of a weak declaration is null, which the link decides";
 
   Kind kind = Kind::Int;
   // Object: a base's part of another class's object, read on its own (GlobalScope::Impl::constPartAt): which class's function a

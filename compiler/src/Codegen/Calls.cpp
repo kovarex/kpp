@@ -430,8 +430,8 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
     return name;
   }
   // A function of the program's own (not C's) with no definition found: only declared, it would
-  // be missing from the link with no error. Reported once generation is done (generateLLVM).
-  if (!global.isExternC(f) && !(f->file && f->file->isImported) && !(f->flags & (DF_Delete | DF_Pure)))
+  // be missing from the link with no error. Reported once generation is done (generateLLVM). (A weak one may be missing.)
+  if (!global.isExternC(f) && !(f->file && f->file->isImported) && !(f->flags & (DF_Delete | DF_Pure)) && !f->weak)
   {
     // (an explicit specialization for these arguments that is only declared: at its own declaration)
     auto lock = sharedLock();
@@ -458,7 +458,7 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   const char* twice = isCFunction(f) && cReturnsTwice(f) ? " returns_twice" : "";
   if (takesCallersFrame(f))
     params += ", ptr";
-  append(decls, "declare", std::string(s.resultExtension), " ", returnType, " ", name, "(", params, ")", twice, "\n");
+  append(decls, "declare", f->weak ? " extern_weak" : "", std::string(s.resultExtension), " ", returnType, " ", name, "(", params, ")", twice, "\n");
   return name;
 }
 

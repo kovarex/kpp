@@ -423,6 +423,10 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   its `static` included: a later extern declaration takes a visible static one's linkage (C11 6.2.2p4), and a call
   reaches the header's definition when it has one (MSVC's time.h defines time, localtime, gmtime and mktime `static
   __inline`).
+- **C linkage is the entity's.** A function or a variable of a namespace that is declared `extern "C"` and declared or
+  defined again without it is C's all the same ([dcl.link] 5): after `extern "C" const char* names[];`, `const char*
+  names[] = {"a"};` defines C's `names`, the variable that C code and another namespace's `extern "C"` declaration of
+  the name mean.
 - **`#pragma pack`** in an imported header lays its structs and unions out as the C compiler does, every form of
   MSVC's and clang's (`pack(n)`, `pack()`, `push`, `pop`, labels, `show`, `_Pragma`): the import gives each definition
   under a packing `__kpp_pack(n)` after `struct` (applyPragmaPack), and a member's alignment is at most n. A required
@@ -511,6 +515,14 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   whose call passes the frame as the macro does; any other form of that macro leaves setjmp undeclared. A macro of
   such a function (`#define setjmp _setjmp`) is a call of the function itself, as C's preprocessor makes it, never
   one through the constant's pointer.
+- **GCC's `weak` attribute** (`extern "C" i32 hook(i32 x) __attribute__((weak));`, `[[gnu::weak]]`), on a function or a
+  variable of a namespace, in an imported header too. Where the link finds no definition of one that is only declared,
+  its address is null, so a program asks before it uses it: `if (hook)`, `&level != nullptr`. The link decides that: no
+  constant expression can ask it, as in C++, and `if (hook)` is no error of a condition that is always true. A
+  definition with the attribute gives way to a C library's of that name. One declaration that says it is enough. A weak
+  definition of a constant is an error, as its readers have its value. macOS's linker wants a definition of every name,
+  a weak one too, as it does of clang's (`-Wl,-U,_hook` lets one be missing). The converter writes `#pragma weak hook`
+  as the attribute of hook's declarations, and leaves a mark at `#pragma weak a = b`.
 - **Converted code imports once per library.** An import is the whole program's wherever it is written, so the
   converter writes no import into a converted file: each library's C headers are imported once, in its
   `c-imports.kpp`, in the include order of its files, not sorted (dbghelp.h and psapi.h need windows.h before them).

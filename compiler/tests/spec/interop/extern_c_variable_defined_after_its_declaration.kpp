@@ -1,0 +1,37 @@
+// spec: a variable declared `extern "C"` in a namespace keeps its C name where it is defined without the words, as a function does ([dcl.link] 5)
+// found by Blender's space_sequencer.cc (2026-12-23), whose `sequencer_context_dir` was missing at the link: its definition had the namespace's name
+// (the .c file reads all of them and writes kppCount)
+namespace one
+{
+  extern "C" const char* kppNames[];
+  const char* kppNames[] = {"first", "second", nullptr};
+  extern "C" i32 kppCount;
+  i32 kppCount = 7;
+  extern "C" i32 kppTwice(i32 x);
+  i32 kppTwice(i32 x) { return 2 * x; }
+
+  // (one that the block declares, defined before the declaration is repeated)
+  extern "C"
+  {
+    extern i32 kppBlock[2];
+  }
+  i32 kppBlock[2] = {3, 4};
+}
+
+// Another namespace's declaration of the C name is the same variable.
+namespace two
+{
+  extern "C" const char* kppNames[];
+  extern "C" i32 kppCount;
+  extern "C" i32 kppTwice(i32 x);
+  i32 sum() { return kppCount + kppTwice(kppNames[1][0] - 'a'); }
+}
+
+extern "C" i32 checkFromC();
+
+i32 main()
+{
+  std::println(two::sum(), " ", two::kppNames[0]);
+  std::println(checkFromC(), " ", one::kppCount, " ", two::kppCount, " ", one::kppBlock[1]);
+  return 0;
+}

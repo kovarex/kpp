@@ -515,6 +515,8 @@ private:
     if (!d || d->kind != NodeKind::FunctionDecl)
       return;
     auto* f = static_cast<FunctionDecl*>(d);
+    if (f->weak)
+      return; // (null where the link has no definition of it: what such a condition asks)
     std::string name = f->name.empty() ? std::string("?") : this->w.impl.namePartText(f->name.last());
     this->report(e, "the function " + name + " is always true here (a function's address is never null): call it, `" + name + "()`");
   }
