@@ -1,8 +1,9 @@
 """Checks a C library's conversion for several platforms, made one text by kpp's --convert-merge-platform and
 --convert-merge, against one of the platforms' own conversion: with the choices of both made for the platform
 (`if constexpr (config::platform == Platform::Linux) { ... }`, `when (...)` before a declaration, `(COND ? a : b)`, a
-file's `requires COND;`), each file must be the same, token by token, comments and empty statements left out. A merge
-that gives a platform another platform's code is an error here; its text alone may compile, and run wrongly.
+file's `requires COND;`), each file must be the same, token by token, comments and empty statements left out, and an
+empty statement of an if, an else or a loop the same as `;` and as `{}`, which the merge writes for it. A merge that
+gives a platform another platform's code is an error here; its text alone may compile, and run wrongly.
 
     python tools/ports/check-merge.py MERGED OWN PLATFORM [ARCHITECTURE]
 
@@ -177,11 +178,24 @@ class Choices:
 
 
 def without_empty_statements(tokens):
-    """The (token, line) pairs without each `;` that ends no statement (a macro written out as nothing leaves one)."""
-    out = []
-    for token in tokens:
-        if token[0] != ';' or out and out[-1][0] not in (';', '{', '}'):
-            out.append(token)
+    """The (token, line) pairs without each `;` that ends no statement (a macro written out as nothing leaves one), and
+    with `;` for each `{}` that is all of an if's, an else's or a loop's statement: where a conversion has
+    `if (n < 0) ;`, the merge writes `if (n < 0) {}`."""
+    tokens, out, k = list(tokens), [], 0
+    heads = []  # for each open parenthesis, whether a statement follows its end
+    statement = False  # whether an if's, an else's or a loop's statement starts at k
+    while k < len(tokens):
+        word, line = tokens[k]
+        if statement and word == '{' and k + 1 < len(tokens) and tokens[k + 1][0] == '}':
+            word, k = ';', k + 1
+        if word != ';' or out and out[-1][0] not in (';', '{', '}'):
+            out.append((word, line))
+        statement = word in ('else', 'do')
+        if word == '(':
+            heads.append(len(out) > 1 and out[-2][0] in ('if', 'constexpr', 'for', 'while', 'switch'))
+        elif word == ')' and heads:
+            statement = heads.pop()
+        k += 1
     return out
 
 

@@ -1,0 +1,37 @@
+/* Two ends that the merge of several conversions finds (--convert-merge): a statement macro that is nothing in every one of
+   them leaves the `;` of its use to the merge, which writes `{}` where an if or an else has it as its statement; and in a
+   group of one platform a value in braces ends at its `;`, not at the braces' end (`(struct Pair){1, 2}.second`). Until
+   2026-12-24 the first stayed `if (n < 0) ;`, which kpp refuses, and the second was cut in two. */
+
+private struct Pair
+{
+  int first;
+  int second;
+};
+
+private int checked(int n)
+{
+  if (n < 0) {}
+  n += 1;
+  if (n < 0)
+    n = 0;
+  else {}
+  while (--n > 100) {}
+  for (int i = 0; i < 2; ++i)
+    {}
+  return n;
+}
+
+private int chosen(int n)
+{
+  when (config::platform == Platform::Windows) static const int more = Pair{1, 2}.second;
+  when (config::platform == Platform::Windows) int less = Pair{n, 5}.second;
+  if constexpr (config::platform == Platform::Windows)
+    n += more + less;
+  when (config::platform == Platform::Linux) int more = Pair{n, 7}.second;
+  if constexpr (config::platform == Platform::Linux)
+    n += more;
+  return n;
+}
+
+int main(void) { return checked(205) == 100 && chosen(1) == 8 ? 0 : 1; }
