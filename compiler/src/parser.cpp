@@ -11915,17 +11915,21 @@ namespace
         if (c.init)
           declareLocal(c.symbol, false);
       // Written outside any function (a global's or a static member's initializer, a data member's default, a default
-      // argument): its body's declarations and its init-captures belong to a function of their own, which stands for its
+      // argument), or in one but in a class or an enumeration declared there (a data member's default, an enumerator's
+      // value): its body's declarations and its init-captures belong to a function of their own, which stands for its
       // call operator ([expr.prim.lambda.closure] 4), as those of a lambda written in a function belong to that function:
       // its locals are what a lambda inside captures, its local aliases, classes and constants what a name in it finds.
       // Until 2026-12-01 they belonged to the declaration around it (its namespace or class), so a local that a lambda
       // inside captured was a global of its own to the code generator (`[&]` read its initializer's value: 15 where C++
       // prints 25), and a local constant, alias or class named in the body the program's of that name (`using Cell = i8;`
-      // sized as a global Cell of i64).
+      // sized as a global Cell of i64). Until 2026-12-24 so did those of a lambda in a local class or enumeration: a constant
+      // was a member of the class, no constant to `Num<k>`, and one in an enumerator's value was evaluated among the names
+      // around the enumeration, `constexpr i32 k = N;` in `[]<i32 N>(Num<N>) { ... }` as the program's N, silently.
       Decl* aroundBody = currentParent;
       FunctionDecl* own = nullptr;
-      if (!insideFunction())
+      if (!currentParent || currentParent->kind != NodeKind::FunctionDecl)
       {
+        const bool inFunction = insideFunction();
         own = decl<FunctionDecl>(start);
         --out.declCount; // (no declaration written)
         own->name = closure->name;
@@ -11936,7 +11940,7 @@ namespace
         l->ownFunction = own;
         own->ofLambda = l;
         currentParent = own;
-        if (defaultArgumentOf)
+        if (defaultArgumentOf && !inFunction)
           defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
       }
       // (its `__func__` is its call operator's name, functionNameText, but a local class's member's in it is its own)

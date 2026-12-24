@@ -731,9 +731,9 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
 
 auto GlobalScope::Impl::indexLambdaBodies(Node* e, Scope* scope, const Subst* instance) -> void
 {
-  // A lambda written outside any function (a global's or a member's initializer, a default argument): the classes and
-  // enumerations of its body, as a function's body has them indexed (the function its declarations belong to,
-  // LambdaExpr::ownFunction). Until 2026-12-01 none was: a class its body declared was only declared to every use, or
+  // A lambda with a function of its own (LambdaExpr::ownFunction: a global's or a member's initializer, a default argument,
+  // an enumerator's value): the classes and enumerations of its body, as a function's body has them indexed (the function
+  // its declarations belong to). Until 2026-12-01 none was: a class its body declared was only declared to every use, or
   // the program's class of its name where there was one.
   forEachLambda(e, [&](LambdaExpr* l)
   {
@@ -743,8 +743,8 @@ auto GlobalScope::Impl::indexLambdaBodies(Node* e, Scope* scope, const Subst* in
     auto* own = static_cast<FunctionDecl*>(l->ownFunction ? l->ownFunction : l->templateParams.empty() ? l->bodyFunction : nullptr);
     if (!own)
     {
-      // In a function's code: a copy of it that is typed apart, a member's initializer or an enumerator's value of a local
-      // class. (The function's own lambdas: indexLocalTypes; what is indexed already stays.)
+      // In a function's code, a copy of which is typed apart. (The function's own lambdas: indexLocalTypes; what is indexed
+      // already stays.)
       for (Decl* d = l->closure ? l->closure->parent : nullptr; d; d = d->parent)
         if (d->kind == NodeKind::FunctionDecl)
           return indexLocalTypes(l->body, scope, static_cast<FunctionDecl*>(d));
@@ -1003,8 +1003,9 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
   // C::Made; Made x; }` x had the general Traits's Made for every T, silently (Cycles' AttributeConverter).
   auto lambdaBodies = [&](Node* e)
   {
+    // (One in a class or an enumeration that the statement declares has a function of its own, LambdaExpr::ownFunction.)
     bool found = false;
-    auto look = [&](Node* written)
+    forEachWritten(e, [&](Node* written)
     {
       forEachLambda(written, [&](LambdaExpr* l)
       {
@@ -1017,20 +1018,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
           found = true;
         }
       });
-    };
-    forEachWritten(e, look);
-    auto members = [&](auto&& self, Decl* d) -> void // (`struct Own { i32 v = [] { using Cell = i8; ... }(); };` in the body)
-    {
-      if (d->kind == NodeKind::ClassDecl && d->token <= at && at <= d->endToken)
-        for (Decl* m : static_cast<ClassDecl*>(d)->members)
-        {
-          forEachWritten(m, look);
-          self(self, m);
-        }
-    };
-    if (e && e->kind == NodeKind::DeclStmt)
-      for (Decl* d : static_cast<DeclStmt*>(e)->decls)
-        members(members, d);
+    });
     return found;
   };
   switch (s->kind)
