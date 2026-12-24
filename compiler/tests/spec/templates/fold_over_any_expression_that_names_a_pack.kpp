@@ -1,0 +1,80 @@
+// spec: [temp.variadic] 5, 10: the pattern of a fold is any expression that names a pack: typeid, noexcept, new, delete, throw and a requires-expression too, of a pack of types and of a function's parameters; clang's output
+// found by reading: until 2026-12-22 "a fold expression that expands no parameter pack", which looked into a list of expression kinds
+struct Quiet
+{
+  Quiet() noexcept {}
+  void act() noexcept {}
+};
+
+struct Loud
+{
+  Loud() {}
+  void act() {}
+};
+
+struct Counted
+{
+  Counted() { ++This::alive; }
+  Counted(const Counted &) { ++This::alive; }
+  ~Counted() { --This::alive; ++This::gone; }
+
+  static i32 alive;
+  static i32 gone;
+};
+i32 Counted::alive = 0;
+i32 Counted::gone = 0;
+
+template<typename... Ts> i32 whichAreI32()
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(typeid(Ts) == typeid(i32))), ...);
+  return n;
+}
+template<typename... Ts> i32 quietOnes() { return ((noexcept(Ts()) ? 1 : 0) + ...); }
+template<typename... Ts> i32 madeAndGone() { (delete new Ts(), ...); return Counted::gone; }
+template<typename... Ts> i32 active() { return ((requires(Ts x) { x.act(); } ? 1 : 0) + ...); }
+template<typename... Ts> bool allActive() { return (requires(Ts x) { x.act(); } && ...); }
+template<typename... Ts> i32 thrown(i32 which)
+{
+  i32 at = 0;
+  try
+  {
+    ((at++ == which ? throw Ts(which) : void()), ...);
+  }
+  catch (i32 x)
+  {
+    return x;
+  }
+  catch (f64 x)
+  {
+    return 100 + i32(x);
+  }
+  return -1;
+}
+
+template<typename... As> i32 argumentsThatAreI32(As... args)
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(typeid(args) == typeid(i32))), ...);
+  return n;
+}
+template<typename... As> i32 quietArguments(As... args) { return ((noexcept(args.act()) ? 1 : 0) + ...); }
+template<typename... As> i32 activeArguments(As... args) { return ((requires { args.act(); } ? 1 : 0) + ...); }
+template<typename... As> void drop(As *...args) { (delete args, ...); }
+template<typename... As> i32 copied(As... args)
+{
+  i32 n = 0;
+  ([&](As *p) { n = n * 10 + i32(*p); delete p; }(new As(args)), ...);
+  return n;
+}
+
+i32 main()
+{
+  std::println(whichAreI32<i32, f64, i32>(), " ", quietOnes<Quiet, Loud, Quiet>(), " ", madeAndGone<Counted, Loud, Counted>());
+  std::println(active<Quiet, i32, Loud>(), " ", allActive<Quiet, i32>(), " ", allActive<Quiet, Loud>());
+  std::println(thrown<i32, f64>(0), " ", thrown<i32, f64>(1), " ", thrown<i32, f64>(2));
+  std::println(argumentsThatAreI32(1, 2.5, 3), " ", quietArguments(Quiet(), Loud(), Quiet()), " ", activeArguments(Quiet(), 5, Loud()));
+  drop(new Counted(), new i32(4), new Counted());
+  std::println(copied(1, 2.0, i64(3)), " ", Counted::alive, " ", Counted::gone);
+  return 0;
+}

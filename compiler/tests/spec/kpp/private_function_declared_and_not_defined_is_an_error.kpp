@@ -1,7 +1,7 @@
 // spec: a function or function template private to its file that is declared there and defined nowhere in it has no definition: a use of it is an error, never the program's function of its name and parameters, which it hides (design.md 15)
 // found by converting Blender: a `static` function template that BLI_delaunay_2d_test.cc declares and specializes, beside another file's template of its name (the calls ran the other file's, silently)
-// error: private_function_declared_and_not_defined_is_an_error.kpp:9: error: plain is used, but no definition of it was found
-// error: private_function_declared_and_not_defined_is_an_error.kpp:10: error: only is used, but no definition of it was found
+// error: private_function_declared_and_not_defined_is_an_error.kpp:5: error: plain is used, but no definition of it was found
+// error: private_function_declared_and_not_defined_is_an_error.kpp:6: error: only is used, but no definition of it was found
 private i32 plain(i32 v);
 private template<typename T> i32 only(const T);
 template<> i32 only<f64>(const f64) { return 6; }

@@ -1,0 +1,84 @@
+// spec: [temp.variadic] 5, 8: only the names inside an expansion's or a fold's pattern are the element's: a parameter, a variable, a constant and an alias declared around it have their packs whole where the pattern names them, in a lambda in it and beside one, and those declared in a pattern around it are that one's element's; clang's output
+// found by Blender's blenlib (evaluate_chunked_varray_impl's `([&] { using T = ParamTags::base_type; T *buffer = std::get<I>(buffers).ptr(); ... }(), ...)`): until 2026-12-22 `values` of `std::Tuple<Ts...> values` was a Tuple of one element where the pattern named Ts, a call that did not resolve in a lambda, and the fold in `sumOf` returned its first element's type, silently: 6 for 6.5
+template<typename T, typename U> U same(U value) { (void)T(); return value; }
+
+template<typename... Ts, usize... I> auto sumOf(std::Tuple<Ts...> values, std::IndexSequence<I...>)
+{
+  return (same<Ts>(std::get<I>(values)) + ...);
+}
+
+template<typename... Ts, usize... I> i32 inLambda(std::IndexSequence<I...>)
+{
+  std::Tuple<Ts...> values{};
+  using All = std::Tuple<Ts...>;
+  i32 sum = 0;
+  ([&] {
+    Ts &value = std::get<I>(values);
+    value = Ts(I + 1);
+    All &all = values;
+    sum = sum * 10 + i32(std::get<I>(all)) + i32(sizeof(values) == sizeof(All)) + i32(sizeof(all) > sizeof(Ts));
+  }(), ...);
+  return sum;
+}
+
+template<typename... Ts, typename... Us> i32 nested(std::Tuple<Ts...> values, Us... us)
+{
+  i32 sum = 0;
+  ([&] {
+    Ts mine = Ts(sizeof(Ts));
+    std::Tuple<Ts, i32> pair(mine, 1);
+    ((sum = sum * 10 + i32(same<Us>(mine)) + std::get<1>(pair) + i32(us) + i32(std::get<sizeof...(Ts) - 1>(values))), ...);
+  }(), ...);
+  return sum;
+}
+
+template<typename... Ts, usize... I> i32 counted(std::Tuple<Ts...> values, std::IndexSequence<I...>)
+{
+  constexpr usize whole = sizeof(values);
+  constexpr usize bytes = (sizeof(Ts) + ...);
+  i32 sum = 0;
+  ([&] {
+    if constexpr (whole >= bytes && whole > sizeof(Ts))
+      sum += i32(Ts(1));
+    else
+      sum += 100 * i32(Ts(I + 1));
+  }(), ...);
+  ((sum += i32(bytes) * i32(Ts(1000))), ...);
+  return sum;
+}
+
+template<typename... Ts> class Holder
+{
+public:
+  template<usize... I> i32 fill(std::IndexSequence<I...>)
+  {
+    i32 sum = 0;
+    ([&] {
+      Ts &value = std::get<I>(this.values);
+      value = Ts(I + 4);
+      std::get<I>(This::shared()) = value;
+      sum = sum * 10 + i32(value) + i32(std::get<I>(This::shared()));
+    }(), ...);
+    return sum;
+  }
+
+private:
+  static std::Tuple<Ts...> &shared()
+  {
+    static std::Tuple<Ts...> one{};
+    return one;
+  }
+
+  std::Tuple<Ts...> values{};
+};
+
+i32 main()
+{
+  const auto total = sumOf(std::Tuple<i32, f64, i64>{1, 2.5, 3}, std::IndexSequence<0, 1, 2>());
+  std::println(total, " ", inLambda<i32, f64, i64>(std::IndexSequence<0, 1, 2>()));
+  std::println(nested(std::Tuple<i32, f64>{5, 6.5}, 3, i64(4)));
+  std::println(counted(std::Tuple<i32, f64, i64>{1, 2.5, 3}, std::IndexSequence<0, 1, 2>()));
+  Holder<i32, f64, i64> holder;
+  std::println(holder.fill(std::IndexSequence<0, 1, 2>()));
+  return 0;
+}

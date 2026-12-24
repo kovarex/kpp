@@ -9,7 +9,7 @@ namespace mesh
   template<> i32 only<f64>(const f64) { return 7; }
   // other template parameters, other parameters: an overload beside the program's
   private template<typename T, typename U> i32 kind(const T, const U) { return 8; }
-  private template<typename T> i32 wide(const T *) { return 9; }
+  private template<typename T> i32 wide(T *) { return 9; }
   i32 useOwn() { return kind(1) * 10000 + kind(true) * 1000 + only(1.5) * 100 + kind(1, 1.5) * 10; }
   i32 useBoth() { i32 n = 1; return wide(&n) * 10 + wide(n); }
 }

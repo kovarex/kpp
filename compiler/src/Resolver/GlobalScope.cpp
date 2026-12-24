@@ -545,7 +545,13 @@ void GlobalScope::finishIndex()
             else if (instanceOnly)
               impl->variableSpecializations[e.decl].push_back(v);
             else
+            {
+              // (no instance would take its initializer: until 2026-12-22 each was zero, silently)
+              if (v->init && !e.decl->templateParams.empty() && v->file && !v->file->isImported)
+                impl->reportCheckerError(v->file, v->token, "kpp does not support a definition of the static data member template " +
+                                                                impl->namePartText(v->name.last()) + " outside its class yet: write its initializer in the class");
               impl->variableDefinitions[e.decl] = v;
+            }
             declared = true;
             break;
           }
