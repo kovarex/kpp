@@ -483,7 +483,10 @@ auto codegen::Emitter::layOutClosuresIn(Node* n) -> void
       for (const LambdaCapture& c : l->captures)
         layOutClosuresIn(c.init);
       if (isLambda(l->ty))
+      {
         closureFor(l->ty, l, true);
+        noteClosureWriter(l->ty); // (a statement with an error may make no closure: the one laid out for it goes with its function)
+      }
       return;
     }
     case NodeKind::CallExpr:
@@ -690,25 +693,25 @@ auto codegen::Emitter::capturedPlace(Expr* init, const std::string& field, Lambd
   return named ? referenceTarget(named, init, false, kept, l, "capture") : boundPlace(init, kept);
 }
 
+auto codegen::Emitter::noteClosureWriter(const Ty* t) -> void
+{
+  auto lock = sharedLock();
+  ClosureWriter& writer = sh.closureWriters[types.unqualified(t)];
+  if (!writer.writtenIn.empty())
+    return;
+  writer.writtenIn = currentFunctionName;
+  writer.owner = owner == currentFunctionName ? std::string() : owner;
+  writer.writtenInContext = currentContext;
+  writer.enclosingClass = currentClassTy;
+}
+
 auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Value
 {
   const Ty* t = l->ty;
   if (!isLambda(t))
     unsupported(l, "a lambda whose type is unknown");
   ClosureInfo info = closureFor(t, l, true);
-  {
-    // The function the lambda is written in: its class is what `this` in the body points to,
-    // its name the requester the operator's diagnostics give.
-    auto lock = sharedLock();
-    ClosureWriter& writer = sh.closureWriters[types.unqualified(t)];
-    if (writer.writtenIn.empty())
-    {
-      writer.writtenIn = currentFunctionName;
-      writer.owner = owner == currentFunctionName ? std::string() : owner;
-      writer.writtenInContext = currentContext;
-      writer.enclosingClass = currentClassTy;
-    }
-  }
+  noteClosureWriter(t);
   // This lambda's own captures, field by field (in a private copy of an instantiation they name
   // the copy's locals; the layout was read from the instantiation's).
   std::vector<CaptureSlot> slots = captureList(l, global.namesOfLambda(l), t);
@@ -937,6 +940,13 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
 {
   ClosureInfo info = closureFor(t, l);
   ClosureWriter writer = closureWriterOf(t);
+  // A generic lambda's instance: the definition that holds its code holds the copy of its body that these arguments made, which a compile
+  // server's resolver makes anew when it read a change, and gives by the lambda (rebuildModules' rechecked). Until 2026-12-23 the code
+  // stayed where the function around it read nothing of the change, SILENT: `auto f = []<typename T>(const T&) { if constexpr (T::SIZE
+  // == 4) return 4; else return 8; };` in main, called with an Item, went on returning 4 after an edit had made Item's SIZE 8 (spec
+  // kpp/server_generic_lambda_that_alone_reads_a_change_is_made_again).
+  if (args && isGenericLambda(t))
+    noteInlined(types.unqualified(t)->decl);
   // Written outside any function (LambdaExpr::ownFunction: a global's or a static member's initializer, a data member's default,
   // a default argument), each of its lines is a position the code holds (--debug-info: its DISubprogram's, its statements'),
   // held by the definition that emits it (Shared::Definition::positions): a global's constructor, a constant's call operator

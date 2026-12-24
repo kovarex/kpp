@@ -462,6 +462,8 @@ auto codegen::Emitter::irTypeName(const char* prefix, const Ty* t) -> std::strin
     auto [it, inserted] = irTypeNames.emplace(name, t);
     if (inserted || it->second == t)
       return name;
+    if (sh.rebuilding && sh.closureOfOther.empty() && isLambda(t) && isLambda(it->second) && it->second->value == t->value && it->second->count == t->count)
+      sh.closureOfOther = printed;
     name = base + "." + std::to_string(n);
   }
 }

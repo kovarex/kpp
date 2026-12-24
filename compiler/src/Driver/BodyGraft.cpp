@@ -968,10 +968,24 @@ static void dropReplaced(const Body& was, std::unordered_set<Node*>& dropped, st
   d->endToken = 0; // (its last token was the old one's: the new declaration's end is set with the graft)
 }
 
+// The lambdas of an initializer that the edit replaces, or takes out with its data member, which are written in no function: their
+// closures, and the functions that what their bodies declare belongs to (rebuildModules).
+static void lambdasGo(Build& kept, VariableDecl* v)
+{
+  forEachInitializerNode(v, [&](Node* n)
+  {
+    if (n->kind == NodeKind::LambdaExpr)
+      for (const Decl* own : {static_cast<LambdaExpr*>(n)->closure, static_cast<LambdaExpr*>(n)->ownFunction})
+        if (own)
+          kept.replacedLambdas.push_back(own);
+  });
+}
+
 // A kept variable takes the initializer of its new version, whose nodes are the kept file's now (a literal's spelling and a
 // decltype's walk read its tokens). The variable's readers are found by its name and by what the evaluator read (incrementalBuild).
-static void graftInitializer(ParsedFile& file, VariableDecl* keptV, VariableDecl* newV)
+static void graftInitializer(Build& kept, ParsedFile& file, VariableDecl* keptV, VariableDecl* newV)
 {
+  lambdasGo(kept, keptV);
   keptV->init = newV->init;
   keptV->bracedInit = newV->bracedInit;
   keptV->endToken = newV->endToken;
@@ -1040,7 +1054,7 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   }
   for (size_t k : c.changed)
     if (c.oldBodies[k].v)
-      graftInitializer(file, c.oldBodies[k].v, c.newBodies[k].v);
+      graftInitializer(kept, file, c.oldBodies[k].v, c.newBodies[k].v);
     else
       graftDefinition(kept, file, c.oldBodies[k].f, c.newBodies[k].f);
   kept.files[i].text = std::move(c.text);
@@ -2508,7 +2522,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   {
     castsPutIn(*c.parsed, now.open, now.close, was.v ? was.v->parent : was.f, c.casts);
     if (was.v)
-      graftInitializer(file, was.v, now.v);
+      graftInitializer(kept, file, was.v, now.v);
     else
       graftDefinition(kept, file, was.f, now.f);
   }
@@ -2814,7 +2828,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // it run in full.
   std::vector<FunctionDecl*> carriedBodies, carriedMovedLines, carriedReplaced;
   std::vector<MovedPositions> carriedPositions;
-  std::vector<const Decl*> carriedGlobals;
+  std::vector<const Decl*> carriedGlobals, carriedLambdas;
   std::vector<const Ty*> carriedDropped; // (the types it dropped: their names and layouts are still codegen's)
   bool carriedInFull = false;
   if (kept.codegenBehind)
@@ -2823,6 +2837,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedMovedLines = kept.movedLines;
     carriedPositions = kept.movedPositions;
     carriedReplaced = kept.replacedBodies;
+    carriedLambdas = kept.replacedLambdas;
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
     carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedGlobals.empty() ||
@@ -2836,6 +2851,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.movedPositions.clear();
   const bool behind = kept.codegenBehind; // (the kept objects are older than the last build: its lines moved too)
   kept.replacedBodies.clear();
+  kept.replacedLambdas.clear();
   kept.addedFunctions.clear();
   kept.removedFunctions.clear();
   kept.changedLayouts.clear();
@@ -3082,6 +3098,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         kept.changedLayouts.push_back(cls);
       if (v->flags & DF_Static)
         kept.removedGlobals.push_back(v);
+      lambdasGo(kept, v);
       taken.push_back(v);
     }
     // A variable of a namespace taken out: its name is what readers read (plainVariable: what the evaluator read of it, it
@@ -3940,6 +3957,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (FunctionDecl* f : carriedReplaced)
       if (!removed.count(f))
         kept.replacedBodies.push_back(f);
+    kept.replacedLambdas.insert(kept.replacedLambdas.end(), carriedLambdas.begin(), carriedLambdas.end());
     for (const Decl* d : carriedGlobals)
       if (std::find(kept.changedGlobals.begin(), kept.changedGlobals.end(), d) == kept.changedGlobals.end())
         kept.changedGlobals.push_back(d);

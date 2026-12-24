@@ -82,6 +82,12 @@
     // emitted after its caller). The layout is the same either way.
     std::unordered_map<const Ty*, ClosureInfo*> closureCache; // laid-out closures this emitter used
     ClosureInfo& closureFor(const Ty* t, Node* at, bool = false);
+    // A closure that an edit's build drops (rebuildModules, forgetFailures).
+    void forgetClosure(const Ty* t)
+    {
+      closureNames.erase(t);
+      closureCache.erase(t);
+    }
 
     // closureFor's layout, from the lambda expression being emitted (at) or the closure's own: info, and its struct's line.
     void layOutClosure(const Ty* t, Node* at, ClosureInfo& info, std::string& line);
@@ -131,6 +137,9 @@
     // emits its function. One in a fresh slot is a temporary: the statement destroys it unless it
     // is moved out (a parameter by value, a variable), when its captures need destruction.
     Value makeClosure(LambdaExpr* l, const std::string& into = "");
+    // Notes the function being emitted as the one that the lambda of type t is written in (Shared::closureWriters): its class is what
+    // `this` in the lambda's body points to, its name the requester that the operator's diagnostics give.
+    void noteClosureWriter(const Ty* t);
     // An error where init, what `[&v = init]` of l refers to, is a bit-field.
     void refuseBitFieldCapture(Expr* init, LambdaExpr* l);
 

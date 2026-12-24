@@ -33,6 +33,12 @@ struct FinalAnswers
     std::lock_guard lock(s.mutex);
     s.answers.emplace(k, v);
   }
+  void erase(const K& k)
+  {
+    Shard& s = shardOf(k);
+    std::lock_guard lock(s.mutex);
+    s.answers.erase(k);
+  }
   void clear()
   {
     for (Shard& s : shards)

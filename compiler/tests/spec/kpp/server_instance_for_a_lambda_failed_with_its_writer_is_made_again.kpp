@@ -1,0 +1,134 @@
+// spec: A function template's instance whose emission failed, here for a class with a mistyped member, is emitted again with the body it
+// had once the class is corrected: its lambdas' closures are the types they were, and so is what was made for them. Until 2026-12-23
+// the instances made for such a lambda that had failed too, here a member function of a std::Vector of it, were released as an old
+// lambda's; the std::Vector's other functions, kept, still called them, and the build stopped at "use of undefined value" until the
+// next edit.
+// steps: incremental in debug builds
+//--- step: the program
+// expect: 701
+i32 main()
+{
+  std::println("", show());
+  return 0;
+}
+//--- file: place.kpp
+struct Place
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+//--- file: show.kpp
+template<typename T>
+i32 of(T place)
+{
+  place.y = 7;
+  auto f = [places = std::Vector<Place>(3, place)](i32 n) { return places[2].y * 100 + n; };
+  std::Vector<decltype(f)> all;
+  all.push_back(f);
+  all.push_back(f);
+  return all[1](1);
+}
+i32 show() { return of(Place()); }
+//--- step: a member of a mistyped type
+// error: 'Mter' is not declared
+i32 main()
+{
+  std::println("", show());
+  return 0;
+}
+//--- file: place.kpp
+struct Place
+{
+  i32 x = 1;
+  Mter length;
+  i32 y = 2;
+};
+//--- file: show.kpp
+template<typename T>
+i32 of(T place)
+{
+  place.y = 7;
+  auto f = [places = std::Vector<Place>(3, place)](i32 n) { return places[2].y * 100 + n; };
+  std::Vector<decltype(f)> all;
+  all.push_back(f);
+  all.push_back(f);
+  return all[1](1);
+}
+i32 show() { return of(Place()); }
+//--- step: corrected
+// expect: 701
+i32 main()
+{
+  std::println("", show());
+  return 0;
+}
+//--- file: place.kpp
+struct Place
+{
+  i32 x = 1;
+  i64 length = 5;
+  i32 y = 2;
+};
+//--- file: show.kpp
+template<typename T>
+i32 of(T place)
+{
+  place.y = 7;
+  auto f = [places = std::Vector<Place>(3, place)](i32 n) { return places[2].y * 100 + n; };
+  std::Vector<decltype(f)> all;
+  all.push_back(f);
+  all.push_back(f);
+  return all[1](1);
+}
+i32 show() { return of(Place()); }
+//--- step: mistyped again
+// error: 'Mter' is not declared
+i32 main()
+{
+  std::println("", show());
+  return 0;
+}
+//--- file: place.kpp
+struct Place
+{
+  i32 x = 1;
+  Mter length;
+  i32 y = 2;
+};
+//--- file: show.kpp
+template<typename T>
+i32 of(T place)
+{
+  place.y = 7;
+  auto f = [places = std::Vector<Place>(3, place)](i32 n) { return places[2].y * 100 + n; };
+  std::Vector<decltype(f)> all;
+  all.push_back(f);
+  all.push_back(f);
+  return all[1](1);
+}
+i32 show() { return of(Place()); }
+//--- step: the member gone
+// expect: 701
+i32 main()
+{
+  std::println("", show());
+  return 0;
+}
+//--- file: place.kpp
+struct Place
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+//--- file: show.kpp
+template<typename T>
+i32 of(T place)
+{
+  place.y = 7;
+  auto f = [places = std::Vector<Place>(3, place)](i32 n) { return places[2].y * 100 + n; };
+  std::Vector<decltype(f)> all;
+  all.push_back(f);
+  all.push_back(f);
+  return all[1](1);
+}
+i32 show() { return of(Place()); }

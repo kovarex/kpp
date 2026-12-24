@@ -71,6 +71,18 @@ void CodegenSessionDeleter::operator()(CodegenSession* session) const
 static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                               const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream);
 
+// What the session has of closures that go, but for their names (Shared::irTypeNames) and what the emitters remember of them
+// (Emitter::forgetClosure, before it: they point here).
+static void forgetClosures(Shared& sh, const std::vector<const Ty*>& closures)
+{
+  for (const Ty* t : closures)
+  {
+    sh.finalClosures.erase(t);
+    sh.closures.erase(t);
+    sh.closureWriters.erase(t);
+  }
+}
+
 // The layouts and the closures that could not be made go with the build whose errors they are, so that its session can be kept: each use of
 // one is an error of the function or the instance that uses it, which the next build emits again (Shared::erroring) and which makes it then
 // as it is then. What such a layout held may be held by nothing else (held). Until 2026-12-22 a build with one kept no session: the name of
@@ -94,17 +106,31 @@ static void forgetFailures(Shared& sh, const std::vector<std::unique_ptr<Emitter
   std::erase_if(sh.structsByType, [&](const auto& entry) { return gone.count(entry.second) != 0; });
   for (const Ty* key : keys)
     sh.structs.erase(key);
-  std::erase_if(sh.closures, [](const auto& entry) { return !entry.second.failure.empty(); });
+  std::vector<const Ty*> closures;
+  for (const auto& [t, info] : sh.closures)
+    if (!info.failure.empty())
+      closures.push_back(t);
   std::atomic<size_t> next{0};
   auto forget = [&](unsigned)
   {
     for (size_t i; (i = next++) < emitters.size();)
+    {
       emitters[i]->forgetLayoutAnswers();
+      for (const Ty* t : closures)
+        emitters[i]->forgetClosure(t);
+    }
   };
   onThreads(unsigned(std::max<size_t>(1, emitters.size())), forget);
   sh.finalLayouts.clear();
   sh.finalSizes.clear();
   sh.finalDestruction.clear();
+  if (!closures.empty())
+  {
+    // (their names too: the lambda's type once its error is corrected is another)
+    std::unordered_set<const Ty*> of(closures.begin(), closures.end());
+    erase_if(sh.irTypeNames, [&](const auto& named) { return of.count(named.second) != 0; });
+  }
+  forgetClosures(sh, closures);
 }
 
 // The sorted elements of list from added on merged in among the sorted ones before them, as std::inplace_merge merges them, for
@@ -3019,7 +3045,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     session->usable = true;
     auto start = std::chrono::steady_clock::now();
     bool rebuilt = false;
-    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
+    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     shared = std::move(session->shared);
     emitters = std::move(session->emitters);
@@ -3282,6 +3308,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
 
 static CodegenResult rebuildModules(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
+                                    const std::vector<const Decl*>& replacedLambdas,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Ty*>& readingLayouts,
                                     const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
@@ -3375,6 +3402,7 @@ static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
 
 CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
+                          const std::vector<const Decl*>& replacedLambdas,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Ty*>& readingLayouts,
                           const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
@@ -3389,7 +3417,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   session.takenOverAll.clear();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
-  CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, readingLayouts,
+  CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, replacedLambdas, added, removed, changedLayouts, readingLayouts,
                                      instancesOf, changedGlobals, removedGlobals, addedGlobals, changedEnums, droppedClasses, rebuilt,
                                      assembleModules, {}, unreached, {}, unused);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
@@ -3407,7 +3435,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size() - session.takenOver.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached,
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached,
                          unusedBefore, unused);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
@@ -3532,6 +3560,7 @@ namespace
 
 static CodegenResult rebuildModules(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
+                                    const std::vector<const Decl*>& replacedLambdas,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Ty*>& readingLayouts,
                                     const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
@@ -3565,6 +3594,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   Shared& sh = *session.shared;
   Restore<bool> rebuildingRestore(sh.rebuilding);
   sh.rebuilding = true;
+  sh.closureOfOther.clear();
   sh.objectsOfOthers.clear();
   const std::map<std::string, Instantiation> takenOver = std::exchange(session.takenOver, {}); // (among unreached: dropped, and made of these)
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
@@ -3717,8 +3747,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // went as an old closure's, and a polymorphic local class of a template's instance made for one lost its virtual functions,
   // its vtable kept: thread F's game did not link after an edit of Entity::getDump, which EntityWithOwner's constructor reads).
   NameKeySet sameClosures;
+  const std::unordered_set<const FunctionDecl*> replacedSet(replaced.begin(), replaced.end());
   {
-    std::unordered_set<const FunctionDecl*> replacedSet(replaced.begin(), replaced.end());
     for (const std::vector<FunctionDecl*>* list : {&changedBodies, &movedLines})
       for (FunctionDecl* f : *list)
         if (!replacedSet.count(f) && e.isProgramFunction(f))
@@ -3731,6 +3761,58 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // kpp/server_error_in_a_lambda_that_only_codegen_typed).
   std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
   auto sameInitializer = [&](const Shared::GlobalInit& g) { return rechecked.count(g.v) == 0; };
+  // Of the functions emitted again with the bodies they had, those that write a closure of another type all the same. A closure's type
+  // holds its call operator's parameters and result (TypeTable::lambda), which the walk done again may have typed otherwise: of
+  // `[](i32 x) { return x + Item::make(); }`, once make gives an i64. And a lambda in a default initializer of a class template's member,
+  // or in a generic lambda, is another copy's once that was typed again for the instance. What was made for the closures of such a
+  // function goes, as for one with a new body. Until 2026-12-23 it stayed, under the names of what the new ones need: a template given the
+  // lambda went on with its old result, SILENT, or nothing defined its new call operator (specs
+  // kpp/server_lambda_given_another_result_type_by_an_edit_is_followed, kpp/server_lambda_given_another_parameter_type_by_an_edit_is_
+  // followed, kpp/server_lambda_in_a_member_s_initializer_of_a_class_template_is_followed).
+  NameKeySet newClosures;
+  {
+    for (const auto* entry : entriesWhere(sh.closures, [&](auto& entry)
+         {
+           const Ty* t = entry.first;
+           const LambdaExpr* l = Emitter::lambdaOf(t);
+           const Ty* now = l && Emitter::isLambda(l->ty) ? e.types.unqualified(l->ty) : nullptr;
+           return now && now != t && now->decl == t->decl && now->value == t->value && now->count == t->count;
+         }))
+    {
+      if (sh.ownCallOperators.count(entry->first))
+      {
+        out.declined = "the closure of a constant's lambda, " + e.irString(entry->first) + ", which has another type now";
+        return out;
+      }
+      if (auto writer = sh.closureWriters.find(entry->first); writer != sh.closureWriters.end() && !writer->second.ownedBy().empty())
+        newClosures.insert(writer->second.ownedBy());
+    }
+    auto holdsLambda = [](Node* root)
+    {
+      bool found = false;
+      if (root)
+        forEachNode(root, [&](Node* n) { found = found || n->kind == NodeKind::LambdaExpr; });
+      return found;
+    };
+    std::unordered_set<const Decl*> copied;
+    for (const Decl* d : rechecked)
+      if (d->kind == NodeKind::VariableDecl ? holdsLambda(static_cast<const VariableDecl*>(d)->init)
+                                            : d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->lambda && holdsLambda(static_cast<const ClassDecl*>(d)->lambda->body))
+        copied.insert(d);
+    if (!copied.empty())
+    {
+      const uint64_t bits = Shared::listBits(copied);
+      const std::vector<std::vector<uint32_t>> holders = definitionsWhere([&](const Shared::Definition& d)
+      {
+        return (d.inlinedBits & bits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* i) { return copied.count(static_cast<const Decl*>(i)) != 0; });
+      });
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        for (uint32_t i : holders[k])
+          newClosures.insert(sh.definitions[k][i].owner);
+    }
+    for (const std::string& name : newClosures)
+      sameClosures.erase(name);
+  }
   // The functions whose emission raised the last build's errors (a session kept across them): emitted
   // again, so that each error is given again at its place now, or goes. Those emitted again for that
   // alone must fail again (an error that goes without a change is one that a mark of something
@@ -3905,7 +3987,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.insert(fnName).second)
       {
         globalsAgain.push_back(sh.globalInits.at(fnName));
-        if (sameInitializer(globalsAgain.back()))
+        if (sameInitializer(globalsAgain.back()) && !newClosures.count(fnName))
           sameClosures.insert(fnName); // (its initializer is the one it had)
       }
   }
@@ -4025,6 +4107,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           return true;
     return false;
   };
+  // Whether the body an instance is emitted from is another one now than it was emitted from last, whose lambdas' closures are new
+  // types: the resolver checked it again or took it out, which copies its template's anew, or its own was edited. Not so an instance
+  // emitted again for another reason: its lines moved (--debug-info), or it calls a function whose body was edited. Until 2026-12-23
+  // these too counted as new ones: what another function had made for one of its closures went (apply<closure>, of
+  // `apply(makeAdder(1))`, where makeAdder is a template that returns a lambda), and nothing asked for it again: the program did not
+  // link, "undefined symbol: apply<...>", from the edit of a function that the lambda calls until the next build from scratch (spec
+  // kpp/server_lambda_that_a_template_returns_stays_when_what_it_calls_is_edited).
+  auto copiedAnew = [&](const Instantiation& inst)
+  {
+    if (!inst.args.empty())
+      return !inst.body || inst.body != e.global.madeInstanceBody({inst.f, inst.args, inst.classTy});
+    Decl* defined = e.global.definitionOf(inst.f, inst.args);
+    return replacedSet.count(inst.f) != 0 || (defined && defined->kind == NodeKind::FunctionDecl && replacedSet.count(static_cast<FunctionDecl*>(defined)) != 0);
+  };
   // Code holding a source position an edit moved (Shared::Definition::positions: an assert's line and column, a check's, a test
   // call's, a caller location's, in its own body or an inlined callee's or a default argument's) is emitted again with the body it
   // had, in every build: its text is then a build from scratch's, and where only its lines changed its object is patched, not
@@ -4060,7 +4156,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         const Shared::Definition& d = sh.definitions[k][i];
         if (owners.holdsOwnerOf(d) || positionsMovedIn.holdsOwnerOf(d))
           continue;
-        bool same = !d.emitted || !instanceOfEdited(d); // (its lambdas' closures are the types they were: below)
+        bool same = !d.emitted || !instanceOfEdited(d) || !copiedAnew(*d.emitted); // (its lambdas' closures are the types they were: below)
         if (d.emitted)
           positionsMovedIn.insert(d.owner);
         else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
@@ -4082,7 +4178,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // closure took a name after them (`%closure.<hash>.2`) where a build from scratch has none: after a checker error in a
         // template's instance was fixed, --verify-incremental "what it wrote differs", found by the edit fuzzer (seed 109); spec
         // kpp/server_lambda_of_an_instance_fixed_after_an_error_keeps_its_closure_name)
-        if (same)
+        if (same && !newClosures.count(d.owner))
           sameClosures.insert(d.owner);
       }
   }
@@ -4440,6 +4536,38 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // code names now: a new body's are new declarations, whose functions and instances are made by their first use.
   std::unordered_set<const Decl*> goneBodies(replaced.begin(), replaced.end());
   goneBodies.insert(removed.begin(), removed.end());
+  // (and the lambdas written in no function that the edit replaced, in the initializer of a variable or in a data member's default, or
+  // took out with their variable, their data member or the function whose default argument they are: their closures, and the functions
+  // that what their bodies declare belongs to, LambdaExpr::ownFunction; spec
+  // kpp/server_lambda_that_is_a_default_edited_is_incremental)
+  bool lambdasGo = false;
+  auto lambdaGoes = [&](const Decl* own) { lambdasGo = (own && goneBodies.insert(own).second) || lambdasGo; };
+  auto lambdasOf = [&](Node* n)
+  {
+    if (n->kind != NodeKind::LambdaExpr)
+      return;
+    lambdaGoes(static_cast<LambdaExpr*>(n)->closure);
+    lambdaGoes(static_cast<LambdaExpr*>(n)->ownFunction);
+  };
+  for (const Decl* own : replacedLambdas)
+    lambdaGoes(own);
+  for (const FunctionDecl* f : removed)
+    for (Decl* p : f->params)
+      forEachNode(p, lambdasOf);
+  {
+    const std::unordered_set<const Decl*> stay(changedGlobals.begin(), changedGlobals.end()); // (one of another type now, its lambdas the same)
+    for (const Decl* d : removedGlobals)
+      if (!stay.count(d))
+        forEachNode(const_cast<Decl*>(d), lambdasOf);
+  }
+  auto isClosure = [](const Decl* d) { return d && d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->lambda != nullptr; };
+  auto goneLambda = [&](const Ty* closure) // (asked on the threads)
+  {
+    for (const Decl* p = lambdasGo && closure ? closure->decl : nullptr; p; p = p->parent)
+      if (goneBodies.count(p))
+        return true;
+    return false;
+  };
   // A function emitted from a private copy (Emitter::emitFunction: re-typed per element of a `for constexpr` or a pack expansion)
   // whose body declares a class or an enumeration was typed by a walk of its own, which made those types the copy's: emitted
   // again, the function is copied anew, and the new copy's types are new ones. The old copy's go as a replaced body's do (their
@@ -4501,7 +4629,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return false;
     auto [it, isNew] = known.emplace(d, false);
     if (isNew)
-      for (const Decl* p = d->parent; p; p = p->parent)
+      for (const Decl* p = isClosure(d) ? d : d->parent; p; p = p->parent)
         if (goneBodies.count(p))
         {
           it->second = true;
@@ -4526,6 +4654,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // return [callable] { … }; }();`, held by a std::Function), and ran the old lambda once an edit had changed the one given,
   // silently, or codegen was in full for a global made for the old closure (spec
   // kpp/server_lambda_in_a_lambda_of_a_template_follows_the_lambda_given_to_it).
+  NameKeySet erroredWriters; // (the errored instances emitted again whose lambdas' closures are new ones: below)
   using OldClosures = std::unordered_map<const Ty*, bool>; // (each type's verdict, once taken)
   std::function<bool(const Ty*, OldClosures&, GoneDecls&)> oldClosureOf = [&](const Ty* t, OldClosures& known, GoneDecls& gone)
   {
@@ -4537,7 +4666,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     bool found = false;
     if (e.isLambda(t))
       if (auto writer = sh.closureWriters.find(e.types.unqualified(t));
-          writer != sh.closureWriters.end() && owners.count(writer->second.ownedBy()) && !sameClosures.count(writer->second.ownedBy()))
+          writer != sh.closureWriters.end() && (owners.count(writer->second.ownedBy()) || erroredWriters.count(writer->second.ownedBy())) &&
+          !sameClosures.count(writer->second.ownedBy()))
         found = true;
     found = found || goneDeclOf(t->decl, gone) || oldClosureOf(t->inner, known, gone);
     for (const Ty* a : t->args)
@@ -4742,9 +4872,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::vector<const Decl*>& scopes = d.asked.localScopes;
       auto scopesOf = [&](const Decl* decl)
       {
+        const size_t before = scopes.size();
         for (const Decl* p = decl ? decl->parent : nullptr; p; p = p->parent)
           if (p->kind == NodeKind::FunctionDecl)
             scopes.push_back(p);
+        if (scopes.size() == before && isClosure(decl))
+          scopes.push_back(decl); // (a lambda written in no function goes with what it is the default of, lambdasGo)
       };
       std::vector<const Ty*> seen, stack{inst.classTy};
       std::unordered_set<const Ty*> seenMany; // (past 32 types: a linear search before)
@@ -4850,7 +4983,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const bool laidOut = !droppedLayouts.empty() && std::any_of(d.layouts.begin(), d.layouts.end(), mayBeDropped); // (usesDropped, or perhaps)
       if (!d.emitted && laidOut)
         unrecorded[k].push_back(i);
-      if (!d.emitted ? (d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))
+      if (!d.emitted ? ((d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))) || goneLambda(d.closure)
                      : laidOut || holdsEdited(d) || instanceOfEdited(d) || !goneClasses.empty() || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
                          (local && d.asked.hasLambda && !movedBodies.empty()) || positionsMovedIn.holdsOwnerOf(d))
         asked[k].push_back(i);
@@ -4869,22 +5002,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const Shared::Definition& d = sh.definitions[k][i];
       if (!d.emitted)
       {
+        // (a call operator that a constant made goes with its lambda)
+        if (goneLambda(d.closure) && sh.ownCallOperators.count(d.closure))
+          owners.insert(d.owner);
         // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
         // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
         // own when a layout it used changed or a body it inlined was edited (the operator as the definitions go below, the
         // constructor with the globals emitted again, its lambdas' closures the types they were).
-        if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
+        else if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
         {
           if (d.closure && sh.ownCallOperators.count(d.closure))
           {
             owners.insert(d.owner);
-            sameClosures.insert(d.owner);
+            if (!newClosures.count(d.owner))
+              sameClosures.insert(d.owner);
+            else
+              oldWriters = aged = true;
           }
           else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
           {
             owners.insert(d.name);
             globalsAgain.push_back(g->second);
-            if (sameInitializer(g->second))
+            if (sameInitializer(g->second) && !newClosures.count(d.name))
               sameClosures.insert(d.name);
             else if (writesLambdas(d.name))
               oldWriters = aged = true;
@@ -4913,7 +5052,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // TransformView of its lambda, a debug type declared only).
         if (owners.insert(d.owner).second)
         {
-          if (d.owner == d.name && !forOld && !instanceOfEdited(d))
+          if (d.owner == d.name && !forOld && (!instanceOfEdited(d) || !copiedAnew(*d.emitted)) && !newClosures.count(d.owner))
             sameClosures.insert(d.owner);
           else if (writesLambdas(d.owner))
             oldWriters = aged = true;
@@ -5105,6 +5244,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // emitted then, at its depth. One whose template was removed (or declared in a replaced body), or that is trivial now (a build from scratch
     // inlines it and may define it nowhere): codegen in full. One for an old lambda's closure goes (its writer's new body
     // makes what it needs). Emitted again only for its error (its template not changed), it must fail again (erroredBefore).
+    auto editedAgain = [&](const Instantiation& inst) // (its template, or its own walk done again)
+    {
+      Decl* defined = e.global.definitionOf(inst.f, inst.args);
+      return editedOrRechecked.count(defined && defined->kind == NodeKind::FunctionDecl ? defined : inst.f) != 0 || editedOrRechecked.count(inst.f) != 0;
+    };
+    // (The closures of the lambdas in one emitted again with the body it had are the types they were, as those of the functions of the
+    // definitions' pass are, whatever the names' order. Until 2026-12-23 they counted as an old lambda's: an instance made for one that
+    // had failed too was released, and nothing asked for it again where a kept text named it, "use of undefined value", until the next
+    // edit; spec kpp/server_instance_for_a_lambda_failed_with_its_writer_is_made_again.)
+    for (const auto& [name, inst] : erroredInstances)
+      if ((editedAgain(inst) && copiedAnew(inst)) || newClosures.count(name))
+        erroredWriters.insert(name);
+      else if (!owners.count(name))
+        sameClosures.insert(name);
+    oldClosureIn.clear();
     for (auto& [name, inst] : erroredInstances)
     {
       if (std::find(removed.begin(), removed.end(), inst.f) != removed.end() || goneDecl(inst.f))
@@ -5112,21 +5266,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the instance with an error " + name + " is of a template removed (or declared in a replaced body)";
         return out;
       }
-      if (forGoneClass(inst) || forGoneInstance(inst))
+      if (forGoneClass(inst) || forGoneInstance(inst) || forOldClosure(inst))
       {
-        releaseName(name); // (made for the new class by its first use)
+        releaseName(name); // (made for the new class, or the new lambda, by its first use)
         continue;
       }
-      if (forOldClosure(inst) || !owners.insert(name).second)
+      if (!owners.insert(name).second)
         continue;
       if (!(inst.f->flags & DF_Virtual) && trivialNow(inst.f, inst.args, inst.classTy))
       {
         out.declined = "the instance with an error " + name + " is trivial now";
         return out;
       }
-      Decl* defined = e.global.definitionOf(inst.f, inst.args);
-      const Decl* written = defined && defined->kind == NodeKind::FunctionDecl ? defined : inst.f;
-      if (!editedOrRechecked.count(written) && !editedOrRechecked.count(inst.f) && !layoutErrorsBefore.count(name))
+      if (!editedAgain(inst) && !layoutErrorsBefore.count(name))
         erroredBefore.push_back(name);
       holding[inst.depth].push_back(inst);
     }
@@ -5396,11 +5548,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (sh.fullDebugInfo)
         droppedDebugTypes.insert(droppedDebugTypes.end(), d.text.typeKeys(), d.text.typeKeys() + d.text.typeKeyCount());
       droppedFunctions += d.counted;
-      if (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted)))
-        releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
+      if (goneLambda(d.closure) || (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted))))
+        releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out; its call operator)
       if (d.emitted && !d.emitted->args.empty())
         session.droppedInstances.push_back({d.name, {d.emitted->f, d.emitted->args, d.emitted->classTy}});
-      if (d.closure && !removedNames.count(d.owner))
+      const bool operatorGoes = d.closure && (removedNames.count(d.owner) || goneLambda(d.closure));
+      if (operatorGoes && sh.ownCallOperators.erase(d.closure))
+        sh.closuresEmitted.erase(d.closure); // (one that no text names now: its next use makes it anew)
+      if (d.closure && !operatorGoes)
       {
         // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
         auto writer = sh.closureWriters.find(d.closure);
@@ -5697,19 +5852,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   auto ofDropped = [&](const auto& closure) // (a generic lambda's operators are instances: by its writer)
   {
-    if (droppedNames.count(closure.second.functionName))
+    if (droppedNames.count(closure.second.functionName) || goneLambda(closure.first))
       return true;
     auto writer = sh.closureWriters.find(closure.first);
     return writer != sh.closureWriters.end() && owners.count(writer->second.ownedBy()) != 0;
   };
+  std::vector<const Ty*> droppedClosures;
   for (auto* closure : entriesWhere(sh.closures, ofDropped))
   {
     auto& [t, info] = *closure;
     auto writer = sh.closureWriters.find(t);
     sh.closuresEmitted.erase(t);
-    if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.ownedBy())))
+    if (goneLambda(t) || (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.ownedBy()))))
     {
       droppedTypes.insert(t);
+      droppedClosures.push_back(t);
       sh.typeLinesGone.insert(info.structName);
     }
     // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
@@ -5724,6 +5881,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
       return out;
     }
+  }
+  // (Their records too: a closure's type is one for its lambda, parameters and result, so a function emitted again with the body it had
+  // can make a closure of the type it was, now or once a later edit gives it its result back, named and laid out anew.)
+  if (!droppedClosures.empty())
+  {
+    onEachEmitter([&](Emitter& em)
+    {
+      for (const Ty* t : droppedClosures)
+        em.forgetClosure(t);
+    });
+    forgetClosures(sh, droppedClosures);
   }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
   // edit made it `Boxed<long long>`): their layouts and names go (a build from scratch has neither).
@@ -6377,6 +6545,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         ++out.emittedAgain;
       }
     collectNextLevel(emitters, level);
+  }
+  if (!sh.closureOfOther.empty())
+  {
+    out.declined = "the closure of " + sh.closureOfOther + ", which has another type now beside what was made for the one it had";
+    return out;
   }
   gatherProgramFunctions(sh, emitters);
   // (a static member of a class template's instance that the emission named first, built at startup)

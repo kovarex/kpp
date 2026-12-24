@@ -1,0 +1,170 @@
+// spec: a lambda in the default initializer of a class template's data member is made again when an edit changes what its signature reads through the template's argument
+// steps: incremental
+// Until 2026-12-23 nothing defined its new call operator (ld.lld's "undefined symbol").
+//--- step: the program
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Box
+{
+  std::Function<i64(i32)> first = [](typename Pick<(T::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> second = [](typename Pick<(sizeof(T) > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> third = [](i32 x) { return i64(sizeof(x + T::make())); };
+};
+i32 main()
+{
+  Box<Item> box;
+  std::println("", i32(box.first(5)), " ", i32(box.second(5)), " ", i32(box.third(5)));
+  return 0;
+}
+// expect: 45 45 4
+//--- step: another constant
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Box
+{
+  std::Function<i64(i32)> first = [](typename Pick<(T::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> second = [](typename Pick<(sizeof(T) > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> third = [](i32 x) { return i64(sizeof(x + T::make())); };
+};
+i32 main()
+{
+  Box<Item> box;
+  std::println("", i32(box.first(5)), " ", i32(box.second(5)), " ", i32(box.third(5)));
+  return 0;
+}
+// expect: 85 45 4
+//--- step: another data member
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+  i32 more = 1;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Box
+{
+  std::Function<i64(i32)> first = [](typename Pick<(T::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> second = [](typename Pick<(sizeof(T) > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> third = [](i32 x) { return i64(sizeof(x + T::make())); };
+};
+i32 main()
+{
+  Box<Item> box;
+  std::println("", i32(box.first(5)), " ", i32(box.second(5)), " ", i32(box.third(5)));
+  return 0;
+}
+// expect: 85 85 4
+//--- step: another result
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+  i32 more = 1;
+
+  static i64 make() { return 1; }
+};
+template<typename T>
+struct Box
+{
+  std::Function<i64(i32)> first = [](typename Pick<(T::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> second = [](typename Pick<(sizeof(T) > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> third = [](i32 x) { return i64(sizeof(x + T::make())); };
+};
+i32 main()
+{
+  Box<Item> box;
+  std::println("", i32(box.first(5)), " ", i32(box.second(5)), " ", i32(box.third(5)));
+  return 0;
+}
+// expect: 85 85 8
+//--- step: the program again
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Box
+{
+  std::Function<i64(i32)> first = [](typename Pick<(T::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> second = [](typename Pick<(sizeof(T) > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  std::Function<i64(i32)> third = [](i32 x) { return i64(sizeof(x + T::make())); };
+};
+i32 main()
+{
+  Box<Item> box;
+  std::println("", i32(box.first(5)), " ", i32(box.second(5)), " ", i32(box.third(5)));
+  return 0;
+}
+// expect: 45 45 4

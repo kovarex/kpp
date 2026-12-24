@@ -156,6 +156,7 @@ namespace codegen
     std::string requestedByContext; // requestedBy as diagnostics show it (Emitter::currentContext)
     std::shared_ptr<const RequestStep> chain; // how it was asked for, for an error's notes
     std::string spelled; // its debug name, where f is a definition out of its class whose declaration gave name (Calls.cpp)
+    const FunctionDecl* body = nullptr; // the copy of f typed for args that it was emitted from, once it was (null: f itself, or not yet)
   };
 
 #include "SharedText.hpp"
@@ -768,6 +769,9 @@ namespace codegen
     std::vector<size_t> barrierCounts; // per module: its definitions at level 0's barrier
     bool barrierTaken = false;
     bool rebuilding = false; // an edit's build is under way (rebuildModules)
+    // In one: a lambda's closure that found its name another type's of the same lambda (Emitter::irTypeName), one it had before the
+    // edit, whose code should have gone: codegen in full. Under irTypeNamesMutex.
+    std::string closureOfOther;
     // KPP_CHECK_BARRIER (set by run_tests and spec until program pieces are assembled): the check at
     // the end that every name level 0 uses and only a later text defines has a barrier declaration,
     // and that it is its definition's (B's review: test-only until the pieces rely on it).

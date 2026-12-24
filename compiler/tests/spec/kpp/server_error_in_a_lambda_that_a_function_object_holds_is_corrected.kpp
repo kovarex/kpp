@@ -1,0 +1,159 @@
+// spec: an error in a lambda that a std::Function holds, as a member function that it calls got another name: the edit's build gives the
+// spec: error of one from scratch and no other, and the correction is incremental: the closure laid out for the statement with the error goes
+// steps: incremental
+//--- step: the program
+// expect: use 9
+struct Order
+{
+  i32 count = 3;
+
+  i32 total(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.total(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}
+//--- step: the member function renamed: an error in the lambda
+// error: Order has no member 'total'
+struct Order
+{
+  i32 count = 3;
+
+  i32 sum(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.total(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}
+//--- step: the lambda corrected
+// expect: use 9
+struct Order
+{
+  i32 count = 3;
+
+  i32 sum(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.sum(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}
+//--- step: renamed back
+// error: Order has no member 'sum'
+struct Order
+{
+  i32 count = 3;
+
+  i32 total(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.sum(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}
+//--- step: corrected
+// expect: use 9
+struct Order
+{
+  i32 count = 3;
+
+  i32 total(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.total(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}
+//--- step: both in one edit
+// expect: use 9
+struct Order
+{
+  i32 count = 3;
+
+  i32 sum(i32 n) const
+  {
+    i32 sum = this.count;
+    for (i32 i = 0; i <= n; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+i32 use()
+{
+  std::Function<i32(const Order&, i32)> f = [](const Order& order, i32 n) { return order.sum(n); };
+  return f(Order(), 3);
+}
+
+i32 main()
+{
+  std::println("use ", use());
+  return 0;
+}

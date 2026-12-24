@@ -145,6 +145,9 @@
     // The functions whose bodies this build replaced (changedBodies holds their readers too, emitted again with the bodies they
     // had): their lambdas' closures are new types, what was made for the old ones goes (rebuildLLVM).
     std::vector<FunctionDecl*> replacedBodies;
+    // And the lambdas of the initializers that it replaced, a variable's or a data member's default: each one's closure, and the
+    // function that what its body declares belongs to (LambdaExpr::ownFunction).
+    std::vector<const Decl*> replacedLambdas;
     CodegenSessionPtr codegen;
     // The session a codegen in full replaced: freed once the build has answered its client
     // (incrementalBuild), not on the build's own time (about 1 s on the game).

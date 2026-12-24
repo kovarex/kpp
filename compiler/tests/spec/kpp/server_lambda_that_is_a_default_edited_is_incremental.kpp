@@ -1,0 +1,416 @@
+// spec: a lambda that is the default of a parameter (a plain function pointer or held by a std::Function) or of a data member (which captures the object) can be edited while the functions that use it stay as they are: its new body runs, with the class it declares, with a capture put in or another type of result, once and again, and the build writes what a build from scratch writes. (Until 2026-12-25 one that an edit gave a capture ran with another value in it, without a message: the std::Function copied the lambda that was there before)
+// steps: incremental
+//--- step: 1 as written
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 12 9 1522 2364
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 2; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 1; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; }; Place p { n }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 2 a parameter's default, a plain function pointer
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 12 9 2222 3464
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 1; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; }; Place p { n }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 3 a parameter's default held by a std::Function
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 12 9 2242 3484
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 2; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; }; Place p { n }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 4 a data member's default, which captures the object
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 14 11 2242 3484
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 2; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 1; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; }; Place p { n }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 5 a class in a default's lambda
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 14 11 2266 3508
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 2; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 1; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; i64 to; }; Place p { n, 0 }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 6 a default's lambda has a capture
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 14 11 2286 3528
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [by = 3](i32 n) { return n + by; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 1; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; i64 to; }; Place p { n, 0 }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 7 a default's lambda has another type of result
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 14 11 2306 3548
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 3; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return i64(n + 4); })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 1; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; i64 to; }; Place p { n, 0 }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 8 all of them at once
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 16 13 3042 4684
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 4; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 5; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 2; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; i64 to; i64 by; }; Place p { n, 0, 0 }; return p.at + i32(sizeof(Place)); })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}
+//--- step: 9 and a second time
+i32 main()
+{
+  Engine engine;
+  std::println("", engine.pull(1), " ", Engine(3).pull(1), " ", asked(), " ", served());
+  return 0;
+}
+// expect: 18 15 3730 5772
+//--- file: things.kpp
+i32 scaled(i32 n, i32 (*by)(i32) = [](i32 n) { return n * 5; })
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += by(n + i);
+  return sum;
+}
+
+i32 visited(i32 n, std::Function<i32(i32)> visit = [](i32 n) { return n + 6; })
+{
+  return visit(n) + visit(n + 1);
+}
+
+struct Engine
+{
+  i32 load = 4;
+  std::Function<i32(i32)> gear = [&this](i32 n) { return n * this.load + 3; };
+
+  Engine() {}
+  Engine(i32 l) { this.load = l; }
+  i32 pull(i32 n) const { return this.gear(n) + this.gear(n + 1); }
+};
+
+i32 placed(i32 n, std::Function<i32(i32)> f = [](i32 n) { struct Place { i32 at; }; Place p { n }; return p.at + i32(sizeof(Place)) * 2; })
+{
+  return f(n) + f(n + 2);
+}
+//--- file: asked.kpp
+i32 asked()
+{
+  return scaled(3) * 100 + visited(4) * 10 + placed(1);
+}
+//--- file: served.kpp
+i32 served()
+{
+  return scaled(5) * 100 + visited(6) * 10 + placed(2);
+}

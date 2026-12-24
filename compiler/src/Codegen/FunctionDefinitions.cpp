@@ -976,6 +976,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     owner = currentFunctionName;
     emittingName = currentFunctionName;
     emittingNow = {original, args, classTy, currentModule, currentRequestedBy, nameOverride, currentDepth, currentRequestedByContext, currentChain};
+    if (checked != original)
+      emittingNow.body = checked;
     positionsNow.clear();
     layoutsNow.clear();
     requestsNow.clear();

@@ -1,0 +1,275 @@
+// spec: what is made for a lambda is made again when an edit gives its parameter another type
+// steps: incremental
+// Until 2026-12-23 nothing defined its new call operator (ld.lld's "undefined symbol: ...operator()(int64)"), or the build failed in LLVM.
+//--- step: the program
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); }); }
+i32 local()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4045 4045 4045 4045 4045 45 44045
+//--- step: another parameter
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); }); }
+i32 local()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4085 4085 4085 4085 4085 85 44085
+//--- step: the program again
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); }); }
+i32 local()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4045 4045 4045 4045 4045 45 44045
+//--- step: the other parameter again
+template<bool B>
+struct Pick
+{
+  using Type = i32;
+};
+template<>
+struct Pick<true>
+{
+  using Type = i64;
+};
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); }); }
+i32 local()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](typename Pick<(Item::SIZE > 4)>::Type x) { return i32(sizeof(x)) * 10 + i32(x); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4085 4085 4085 4085 4085 85 44085

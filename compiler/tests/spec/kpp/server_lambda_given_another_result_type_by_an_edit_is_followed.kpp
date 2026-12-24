@@ -1,0 +1,236 @@
+// spec: what is made for a lambda is made again when an edit gives it another result type, as what it returns reads the edited class
+// steps: incremental
+// Until 2026-12-23 a function template, a class template or a pointer given the lambda kept the code of its old result, silently: `handed`
+// below went on printing 4006.
+//--- step: the program
+struct Item
+{
+  static i32 make() { return 1; }
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](i32 x) { return x + Item::make(); }); }
+i32 local()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](i32 x) { return x + Item::make(); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](i32 x) { return x + Item::make(); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](i32 x) { return x + Item::make(); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](i32 x) { return x + Item::make(); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4006 4006 4006 4006 4006 6 44006
+//--- step: another result
+struct Item
+{
+  static i64 make() { return 1; }
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](i32 x) { return x + Item::make(); }); }
+i32 local()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](i32 x) { return x + Item::make(); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](i32 x) { return x + Item::make(); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](i32 x) { return x + Item::make(); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](i32 x) { return x + Item::make(); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 8006 8006 8006 8006 8006 6 88006
+//--- step: the program again
+struct Item
+{
+  static i32 make() { return 1; }
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](i32 x) { return x + Item::make(); }); }
+i32 local()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](i32 x) { return x + Item::make(); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](i32 x) { return x + Item::make(); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](i32 x) { return x + Item::make(); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](i32 x) { return x + Item::make(); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 4006 4006 4006 4006 4006 6 44006
+//--- step: the other result again
+struct Item
+{
+  static i64 make() { return 1; }
+};
+template<typename F>
+i32 apply(const F& f)
+{
+  return i32(sizeof(f(5))) * 1000 + i32(f(5));
+}
+i32 handed() { return apply([](i32 x) { return x + Item::make(); }); }
+i32 local()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  return apply(f);
+}
+i32 captured()
+{
+  auto f = [](i32 x) { return x + Item::make(); };
+  auto g = [f] { return apply(f); };
+  return g();
+}
+i32 nested()
+{
+  auto outer = []
+  {
+    auto f = [](i32 x) { return x + Item::make(); };
+    return apply(f);
+  };
+  return outer();
+}
+i32 pointer()
+{
+  auto p = +[](i32 x) { return x + Item::make(); };
+  return i32(sizeof(p(5))) * 1000 + i32(p(5));
+}
+std::Function<i64(i32)> global = [](i32 x) { return x + Item::make(); };
+template<typename K>
+struct Keeper
+{
+  static constexpr i32 WIDTH = i32(sizeof(std::declval<const K&>()(5)));
+
+  K f;
+
+  Keeper(const K& f) : f(f) {}
+  i32 run() const { return apply(this.f) + This::WIDTH * 10000; }
+};
+i32 kept()
+{
+  Keeper keeper([](i32 x) { return x + Item::make(); });
+  return keeper.run();
+}
+i32 main()
+{
+  std::println("", handed(), " ", local(), " ", captured(), " ", nested(), " ", pointer(), " ", i32(global(5)), " ", kept());
+  return 0;
+}
+// expect: 8006 8006 8006 8006 8006 6 88006

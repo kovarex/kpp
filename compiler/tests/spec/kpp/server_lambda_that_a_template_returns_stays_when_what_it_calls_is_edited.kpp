@@ -1,0 +1,659 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"):
+// a function template that returns a lambda, and a class template's member function that does, are emitted again from the bodies they
+// had when a function that the lambda calls is edited, or when lines above them move with --debug-info. Their lambdas' closures are the
+// types they were, and what other functions made for those stays: a function template's instance, a std::Vector's functions, a class
+// with a vtable. Until 2026-12-23 they counted as an old lambda's: what was made for them went, and nothing asked for it again:
+// "undefined symbol: apply<makeAdder#...::__lambda_...>" at the link, in each build until the next one from scratch
+// steps: incremental
+//--- step: the program
+// expect: 421 2100
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 1;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: the body of the function that the lambdas call edited
+// expect: 429 3700
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 2;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: a function added above the templates
+// expect: 429 3700
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+i32 unrelated0() { return 0; }
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 2;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: a line added in the lambda
+// expect: 429 3700
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+i32 unrelated0() { return 0; }
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    // a line in the lambda
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 2;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: both edits in one: that body, and the function taken out
+// expect: 421 2100
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    // a line in the lambda
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 1;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: three functions added above them
+// expect: 421 2100
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+i32 unrelated0() { return 0; }
+i32 unrelated1() { return 1; }
+i32 unrelated2() { return 2; }
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    // a line in the lambda
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 1;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: that body again
+// expect: 437 5300
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+i32 unrelated0() { return 0; }
+i32 unrelated1() { return 1; }
+i32 unrelated2() { return 2; }
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    // a line in the lambda
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 3;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
+//--- step: all as it was
+// expect: 421 2100
+i32 main()
+{
+  std::println("", show(), " ", more());
+  return 0;
+}
+//--- file: maker.kpp
+template<typename T>
+auto makeAdder(T place)
+{
+  return [place](i32 n)
+  {
+    return added(i32(place), n) + 100;
+  };
+}
+
+template<typename T>
+class Maker
+{
+public:
+  Maker(T stock) : stock(stock) {}
+
+  auto make() const
+  {
+    T place = this.stock;
+    return [place](i32 n) { return added(n, i32(place)) * 100; };
+  }
+
+private:
+  T stock;
+};
+
+i32 added(i32 a, i32 b)
+{
+  i32 sum = a;
+  for (i32 i = 0; i < b; ++i)
+    sum += 1;
+  return sum;
+}
+//--- file: use.kpp
+template<typename F>
+i32 apply(F f)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += f(i);
+  return sum;
+}
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n); }
+
+private:
+  F f;
+};
+
+i32 show()
+{
+  std::Vector<decltype(makeAdder(1))> all;
+  all.push_back(makeAdder(10));
+  return apply(makeAdder(1)) + all[0](5);
+}
+
+i32 more()
+{
+  Task^ task(new TaskOf<decltype(Maker<i64>(4).make())>(Maker<i64>(4).make()));
+  return task->run(2) + apply(Maker<i64>(4).make());
+}
