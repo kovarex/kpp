@@ -1,0 +1,52 @@
+// spec: an alias template named with a constant parameter of the template around it is the alias's type of that parameter, in a signature that calls take too: `TypeOf<N>&` with `using TypeOf = One<K>::Type;`, `Row<N>&` with `using Row = i32[K];`
+// found by abseil's btree node (`layout_type::ElementType<N> *GetField()`): until 2026-12-23 it was a type of the alias's own parameter
+i64 room[4] = {};
+template<i32 K> struct One { using Type = i64; i64 x; i32 number() { return K; } };
+template<> struct One<2> { using Type = u8; u8 x; i32 number() { return 200; } };
+template<i32 K> using Same = One<K>;
+template<i32 K> using Next = One<K + 1>;
+template<i32 K> using Row = i32[K];
+template<i32 K> using TypeOf = One<K>::Type;
+template<i32 K, i32 L = K> using Both = std::Pair<One<L>, i32(*)[K]>;
+template<typename... Ts> struct Layout
+{
+  template<usize N> using Element = std::TupleElementType<N, std::Tuple<Ts...>>;
+};
+template<i32 N> Same<N>& same() { return reinterpret_cast<Same<N>&>(room); }
+template<i32 N> Next<N>& next() { return reinterpret_cast<Next<N>&>(room); }
+template<i32 N> Row<N>& row() { return reinterpret_cast<Row<N>&>(room); }
+template<i32 N> TypeOf<N>& typeOf() { return reinterpret_cast<TypeOf<N>&>(room); }
+template<i32 N> Both<N> both() { return {{}, nullptr}; }
+template<i32 N> i32 take(TypeOf<N> v) { return sizeof(v) * 10 + i32(v); }
+template<i32 N> i32 takeNext(Next<N>::Type v) { return sizeof(v) * 10 + i32(v); }
+template<i32 N> i32 count(Row<N>& r) { return N * 100 + r[0]; }
+template<i32 N> struct Holder { TypeOf<N> held; TypeOf<N> get() { return this.held; } };
+template<typename P> struct Node
+{
+  using Fields = Layout<P*, i32, u8>;
+  template<usize N> Fields::Element<N>* field() { return reinterpret_cast<Fields::Element<N>*>(this.space); }
+  void set(u8 v) { this.field<2>()[0] = v; }
+  void setCount(i32 v) { auto& place = this.field<1>()[1]; place = v; }
+  i64 space[2] = {};
+};
+i32 main()
+{
+  same<2>().x = 7;
+  std::println(room[0], " ", same<2>().number(), " ", same<3>().number());
+  next<1>().x = 8;
+  std::println(room[0], " ", next<1>().number(), " ", next<3>().number());
+  std::println(sizeof(row<2>()), " ", sizeof(row<3>()));
+  typeOf<2>() = 9;
+  std::println(room[0], " ", sizeof(typeOf<2>()), " ", sizeof(typeOf<3>()));
+  std::println(sizeof(both<2>().first), " ", sizeof(both<3>().first), " ", sizeof(*both<3>().second));
+  std::println(take<2>(5), " ", take<3>(5), " ", takeNext<1>(5), " ", takeNext<2>(5));
+  i32 three[3] = {4, 5, 6};
+  std::println(count<3>(three), " ", count(three));
+  Holder<2> h{200};
+  std::println(sizeof(h), " ", h.get() + 1);
+  Node<i32> n;
+  n.set(3);
+  n.setCount(5);
+  std::println(n.space[0], " ", n.space[0] >> 32, " ", n.space[1]);
+  return 0;
+}

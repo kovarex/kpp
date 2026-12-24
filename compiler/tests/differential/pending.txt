@@ -45,7 +45,6 @@ registry/fs3: filesystem's path not declared bare
 
 # kpp gaps, loud ("codegen does not support ... yet" and the like)
 stdlib-e/ax1: a call that did not resolve
-stdlib-e/bf1: a call that did not resolve
 stdlib-e/cc1: a call that did not resolve
 stdlib-e/th1: a call that did not resolve
 stdlib-e/ch1: durationCast's template arguments not deduced
