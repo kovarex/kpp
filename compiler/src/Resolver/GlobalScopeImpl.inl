@@ -1203,10 +1203,39 @@
     copier.keepClosures = keepClosures;
     FunctionDecl* copy = copier.function(f);
     if (originals)
+    {
       *originals = copier.originalTypes();
+      if (!originals->empty())
+        notePlainCopy(copy, copier.originalDecls(), *originals);
+    }
     copy->instanceMark = instanceMarkOf(subst);
     indexFunctionLocalTypes(copy, scope);
     return copy;
+  }
+
+  // The copy of a function that is no template, whose body declares classes or enumerations: the one that its `auto` result is deduced
+  // by and that a constant evaluation runs. What the copy makes is of the classes that it declares, while the program's types name the
+  // function's own (InstanceRecord::deducedReturn): each declaration's original, and the copies of the classes and enumerations.
+  struct PlainCopy
+  {
+    std::unordered_map<const Decl*, Decl*> originals, copies;
+  };
+  std::shared_mutex plainCopiesMutex;
+  std::unordered_map<const FunctionDecl*, PlainCopy> plainCopies;
+  void notePlainCopy(const FunctionDecl* copy, std::unordered_map<const Decl*, Decl*> originals, const std::unordered_map<const Decl*, Decl*>& ownTypes)
+  {
+    PlainCopy plain{std::move(originals), {}};
+    for (const auto& [of, original] : ownTypes)
+      plain.copies.emplace(original, const_cast<Decl*>(of));
+    std::unique_lock lock(plainCopiesMutex);
+    plainCopies.insert_or_assign(copy, std::move(plain));
+  }
+  // null: none, or one whose body declares no class.
+  const PlainCopy* plainCopyOf(const FunctionDecl* copy)
+  {
+    std::shared_lock lock(plainCopiesMutex);
+    auto it = plainCopies.find(copy);
+    return it == plainCopies.end() ? nullptr : &it->second;
   }
 
   // An instantiation's mark: a hash of its arguments as printed (with their classes' full paths), in

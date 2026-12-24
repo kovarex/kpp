@@ -763,6 +763,17 @@
   const Ty* constResultType(FunctionDecl* f, const Subst& subst);
   // f's result type as it is written, a conversion function's (`operator i8() const`) the one its name gives; null: none.
   const Ty* constWrittenResult(FunctionDecl* f, const TypeContext& ctx, int depth);
+  // The copy that a run of f runs, where what it returns can be of a class that f's body declares (plainCopyOf): f's result is
+  // deduced. Null: none.
+  const PlainCopy* constPlainCopy(const FunctionDecl* f, const FunctionDecl* ran);
+  // A value that the copy's run made, of the function's own classes. made: the arrays made so far, each by the one it was made of (two
+  // pointers into one array point into one).
+  ConstValue constOfOriginals(const ConstValue& v, const PlainCopy& plain, std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>>& made);
+  ConstValue constOfOriginals(const ConstValue& v, const PlainCopy& plain)
+  {
+    std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>> made;
+    return constOfOriginals(v, plain, made);
+  }
   // An operator function called (constCallOn), and in result what its call is: a value (`T operator+(T, T)`), or an lvalue or
   // an xvalue and where the reference it returns refers to, which is not always the left operand (`T& operator+=(T& a, T b)`);
   // no place where the run holds none.

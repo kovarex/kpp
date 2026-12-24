@@ -2964,6 +2964,7 @@
       const FunctionDecl* of = nullptr; // the declaration whose result's type returns is; none: the types are not known
       const Ty* returns = nullptr;
       const Ty* params[mostParams] = {};
+      const PlainCopy* plain = nullptr; // (constPlainCopy)
       Nesting needed;
     };
     uint64_t generation = 0;

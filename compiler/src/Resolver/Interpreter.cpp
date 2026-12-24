@@ -5334,6 +5334,42 @@ auto GlobalScope::Impl::constResultType(FunctionDecl* f, const Subst& subst) -> 
   return returned && returned->isKnown() && !containsAuto(returned) && !types.isDependent(returned) ? returned : nullptr;
 }
 
+auto GlobalScope::Impl::constPlainCopy(const FunctionDecl* f, const FunctionDecl* ran) -> const PlainCopy*
+{
+  return ran != f && f->returnType && astMentionsAuto(f->returnType) ? plainCopyOf(ran) : nullptr;
+}
+
+auto GlobalScope::Impl::constOfOriginals(const ConstValue& v, const PlainCopy& plain,
+                                         std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>>& made) -> ConstValue
+{
+  ConstValue out = v;
+  out.type = types.withDeclarations(v.type, plain.originals);
+  if (v.parts)
+  {
+    std::shared_ptr<const std::vector<ConstValue>>& parts = made[v.parts.get()];
+    if (!parts)
+    {
+      std::vector<ConstValue> each;
+      each.reserve(v.parts->size());
+      for (const ConstValue& part : *v.parts)
+        each.push_back(constOfOriginals(part, plain, made));
+      parts = std::make_shared<const std::vector<ConstValue>>(std::move(each));
+    }
+    out.parts = parts;
+  }
+  if (v.target)
+  {
+    ConstTarget target = *v.target;
+    if (auto it = plain.originals.find(target.decl); it != plain.originals.end())
+      target.decl = it->second;
+    target.owner = types.withDeclarations(target.owner, plain.originals);
+    for (auto& [param, arg] : target.args)
+      arg = types.withDeclarations(arg, plain.originals);
+    out.target = std::make_shared<const ConstTarget>(std::move(target));
+  }
+  return out;
+}
+
 auto GlobalScope::Impl::constCallOperator(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth,
                                           const ConstPlace* selfPlace, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories,
                                           ConstOperand* result) -> std::optional<ConstValue>
@@ -11235,6 +11271,8 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   }
   if (!value)
     return none("it returns no value");
+  if (const PlainCopy* plain = constPlainCopy(f, def)) // (as in constRunCall)
+    value = constOfOriginals(*value, *plain);
   return returned->isReference() ? *value : constConverted(*value, returned);
 }
 
@@ -15558,15 +15596,21 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     return isObjectType(object) ? object : written;
   });
   const Ty* returns = signature.returns;
+  if (!typed)
+    signature.plain = constPlainCopy(written, def);
   if (keepTypes)
     if (last = knownBody(); last && last->body == def) // (asked again: what ran since may have taken its place)
     {
       signature.of = f;
       last->signature = signature;
     }
-  fctx.returnType = returns;
+  // (The body returns an object of the class that the copy which runs declares, and the call is of the function's own: constexpr auto
+  // made(i32 first) { struct Local { i32 n; }; return Local{first}; } Until 2026-12-25 one did not convert to the other, so
+  // `made(5).n` was no constant, spec language/constant_made_by_an_auto_function_s_local_class.)
+  const PlainCopy* const plain = signature.plain;
+  fctx.returnType = plain ? types.withDeclarations(returns, plain->copies) : returns;
   fctx.returnPlace = returnPlace; // (a reference result asked for as a place: constCallPlace)
-  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, returns, fctx, depth);
+  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, fctx.returnType, fctx, depth);
   bool isVoid = (returns && types.unqualified(returns)->kind == TyKind::Void) || (f->flags & DF_Destructor);
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = def; // (`caller` defaults of the calls in it: constCallerLocation)
@@ -15581,6 +15625,8 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     return ConstValue::integer(0, types.voidType()); // a helper run for what it checks (asserts)
   if (flow != ConstFlow::Returned || !result)
     return std::nullopt;
+  if (plain)
+    result = constOfOriginals(*result, *plain);
   return returns ? constConvertTo(result, returns, depth + 1) : result;
 }
 

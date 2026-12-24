@@ -1,0 +1,93 @@
+// spec: a constant may be made by a function with a deduced result (`auto`) that returns an object of a class it declares: its members are read and called in constants, wherever the function stands and whichever file kpp has come to first (until 2026-12-25 such a constant was an error, "the compiler cannot evaluate `made(5).get(3)`", in most builds of a program or in all: the function's body made an object of another class than the call's)
+constexpr i32 LEVEL = 4;
+constexpr auto made(i32 first)
+{
+  struct Local
+  {
+    static constexpr i32 STEP = LEVEL * 10;
+    i32 n;
+    i32 twice = 2;
+    constexpr i32 get(i32 x) const { return this.n * x + this.twice; }
+    constexpr i32 operator()(i32 x) const { return this.n + x + This::STEP; }
+    constexpr bool operator==(const Local& o) const { return this.n == o.n; }
+  };
+  return Local{first};
+}
+constexpr i32 GOT = made(5).get(3);
+constexpr i32 CALLED = made(5)(3);
+constexpr auto OBJECT = made(7);
+constexpr i32 MEMBER = OBJECT.n + OBJECT.twice;
+constexpr bool SAME = made(7) == OBJECT;
+static_assert(made(1).n == 1 && !(made(1) == made(2)));
+
+// Its class declares one of its own, holds what the function computes, and is copied.
+constexpr auto nested()
+{
+  constexpr i32 level = i32(sizeof(i64));
+  struct Outer
+  {
+    struct Inner { i32 value = level; };
+    Inner inner;
+    i32 more[2] = {level + 1, level + 2};
+    constexpr i32 sum() const { return this.inner.value + this.more[0] + this.more[1]; }
+  };
+  Outer outer;
+  outer.more[1] = 100;
+  Outer copy = outer;
+  return copy;
+}
+constexpr i32 SUM = nested().sum();
+u8 bytes[nested().inner.value];
+
+// A member function, a function template and one that a class template has.
+struct Maker
+{
+  i32 base;
+  constexpr auto make() const
+  {
+    struct Local { i32 n; constexpr i32 get() const { return this.n * 2; } };
+    return Local{this.base + 1};
+  }
+};
+constexpr i32 OF_A_MEMBER = Maker{20}.make().get();
+template<typename T>
+constexpr auto sized(T t)
+{
+  struct Local { T n; constexpr i32 get() const { return i32(this.n) + i32(sizeof(T)); } };
+  return Local{t};
+}
+constexpr i32 OF_A_TEMPLATE = sized(i64(1)).get() * 100 + sized(i16(1)).get();
+template<typename T>
+struct Holder
+{
+  static constexpr auto make()
+  {
+    struct Local { u8 bytes[sizeof(T)]; constexpr i32 size() const { return i32(sizeof(this.bytes)); } };
+    return Local{};
+  }
+};
+constexpr i32 OF_A_CLASS_TEMPLATE = Holder<i64>::make().size() * 10 + Holder<i16>::make().size();
+
+i32 main()
+{
+  std::println("", GOT, " ", CALLED, " ", MEMBER, " ", SAME, " ", SUM, " ", sizeof(bytes), " ", OF_A_MEMBER, " ", OF_A_TEMPLATE, " ",
+               OF_A_CLASS_TEMPLATE);
+  std::println("", LATE, " ", LATE_CALLED, " ", late().get(), " ", OBJECT.get(1), " ", made(5).get(3), " ", made(5)(3));
+  if constexpr (late()(1) > 60)
+    std::println("late");
+  return 0;
+}
+
+// Named above its declaration.
+constexpr i32 LATE = late().get();
+constexpr i32 LATE_CALLED = late()(5);
+constexpr auto late()
+{
+  struct Local
+  {
+    i32 n = 30;
+    constexpr i32 get() const { return this.n + 1; }
+    constexpr i32 operator()(i32 x) const { return this.n * 2 + x; }
+  };
+  return Local();
+}

@@ -22115,7 +22115,12 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         scope = c->ownScope;
       else if (c->name.parts.size() > 1)
         scope = semanticScopeFor(c, c->name);
-      if (!activeSubst || c->ownScope != scope)
+      // (in an instance's walk too, for a class that its body declares: the walk began with the `this` of the function around. Until
+      // 2026-12-24 the class's member functions were typed with that one, which code generation took in a function that is no template,
+      // whose instance is the one that its `auto` result is deduced by: `this.n` of `auto made() const { struct Local { i32 n; ... }; ... }`
+      // read the place of the outer class's n in the Local, SILENT, and with no object around it was "* on something that is not a
+      // pointer": spec classes/this_in_a_local_class_that_an_auto_function_returns)
+      if (!activeSubst || c->ownScope != saved)
         thisType = computeThisType();
       else if (c->ownScope)
         // (a class that an instance's code declares. Until 2026-12-24 its members were walked with the `this` around it: the `this.x`

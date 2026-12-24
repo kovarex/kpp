@@ -1,0 +1,83 @@
+// spec: `this` in the member functions of a class that a function with a deduced result (`auto`) declares and returns is that class's object, in a member function too, whose own object may have a member of the same name (until 2026-12-24 a caller took the function's own object for it: `M().local().get()` below read M's n, eight bytes further on, in the Local, and printed what lay there, SILENT; with a function outside classes the build stopped, "codegen does not support * on something that is not a pointer yet")
+constexpr i32 chosen(i32 x) { return x; }
+constexpr i32 chosen(i64 x) { return i32(x) + 1000; }
+
+struct M
+{
+  i64 k = 1;
+  i64 n = 5;
+  constexpr auto local() const
+  {
+    struct Local
+    {
+      i32 n = 8;
+      constexpr i32 get() const { return this.n; }
+      constexpr auto same() const { return this.n; }
+      constexpr i32 overload() const { return chosen(this.n); }
+      constexpr i32 size() const { return i32(sizeof(this)) * 10 + i32(sizeof(this.n)); }
+      constexpr i32 typed() const { decltype(this.n) x = 3; return chosen(x); }
+      constexpr i32 inLambda() const { return [&this](i32 x) { return this.n + x; }(1); }
+    };
+    return Local();
+  }
+  // (and the object of the function itself, where it is meant)
+  constexpr auto both() const
+  {
+    struct Local { i32 n = 8; constexpr i32 get() const { return this.n; } };
+    return Local().get() * 10 + i32(this.n);
+  }
+};
+constexpr i32 GET = M().local().get();
+constexpr i32 SIZE = M().local().size();
+
+auto outsideClasses(i32 x)
+{
+  struct Local
+  {
+    i32* held;
+    Local(i32 value) : held(new i32(value)) {}
+    Local(const Local& other) : held(new i32(*other.held + 1)) {}
+    ~Local() { std::println("", "gone ", *this.held); delete this.held; }
+    void add(i32 value) { *this.held += value; }
+    i32 operator()(i32 value) const { return *this.held + value; }
+    operator bool() const { return *this.held > 100; }
+  };
+  return Local(x);
+}
+
+auto withVirtual()
+{
+  class Base
+  {
+  public:
+    i32 b = 3;
+    virtual ~Base() {}
+    virtual i32 get() const { return this.b; }
+    i32 twice() const { return this.get() * 2; }
+  };
+  class Local : public Base
+  {
+  public:
+    i32 n = 8;
+    i32 get() const override { return this.n * 10 + this.b; }
+  };
+  return Local();
+}
+
+i32 main()
+{
+  auto local = M().local();
+  std::println("", local.get(), " ", local.same(), " ", sizeof(local.same()), " ", local.overload(), " ", local.size(), " ", local.typed(), " ",
+               local.inLambda());
+  std::println("", M().both(), " ", GET, " ", SIZE);
+  {
+    auto a = outsideClasses(10);
+    a.add(5);
+    auto b = a;
+    b.add(100);
+    std::println("", a(1), " ", b(1), " ", a ? "many" : "few", " ", b ? "many" : "few");
+  }
+  auto made = withVirtual();
+  std::println("", made.get(), " ", made.twice(), " ", withVirtual().b);
+  return 0;
+}

@@ -74,6 +74,14 @@ public:
         originals.emplace(copy, original);
     return originals;
   }
+  // Each copied declaration's original.
+  std::unordered_map<const Decl*, Decl*> originalDecls() const
+  {
+    std::unordered_map<const Decl*, Decl*> originals;
+    for (const auto& [original, copy] : decls)
+      originals.emplace(copy, original);
+    return originals;
+  }
 
   size_t nodesCopied() const { return nodes; }
 private:
