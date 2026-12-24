@@ -244,6 +244,10 @@ The license above does not cover these; each keeps its own terms:
   (compiler/third_party/tpde/README.md); its deps/fadec/: fadec's x86-64
   encoder, under the BSD 3-Clause License, Copyright (c) 2018, Alexis Engelke
   (compiler/third_party/tpde/deps/fadec/LICENSE).
+- compiler/third_party/tsan/: ThreadSanitizer, the core of LLVM 19.1.7's race
+  detector, by the LLVM Project's contributors, under the Apache License 2.0
+  with LLVM Exceptions, as kpp (compiler/third_party/tsan/LICENSE.TXT), with
+  kpp's changes (compiler/third_party/tsan/README.md).
 - stdlib/core/Calendar.kpp: daysFromCivil and civilFromDays are Howard
   Hinnant's date algorithms, which he donated to the public domain.
 - programs/factorio/: the conversion of Factorio, the game of Wube Software.
