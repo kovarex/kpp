@@ -58,11 +58,21 @@ $runCase =
   # (a directory with a .cpp file is C++, one without one C)
   $cxxLibrary = $library -and @(Get-ChildItem $case.FullName -Recurse -File -Filter *.cpp).Count -gt 0
   $c = ($library -and -not $cxxLibrary) -or (-not $library -and $case.Extension -eq '.c')
-  $in = Join-Path $work "$name\in"
+  # The case's directory: a name of more than 40 characters cut to 32 and its SHA-256's first 8 hex digits, as the spec
+  # runner's. Its converted file, out\in\NAME.kpp, names it again: a long name twice under a worktree's build\ passed
+  # MAX_PATH, which kpp's writes do not pass.
+  $dir = $name
+  if ($name.Length -gt 40)
+  {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $dir = $name.Substring(0, 32) + '-' + (-join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))[0..3] | ForEach-Object { $_.ToString('x2') }))
+  }
+  $dir = Join-Path $work $dir
+  $in = Join-Path $dir 'in'
   New-Item -ItemType Directory -Force $in | Out-Null
   if ($library) { Copy-Item "$($case.FullName)\*" $in -Recurse }
   else { Copy-Item $case.FullName $in }
-  $out = Join-Path $work "$name\out"
+  $out = Join-Path $dir 'out'
   $others = Join-Path $root "cppinput\$name.files"
   $extensions = '.cpp'
   if (Test-Path $others) { Copy-Item -Recurse "$others\*" $in; $extensions = '.cpp,.h' }
@@ -81,10 +91,10 @@ $runCase =
     # a directory given with its separator, a_root_without_a_name_below_the_base_is_an_error's `NAME.roots\in\`)
     $ErrorActionPreference = 'Continue'
     $quoted = @($options | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
-    cmd /c "`"$KppExe`" --no-std --quiet --convert `"$out`" --ext $extensions $quoted `"$in`" > `"$work\$name\log.txt`" 2>&1"
+    cmd /c "`"$KppExe`" --no-std --quiet --convert `"$out`" --ext $extensions $quoted `"$in`" > `"$dir\log.txt`" 2>&1"
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    $lines = @([IO.File]::ReadAllText("$work\$name\log.txt") -split "`r?`n")
+    $lines = @([IO.File]::ReadAllText("$dir\log.txt") -split "`r?`n")
     $missing = @(Get-Content $errors | Where-Object { $_ -ne '' } | Where-Object { $want = $_; -not @($lines | Where-Object { $_.EndsWith($want, [StringComparison]::Ordinal) }).Count })
     if ($code -ne 1 -or $missing.Count) { return "${name}: the conversion returned $code (1 expected), no line it wrote ends with: $($missing -join ' | ') (it wrote: $($lines -join ' | '))" }
     return
@@ -116,7 +126,7 @@ $runCase =
   $sources = Join-Path $root "cppinput\$name.sources"
   if (Test-Path $sources)
   {
-    $baseOption = @('--convert-base', (Join-Path $work $name))
+    $baseOption = @('--convert-base', $dir)
     $sourceFiles = @(Get-Content $sources | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { Join-Path $in $_ })
   }
   # (kpp writes its errors to stderr; each line is taken as its text, "$_": Windows PowerShell makes a native command's
