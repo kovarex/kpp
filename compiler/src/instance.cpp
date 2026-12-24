@@ -1123,6 +1123,7 @@ void InstanceCopier::fixReferences(Node* root)
         {
           push(cap.init);
           push(cap.decl);
+          fix(cap.variable);
         }
         push(l->body);
         if (keepClosures && l->closure)

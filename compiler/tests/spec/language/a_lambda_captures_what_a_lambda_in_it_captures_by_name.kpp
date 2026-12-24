@@ -1,0 +1,70 @@
+// spec: a lambda that captures by default captures what a lambda in it names in its captures alone ([expr.prim.lambda.capture] 7), whose body may not name it: a copy that keeps something alive, one of a pack, in a template's instance and at compile time; clang and g++ print the same
+// found by Blender's view3d_gizmo_geometry_nodes.cc, whose inner lambda captures what its body does not name
+struct Kept
+{
+  i32 value;
+
+  constexpr Kept(i32 given) : value(given) {}
+  constexpr Kept(const Kept &other) : value(other.value + 1) {}
+  constexpr ~Kept() {}
+};
+
+// (held keeps `kept` alive and never names it: outer captures it for held's sake)
+constexpr i32 nested(i32 given)
+{
+  Kept kept(given);
+  auto outer = [&]
+  {
+    auto held = [kept, given] { return given; };
+    return held() + i32(sizeof(held));
+  };
+  return outer();
+}
+
+constexpr i32 alone(i32 given)
+{
+  Kept kept(given);
+  auto held = [kept, given] { return given; };
+  return held() + i32(sizeof(held));
+}
+
+constexpr i32 used(i32 given)
+{
+  Kept kept(given);
+  auto outer = [&]
+  {
+    auto held = [kept, given] { return given + kept.value; };
+    return held() + i32(sizeof(held));
+  };
+  return outer();
+}
+
+static_assert(nested(4) == 12);
+static_assert(alone(4) == 12);
+static_assert(used(4) == 17);
+
+struct Gizmo
+{
+  i32 id = 6;
+
+  auto shown(std::SharedPtr<Gizmo> guard)
+  {
+    return [&this, guard]
+    {
+      auto draw = [&this, guard](i32 by) { return this.id * by; };
+      return draw(2);
+    };
+  }
+};
+
+i32 main()
+{
+  std::println(nested(3), " ", alone(3), " ", used(3));
+  std::SharedPtr<Gizmo> gizmo = std::makeShared<Gizmo>();
+  {
+    auto show = gizmo->shown(gizmo);
+    std::println(gizmo.use_count(), " ", show());
+  }
+  std::println(gizmo.use_count());
+  return 0;
+}
