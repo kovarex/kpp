@@ -4354,6 +4354,7 @@ void GlobalScope::beginRewalk()
   }
   impl->rewalkTouchedLate = false;
   impl->rewalkCopiesStale = false;
+  impl->rewalkClosuresStale = false;
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
@@ -4368,9 +4369,11 @@ bool GlobalScope::endRewalk(std::string& why)
   impl->rewalking = false;
   if (impl->rewalkCopiesStale)
     why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)";
+  else if (impl->rewalkClosuresStale)
+    why = "a generic lambda names a local that has another type now";
   else if (impl->rewalkTouchedLate)
     why = "the new code instantiates what the old did not (or what only codegen had)";
-  return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale;
+  return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale && !impl->rewalkClosuresStale;
 }
 
 namespace
