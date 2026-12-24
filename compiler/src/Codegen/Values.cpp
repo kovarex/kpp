@@ -1376,7 +1376,7 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   {
     auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(instance); failed != sh.failedGlobals.end())
-      fail(at, failed->second);
+      fail(at, failed->second.first, failed->second.second);
   }
   const size_t errorsBefore = errors.size();
   try
@@ -1411,13 +1411,15 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   catch (Unsupported&)
   {
     std::string why = "a use of the variable template " + writtenName(v) + "<" + shownArguments(of.own) + ">, whose definition failed (" + lastFailure + ")";
+    const VariableDecl* text = of.source; // (an error that the checker reported in its text is one error: globalFor)
+    const bool shown = lastFailureAsked && !(text->file && text->endToken > text->token && global.checkerErrorWithin(text->file, text->token, text->endToken - 1));
     {
       auto lock = sharedLock();
-      sh.failedGlobals[instance] = why;
+      sh.failedGlobals[instance] = {why, shown};
     }
     ++sh.failuresRemembered;
     errors.resize(errorsBefore);
-    fail(at, why);
+    fail(at, why, shown);
   }
   if (fn.size() == fnBefore && allocas.size() == allocasBefore)
     temp = tempBefore; // (which use comes first depends on the threads: globalFor)

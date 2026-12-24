@@ -274,8 +274,8 @@
         useCopy(checked);
       return init;
     }
-    // What the emissions used that failed, which left no definition.
-    std::vector<const void*> failedUses;
+    // What the emissions used that failed, which left no definition: each by the name of its function.
+    std::vector<std::pair<std::string, std::vector<const void*>>> failedUses;
     // While a global's initializer is evaluated (globalFor): the bodies it runs, the constants it
     // reads and the copies it uses (Shared::ConstantGlobal::ran), and the types whose layouts it measures (the evaluator's
     // layout and offset hooks, foldHooks: Shared::ConstantGlobal::layouts).

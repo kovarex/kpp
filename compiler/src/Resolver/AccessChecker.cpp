@@ -2045,13 +2045,14 @@ auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext
   // place, one error however many instances meet it.
   if (v && !instance.empty())
     message += " (in " + instance + ")";
+  const CheckerError error{s->file, s->token, message, false, false, false, v ? nullptr : s->cond}; // (an error in its condition says why)
   if (inFunction)
   {
     std::lock_guard lock(checkerErrorsMutex);
-    instanceAssertErrors[inFunction].push_back(CheckerError{s->file, s->token, message});
+    instanceAssertErrors[inFunction].push_back(error);
     return;
   }
-  reportCheckerError(s->file, s->token, message);
+  reportCheckerError(error);
 }
 
 auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, const TypeContext& ctx, const FunctionDecl* inFunction, const ParsedFile* in) -> void
@@ -2102,13 +2103,14 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
     if (std::string text = constExpressionText(at); !text.empty())
       message += ": the compiler cannot evaluate " + text + " (" + constWhereText(at) + ")";
   }
+  const CheckerError error{where, v->token, message, false, false, false, v->init}; // (`constexpr i32 width = missing(5);`: until 2026-12-22 two errors)
   if (inFunction)
   {
     std::lock_guard lock(checkerErrorsMutex);
-    instanceAssertErrors[inFunction].push_back(CheckerError{where, v->token, message});
+    instanceAssertErrors[inFunction].push_back(error);
     return;
   }
-  reportCheckerError(where, v->token, message);
+  reportCheckerError(error);
 }
 
 auto GlobalScope::Impl::constOfDecl(Decl* d, const TypeContext& ctx, int depth, const Subst* classSubst) -> std::optional<int64_t>

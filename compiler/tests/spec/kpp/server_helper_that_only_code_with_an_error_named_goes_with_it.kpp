@@ -1,0 +1,132 @@
+// spec: a helper function that a compile server wrote for code with an error goes when the error is corrected and nothing else names it, as a build from scratch writes none: @kpp.nodtor, which stands for a destructor in a class's table, stayed after a struct that derives from a polymorphic class was refused and taken out. Until 2026-12-23 ("what it wrote differs")
+// steps: incremental in debug builds
+//--- step: the program
+// expect: area 3
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+i32 main()
+{
+  std::println("area ", of(Shape()));
+  return 0;
+}
+//--- step: a struct that derives from the class: an error
+// error: struct Box derives from Shape, a polymorphic class
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+struct Box : public Shape
+{
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Box()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: taken out
+// expect: area 3
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+i32 main()
+{
+  std::println("area ", of(Shape()));
+  return 0;
+}
+//--- step: the struct in again
+// error: struct Box derives from Shape, a polymorphic class
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+struct Box : public Shape
+{
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Box()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: made a class
+// expect: area 3 boxed 6
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+class Box : public Shape
+{
+public:
+  i32 depth = 2;
+};
+
+i32 boxed() { return of(Box()) * 2; }
+
+i32 main()
+{
+  std::println("area ", of(Shape()), " boxed ", boxed());
+  return 0;
+}
+//--- step: taken out again
+// expect: area 3
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.size; }
+
+  i32 size = 3;
+};
+
+i32 of(const Shape& shape) { return shape.area(); }
+
+i32 main()
+{
+  std::println("area ", of(Shape()));
+  return 0;
+}

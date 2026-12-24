@@ -1,0 +1,1053 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a type name that nothing declares, of a local, a parameter, a result, a template argument, a lambda's capture or a data member (of a class with virtual functions too), is an error where it is written, and the build with it and the one after its correction compile what the edit changed, not the whole program
+// Until 2026-12-22 both generated the whole program: a layout that could not be made was kept with the code generator's state, and so that was not kept.
+// steps: incremental
+//--- step: the program
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 10 10 8 5 30 4 30
+//--- step: an undeclared type of a local
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Mter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:40: error: 'Mter' is not declared
+//--- step: it is corrected
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 10 10 8 5 30 4 30
+//--- step: of a parameter that is a reference
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Mter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:38: error: 'Mter' is not declared
+//--- step: of one that is a value, no build without errors between
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(Mter meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:38: error: 'Mter' is not declared
+//--- step: it is corrected
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 10 10 8 5 30 4 30
+//--- step: of a result
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Mter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:45: error: 'Mter' is not declared
+//--- step: it is corrected
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 10 10 8 5 30 4 30
+//--- step: of a template argument
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Mter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:54: error: 'Mter' is not declared
+//--- step: of the value that a lambda captures
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Mter()](i32 n) { return start.value + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:60: error: 'Mter' is not declared
+//--- step: it is corrected
+struct Meter
+{
+  i32 value = 2;
+  i32 scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 10 10 8 5 30 4 30
+//--- step: of a data member
+struct Meter
+{
+  i32 value = 2;
+  Mter scale = 1;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:4: error: 'Mter' is not declared
+//--- step: it is corrected, and the member has another type
+struct Meter
+{
+  i32 value = 2;
+  i64 scale = 2;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i32 level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 20 20 16 5 30 4 30
+//--- step: of a data member of a class with virtual functions
+struct Meter
+{
+  i32 value = 2;
+  i64 scale = 2;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  Mter level = 3;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// error: .kpp:21: error: 'Mter' is not declared
+//--- step: it is corrected, with another type
+struct Meter
+{
+  i32 value = 2;
+  i64 scale = 2;
+  i32 twice() const { return this.value * 2 * this.scale; }
+};
+
+template<typename T>
+struct Boxed
+{
+  T value = T();
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+class Gauge
+{
+public:
+  virtual ~Gauge() {}
+  virtual i32 read() const { return i32(this.level) + 1; }
+
+  i64 level = 4;
+};
+
+class Fine : public Gauge
+{
+public:
+  virtual i32 read() const override { return i32(this.level) * 10; }
+};
+
+i32 readOf(const Gauge& gauge) { return gauge.read(); }
+
+i32 heldReading()
+{
+  std::UniquePtr<Gauge> gauge = std::makeUnique<Fine>();
+  return gauge->read();
+}
+
+i32 plain(const Meter& meter, i32 a)
+{
+  Meter other;
+  other.value = a;
+  return other.twice() + meter.twice();
+}
+
+Meter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 boxedSize()
+{
+  Boxed<Meter> boxed;
+  return boxed.size();
+}
+
+i32 captured()
+{
+  auto times = [start = Meter().value](i32 n) { return start + n; };
+  return times(3);
+}
+
+i32 main()
+{
+  std::println(plain(Meter(), 3), " ", made(5).twice(), " ", boxedSize(), " ", captured(), " ", readOf(Fine()), " ", readOf(Gauge()), " ", heldReading());
+  return 0;
+}
+// expect: 20 20 16 5 40 5 40

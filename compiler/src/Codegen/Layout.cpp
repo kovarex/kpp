@@ -554,13 +554,15 @@ auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* a
   if (first && !typeLine.empty())
     decls += typeLine;
   if (first && published->failed)
-    ++sh.failuresRemembered;
+    ++sh.failedLayouts;
   return *published;
 }
 
 auto codegen::Emitter::checkedLayout(StructInfo& info, const Ty* classTy, Node* at) -> StructInfo&
 {
   noteLayout(classTy);
+  Restore<bool> layoutRestore(failingAtLayout);
+  failingAtLayout = info.failed;
   if (info.failed)
     fail(at, info.failedWhy.empty() ? "codegen does not support the class " + types.toString(classKey(classTy), &symbols) + ", whose layout failed yet" : info.failedWhy, info.failedShown);
   return info;
@@ -686,9 +688,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     currentFile = c->file ? c->file : currentFile;
     ArgsScope lengthArgs(*this, &args);
     ConstContextScope lengthContext(*this, c);
+    Type* declared = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->type : nullptr;
     fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
-                 " is an array whose length is no constant the compiler could evaluate" +
-                 (m->kind == NodeKind::VariableDecl ? lengthReason(static_cast<VariableDecl*>(m)->type) : std::string()));
+                 " is an array whose length is no constant the compiler could evaluate" + (declared ? lengthReason(declared) : std::string()),
+         !(global.undeclaredReported() && global.checkerErrorOn(currentFile, declared))); // (`i32 values[missing(3)];`: shown where it is written)
   };
   // Whether m is declared as an array without elements of its own: its length, under the instance's arguments, is absent
   // (`T data[]`) or 0 (`T data[0]`, the zero-length array clang, g++ and MSVC take). One whose length is no constant the

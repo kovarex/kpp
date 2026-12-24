@@ -80,6 +80,14 @@ struct CheckerError
   // that only a cast converts): it hides no error of code generation's, and is left out where that one was said
   // (GlobalScope::checkerErrors).
   bool codegenSays = false;
+  // What it says cannot be told because of a type that is not known, or holds one that is not (Impl::holdsUnknown), or because
+  // of an error in the text of this node of file (a static_assert's condition), if there is one once every walk is done: not
+  // shown while a name is reported as not declared (GlobalScope::checkerErrors).
+  bool follows = false;
+  Node* because = nullptr;
+  // The types of the instance it is in: it follows if one of them holds a type that is not known, which is asked when the errors
+  // are shown, as most are of instances that no code uses and are none.
+  std::vector<const Ty*> madeFor;
 };
 
 struct Entry

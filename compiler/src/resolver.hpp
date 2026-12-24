@@ -507,7 +507,11 @@ public:
   std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
   // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
   // generator then meets in a layout or a parameter: its own error would only follow from that one).
-  bool undeclaredReported(const std::string& name);
+  bool undeclaredReported(const std::string& name = std::string()); // (without a name: whether any was)
+  // Whether t is made of a type the checker does not know, or an object of it holds one (Impl::holdsUnknown).
+  bool holdsUnknown(const Ty* t);
+  // Whether the checker reported an error in the text of n, of file, or in the value of a constant that it names.
+  bool checkerErrorOn(const ParsedFile* file, Node* n);
   // The first part of checkerErrors: the static_asserts of the class template instances that something has looked into so
   // far (TypeTable::lookInto), and of those that these look into. The code generator runs it once its functions are emitted
   // (they use instances of their own), before it checks the asserts on layouts. From the from-th of them on (those before it

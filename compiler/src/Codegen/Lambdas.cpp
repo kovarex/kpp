@@ -332,6 +332,8 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
         sh.finalClosures.publish(t, &info);
       return info;
     }
+    Restore<bool> layoutRestore(failingAtLayout);
+    failingAtLayout = true;
     fail(at, "the closure of " + irString(t) + " could not be laid out (" + info.failure + ")", info.failureShown);
   };
   {
@@ -363,8 +365,8 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
     if (!failed.laidOut && failed.failure.empty())
     {
       failed.failure = why;
-      failed.failureShown = !lambdaHoldsCheckerError(t);
-      ++sh.failuresRemembered;
+      failed.failureShown = lastFailureAsked && !lambdaHoldsCheckerError(t);
+      ++sh.failedLayouts;
     }
     return known(failed);
   }

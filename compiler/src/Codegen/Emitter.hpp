@@ -200,6 +200,9 @@ namespace codegen
     // text, a check after the emission), which a later build cannot emit again on its own.
     NameKeyMap<FunctionDecl*> erroring;
     NameKeyMap<Instantiation> erroringInstances;
+    NameKeySet shownInstances; // (those of erroringInstances with an error that is shown)
+    NameKeySet layoutErrors;   // (those of both whose error is a layout or a closure that could not be made)
+    bool failingAtLayout = false;
     bool unattributedErrors = false;
     // An error's note named a statement that an edit since replaced (instantiationNotes: a kept instance's chain):
     // rebuildLLVM leaves the build to codegen in full.

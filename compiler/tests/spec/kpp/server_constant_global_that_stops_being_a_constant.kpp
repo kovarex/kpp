@@ -114,7 +114,6 @@ int main()
   return 0;
 }
 // error: 'x' is not declared
-// error: the constexpr variable tri is no constant
 //--- step: the error fixed
 i32 counter = 0;
 

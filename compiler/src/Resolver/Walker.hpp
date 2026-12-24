@@ -374,8 +374,8 @@
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
-    // codegenSays: CheckerError's.
-    void reportInInstance(uint32_t token, std::string message, bool codegenSays = false);
+    // because, codegenSays: CheckerError's.
+    void reportInInstance(uint32_t token, std::string message, Node* because = nullptr, bool codegenSays = false);
     // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
     // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
     // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
@@ -430,8 +430,8 @@
     void checkConstModification(uint32_t token, const Ty* object, const char* what, const Expr* operand = nullptr);
 
     // A checker error at token: in a template's instance once its function is emitted, never in the
-    // template's own walk (its instances say), nowhere while probing or in imported C.
-    void reportCheck(uint32_t token, const std::string& message, bool codegenSays = false);
+    // template's own walk (its instances say), nowhere while probing or in imported C. because, codegenSays: CheckerError's.
+    void reportCheck(uint32_t token, const std::string& message, Node* because = nullptr, bool codegenSays = false);
     // A reference of type declared bound to an object that it does not bind (GlobalScope::bindingFault): an error naming what is
     // bound (what: `r`, `the result of get`). given: the initializer as an argument presents it (argumentType), an lvalue's a T&,
     // a brace list's own type; direct: of `T& r(x)`, `T& r{x}`, a constructor's initializer. (An object whose class converts it by

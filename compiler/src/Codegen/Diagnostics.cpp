@@ -18,9 +18,15 @@ auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -
   // A template instance's own emission (an item of a level, as rebuildLLVM emits it again): the same, by how it was emitted.
   else if (!owner.empty() && owner == emittingName && (!emittingNow.args.empty() || emittingNow.classTy) && onDemandNow.name.empty() &&
            !emittingShared)
+  {
     erroringInstances.emplace(owner, emittingNow);
+    if (shown)
+      shownInstances.insert(owner);
+  }
   else
     unattributedErrors = true;
+  if (failingAtLayout)
+    layoutErrors.insert(owner);
 }
 
 // (a --tests build renames the program's main, parser.cpp: to the reader it is main)
@@ -146,8 +152,16 @@ auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool sh
   // `NOT_A_NAME`): the build fails with that error already, and this one only repeats it (an
   // editor showed both). A failure elsewhere in the same function is shown.
   lastFailureAsked = shown;
-  if (shown && ((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked)) || holdsCheckerError(at)))
-    shown = false;
+  if (shown)
+  {
+    const std::vector<std::pair<Decl*, const Ty*>> none;
+    const std::vector<std::pair<Decl*, const Ty*>>& args = currentArgs ? currentArgs->pairs : none;
+    if (!at || judged.at != at || judged.file != currentFile || judged.classTy != currentClassTy || judged.message != message || judged.args != args)
+      judged = {at, currentFile, currentClassTy, args, message,
+                !((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked)) || holdsCheckerError(at) ||
+                  followsUndeclared(at, message))};
+    shown = judged.shown;
+  }
   lastFailure = message;
   lastFailureShown = shown;
   error(at, message + where, shown);
@@ -193,6 +207,45 @@ auto codegen::Emitter::lambdaHoldsCheckerError(const Ty* t) -> bool
     last = std::max(last, n->kind == NodeKind::MemberExpr ? n->token + 1 : n->token); // (a member's name: holdsCheckerError)
   });
   return global.checkerErrorWithin(c->file, first, last);
+}
+
+auto codegen::Emitter::followsUndeclared(Node* at, const std::string& message) -> bool
+{
+  // Until 2026-12-22 a function whose result's type was mistyped (`Mter made(i32 value)`) was an error at each use in other functions too:
+  // "a call to std::println with 3 arguments, which takes 1 (and the overload resolution let it through)" for `println("a ",
+  // made(3).twice(), " b")`, "binding an unrelated class to a reference (Meter to const ?&)", "'append' of std::Vector<?> is no data member".
+  if (!global.undeclaredReported())
+    return false;
+  if (message.find('?') != std::string::npos || message.find("<unknown>") != std::string::npos)
+    return true;
+  // Nor is what fails in an instance made for a type that holds one, in the library's code mostly ("the condition of an if constexpr is
+  // not a constant expression (in std::RbTree<...>::~RbTree())"), nor a declaration of such a type or whose initializer has the error.
+  // (a lambda with an error in its text, a parameter of such a type, as an argument)
+  auto unknown = [&](const Ty* t) { return (t && t->kind == TyKind::Lambda && lambdaHoldsCheckerError(t)) || global.holdsUnknown(t); };
+  if (unknown(currentClassTy))
+    return true;
+  if (currentArgs)
+    for (const auto& [p, bound] : currentArgs->pairs)
+      if (unknown(bound))
+        return true;
+  if (at && at->kind == NodeKind::VariableDecl)
+  {
+    auto* v = static_cast<VariableDecl*>(at);
+    if (global.holdsUnknown(declType(v)) || global.checkerErrorOn(currentFile, v->type)) // (`i32 values[missing(3)];`)
+      return true;
+    at = v->init;
+  }
+  else if (at && at->kind == NodeKind::EnumeratorDecl)
+    at = static_cast<EnumeratorDecl*>(at)->value;
+  else if (at && at->kind == NodeKind::IfStmt)
+    at = static_cast<IfStmt*>(at)->cond;
+  auto isExpression = [](Node* n) { return n && n->kind >= NodeKind::NameExpr && n->kind <= NodeKind::ParenExpr; };
+  if (!isExpression(at))
+    return false;
+  bool found = false;
+  // (a braced list has no type of its own, whatever it holds: `Packet packet{};`, whose layout is what is not supported)
+  forEachNode(at, [&](Node* n) { found = found || (isExpression(n) && n->kind != NodeKind::BraceInitExpr && unknown(static_cast<Expr*>(n)->ty)); });
+  return found || global.checkerErrorOn(currentFile, at);
 }
 
 auto codegen::Emitter::followsUndeclared(const Ty* t) -> bool

@@ -1368,12 +1368,50 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const std::string& e : codegenErrors)
     said.insert(withoutInstance(e));
   auto saidByCodegen = [&](const CheckerError& e) { return e.codegenSays && !said.empty() && said.count(withoutInstance(e.text())) != 0; };
+  const bool undeclared = undeclaredReported();
+  std::unordered_map<const Ty*, bool> holdUnknown; // (CheckerError::madeFor)
+  if (undeclared)
+  {
+    {
+      std::lock_guard lock(impl->checkerErrorsMutex);
+      auto note = [&](const CheckerError& e)
+      {
+        for (const Ty* t : e.madeFor)
+          holdUnknown.emplace(t, false);
+      };
+      auto take = [&](const auto& errorsOf, auto shown)
+      {
+        for (const auto& [of, errors] : errorsOf)
+          if (shown(of))
+            for (const CheckerError& e : errors)
+              note(e);
+      };
+      for (const auto& [e, units] : impl->checkerErrorSet)
+        note(e); // (an instance's static data member's or default member initializer's, whose walk no function owns)
+      take(impl->classInstanceErrors, [](const Ty*) { return true; });
+      take(impl->instanceAssertErrors, [&](const FunctionDecl* f) { return impl->used(f); });
+      take(impl->instanceNameErrors, [&](const FunctionDecl* f) { return impl->used(f); });
+      take(impl->instanceDefaultErrors, [&](const ParamDecl* p) { return impl->used(p); });
+      take(impl->instanceInitializerErrors, [&](const void* check) { return impl->used(check); });
+      take(impl->instanceLambdaErrors, [&](const LambdaExpr* l) { return impl->used(l); });
+    }
+    Dependencies dropped; // (no unit of the program's reads this)
+    RecordInto into(&dropped);
+    for (auto& [t, holds] : holdUnknown)
+      holds = impl->holdsUnknown(t);
+  }
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::unordered_set<std::string> all; // (rendered: two errors that read the same are one)
   std::unordered_set<std::string> messages;
+  // (the name's own error is shown)
+  auto hidden = [&](const CheckerError& e)
+  {
+    return undeclared && (e.follows || (e.because && impl->errorOn(e.file, e.because)) ||
+                          std::any_of(e.madeFor.begin(), e.madeFor.end(), [&](const Ty* t) { return holdUnknown.at(t); }));
+  };
   auto say = [&](const CheckerError& e)
   {
-    if (saidByCodegen(e))
+    if (saidByCodegen(e) || hidden(e))
       return;
     std::string text = e.text();
     messages.insert(text);
@@ -1387,7 +1425,8 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const auto& [f, errors] : impl->instanceAssertErrors)
     if (impl->used(f))
       for (const CheckerError& e : errors)
-        all.insert(e.text());
+        if (!hidden(e))
+          all.insert(e.text());
   // A function argument's braces in template code, which its instances decide: one error where they agree on the fix
   // (no instance named, as the same at every thread count); where it differs by instance
   // (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter in each) no one fix fits the line, so
@@ -1418,7 +1457,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
     if (impl->used(f))
       for (const CheckerError& e : errors)
       {
-        if (saidByCodegen(e))
+        if (saidByCodegen(e) || hidden(e))
           continue;
         CheckerError shown = e;
         if (auto fixes = bracedFixes.find({e.file, e.token}); fixes != bracedFixes.end() && fixes->second.size() == 1)
@@ -1441,13 +1480,13 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const auto& [p, errors] : impl->instanceDefaultErrors)
     if (impl->used(p))
       for (const CheckerError& e : errors)
-        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e))
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e))
           all.insert(std::move(text));
   // An instance's initializer where code that counts uses it (instanceInitializer, checkReadInitializers): likewise.
   for (const auto& [check, errors] : impl->instanceInitializerErrors)
     if (impl->used(check))
       for (const CheckerError& e : errors)
-        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e))
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e))
           all.insert(std::move(text));
   // A generic lambda's call operator's for a call's arguments: not one the lambda's walk where it is written found too, in
   // plain code or in the instance around it (`T inner = 9;` in its body is Holder<Number>'s, whatever the call's arguments),
@@ -1457,7 +1496,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const auto& [l, errors] : impl->instanceLambdaErrors)
     if (impl->used(l))
       for (const CheckerError& e : errors)
-        if (!saidByCodegen(e))
+        if (!saidByCodegen(e) && !hidden(e))
           lambdaErrors.push_back(e.text());
   std::sort(lambdaErrors.begin(), lambdaErrors.end(), [](const std::string& a, const std::string& b) {
     return a.size() != b.size() ? a.size() < b.size() : a < b;
@@ -1687,13 +1726,28 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
   return false;
 }
 
+bool GlobalScope::holdsUnknown(const Ty* t)
+{
+  return impl->holdsUnknown(t);
+}
+
+bool GlobalScope::checkerErrorOn(const ParsedFile* file, Node* n)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  return impl->errorOn(file, n);
+}
+
 bool GlobalScope::undeclaredReported(const std::string& name)
 {
   // (private to other code, design.md 15: until 2026-12-22 `void reset(State& state) { state.x = 0; }` of another file's
   // private State was two errors, the second "'x' of ? is no data member")
-  std::string undeclared = "'" + name + "' is not declared", hidden = "'" + name + "' is private to ";
+  const std::string undeclared = (name.empty() ? "'" : "'" + name + "'") + std::string(" is not declared"), hidden = "'" + name + "' is private to ";
   std::lock_guard lock(impl->checkerErrorsMutex);
-  return impl->anyCheckerError([&](const CheckerError& e) { return e.message.ends_with(undeclared) || e.message.starts_with(hidden); });
+  return impl->anyCheckerError([&](const CheckerError& e)
+  {
+    return !e.follows &&
+           (e.message.ends_with(undeclared) || (name.empty() ? e.message.find("' is private to ") != std::string::npos : e.message.starts_with(hidden)));
+  });
 }
 
 

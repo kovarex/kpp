@@ -609,6 +609,10 @@
   // isTriviallyDestructible: no user-provided, deleted or written virtual destructor, and every base and member trivially
   // destructible; one virtual only by kpp's rule (a polymorphic class's implicit one, hasVirtualDestructor) is trivial.
   std::optional<bool> triviallyDestructible(const Ty* t, int depth = 0);
+  // Whether t is made of a type the checker does not know (mentionsUnknown), or an object of it, or of what it points to or is
+  // an instance for, holds one by value: a base or a data member at any depth. A question about such a type that has no answer
+  // (is it trivially destructible?) follows from the error where that type is named.
+  bool holdsUnknown(const Ty* t);
 
   // A destructor's exception specification ([except.spec] 8): what a noexcept-specifier says, defaulted or
   // not; with none, implicit or written, it may throw when a base's or a member's may (a union's members
@@ -750,7 +754,7 @@
   // `;`, `= 0` or `= default` (`g() const`, `f() noexcept`), and the token `override` among them if any.
   static uint32_t declaratorEnd(const ParsedFile* file, uint32_t name, uint32_t* overrideToken = nullptr);
 
-  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused = false);
+  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused = false, bool follows = false);
 
   void reportCheckerError(const CheckerError& error);
   // Whether an error is reported at a token of file from `from` to `to`.
@@ -767,6 +771,10 @@
         return true;
     return false;
   }
+  // The same for a caller that holds checkerErrorsMutex, and whether one is in the text of n, of file, or of what tells its value: a
+  // constant that it names (`width + 1`), a constexpr function, the types of a class's members (`sizeof(Data)`), at any depth.
+  bool errorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
+  bool errorOn(const ParsedFile* file, Node* n);
   // The record of the check of an instance's initializer (checkInitializer) whose walk this thread is in, whose errors and
   // warnings are the instance's, however they are reported; null in any other, and in a cached answer's computation, which reports
   // to each of its askers.

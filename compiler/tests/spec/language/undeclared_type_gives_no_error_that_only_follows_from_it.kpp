@@ -1,0 +1,101 @@
+// spec: a type name that nothing declares (`Mter`, mistyped) is an error where it is written, and what fails for it elsewhere is none: a call with a value of that type among its arguments, an object bound to a parameter of it, a closure that captures one, a container of it, of a class that has a member of it or of a lambda that captures an object of such a class, a `std::Function` that takes one, a global of it and each use of that global; so is a function that nothing declares (`missing`), and not the global, constexpr variable or static_assert that calls it, nor the class template, specialization or constant whose argument or value reads such a name, a constexpr function with one in it, or the size of a class with such a member
+// error: .kpp:40: error: 'Mter' is not declared
+// error: .kpp:44: error: 'Mter' is not declared
+// error: .kpp:51: error: 'Mter' is not declared
+// error: .kpp:58: error: 'Mter' is not declared
+// error: .kpp:59: error: 'missing' is not declared
+// error: .kpp:60: error: 'missing' is not declared
+// error: .kpp:61: error: 'missing' is not declared
+// error: .kpp:68: error: 'Mter' is not declared
+// error: .kpp:71: error: 'Mter' is not declared
+// error: .kpp:79: error: 'two' is not declared
+// error: .kpp:88: error: 'nothing' is not declared
+// error: .kpp:95: error: 'missed' is not declared
+// no-warning: codegen does not support
+// no-warning: could not be laid out
+// no-warning: whose definition failed
+// no-warning: is no data member
+// no-warning: stdlib/
+// no-warning: cannot be evaluated
+// no-warning: is no constant
+// no-warning: cannot evaluate
+// no-warning: is not a constant expression
+// no-warning: is ambiguous
+// no-warning: could not evaluate
+// no-warning: does not convert to bool
+// Until 2026-12-22 each of the functions below had an error of its own ("a call to std::println with 3 arguments, which takes 1 (and the overload
+// resolution let it through)", "binding an unrelated class to a reference (Meter to const ?&)", "a use of the global limit, whose definition failed"),
+// and a container of Holders had some in the library ("the requires clause of truncate cannot be evaluated for T = Holder"), one of
+// lambdas that capture a Holder until 2026-12-23, `Box<SIZE>` ("the argument for N of Box is a constant the compiler could not evaluate") until
+// 2026-12-24, and `Pick<...>` two until 2026-12-25 ("... which picks among Pick's specializations, is a constant the compiler could not evaluate").
+
+struct Meter
+{
+  i32 value = 0;
+  i32 twice() const { return this.value * 2; }
+};
+
+struct Holder
+{
+  Mter meter;
+  i32 count = 0;
+};
+
+Mter made(i32 value)
+{
+  Meter meter;
+  meter.value = value;
+  return meter;
+}
+
+i32 plain(const Mter& meter, i32 more)
+{
+  return meter.twice() + more;
+}
+
+using Length = i32;
+
+const Mter kept = made(1);
+const Length limit = missing(1);
+constexpr Length most = missing(2);
+static_assert(missing(3) == 4);
+
+i32 printed() { std::println("a ", made(3).twice(), " b"); return 0; }
+i32 bound() { Meter meter; return plain(meter, 3) + plain(Meter(), 4); }
+i32 captured() { auto twice = [meter = made(3)]() { return meter.twice(); }; return twice(); }
+i32 read() { return kept.twice(); }
+i32 readAgain() { return limit + most; }
+i32 container() { std::Vector<Mter> all; all.push_back(Meter()); all.pop_back(); return i32(all.size()); }
+i32 holders() { std::Vector<Holder> all; all.push_back(Holder()); all.pop_back(); return i32(all.size()); }
+i32 more() { std::Optional<Holder> one; std::Map<i32, Holder> numbered; return i32(numbered.size()) + (one ? 1 : 0); }
+i32 called() { std::Function<i32(const Mter&)> twice = [](const Mter& meter) { return meter.twice(); }; return twice(Meter()); }
+i32 lambdas() { Holder holder; auto count = [holder](i32 n) { return holder.count + n; }; std::Vector<decltype(count)> all; all.push_back(count); return all[0](1); }
+
+template<i32 N>
+struct Box { i32 value = N; };
+template<i32 N>
+struct Kind { i32 value = 1; };
+constexpr i32 SIZE = i32(sizeof(Holder));
+constexpr i32 halved(i32 n) { return n / two; }
+constexpr i32 THREE = halved(6);
+static_assert(halved(8) == 4);
+static_assert(sizeof(Holder) == 8);
+template<>
+struct Kind<halved(6)> { i32 value = 3; };
+template<>
+struct Kind<SIZE> { i32 value = 2; };
+struct Boxes : Box<halved(4)> { Box<SIZE> sized; Box<THREE> three; };
+i32 boxes() { Box<nothing> box; return box.value + Boxes().value + Boxes().sized.value + Boxes().three.value + Kind<halved(2)>().value; }
+
+template<bool B>
+struct Pick { static constexpr i32 N = 1; };
+template<>
+struct Pick<true> { static constexpr i32 N = 2; };
+template<i32 N>
+i32 picked() { return Pick<[](i32 x, bool wide = N >= 4) { return wide && missed && x >= 4; }(N)>::N; }
+
+i32 main()
+{
+  std::println(printed(), " ", bound(), " ", captured(), " ", read(), " ", readAgain(), " ", container(), " ", holders(), " ", more(), " ", called(), " ", lambdas(), " ", boxes(), " ", picked<3>());
+  return 0;
+}

@@ -1,0 +1,162 @@
+// spec: a compile server's build after an edit that takes out an alias (`using Length = Meter;`) that code still names, in two files and in a class: the errors are those of a build from scratch, and the program with the alias put in again, now of a class template's instance, is that of one too
+// steps: incremental
+//--- step: the program
+struct Meter
+{
+  i32 value = 4;
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+struct Box
+{
+  T value = T(6);
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += i32(this.value); return all; }
+};
+
+namespace units
+{
+  struct Foot
+  {
+    i32 value = 5;
+
+    i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by + 1; ++i) all += this.value; return all; }
+  };
+
+  i32 walk() { return Length().times(1); }
+}
+
+using Length = Meter;
+
+class Road
+{
+public:
+  i32 size() const { return Length().times(2); }
+};
+
+template<typename T>
+i32 twice()
+{
+  return T().times(2);
+}
+
+i32 main()
+{
+  std::println(units::walk(), " ", Road().size(), " ", twice<Length>(), " ", measured());
+  return 0;
+}
+// expect: 4 8 8 12
+//--- file: other.kpp
+i32 measured()
+{
+  Length length;
+  return length.times(3);
+}
+//--- step: the top-level one taken out, which both files name
+struct Meter
+{
+  i32 value = 4;
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+struct Box
+{
+  T value = T(6);
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += i32(this.value); return all; }
+};
+
+namespace units
+{
+  struct Foot
+  {
+    i32 value = 5;
+
+    i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by + 1; ++i) all += this.value; return all; }
+  };
+
+  i32 walk() { return Length().times(1); }
+}
+
+class Road
+{
+public:
+  i32 size() const { return Length().times(2); }
+};
+
+template<typename T>
+i32 twice()
+{
+  return T().times(2);
+}
+
+i32 main()
+{
+  std::println(units::walk(), " ", Road().size(), " ", twice<Length>(), " ", measured());
+  return 0;
+}
+// error: 'Length' is not declared
+//--- file: other.kpp
+i32 measured()
+{
+  Length length;
+  return length.times(3);
+}
+//--- step: put in again, an instance's name
+struct Meter
+{
+  i32 value = 4;
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+struct Box
+{
+  T value = T(6);
+
+  i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += i32(this.value); return all; }
+};
+
+namespace units
+{
+  struct Foot
+  {
+    i32 value = 5;
+
+    i32 times(i32 by) const { i32 all = 0; for (i32 i = 0; i < by + 1; ++i) all += this.value; return all; }
+  };
+
+  i32 walk() { return Length().times(1); }
+}
+
+using Length = Box<i32>;
+
+class Road
+{
+public:
+  i32 size() const { return Length().times(2); }
+};
+
+template<typename T>
+i32 twice()
+{
+  return T().times(2);
+}
+
+i32 main()
+{
+  std::println(units::walk(), " ", Road().size(), " ", twice<Length>(), " ", measured());
+  return 0;
+}
+// expect: 6 12 12 18
+//--- file: other.kpp
+i32 measured()
+{
+  Length length;
+  return length.times(3);
+}

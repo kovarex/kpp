@@ -4965,7 +4965,8 @@ auto GlobalScope::Impl::constraintsHoldFor(FunctionDecl* f, const Subst& deduced
       continue;
     std::string name = constrainedName(f);
     std::string param(symbols.name(p->name));
-    reportCheckerError(f->file, p->token, "the constraint on " + param + " of " + name + " cannot be evaluated for " + param + " = " + types.toString(t, &symbols));
+    reportCheckerError(f->file, p->token, "the constraint on " + param + " of " + name + " cannot be evaluated for " + param + " = " + types.toString(t, &symbols),
+                       false, holdsUnknown(t));
     return false;
   }
   return !f->requiresClause || requiresHolds(f, deduced);
@@ -5350,11 +5351,17 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
   if (undeclared.empty())
   {
     std::string args;
+    bool follows = false;
     for (Decl* p = maybeClosureCall(f) ? f->parent : f; p; p = p->parent) // (a closure's template parameters are its call operator's)
       for (Decl* tp : p->templateParams)
-        args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " +
-                types.toString(deduced.find(tp), &symbols);
-    reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " cannot be evaluated for " + args);
+      {
+        const Ty* t = deduced.find(tp);
+        args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " + types.toString(t, &symbols);
+        follows = follows || holdsUnknown(t);
+      }
+    // (Until 2026-12-22 a `std::Vector<Holder>` was two errors in the library beside the one of the mistyped type of Holder's
+    // member: spec language/undeclared_type_gives_no_error_that_only_follows_from_it.)
+    reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " cannot be evaluated for " + args, false, follows);
     return false;
   }
   reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " names '" + undeclared + "', which is not declared");

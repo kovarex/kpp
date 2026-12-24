@@ -879,8 +879,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   auto failed = [&](const std::string& name)
   {
     failedFunctions.push_back(name);
-    failedUses.push_back(checked); // (a plain function's: no definition says that it is emitted)
-    failedUses.insert(failedUses.end(), inlinedNow.begin(), inlinedNow.end());
+    failedUses.push_back({name, inlinedNow});
+    failedUses.back().second.push_back(checked); // (a plain function's: no definition says that it is emitted)
   };
   currentFile = f->file;
   currentArgs = args.empty() ? nullptr : &args;

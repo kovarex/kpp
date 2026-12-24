@@ -1172,7 +1172,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   {
     auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(key); failed != sh.failedGlobals.end())
-      fail(at, failed->second);
+      fail(at, failed->second.first, failed->second.second);
     if (claimed == GlobalClaimed::Held)
     {
       // Being defined (a use inside its own definition, or of two globals that name each other): its name, which its
@@ -1216,16 +1216,20 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       // Every use, the first one like the others, reports the global unusable and why (the
       // same lines whichever use comes first: the others wait for this claim). (A constant local of another function: why it is
       // none, refuseOutsideItsFunction's.)
+      // Not where the global's own text holds an error that the checker reported (`const i32 limit = missing(1);`): until 2026-12-22 each
+      // function that read it was an error too.
       std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + shownVariable(v, classTy) + ", whose definition failed (" + lastFailure + ")";
+      const VariableDecl* text = variableDefinition(v, classTy);
+      const bool shown = lastFailureAsked && !(text->file && text->endToken > text->token && global.checkerErrorWithin(text->file, text->token, text->endToken - 1));
       {
         auto lock = sharedLock();
-        sh.failedGlobals[key] = why;
+        sh.failedGlobals[key] = {why, shown};
       }
       ++sh.failuresRemembered;
       errors.resize(errorsBefore);
       if ((!pre.used || pre.captured) && inlinedNow.size() > inlinedBefore)
         inlinedNow.resize(inlinedBefore);
-      fail(at, why);
+      fail(at, why, shown);
     }
   }
   if (outermost) // (not while another global's definition is under way: one used inside its own is not built yet)

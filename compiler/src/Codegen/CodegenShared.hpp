@@ -647,7 +647,8 @@ namespace codegen
     // defines it once.
     NameKeyMap<std::string> sharedStatics;
     NameKeySet sharedStaticsDefined;
-    std::map<std::pair<Decl*, const Ty*>, std::string> failedGlobals; // globals whose definition failed -> what their uses report
+    // The globals whose definition failed: what their uses report, and whether they report it (not what follows from a checker error).
+    std::map<std::pair<Decl*, const Ty*>, std::pair<std::string, bool>> failedGlobals;
     // Globals an emitter is defining (Emitter::claimGlobal), by the emitter: another emitter that needs one waits for that
     // definition (or failure) alone, not for the shared lock, which no definition holds. What each waiting emitter waits for,
     // so that a wait that would close a cycle (two globals whose initializers name each other, defined by two emitters) is
@@ -667,7 +668,8 @@ namespace codegen
     // The globals built at startup (level 0's first items), while a build from scratch emits its levels: a global's value that
     // names one has its initializer evaluated before the global's lock (Emitter::preEvaluateNamed). Read only meanwhile.
     std::unordered_set<std::pair<Decl*, const Ty*>, GlobalKeyHash> startupKeys;
-    std::atomic<size_t> failuresRemembered{0}; // failed layouts, closures and globals, whose uses fail with them (no session kept)
+    std::atomic<size_t> failuresRemembered{0}; // failed globals, and shared functions marked emitted though they failed (no session kept)
+    std::atomic<size_t> failedLayouts{0};      // failed layouts and closures, whose uses fail with them: they go with the build (forgetFailures)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`
     NameKeyMap<std::string> instanceGlobals; // static members of class template instantiations, by name
     // Each of those by its name: the member and the instance (--debug-info: an edit that moves the member's line makes its
@@ -959,6 +961,7 @@ namespace codegen
     // error typed into a template's body, kovarex 2026-11-20), and the modules not assembled since they changed.
     NameKeyMap<FunctionDecl*> erroring;
     NameKeyMap<Instantiation> erroringInstances;
+    NameKeySet layoutErrors; // those of both whose error was a layout or a closure that could not be made: it goes when that one can be
     std::vector<bool> unassembled;
     // A debug build in pieces (splitPieces), the server's: per output piece (outputText's numbering), the hash of what its last
     // assembly took its text from (rebuildModules' pieceInputsOf; 0 before its first, as after a build in full), so that a piece

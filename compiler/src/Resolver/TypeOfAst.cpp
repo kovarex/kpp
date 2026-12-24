@@ -3307,6 +3307,44 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
   return true;
 }
 
+auto GlobalScope::Impl::holdsUnknown(const Ty* t) -> bool
+{
+  std::unordered_set<const Ty*> seen;
+  std::function<bool(const Ty*, int)> holds = [&](const Ty* t, int depth) -> bool
+  {
+    while (t && !mentionsUnknown(t) && (t->isReference() || t->kind == TyKind::Pointer || t->kind == TyKind::Array))
+      t = t->inner;
+    if (!t || depth > maxNestedLevels || !seen.insert(t).second)
+      return false;
+    if (mentionsUnknown(t))
+      return true;
+    for (const Ty* a : t->args)
+      if (holds(a, depth + 1))
+        return true;
+    auto heldPart = [&](const Ty* part)
+    {
+      const Ty* p = types.unqualified(part);
+      return p->isReference() || p->kind == TyKind::Pointer ? mentionsUnknown(p) : holds(p, depth + 1);
+    };
+    // (A lambda's closure holds what it captures: until 2026-12-23 a std::Vector of lambdas that hold a class with a mistyped member
+    // was two errors more, in the library's Vector.kpp: "the requires clause of truncate cannot be evaluated for T = __lambda_...".)
+    if (closureWithCaptures(t))
+    {
+      const std::optional<std::vector<GlobalScope::ClosurePart>> held = closureValueParts(t);
+      return !held || std::any_of(held->begin(), held->end(), [&](const GlobalScope::ClosurePart& part) { return heldPart(part.type); });
+    }
+    const Ty* c = types.unqualified(t);
+    ClassDecl* def = c->kind == TyKind::Class && !types.isDependent(c) ? classDefinition(c) : nullptr;
+    std::vector<const Ty*> parts;
+    if (!def)
+      return false;
+    if (!directBases(c, def, parts) || !fieldTypes(c, def, parts))
+      return true;
+    return std::any_of(parts.begin(), parts.end(), heldPart);
+  };
+  return holds(t, 0);
+}
+
 auto GlobalScope::Impl::destructible(const Ty* t, const Ty* from, bool isBase, int depth, std::string* why) -> std::optional<bool>
 {
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
@@ -5263,9 +5301,9 @@ auto GlobalScope::Impl::declaratorEnd(const ParsedFile* file, uint32_t name, uin
 
 std::string CheckerError::text() const { return placeOf(this->file, this->token) + ": error: " + this->message; }
 
-auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused) -> void
+auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused, bool follows) -> void
 {
-  reportCheckerError(CheckerError{file, token, message, unused});
+  reportCheckerError(CheckerError{file, token, message, unused, false, follows || message.find("<unknown>") != std::string::npos});
 }
 
 auto GlobalScope::Impl::initializerChecked() -> const InstanceRecord*
@@ -5296,7 +5334,101 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
 auto GlobalScope::Impl::checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to) -> bool
 {
   std::lock_guard lock(checkerErrorsMutex);
+  return errorBetween(file, from, to);
+}
+
+auto GlobalScope::Impl::errorBetween(const ParsedFile* file, uint32_t from, uint32_t to) -> bool
+{
   return anyCheckerError([&](const CheckerError& e) { return e.file == file && e.token >= from && e.token <= to && !e.codegenSays; });
+}
+
+auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n) -> bool
+{
+  if (!n)
+    return false;
+  std::vector<std::pair<const ParsedFile*, Node*>> texts{{file, n}};
+  std::unordered_set<const Decl*> seen;
+  // What tells the value of a name: its declaration's initializer, a constexpr function's body, the types a class's size is made of. Until
+  // 2026-12-24 a constant's value alone: with `struct Data { Mter meter; };`, Meter mistyped, and `constexpr i32 SIZE = i32(sizeof(Data));`
+  // each `Box<SIZE>` was an error too, "the argument for N of Box is a constant the compiler could not evaluate", and so was each
+  // static_assert that calls a function with a mistyped name (language/undeclared_type_gives_no_error_that_only_follows_from_it).
+  auto follow = [&](const Decl* named)
+  {
+    if (!named || !seen.insert(named).second)
+      return;
+    const ParsedFile* in = named->file;
+    auto text = [&](Node* part)
+    {
+      if (part)
+        texts.push_back({in, part});
+    };
+    switch (named->kind)
+    {
+      case NodeKind::VariableDecl:
+        text(static_cast<const VariableDecl*>(named)->type);
+        if (named->flags & (DF_Constexpr | DF_Const))
+          text(static_cast<const VariableDecl*>(named)->init);
+        break;
+      case NodeKind::EnumeratorDecl: // (one without a value of its own has the one's before it and 1)
+        if (named->parent && named->parent->kind == NodeKind::EnumDecl)
+          for (Decl* e : static_cast<const EnumDecl*>(named->parent)->enumerators)
+            text(static_cast<EnumeratorDecl*>(e)->value);
+        break;
+      case NodeKind::UsingAliasDecl: text(static_cast<const UsingAliasDecl*>(named)->type); break;
+      case NodeKind::FunctionDecl:
+        text(static_cast<const FunctionDecl*>(named)->returnType);
+        if (named->flags & DF_Constexpr)
+          text(static_cast<const FunctionDecl*>(named)->body);
+        break;
+      case NodeKind::ClassDecl:
+      {
+        std::vector<const ClassDecl*> classes{static_cast<const ClassDecl*>(named)};
+        for (size_t i = 0; i < classes.size(); ++i)
+        {
+          for (const ClassDecl::Base& b : classes[i]->bases)
+            text(b.type);
+          text(classes[i]->alignment);
+          for (Decl* p : classes[i]->templateParams)
+            text(static_cast<TemplateParamDecl*>(p)->defaultArg);
+          for (Decl* m : classes[i]->members)
+            if (m->kind == NodeKind::VariableDecl && !(m->flags & DF_Static))
+            {
+              text(static_cast<VariableDecl*>(m)->type);
+              text(static_cast<VariableDecl*>(m)->bitfield);
+              text(static_cast<VariableDecl*>(m)->alignment);
+            }
+            else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty())
+              classes.push_back(static_cast<ClassDecl*>(m)); // (an anonymous union's members are its class's)
+        }
+        break;
+      }
+      default: break;
+    }
+  };
+  // (all their places first, then one look at the errors: a program being converted has thousands of both)
+  std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, uint32_t>>> places;
+  for (size_t i = 0; i < texts.size() && i < 1000; ++i)
+  {
+    const auto [in, text] = texts[i];
+    uint32_t first = text->token, last = text->token;
+    forEachNode(text, [&](Node* part)
+    {
+      first = std::min(first, part->token);
+      last = std::max(last, part->token);
+      follow(part->kind == NodeKind::NameExpr     ? static_cast<NameExpr*>(part)->resolved
+             : part->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(part)->resolved
+             : part->kind == NodeKind::NamedType  ? static_cast<NamedType*>(part)->resolved
+                                                  : nullptr);
+    });
+    places[in].push_back({first, last});
+  }
+  return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(), [&](const auto& entry)
+  {
+    const CheckerError& e = entry.first;
+    auto of = places.find(e.file);
+    return of != places.end() &&
+           std::any_of(of->second.begin(), of->second.end(), [&](const auto& place) { return e.token >= place.first && e.token <= place.second; });
+  });
 }
 
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void

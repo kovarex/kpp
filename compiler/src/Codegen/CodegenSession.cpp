@@ -36,6 +36,15 @@ static int callWithStackGuard(void(*fn)(void*), void* arg)
 
 using namespace codegen;
 
+// The tables of a polymorphic class whose layout a rebuild drops, as the declarations of the modules that stored them have them
+// (rebuildModules: the class laid out again makes them again).
+struct KeptTables
+{
+  const Ty* key;
+  std::string vtableText, descriptorText;
+  std::string vtableName, typeInfoName; // (a class made again under its name takes them out of the modules)
+};
+
 // What a build keeps for the next (CodegenSessionPtr): the shared state the emitters wrote, the
 // emitters, and what assembling a module needs.
 struct CodegenSession
@@ -47,6 +56,9 @@ struct CodegenSession
   unsigned threads = 1;
   bool usable = false;  // a build of several modules without errors, its texts kept
   std::vector<std::pair<std::string, GlobalScope::TypedInstance>> droppedInstances; // the ones whose definitions a rebuild's rounds dropped, by name
+  std::vector<const Ty*> heldByFailed; // what the failed layouts held that went with the last build (forgetFailures)
+  std::vector<KeptTables> tablesOfFailed; // and the tables that the modules have of the failed ones
+  std::vector<std::string> helpersOfFailed; // the helpers of changed layouts that a build with errors did not make again
 };
 
 void CodegenSessionDeleter::operator()(CodegenSession* session) const
@@ -56,6 +68,42 @@ void CodegenSessionDeleter::operator()(CodegenSession* session) const
 
 static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                               const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream);
+
+// The layouts and the closures that could not be made go with the build whose errors they are, so that its session can be kept: each use of
+// one is an error of the function or the instance that uses it, which the next build emits again (Shared::erroring) and which makes it then
+// as it is then. What such a layout held may be held by nothing else (held). Until 2026-12-22 a build with one kept no session: the name of
+// a type mistyped in a function's body (`Mter meter;`) generated the whole program twice, for its error and for its correction (1.9 s each
+// in a program of 4,600 files; spec kpp/server_undeclared_type_keeps_the_rest_of_the_program).
+static void forgetFailures(Shared& sh, const std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<const Ty*>& held)
+{
+  if (!sh.failedLayouts)
+    return;
+  sh.failedLayouts = 0;
+  std::unordered_set<const StructInfo*> gone;
+  std::vector<const Ty*> keys;
+  for (const auto& [key, info] : sh.structs)
+    if (info.failed)
+    {
+      gone.insert(&info);
+      keys.push_back(key);
+      held.insert(held.end(), info.fieldTypes.begin(), info.fieldTypes.end());
+      held.insert(held.end(), info.memberTypes.begin(), info.memberTypes.end());
+    }
+  std::erase_if(sh.structsByType, [&](const auto& entry) { return gone.count(entry.second) != 0; });
+  for (const Ty* key : keys)
+    sh.structs.erase(key);
+  std::erase_if(sh.closures, [](const auto& entry) { return !entry.second.failure.empty(); });
+  std::atomic<size_t> next{0};
+  auto forget = [&](unsigned)
+  {
+    for (size_t i; (i = next++) < emitters.size();)
+      emitters[i]->forgetLayoutAnswers();
+  };
+  onThreads(unsigned(std::max<size_t>(1, emitters.size())), forget);
+  sh.finalLayouts.clear();
+  sh.finalSizes.clear();
+  sh.finalDestruction.clear();
+}
 
 // The sorted elements of list from added on merged in among the sorted ones before them, as std::inplace_merge merges them, for
 // a few among many whose comparison is dear: the place of each is found by a binary search.
@@ -2659,11 +2707,15 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   bool keptAcrossErrors = keep && failed && !despiteErrors && !outOfMemory && !placeholders && sh.failuresRemembered == 0 &&
                           std::none_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->unattributedErrors; });
   if (keptAcrossErrors)
+  {
     for (auto& em : emitters)
     {
       sh.erroring.insert(em->erroring.begin(), em->erroring.end());
       sh.erroringInstances.insert(em->erroringInstances.begin(), em->erroringInstances.end());
+      sh.layoutErrors.insert(em->layoutErrors.begin(), em->layoutErrors.end());
     }
+    forgetFailures(sh, emitters, session->heldByFailed);
+  }
   bool keepTexts = ((checkRebuild && !failed) || (keep && (!failed || keptAcrossErrors))) && sh.moduleCount > 1;
   gatherProgramFunctions(sh, emitters);
   // Each module's own texts finished, on the emitters' threads: a module's step touches only its own data, and
@@ -3252,7 +3304,8 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
       wanted.erase(copy);
   };
   for (const auto& em : emitters)
-    found(em->failedUses);
+    for (const auto& [name, used] : em->failedUses)
+      found(used);
   for (const auto& [name, global] : sh.constantGlobals)
     if (!wanted.empty())
       found(global.ran);
@@ -3665,7 +3718,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // again, so that each error is given again at its place now, or goes. Those emitted again for that
   // alone must fail again (an error that goes without a change is one that a mark of something
   // emitted once hid: codegen in full).
+  // (Not one whose error was a layout that could not be made: that layout went with that build, forgetFailures, and is made anew.)
   std::vector<std::string> erroredBefore;
+  const NameKeySet layoutErrorsBefore = std::exchange(sh.layoutErrors, {});
   // What the functions emitted now ask for (as each level is collected, below: the first request of a name in an emitter's
   // level): an instance whose emission fails may be one that no text reaches now, unless a program function asks for it (the
   // failed instances asked about with the functions made on demand, below).
@@ -3686,7 +3741,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           return out;
         }
         level.push_back(programFunction(f));
-        erroredBefore.push_back(name);
+        if (!layoutErrorsBefore.count(name))
+          erroredBefore.push_back(name);
       }
     sh.erroring.clear();
   }
@@ -4010,24 +4066,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<std::vector<uint32_t>> ownedNaming; // per module, its functions' own declarations (Shared::ownedEntries) that name one
   // What the dropped layouts held as they were (their fields' types, a union's members'): one that the layouts laid out again
   // hold no more goes when nothing else holds or uses it (unusedLayouts, below).
-  std::vector<const Ty*> heldBefore;
+  std::vector<const Ty*> heldBefore = std::exchange(session.heldByFailed, {});
   // A dropped layout's vtables (with their thunks and its deallocation) and its descriptor, each an entry of the declarations of
   // the modules that stored them (Emitter::useVtable, useDescriptor): their text names the class's layout through constant
   // expressions (subobjectAtNull, ptrtoint of a getelementptr: the offsets are the new layout's), and so stays where it is. Laid
   // out again, the class makes them again (emitVtables, descriptorFor); a module's entry of a text that is another now (a
   // class-specific deallocation given the class's size in bytes) takes the new one. (Until 2026-12-07 any polymorphic class's
-  // changed layout was codegen in full: a data member added to OpenTTD's Vehicle.)
-  struct KeptTables
-  {
-    const Ty* key;
-    std::string vtableText, descriptorText;
-    std::string vtableName, typeInfoName; // (a class made again under its name takes them out of the modules: below)
-  };
-  std::vector<KeptTables> keptTables;
+  // changed layout was codegen in full: a data member added to OpenTTD's Vehicle.) So are those of a class that the last build,
+  // one with errors, could not lay out (tablesOfFailed).
+  std::vector<KeptTables> keptTables = std::exchange(session.tablesOfFailed, {});
   // A dropped layout's destructor helper (`@kpp.dtor.X`): its code is the layout's (the members it destroys), so it goes
   // (dropDestructorHelper, below) and the functions emitted again, or the class's vtables made again, write it again, homed
   // where a build from scratch homes it (by its name). One that kept code names and nothing wrote again: codegen in full.
-  std::vector<std::string> droppedHelpers;
+  std::vector<std::string> droppedHelpers = std::exchange(session.helpersOfFailed, {});
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
   auto laidOutType = [&](const Ty* t) // (what a reference is to, what an array has elements of)
   {
@@ -4816,6 +4867,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       heldBefore.insert(heldBefore.end(), info.memberTypes.begin(), info.memberTypes.end());
       if (info.complete)
         --sh.result.structs; // (counted again when laid out again: the count is a build from scratch's)
+      sh.typeLinesGone.insert(info.name); // (till its new line takes the old one's place, below or in the build that corrects an error)
       sh.structs.erase(key);
     }
     onEachEmitter([](Emitter& em) { em.forgetLayoutAnswers(); });
@@ -4880,6 +4932,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   if (!changedLayouts.empty() && (!remakeChangedConstants() || !remakeRanEdited(madeForLayouts)))
     return out;
+  // (the classes that the last build could not lay out are laid out again with the changed ones, for their tables)
+  for (const KeptTables& t : keptTables)
+    if (std::find(droppedKeys.begin(), droppedKeys.end(), t.key) == droppedKeys.end())
+      droppedKeys.push_back(t.key);
   // An edited function that a build from scratch inlines into every caller now (trivialDefinition, trivialConstructor): the kept
   // code that calls it is emitted again, to inline it (a constructor's callers name its class, not it, so its walk's readers are
   // not they; one that inlined it before does not name it), and an instance of an edited template goes, its name released, unless
@@ -4940,7 +4996,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       Decl* defined = e.global.definitionOf(inst.f, inst.args);
       const Decl* written = defined && defined->kind == NodeKind::FunctionDecl ? defined : inst.f;
-      if (!editedOrRechecked.count(written) && !editedOrRechecked.count(inst.f))
+      if (!editedOrRechecked.count(written) && !editedOrRechecked.count(inst.f) && !layoutErrorsBefore.count(name))
         erroredBefore.push_back(name);
       holding[inst.depth].push_back(inst);
     }
@@ -5251,11 +5307,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::sort(was.definitions.begin(), was.definitions.end());
     std::sort(was.owned.begin(), was.owned.end());
   });
-  if (!releasedNames.empty())
+  auto forgetReleased = [&](const NameKeySet& names)
+  {
     onEachEmitter([&](Emitter& em)
     {
-      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name(used.first)); });
+      erase_if(em.usedFunctions, [&](const auto& used) { return names.count(used.first) || names.count(used.second.name(used.first)); });
     });
+  };
+  if (!releasedNames.empty())
+    forgetReleased(releasedNames);
   // An instance the definitions pass put among those emitted again as they were (its lines moved, a body it inlined was
   // edited) is made for an old closure once a writer of the closures it is made of is emitted again with new ones, which the
   // pass may learn after it went by the instance (the drop pass above, which goes over the final writers, released its name):
@@ -5841,7 +5901,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->failedAt.clear();
     em->erroring.clear();
     em->erroringInstances.clear();
+    em->shownInstances.clear();
+    em->layoutErrors.clear();
     em->unattributedErrors = false;
+    em->judged = {};
     em->hiddenErrors = 0;
     em->notePlaceLost = false;
   }
@@ -6750,14 +6813,54 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::sort(failedInstances.begin(), failedInstances.end());
       failedInstances.erase(std::unique(failedInstances.begin(), failedInstances.end()), failedInstances.end());
       std::vector<const Ty*> unusedLayouts; // (a virtual function of a class instance that nothing uses now: its tables alone name it)
+      NameKeySet failedReleased;
       if (!failedInstances.empty())
         for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()),
                                                          &unusedLayouts, failedInstances, askedNow))
           if (std::binary_search(failedInstances.begin(), failedInstances.end(), name))
           {
-            out.declined = "the instance with an error " + name + " is one no text reaches now";
-            return out;
+            if (std::any_of(emitters.begin(), emitters.end(), [&](const std::unique_ptr<Emitter>& em) { return em->shownInstances.count(name) != 0; }))
+            {
+              out.declined = "the instance with an error " + name + " is one no text reaches now";
+              return out;
+            }
+            failedReleased.insert(name);
           }
+      // (Its errors follow from ones that the checker reported, and none is shown: it goes, and the functions that fail with it ask for
+      // it again when they are emitted again. One that a kept text names, which none of those asks for then, is emitted again itself:
+      // `std::DefaultDelete<Square>::operator()`, in the destructor of a std::UniquePtr<Square> whose Square cannot be laid out.)
+      if (!failedReleased.empty())
+      {
+        std::vector<std::vector<std::string>> named(sh.moduleCount);
+        onParts(sh.moduleCount, [&](size_t k)
+        {
+          auto note = [&](std::string_view name)
+          {
+            if (failedReleased.count(name))
+              named[k].emplace_back(name);
+          };
+          for (const Shared::Definition& d : sh.definitions[k])
+            for (auto [at, length] : d.names)
+              note(std::string_view(d.text).substr(at, length));
+          for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+            irNamesIn(o.text, [&](size_t at, size_t length) { note(std::string_view(o.text).substr(at, length)); });
+          for (const std::string& entry : sh.keptModuleEntries[k])
+            irNamesIn(entry, [&](size_t at, size_t length) { note(std::string_view(entry).substr(at, length)); });
+        });
+        for (const std::vector<std::string>& names : named)
+          for (const std::string& name : names)
+            failedReleased.erase(name);
+        for (const std::string& name : failedReleased)
+        {
+          for (auto& em : emitters)
+          {
+            em->erroringInstances.erase(name);
+            std::erase_if(em->failedUses, [&](const auto& used) { return used.first == name; });
+          }
+          releaseName(name);
+        }
+        forgetReleased(failedReleased); // (asked for by the emissions of this build)
+      }
     }
   }
   // --debug-info: a class's definition lists the member functions a definition names (Shared::DebugTypeText::hasCode,
@@ -6979,6 +7082,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       at += at ? 1 : 0;
       sh.decls.text.replace(at, sh.decls.text.find('\n', at) + 1 - at, entry);
+      sh.typeLinesGone.erase(entry.substr(0, is));
       layoutsReplaced = true;
     }
     sh.decls.entries = std::move(remaining);
@@ -7032,6 +7136,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         names(entry);
     return named;
   };
+  const bool withErrors = std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em)
+  {
+    return !em->errors.empty() || em->unattributedErrors || em->hiddenErrors != 0;
+  });
   if (!droppedKeys.empty())
   {
     // The kept tables made again: a module's entry of the old text takes the new one (keptTables, above). One whose class
@@ -7041,6 +7149,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (layoutsGone.count(t.key))
         continue; // (a class taken out: its tables go from the modules no text asks for them in, dropUnusedTables)
       auto now = sh.structs.find(t.key);
+      // One that cannot be laid out, for the type of a data member that an edit misspelled, or that the functions with errors would
+      // have laid out: this build writes no module, and the one that corrects the errors makes the tables again. (Until 2026-12-23
+      // codegen in full, for both: 1.9 s each in a program of 4,600 files; spec
+      // kpp/server_undeclared_type_keeps_the_rest_of_the_program.)
+      if (now == sh.structs.end() ? withErrors : now->second.failed)
+      {
+        session.tablesOfFailed.push_back(t);
+        continue;
+      }
       for (auto [old, made] : {std::pair{&t.vtableText, now == sh.structs.end() ? nullptr : &now->second.vtableText},
                                std::pair{&t.descriptorText, now == sh.structs.end() ? nullptr : &now->second.descriptorText}})
       {
@@ -7060,13 +7177,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             }
       }
     }
-    for (const std::string& helper : droppedHelpers)
-      if (keptNamesGone(helper))
-      {
-        out.declined = "a changed layout's helper " + helper + ", which nothing made again and " + namerOf(helper) + " names";
-        return out;
-      }
   }
+  for (const std::string& helper : droppedHelpers)
+    if (keptNamesGone(helper))
+    {
+      if (withErrors) // (made by the functions that have them: the next build's question, as the tables)
+      {
+        session.helpersOfFailed.push_back(helper);
+        continue;
+      }
+      out.declined = "a changed layout's helper " + helper + ", which nothing made again and " + namerOf(helper) + " names";
+      return out;
+    }
   // Errors keep the session when they came from program functions' own emissions (as generate keeps
   // it), each of those emitted again only for its last error failing again.
   bool errors = false;
@@ -7083,6 +7205,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       erroring.insert(em->erroring.begin(), em->erroring.end());
       erroringInstances.insert(em->erroringInstances.begin(), em->erroringInstances.end());
+      sh.layoutErrors.insert(em->layoutErrors.begin(), em->layoutErrors.end());
     }
   for (const std::string& name : erroredBefore)
     if (!erroring.count(name) && !erroringInstances.count(name))
@@ -7090,6 +7213,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "the error of " + name + " went without a change to it";
       return out;
     }
+  forgetFailures(sh, emitters, session.heldByFailed);
   // What is wrong in a template instance's code counts by the code that uses it, which this edit may have taken out: an error
   // that no code asks for now goes, one that code asks for still stays. Each use by which one counts is looked for in what the
   // program is made of now; where one counts no more, codegen in full tells: no error goes by an edit's build alone. (Until
@@ -7403,6 +7527,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         entry.replace(at, std::string_view("define linkonce_odr").size(), "define weak_odr");
       sh.definedIn[name] = home;
       sh.definitions[home].push_back(Shared::definitionOf(std::move(entry)));
+      // (Whether the code that failed was all that names it is the question of the first build without errors. Until 2026-12-23 it
+      // stayed: spec kpp/server_helper_that_only_code_with_an_error_named_goes_with_it.)
+      if (errors)
+        sh.helpersUnchecked.insert(name);
     }
     sh.shared.entries = std::move(left);
   }
@@ -7623,15 +7751,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // type line called it after them)
   // And a class that no definition was made for yet, or one that went with its layout in an earlier build, which this build names: laid
   // out by a function that names it nowhere (its member functions inlined until now) or laid out again, its type line is in the shared
-  // declarations already, so no new type line called prepareModuleTexts for it.
+  // declarations already, so no new type line called prepareModuleTexts for it. (Also one that the build before named while it had no
+  // layout: that of an instance whose code failed then.)
   bool firstNamed = false;
+  std::vector<const Ty*> namedUndefined;
   for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
   {
     std::lock_guard lock(shard.mutex);
     for (uint64_t key : shard.classesNamed)
       if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type && it->second.generation == sh.debugGeneration)
+      {
         firstNamed = firstNamed || it->second.definitionGeneration == UINT32_MAX;
+        if (!sh.debugClassesDefined.count(key))
+          namedUndefined.push_back(it->second.type);
+      }
   }
+  firstNamed = firstNamed || std::any_of(namedUndefined.begin(), namedUndefined.end(), [&](const Ty* t) { return e.laidOutClass(t) != nullptr; });
   if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
     e.homeDebugClasses();
   // A class whose definition went and that no emission of this build named again: its home loses the definition.

@@ -991,7 +991,7 @@ auto GlobalScope::Impl::Walker::countedBy() const -> FunctionDecl*
   return initializerOf ? nullptr : bodyOf ? bodyOf : initializedBy;
 }
 
-auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, bool codegenSays) -> void
+auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, Node* because, bool codegenSays) -> void
 {
   FunctionDecl* owner = countedBy();
   if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
@@ -1001,9 +1001,13 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
+  CheckerError error{file, token, message, false, codegenSays, false, because};
+  if (activeSubst)
+    for (const Subst::Pair& p : activeSubst->pairs)
+      error.madeFor.push_back(p.type);
   if (initializerOf || (!owner && !lambdaCopy && !defaultArgumentOf))
   {
-    impl.reportCheckerError(CheckerError{file, token, message, false, codegenSays}); // (an initializer's check's: Impl::initializerChecked)
+    impl.reportCheckerError(error); // (an initializer's check's: Impl::initializerChecked)
     return;
   }
   if (defaultArgumentOf)
@@ -1011,14 +1015,14 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
     // (an instance's default argument: until 2026-12-01 its walk had no owner, its errors going nowhere, and `T u = 5` with
     // T = Number ran Number(i64) silently)
     std::lock_guard lock(impl.checkerErrorsMutex);
-    impl.instanceDefaultErrors[defaultArgumentOf].push_back(CheckerError{file, token, message, false, codegenSays});
+    impl.instanceDefaultErrors[defaultArgumentOf].push_back(error);
     return;
   }
   std::lock_guard lock(impl.checkerErrorsMutex);
   if (!owner)
-    impl.instanceLambdaErrors[lambdaCopy].push_back(CheckerError{file, token, message, false, codegenSays}); // (a generic lambda's for a call)
+    impl.instanceLambdaErrors[lambdaCopy].push_back(error); // (a generic lambda's for a call)
   else
-    impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message, false, codegenSays});
+    impl.instanceNameErrors[owner].push_back(error);
 }
 
 auto GlobalScope::Impl::Walker::constAsker() const -> ConstAsker
@@ -2055,7 +2059,7 @@ auto GlobalScope::Impl::Walker::checkConverts(const Ty* given, const Ty* to, uin
         return false;
     }
   }
-  reportCheck(token, needed, !constant); // (code generation evaluates no declaration's constant)
+  reportCheck(token, needed, nullptr, !constant); // (code generation evaluates no declaration's constant)
   return true;
 }
 
@@ -2282,16 +2286,16 @@ auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from,
                             ": only const_cast does ([expr.static.cast] 1, [expr.reinterpret.cast] 2, [expr.dynamic.cast] 2)");
 }
 
-auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& message, bool codegenSays) -> void
+auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& message, Node* because, bool codegenSays) -> void
 {
   if ((probing || substituting) && (activeSubst || !inGenericTemplate()))
     ++probeErrors;
   if (!file || file->isImported || probing || substituting)
     return;
   if (activeSubst)
-    reportInInstance(token, message, codegenSays);
+    reportInInstance(token, message, because, codegenSays);
   else if (!inGenericTemplate())
-    impl.reportCheckerError(file, token, message);
+    impl.reportCheckerError(CheckerError{file, token, message, false, false, message.find("<unknown>") != std::string::npos, because});
 }
 
 auto GlobalScope::Impl::Walker::checkDestroyedType(const NamePart& destructor, const Ty* object, uint32_t token) -> void
@@ -2914,7 +2918,8 @@ auto GlobalScope::Impl::Walker::checkArrayBounds(VariableDecl* v) -> void
       if (!n)
       {
         std::string why = Impl::constWhy();
-        impl.reportCheckerError(file, a->size->token, "the bound of the array " + name + " is no constant" + (why.empty() ? std::string() : ": " + why));
+        impl.reportCheckerError(CheckerError{file, a->size->token, "the bound of the array " + name + " is no constant" + (why.empty() ? std::string() : ": " + why),
+                                             false, false, false, a->size});
       }
       else if (*n < 0)
         impl.reportCheckerError(file, a->size->token, "the bound of the array " + name + " is negative (" + std::to_string(*n) + ")");
@@ -4086,6 +4091,9 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
     }
     args.push_back(a ? a : types.unknown());
   }
+  // (what an error keeps of the name, CheckerError::because: a qualifier's, `Pick<N >= 4>::value`, is checkQualifierTies' own object,
+  // which is gone when the errors are shown)
+  auto keptName = [&]() -> Node* { return impl.instanceArena().make<NamedType>(*t); };
   if (undecided)
   {
     // `Pick<Owner, IsPod<Owner>::Value>::value` with IsPod's Value no constant (an `__is_pod` kpp has not): which of Pick's
@@ -4094,7 +4102,8 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
     const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
     std::string name = impl.debugName(last.symbol);
     reportCheck(t->token, types.toString(named, &symbols) + ": the argument for " + std::string(symbols.name(undecided->name)) + ", which picks among " +
-                              name + "'s specializations, is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"));
+                              name + "'s specializations, is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"),
+                keptName());
     return;
   }
   for (const Ty* a : args)
@@ -4123,7 +4132,8 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
                                                      : "its parameter " + std::to_string(index + 1);
       std::string what = failed->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate";
       reportCheck(t->token, types.toString(named, &symbols) + ": the default argument for " + which + ", which picks among " +
-                                impl.debugName(last.symbol) + "'s specializations, is " + what + (why.empty() ? "" : " (" + why + ")"));
+                                impl.debugName(last.symbol) + "'s specializations, is " + what + (why.empty() ? "" : " (" + why + ")"),
+                  keptName());
       return;
     }
   }
@@ -4416,14 +4426,15 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     // An argument of another type than its parameter's, a member pointer's to another class say: said with both types.
     if (std::string mismatch; !expansion && !p->isType && p->innerParams.empty() && typeExpands.empty() &&
                               impl.argumentForms(written, a, p, earlier.pairs.empty() ? nullptr : &earlier, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
-      reportCheck(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)));
+      reportCheck(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)), written);
     // `Box<held>` with a constant the compiler cannot evaluate: which class that is, nobody knows. (Until 2026-12-23 an error
     // only where its layout was needed: `Of<Box<held>>::value` was the primary's, silently, where Of<Box<&Q::a>> has its own.)
     else if (const auto known = [](const Ty* e) { return e && e->isKnown(); };
              concrete && !picks && !p->isType && p->valueType && (!known(a) || (a->kind == TyKind::Pack && !std::all_of(a->args.begin(), a->args.end(), known))))
     {
       reportCheck(written->token, "the argument for " + (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : "parameter " + std::to_string(at - first + 1)) +
-                                      " of " + impl.debugName(last.symbol) + " is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"));
+                                      " of " + impl.debugName(last.symbol) + " is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"),
+                  written);
       return;
     }
     const Ty* of = !p->isType && p->valueType && a && (a->kind == TyKind::Value || a->kind == TyKind::Pack) && !a->decl
@@ -8260,7 +8271,9 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(uint32_t token, const NamePa
   message += ") is ambiguous between " + candidates[0];
   for (size_t i = 1; i < candidates.size(); ++i)
     message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
-  impl.reportCheckerError(file, token, message);
+  // (Members of an instance made for a type that is not known, whose requires clauses all hold for now: Impl::requiresHolds.)
+  const bool follows = classSubst && std::any_of(classSubst->pairs.begin(), classSubst->pairs.end(), [&](const Subst::Pair& p) { return impl.holdsUnknown(p.type); });
+  impl.reportCheckerError(file, token, message, false, follows);
   return false;
 }
 
@@ -21772,9 +21785,9 @@ auto GlobalScope::Impl::Walker::checkSpecializationConstants(Decl* d, const Qual
     before.push_back(t ? t : types.unknown());
     if (!a || !param || param->isType || (t && t->isKnown()) || (!ownParams.pairs.empty() && impl.mentionsBound(a, ownParams)))
       continue; // (a type the compiler could not resolve has its own error)
-    impl.reportCheckerError(file, a->token, "the argument for " + (param->name == UINT32_MAX ? "parameter " + std::to_string(i + 1) : std::string(symbols.name(param->name))) +
-                                              " of this specialization of " + impl.debugName(name.last().symbol) + " is a constant the compiler could not evaluate" +
-                                              (why.empty() ? std::string() : " (" + why + ")"));
+    impl.reportCheckerError(CheckerError{file, a->token, "the argument for " + (param->name == UINT32_MAX ? "parameter " + std::to_string(i + 1) : std::string(symbols.name(param->name))) +
+                                                           " of this specialization of " + impl.debugName(name.last().symbol) + " is a constant the compiler could not evaluate" +
+                                                           (why.empty() ? std::string() : " (" + why + ")"), false, false, false, a});
   }
 }
 

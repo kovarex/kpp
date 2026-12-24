@@ -52,6 +52,19 @@
     // error in that function hides an unknown type's failure): what a remembered layout keeps, which each use judges
     // anew, as a failed global's or closure's use does, so that its lines do not depend on which function asked first
     bool lastFailureAsked = true;
+    // The failure that failAndGoOn judged last, and what came out: each layout that holds one that failed fails too, with its message, at the
+    // same node and for the same arguments, and is no new question. (followsUndeclared works out the type of the variable at the
+    // node, which for `S<100>::T d;`, whose type names itself without an end, takes 0.1 s, in each of 1,024 layouts.)
+    struct JudgedFailure
+    {
+      const Node* at = nullptr;
+      const ParsedFile* file = nullptr;
+      const Ty* classTy = nullptr;
+      std::vector<std::pair<Decl*, const Ty*>> args;
+      std::string message;
+      bool shown = false;
+    };
+    JudgedFailure judged;
     // An error that abandons what is being emitted (the function, layout or global it is in).
     // shown: false when the failure follows from a checker error: a name or a type the checker
     // reported as not declared (followsUndeclared), which the build fails with already.
@@ -79,4 +92,7 @@
     // Whether t (through references and pointers) is an undeclared type's placeholder class the
     // checker reported where it is written: what fails on it follows from that error.
     bool followsUndeclared(const Ty* t);
+    // Whether a failure at node at follows from a type name that the checker reported as not declared: message names a type made of
+    // it (`std::Vector<?>`: its placeholder class is printed as `?`), or at is an expression that holds one of such a type.
+    bool followsUndeclared(Node* at, const std::string& message);
 
