@@ -1,0 +1,61 @@
+// spec: [namespace.udecl] 1, [expr.type.conv] 1 — a using-declaration that names another one (`using lib::Range;` with lib's own `using detail::Range;`) stands for the entity at the end: `Range<i32>(n)`, `Plain{1, 2}`, `Number(n)`, a call of its functions or of an object, in a namespace, a block, a template and a class
+// found by Blender (Cycles' `using tbb::blocked_range;` of oneTBB's `using detail::d1::blocked_range;`): the construction took the using-declaration in between for a value of no type, so `parallel_for(blocked_range<usize>(0, n), body)` had "template arguments that could not be deduced"
+struct A { struct Nested { i32 x; Nested(i32 x) : x(x) {} }; };
+struct B : A { using A::Nested; };
+struct C : B { using B::Nested; i32 f() const { auto n = Nested(4); return n.x; } };
+namespace lib { namespace detail {
+template<typename V> class Range { public: Range(V b) : b(b) {} V b; };
+struct Plain { i32 a; i32 b; };
+using Number = i64;
+enum class Color { red, green };
+inline i32 twice(i32 x) { return x * 2; }
+inline i32 twice(f64 x) { return i32(x * 20); }
+struct Doubler { i32 operator()(i32 x) const { return x * 2; } };
+const Doubler doubler;
+}
+using detail::Range;
+using detail::Plain;
+using detail::Number;
+using detail::Color;
+using detail::twice;
+using detail::doubler;
+}
+i32 local(i32 n)
+{
+  using lib::Range;
+  using lib::Plain;
+  auto r = Range<i32>(n);
+  auto p = Plain{1, 2};
+  auto q = Range(n);
+  return r.b + p.a + p.b + q.b;
+}
+namespace c2 {
+using lib::Range;
+using lib::Plain;
+using lib::Number;
+using lib::Color;
+using lib::twice;
+using lib::doubler;
+i32 probe(i32 n)
+{
+  auto r = Range<i32>(n);
+  auto q = Range(n);
+  auto p = Plain{1, 2};
+  auto m = Number(n) + 1;
+  static_assert(sizeof(m) == 8);
+  auto c = Color(1);
+  return r.b + q.b + p.b + i32(m) + (c == Color::green ? 100 : 0) + twice(1) + twice(0.5) + doubler(3);
+}
+template<typename T> i32 inTemplate(T n)
+{
+  auto r = Range<T>(n);
+  auto q = Range(n);
+  auto c = Color(1);
+  return i32(r.b + q.b) + (c == Color::green ? 100 : 0) + i32(Number(n)) + doubler(3);
+}
+}
+i32 first() { std::println(C().f()); return 0; }
+i32 second() { std::println(local(5)); return 0; }
+i32 third() { std::println(c2::probe(5)); return 0; }
+i32 fourth() { std::println(c2::inTemplate(5)); return 0; }
+i32 main() { first(); second(); third(); fourth(); return 0; }
