@@ -483,6 +483,22 @@ auto GlobalScope::Impl::replaceableBefore(Scope* cls, Scope* in, int depth) -> b
   return false;
 }
 
+auto GlobalScope::Impl::reachedAsFound(const Ty* t, Scope* cls, Scope* in, int depth) -> bool
+{
+  if (cls == in)
+    return true;
+  if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
+    return false;
+  ensureBases(cls, depth);
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+  {
+    Scope* bs = bt && bt->kind == TyKind::Class && bt->decl ? classScopeOf(bt) : nullptr;
+    if (bs && std::find(cls->baseScopes.begin(), cls->baseScopes.end(), bs) != cls->baseScopes.end() && reachedAsFound(bt, bs, in, depth + 1))
+      return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth) -> void
 {
   if (!t || t->kind != TyKind::Class || !t->decl || depth > maxNestedLevels || types.isDependent(t))
@@ -493,7 +509,7 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   if (l.found != Found::No)
   {
     // Found in the class itself, in a base no specialisation can replace, or in the base t
-    // derives from as found: the static lookup is t's. A class nested in a template that has a
+    // derives from as found (reachedAsFound): the static lookup is t's. A class nested in a template that has a
     // specialisation can be replaced too, with it: `SelectIfImpl<C>::template Apply<T1, T2>` is
     // the primary's Apply for one C and SelectIfImpl<false>'s for another (until 2026-12-02 the
     // primary's member was every instance's, silently: `SelectIfCond<false, i32, f64>::which` 1).
@@ -503,7 +519,7 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
     Scope* in = l.foundIn;
     if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner)
       return;
-    if (!replaceableBefore(cls, in, depth + 1) && (!replaceableBySpecialisation(in->owner) || instantiationOfBase(t, cls, in, depth + 1)))
+    if (!replaceableBefore(cls, in, depth + 1) && (!replaceableBySpecialisation(in->owner) || reachedAsFound(t, cls, in, depth + 1)))
       return;
   }
   Lookup instead;
@@ -1366,7 +1382,7 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
     if (!spliceIfPack(a, args))
       args.push_back(a);
   Span<Decl*> params = alias->templateParams;
-  LocalStack own(alias);
+  LocalStack own = namesAround(alias);
   for (Decl* p : params)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   for (size_t i = 0; i < params.size(); ++i)
@@ -5555,7 +5571,7 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
       if (l.decl && l.decl->kind == NodeKind::UsingAliasDecl && !l.decl->templateParams.empty())
       {
         auto* alias = static_cast<UsingAliasDecl*>(l.decl);
-        LocalStack own(alias);
+        LocalStack own = namesAround(alias);
         for (Decl* p : alias->templateParams)
           own.push(static_cast<TemplateParamDecl*>(p)->name, p);
         return astNeedsArguments(alias->type, lexicalScopeOf(alias), &own, depth + 1);

@@ -6653,11 +6653,9 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   VariableDecl* f = layout.fields[i];
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1); });
-  LocalStack params(f);
+  LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  if (declaredInFunction(f)) // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
-    pushEnclosingLocals(f, params);
   TypeContext fctx{layout.decl->ownScope ? layout.decl->ownScope : lexicalScopeOf(f), &params, layout.subst.empty() ? nullptr : &layout.subst,
                    f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   // In a run, what the initializer makes are objects of the run, which a reference member refers to: until 2026-12-23
@@ -6683,11 +6681,9 @@ auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size
   const ConstPlace* const target = types.unqualified(at.type)->kind == TyKind::Class ? &at : nullptr;
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1, target); });
-  LocalStack params(f);
+  LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  if (declaredInFunction(f)) // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
-    pushEnclosingLocals(f, params);
   std::vector<ConstBinding> env;
   ConstBinding alias{constThisSymbol, ConstValue::unset(self.type)};
   alias.type = self.type;

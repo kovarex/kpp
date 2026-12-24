@@ -1,0 +1,44 @@
+// spec: `std::Conditional<C, A, B>::x`, and so of the library's other type traits, is the constant x of the class the trait gives: an enumerator, a static member, a nested class's, in an enumerator's value, an array's bound, a bit width, a template argument, a condition and a case
+// found by converting Blender: Eigen's matrix products, `std::conditional_t<...>::InnerStrideAtCompileTime` ("no constant the compiler could evaluate")
+// constants named through a type trait that the library declares
+struct Vec { typedef Vec Column; enum { stride = 3 }; enum class Kind { A, B = 6 }; static constexpr i32 size = 4; static constexpr i32 made() { return 5; } struct Deep { enum { at = 9 }; static constexpr i32 more = 10; }; using Part = u8; };
+struct Mat { enum { stride = 30 }; enum class Kind { A, B = 60 }; static constexpr i32 size = 40; static constexpr i32 made() { return 50; } struct Deep { enum { at = 90 }; static constexpr i32 more = 100; }; using Part = i64; };
+template<i32 N> struct Show { static constexpr i32 kind() { return N; } };
+template<bool B, typename T> struct Table
+{
+  enum { value = std::Conditional<B, T, Mat>::stride };
+  static constexpr i32 number = std::Conditional<B, T, Mat>::stride + std::Conditional<!B, T, Mat>::size;
+  static constexpr i32 deep = std::Conditional<B, T, Mat>::Deep::at + std::Conditional<!B, T, Mat>::Deep::more;
+  i32 row[std::Conditional<B, T, Mat>::size];
+  i32 bits : std::Conditional<B, T, Mat>::stride;
+};
+template<bool B, typename T> i32 inFunction()
+{
+  enum { value = std::Conditional<B, T, Mat>::stride };
+  constexpr i32 number = std::Conditional<B, T, Mat>::size + std::Conditional<B, T, Mat>::made() * 1000;
+  constexpr auto kind = std::Conditional<B, T, Mat>::Kind::B;
+  static_assert(std::Conditional<B, T, Mat>::stride == (B ? 3 : 30));
+  if constexpr (std::Conditional<B, T, Mat>::size == 4)
+    return Show<value>().kind() + number * 100 + i32(kind);
+  else
+    return -(Show<std::Conditional<B, T, Mat>::stride>().kind() + number * 100 + i32(kind));
+}
+template<typename T> std::EnableIf<std::Conditional<std::isConst<T>, Vec, Mat>::stride == 3, i32> pick() { return 1; }
+template<typename T> std::EnableIf<std::Conditional<std::isConst<T>, Vec, Mat>::stride == 30, i32> pick() { return 2; }
+template<typename T> i32 sized() { return i32(sizeof(typename std::Conditional<std::isConst<T>, Vec, Mat>::Part)) * 10 + i32(sizeof(typename std::Conditional<std::isConst<T>, Vec, Mat>::Deep)); }
+i32 plain()
+{
+  enum { value = std::Conditional<true, Vec, i32>::stride, other = std::Conditional<sizeof(i32) == 8, Vec, Mat>::size };
+  constexpr i32 trait = std::RemoveConst<const Vec>::stride + std::RemoveReference<Mat &>::stride + std::EnableIf<true, Vec>::size;
+  switch (i32(value) + 1)
+  {
+    case std::Conditional<true, Vec, i32>::size: return Show<value>().kind() + Show<other>().kind() * 100 + trait * 10000;
+    default: return 0;
+  }
+}
+i32 main()
+{
+  std::println(i32(Table<true, Vec>::value), " ", Table<true, Vec>::number, " ", Table<true, Vec>::deep, " ", sizeof(Table<true, Vec>));
+  std::println(i32(Table<false, Vec>::value), " ", Table<false, Vec>::number, " ", Table<false, Vec>::deep, " ", sizeof(Table<false, Vec>));
+  std::println(inFunction<true, Vec>(), " ", inFunction<false, Vec>(), " ", pick<const i32>(), " ", pick<i32>(), " ", sized<const i32>(), " ", sized<i32>(), " ", plain());
+}

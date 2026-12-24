@@ -115,6 +115,13 @@
   bool replaceableBefore(Scope* cls, Scope* in, int depth);
   // Whether a specialisation can stand in class d's place: it has one, or is nested in a class template that has.
   static bool replaceableBySpecialisation(const Decl* d);
+  // Whether t, an instance of class scope cls, reaches its base `in` through the very classes that the static lookup went
+  // through: a member found there is t's. A specialisation that stands in the place of one of them may hide it, and derive
+  // from `in` all the same: `template<typename T> struct Traits<const T> : Traits<T>` with `template<typename N> struct
+  // Traits<Turned<N>> : Traits<N>`, where Traits<const Turned<Block>> reaches the primary as Traits<Block>. Until 2026-12-23
+  // that was asked alone, so every member of Traits<const Turned<Block>> was Traits<Block>'s, silently (Eigen's blas_traits
+  // of a const transposed block; spec templates/member_hidden_by_a_partial_specialization_between_two_instances).
+  bool reachedAsFound(const Ty* t, Scope* cls, Scope* in, int depth);
   // The lookup of symbol in t's base instances (lookupThroughBaseInstances applied to each): the
   // first that has it, ambiguousWith set when another has another member of the name; false when
   // none does.
