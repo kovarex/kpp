@@ -4039,6 +4039,9 @@ static std::string privateCopyDifference(const std::vector<InstanceCopier::Block
         std::pair<uint32_t, uintptr_t> pa = place(kept, keptStarts, wordA), pb = place(typed, typedStarts, wordB);
         if (pa.first != UINT32_MAX && pa == pb)
           continue;
+        if (kept[i].node && NodeKind(a[0]) == NodeKind::ForConstexprStmt &&
+            a + at == reinterpret_cast<const unsigned char*>(&reinterpret_cast<const ForConstexprStmt*>(a)->elementBodies.data))
+          continue; // (copied in kept, made by the walk in typed)
         bool cachedType = isDecl && a + at == reinterpret_cast<const unsigned char*>(&reinterpret_cast<const Decl*>(a)->cachedType);
         if (cachedType && kept[i].inElementBody && wordA == 0)
           continue;
