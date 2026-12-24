@@ -664,9 +664,14 @@
       }
       sub.rootFile = activeSubst ? rootFile : current ? this->file : nullptr;
       sub.rootToken = activeSubst ? rootToken : current ? current->token : UINT32_MAX;
+      // (a member function of a class a function's body declares, a lambda's: what the templates around it and that body name.
+      // Until 2026-12-24 without the templates' parameters: "'T' is not declared" in such a class's `auto size() const { return
+      // i32(sizeof(T)); }`)
+      if (declaredInFunction(templ))
+        impl.pushEnclosingTemplateParams(templ->parent, sub.locals);
       for (Decl* p : templ->templateParams)
         sub.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
-      impl.pushEnclosingLocals(templ, sub.locals); // (a member function of a class a function's body declares, a lambda's)
+      impl.pushEnclosingLocals(templ, sub.locals);
       body(sub);
       local.instExprsTyped += local.exprsTyped;
       local.instExprsDependent += local.exprsDependent;
@@ -3028,6 +3033,10 @@
         return def;
       own.pairs.push_back({def->templateParams[i], t});
     }
+    // (in a class that an instance's body declares, the instance's arguments besides, as the class's check has them: until
+    // 2026-12-24 `requires { Num<total>::value; }` was false there, of a constant `total` of that body that T decides)
+    if (instanceSubstOf(def))
+      classSubst = withInstanceSubst(def, &classSubst);
     ResolveStats scratch;
     Walker w(*this, scratch, LocalStack(def), *def->file->tokens, def->file->text);
     for (Decl* p = def; p; p = p->parent)
@@ -3134,6 +3143,12 @@
     // namespace-scope `auto` variable initialized by a lambda has its own closure type wherever it
     // is asked for (computeDeclaredType).
     copier.keepClosures = s.empty();
+    // (in a class that an instance's body declares, the instance's arguments besides, as the walk of that body has them:
+    // `struct S { T at = T(4); };`, until 2026-12-23 no constant)
+    Subst around;
+    if (instanceSubstOf(key))
+      around = withInstanceSubst(key, &s);
+    const Subst* active = around.empty() ? s.empty() ? nullptr : &s : &around;
     Expr* copy = copier.expression(e);
     record->init = copy;
     ResolveStats scratch;
@@ -3145,11 +3160,11 @@
     if (key->kind == NodeKind::EnumeratorDecl)
       w.locals.enumeratorValuesOf = scope; // (`This` in a value: the class around, design.md 23c)
     w.scope = scope;
-    if (!s.empty())
-      w.activeSubst = &s;
+    if (active)
+      w.activeSubst = active;
     if (Decl* cls = enclosingClassDecl(w.scope))
-      w.thisType = types.pointer(s.empty() ? selfType(cls) : substitute(selfType(cls), s));
-    indexLambdaBodies(copy, scope, &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
+      w.thisType = types.pointer(active ? substitute(selfType(cls), *active) : selfType(cls));
+    indexLambdaBodies(copy, scope, active ? active : &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     w.walkExpr(copy);
     markBuilt(record->state);
     return copy;
