@@ -12699,15 +12699,28 @@ auto GlobalScope::Impl::Walker::bracedArgumentNamesNoType(BraceInitExpr* b, cons
   // A function argument's outermost braces name their type, whatever they reach: a constructor, an aggregate, `{}`
   // (design.md "Explicit by default", rule 1). Not for a parameter that is an InitializerList itself (`max({a, b, c})`) or an
   // array (`clear({v, v, v, v})` of a `const u32 (&)[4]`, whose type no expression names before braces; until 2026-12-22 an
-  // error without a fix) nor for a container's list (bracesBuildAContainer), nor inside braces, whose nested braces never
-  // name one.
+  // error without a fix), nor for a class that has no name (`struct { void* instance; } data;`, a member that a constructor
+  // initializes `data({nullptr})`: Blender's RuntimeBackup; until 2026-12-24 the fix wrote the parser's own name of it,
+  // `RuntimeBackup::__anona6f2a978_0{nullptr}`, which its file's path makes) nor for a container's list
+  // (bracesBuildAContainer), nor inside braces, whose nested braces never name one.
   if (!b || b->text || !to)
     return false; // (the checker's own list of `out << a << b`: no braces written)
   const Ty* t = types.unqualified(types.stripRef(to));
   if (!t || !t->isKnown() || Impl::mentionsUnknown(t) || types.isDependent(t) || t->kind == TyKind::Param || t->kind == TyKind::Pack ||
       t->kind == TyKind::DependentMember)
     return false; // (a template parameter is deduced from no list: another error; or each instance says)
-  return !impl.isInitializerList(t) && t->kind != TyKind::Array && !bracesBuildAContainer(b, t);
+  return !impl.isInitializerList(t) && t->kind != TyKind::Array && !(t->decl && withoutName(t->decl)) && !bracesBuildAContainer(b, t);
+}
+
+auto GlobalScope::Impl::Walker::withoutName(Decl* d) -> bool
+{
+  for (; d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl); d = d->parent)
+  {
+    const QualifiedName& n = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+    if (n.empty() || n.last().symbol == UINT32_MAX || symbols.name(n.last().symbol).substr(0, 6) == "__anon")
+      return true;
+  }
+  return false;
 }
 
 auto GlobalScope::Impl::Walker::bracesBuildAContainer(BraceInitExpr* b, const Ty* t) -> bool
@@ -12814,7 +12827,7 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
   if (!d || depth > 8 || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
     return {};
   const QualifiedName& n = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
-  if (n.empty() || n.last().symbol == UINT32_MAX || (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->lambda))
+  if (n.empty() || n.last().symbol == UINT32_MAX || (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->lambda) || withoutName(d))
     return {};
   if (d->flags & DF_Specialization)
   {

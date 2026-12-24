@@ -1,0 +1,46 @@
+// spec: A function argument's braces name their type, but for a class that has no name, `struct { void* instance; } data;`,
+// spec: which no code can write: `data({nullptr, n})` in a constructor, `take({5, 6})` for a `const decltype(place)&`.
+// found by: Blender's depsgraph (RuntimeBackup::id_data), 2026-12-24: the error's fix wrote the parser's own name of the
+// class, `RuntimeBackup::__anona6f2a978_0{nullptr}`, which kpp then knew only where the file had the same path.
+class Backup
+{
+public:
+  Backup(i32 n) : data({nullptr, n}), inner({n + 1}) {}
+
+  struct
+  {
+    void* instance;
+    i32 count;
+  } data;
+  struct
+  {
+    struct Named { i32 value; };
+    Named named;
+  } outer;
+  decltype(outer.named) inner;
+};
+
+struct
+{
+  i32 x = 1;
+  i32 y = 2;
+} place;
+
+void take(const decltype(place)& p) { std::println(p.x, " ", p.y); }
+
+template<typename T>
+i32 sum(const T& other, const decltype(place)& p) { return i32(other) + p.x + p.y; }
+
+i32 main()
+{
+  Backup b(7);
+  std::println(b.data.instance == nullptr, " ", b.data.count, " ", b.inner.value);
+  take(place);
+  take({5, 6});
+  take({});
+  std::println(sum(10, {3, 4}));
+  std::Vector<decltype(place)> places;
+  places.push_back({8, 9});
+  std::println(places[0].x, " ", places[0].y);
+  return 0;
+}
