@@ -1994,10 +1994,12 @@
               member = r->parent && r->parent->kind == NodeKind::ClassDecl &&
                        (r->kind == NodeKind::FunctionDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && isDataMember(r))) &&
                        !(r->flags & DF_Static);
-            else // unresolved, but spelled like a member, which no using-declaration in the function hides (OpenImageIO's
-                 // `using pvt::heapsize;` in ImageCacheImpl::heapsize(): until 2026-12-22 `this->heapsize(m_searchpath)`)
-              member = memberNames(owner).count(n->name.parts[0].symbol) != 0 &&
-                       !usingDeclaredInMemberBody(std::string(symbols.name(n->name.parts[0].symbol)), toks[n->token].offset);
+            else // (unresolved, but spelled like a member)
+              member = memberNames(owner).count(n->name.parts[0].symbol) != 0;
+            // (Not one that a using-declaration in the function hides: OpenImageIO's `using pvt::heapsize;` in
+            // ImageCacheImpl::heapsize(), until 2026-12-22 `this->heapsize(m_searchpath)`, and the library's, `using std::swap;`
+            // in a member swap, which the parse does not know.)
+            member = member && !usingDeclaredInMemberBody(std::string(symbols.name(n->name.parts[0].symbol)), toks[n->token].offset);
             // (A fixture's test body, now parsed as its helper's Run(): the fixture handling writes
             // `this->` there, by text.)
             if (member && !fixtureBodyAt(n->token) && !inStaticMemberBody)
