@@ -26,6 +26,14 @@
   // each of those, a pack's one (a Pack), then its own as a class template's instance has them (a pack's spliced), so
   // that Outer<i8, i16>::Inner<i32, i64> is Inner<[i8, i16], i32, i64> however it is named.
   static size_t enclosingArgCount(Decl* cls);
+  // Whether an instance of d, a class or an enumeration, has one argument for each of its parameters, a pack of them a Pack,
+  // where another's has the elements of its pack among the others: that of a template with a pack before its last parameter
+  // (`template<u32... Is, typename... Ts> struct Base<Seq<Is...>, Ts...>`: spliced, no one could tell where one pack ends), and
+  // a partial specialization's, as its match makes them. A member class's or enumeration's arguments are its class's, in the
+  // form that the class has them. substFor reads both.
+  static bool argumentPerParameter(Decl* d);
+  // The class around t, a class or an enumeration declared in a class: the instance of it that t's arguments name.
+  const Ty* enclosingInstance(const Ty* t, int depth);
 
   // The template parameters of the class that declares d, its member (effectiveParams): none of a namespace's declaration or a
   // lambda's call operator, whose code is the pattern's.
