@@ -1,0 +1,108 @@
+// spec: a default argument of an alias template is made from the arguments of its own use, also where the alias's type names the alias again (Alias<2> in Alias<3>, through a class between them): a type, a value, one made from another default, a member alias's from its class's argument, one before a pack, and one that the outer use writes
+// factorio: none; until 2026-12-24 the uses within had the outermost use's defaults, silently, in every kpp so far
+template<i32 N>
+struct Number
+{
+  static constexpr i32 value = N;
+};
+template<typename A, typename B>
+struct Two
+{
+  using First = A;
+  using Second = B;
+};
+
+template<i32 N>
+struct OfType;
+template<i32 N, typename T = Number<N>>
+using ByType = Two<typename OfType<N - 1>::Type, T>;
+template<i32 N>
+struct OfType
+{
+  using Type = ByType<N>;
+};
+template<>
+struct OfType<0>
+{
+  using Type = u8;
+};
+
+template<i32 N>
+struct OfValue;
+template<i32 N, i32 M = N * 10>
+using ByValue = Two<typename OfValue<N - 1>::Type, Number<M>>;
+template<i32 N>
+struct OfValue
+{
+  using Type = ByValue<N>;
+};
+template<>
+struct OfValue<0>
+{
+  using Type = u8;
+};
+
+template<i32 N>
+struct OfBoth;
+template<i32 N, i32 M = N * 10, i32 K = M + 1>
+using ByBoth = Two<typename OfBoth<N - 1>::Type, Number<M * 100 + K>>;
+template<i32 N>
+struct OfBoth
+{
+  using Type = ByBoth<N>;
+};
+template<>
+struct OfBoth<0>
+{
+  using Type = u8;
+};
+
+template<i32 N, typename T>
+struct OfMember;
+template<typename T>
+struct Holder
+{
+  template<i32 N, typename U = Number<N + i32(sizeof(T))>>
+  using With = Two<typename OfMember<N - 1, T>::Type, U>;
+};
+template<i32 N, typename T>
+struct OfMember
+{
+  using Type = typename Holder<T>::template With<N>;
+};
+template<typename T>
+struct OfMember<0, T>
+{
+  using Type = T;
+};
+
+template<i32 N>
+struct OfPack;
+template<i32 N, typename T = Number<N>, typename... Rest>
+using BeforePack = Two<typename OfPack<N - 1>::Type, Number<T::value * 10 + i32(sizeof...(Rest))>>;
+template<i32 N>
+struct OfPack
+{
+  using Type = BeforePack<N>;
+};
+template<>
+struct OfPack<0>
+{
+  using Type = u8;
+};
+
+template<typename X>
+void print()
+{
+  std::println(i32(X::Second::value), " ", i32(X::First::Second::value), " ", i32(X::First::First::Second::value));
+}
+i32 main()
+{
+  print<typename OfType<3>::Type>();
+  print<typename OfValue<3>::Type>();
+  print<ByValue<3, 7>>();
+  print<typename OfBoth<3>::Type>();
+  print<typename OfMember<3, i16>::Type>();
+  print<BeforePack<3, Number<9>, i16, i32>>();
+  return 0;
+}

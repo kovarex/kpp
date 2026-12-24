@@ -651,12 +651,16 @@ namespace resolver_detail
     // The arguments of the code around, behind these, which hide those of their own parameters: in S<4>, `typename S<N - 1>::T`
     // binds N to 3 alone. (Until 2026-12-24 the hidden ones were kept too, 3 and 4, then 2, 3 and 4 for the next: no two
     // instances asked for one's member with the same arguments, so each had the whole chain below it computed again.)
-    void addAround(const Subst* around)
+    // own: the parameters of the template that these are the arguments of, some of which have none yet: what the code around has
+    // for them is another use's of the template (Alias<N - 1>'s defaulted argument, named in the type of Alias<N>).
+    void addAround(const Subst* around, Span<Decl*> own = {})
     {
-      if (around)
-        for (const Pair& p : around->pairs)
-          if (!find(p.param))
-            pairs.push_back(p);
+      if (!around)
+        return;
+      for (const Pair& p : around->pairs)
+        if (std::none_of(pairs.begin(), pairs.end(), [&](const Pair& mine) { return mine.param == p.param; }) &&
+            std::find(own.begin(), own.end(), p.param) == own.end())
+          pairs.push_back(p);
     }
 
     InlineVector<Pair, 4> pairs;
