@@ -215,29 +215,29 @@ auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::
 
 auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
 {
+  derived = types.unqualified(types.stripRef(derived));
+  base = types.unqualified(types.stripRef(base));
   // A lambda's closure type as a base (`template<class F> struct Holder : private F`): its class has no scope of bases,
   // so the bases as types.
-  if (const Ty* b = types.unqualified(types.stripRef(base)); b->kind == TyKind::Lambda)
-  {
-    const Ty* d = types.unqualified(types.stripRef(derived));
-    return d->kind == TyKind::Class && !types.isDependent(d) && derivesFrom(d, b);
-  }
-  if (isBaseScope(classScopeOf(base), classScopeOf(derived)))
+  if (base->kind == TyKind::Lambda)
+    return derived->kind == TyKind::Class && !types.isDependent(derived) && derivesFrom(derived, base);
+  Scope* in = classScopeOf(base), *cls = classScopeOf(derived);
+  // The scopes link a class template by the bases of its primary, whatever specialization of it a base is (`struct Far :
+  // Impl<i32, bool>` beside `Impl<A, bool>`): with one on the way the bases as types say it (where the arguments are known).
+  auto told = [&](const Ty* t) { return !types.isDependent(t) && t->decl && (!t->args.empty() || (t->decl->templateParams.empty() && outsideTemplates(t->decl))); };
+  const bool linked = isBaseScope(in, cls);
+  if (linked && !(told(base) && told(derived) && (replaceableBySpecialisation(in->owner) || replaceableBefore(cls, in, 0))))
   {
     // The scopes link a class template's instances as one: `IsPtr<int> : Constant<bool, false>`
     // derives from no Constant<bool, true>. An instance is a base only as one the bases make
     // (when they can be told).
-    const Ty* b = types.unqualified(types.stripRef(base));
-    const Ty* d = types.unqualified(types.stripRef(derived));
-    if (b->kind != TyKind::Class || b->args.empty() || !b->decl || !b->decl->ownScope || types.isDependent(b) || types.isDependent(d))
+    if (base->kind != TyKind::Class || base->args.empty() || !base->decl || !base->decl->ownScope || types.isDependent(base) || types.isDependent(derived))
       return true;
-    if (derivesFromInstance(d, classScopeOf(d), b, 0))
+    if (derivesFromInstance(derived, cls, base, 0))
       return true;
-    const Ty* actual = instantiationOfBase(d, classScopeOf(d), b->decl->ownScope, 0);
+    const Ty* actual = instantiationOfBase(derived, cls, base->decl->ownScope, 0);
     return !actual || !actual->isKnown() || types.isDependent(actual) || mentionsUnknown(actual);
   }
-  derived = types.unqualified(types.stripRef(derived));
-  base = types.unqualified(types.stripRef(base));
   // (the class itself, or its template where the arguments are not known; another instance of its template may be a base:
   // derivesFrom)
   if (derived == base || (derived->decl == base->decl && (derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base))))
@@ -245,7 +245,7 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   // An instantiation, or a class whose chain of bases, as the scopes link them (without
   // arguments), loses one (`class UtilitySprite : public UtilitySpriteInstance<Sprite>` with
   // `template<class T> class UtilitySpriteInstance : public T`): the bases as types.
-  return (!derived->args.empty() || hasUnlinkedBase(classScopeOf(derived))) && derivesFrom(derived, base);
+  return (linked || !derived->args.empty() || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
 }
 
 auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
@@ -256,7 +256,7 @@ auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
   if (cls->baseScopes.size() < cls->baseTypes.size())
     return true;
   for (Scope* b : cls->baseScopes)
-    if (hasUnlinkedBase(b, depth + 1))
+    if (replaceableBySpecialisation(b->owner) || hasUnlinkedBase(b, depth + 1))
       return true;
   return false;
 }
@@ -283,7 +283,7 @@ auto GlobalScope::Impl::classScopeOf(const Ty* t) -> Scope*
   return scopeOfEntry(e, 0);
 }
 
-auto GlobalScope::Impl::enumWithConstructors(const Ty* t) -> EnumDecl*
+auto GlobalScope::Impl::enumWithMembers(const Ty* t) -> EnumDecl*
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!t || t->kind != TyKind::Enum || !t->decl)
@@ -297,9 +297,34 @@ auto GlobalScope::Impl::enumWithConstructors(const Ty* t) -> EnumDecl*
   }
   if (!def || def->kind != NodeKind::EnumDecl || !(static_cast<EnumDecl*>(def)->isKpp || static_cast<EnumDecl*>(def)->isExplicitType))
     return nullptr;
-  for (Decl* m : static_cast<EnumDecl*>(def)->members)
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
-      return static_cast<EnumDecl*>(def);
+  return static_cast<EnumDecl*>(def);
+}
+
+auto GlobalScope::Impl::enumWithConstructors(const Ty* t) -> EnumDecl*
+{
+  EnumDecl* def = enumWithMembers(t);
+  if (def)
+    for (Decl* m : def->members)
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+        return def;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::enumConversion(const Ty* from, const Ty* to, bool direct) -> FunctionDecl*
+{
+  EnumDecl* def = types.isDependent(from) ? nullptr : enumWithMembers(from);
+  if (!def || !to)
+    return nullptr;
+  const Ty* want = types.unqualified(types.stripRef(to));
+  const Subst own = substFor(types.unqualified(types.stripRef(from)));
+  for (Decl* m : def->members)
+  {
+    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || (!direct && !(m->flags & DF_Implicit)))
+      continue;
+    const Ty* ft = declaredTypeOf(m, own.empty() ? nullptr : &own, 0);
+    if (ft && ft->kind == TyKind::Function && ft->inner && types.unqualified(types.stripRef(ft->inner)) == want)
+      return static_cast<FunctionDecl*>(m);
+  }
   return nullptr;
 }
 
@@ -743,6 +768,416 @@ auto GlobalScope::Impl::referenceFrom(const Ty* reference, const Ty* given, bool
   else if (!(reference->kind == TyKind::RRef && chosen(ConversionKind::ToValue, direct, true)))
     chosen(ConversionKind::ToType, direct);
   return from;
+}
+
+bool GlobalScope::Impl::bindsTemporary(const Ty* reference)
+{
+  return reference->kind == TyKind::RRef || (isConstObject(reference->inner) && !isVolatileObject(reference->inner));
+}
+
+auto GlobalScope::Impl::bindingFault(const Ty* reference, const Ty* given, bool direct) -> GlobalScope::BindingFault
+{
+  using Fault = GlobalScope::BindingFault;
+  if (!reference || !reference->isReference() || !reference->inner || !reference->isKnown() || !given || !given->isKnown() || given->kind == TyKind::Pack)
+    return Fault::None;
+  const Ty* bound = reference->inner;
+  const Ty* object = types.stripRef(given);
+  // (most of them: an lvalue of the very type, or a `const T&` of a T)
+  if (given == reference || (reference->kind == TyKind::LRef && bound == types.qualified(object, true, false) && !isVolatileObject(bound)))
+    return Fault::None;
+  if (types.isDependent(reference) || types.isDependent(given) || mentionsUnknown(reference) || mentionsUnknown(given))
+    return Fault::None;
+  if (object->kind == TyKind::Void || (bound->kind == TyKind::Function && object->kind == TyKind::Function))
+    return Fault::None; // (no value at all; a function, an lvalue that both kinds of reference bind, by the type of a pointer to it)
+  const bool lvalueAlone = !bindsTemporary(reference);
+  if (object->isBraceList())
+  {
+    const Ty* element = boundListElement(object, reference);
+    return element ? bindingFault(reference, element, direct) : lvalueAlone ? Fault::Value : Fault::None;
+  }
+  const bool lvalue = given->kind == TyKind::LRef;
+  const bool ofClass = object->kind == TyKind::Class;
+  const bool toBase = ofClass && classOrClosure(bound) && isBaseClass(types.unqualified(bound), types.unqualified(object));
+  if (toBase || types.similar(object, bound))
+  {
+    // (a value that is no object of a class and no array has no const: [expr.type] 2)
+    if (given->isReference() || ofClass || object->kind == TyKind::Lambda || object->kind == TyKind::Array)
+    {
+      if (isConstObject(object) && !isConstObject(bound))
+        return Fault::Const;
+      if (isVolatileObject(object) && !isVolatileObject(bound))
+        return Fault::Volatile;
+    }
+    if (reference->kind == TyKind::RRef)
+      return lvalue ? Fault::Lvalue : Fault::None;
+    if (!lvalueAlone)
+      return Fault::None;
+    return !lvalue ? Fault::Value : toBase || types.referenceCompatible(object, bound) ? Fault::None : Fault::OtherType;
+  }
+  // Of another type: what a conversion function refers to, else a temporary, of which none is an array.
+  const bool temporary = !lvalueAlone && bound->kind != TyKind::Array;
+  const bool converted = ofClass && reference->kind == TyKind::RRef && bound->kind == TyKind::Class;
+  if (temporary && !converted)
+    return Fault::None;
+  if (ofClass && referenceFrom(reference, given, direct).by != GlobalScope::ObjectFrom::By::Nothing)
+    return Fault::None;
+  if (!temporary)
+    return lvalue || !lvalueAlone ? Fault::OtherType : Fault::Value;
+  // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no more than
+  // one named, [dcl.init.ref] 5.4.1; nor the const object that an `operator const Label()` gives)
+  const Ty* result = conversionResult(bound, given);
+  return !result ? Fault::None : result->kind == TyKind::LRef ? Fault::Lvalue : types.stripRef(result)->isConst && !bound->isConst ? Fault::Const : Fault::None;
+}
+
+auto GlobalScope::Impl::conversionResult(const Ty* t, const Ty* given) -> const Ty*
+{
+  const GlobalScope::ObjectFrom from = objectFrom(types.unqualified(t), given, true);
+  return from.by == GlobalScope::ObjectFrom::By::Conversion ? from.result : nullptr;
+}
+
+auto GlobalScope::Impl::castFault(const Ty* reference, const Ty* given, const Expr* cast) -> GlobalScope::BindingFault
+{
+  using Fault = GlobalScope::BindingFault;
+  if (!reference || !reference->isReference() || !reference->inner || !given || !given->isKnown() || !reference->isKnown() || types.isDependent(reference) ||
+      types.isDependent(given))
+    return Fault::None;
+  const Ty* bound = types.unqualified(reference->inner);
+  const Ty* object = types.unqualified(types.stripRef(given));
+  if (object->isBraceList() || object->kind == TyKind::Void)
+    return Fault::None;
+  const bool lvalue = given->kind == TyKind::LRef;
+  const std::optional<Kw> named = cast->kind == NodeKind::NamedCastExpr ? std::optional<Kw>(static_cast<const NamedCastExpr*>(cast)->castKind) : std::nullopt;
+  // A static_cast makes a temporary only as an initialization does ([expr.static.cast] 4). Where a cast in parentheses makes none it names
+  // the bytes of the object ([expr.cast] 4), which a value and a closure do not have.
+  if (named == Kw::static_cast_ && bindsTemporary(reference) && bound->isScalar() && !castNeeded(given, bound, false).empty())
+    return Fault::Value;
+  if (!named && castNamesBytes(reference, given))
+  {
+    if (bindsTemporary(reference) && (lambdaOf(object) || (bound->isScalar() && !given->isReference())))
+      return Fault::Value;
+    if (given->isReference() && !castReadsObject(reference, given))
+      return Fault::OtherType;
+  }
+  if (object->kind == TyKind::Function)
+    return Fault::None;
+  if (named == Kw::const_cast_ && !types.similar(object, bound))
+    return Fault::OtherType;
+  if (named == Kw::const_cast_ || named == Kw::dynamic_cast_)
+    return (reference->kind == TyKind::LRef && !lvalue) || (named == Kw::const_cast_ && !given->isReference() && object->isScalar()) ? Fault::Value : Fault::None;
+  if (given->isReference() && named != Kw::static_cast_)
+    return Fault::None;
+  if (named == Kw::reinterpret_cast_)
+    return Fault::Value;
+  if (classOrClosure(object) && bound->kind == TyKind::Class && object != bound && isBaseClass(object, bound))
+    return reference->kind == TyKind::LRef && !lvalue ? Fault::Value : Fault::None;
+  const Fault fault = bindingFault(reference, given, true);
+  const bool toBase = object->kind == TyKind::Class && classOrClosure(bound) && isBaseClass(bound, object);
+  if (fault == Fault::Lvalue && (toBase || types.referenceCompatible(types.stripRef(given), reference->inner)))
+    return Fault::None;
+  if (fault != Fault::None || object->kind != TyKind::Class || toBase || object == bound || mentionsUnknown(reference) || mentionsUnknown(given))
+    return fault;
+  // (a typed union is made of an alternative's value too, an enumeration by a constructor of its own)
+  if (ClassDecl* def = bound->kind == TyKind::Class ? classDefinition(bound) : nullptr; (def && def->isTypedUnion) || enumWithConstructors(bound))
+    return Fault::None;
+  return referenceFrom(reference, given, true).by == GlobalScope::ObjectFrom::By::Nothing ? Fault::OtherType : Fault::None;
+}
+
+auto GlobalScope::Impl::elementIsOwnerRead(const Ty* element, const Ty* variable) -> bool
+{
+  if (!element || variable->kind != TyKind::LRef)
+    return false;
+  const Ty* read = types.unqualified(types.stripRef(variable));
+  const Ty* held = types.unqualified(types.stripRef(element));
+  if (read == held || read->kind != TyKind::Class || held->kind != TyKind::Class || read->decl != held->decl || read->args.empty() || held->args.empty() ||
+      read->decl != libraryDecl("UniquePtr", NodeKind::ClassDecl))
+    return false;
+  // (the default deleter alone: another deleter's object is the program's, of a layout of its own)
+  auto deletedByDefault = [&](const Ty* owner)
+  {
+    if (owner->args.size() == 1)
+      return true;
+    const Ty* deleter = owner->args[1];
+    return deleter->kind == TyKind::Class && deleter->decl == libraryDecl("DefaultDelete", NodeKind::ClassDecl) && deleter->args.size() == 1 &&
+           deleter->args[0] == owner->args[0];
+  };
+  const Ty* constant = read->args[0], *item = held->args[0];
+  return constant->isConst && !item->isConst && !constant->isVolatile && !item->isVolatile && types.unqualified(constant) == item &&
+         deletedByDefault(read) && deletedByDefault(held);
+}
+
+auto GlobalScope::Impl::castNamesBytes(const Ty* reference, const Ty* given) -> bool
+{
+  const Ty* bound = types.unqualified(reference->inner);
+  const Ty* object = types.unqualified(types.stripRef(given));
+  if (types.similar(object, bound) || bound->kind == TyKind::Function || object->isBraceList())
+    return false;
+  if (classOrClosure(object) && classOrClosure(bound) && (isBaseClass(bound, object) || isBaseClass(object, bound)))
+    return false;
+  if (object->kind == TyKind::Class)
+    return referenceFrom(reference, given, true).by == GlobalScope::ObjectFrom::By::Nothing;
+  if (!bindsTemporary(reference))
+    return true;
+  if (bound->kind == TyKind::Class)
+  {
+    ClassDecl* def = classDefinition(bound);
+    return !(def && def->isTypedUnion) && conversionRank(given, bound, 0) >= NotViable;
+  }
+  if (!bound->isScalar())
+    return true;
+  // `(Base* const&)constDerived`: a static_cast to const Base*, and then a const_cast
+  const Ty* from = types.decay(given);
+  if (const Ty* a = from->inner, *b = bound->inner; from->kind == bound->kind && a && b && (bound->kind == TyKind::Pointer || bound->kind == TyKind::MemberPointer))
+  {
+    const Ty* to = types.qualified(types.unqualified(b), a->isConst || b->isConst, a->isVolatile || b->isVolatile);
+    bound = bound->kind == TyKind::Pointer ? types.pointer(to) : types.memberPointer(to, bound->args.empty() ? nullptr : bound->args[0]);
+  }
+  return !castNeeded(given, bound, false).empty();
+}
+
+auto GlobalScope::Impl::castReadsObject(const Ty* reference, const Ty* given) -> bool
+{
+  const Ty* bound = types.unqualified(reference->inner);
+  const Ty* object = types.unqualified(types.stripRef(given));
+  if (!bindsTemporary(reference))
+    return true;
+  if (bound->kind == TyKind::Class)
+    return object->kind == TyKind::Class || classOrClosure(object) || !classDefinition(bound) || objectFrom(bound, given, false).by == GlobalScope::ObjectFrom::By::Nothing;
+  if (!bound->isScalar() || !object->isScalar())
+    return true;
+  auto isBool = [&](const Ty* t) { return t->kind == TyKind::Bool || (t->kind == TyKind::Enum && declaredUnderlying(t) && declaredUnderlying(t)->kind == TyKind::Bool); };
+  if (isBool(bound) && !isBool(object))
+    return false;
+  const std::optional<int64_t> read = constSizeOf(bound, 0), there = constSizeOf(object, 0);
+  return !read || !there || *read <= *there;
+}
+
+auto GlobalScope::Impl::bindingFaultText(GlobalScope::BindingFault fault, std::string_view what, const Ty* reference, const Ty* given) -> std::string
+{
+  using Fault = GlobalScope::BindingFault;
+  const Ty* bound = types.stripRef(reference);
+  const Ty* object = types.stripRef(given);
+  if (const Ty* element = object->isBraceList() ? boundListElement(object, reference) : nullptr)
+    return bindingFaultText(fault, what, reference, element);
+  const std::string text = std::string(what) + " (" + types.toString(reference, &symbols) + ") is bound to ";
+  std::string type = types.toString(object, &symbols);
+  if ((fault == Fault::Const || fault == Fault::Lvalue) && object->kind == TyKind::Class && bound->kind == TyKind::Class && !types.similar(object, bound) &&
+      !isBaseClass(types.unqualified(bound), types.unqualified(object)))
+    if (const Ty* result = conversionResult(bound, given))
+      type = "a " + types.toString(result, &symbols) + ", what a conversion function of " + type + " gives";
+  switch (fault)
+  {
+    case Fault::Const:
+      return text + "a const object (" + type + "): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)";
+    case Fault::Volatile:
+      return text + "a volatile object (" + type +
+             "): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)";
+    case Fault::Value:
+      return text + "a value (" + (object->isBraceList() ? std::string("the temporary that a list makes") : types.toString(types.unqualified(object), &symbols)) +
+             "), no lvalue: a " + (isConstObject(bound) ? "volatile" : "non-const") + " reference binds an object, never a temporary ([dcl.init.ref] 5)";
+    case Fault::Lvalue:
+      return text + "an lvalue (" + type +
+             "): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)";
+    case Fault::OtherType:
+      return text + "an object of another type (" + type + "): " +
+             (bound->kind == TyKind::Array ? "a reference to an array binds an array of its own type and length"
+                                           : "a non-const reference binds an object of its own type, never one converted to it") +
+             " ([dcl.init.ref] 5)";
+    case Fault::None:
+      break;
+  }
+  return std::string();
+}
+
+auto GlobalScope::Impl::castFaultText(GlobalScope::BindingFault fault, const Expr* cast, const Ty* reference, const Ty* given) -> std::string
+{
+  using Fault = GlobalScope::BindingFault;
+  const Kw named = cast->kind == NodeKind::NamedCastExpr ? static_cast<const NamedCastExpr*>(cast)->castKind : Kw::static_cast_;
+  const bool style = cast->kind != NodeKind::NamedCastExpr;
+  const Ty* bound = types.stripRef(reference);
+  const Ty* object = types.stripRef(given);
+  if (named == Kw::static_cast_ && fault == Fault::Value && bindsTemporary(reference))
+    return style ? "a cast to " + types.toString(reference, &symbols) + " of a value, whose bytes no reference names ([expr.cast] 4): " +
+                     castNeeded(given, reference->inner, false)
+                 : "a static_cast to " + types.toString(reference, &symbols) + " initializes the reference, as an equals sign does ([expr.static.cast] 4): " +
+                     castNeeded(given, reference->inner, false);
+  if (style && fault == Fault::OtherType && bindsTemporary(reference))
+  {
+    const std::string to = types.toString(types.unqualified(bound), &symbols);
+    const std::optional<int64_t> read = constSizeOf(bound, 0), there = constSizeOf(object, 0);
+    std::string why = ", since it does not convert to " + to + " without a cast";
+    if (types.unqualified(bound)->kind == TyKind::Class)
+      why = ", since the constructor of " + to + " that takes one is not marked implicit";
+    else if (read && there && *read > *there)
+      why = ", " + std::to_string(*read) + " where it has " + std::to_string(*there) + why;
+    else
+      why = ", which are no bool's" + why;
+    return "a cast to " + types.toString(reference, &symbols) + " of an object of type " + types.toString(object, &symbols) + " names its bytes ([expr.cast] 4)" + why +
+           ": a cast to " + to + " makes one of its value, a reinterpret_cast names the bytes";
+  }
+  if (named == Kw::static_cast_)
+    return bindingFaultText(fault, style ? "a cast" : "a static_cast", reference, given);
+  const bool ofConst = named == Kw::const_cast_;
+  const std::string text = std::string(ofConst ? "a const_cast" : named == Kw::reinterpret_cast_ ? "a reinterpret_cast" : "a dynamic_cast") + " to " +
+                           types.toString(reference, &symbols) + " of ";
+  const std::string type = types.toString(object, &symbols);
+  if (fault == Fault::OtherType)
+    return text + "an object of another type (" + type + "): it changes a type's const and volatile alone ([expr.const.cast] 3)";
+  return text + "a value (" + type + "): it names an object that is there, never a temporary (" +
+         (ofConst ? "[expr.const.cast] 4" : named == Kw::reinterpret_cast_ ? "[expr.reinterpret.cast] 11" : "[expr.dynamic.cast] 2") + ")";
+}
+
+// Whether t is an explicit type (`using ItemIndex = explicit u16;`, design.md 33).
+static bool isExplicitType(const Ty* t)
+{
+  return t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(t->decl)->isExplicitType;
+}
+
+auto GlobalScope::Impl::implicitConversionOfExplicitType(const Ty* t) -> const Ty*
+{
+  EnumDecl* e = enumWithMembers(t);
+  if (!e || !e->isExplicitType)
+    return nullptr;
+  const Ty* found = nullptr;
+  for (Decl* m : e->members)
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion) && (m->flags & DF_Implicit))
+    {
+      const Ty* function = declaredTypeOf(m, nullptr, 0);
+      if (!function || function->kind != TyKind::Function || !function->inner)
+        continue;
+      const Ty* target = types.unqualified(types.stripRef(function->inner));
+      if (found && found != target)
+        return nullptr; // (two: no one conversion)
+      found = target;
+    }
+  return found;
+}
+
+auto GlobalScope::Impl::enumOperatorRefused(P op, const Ty* left, const Ty* right) -> std::string
+{
+  auto known = [&](const Ty* t) { return t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t); };
+  if (!left || !known(left) || (right && !known(right)))
+    return {};
+  const Ty* l = types.unqualified(types.stripRef(left)), *r = right ? types.unqualified(types.stripRef(right)) : nullptr;
+  if (l->kind != TyKind::Enum && (!r || r->kind != TyKind::Enum))
+    return {};
+  auto enumClass = [](const Ty* t) { return t && t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(t->decl)->isClass; };
+  auto name = [&](const Ty* t) { return types.toString(t, &symbols); };
+  const Ty* own = isExplicitType(l) ? l : r && isExplicitType(r) ? r : nullptr;
+  const std::string spelling(punctuatorSpelling(op));
+  const char* const byCast = "): an enum class converts to a number only by a cast";
+  switch (op)
+  {
+    case P::Bang: case P::AndAnd: case P::OrOr:
+      if (std::string needed = castNeeded(l, types.boolType(), true); !needed.empty() || !r)
+        return needed;
+      return castNeeded(r, types.boolType(), true);
+    case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
+      if (!r || l == r || (own && (implicitConversionOfExplicitType(l) || implicitConversionOfExplicitType(r))))
+        return {};
+      if (own)
+        return "a comparison of " + name(l) + " and " + name(r) + ": an explicit type compares with its own type only; convert the other by a cast";
+      return enumClass(l) || enumClass(r) ? "a comparison of a value of an enum class with another type (" + name(l) + " and " + name(r) + byCast : std::string();
+    case P::Star: case P::Amp:
+      if (!r)
+        return {}; // (`*pointer`, `&object`)
+      break;
+    case P::Plus: case P::Minus: case P::Slash: case P::Percent: case P::Pipe: case P::Caret: case P::Shl: case P::Shr: case P::Tilde: case P::PlusPlus: case P::MinusMinus:
+      break;
+    default:
+      return {};
+  }
+  if (const Ty* u = own ? declaredUnderlying(own) : nullptr; u && u->kind == TyKind::Bool)
+    return spelling + " on an explicit bool (" + name(own) + "): it has no arithmetic, only !, &&, || and comparisons";
+  if (own && (op == P::Shl || op == P::Shr))
+    return r->kind == TyKind::Int || r->kind == TyKind::Char
+             ? std::string()
+             : spelling + " of " + name(l) + " and " + name(r) + ": a shift is by an integer; convert the count by a cast";
+  if (own)
+    return !r || l == r ? std::string()
+                        : spelling + " of " + name(l) + " and " + name(r) + ": an explicit type's arithmetic is with its own type only; convert the other by a cast";
+  if (enumClass(l) || enumClass(r))
+    return spelling + " on a value of an enum class (" + name(l) + (r ? " " + spelling + " " + name(r) : std::string()) + byCast;
+  if (op == P::PlusPlus || op == P::MinusMinus)
+    return castNeeded(types.usualArithmetic(l, types.intType()), l, false); // (`++plain` is `plain = plain + 1`)
+  return {};
+}
+
+auto GlobalScope::Impl::castNeeded(const Ty* given, const Ty* to, bool direct) -> std::string
+{
+  if (!given || !to || !given->isKnown() || !to->isKnown())
+    return {};
+  const Ty* from = types.decay(given);
+  const Ty* t = types.unqualified(types.stripRef(to));
+  if (from == t || !t->isScalar() || types.isDependent(from) || types.isDependent(t) || mentionsUnknown(from) || mentionsUnknown(t))
+    return {};
+  if (lambdaOf(from) && !enumWithConstructors(t))
+    return closureCastNeeded(from, t);
+  if (!from->isScalar() || conversionRank(from, t, 0, false) < NotViable || enumWithConstructors(t) || enumConversion(from, t, direct))
+    return {};
+  auto number = [](const Ty* x) { return x->isArithmetic() || x->kind == TyKind::Enum; };
+  const bool numbers = number(from) && number(t);
+  if (direct && t->kind == TyKind::Bool && (from->kind == TyKind::Nullptr || (isExplicitType(from) && declaredUnderlying(from) && declaredUnderlying(from)->kind == TyKind::Bool)))
+    return {};
+  const std::string source = types.toString(from, &symbols), target = types.toString(t, &symbols);
+  if (numbers && t->kind == TyKind::Enum)
+    return "a value of type " + source + " does not convert to the " + (isExplicitType(t) ? "explicit type " : "enumeration ") + target + " without a cast";
+  if (numbers)
+    return std::string("a value of the ") + (isExplicitType(from) ? "explicit type " : "enum class ") + source + " does not convert to " + target + " without a cast";
+  if (from->kind == TyKind::MemberPointer)
+    return memberPointerCastNeeded(from, t);
+  // (a number with a fraction, a std::nullptr_t and a pointer to a member are made of an address or a number by no cast either)
+  const bool cast = from->kind != TyKind::Float && t->kind != TyKind::Float && t->kind != TyKind::Nullptr && t->kind != TyKind::MemberPointer;
+  const std::string converts = " does not convert to " + target + (cast ? " without a cast" : "");
+  if (from->kind == TyKind::Pointer)
+    return "a pointer (" + source + ")" + converts + (number(t) ? ": a pointer converts to bool and to other pointers only" : "");
+  if (from->kind == TyKind::Nullptr)
+    return "nullptr" + converts;
+  if (from->kind == TyKind::Bool)
+    return "a bool" + converts;
+  return (from->kind == TyKind::Int || from->kind == TyKind::Char ? "an integer (" + source + ")" : "a value of type " + source) + converts;
+}
+
+auto GlobalScope::Impl::closureCastNeeded(const Ty* closure, const Ty* to) -> std::string
+{
+  const Ty* function = to->kind == TyKind::Pointer ? types.unqualified(to->inner) : nullptr;
+  if (!function || function->kind != TyKind::Function)
+    return "a lambda does not convert to " + types.toString(to, &symbols) + ": without captures it converts to a pointer to its function, and to nothing else";
+  // (whether its operator is noexcept is known where it is an instance's: code generation asks)
+  const Ty* own = types.withNoexcept(function, false);
+  if (conversionRank(closure, types.pointer(own), 0, false) < NotViable)
+    return {};
+  if (!hasFunctionPointerConversion(closure))
+    return "a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function: only a lambda with nothing in "
+           "its brackets converts to one, as in C++ ([expr.prim.lambda.closure] 8)";
+  return "a lambda converts only to a pointer to its own function, " + types.toString(types.function(closure->inner, closure->args, closure->variadic), &symbols) +
+         "*, not to " + types.toString(own, &symbols) + "* ([expr.prim.lambda.closure] 8)";
+}
+
+auto GlobalScope::Impl::memberPointerCastNeeded(const Ty* from, const Ty* to) -> std::string
+{
+  const Ty* f = types.unqualified(from->inner);
+  const Ty* t = to->kind == TyKind::MemberPointer ? types.unqualified(to->inner) : nullptr;
+  const bool function = f->kind == TyKind::Function;
+  const std::string text = std::string("a pointer to a member") + (function ? " function" : "") + " (" + types.toString(from, &symbols) + ") does not convert to " +
+                           types.toString(to, &symbols);
+  if (!t)
+    return text; // (nor by a cast)
+  if (function && t->kind == TyKind::Function)
+  {
+    if (t->isNoexcept() && !f->isNoexcept())
+      return text + " without a cast: noexcept goes, it does not come";
+    if (t->memberQualifiers() != f->memberQualifiers())
+      return text + " without a cast: their const, volatile and & differ";
+    bool same = f->inner == t->inner && f->variadic == t->variadic && f->args.size() == t->args.size();
+    for (size_t i = 0; same && i < f->args.size(); ++i)
+      same = f->args[i] == t->args[i];
+    if (!same)
+      return text + " without a cast: their parameters or results differ";
+  }
+  if ((function || f == t) && !from->args.empty() && !to->args.empty() && types.unqualified(from->args[0]) != types.unqualified(to->args[0]))
+    return "a pointer to a member of " + types.toString(from->args[0], &symbols) + " does not convert to one of " + types.toString(to->args[0], &symbols) +
+           " without a cast: only a base's member pointer converts to a derived class's";
+  return text + " without a cast";
 }
 
 auto GlobalScope::Impl::assignedFrom(const Ty* t, const Ty* given, const Ty*& reference) -> GlobalScope::ObjectFrom
@@ -2038,19 +2473,26 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         return 0;
       break;
     case TyKind::MemberPointer:
-      if (a->kind == TyKind::MemberPointer && types.unqualified(a->inner) == types.unqualified(p->inner) && a->decl == p->decl)
-        return 0;
-      if (a->kind == TyKind::MemberPointer && a->decl == p->decl && losesNoexcept(types.unqualified(a->inner), types.unqualified(p->inner)))
-        return 1;
-      // `&LuaControlBehavior::luaReadEntity` for an `int32 (T::*)(lua_State*)` with T derived from
-      // it: a pointer to a member of a base converts to one of the derived class.
-      if (a->kind == TyKind::MemberPointer && (types.unqualified(a->inner) == types.unqualified(p->inner) || losesNoexcept(types.unqualified(a->inner), types.unqualified(p->inner))) && !a->args.empty() &&
-          !p->args.empty() && a->args[0] && p->args[0] && a->args[0]->kind == TyKind::Class && p->args[0]->kind == TyKind::Class &&
-          isBaseClass(a->args[0], p->args[0]))
-        return 3;
+    {
       if (a->kind == TyKind::Nullptr)
         return 3;
+      if (a->kind != TyKind::MemberPointer || !a->inner || !p->inner)
+        break;
+      // The member's own type, or with a const more (`const i32 T::*` of an `i32 T::*`), never one less ([conv.qual]), or a function
+      // that is noexcept for one that is not ([conv.fctptr]).
+      const bool same = a->inner == p->inner;
+      if (!same && !losesNoexcept(types.unqualified(a->inner), types.unqualified(p->inner)) && !types.qualificationConverts(types.pointer(a->inner), types.pointer(p->inner)))
+        break;
+      const Ty* from = a->args.empty() ? nullptr : a->args[0];
+      const Ty* cls = p->args.empty() ? nullptr : p->args[0];
+      if (a->decl == p->decl && (!from || !cls || types.unqualified(from) == types.unqualified(cls) || from->args.empty() || cls->args.empty()))
+        return same ? 0 : 1;
+      // `&LuaControlBehavior::luaReadEntity` for an `int32 (T::*)(lua_State*)` with T derived from
+      // it: a pointer to a member of a base converts to one of the derived class.
+      if (from && cls && from->kind == TyKind::Class && cls->kind == TyKind::Class && isBaseClass(from, cls))
+        return 3;
       break;
+    }
     case TyKind::Pointer:
       if (a->kind == TyKind::Nullptr)
         return 3;
@@ -2078,7 +2520,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         if (pi->kind == TyKind::Void)
           return ai->kind == TyKind::Function || (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3; // (`const char*` is no `void*`)
         if (ai->kind == TyKind::Class && classOrClosure(pi) && isBaseClass(pi, ai))
-          return !pi->isConst && ai->isConst ? NotViable : 3;
+          return (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3;
         return NotViable;
       }
       if (a->kind == TyKind::Lambda && p->inner->kind == TyKind::Function)

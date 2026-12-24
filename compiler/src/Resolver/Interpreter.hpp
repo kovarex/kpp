@@ -78,7 +78,6 @@
   std::mutex enumRangeMutex;
   std::unordered_map<const Ty*, std::optional<std::pair<int64_t, int64_t>>> enumRanges;
   std::optional<std::pair<int64_t, int64_t>> enumValueRange(const Ty* t);
-  bool readsAsInteger(const Ty* from, const Ty* to); // GlobalScope::readsAsInteger
   // This GlobalScope among those of the process, for the threads' copies of its caches: an id, never
   // its address, which a later one may be given. A compile server's edit that takes back a kept answer (an
   // enumeration's values: GlobalScope::forgetEnumerators) gives it a new one, and each thread's copy is made again.
@@ -514,11 +513,11 @@
   // constant evaluation of the checker runs is that walk's to count (ranInChecker, Walker::constAsker).
   struct Walker;
   static thread_local Walker* walkOnStack;
-  // An instance's copy a constant evaluation of the checker runs (no code generator's hooks: ranBody): its errors count where
-  // an error of the walk that asked would (constRanPlain, constRanIn), as C++ instantiates a function a constant expression
-  // calls ([temp.inst] 8), until 2026-12-01 nowhere: `static_assert(narrowed<i32>(5) == 5);` built silently, the instance's
-  // `i8 s{y};` unreported.
-  void ranInChecker(const FunctionDecl* copy);
+  // An instance's copy (a function's, a generic lambda's for a call) that a constant evaluation of the checker runs (no code
+  // generator's hooks: ranBody): its errors count where an error of the walk that asked would (constRanPlain, constRanIn), as
+  // C++ instantiates a function a constant expression calls ([temp.inst] 8), until 2026-12-01 nowhere:
+  // `static_assert(narrowed<i32>(5) == 5);` built silently, the instance's `i8 s{y};` unreported.
+  void ranInChecker(const void* copy);
   static thread_local CallExpr* constSiteCall;
   static thread_local const TypeContext* constSiteCtx;
   static thread_local const ConstDefaultRun* constDefaultRun;

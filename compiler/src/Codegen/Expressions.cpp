@@ -1220,7 +1220,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (count != 1)
           unsupported(e, "a scalar built from a pack of several elements");
         Value v;
-        forEachPackElement(pattern, e, [&](size_t) { v = explicitConvert(rvalue(pattern), t, e); });
+        forEachPackElement(pattern, e, [&](size_t) { v = c->braced ? listedScalar(t, pattern, e) : explicitConvert(rvalue(pattern), t, e); });
         return v;
       }
       if (c->args.size() == 1)
@@ -1229,7 +1229,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.empty())
           return scalarZero(t, e); // `mapped_type{}`: zero
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.size() == 1)
-          return convert(rvalue(static_cast<BraceInitExpr*>(a)->args[0]), t, e, true); // `T{x}`: direct-list-initialisation, no cast
+          return listedScalar(t, static_cast<BraceInitExpr*>(a)->args[0], e); // `T{x}`: direct-list-initialisation, no cast
         return explicitConvert(rvalue(a), t, e); // `T(x)` is the cast `(T)x`
       }
       if (c->args.empty())
@@ -1611,10 +1611,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // `new i32(object)` direct-initializes the number, as `i32 x(object)` does: by an explicit conversion function too.
       auto storeScalar = [&](Expr* init, bool converts)
       {
-        Value value = rvalue(init);
-        if (converts || isClass(value.ty))
-          value = convert(value, t, e, true, ConversionContext::Direct);
-        store(value, r, t, e);
+        const Value value = rvalue(init);
+        store(convert(value, t, e, converts || isClass(value.ty), ConversionContext::Direct), r, t, e);
       };
       if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
       {

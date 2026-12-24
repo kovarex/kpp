@@ -371,7 +371,8 @@
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
-    void reportInInstance(uint32_t token, std::string message);
+    // codegenSays: CheckerError's.
+    void reportInInstance(uint32_t token, std::string message, bool codegenSays = false);
     // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
     // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
     // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
@@ -427,11 +428,42 @@
 
     // A checker error at token: in a template's instance once its function is emitted, never in the
     // template's own walk (its instances say), nowhere while probing or in imported C.
-    void reportCheck(uint32_t token, const std::string& message);
-    // A non-const lvalue reference (declared) bound to a const object of its type or of a class
-    // derived from it (given: the initializer as an argument presents it, an lvalue's a T&): an
-    // error naming what is bound (`r`, `the result of get`), as C++'s [dcl.init.ref] 5 has it.
-    void checkConstDropped(uint32_t token, const std::string& what, const Ty* declared, const Ty* given);
+    void reportCheck(uint32_t token, const std::string& message, bool codegenSays = false);
+    // A reference of type declared bound to an object that it does not bind (GlobalScope::bindingFault): an error naming what is
+    // bound (what: `r`, `the result of get`). given: the initializer as an argument presents it (argumentType), an lvalue's a T&,
+    // a brace list's own type; direct: of `T& r(x)`, `T& r{x}`, a constructor's initializer. (An object whose class converts it by
+    // a function that only a direct initialization takes, or to no such number, is checkExplicitCopy's and checkClassToScalar's.)
+    // Whether it is one.
+    bool checkReferenceBound(uint32_t token, std::string_view what, const Ty* declared, const Ty* given, bool direct);
+    // The same of the value that init, written for a variable, a member or a parameter of type declared, gives it, initTy its type:
+    // `= x`, `(x)` as the parser has it (written: the type written before it), `{x}`.
+    bool checkReferenceInitialized(std::string_view what, const Ty* declared, Expr* init, const Ty* initTy, const Type* written, bool braced);
+    // A number, an enumeration, a pointer or a pointer to a member that initializes a variable, a member, a parameter or a result of
+    // the type to, or is assigned to one, and becomes that type only by a cast (GlobalScope::castNeeded): an error at token. given: its
+    // type, as argumentType's; source: its expression, whose own errors are left to them, a literal 0 for a pointer (noteZeroNull)
+    // and a name of functions none of which is the pointer's; direct: `T x(v)`, `T x{v}`, `new T(v)`, a constructor's `x(v)`; constant:
+    // where a constant is wanted, whose conversion code generation does not see. Whether it is one: that of an instance's code is
+    // code generation's to say, which names who asked for the instance.
+    bool checkConverts(const Ty* given, const Ty* to, uint32_t token, const Expr* source, bool direct, bool constant = false);
+    // The same of the one value that args, of a construction `T x(v)`, `new T(v)`, `: x(v)`, gives an object of type to.
+    void checkConvertsDirectly(const Span<Expr*>& args, const Ty* to);
+    // The same of the constant that a declaration, a label or a condition of the build asks for, of type to ([expr.const] 10): an
+    // enumerator's value, an array's bound, a bit field's width, an alignment, a case label, a static_assert's and an `if
+    // constexpr`'s condition. True when it reported.
+    bool checkConstantConverts(Expr* constant, const Ty* to);
+    // An alignas's value: a number, or the name of a type, whose alignment is meant.
+    void checkAlignment(Expr* alignment);
+    // The condition of a statement, of ?: or of an assert, walked: it is made a bool as `bool b(condition)` is ([conv.general] 4),
+    // so one of an enum class is an error. One that declares a variable is that variable's, code generation's to judge.
+    void checkCondition(Node* condition);
+    // The condition of a function's noexcept(...) or implicit(...) (word), walked: a constant that converts to bool ([except.spec] 2,
+    // [dcl.fct.spec] 4), or an error.
+    void walkDeclaredCondition(Expr* condition, const char* word);
+    // The default argument of a template's constant parameter, checked as an argument written in its place is (`template<i32 N = &x>`).
+    void checkDefaultConstant(TemplateParamDecl* p);
+    // Whether the one value in a variable's parentheses is of an explicit type, or makes one: `Index index(3);` and `i32 count(index);`
+    // are the cast by the type's name that converts it (design.md 33).
+    bool castsExplicitType(const Span<Expr*>& args, const Ty* to);
     // A static_cast, reinterpret_cast or dynamic_cast (c, its operand of type from, to type to)
     // that casts away const: to a reference or a pointer to a non-const object from a const one
     // (a pointer's or array's elements), which only const_cast may ([expr.static.cast] 1).
@@ -441,11 +473,6 @@
     // type): an lvalue, else an error naming what (`f() = 5`, `x++ = 5`, `f()++`); a class's
     // operator function is the class's to judge.
     void checkAssignable(uint32_t token, const char* what, const Expr* operand, const Ty* type);
-    // A non-const lvalue reference (declared) bound to a value (given: no T&, a prvalue or an
-    // xvalue) it cannot take: `int& r = value();`, `return 5;` from a function returning int&;
-    // an error naming what is bound, as C++'s [dcl.init.ref] 5 (a class whose conversion operator
-    // gives an lvalue of the type is taken: conversionRank's).
-    void checkTemporaryBound(uint32_t token, const std::string& what, const Ty* declared, const Ty* given);
     // A return's value (its type t) giving the function's or lambda's result, declared as written (null: deduced; with
     // its `auto`; isDecltype: a `decltype(auto)`), a reference or a pointer to a temporary, a local or a by-value parameter, which end when the
     // function returns (ReturnedReferences.cpp): an error. `const Box& box() { return this.entity->makeBox(); }`.
@@ -533,6 +560,9 @@
     // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
     // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
     void checkSpecializesTemplate(FunctionDecl* f);
+    // A requires-clause constrains a function template or what a class template holds, no other function ([dcl.decl] 4): an error,
+    // since a function declared once has no arguments that it could be chosen by.
+    void checkConstrainsTemplate(FunctionDecl* f);
     // A ref-qualified member function called on an object its implicit object parameter does not
     // bind ([over.match.funcs] 4): `f() &&` on an lvalue, a non-const `f() &` on an rvalue, is an
     // error at the call, as in C++. objectTy: the object with its value category (T& or T&&).
@@ -784,7 +814,7 @@
     // function, `this->v`: t made const where `this` points at const (a const member function's,
     // also in a lambda in it), as memberOf makes a const object's members; a mutable, static or
     // reference member's t as it is.
-    const Ty* memberThroughThis(const Lookup& l, const Ty* t);
+    const Ty* memberThroughThis(const Lookup& l, const Ty* t, const Expr* named);
     // `a?->b` of a value of type value (design.md 23a): Optional<value>, or null when the result stays value
     // (a pointer, a class with operator-> and a bool conversion, a bool, void, or not known yet).
     const Ty* safeNavigationOptional(const Ty* value, const Expr* at);
@@ -1305,6 +1335,9 @@
     std::vector<FunctionNameUse> functionNameUses;
     bool walkingTemplateArgument = false;
     void noteFunctionNameUse(NameExpr* n);
+    // The error of a function's name n written with template arguments that no template of the name takes ([temp.arg.explicit] 3),
+    // as too many or of another kind; whether it is one.
+    bool checkTakenArguments(NameExpr* n);
     void bindFunctionNameUse(NameExpr* n);
     void bindFunctionNameUsesFrom(size_t from); // (all met since: nameof's operand names them, and needs no function)
     void checkFunctionNamesBound(size_t from);
@@ -1321,9 +1354,16 @@
       NameExpr* name;
       Expr* address; // the `&name` around it, or null
       Lookup set;
-      bool templates = false; // the name, written without template arguments, names function templates alone
+      Expr* argument = nullptr; // the argument as it is written, the parentheses around the name included
+      // the name names function templates alone, written without template arguments or with those that give one specialization
+      // (identifiedBy)
+      bool templates = false;
       bool withTemplates = false; // its plain functions come with function templates (an instance only where none has the type)
     };
+    // Whether several function templates of l, the lookup of the name n written with template arguments, take the arguments: the
+    // type of what is initialized chooses among their instances ([over.over]), as for a name without arguments. Without one the
+    // name is the specialization that the arguments give in full (identifiedBy), or none.
+    bool namesSeveralTemplates(const NameExpr* n, const Lookup& l);
     const std::vector<OverloadSetArgument>* callSets = nullptr; // the overload sets among the arguments of the call being typed
 
     // The arguments that the type of function d of the set is taken in: its class's, as the name's qualifier makes them.
@@ -1367,15 +1407,29 @@
     // instance's function (which the code generator takes the address of).
     void bindTemplateAddress(Expr* a, const Ty* target);
 
-    // The function template names among what initializes an object of type target, bound to the
-    // function pointer types they initialize (bindTemplateAddress): through brace lists, an
-    // InitializerList's elements, an array's and an aggregate's members in order
+    // The functions' names among what initializes an object of type target, bound to the function pointer types they
+    // initialize (bindTemplateAddress): through brace lists, a pointer's own, an InitializerList's elements, an array's and an
+    // aggregate's parts (listedParts), its members by their names, a constructor's parameters
     // (`InitializerList<OperationTestCase<...>>{{"abs", constructExpression<Abs>, ...}}`).
     void bindTemplateAddresses(Expr* e, const Ty* target, int depth = 0);
+    // The same for v's initializer in the instance subst: init, its copy there.
+    void bindInitializerAddresses(VariableDecl* v, Expr* init, const Subst& subst);
+    // The same of the elements of a list that makes a t, an array or an aggregate: each for the part that it initializes
+    // (listedParts), one of a member whose braces are left out too.
+    void bindListedAddresses(const Ty* t, Span<Expr*> elements, int depth = 0);
 
     // Binds overload set s to its overload of the type that pt, what it initializes, takes: a function pointer's or
     // reference's function, or a member pointer's (C++ [over.over]). Several or none of that type leave it as it is.
     void bindOverloadSet(const OverloadSetArgument& s, const Ty* pt);
+
+    // Records the type of a function's name that was bound to a target, or of its address: that of e, which names it (`pick`,
+    // `(pick)`, `(&pick)`), and of what the parentheses hold.
+    void recordNamed(Expr* e, const Ty* type);
+
+    // Whether `&n`, where n names d, is a pointer to a member of an object: d a member function or a data member that is not
+    // static, and n a qualified name of it; and of which class: that of d, the instance n names where it is a class template's.
+    static bool namesMemberOfObject(const NameExpr* n, const Decl* d);
+    const Ty* memberPointerClass(NameExpr* n, Decl* d);
 
     // Binds each overload-set argument to the overload of the type the chosen callee's parameter
     // takes (fnTy: the callee's function type), as bindOverloadSet does.
@@ -1396,7 +1450,8 @@
     // overload answers), and the code generator reports what it cannot convert, as before.
     // ambiguousOnly: an ambiguous conversion alone is the error (the chosen function's argument, which an
     // ambiguous conversion kept viable, C++ [over.best.ics] 10).
-    void checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly = false, const Expr* source = nullptr);
+    // constant: where a constant is wanted (an enumerator's value, a bound), which no code generation reads in an instance.
+    void checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly = false, const Expr* source = nullptr, bool constant = false);
     // A construction of class t from args (a call of the class or of a type parameter, a functional cast, a cast,
     // `new T(args)`, a variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
     // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
@@ -1422,7 +1477,7 @@
     bool castConstructs(const Ty* t, Expr* operand, uint32_t token, bool cStyle = false);
     // `T(args)` and `T{args}` with t, the reference type that T names: `T(x)` is the cast `(T)x` and `T{x}` what a variable of the
     // type is bound to ([expr.type.conv] 2), so each names one object. False in a requirement where it does not.
-    bool castByNameFormed(const Ty* t, Span<Expr*> args, bool braced, uint32_t token);
+    bool castByNameFormed(const Expr* cast, const Ty* t, Span<Expr*> args, bool braced);
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
@@ -1474,10 +1529,6 @@
     // Each argument of a call of f (fnTy: its type), the single plain candidate whose parameters the arguments do not
     // fit (pickOverload chose none), that is a class where its parameter is a scalar, checked (checkClassToScalar). Not
     // for a function template's call, nor one with an expansion among its arguments.
-    // `g(&plain)` with g(long), h(double) or an enumeration: a pointer converts to no integer, character,
-    // floating-point or enumeration type (to bool it does, [conv.bool]), the checker's error for a single
-    // candidate (the code generator's "does not support passing a pointer where long is expected" before).
-    void checkPointerToScalar(const Ty* given, const Ty* param, Expr* arg);
     // The type of a call of a single plain function whose arguments the checker found no conversion for: the function's
     // result, the arguments' errors their own (the checks beside it, or codegen's as it converts them), so that a call
     // around it picks by it. Unknown, it took an overload of another type (`std::println(take(t))` in an instance: "passing
@@ -1532,6 +1583,8 @@
     // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
     // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
     void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
+    // The name of a variable in an error about what it is bound to; structured bindings have none.
+    std::string_view boundName(const VariableDecl* v) const;
     // `switch (flag)` on a class: it converts implicitly to an integer or an enum ([stmt.switch] 2, the conversion
     // codegen's chooseConversion takes; explicit by default, a marked one, design.md "Explicit by default",
     // rule 4). A typed union switches on its tag.
@@ -1580,9 +1633,10 @@
     // parameters (listedParts); an error for each that narrows (a template's instance's too: `T{d}` with T int).
     // direct: the list initializes the object of type to directly (`i32 x{s}`, `new i32{s}`): a scalar's one element may be
     // converted by an explicit conversion function, which a list's own elements, copies, may not.
-    void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false);
+    // named: `T{v}`, a cast by the type's name, which makes an explicit type of a number, and a number of it (design.md 33).
+    void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false, bool named = false);
     // One element, of type given, for the part target that it initializes.
-    void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false);
+    void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false, bool named = false);
     // Each argument of a call of f (fnTy: its type) for a class parameter, checked (checkExplicitCopy).
     void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args);
     // Explicit by default (design.md "Explicit by default"), its errors. A constructor's or conversion
@@ -1782,6 +1836,7 @@
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
+    const Expr* memberPointed = nullptr;    // the name an `&` is given, `&Holder::count`: the class's member, no part of `this`
     // A class template's default member initializer, static member's or variable template's initializer in an instance whose
     // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
     // (reportInInstance), the walk being made only then.
@@ -2122,14 +2177,29 @@
     // it: of a scalar target from a null pointer, a pointer to member or a pointer to function, which conversionRank does
     // not decide (probedScalarConversion).
     std::string builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re);
-    // Why C++'s static_cast does not convert the operand, of the type from, to the type to, in an error's words, or empty
-    // where it does ([expr.static.cast]): `static_cast<i32*>(n)` of an integer, `static_cast<i64>(p)` of a pointer, a
+    // The rule by which C++'s static_cast does not convert the operand, of the type from, to the type to, in an error's words, or
+    // empty where it does ([expr.static.cast]): `static_cast<i32*>(n)` of an integer, `static_cast<i64>(p)` of a pointer, a
     // pointer to a class to one to an unrelated class, a pointer to a function to a void*, `static_cast<f64>(nullptr)`,
     // each reinterpret_cast's or no cast's. Rules on scalars (numbers, enumerations, std::nullptr_t, pointers and pointers
     // to members; an array or a function as its pointer); empty for a reference, a class, a vector, a closure, a dependent
     // or unknown type, and where classes are not both defined or a base is not known. operand: a literal 0, and a C
     // header's constant of one, is a null pointer constant. A cast that casts away const is checkCastConst's.
     std::string staticCastRefused(Expr* operand, const Ty* from, const Ty* to);
+    // The same of a reinterpret_cast and of a const_cast, both types known and to no reference: `reinterpret_cast<i32>(p)`, whose
+    // four bytes hold no address, `reinterpret_cast<Text>(label)`, `const_cast<u32*>(p)` of an `i32* p`.
+    std::string reinterpretCastRefused(const Ty* from, const Ty* to);
+    std::string constCastRefused(const Ty* from, const Ty* to);
+    // Why a cast of any kind to a type that is no reference does not convert the operand, in an error's words, or empty: one in
+    // parentheses or by the type's name takes between scalars what one of the three takes ([expr.cast] 4), so not `i32(p)`.
+    std::string valueCastRefused(const Expr* cast, Expr* operand, const Ty* from, const Ty* to);
+    // Whether it converts it: false while probing or substituting where it does not, else its error is reported.
+    bool valueCastFormed(const Expr* cast, Expr* operand, const Ty* from, const Ty* to);
+    // Why a cast (cast: any kind of one, from the type from) to the reference type to names no object, in an error's words, or
+    // empty (GlobalScope::castFault): `static_cast<Text&>(move(text))`, `(i32&)value()`.
+    std::string referenceCastRefused(const Expr* cast, const Expr* operand, const Ty* from, const Ty* to);
+    // Whether such a cast names an object, and one to a class makes one (castConstructs): false while probing or substituting
+    // where it does not, else its error is reported.
+    bool castFormed(const Expr* cast, Expr* operand, const Ty* from, const Ty* to);
     // Whether two pointers (or arrays or functions, as the pointers they decay to) have a composite pointer type ([expr.type]
     // 4): to similar types, one to void and the other to an object, to a class and a class derived from it (classes not
     // both defined, or with a base not known, are not decided here: true), or to functions of one type but for noexcept.
@@ -2182,6 +2252,9 @@
     FunctionDecl* freeRangeFunction(const Ty* range, uint32_t symbol, uint32_t token, bool& tied);
     // Records on f the begin and end a range-for over class range calls (design.md 24); an error where it has none.
     void recordRangeFunctions(RangeForStmt* f, const Ty* range);
+    // The array of const elements that `for (T x : {a, b})` runs over: of the one type that all of them have, a pack's expansion
+    // its elements'; else an error. Null where one is not known here, and for an empty list.
+    const Ty* listedRange(BraceInitExpr* list);
 
     // A data member declared as an array without a length (`int items[];`: a flexible array
     // member), as e names it (`s->items`, `items` in a member function), or a lone name in sizeof's
@@ -2429,6 +2502,7 @@
   {
     LambdaExpr* original = env.lambda;
     OwnBudget budget;
+    OrdinaryLayout ordinary; // (whoever asks first: subCheck)
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
     inst->lambda = l;
     ++instBodies;
@@ -2736,6 +2810,16 @@
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }
 
+  // The copy of v's initializer in the instance of its template (or its class's) that subst makes, typed for record, which this
+  // thread claimed for them: the one that constants and code generation (GlobalScope::instanceInitializer) both read, whichever
+  // asks first.
+  void typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record);
+  // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
+  // `this` the instance's.
+  void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);
+  // w, made for it, types init, a copy of v's initializer, in that instance.
+  void walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init);
+
   // e (an expression of key's: a constant's initializer, an enumerator's value) as constInitializerOf
   // has it: a copy typed by a walk of its own in scope, with the template parameters of paramsOf and
   // its parents, under subst; the record of key keeps it.
@@ -2766,6 +2850,12 @@
     }
     RecordInto into(&record->deps); // what typing the copy reads is its own
     OwnBudget budget;
+    OrdinaryLayout ordinary; // (whoever asks first, a static_assert too: the copy is everyone's)
+    if (key->kind == NodeKind::VariableDecl && !s.empty())
+    {
+      typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);
+      return record->init;
+    }
     InstanceCopier copier(instanceArena());
     // With no arguments, the copy is the plain walk's expression: its lambdas are the types that
     // walk gives them (as a function's no-argument instance's are, runFunctionInstance), so that a

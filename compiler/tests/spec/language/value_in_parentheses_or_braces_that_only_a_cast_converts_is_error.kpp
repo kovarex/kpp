@@ -1,0 +1,99 @@
+// spec: the parentheses and the braces of a variable, a static, a member and a `new` are no cast: `i32* p(&constNumber);` converts its value as an equals sign does ([dcl.init] 17.9), so it drops no const, makes no pointer of a number or of a pointer to another type, no number of a pointer or of a value of an enum class, and no value of an enumeration of a number
+// factorio: none; until 2026-12-23 they were a cast: a const object was changed through the pointer and a pointer's address became a number, silently
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:53: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:53: error: a value of the enum class Size does not convert to int32 without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:54: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:62: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:63: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:64: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:65: error: a pointer (Base*) does not convert to Derived* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:66: error: a pointer (Base*) does not convert to Unrelated* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:67: error: a pointer (int32*) does not convert to uint32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:68: error: an integer (int32) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:69: error: a pointer (const int32*) does not convert to int64 without a cast: a pointer converts to bool and to other pointers only
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:70: error: a value of the enum class Size does not convert to int32 without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:71: error: a value of the enum class Size does not convert to int32 without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:72: error: a value of type int32 does not convert to the enumeration Size without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:73: error: a value of type int32 does not convert to the enumeration Plain without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:74: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:87: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:88: error: a value of the enum class Size does not convert to int32 without a cast
+// error: value_in_parentheses_or_braces_that_only_a_cast_converts_is_error.kpp:89: error: a pointer (const int32*) does not convert to int32* without a cast
+struct Base
+{
+  i32 count = 1;
+};
+
+struct Derived : Base
+{
+  i32 more = 2;
+};
+
+struct Unrelated
+{
+  i32 count = 3;
+};
+
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+enum Plain
+{
+  One,
+  Two
+};
+
+const i32 number = 5;
+
+struct Holder
+{
+  Holder(const i32* address, Size size) : address(address), size(size) {} // two errors
+  Holder(const i32* address) : address{address} {} // error
+
+  i32* address = nullptr;
+  i32 size = 0;
+};
+
+i32 locals(const i32* address, Base* base, i32 count, Size size)
+{
+  i32* p1(&number); // error
+  i32* p2(address); // error
+  i32* p3{address}; // error
+  Derived* p4(base); // error
+  Unrelated* p5(base); // error
+  u32* p6(&count); // error
+  i32* p7(count); // error
+  i64 n1(address); // error
+  i32 n2(size); // error
+  i32 n3{size}; // error
+  Size s1(count); // error
+  Plain s2(count); // error
+  static i32* kept(&number); // error
+  const i32* taken1(address);
+  Base* taken2(static_cast<Derived*>(base));
+  bool taken3(address);
+  i32 taken4(Plain::Two);
+  Size taken5{Size(count)};
+  return *p1 + *p2 + *p3 + p4->count + p5->count + i32(*p6) + *p7 + i32(n1) + n2 + n3 + i32(s1) + s2 + *kept + *taken1 +
+         taken2->count +
+         taken3 + taken4 + i32(taken5);
+}
+
+i32 made(const i32* address, Size size)
+{
+  i32** p = new i32*(address); // error
+  i32* n = new i32(size); // error
+  i32** q = new i32*{address}; // error
+  return **p + *n + **q;
+}
+
+i32 main()
+{
+  Base base;
+  Holder first(&number, Size::Large);
+  Holder second(&number);
+  return locals(&number, &base, 6, Size::Small) + made(&number, Size::Small) + first.size + second.size;
+}

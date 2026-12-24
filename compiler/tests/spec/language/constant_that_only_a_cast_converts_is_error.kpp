@@ -1,0 +1,62 @@
+// spec: a constant converts its value as a variable does: a pointer drops no const, becomes no number and none of another type, a pointer to a member none of another member type, and an enum class no number and none of it, in a variable, a static, an argument, a result and a member, in parentheses and braces as after an equals sign
+// factorio: none; until 2026-12-23 accepted in a constant's own code, silently
+// error: constant_that_only_a_cast_converts_is_error.kpp:38: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:39: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:40: error: a pointer (const int32*) does not convert to uint32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:40: error: the constexpr variable p3 is no constant
+// error: constant_that_only_a_cast_converts_is_error.kpp:41: error: a pointer (const Holder*) does not convert to Holder* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:42: error: a pointer to a member (int32 Holder::*) does not convert to float Holder::* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:43: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:44: error: a value of the enum class Size does not convert to int32 without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:45: error: a value of the enum class Size does not convert to int32 without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:46: error: a value of type int32 does not convert to the enumeration Size without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:47: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:52: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:53: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:57: error: a pointer (const int32*) does not convert to int32* without a cast
+// error: constant_that_only_a_cast_converts_is_error.kpp:58: error: a value of the enum class Size does not convert to int32 without a cast
+struct Holder
+{
+  i32 count = 1;
+  const i32 limit = 2;
+};
+
+struct Shown
+{
+  i32* pointer;
+};
+
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+constexpr i32 number = 5;
+constexpr Holder holder;
+
+constexpr i32* p1 = &number; // error
+constexpr i32* p2{&number}; // error
+constexpr u32* p3{&number}; // error
+constexpr Holder* p4 = &holder; // error
+constexpr f32 Holder::* m1 = &Holder::count; // error
+constexpr i32 Holder::* m2{&Holder::limit}; // error
+constexpr i32 n1 = Size::Large; // error
+constexpr i32 n2{Size::Large}; // error
+constexpr Size s1 = 1; // error
+constexpr Shown shown{&number}; // error
+constexpr const i32* taken1 = &number;
+constexpr const i32 Holder::* taken2{&Holder::count};
+
+constexpr i32 read(i32* pointer) { return *pointer; }
+constexpr i32* dropped(const i32* pointer) { return pointer; } // error
+constexpr i32 argument() { return read(&number); } // error
+
+i32 main()
+{
+  static constexpr i32* kept = &number; // error
+  constexpr i32 local(Size::Small); // error
+  return *p1 + *p2 + i32(*p3) + p4->count + i32(holder.*m1) + holder.*m2 + n1 + n2 + i32(s1) + *shown.pointer + *taken1 +
+         holder.*taken2 +
+         *dropped(&number) + argument() + *kept + local;
+}

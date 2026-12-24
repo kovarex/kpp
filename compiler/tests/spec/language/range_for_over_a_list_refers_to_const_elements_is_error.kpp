@@ -1,0 +1,70 @@
+// spec: the elements of the list that a range-for runs over are const, copies of what the list names, as those of an std::InitializerList are ([dcl.init.list] 5): `for (i32& number : {first, second})` is an error, and `auto&` a reference to const; and they are all of one type, which the list is deduced from ([temp.deduct.call] 1): `{1, 2.5}` is an error; one in braces of its own initializes one of that type, by no narrowing and by no unmarked constructor of one value
+// factorio: none; until 2026-12-23 accepted: the copies were changed, and of `{1, 2.5}` the numbers 1 and 2 came, silently
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:34: error: a range-for's list of int32 and double: its elements are all of one type ([dcl.type.auto.deduct] 4); name the one meant, `std::InitializerList<int32>{...}` (in T = int32, double)
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:47: error: number (int32&) is bound to a const object (const int32): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:49: error: number (int32&&) is bound to a const object (const int32): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:52: error: the argument for number (int32&) of change is no lvalue of its type (it is const int32): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:53: error: t (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:55: error: a range-for's list of int32 and double: its elements are all of one type ([dcl.type.auto.deduct] 4); name the one meant, `std::InitializerList<int32>{...}`
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:57: error: a range-for's list of uint8 and int32: its elements are all of one type ([dcl.type.auto.deduct] 4); name the one meant, `std::InitializerList<uint8>{...}`
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:59: error: a range-for's list of Text and Label: its elements are all of one type ([dcl.type.auto.deduct] 4); name the one meant, `std::InitializerList<Text>{...}`
+// error: range_for_over_a_list_refers_to_const_elements_is_error.kpp:61: error: copy-list-initialising Strict by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Label : Text
+{
+};
+
+struct Strict
+{
+  Strict(i32 number) : number(number) {}
+
+  i32 number = 0;
+};
+
+void change(i32& number) { ++number; }
+
+template<typename... T>
+f64 sumOf(T... numbers)
+{
+  f64 sum = 0;
+  for (auto number : {numbers...}) // error for an i32 and a f64
+    sum += f64(number);
+  return sum;
+}
+
+i32 main()
+{
+  i32 first = 1;
+  i32 second = 2;
+  u8 small = 3;
+  Text text;
+  Label label;
+  i32 sum = 0;
+  for (i32& number : {first, second}) // error
+    ++number;
+  for (i32&& number : {first, second}) // error
+    ++number;
+  for (auto& number : {first, second})
+    change(number); // error
+  for (Text& t : {text, Text()}) // error
+    ++t.length;
+  for (auto number : {1, 2.5}) // error
+    sum += i32(number);
+  for (auto number : {small, 300}) // error
+    sum += number;
+  for (const Text& t : {text, label}) // error
+    sum += t.length;
+  for (auto& strict : {Strict(1), {2}}) // error
+    sum += strict.number;
+  for (auto& pair : {std::Pair{1, 2.5}, {3, 4.5}, {}})
+    sum += pair.first;
+  for (i32 number : {first, second})
+    sum += number;
+  for (f64 number : std::InitializerList<f64>{1, 2.5})
+    sum += i32(number);
+  return sum + i32(sumOf(1, 2) + sumOf(1, 2.5));
+}

@@ -1,0 +1,25 @@
+// spec: of a name of several functions given for a parameter `T (*)(i32)` the one that fits alone gives T its type; where another argument gives T another type, the call takes no function ([temp.deduct.call] 6.2, [temp.deduct.type] 2)
+// factorio: none; until 2026-12-24 the other argument's type was passed over: `applied(half, 4)` converted the 4, silently
+// error: overloaded_function_and_another_argument_that_give_two_types_is_error.kpp:19: error: `half` names several functions (double(int32) at line 6 and int32(int64) at line 7), and nothing here gives the type that chooses one of them
+// error: overloaded_function_and_another_argument_that_give_two_types_is_error.kpp:20: error: `half` names several functions (double(int32) at line 6 and int32(int64) at line 7), and nothing here gives the type that chooses one of them
+// error: overloaded_function_and_another_argument_that_give_two_types_is_error.kpp:22: error: `half` names several functions (double(int32) at line 6 and int32(int64) at line 7), and nothing here gives the type that chooses one of them
+f64 half(i32 number) { return number / 2.0; }
+i32 half(i64 number) { return i32(number) + 100; }
+
+template<typename T>
+i32 applied(T (*function)(i32), T value) { return i32(function(5) * 10 + value); }
+template<typename T>
+i32 appliedToItsOwn(T (*function)(T), T value) { return i32(function(value)); }
+template<typename T, typename U>
+i32 appliedAfter(U value, T (*function)(i32), std::Vector<T> values) { return i32(function(i32(value))) + i32(values.size()); }
+
+i32 main()
+{
+  i32 sum = applied(half, 4.0);
+  sum += applied(half, 4); // error
+  sum += appliedToItsOwn(half, 4); // error
+  sum += appliedAfter(1, half, std::Vector<f64>());
+  sum += appliedAfter(1, half, std::Vector<i32>()); // error
+  sum += applied<f64>(half, 4);
+  return sum;
+}

@@ -1,0 +1,77 @@
+// spec: in a function template's instance, a class template's member function or a generic lambda, what is given to a pointer, a reference, an enumeration or a cast is judged with the instance's types: an instance whose value only a cast converts is an error, and another one of the same template is not
+// factorio: none; until 2026-12-24 the instances with a const object changed it, and a cast between two types cut the value, silently
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:26: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5) (in T = const Text)
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:40: error: reinterpret_cast<int32> does not convert int64: a number converts by static_cast, and std::bitCast reads its bytes ([expr.reinterpret.cast] 1) (in T = int64)
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:43: error: a cast to int64 does not convert int32 Text::*: a pointer to a member converts to a bool alone ([conv.bool] 1) (in T = int32 Text::*)
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:21: error: a pointer (const Label*) does not convert to Text* without a cast (in lengths(Label&, const Label&))
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:34: error: a value of type int32 does not convert to the enumeration Size without a cast (in sizes())
+// error: value_that_only_a_cast_converts_in_an_instance_is_error.kpp:68: error: a pointer (const Label*) does not convert to Text* without a cast
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Label : Text
+{
+};
+
+enum class Size : i32 { Small, Large };
+
+template<typename T>
+Text* textOf(T* object) { return object; } // error for a const Label
+
+template<typename T>
+struct Any
+{
+  Any(T& text) : text(text) {} // error for a const Text
+
+  Text& text;
+};
+
+template<typename T>
+struct Sized
+{
+  void set(T value) { this.size = value; } // error for an i32
+
+  Size size = Size::Small;
+};
+
+template<typename T>
+i32 numberOf(T value) { return reinterpret_cast<i32>(value); } // error for an i64
+
+template<typename T>
+i64 addressOf(T value) { return i64(value); } // error for a pointer to a member
+
+i32 lengths(Label& own, const Label& fixed) { return textOf(&own)->length + textOf(&fixed)->length; }
+
+i32 members(Text& own, const Text& fixed)
+{
+  Any<Text> first(own);
+  Any<const Text> second(fixed);
+  return first.text.length + second.text.length;
+}
+
+i32 sizes()
+{
+  Sized<Size> first;
+  Sized<i32> second;
+  first.set(Size::Large);
+  second.set(1);
+  return i32(first.size) + i32(second.size);
+}
+
+i32 numbers(i32 small, i64 wide) { return numberOf(small) + numberOf(wide); }
+i64 addresses(Text& own) { return addressOf(&own) + addressOf(&Text::length); }
+
+i32 called(Label& own, const Label& fixed)
+{
+  auto length = [](auto* object) { Text* t = object; return t->length; }; // error for a const Label
+  return length(&own) + length(&fixed);
+}
+
+i32 main()
+{
+  Label own;
+  const Label fixed;
+  return lengths(own, fixed) + members(own, fixed) + sizes() + numbers(1, 2) + i32(addresses(own)) + called(own, fixed);
+}

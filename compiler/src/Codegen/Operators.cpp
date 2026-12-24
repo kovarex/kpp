@@ -546,17 +546,13 @@ auto codegen::Emitter::arithmetic(P op, Value l, Value r, Node* at) -> Value
     return vectorArithmetic(op, l, r, at);
   // An explicit type's arithmetic (design.md 33): two of one explicit type, or a shift of one by an integer, computed as its
   // underlying type and wrapped to it, typed the explicit type. Never with another type, an explicit bool's never.
-  if (const Ty* ls = explicitType(l.ty), *rs = explicitType(r.ty); ls || rs)
+  if (explicitType(l.ty) || explicitType(r.ty))
   {
-    std::string spelling(punctuatorSpelling(op));
-    const Ty* s = ls ? ls : rs;
+    if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
+      fail(at, refused);
+    const Ty* s = explicitType(l.ty) ? explicitType(l.ty) : explicitType(r.ty);
     const Ty* u = enumUnderlying(s);
-    bool shift = op == P::Shl || op == P::Shr;
-    bool integer = r.ty->kind == TyKind::Int || r.ty->kind == TyKind::Char;
-    if (u->kind == TyKind::Bool)
-      fail(at, spelling + " on an explicit bool (" + types.toString(s, &symbols) + "): it has no arithmetic, only !, &&, || and comparisons");
-    if (!(ls && rs && ls == rs) && !(shift && ls && integer))
-      fail(at, spelling + " of " + types.toString(l.ty, &symbols) + " and " + types.toString(r.ty, &symbols) + ": an explicit type's arithmetic is with its own type only; convert the other by a cast");
+    const bool shift = op == P::Shl || op == P::Shr;
     Value result = arithmetic(op, convert(l, u, at, true), shift ? r : convert(r, u, at, true), at);
     return convert(convert(result, u, at, true), s, at, true);
   }
@@ -613,9 +609,8 @@ auto codegen::Emitter::arithmetic(P op, Value l, Value r, Node* at) -> Value
   // int32 x and a uint32 count is an arithmetic shift of an int32 (ChunkPosition(TilePosition)).
   // An enum class has no arithmetic of its own (C++'s [expr.arith.conv]: no usual conversions for
   // it): only its overloaded operators, chosen before this.
-  if (scopedEnum(l.ty) || scopedEnum(r.ty))
-    fail(at, std::string(punctuatorSpelling(op)) + " on a value of an enum class (" + types.toString(l.ty, &symbols) + " " + std::string(punctuatorSpelling(op)) + " " +
-                 types.toString(r.ty, &symbols) + "): an enum class converts to a number only by a cast");
+  if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
+    fail(at, refused);
   const Ty* ct = op == P::Shl || op == P::Shr ? promoted(l.ty) : commonArithmetic(l.ty, r.ty);
   {
     bool outer = operandConversion;
@@ -715,11 +710,13 @@ auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
   {
     // One declaring an implicit conversion (`class SurfaceIndex : explicit u32 { implicit operator u32() const; }`, design.md
     // 33) compares with another type as that conversion's value, as a class with one does.
+    if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
+      fail(at, refused);
     if (ls != rs)
-      if (const Ty* lt = ls ? implicitConversionOfExplicitType(ls) : nullptr, *rt = rs ? implicitConversionOfExplicitType(rs) : nullptr; lt || rt)
-        return compare(op, lt ? convert(l, lt, at) : l, rt ? convert(r, rt, at) : r, at);
-    if (ls != rs)
-      fail(at, "a comparison of " + types.toString(l.ty, &symbols) + " and " + types.toString(r.ty, &symbols) + ": an explicit type compares with its own type only; convert the other by a cast");
+    {
+      const Ty* lt = global.implicitConversionOfExplicitType(ls), *rt = global.implicitConversionOfExplicitType(rs);
+      return compare(op, lt ? convert(l, lt, at) : l, rt ? convert(r, rt, at) : r, at);
+    }
     const Ty* u = enumUnderlying(ls);
     return compare(op, convert(l, u, at, true), convert(r, u, at, true), at);
   }
@@ -776,9 +773,9 @@ auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
     return {res, types.boolType()};
   }
   // An enum class compares with its own type only (C++: no usual conversions for it).
-  if ((scopedEnum(l.ty) || scopedEnum(r.ty)) && !sameEnumeration(l.ty, r.ty))
-    fail(at, "a comparison of a value of an enum class with another type (" + types.toString(l.ty, &symbols) + " and " + types.toString(r.ty, &symbols) +
-                 "): an enum class converts to a number only by a cast");
+  if (!sameEnumeration(l.ty, r.ty))
+    if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
+      fail(at, refused);
   const Ty* ct = (l.ty->kind == TyKind::Bool && r.ty->kind == TyKind::Bool) ? types.boolType() : commonArithmetic(l.ty, r.ty);
   {
     bool outer = operandConversion;

@@ -1,0 +1,54 @@
+// spec: what only a direct initialization makes, by the parentheses and the braces of a variable, a member and a `new`: a bool of nullptr ([conv.bool] 1) and of an explicit bool, and what an enum's own conversion operator that is not marked implicit gives; an explicit type of a number and a number of it, which a cast makes (design.md 33), a variable's parentheses and the type's name before braces make too
+// factorio: none
+using Index = explicit i32;
+using Enabled = explicit bool;
+
+enum class Mode : u8
+{
+  { Off, Slow, Fast }
+
+  operator bool() const { return this != Mode::Off; }
+  implicit operator f64() const { return this == Mode::Fast ? 2.5 : 0.5; }
+};
+
+struct Made
+{
+  Made(Enabled enabled, Mode mode) : set(nullptr), on(enabled), running(mode), cleared{nullptr}, off{enabled}, stopped{mode} {}
+
+  bool set;
+  bool on;
+  bool running;
+  bool cleared;
+  bool off;
+  bool stopped;
+};
+
+i32 main()
+{
+  Index index(3);
+  Index other = Index{4};
+  i32 count(index);
+  i64 wide = i64{other};
+  u16 small(other);
+  static i32 kept(index);
+  std::println(i32(index), " ", i32(other), " ", count, " ", wide, " ", small, " ", kept);
+  Enabled enabled(true);
+  bool on(enabled);
+  bool off{Enabled(false)};
+  bool null(nullptr);
+  bool braced{nullptr};
+  bool running(Mode::Slow);
+  bool stopped{Mode::Off};
+  f64 speed(Mode::Fast);
+  std::println(on, " ", off, " ", null, " ", braced, " ", running, " ", stopped, " ", speed);
+  bool* first = new bool(nullptr);
+  bool* second = new bool{Mode::Fast};
+  bool* third = new bool(enabled);
+  std::println(*first, " ", *second, " ", *third);
+  delete first;
+  delete second;
+  delete third;
+  Made made(enabled, Mode::Slow);
+  std::println(made.set, " ", made.on, " ", made.running, " ", made.cleared, " ", made.off, " ", made.stopped);
+  return 0;
+}

@@ -1,0 +1,87 @@
+// spec: a reference member binds what a variable of its type does, in a constructor's initializer, in an aggregate's list, in order or by its name, and by its default: a non-const one no const object, no value and no object of another type, an rvalue one no lvalue ([dcl.init.ref] 5)
+// factorio: none; until 2026-12-23 accepted: a const object was changed through the member, or a temporary that had ended, silently
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:45: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:46: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:47: error: text (Text&) is bound to a const object (const Label): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:48: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:55: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:56: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:64: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:73: error: the member (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:74: error: the member (Text&) is bound to a const object (const Label): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:75: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:76: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:77: error: the member (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:78: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_member_that_does_not_bind_what_it_is_given_is_error.kpp:79: error: the member (int32&) is bound to an object of another type (uint32): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Label : Text
+{
+};
+
+Text make() { return Text{2}; }
+
+struct Shown
+{
+  Text& text;
+};
+
+struct Moved
+{
+  Text&& text;
+};
+
+struct Counted
+{
+  i32& count;
+};
+
+struct Holder
+{
+  Holder(const Text& text) : text(text) {} // error
+  Holder(const Text& text, i32) : text{text} {} // error
+  Holder(const Label* label) : text(*label) {} // error
+  Holder(i32) : text(make()) {} // error
+
+  Text& text;
+};
+
+struct Taker
+{
+  Taker(Text& text) : text(text) {} // error
+  Taker(Text&& text, i32) : text(text) {} // error
+  Taker(Text&& text) : text(std::move(text)) {}
+
+  Text&& text;
+};
+
+struct Default
+{
+  Text& text = make(); // error
+};
+
+i32 main()
+{
+  Text text;
+  const Text fixed;
+  const Label label;
+  u32 other = 5;
+  Shown s1{fixed}; // error
+  Shown s2 = {label}; // error
+  Shown s3{.text = fixed}; // error
+  Shown s4{.text{fixed}}; // error
+  Moved m1{text}; // error
+  Moved m2{.text = text}; // error
+  Counted c1{other}; // error
+  Shown taken1{text};
+  Moved taken2{std::move(text)};
+  Holder h(text);
+  Taker t(text);
+  return s1.text.length + s2.text.length + s3.text.length + s4.text.length + m1.text.length + m2.text.length + c1.count +
+         taken1.text.length +
+         taken2.text.length + h.text.length + t.text.length;
+}

@@ -27,14 +27,6 @@
     // any class. Nothing where the class's operator[] takes it, or it converts to no pointer.
     std::optional<Value> subscriptPointer(const Value& object, IndexExpr* i, Node* at);
 
-    // A kpp enum's conversion operator to `to` (kovarex, 2026-11-11: as a class's): an explicit one (kpp's default) where a
-    // condition, an operand of ! && || ?:, a direct-initialization or a cast converts (contextual), an implicit one anywhere;
-    // null when the enum declares none.
-    FunctionDecl* enumConversionOperator(const Ty* from, const Ty* to, bool contextual);
-    // The type an explicit type's one implicit conversion operator gives (`implicit operator u32() const` of `class X : explicit
-    // u32`, design.md 33), or null: none, or several to different types.
-    const Ty* implicitConversionOfExplicitType(const Ty* t);
-
     // The conversion operator the one rule chooses (GlobalScope::chooseConversion, design.md 24), the
     // class declaring it canonical.
     FunctionDecl* conversionOf(const Ty* from, const Ty* to, GlobalScope::ConversionKind kind, bool explicitCast, Node* at, const Ty** foundIn,
@@ -87,6 +79,10 @@
     // An explicit cast: what convert does, plus the downcast to a derived class (pointer or
     // reference) that an implicit conversion never makes.
     Value explicitConvert(Value v, const Ty* to, Node* at);
+    // The scalar `T{value}`, which initializes a T directly and converts value by no cast (`i32*{&constant}` is an error, [dcl.init.list]
+    // 3.10), but where only a cast makes it: an enumeration of a number ([dcl.init.list] 3.8), a T of an object by any conversion function
+    // of its class, and an explicit type of a number or a number of it (design.md 33).
+    Value listedScalar(const Ty* t, Expr* value, Node* at);
 
     // What a C cast to a reference is in C++, `(T&)x`, `(const T&)x` or `(T&&)x` ([expr.cast] 4: the first of a const_cast,
     // a static_cast and a reinterpret_cast it can be): x itself (Same: of T's own type, cv aside; also a cast no rule here
@@ -105,6 +101,8 @@
     // moves the address); a function or an array to a pointer to it, or to its element. Imported C
     // converts any object pointer to and from `void*` (C11 6.3.2.3).
     bool impliedPointerConversion(const Ty* from, const Ty* to, Node* at);
+    // Whether a pointer or a reference to a target may stand for one to a source: it drops no const and no volatile of it.
+    static bool keepsQualifiers(const Ty* source, const Ty* target);
 
     // C++'s qualification conversion of a pointer to pointers ([conv.qual]): every level of `to` keeps
     // the qualifiers of `from`'s, and a level that adds one has const at every level above it but

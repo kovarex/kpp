@@ -1,0 +1,47 @@
+// spec: a cast in parentheses, or by a type's name, to a reference that neither a static_cast nor a const_cast makes names its operand's bytes ([expr.cast] 4). Where that cannot be meant it is an error in kpp: the number, enumeration or pointer read is larger than the object, a bool is read of what is no bool, a class has a constructor for the value that is not marked implicit. A cast to the type itself makes one of the value, a reinterpret_cast names the bytes
+// factorio: none; until 2026-12-23 `(const Color&)number` made a Color, and the others a copy converted
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:32: error: a cast to const int32& of an object of type Kind names its bytes ([expr.cast] 4), 4 where it has 1, since it does not convert to int32 without a cast: a cast to int32 makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:33: error: a cast to int32&& of an object of type Kind names its bytes ([expr.cast] 4), 4 where it has 1, since it does not convert to int32 without a cast: a cast to int32 makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:34: error: a cast to const int32& of an object of type Kind names its bytes ([expr.cast] 4), 4 where it has 1, since it does not convert to int32 without a cast: a cast to int32 makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:35: error: a cast to const uint64& of a value, whose bytes no reference names ([expr.cast] 4): a value of the enum class Kind does not convert to uint64 without a cast
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:37: error: a cast to int32* const& of an object of type int32 names its bytes ([expr.cast] 4), 8 where it has 4, since it does not convert to int32* without a cast: a cast to int32* makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:38: error: a cast to const bool& of an object of type Kind names its bytes ([expr.cast] 4), which are no bool's, since it does not convert to bool without a cast: a cast to bool makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:39: error: a cast to const Color& of an object of type int32 names its bytes ([expr.cast] 4), since the constructor of Color that takes one is not marked implicit: a cast to Color makes one of its value, a reinterpret_cast names the bytes
+// error: cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error.kpp:40: error: a cast to Color&& of an object of type int32 names its bytes ([expr.cast] 4), since the constructor of Color that takes one is not marked implicit: a cast to Color makes one of its value, a reinterpret_cast names the bytes
+enum class Kind : u8
+{
+  None,
+  Some
+};
+
+class Color
+{
+public:
+  Color(i32 red) : red(red) {}
+
+  i32 red = 0;
+};
+
+using Number = const i32&;
+
+i32 main()
+{
+  Kind kind = Kind::Some;
+  i32 number = 2;
+  i32* pointer = &number;
+  const i32& n1 = (const i32&)kind; // error
+  i32&& n2 = (i32&&)kind; // error
+  i32 n3 = Number(kind); // error
+  const u64& n4 = (const u64&)Kind::Some; // error
+  const Kind& k1 = (const Kind&)number;
+  i32* const& p1 = (i32* const&)number; // error
+  const bool& b1 = (const bool&)kind; // error
+  const Color& c1 = (const Color&)number; // error
+  Color&& c2 = (Color&&)number; // error
+  const i32 taken1 = i32(kind);
+  const u64& taken2 = (const u64&)pointer;
+  const Color taken3 = (Color)number;
+  const bool& taken4 = (const bool&)pointer;
+  const i64& taken5 = (const i64&)number;
+  return n1 + n2 + n3 + i32(n4) + i32(k1) + *p1 + b1 + c1.red + c2.red + taken1 + i32(taken2) + taken3.red + taken4 + i32(taken5);
+}

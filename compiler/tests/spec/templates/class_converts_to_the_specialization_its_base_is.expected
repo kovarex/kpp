@@ -1,0 +1,9 @@
+pointers 7 8 10 2
+references 107 108 1 7 8
+down 3 12
+same true true
+member 12 12
+conditional 12 7
+caught 7
+traits true true true true false false
+instance 43 15

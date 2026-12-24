@@ -1,0 +1,42 @@
+// spec: a requires-clause on a function that is neither a template nor a member of a class template is an error, a constructor's, a destructor's and an operator's too: it would constrain no argument ([dcl.decl] 4)
+// factorio: none; until 2026-12-23 passed over, silently: the function was called whatever the clause said
+// error: requires_clause_on_a_function_that_is_no_template_is_error.kpp:11: error: a requires-clause on a function that is no template, nor a member of a class template ([dcl.decl] 4): it would constrain no argument; `if constexpr` at the class's or the namespace's scope declares a function in some configurations only
+// error: requires_clause_on_a_function_that_is_no_template_is_error.kpp:12: error: a requires-clause on a function that is no template, nor a member of a class template ([dcl.decl] 4): it would constrain no argument; `if constexpr` at the class's or the namespace's scope declares a function in some configurations only
+// error: requires_clause_on_a_function_that_is_no_template_is_error.kpp:15: error: a requires-clause on a function that is no template, nor a member of a class template ([dcl.decl] 4): it would constrain no argument; `if constexpr` at the class's or the namespace's scope declares a function in some configurations only
+// error: requires_clause_on_a_function_that_is_no_template_is_error.kpp:30: error: a requires-clause on a function that is no template, nor a member of a class template ([dcl.decl] 4): it would constrain no argument; `if constexpr` at the class's or the namespace's scope declares a function in some configurations only
+struct Counter
+{
+  i32 value = 0;
+
+  void add() requires(sizeof(i32) == 8) { ++this.value; }
+  ~Counter() requires(sizeof(i32) == 8) { std::println("ended"); }
+};
+
+i32 twice(i32 n) requires(sizeof(i32) == 8) { return 2 * n; }
+
+template<typename T>
+struct Box
+{
+  T value;
+
+  T doubled() const requires(sizeof(T) == 4) { return this.value + this.value; }
+};
+
+template<>
+struct Box<bool>
+{
+  bool value;
+
+  bool doubled() const requires(sizeof(bool) == 4) { return this.value; }
+};
+
+template<typename T>
+T triple(T n) requires(sizeof(T) == 4) { return n * 3; }
+
+i32 main()
+{
+  Counter counter;
+  counter.add();
+  std::println(counter.value, " ", twice(4), " ", Box<i32>{3}.doubled(), " ", Box<bool>{true}.doubled(), " ", triple(5));
+  return 0;
+}

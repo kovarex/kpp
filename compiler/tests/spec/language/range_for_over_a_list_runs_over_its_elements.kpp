@@ -1,0 +1,82 @@
+// spec: a range-for over a list runs over one copy of each element ([stmt.ranged] 1, [dcl.init.list] 5): those of a pack's expansion too, alone or beside others, and those in braces of their own, which make one of the type that the others say; each copied into the loop's variable or referred to as a const object, string literals of any length as pointers, and all destroyed after the loop, the last first
+// factorio: none; until 2026-12-23 a list with a pack's expansion was an error, "codegen does not support the type int32, int32 (a parameter pack) of RangeForStmt yet"
+struct Text
+{
+  Text(i32 number) : number(number) { std::println("made ", number); }
+  Text(const Text& other) : number(other.number) { std::println("copied ", this.number); }
+  ~Text() { std::println("ended ", this.number); }
+
+  i32 number = 0;
+};
+
+struct Halved
+{
+  i32 number = 0;
+  f64 half = 0;
+};
+
+bool constant(i32&) { return false; }
+bool constant(const i32&) { return true; }
+
+template<typename... T>
+i32 sumOf(T... numbers)
+{
+  i32 sum = 0;
+  for (auto number : {numbers...})
+    sum = sum * 10 + number;
+  return sum;
+}
+
+template<typename... T>
+i32 between(T... numbers)
+{
+  i32 sum = 0;
+  for (const auto& number : {1, numbers..., 9})
+    sum = sum * 10 + number;
+  return sum;
+}
+
+template<typename... T>
+void show(const T&... texts)
+{
+  for (const auto& text : {texts...})
+    std::println("shown ", text.number);
+}
+
+constexpr i32 largest(i32 first, i32 second, i32 third)
+{
+  i32 result = first;
+  for (i32 number : {second, third})
+    if (number > result)
+      result = number;
+  return result;
+}
+
+static_assert(largest(3, 7, 5) == 7);
+
+i32 main()
+{
+  i32 first = 1;
+  const i32 second = 2;
+  for (i32 number : {first, second, 3})
+    std::println(number, " ");
+  for (auto& number : {first, second})
+    std::println("constant ", constant(number));
+  for (auto name : {"one", "three"})
+    std::println(name);
+  for (const auto& [number, half] : {Halved{1, 0.5}, {second, 1.0}, {}})
+    std::println("pair ", number, " ", half);
+  for (i32* number : {&first, &first})
+    ++*number;
+  std::println("first ", first);
+  std::println("sums ", sumOf(1, 2, 3), " ", sumOf(4), " ", between(), " ", between(5, 6), " ", largest(first, second, 9));
+  const Text one(1);
+  Text two(2);
+  for (const Text& text : {one, two, Text(3)})
+    std::println("text ", text.number);
+  for (Text text : {two})
+    std::println("copy ", text.number);
+  show(one, two);
+  std::println("end");
+  return 0;
+}

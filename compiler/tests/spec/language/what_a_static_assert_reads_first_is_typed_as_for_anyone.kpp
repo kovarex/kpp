@@ -1,0 +1,54 @@
+// spec: a constant, an enumerator, a default member initializer and a template's member are typed once for whoever reads them, by the ordinary layout of a class, a static_assert that asks first too ([temp.inst] 3)
+// factorio: none; until 2026-12-24 a function chosen by a class's size in one that a static_assert read first was another, silently
+template<typename T>
+struct Pair
+{
+  T a;
+  T b;
+};
+
+template<usize N>
+struct Tag {};
+
+constexpr i32 rank(Tag<8>*) { return 1; }
+
+template<typename X>
+constexpr i32 rank(X*) { return 9; }
+
+constexpr i32 PLAIN = rank(static_cast<Tag<sizeof(Pair<i32>)>*>(nullptr));
+static_assert(PLAIN != 0);
+
+template<typename T>
+struct Listed
+{
+  enum { First = rank(static_cast<Tag<sizeof(Pair<T>)>*>(nullptr)), Second = 7 };
+  static_assert(Second == 7);
+  static constexpr i32 fixed = rank(static_cast<Tag<sizeof(Pair<T>)>*>(nullptr));
+  static inline i32 shared = rank(static_cast<Tag<sizeof(Pair<T>)>*>(nullptr));
+
+  i32 other = 3;
+  i32 member = rank(static_cast<Tag<sizeof(Pair<T>)>*>(nullptr));
+};
+
+template<typename T>
+constexpr i32 otherOf() { return Listed<T>().other; }
+
+static_assert(otherOf<i32>() == 3);
+static_assert(Listed<i32>::fixed != 0);
+
+template<typename T>
+constexpr i32 byLambda = [] { return rank(static_cast<Tag<sizeof(Pair<T>)>*>(nullptr)); }();
+static_assert(byLambda<i32> != 0);
+
+i32 main()
+{
+  i32 plain[PLAIN];
+  i32 first[Listed<i32>::First];
+  i32 lambda[byLambda<i32>];
+  std::println("lengths ", sizeof(plain) / 4, " ", sizeof(first) / 4, " ", sizeof(lambda) / 4);
+  std::println("constants ", PLAIN, " ", i32(Listed<i32>::First), " ", Listed<i32>::fixed, " ", byLambda<i32>);
+  Listed<i32> listed;
+  std::println("run ", listed.member, " ", Listed<i32>::shared);
+  std::println("others ", i32(Listed<i64>::First), " ", Listed<i64>().member);
+  return 0;
+}

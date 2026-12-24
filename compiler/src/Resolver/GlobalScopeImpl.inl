@@ -320,16 +320,16 @@
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
   EmittedSet<const FunctionDecl*> emittedFunctions;
-  // (under constRanMutex) Template instances' copies a constant evaluation of the checker ran (ranInChecker), counting as
-  // emitted functions do, as C++ instantiates a function a constant expression calls: for code whose errors count wherever
-  // (plain code's walk, a used member initializer's, the checks outside any walk), by the units whose walks asked (a compile
-  // server's edit takes a unit's back with its errors: forgetErrorsOf); for an instance's walk, by what that walk's errors
-  // belong to (an instance's function, a generic lambda's copy for a call, an instance's parameter for its default argument),
-  // counting where that does. The code generator's evaluations add to them as it emits: their own lock, which a run noted
-  // already takes for reading only; taken inside checkerErrorsMutex where both are held.
+  // (under constRanMutex) Template instances' copies (functions', and generic lambdas' for a call) that a constant evaluation of
+  // the checker ran (ranInChecker), counting as emitted functions do, as C++ instantiates a function a constant expression
+  // calls: for code whose errors count wherever (plain code's walk, a used member initializer's, the checks outside any walk),
+  // by the units whose walks asked (a compile server's edit takes a unit's back with its errors: forgetErrorsOf); for an
+  // instance's walk, by what that walk's errors belong to (an instance's function, a generic lambda's copy for a call, an
+  // instance's parameter for its default argument), counting where that does. The code generator's evaluations add to them as it
+  // emits: their own lock, which a run noted already takes for reading only; taken inside checkerErrorsMutex where both are held.
   mutable std::shared_mutex constRanMutex;
-  std::unordered_map<const FunctionDecl*, std::vector<const void*>> constRanPlain;
-  std::unordered_map<const void*, std::unordered_set<const FunctionDecl*>> constRanIn;
+  std::unordered_map<const void*, std::vector<const void*>> constRanPlain;
+  std::unordered_map<const void*, std::unordered_set<const void*>> constRanIn;
   void forgetConstRuns(const FunctionDecl* body, const LambdaExpr* lambda) // (an instance's record dropped or typed again)
   {
     std::unique_lock lock(constRanMutex);
@@ -344,7 +344,7 @@
     constCountedStale = true;
   }
   // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
-  mutable std::unordered_set<const FunctionDecl*> constCounted;
+  mutable std::unordered_set<const void*> constCounted;
   // (an emitter's add sets it without checkerErrorsMutex: an atomic, stored only when it was not set yet)
   mutable std::atomic<bool> constCountedStale{true};
   void constCountedChanged()
@@ -352,7 +352,7 @@
     if (!constCountedStale.load(std::memory_order_relaxed))
       constCountedStale.store(true);
   }
-  const std::unordered_set<const FunctionDecl*>& countedByConstant() const
+  const std::unordered_set<const void*>& countedByConstant() const
   {
     if (!constCountedStale)
       return constCounted;
@@ -360,14 +360,14 @@
     constCounted.clear();
     std::shared_lock lock(constRanMutex);
     std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
-    auto count = [&](const FunctionDecl* f)
+    auto count = [&](const void* copy)
     {
-      if (constCounted.insert(f).second)
-        counting.push_back(f);
+      if (constCounted.insert(copy).second)
+        counting.push_back(copy);
     };
-    for (const auto& [f, units] : constRanPlain)
+    for (const auto& [copy, units] : constRanPlain)
       if (!units.empty())
-        count(f);
+        count(copy);
     // Those of the walks whose code counts: an emitted function's, an emitted lambda's, a used default argument's (each
     // looked up in its set by its address: a copy of the sets took 0.11 s of the game's debug build, on one thread at the end
     // of code generation).
@@ -380,8 +380,8 @@
       const void* in = counting.back();
       counting.pop_back();
       if (auto it = constRanIn.find(in); it != constRanIn.end())
-        for (const FunctionDecl* f : it->second)
-          count(f);
+        for (const void* copy : it->second)
+          count(copy);
     }
     return constCounted;
   }
@@ -398,7 +398,7 @@
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
   bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.contains(f) || countedByConstant().count(f)); }
-  bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.contains(l); }
+  bool emitted(const LambdaExpr* l) const { return codeGenerated && (emittedLambdas.contains(l) || countedByConstant().count(l)); }
   bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.contains(p); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the

@@ -17,3 +17,5 @@ int main()
 // generator's failure on the calls that hold them (an editor showed both).
 int called() { undefinedCall(1); return 0; }
 int given() { std::println("x ", missingValue); return 0; }
+// What only the code generator refuses.
+void gapOfCodegen() { __asm { nop } }

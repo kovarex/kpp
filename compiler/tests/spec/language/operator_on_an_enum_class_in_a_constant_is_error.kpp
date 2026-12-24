@@ -1,0 +1,79 @@
+// spec: where a constant is wanted, an enumeration's operators are refused as where the program runs, and as C++ refuses them: an enum class has no arithmetic ([expr.arith.conv] 1), compares with its own type only ([expr.rel], [expr.eq]) and is no condition ([conv.general] 4); an unscoped one takes no number back ([dcl.enum] 10)
+// factorio: src/Entity/Loader.kpp's `static_assert(Loader::leftLineIndex == 1);` of a TransportLineIndex, and src/Gui/UpgradeItemGui.kpp's of an ItemStackIndex; until 2026-12-24 the compiler computed each with the enumerators' numbers, silently
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:31: error: + on a value of an enum class (Size + int32): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:32: error: << on a value of an enum class (int32 << Size): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:33: error: | on a value of an enum class (Size | Size): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:34: error: - on a value of an enum class (Size): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:35: error: ~ on a value of an enum class (Size): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:36: error: a comparison of a value of an enum class with another type (Size and int32): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:37: error: a comparison of a value of an enum class with another type (Size and Side): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:38: error: a value of the enum class Size does not convert to bool without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:39: error: a value of the enum class Size does not convert to bool without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:40: error: a value of the enum class Size does not convert to bool without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:41: error: * on a value of an enum class (Size * int32): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:42: error: + on a value of an enum class (Size + int32): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:43: error: + on a value of an enum class (Size + int32): an enum class converts to a number only by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:44: error: a comparison of Index and int32: an explicit type compares with its own type only; convert the other by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:45: error: + of Index and int32: an explicit type's arithmetic is with its own type only; convert the other by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:46: error: << of Index and Size: a shift is by an integer; convert the count by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:47: error: << of Index and Index: a shift is by an integer; convert the count by a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:48: error: - on an explicit bool (Flag): it has no arithmetic, only !, &&, || and comparisons
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:52: error: a value of type int32 does not convert to the enumeration Plain without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:53: error: a value of type int32 does not convert to the enumeration Plain without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:62: error: a value of the enum class Size does not convert to bool without a cast
+// error: operator_on_an_enum_class_in_a_constant_is_error.kpp:64: error: + on a value of an enum class (int32 + Size): an enum class converts to a number only by a cast
+enum class Size : u8 { None, Small, Large };
+enum class Side : u8 { Left, Right };
+enum Plain { ZERO, ONE, TWO };
+using Index = explicit u16;
+using Flag = explicit bool;
+
+constexpr i32 sum = Size::Small + 1; // error
+constexpr i32 shifted = 1 << Size::Large; // error
+constexpr i32 masked = Size::Small | Size::Large; // error
+constexpr i32 turned = -Size::Small; // error
+constexpr i32 inverted = ~Size::Small; // error
+constexpr bool isOne = Size::Small == 1; // error
+constexpr bool isBefore = Size::Small < Side::Right; // error
+constexpr bool isNone = !Size::None; // error
+constexpr bool both = Size::Small && Size::Large; // error
+constexpr i32 chosen = Size::Small ? 1 : 2; // error
+static_assert(Size::Large * 2 == 4); // error
+enum class Next : u8 { After = Size::Large + 1 }; // error
+i32 bounded[Size::Large + 1]; // error
+static_assert(Index(1) == 1); // error
+constexpr Index next = Index(1) + 1; // error
+constexpr Index wider = Index(1) << Size::Small; // error
+constexpr Index moved = Index(1) << Index(1); // error
+constexpr i32 negated = -Flag::True; // error
+
+constexpr Plain advanced(Plain plain)
+{
+  plain += 1; // error
+  ++plain; // error
+  return plain;
+}
+
+constexpr Plain two = advanced(ONE);
+
+constexpr i32 counted(Size size)
+{
+  i32 count = 0;
+  while (size) // error
+    ++count;
+  count += size; // error
+  return count;
+}
+
+constexpr i32 none = counted(Size::None);
+
+constexpr bool isLarge = Size::Large == Size::Large && Size::Small < Size::Large;
+constexpr i32 plainSum = TWO + 1;
+constexpr Index third = (Index(1) << 1) + Index(1);
+static_assert(isLarge && plainSum == 3 && third == Index(3) && !Flag::False);
+
+i32 main()
+{
+  return sum + shifted + masked + turned + inverted + isOne + isBefore + isNone + both + chosen + i32(sizeof(bounded)) + two +
+         none + i32(next) + i32(wider) + i32(moved) + negated;
+}

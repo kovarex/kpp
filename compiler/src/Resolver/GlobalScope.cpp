@@ -1087,7 +1087,7 @@ void GlobalScope::forgetInstanceChecks()
   std::erase_if(impl->layoutAsserts, [](const Impl::LayoutAssert& a) { return a.ofInstanceCheck; });
 }
 
-std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
+std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, const std::vector<std::string>& codegenErrors)
 {
   checkInstanceStaticAsserts(instancesChecked);
   // By file, then line number, then text: as a build outside a compile server writes them, a
@@ -1101,11 +1101,19 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
       return std::make_tuple(e, 0L, e);
     return std::make_tuple(e.substr(0, colon), std::strtol(e.c_str() + colon + 1, nullptr, 10), e);
   };
+  // An error without the instance it names, `... (in T = int32)`, `... (in inner<int32>(int32), requested by main())`.
+  auto withoutInstance = [](const std::string& text) { return text.substr(0, text.find(" (in ")); };
+  std::unordered_set<std::string> said;
+  for (const std::string& e : codegenErrors)
+    said.insert(withoutInstance(e));
+  auto saidByCodegen = [&](const CheckerError& e) { return e.codegenSays && !said.empty() && said.count(withoutInstance(e.text())) != 0; };
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::unordered_set<std::string> all; // (rendered: two errors that read the same are one)
   std::unordered_set<std::string> messages;
   for (const auto& [e, units] : impl->checkerErrorSet)
   {
+    if (saidByCodegen(e))
+      continue;
     std::string text = e.text();
     messages.insert(text);
     all.insert(std::move(text));
@@ -1144,6 +1152,8 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
     if (impl->emitted(f))
       for (const CheckerError& e : errors)
       {
+        if (saidByCodegen(e))
+          continue;
         CheckerError shown = e;
         if (auto fixes = bracedFixes.find({e.file, e.token}); fixes != bracedFixes.end() && fixes->second.size() == 1)
           if (size_t in = shown.message.find(" (in "); in != std::string::npos && shown.message.find(bracedFix) != std::string::npos)
@@ -1158,14 +1168,14 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
                   shown.message = shown.message.substr(0, at) + "the braces of a function argument name their type, here " + fix +
                                   ", another in another instance, so no fix fits the line" + shown.message.substr(oldEnd + 1);
                 }
-        if (std::string text = shown.text(); !messages.count(text.substr(0, text.find(" (in "))))
+        if (std::string text = shown.text(); !messages.count(withoutInstance(text)))
           all.insert(std::move(text));
       }
   // An instance's default argument where a call uses it (defaultArgumentUsed): not one a walk of plain code found too.
   for (const auto& [p, errors] : impl->instanceDefaultErrors)
     if (impl->used(p))
       for (const CheckerError& e : errors)
-        if (std::string text = e.text(); !messages.count(text.substr(0, text.find(" (in "))))
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e))
           all.insert(std::move(text));
   // A generic lambda's call operator's for a call's arguments: not one the lambda's walk where it is written found too, in
   // plain code or in the instance around it (`T inner = 9;` in its body is Holder<Number>'s, whatever the call's arguments),
@@ -1175,7 +1185,8 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
   for (const auto& [l, errors] : impl->instanceLambdaErrors)
     if (impl->emitted(l))
       for (const CheckerError& e : errors)
-        lambdaErrors.push_back(e.text());
+        if (!saidByCodegen(e))
+          lambdaErrors.push_back(e.text());
   std::sort(lambdaErrors.begin(), lambdaErrors.end(), [](const std::string& a, const std::string& b) {
     return a.size() != b.size() ? a.size() < b.size() : a < b;
   });
@@ -1327,10 +1338,13 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
   if (!f)
     return false;
   std::lock_guard lock(impl->checkerErrorsMutex);
-  if (impl->instanceNameErrors.count(f) || impl->instanceAssertErrors.count(f))
+  if (impl->instanceAssertErrors.count(f))
     return true; // (an instance's copy: its own errors)
+  if (auto it = impl->instanceNameErrors.find(f); it != impl->instanceNameErrors.end())
+    if (std::any_of(it->second.begin(), it->second.end(), [](const CheckerError& e) { return !e.codegenSays; }))
+      return true;
   for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.file == f->file && e.token >= f->token && e.token < f->endToken)
+    if (e.file == f->file && e.token >= f->token && e.token < f->endToken && !e.codegenSays)
       return true;
   return false;
 }
@@ -1348,7 +1362,7 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
     for (const auto* table : {&impl->instanceNameErrors, &impl->instanceAssertErrors})
       if (auto it = table->find(owner); it != table->end())
         for (const CheckerError& e : it->second)
-          if (e.file == file && e.token >= from && e.token <= to)
+          if (e.file == file && e.token >= from && e.token <= to && !e.codegenSays)
             return true;
   return false;
 }
@@ -2748,7 +2762,7 @@ const Ty* GlobalScope::surrogateFunction(const Ty* object, const std::vector<con
   return ambiguous ? nullptr : t;
 }
 
-bool GlobalScope::readsAsInteger(const Ty* from, const Ty* to) { return impl->readsAsInteger(from, to); }
+bool GlobalScope::castNamesBytes(const Ty* reference, const Ty* given) { return impl->castNamesBytes(reference, given); }
 
 const Ty* GlobalScope::underlyingOf(const Ty* enumeration)
 {
@@ -3124,6 +3138,34 @@ FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vec
 }
 
 GlobalScope::ObjectFrom GlobalScope::objectFrom(const Ty* t, const Ty* given, bool copyInit) { return impl->objectFrom(t, given, copyInit); }
+
+GlobalScope::BindingFault GlobalScope::bindingFault(const Ty* reference, const Ty* given, bool direct)
+{
+  return impl->bindingFault(reference, given, direct);
+}
+
+bool GlobalScope::elementIsOwnerRead(const Ty* element, const Ty* variable) { return impl->elementIsOwnerRead(element, variable); }
+
+GlobalScope::BindingFault GlobalScope::castFault(const Ty* reference, const Ty* given, const Expr* cast)
+{
+  return impl->castFault(reference, given, cast);
+}
+
+std::string GlobalScope::bindingFaultText(BindingFault fault, std::string_view what, const Ty* reference, const Ty* given)
+{
+  return impl->bindingFaultText(fault, what, reference, given);
+}
+
+std::string GlobalScope::castFaultText(BindingFault fault, const Expr* cast, const Ty* reference, const Ty* given)
+{
+  return impl->castFaultText(fault, cast, reference, given);
+}
+
+std::string GlobalScope::castNeeded(const Ty* given, const Ty* to, bool direct) { return impl->castNeeded(given, to, direct); }
+std::string GlobalScope::enumOperatorRefused(uint32_t op, const Ty* left, const Ty* right) { return impl->enumOperatorRefused(P(op), left, right); }
+const Ty* GlobalScope::implicitConversionOfExplicitType(const Ty* t) { return impl->implicitConversionOfExplicitType(t); }
+FunctionDecl* GlobalScope::enumConversion(const Ty* from, const Ty* to, bool direct) { return impl->enumConversion(from, to, direct); }
+
 GlobalScope::ObjectFrom GlobalScope::referenceFrom(const Ty* reference, const Ty* given, bool direct)
 {
   return impl->referenceFrom(reference, given, direct);
@@ -3197,24 +3239,6 @@ static void walkForElement(Walker& w, const TemplateArgs& args)
   w.elementPattern = args.elementPattern;
   w.patternsAround = &args.patternsAround;
   w.elementClosure = elementClosures;
-}
-
-// w walks v's initializer in the instance of subst, which outlives it: in v's scope, its template parameters and the loop
-// variables of subst named, `this` the instance's.
-template<typename Impl, typename Walker>
-static void walkInitializerOf(Impl& impl, Walker& w, VariableDecl* v, const Subst& subst)
-{
-  for (Decl* p = v; p; p = p->parent)
-    for (Decl* tp : p->templateParams)
-      w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-  pushLoopVariables(w.locals, subst);
-  impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
-  w.scope = impl.lexicalScopeOf(v);
-  if (v->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(v, v->name);
-  w.activeSubst = subst.pairs.empty() ? nullptr : &subst;
-  if (Decl* cls = Impl::enclosingClassDecl(w.scope))
-    w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
 }
 
 const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements,
@@ -3584,6 +3608,43 @@ bool GlobalScope::hasForeignVtable(const Ty* t)
   return impl->foreignVtableClass(t) != nullptr;
 }
 
+void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst)
+{
+  for (Decl* p = v; p; p = p->parent)
+    for (Decl* tp : p->templateParams)
+      w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  pushLoopVariables(w.locals, subst);
+  pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
+  w.scope = lexicalScopeOf(v);
+  if (v->name.parts.size() > 1)
+    w.scope = w.semanticScopeFor(v, v->name);
+  w.activeSubst = subst.pairs.empty() ? nullptr : &subst;
+  if (Decl* cls = enclosingClassDecl(w.scope))
+    w.thisType = thisTypeOf(substitute(selfType(cls), subst));
+}
+
+void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init)
+{
+  setUpInitializerWalk(w, v, subst);
+  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
+  if (!w.retypingElements)
+    indexLambdaBodies(init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
+  w.walkExpr(init);
+  // (of a name of several functions the one of the declared type, as in a class that is no template: until 2026-12-24 the first of the
+  // name, so that `Fn f = &Pool::of;` of a class template called a function of another type, silently)
+  w.bindInitializerAddresses(v, init, subst);
+}
+
+void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record)
+{
+  InstanceCopier copier(instanceArena());
+  record->init = copier.expression(v->init);
+  ResolveStats scratch;
+  Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
+  walkInitializerCopy(w, v, subst, record->init);
+  markBuilt(record->state);
+}
+
 Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used)
 {
   if (args.empty() || !v->init || !v->file || !v->file->tokens)
@@ -3620,7 +3681,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       Expr* copy = copier.expression(source);
       ResolveStats scratch;
       Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-      walkInitializerOf(impl, w, v, subst);
+      impl.setUpInitializerWalk(w, v, subst);
       if (closuresKept)
         impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
       w.file = v->file;
@@ -3631,7 +3692,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
       {
         w.bindTemplateAddresses(copy, declared);
-        w.checkInitialization(v, copy, initTy, declared);
+        w.checkInitialization(v, copy, copy->ty ? copy->ty : initTy, declared); // (the type of the function chosen)
       }
       // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
       // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).
@@ -3663,15 +3724,11 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       check(record->init, true); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
   }
-  InstanceCopier copier(impl.instanceArena());
-  Expr* copy = copier.expression(v->init);
-  record->init = copy;
-  typeInitializerFor(v, copy, args);
-  markBuilt(record->state);
+  impl.typeInitializerCopy(v, subst, record);
   into.reset();
   if (checks && lambda)
-    check(copy, true);
-  return copy;
+    check(record->init, true);
+  return record->init;
 }
 
 void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements, bool keepBranches)
@@ -3685,11 +3742,7 @@ void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const Template
   w.retypingElements = retypingElements;
   w.keepConstexprBranches = keepBranches;
   walkForElement(w, args);
-  walkInitializerOf(impl, w, v, subst);
-  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
-  if (!retypingElements)
-    impl.indexLambdaBodies(init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
-  w.walkExpr(init);
+  impl.walkInitializerCopy(w, v, subst, init);
 }
 
 Expr* GlobalScope::privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args)

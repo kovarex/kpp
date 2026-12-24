@@ -1,0 +1,51 @@
+// spec: `&Holder::count` is a pointer to the member as the class declares it ([expr.unary.op] 3), an `i32 Holder::*`, wherever it is written: in a const member function too, in a volatile one, and in a lambda there; only an access through `this` or an object takes that object's const
+// factorio: none; until 2026-12-23 it was a `const i32 Holder::*` in a const member function, by which its decltype, the overload it calls and the instance it deduces differed, silently
+struct Holder;
+
+i32 given(i32 Holder::*) { return 1; }
+i32 given(const i32 Holder::*) { return 2; }
+
+template<class Object, class Part>
+i32 deduced(Part Object::*) { return std::isSame<Part, i32> ? 1 : std::isSame<Part, const i32> ? 2 : 3; }
+
+struct Holder
+{
+  void showConst() const
+  {
+    auto inside = [&] { return given(&Holder::count) * 10 + deduced(&Holder::count); };
+    std::println("const ", given(&Holder::count), " ", deduced(&Holder::count), " ", deduced(&Holder::fixed), " ",
+                 deduced(&Holder::changed), " ", std::isSame<decltype(&Holder::count), i32 Holder::*>, " ",
+                 std::isSame<decltype((this.count)), const i32&>, " ", inside());
+  }
+
+  void showVolatile() volatile { std::println("volatile ", given(&Holder::count), " ", deduced(&Holder::count)); }
+  void show() { std::println("plain ", given(&Holder::count), " ", deduced(&Holder::count), " ", deduced(&Holder::fixed)); }
+
+  void addTo(Holder& other) const
+  {
+    i32 Holder::* part = &Holder::count;
+    other.*part += this.*part;
+  }
+
+  i32 count = 1;
+  const i32 fixed = 2;
+  mutable i32 changed = 3;
+};
+
+struct Derived : Holder
+{
+  void showBase() const { std::println("base ", given(&Derived::count), " ", deduced(&Holder::count)); }
+};
+
+i32 main()
+{
+  Holder holder;
+  Derived derived;
+  holder.showConst();
+  holder.showVolatile();
+  holder.show();
+  derived.showBase();
+  derived.addTo(holder);
+  std::println(holder.count);
+  return 0;
+}

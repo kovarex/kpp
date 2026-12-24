@@ -1,0 +1,50 @@
+// spec: an explicit type is made of a number, and a number of it, by a cast (design.md 33), as which a variable's parentheses read (`Index index(3);`, `i32 count(index);`); a variable's braces, a member's initializer and a `new` are none
+// factorio: none
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:18: error: a value of the explicit type Index does not convert to int32 without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:18: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:39: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:40: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:41: error: a value of the explicit type Index does not convert to int32 without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:42: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:43: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:44: error: a value of the explicit type Index does not convert to int32 without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:45: error: a value of the explicit type Index does not convert to int32 without a cast
+// error: explicit_type_made_in_braces_by_a_member_or_a_new_is_error.kpp:45: error: a value of type int32 does not convert to the explicit type Index without a cast
+using Index = explicit i32;
+
+struct Made
+{
+  Made(i32 number, Index index)
+    : first(number), second{number}, third(index), fourth{index}, fifth(Index(number)) // four errors
+  {}
+
+  Index first;
+  Index second;
+  i32 third;
+  i32 fourth;
+  Index fifth;
+};
+
+struct Pair
+{
+  Index index;
+  i32 count;
+};
+
+i32 main()
+{
+  i32 number = 2;
+  Index index(number);
+  i32 count(index);
+  Index i1{3}; // error
+  static Index i2{number}; // error
+  i32 n1{index}; // error
+  Index* p1 = new Index(3); // error
+  Index* p2 = new Index{number}; // error
+  i32* p3 = new i32(index); // error
+  Pair pair{3, index}; // two errors
+  Made made(number, index);
+  Index taken = Index{number};
+  i64 wide = i64{index};
+  return i32(i1) + i32(i2) + n1 + i32(*p1) + i32(*p2) + *p3 + i32(pair.index) + made.third + count + i32(taken) + i32(wide);
+}

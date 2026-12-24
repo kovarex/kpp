@@ -101,10 +101,13 @@ i32 main()
   for (i32 n : {-4, -3, -2, -1, 0, 1, 2, 9, 10})
     printf("%d ", few(n));
   printf("\n");
-  for (i64 n : {-5'000'000'001, -5'000'000'000, -1, 0, 1, 70, 71, 99, 100, 9'000'000'000'000, 9'000'000'000'001, 9'223'372'036'854'775'807})
+  for (i64 n : std::InitializerList<i64>{-5'000'000'001, -5'000'000'000, -1, 0, 1, 70, 71, 99, 100, 9'000'000'000'000,
+                                         9'000'000'000'001, 9'223'372'036'854'775'807})
     printf("%d ", many(n));
   printf("\n");
-  for (u64 n : {u64(9), u64(10), 0x7fff'ffff'ffff'feff, 0x7fff'ffff'ffff'ff00, 0x8000'0000'0000'0000, 0x8000'0000'0000'00ff, 0x8000'0000'0000'0100, 0xffff'ffff'ffff'ffef, ~u64(0)})
+  for (u64 n : std::InitializerList<u64>{u64(9), u64(10), 0x7fff'ffff'ffff'feff, 0x7fff'ffff'ffff'ff00,
+                                         0x8000'0000'0000'0000, 0x8000'0000'0000'00ff, 0x8000'0000'0000'0100,
+                                         0xffff'ffff'ffff'ffef, ~u64(0)})
     printf("%d ", high(n));
   printf("\n");
   for (u32 n : {0x7fff'ffefu, 0x7fff'fff0u, 0x8000'0010u, 0x8000'0011u, 0xfffe'ffffu, 0xffff'0000u, 0xffff'ffffu})

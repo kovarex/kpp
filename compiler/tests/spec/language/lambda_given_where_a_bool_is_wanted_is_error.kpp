@@ -1,0 +1,25 @@
+// spec: a lambda converts to a pointer to its function where it captures nothing, and to nothing else: given for a bool it is an error, in a variable, an argument, a reference, a condition, `!`, `&&` and `? :` and in a cast, where C++ takes the pointer's bool, which is always true
+// factorio: none
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:17: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:18: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:19: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:20: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:21: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:22: error: a cast to const bool& of a value, whose bytes no reference names ([expr.cast] 4): a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+// error: lambda_given_where_a_bool_is_wanted_is_error.kpp:23: error: a lambda does not convert to bool: without captures it converts to a pointer to its function, and to nothing else
+bool shown(bool given) { return given; }
+
+i32 main()
+{
+  auto lambda = [](i32 number) { return number + 1; };
+  i32 kept = 3;
+  auto capturing = [kept](i32 number) { return number + kept; };
+  bool first = lambda; // error
+  bool second(lambda); // error
+  const bool& third = lambda; // error
+  bool fourth = capturing; // error
+  bool fifth = static_cast<bool>(lambda); // error
+  bool sixth = (const bool&)lambda; // error
+  shown(lambda); // error
+  return first + second + third + fourth + fifth + sixth + lambda(1) + capturing(1);
+}

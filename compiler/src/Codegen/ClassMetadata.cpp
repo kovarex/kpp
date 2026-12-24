@@ -1095,11 +1095,6 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
                                                            : "a temporary " + types.toString(want, &symbols) + " made from a value of type " + types.toString(have, &symbols);
       if (!ofAggregate)
         fail(at, member + " bound to " + what + " outside an aggregate's braces: it would end with the constructor (C++ refuses it, [class.base.init] 8)");
-      const Ty* element = bound;
-      while (element->kind == TyKind::Array)
-        element = element->inner;
-      if (refTy->kind != TyKind::RRef && !bound->isConst && !element->isConst)
-        fail(at, member + " given " + what + ": a non-const lvalue reference binds only an object, never a temporary made for it");
     }
     if (want->isKnown() && !types.isDependent(want) && !isAggregate(want))
     {
@@ -1107,12 +1102,9 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       const bool ofConst = refTy->kind == TyKind::RRef || bound->isConst;
       const bool converted = have && have != want && !types.referenceCompatible(have, bound) && want->isScalar() &&
                              (have->isScalar() || (want->kind == TyKind::Pointer && (have->kind == TyKind::Array || have->kind == TyKind::Function)));
-      if (converted && (!ofAggregate || !ofConst))
+      if (converted && !ofAggregate)
         fail(at, member + " given a value of type " + types.toString(have, &symbols) +
-                     ": a reference member binds only an object of its type (another type's would be a temporary, which " +
-                     (ofAggregate ? "only a const or an rvalue reference binds)" : "dies with the constructor)"));
-      if (refTy->kind == TyKind::RRef && have == want && isLvalueExpression(one))
-        fail(at, member + " given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
+                     ": a reference member binds only an object of its type (another type's would be a temporary, which dies with the constructor)");
       if (bindsBitField(one) && !ofConst)
         fail(at, member + " given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5)");
       if (bindsBitField(one) && !ofAggregate)
@@ -1482,8 +1474,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           Value value = rvalue(one);
           if (isClass(value.ty) && !isClass(ft) && ft->kind != TyKind::Lambda && !ft->isReference())
             value = convert(value, ft, at, true);
-          else if (init->braced && valueMakesEnum(ft, one))
-            value = convert(value, ft, at, true, ConversionContext::Direct); // `feature{byte}`, as `Feature x{byte}` (initializeFrom)
+          else if (ft->isScalar()) // (`feature{byte}`, as `Feature x{byte}`: initializeFrom)
+            value = convert(value, ft, at, init->braced && valueMakesEnum(ft, one), ConversionContext::Direct);
           store(value, fieldAddr, ft, at);
         }); // `value(first, args...)`, args empty
       else
@@ -2849,35 +2841,6 @@ auto codegen::Emitter::bindingMember(const Ty* owner, size_t index, Node* at) ->
   return nullptr;
 }
 
-auto codegen::Emitter::elementIsOwnerRead(const Ty* elementTy, const Ty* vt) -> bool
-{
-  if (!elementTy || vt->kind != TyKind::LRef)
-    return false;
-  const Ty* target = types.unqualified(types.stripRef(vt));
-  const Ty* et = types.unqualified(types.stripRef(elementTy));
-  auto named = [&](const Ty* t, std::string_view want)
-  {
-    if (t->kind != TyKind::Class || !t->decl || t->decl->kind != NodeKind::ClassDecl || !t->decl->file || !t->decl->file->isLibrary)
-      return false;
-    const QualifiedName& n = static_cast<const ClassDecl*>(t->decl)->name;
-    return !n.empty() && n.last().symbol != UINT32_MAX && symbols.name(n.last().symbol) == want;
-  };
-  // (the default deleter alone: another deleter's object is the program's, of a layout of its own)
-  auto owned = [&](const Ty* t) -> const Ty*
-  {
-    if (!named(t, "UniquePtr") || t->args.empty() || t->args.size() > 2)
-      return nullptr;
-    if (t->args.size() == 2)
-      if (const Ty* deleter = t->args[1]; !named(deleter, "DefaultDelete") || deleter->args.size() != 1 || deleter->args[0] != t->args[0])
-        return nullptr;
-    return t->args[0];
-  };
-  const Ty* read = owned(target);
-  const Ty* held = owned(et);
-  return read && held && target != et && target->decl == et->decl && read->isConst && !held->isConst && !read->isVolatile && !held->isVolatile &&
-         types.unqualified(read) == held;
-}
-
 auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit) -> void
 {
   cls = types.unqualified(types.stripRef(cls));
@@ -3004,28 +2967,6 @@ auto codegen::Emitter::builtInResult(VariableDecl* v, Node* at) -> VariableDecl*
     return nullptr;
   }
   return v;
-}
-
-auto codegen::Emitter::rvalueReferenceGivenLvalue(const Ty* t, Expr* init, Node* at) -> bool
-{
-  // (`T&& r = given();` of a function that returns a T& too)
-  if (!t || t->kind != TyKind::RRef || !init->ty || !(isLvalueExpression(init) || init->ty->kind == TyKind::LRef) || !init->ty->isKnown() ||
-      types.isDependent(init->ty))
-    return false;
-  const Ty* given = types.unqualified(types.stripRef(init->ty)), *bound = types.unqualified(types.stripRef(t));
-  std::vector<std::pair<std::string, uint32_t>> path;
-  return given->kind != TyKind::Function &&
-         (given == bound || (isClass(given) && isClass(bound) && (classKey(given) == classKey(bound) || basePath(given, bound, path, at))));
-}
-
-auto codegen::Emitter::checkRvalueReferenceResult(const Ty* ret, Expr* value) -> void
-{
-  // An rvalue reference result binds no lvalue of its type, as a variable does not: `int&& f(int&& x)
-  // { return x; }` is an error, x being an lvalue (C++20's [dcl.init.ref] 5.4.4; C++23's P2266 would
-  // make it an xvalue). Until 2026-11-08 x itself was returned.
-  if (rvalueReferenceGivenLvalue(ret, value, value))
-    fail(value, "a function returning " + types.toString(ret, &symbols) +
-                    " returns an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
 }
 
 auto codegen::Emitter::returnsNamedReturn(Expr* e) -> bool
@@ -4324,8 +4265,8 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     return;
   }
   Value value = rvalue(init);
-  if (context != ConversionContext::Unknown && isClass(value.ty))
-    value = convert(value, t, at, false, context); // (`bool b = x;` takes no explicit operator bool, `bool b{x}` does)
+  if (context != ConversionContext::Unknown && (isClass(value.ty) || context == ConversionContext::Direct))
+    value = convert(value, t, at, false, context); // (`bool b = x;` takes no explicit operator bool, `bool b{x}` does, and a nullptr)
   store(value, addr, t, at);
 }
 

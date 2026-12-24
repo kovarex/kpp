@@ -1,0 +1,82 @@
+// spec: a cast to a reference names an object that is there: `static_cast<Text&>` no value and none that only a const reference binds ([expr.static.cast] 4), `const_cast<Text&>` an object of that very type but for its const, never a base's or another's ([expr.const.cast] 3, 4), `reinterpret_cast` no value at all ([expr.reinterpret.cast] 11), and so the cast in parentheses, which is one of them ([expr.cast] 4)
+// factorio: none; until 2026-12-23 accepted: a temporary or another object's bytes, silently
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:55: error: a static_cast (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:56: error: a static_cast (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:57: error: a static_cast (Text&) is bound to an object of another type (Holder): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:58: error: a static_cast (Text&&) is bound to an lvalue (a const Text&, what a conversion function of Holder gives): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:59: error: a static_cast (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:60: error: a static_cast (int32&) is bound to an object of another type (Size): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:61: error: a static_cast (uint32&) is bound to an object of another type (int32): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:62: error: a const_cast to Text& of a value (Text): it names an object that is there, never a temporary ([expr.const.cast] 4)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:63: error: a const_cast to Text& of an object of another type (Label): it changes a type's const and volatile alone ([expr.const.cast] 3)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:64: error: a const_cast to Text& of an object of another type (const Label): it changes a type's const and volatile alone ([expr.const.cast] 3)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:65: error: a const_cast to uint32& of an object of another type (int32): it changes a type's const and volatile alone ([expr.const.cast] 3)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:66: error: a const_cast to int32&& of a value (int32): it names an object that is there, never a temporary ([expr.const.cast] 4)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:67: error: a reinterpret_cast to Text& of a value (Text): it names an object that is there, never a temporary ([expr.reinterpret.cast] 11)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:68: error: a reinterpret_cast to const int32& of a value (int32): it names an object that is there, never a temporary ([expr.reinterpret.cast] 11)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:69: error: a reinterpret_cast to uint32&& of a value (int32): it names an object that is there, never a temporary ([expr.reinterpret.cast] 11)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:70: error: a cast (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: cast_to_a_reference_that_names_no_object_is_error.kpp:71: error: a cast (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Label : Text
+{
+};
+
+struct Holder
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+Text make() { return Text{2}; }
+i32 count() { return 3; }
+
+i32 main()
+{
+  Text text;
+  Label label;
+  const Label fixed;
+  Holder holder;
+  i32 number = 4;
+  i32* pointer = &number;
+  Size size = Size::Small;
+  i32 sum = 0;
+  sum += static_cast<Text&>(make()).length; // error
+  sum += static_cast<Text&>(std::move(text)).length; // error
+  sum += static_cast<Text&>(holder).length; // error
+  sum += static_cast<Text&&>(holder).length; // error
+  sum += static_cast<i32&>(count()); // error
+  sum += static_cast<i32&>(size); // error
+  sum += i32(static_cast<u32&>(number)); // error
+  sum += const_cast<Text&>(make()).length; // error
+  sum += const_cast<Text&>(label).length; // error
+  sum += const_cast<Text&>(fixed).length; // error
+  sum += i32(const_cast<u32&>(number)); // error
+  sum += const_cast<i32&&>(count()); // error
+  sum += reinterpret_cast<Text&>(make()).length; // error
+  sum += reinterpret_cast<const i32&>(count()); // error
+  sum += i32(reinterpret_cast<u32&&>(count())); // error
+  sum += ((Text&)make()).length; // error
+  sum += (i32&)count(); // error
+  sum += static_cast<Text&>(label).length;
+  sum += static_cast<const Text&>(make()).length;
+  sum += static_cast<Text&&>(text).length;
+  sum += static_cast<Label&>(static_cast<Text&>(label)).length;
+  sum += const_cast<Label&>(fixed).length;
+  sum += const_cast<Text&&>(make()).length;
+  sum += i32(reinterpret_cast<u32&>(number));
+  sum += (i32&)size;
+  sum += ((Text&)fixed).length;
+  return sum + *pointer;
+}

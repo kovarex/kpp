@@ -1,0 +1,76 @@
+// spec: in a constant a pointer, a pointer to a member and a function's name convert to a bool, a pointer to a member of a base to one of the derived class, and a pointer takes a const at a lower level, as when the program runs ([conv.bool], [conv.mem] 2, [conv.qual]): in a variable, a constexpr function's local, an argument, a result and a member; and a number is made of an explicit type by a variable's parentheses and by the type's name before braces
+// factorio: none; until 2026-12-23 an error in a constant, "a condition the compiler cannot evaluate yet"
+using Index = explicit i32;
+
+struct Base
+{
+  i32 count = 3;
+};
+
+struct Derived : Base
+{
+  i32 more = 4;
+};
+
+struct Flags
+{
+  bool known;
+  bool none;
+};
+
+constexpr Derived object;
+constexpr i32 numbers[3] = {1, 2, 3};
+
+constexpr bool given(bool value) { return value; }
+constexpr bool resultOf(const i32* pointer) { return pointer; }
+constexpr i32 twice(i32 number) { return 2 * number; }
+
+constexpr i32 below(i32 first)
+{
+  i32* pointer = &first;
+  i32** place = &pointer;
+  const i32* const* read = place;
+  bool set = pointer;
+  bool direct(place);
+  pointer = nullptr;
+  bool cleared(pointer);
+  return *place == nullptr && *read == nullptr && set && direct && !cleared ? first : 0;
+}
+
+constexpr i32 member(const Derived& from)
+{
+  i32 Derived::* chosen = &Base::count;
+  const i32 Derived::* constant(chosen);
+  bool known = chosen;
+  return from.*chosen * 10 + from.*constant + known;
+}
+
+constexpr bool ofObject = &object;
+constexpr bool ofArray = numbers;
+constexpr bool ofFunction = twice;
+constexpr bool ofMember = &Derived::more;
+
+static_assert(ofObject && ofArray && ofFunction && ofMember);
+static_assert(given(&object) && !given(static_cast<const Base*>(nullptr)) && resultOf(numbers) && !resultOf(nullptr));
+static_assert(below(7) == 7 && member(object) == 34);
+
+void explicitTypes()
+{
+  constexpr Index index(4);
+  constexpr i32 number(index);
+  constexpr i32 fromBraces = i32{index};
+  static_assert(number == 4 && fromBraces == 4);
+  std::println(number, " ", fromBraces);
+}
+
+i32 main()
+{
+  constexpr Flags flags(&object, static_cast<const i32*>(nullptr));
+  static_assert(flags.known && !flags.none);
+  i32 start = 7;
+  const Derived own;
+  std::println(below(start), " ", member(own), " ", given(&own), " ", resultOf(&start), " ", resultOf(nullptr));
+  std::println(ofObject, " ", ofArray, " ", ofFunction, " ", ofMember, " ", flags.known, " ", flags.none);
+  explicitTypes();
+  return 0;
+}

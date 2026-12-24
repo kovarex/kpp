@@ -1,0 +1,37 @@
+// spec: delete takes a pointer to an object ([expr.delete] 1): a number, a value of an enumeration, nullptr, a pointer to a member and a function are errors that name what it is given
+// factorio: none; until 2026-12-23 "codegen does not support delete of a non-pointer yet", for the first of a function alone
+// error: delete_of_what_is_no_pointer_is_error.kpp:23: error: delete takes a pointer to an object, and this is a value of type int64 ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:24: error: delete takes a pointer to an object, and this is a value of type int64 ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:25: error: delete takes a pointer to an object, and this is a value of type Size ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:26: error: delete takes a pointer to an object, and this is a value of type double ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:27: error: delete takes a pointer to an object, and this is a value of type nullptr_t ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:28: error: delete takes a pointer to an object, and this is a value of type int32 Holder::* ([expr.delete] 1)
+// error: delete_of_what_is_no_pointer_is_error.kpp:29: error: delete takes a pointer to an object, and this is a value of type void(int64, Size, int32 Holder::*, int32*) ([expr.delete] 1)
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+struct Holder
+{
+  i32 count = 1;
+};
+
+void release(i64 address, Size size, i32 Holder::* member, i32* pointer)
+{
+  delete address; // error
+  delete[] address; // error
+  delete size; // error
+  delete 2.5; // error
+  delete nullptr; // error
+  delete member; // error
+  delete release; // error
+  delete pointer;
+}
+
+i32 main()
+{
+  release(0, Size::Small, &Holder::count, nullptr);
+  return 0;
+}

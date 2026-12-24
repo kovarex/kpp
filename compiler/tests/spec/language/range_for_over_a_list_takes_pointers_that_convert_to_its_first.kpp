@@ -1,0 +1,55 @@
+// spec: the list that a range-for runs over is of its first element's type, and a pointer that converts to that without a cast is taken, moved to the base's part where it points to a derived class's object; C++ wants one type (docs/differences-from-cpp.md)
+// factorio: kpp-changed's SpiderBuilder::findRefillDestination and the TrainPlans tests: `for (const Schedule* renamed : {&schedulable.getSchedule(), &entities.schedules[0].schedule})`, one const and one not
+struct First
+{
+  i32 first = 1;
+};
+
+struct Second
+{
+  i32 second = 2;
+};
+
+struct Both : First, Second
+{
+  i32 both = 3;
+};
+
+constexpr i32 sumOf(const i32* first, i32* second)
+{
+  i32 sum = 0;
+  for (const i32* number : {first, second, nullptr})
+    if (number)
+      sum = sum * 10 + *number;
+  return sum;
+}
+
+constexpr i32 seconds()
+{
+  Second second{4};
+  Both both;
+  i32 sum = 0;
+  for (Second* s : {&second, &both})
+    sum = sum * 10 + s->second;
+  return sum;
+}
+
+constexpr i32 SEVEN = 7;
+static_assert(seconds() == 42);
+
+i32 main()
+{
+  const i32 constant = 5;
+  i32 number = 6;
+  std::println(sumOf(&constant, &number), " ", sumOf(&SEVEN, &number));
+  Second second;
+  Both both;
+  for (Second* s : {&second, &both})
+    s->second += 10;
+  std::println(second.second, " ", both.first, " ", both.second, " ", both.both, " ", seconds());
+  for (const auto& text : {"one", "three"})
+    std::println(text);
+  for (const void* place : {(const void*)&number, &constant})
+    std::println(place == &number, " ", place == &constant);
+  return 0;
+}

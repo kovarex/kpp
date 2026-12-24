@@ -596,7 +596,9 @@ auto GlobalScope::Impl::argumentForms(Node* value, const Ty* made, Decl* param, 
     if (!valueNarrowing(made, target).empty())
       return Formed::No;
     bool address = value->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(value)->isKeyword && P(static_cast<UnaryExpr*>(value)->op) == P::Amp;
-    if (made->decl && to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer || (to->kind == TyKind::Function && address)))
+    // (an address is no number: `Count<&global>` of a `template<i32 N>`)
+    const bool number = to && !target->isReference() && (to->isArithmetic() || to->kind == TyKind::Enum);
+    if (made->decl && to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer || (to->kind == TyKind::Function && address) || number))
     {
       if (to->kind != TyKind::Function && pointerArgumentFits(types.unqualified(made->inner), to)) // (`&f` is no reference to f)
         return Formed::Yes;
@@ -1226,16 +1228,11 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
   }
   if (!def || def->kind != NodeKind::ClassDecl)
     return false;
-  DeclContext dc;
-  declContextFor(def, dc);
   // The bases as the instantiation's arguments make them (`Const<Color> : Conditional<..., Value<T>, T>`
   // derives from Color, which the class template alone cannot tell).
-  Subst own = derived->args.empty() ? Subst{} : substFor(derived);
-  for (const ClassDecl::Base& b : static_cast<ClassDecl*>(def)->bases)
-    for (const Ty* bt : baseInstances(b.type, TypeContext{dc.scope, &dc.params, own.pairs.empty() ? nullptr : &own, def->file ? def->file->tokens : nullptr,
-                                                          def->file ? def->file->text : std::string_view()}, 0)) // (a pack of bases: each element)
-      if (bt && derivesFrom(bt, base, depth + 1))
-        return true;
+  for (const Ty* bt : directBaseInstances(types.unqualified(derived), def->ownScope, 0)) // (a pack of bases: each element)
+    if (bt && derivesFrom(bt, base, depth + 1))
+      return true;
   return false;
 }
 
@@ -5055,7 +5052,7 @@ auto GlobalScope::Impl::checkerErrorBetween(const ParsedFile* file, uint32_t fro
 {
   std::lock_guard lock(checkerErrorsMutex);
   return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(),
-                     [&](const auto& entry) { return entry.first.file == file && entry.first.token >= from && entry.first.token <= to; });
+                     [&](const auto& entry) { return entry.first.file == file && entry.first.token >= from && entry.first.token <= to && !entry.first.codegenSays; });
 }
 
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void
@@ -5206,7 +5203,14 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
     case NodeKind::CallExpr: visit(static_cast<CallExpr*>(n)->callee); visitExprs(static_cast<CallExpr*>(n)->args); break;
     case NodeKind::IndexExpr: visit(static_cast<IndexExpr*>(n)->base); visitExprs(static_cast<IndexExpr*>(n)->args); break;
     case NodeKind::MemberExpr: visit(static_cast<MemberExpr*>(n)->base); visit(static_cast<MemberExpr*>(n)->dynamicMember); break;
-    case NodeKind::UnaryExpr: visit(static_cast<UnaryExpr*>(n)->operand); break;
+    case NodeKind::UnaryExpr:
+    {
+      // (`&Holder::count`, a pointer to the member, names no object)
+      auto* u = static_cast<UnaryExpr*>(n);
+      if (!(!u->isKeyword && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr && u->ty && types.stripRef(u->ty)->kind == TyKind::MemberPointer))
+        visit(u->operand);
+      break;
+    }
     case NodeKind::BinaryExpr: visit(static_cast<BinaryExpr*>(n)->lhs); visit(static_cast<BinaryExpr*>(n)->rhs); break;
     case NodeKind::ConditionalExpr:
       visit(static_cast<ConditionalExpr*>(n)->cond);

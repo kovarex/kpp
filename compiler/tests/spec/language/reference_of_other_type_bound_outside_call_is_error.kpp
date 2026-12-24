@@ -3,7 +3,7 @@
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:22: error: the loop variable of type double& over elements of type int32: a non-const lvalue reference binds only an element of its type
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:11: error: the reference member of type const double& given a value of type int32: a reference member binds only an object of its type
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:13: error: this returns a reference to a temporary (double), which ends when the function returns: return it by value, or what outlives the call
-// error: reference_of_other_type_bound_outside_call_is_error.kpp:30: error: the S&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself
+// error: reference_of_other_type_bound_outside_call_is_error.kpp:30: error: r (S&&) is bound to an lvalue (S): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
 class A
 {
 public:

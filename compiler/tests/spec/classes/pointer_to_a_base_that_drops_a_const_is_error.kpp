@@ -1,0 +1,122 @@
+// spec: a pointer to a const object of a derived class becomes a pointer to a const object of its base, never one through which the object is changed, wherever it is given: a variable, an argument, a member, an assignment, a result, an element, one branch of a conditional; a volatile one likewise ([conv.ptr] 3)
+// factorio: none; until 2026-12-23 accepted, and what was changed through it was a const object, silently
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:27: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:38: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:50: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:57: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:64: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:70: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:76: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:82: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:88: error: a pointer (const Text*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:94: error: a pointer (volatile Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:100: error: a pointer (const Label*) does not convert to Text* without a cast
+// error: pointer_to_a_base_that_drops_a_const_is_error.kpp:120: error: a pointer (const Label*) does not convert to Text* without a cast
+struct Count
+{
+  i32 count = 1;
+};
+
+struct Text
+{
+  i32 length = 2;
+};
+
+struct Label : Count, Text
+{
+  Text* text() const { return &this; } // error
+};
+
+struct Shown
+{
+  Text* text;
+};
+
+class Owner
+{
+public:
+  Owner(const Label* label) : text(label) {} // error
+
+  Text* text = nullptr;
+};
+
+template<typename T>
+Text* textOf(T* object) { return object; }
+
+void change(Text* text) { ++text->length; }
+
+void variable(const Label* label)
+{
+  Text* text = label; // error
+  change(text);
+}
+
+void address()
+{
+  const Label label;
+  Text* text(&label); // error
+  change(text);
+}
+
+void assigned(const Label* label)
+{
+  Text* text = nullptr;
+  text = label; // error
+  change(text);
+}
+
+void listed(const Label* label)
+{
+  Shown shown{label}; // error
+  change(shown.text);
+}
+
+void named(const Label* label)
+{
+  Shown shown{.text = label}; // error
+  change(shown.text);
+}
+
+void element(const Label* label)
+{
+  Text* texts[2] = {nullptr, label}; // error
+  change(texts[1]);
+}
+
+void branch(const Label* label, Text* other)
+{
+  Text* text = other ? other : label; // error
+  change(text);
+}
+
+void ofVolatile(volatile Label* label)
+{
+  Text* text = label; // error
+  change(text);
+}
+
+void captured(const Label* label)
+{
+  auto text = [label]() -> Text* { return label; }; // error
+  change(text());
+}
+
+i32 taken(const Label* label)
+{
+  const Text* text = label;
+  const volatile Text* watched = label;
+  change(const_cast<Text*>(text));
+  return text->length + watched->length;
+}
+
+i32 main()
+{
+  const Label label;
+  Label own;
+  Owner owner(&label);
+  change(textOf(&own));
+  change(owner.text);
+  change(label.text());
+  change(&label); // error
+  return taken(&own);
+}

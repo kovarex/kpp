@@ -78,51 +78,6 @@ auto codegen::Emitter::subscriptPointer(const Value& object, IndexExpr* i, Node*
   return convert(object, pointer, at, false, ConversionContext::Copy);
 }
 
-auto codegen::Emitter::enumConversionOperator(const Ty* from, const Ty* to, bool contextual) -> FunctionDecl*
-{
-  const Ty* f = from ? types.unqualified(types.stripRef(from)) : nullptr;
-  const Ty* want = to ? types.unqualified(types.stripRef(to)) : nullptr;
-  if (!f || !want || f->kind != TyKind::Enum || !f->decl || f->decl->kind != NodeKind::EnumDecl)
-    return nullptr;
-  Decl* defined = global.definitionOf(f->decl);
-  auto* e = static_cast<EnumDecl*>(defined && defined->kind == NodeKind::EnumDecl ? defined : f->decl);
-  if (!e->isKpp && !e->isExplicitType) // (an explicit type with members, `class X : explicit T`, design.md 33)
-    return nullptr;
-  for (Decl* m : e->members)
-  {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || (!contextual && !(m->flags & DF_Implicit)))
-      continue;
-    const Ty* ft = declType(m);
-    if (ft && ft->kind == TyKind::Function && ft->inner && types.unqualified(types.stripRef(ft->inner)) == want)
-      return static_cast<FunctionDecl*>(m);
-  }
-  return nullptr;
-}
-
-auto codegen::Emitter::implicitConversionOfExplicitType(const Ty* t) -> const Ty*
-{
-  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
-  if (!t || t->kind != TyKind::Enum || !t->decl)
-    return nullptr;
-  Decl* defined = global.definitionOf(t->decl);
-  auto* e = static_cast<EnumDecl*>(defined && defined->kind == NodeKind::EnumDecl ? defined : t->decl);
-  if (!e->isExplicitType)
-    return nullptr;
-  const Ty* found = nullptr;
-  for (Decl* m : e->members)
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion) && (m->flags & DF_Implicit))
-    {
-      const Ty* ft = declType(m);
-      if (!ft || ft->kind != TyKind::Function || !ft->inner)
-        continue;
-      const Ty* target = types.unqualified(types.stripRef(ft->inner));
-      if (found && found != target)
-        return nullptr; // (two: no one conversion)
-      found = target;
-    }
-  return found;
-}
-
 auto codegen::Emitter::callConversion(FunctionDecl* op, const Ty* objectTy, const Ty* owner, const std::string& addr, Node* at, const TemplateArgs* opArgs,
                                       bool keepReference, const std::string& sret) -> Value
 {
@@ -274,7 +229,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   // (An explicit type's cast to its underlying type is its value, never its own operator: `u32(this)` in its `implicit
   // operator u32()` would call itself, design.md 33.)
   if (from->kind == TyKind::Enum && !(explicitCast && explicitType(from) && types.unqualified(to) == types.unqualified(enumUnderlying(explicitType(from)))))
-    if (FunctionDecl* op = enumConversionOperator(from, to, explicitCast || context != ConversionContext::Copy))
+    if (FunctionDecl* op = global.enumConversion(from, to, explicitCast || context != ConversionContext::Copy))
     {
       const Ty* et = types.unqualified(from);
       std::string slot = newObjectSlot(et, at);
@@ -314,6 +269,9 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       fail(at, "a lambda that is not noexcept does not convert to " + types.toString(to, &symbols));
     return {lambdaThunk(from, to->inner, at), to}; // a lambda without captures as a pointer to function
   }
+  if (isLambda(from) && to->isScalar())
+    if (const std::string needed = global.castNeeded(from, to, false); !needed.empty())
+      fail(at, needed); // (a bool among them: C++ converts the pointer to its function to one, which is always true)
   if (fk == TyKind::Class && isLambda(to))
   {
     // A class derived from a closure type (the overload-set idiom given lambdas) as that closure:
@@ -370,6 +328,14 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     append(fn, "  ", result(), " = icmp ne ", (function ? "ptr " + tested + ", null" : memberOffsetType() + " " + tested + ", -1"), "\n");
     return {r, to};
   }
+  // Nothing else is a pointer to a member's value, nor that of a member of another type: `i64 at = &Holder::count;` was its offset,
+  // `f32 Holder::* p = &Holder::count;` read the i32's bytes as a f32, `i32 Holder::* p = &Holder::limit;` dropped limit's const,
+  // silently until 2026-12-23. (Two of functions: below.)
+  if (const bool members = fk == TyKind::MemberPointer && tk == TyKind::MemberPointer;
+      !explicitCast && (members ? from->inner != to->inner && from->inner && from->inner->kind != TyKind::Function : fk == TyKind::MemberPointer || tk == TyKind::MemberPointer) &&
+      !(currentFile && currentFile->isImported))
+    if (const std::string needed = global.castNeeded(from, to, false); !needed.empty())
+      fail(at, needed);
   // A pointer to a member function of one class as one of another, a base's as a derived class's
   // (implicitly) or the other way (static_cast): the function stays, the adjustment of `this` grows
   // by the base's offset in the derived class, or shrinks by it (memberFunctionPointerAdjusts). One of
@@ -542,7 +508,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Bool)
   {
-    if (fk == TyKind::Nullptr && !explicitCast) // ([conv.bool]: only `bool(nullptr)`, a direct initialisation)
+    if (fk == TyKind::Nullptr && !explicitCast && context != ConversionContext::Direct) // ([conv.bool]: only `bool(nullptr)`, a direct initialisation)
       fail(at, "nullptr does not convert to bool without a cast");
     append(fn, "  ", result(), " = icmp ne ptr ", v.text, ", null\n");
     return {r, to};
@@ -582,7 +548,10 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   }
   if (tk == TyKind::Pointer && (fk == TyKind::Pointer || fk == TyKind::Nullptr || fk == TyKind::Function || fk == TyKind::Array))
   {
-    if (fk == TyKind::Pointer && isClass(from->inner) && isAggregate(to->inner) && classKey(from->inner) != classKey(to->inner)) // (to a base, a closure base too)
+    // To a base, a closure base too. (One that would drop a const or a volatile is refused below: until 2026-12-23 a `const D*`
+    // became a `B*` of its base without a word, through which the const object was then changed.)
+    if (fk == TyKind::Pointer && isClass(from->inner) && isAggregate(to->inner) && classKey(from->inner) != classKey(to->inner) &&
+        (explicitCast || keepsQualifiers(from->inner, to->inner)))
     {
       std::string addr;
       if (baseAddress(from->inner, to->inner, v.text, addr, at))
@@ -703,6 +672,13 @@ auto codegen::Emitter::explicitConvert(Value v, const Ty* to, Node* at) -> Value
   return convert(v, to, at, true);
 }
 
+auto codegen::Emitter::listedScalar(const Ty* t, Expr* value, Node* at) -> Value
+{
+  Value v = rvalue(value);
+  const bool cast = valueMakesEnum(t, value) || isClass(v.ty) || explicitType(t) || explicitType(v.ty);
+  return convert(v, t, at, cast, ConversionContext::Direct);
+}
+
 auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> ReferenceCast
 {
   if (!to || !to->isReference() || !operand || !operand->ty)
@@ -710,8 +686,7 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
   const Ty* target = types.stripRef(to);
   const Ty* t = withCurrentArgs(types.unqualified(target));
   const Ty* u = withCurrentArgs(types.unqualified(types.stripRef(operand->ty)));
-  if (!t || !u || t == u || !t->isKnown() || !u->isKnown() || types.isDependent(t) || types.isDependent(u) ||
-      t->kind == TyKind::Function || u->kind == TyKind::Function)
+  if (!t || !u || t == u || !t->isKnown() || !u->isKnown() || types.isDependent(t) || types.isDependent(u) || t->kind == TyKind::Function)
     return ReferenceCast::Same;
   // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
   // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
@@ -730,19 +705,16 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
     const GlobalScope::ObjectFrom from = referenceFromOf(to, argumentType(operand, withCurrentArgs(operand->ty), types), true, at);
     return from.by == GlobalScope::ObjectFrom::By::Nothing ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
   }
+  const Ty* given = argumentType(operand, withCurrentArgs(operand->ty), types);
   if (isClass(t)) // (`(const Name&)5`: the temporary that a converting constructor of T makes of x, castToReference)
-    return castConstructs(to, operand, at)                       ? ReferenceCast::Converts
-           : bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets
-                                                          : ReferenceCast::Same;
-  if (u->kind == TyKind::Array && t->kind != TyKind::Pointer)
-    return ReferenceCast::Reinterprets; // `(u32&)bytes`: no value of an array converts to a number
-  // `(const i32*&)p` of an `i32*`: p itself; `(const i32&)color` of an enum class and `(const Color&)number`, which no implicit
-  // conversion makes: the operand's own bytes, where the two are alike
+    return castConstructs(to, operand, at)                                                   ? ReferenceCast::Converts
+           : bindsNoTemporary || u->kind == TyKind::Array || given->isReference() ? ReferenceCast::Reinterprets
+                                                                                  : ReferenceCast::Same;
+  // `(const i32*&)p` of an `i32*`: p itself; `(const i32* const&)array`, `(const bool&)twice`: a temporary, which holds what the array or
+  // the function converts to; `(u32&)bytes`, `(const Color&)number`: the operand's own bytes, no value of which converts to the type
   if (types.similar(t, u))
     return ReferenceCast::Same;
-  if (global.readsAsInteger(u, t))
-    return ReferenceCast::Reinterprets;
-  return bindsNoTemporary ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
+  return global.castNamesBytes(to, given) ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
 }
 
 auto codegen::Emitter::keepNull(const std::string& original, const std::string& adjusted) -> std::string
@@ -755,6 +727,11 @@ auto codegen::Emitter::keepNull(const std::string& original, const std::string& 
   return r;
 }
 
+auto codegen::Emitter::keepsQualifiers(const Ty* source, const Ty* target) -> bool
+{
+  return (target->isConst || !source->isConst) && (target->isVolatile || !source->isVolatile);
+}
+
 auto codegen::Emitter::impliedPointerConversion(const Ty* from, const Ty* to, Node* at) -> bool
 {
   if (from->kind == TyKind::Nullptr)
@@ -765,20 +742,20 @@ auto codegen::Emitter::impliedPointerConversion(const Ty* from, const Ty* to, No
     return true; // (nothing known to judge by)
   if (from->kind == TyKind::Function)
     return types.unqualified(target) == types.withNoexcept(source, target->isNoexcept() && source->isNoexcept());
-  bool keepsQualifiers = (target->isConst || !source->isConst) && (target->isVolatile || !source->isVolatile);
+  const bool qualified = keepsQualifiers(source, target);
   const Ty* t = types.unqualified(target);
   const Ty* f = types.unqualified(source);
   if (t == f || (f->isNoexcept() && t == types.withNoexcept(f, false))) // ([conv.fctptr]: never the other way)
-    return keepsQualifiers;
+    return qualified;
   if (from->kind == TyKind::Pointer && qualificationConverts(from, to))
     return true; // `DisplayPanel* const*` as a `const DisplayPanel* const*`
   bool imported = currentFile && currentFile->isImported;
   if (t->kind == TyKind::Void && f->kind != TyKind::Function)
-    return keepsQualifiers || imported;
+    return qualified || imported;
   if (imported && f->kind == TyKind::Void)
     return true;
   std::vector<std::pair<std::string, uint32_t>> path;
-  return isClass(t) && isClass(f) && keepsQualifiers && basePath(f, t, path, at);
+  return isClass(t) && isClass(f) && qualified && basePath(f, t, path, at);
 }
 
 auto codegen::Emitter::qualificationConverts(const Ty* from, const Ty* to) -> bool
@@ -1799,7 +1776,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
     else if (builds && init && (isAggregate(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
       initializeExtending(object, t, v, init, name, perThread, initializationContext(def->bracedInit));
     else if (builds && init)
-      initializeFrom(object, t, init, at, initializationContext(def->bracedInit)); // (`bool g = x;` copies, `bool g{x};` does not)
+      initializeVariable(object, t, def, init, at);
     else if (builds && isClass(t))
       defaultConstructVariable(object, t, at, name, perThread);
     else if (builds && global.enumWithConstructors(t))

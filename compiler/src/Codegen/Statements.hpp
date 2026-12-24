@@ -130,10 +130,16 @@
     Expr* referenceInitializer(VariableDecl* v, Expr* init, const Ty* refTy);
     // The same of the initializer without its type, `(expr)`'s expr, `{expr}`.
     Expr* boundInitializer(Expr* init, const Ty* refTy, Node* at);
+    // Initializes the variable v, of the type t (no reference), at addr from init, v's own initializer or the one that an instance has
+    // for it: `= x` and `= {x}` copy-initialize it, `{x}` and `(x)` initialize it directly.
+    void initializeVariable(const std::string& addr, const Ty* t, const VariableDecl* v, Expr* init, Node* at);
     // What a reference of type refTy is bound to where init is a list of one element: that element, an object of the class it
     // refers to or of one derived from it, an array of its type, the value where it refers to neither ([dcl.init.list] 3.9);
     // else init, a list that makes a temporary (3.10) or no list at all.
     Expr* boundListElement(Expr* init, const Ty* refTy, Node* at);
+    // Fails where a reference of type refTy is not to be bound to what init gives, or a cast to the reference type to name it
+    // (GlobalScope::bindingFault, castFault; the checker says so first where it knows both types). what: the reference, for the error.
+    void requireBinding(const Ty* refTy, Expr* init, bool direct, const std::string& what, Node* at, const Expr* cast = nullptr);
     // What a reference of type refTy that init initializes is bound to ([dcl.init.ref] 5): its address, the initialization emitted;
     // the object that init names or its base's part, what a conversion function of its class refers to, or a temporary, which init
     // makes (`make()`, `make().name`), a list initializes or a constructor converts. direct: `T& r(x)`, `T& r{x}`, a constructor's
@@ -218,7 +224,7 @@
     const Ty* elementTypeOf(const Ty* iterator, Node* at);
     // Whether an element of elementTy is an lvalue of the loop variable's own type vt, which a reference refers to and a
     // value copies, by no constructor that takes it better (constructorTakesObject); or an owner that vt reads
-    // (elementIsOwnerRead).
+    // (GlobalScope::elementIsOwnerRead).
     bool elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at);
     // Whether a loop variable of type vt, a non-const lvalue reference, binds an object that an element of elementTy names:
     // the element, its base's part, or the lvalue that a conversion function of it gives.

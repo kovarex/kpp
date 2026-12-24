@@ -1153,7 +1153,8 @@ auto codegen::Emitter::inlinedBody(FunctionDecl* f, const TemplateArgs& args, co
         rvalue(e);
       else if (ret->isReference())
       {
-        checkRvalueReferenceResult(ret, e); // (`template<class T> T&& g(T&& x) { return x; }`, inlined: never emitted itself)
+        e = boundInitializer(e, ret, e); // (`return {x};`)
+        requireBinding(ret, e, false, "the result", e); // (`template<class T> T&& g(T&& x) { return x; }`, inlined: never emitted itself)
         result = {isAggregate(types.stripRef(ret)) ? rvalue(e).text : lvalue(e), ret, false};
       }
       else
@@ -2412,14 +2413,6 @@ auto codegen::Emitter::bindsBitField(Expr* e) -> bool
   return bitFieldDesignator(e) || bindingBitfield(bindingDesignator(e));
 }
 
-auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs) -> const Ty*
-{
-  TemplateArgs args = !opArgs || opArgs->pairs.empty() || op->templateParams.empty() ? global.classArgsOf(owner) : *opArgs;
-  ArgsScope scope(*this, &args);
-  const Ty* fnTy = declType(op);
-  return fnTy ? fnTy->inner : nullptr;
-}
-
 auto codegen::Emitter::listedObject(Expr* init) -> Expr*
 {
   auto* list = init && init->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(init) : nullptr;
@@ -2472,10 +2465,10 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
   // function binds only a noexcept one, as such a pointer takes only one.
   if (have && want->kind == TyKind::Function && have->kind == TyKind::Function)
     return convert(rvalue(value), types.pointer(want), at).text;
-  // `int* const& p = array;`, `int (*const& f)(int) = g;`: the array or function decays, and a
-  // temporary holds the pointer. (Until 2026-11-06 the reference bound the array or the function
-  // itself, and a read through it took their first bytes for the pointer.)
-  if (have && want->kind == TyKind::Pointer && (have->kind == TyKind::Array || have->kind == TyKind::Function))
+  // `int* const& p = array;`, `int (*const& f)(int) = g;`, `f = lambda;`, `const bool& any = array;`: the array, the function or the
+  // closure converts, and a temporary holds the pointer or the bool. (Until 2026-12-23 the reference bound the closure, and for a
+  // bool the array or the function itself, and a read through it took their first bytes for the value.)
+  if (have && want->isScalar() && (have->kind == TyKind::Array || have->kind == TyKind::Function || isLambda(have)))
   {
     if (refTy->kind == TyKind::LRef && !referenced->isConst)
       fail(at, "the reference of type " + types.toString(refTy, &symbols) + " given a value of type " + types.toString(have, &symbols) +
@@ -2601,6 +2594,7 @@ auto codegen::Emitter::castToReference(Expr* cast, Expr* operand) -> std::option
   const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
   if (!t || !from || !t->isKnown() || !from->isKnown() || types.isDependent(t) || types.isDependent(from) || isLambda(t))
     return std::nullopt;
+  requireBinding(cast->ty, operand, true, "the cast", cast, cast);
   const bool kept = std::find(extendingObjects.begin(), extendingObjects.end(), cast) != extendingObjects.end();
   if (isClass(from))
   {
@@ -2618,8 +2612,18 @@ auto codegen::Emitter::castToReference(Expr* cast, Expr* operand) -> std::option
   }
   if (isClass(t))
     return castConstructs(cast->ty, operand, cast) ? std::optional<std::string>(convertedTemporary(t, operand, cast, kept)) : std::nullopt;
-  if (!t->isScalar() || !from->isScalar())
+  const bool decays = from->kind == TyKind::Array || from->kind == TyKind::Function || isLambda(from);
+  if (!t->isScalar() || !(from->isScalar() || decays))
     return std::nullopt;
+  if (decays && cast->kind == NodeKind::NamedCastExpr) // `static_cast<const i32* const&>(array)`: what the array converts to
+    return scalarReferenceTarget(cast->ty, operand, cast, true, kept);
+  if (decays)
+  {
+    const Value converted = convert(rvalue(operand), t, cast, true);
+    const std::string slot = temporarySlot(t, kept, cast);
+    store(converted, slot, t, cast);
+    return slot;
+  }
   // `(const i32*&)p` of an `i32*`: a const_cast, p itself ([expr.cast] 4)
   if (cast->kind != NodeKind::NamedCastExpr)
     return from != t && types.similar(from, t) && !bindsBitField(operand) && (isLvalueExpression(operand) || operand->ty->isReference() || isXvalueMember(operand))
@@ -2642,9 +2646,10 @@ auto codegen::Emitter::namedByCast(Expr* cast, Expr* operand) -> std::optional<s
     forEachPackElement(pattern, cast, [&](size_t) { address = namedByCast(cast, pattern); });
     return address;
   }
-  if (referenceCast(cast->ty, operand, cast) != ReferenceCast::Converts)
-    return lvalue(operand);
-  return castToReference(cast, operand);
+  if (referenceCast(cast->ty, operand, cast) == ReferenceCast::Converts)
+    return castToReference(cast, operand);
+  requireBinding(cast->ty, operand, true, "the cast", cast, cast);
+  return lvalue(operand);
 }
 
 auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
@@ -2663,6 +2668,7 @@ auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
     return load(lvalue(cast), cast->ty, cast); // `(A&&)a` of an array: the array the operand names, as static_cast's
   if (referenceCast(cast->ty, operand, cast) == ReferenceCast::Reinterprets)
   {
+    requireBinding(cast->ty, operand, true, "the cast", cast, cast);
     // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
     // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
     // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.

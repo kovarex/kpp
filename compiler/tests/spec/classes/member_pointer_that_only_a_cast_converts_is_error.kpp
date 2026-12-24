@@ -1,0 +1,79 @@
+// spec: a pointer to a member converts without a cast to one of the same type in a derived class, with a const added, and of a function without its noexcept; to one of another type, without the const, of a base class or of an unrelated one, to a number and to a pointer it does not ([conv.mem] 2, [conv.qual], [conv.fctptr]), wherever it is given: a variable, an argument, a member, a result, an element
+// factorio: none; until 2026-12-23 accepted: `f32 Holder::* p = &Holder::count;` read the integer's bytes as a fraction, `i64 at = &Holder::count;` was its offset, and a const member was changed, silently
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:44: error: a pointer to a member (int32 Holder::*) does not convert to float Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:48: error: a pointer to a member (int32 Holder::*) does not convert to float Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:49: error: a pointer to a member (int32 Holder::*) does not convert to float Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:50: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:51: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:52: error: a pointer to a member of Holder does not convert to one of Base without a cast: only a base's member pointer converts to a derived class's
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:53: error: a pointer to a member of Holder does not convert to one of Other without a cast: only a base's member pointer converts to a derived class's
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:54: error: a pointer to a member (int32 Holder::*) does not convert to int64
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:55: error: a pointer to a member (int32 Holder::*) does not convert to int32*
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:56: error: a pointer to a member function (int32() Holder::*) does not convert to void() Holder::* without a cast: their parameters or results differ
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:57: error: a pointer to a member function (int32() Holder::*) does not convert to int32() const Holder::* without a cast: their const, volatile and & differ
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:71: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:72: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:73: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:75: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+// error: member_pointer_that_only_a_cast_converts_is_error.kpp:76: error: a pointer to a member (const int32 Holder::*) does not convert to int32 Holder::* without a cast
+struct Base
+{
+  i32 first = 1;
+};
+
+struct Holder : Base
+{
+  i32 get() { return this.count; }
+  i32 look() const { return this.count; }
+  i32 count = 2;
+  const i32 limit = 3;
+  f32 ratio = 0.5f;
+};
+
+struct Other
+{
+  i32 count = 4;
+};
+
+struct Shown
+{
+  i32 Holder::* member;
+};
+
+i32 read(Holder& holder, i32 Holder::* member) { return holder.*member; }
+f32 Holder::* chosen(i32 Holder::* member) { return member; } // error
+
+i32 variables(const i32 Holder::* constant, i32 Holder::* member)
+{
+  f32 Holder::* p1 = &Holder::count; // error
+  f32 Holder::* p2(member); // error
+  i32 Holder::* p3 = &Holder::limit; // error
+  i32 Holder::* p4{constant}; // error
+  i32 Base::* p5 = member; // error
+  i32 Other::* p6(member); // error
+  i64 n1 = &Holder::count; // error
+  i32* p7 = member; // error
+  void (Holder::*f1)() = &Holder::get; // error
+  i32 (Holder::*f2)() const = &Holder::get; // error
+  const i32 Holder::* taken1 = member;
+  i32 Holder::* taken2(&Base::first);
+  bool taken3 = member;
+  i32 Holder::* taken4 = nullptr;
+  Holder holder;
+  return i32(holder.*p1 + holder.*p2) + holder.*p3 + holder.*p4 + (p5 == nullptr) + (p6 == nullptr) + i32(n1) + *p7 +
+         (f1 == nullptr) +
+         (f2 == nullptr) + holder.*taken1 + holder.*taken2 + taken3 + (taken4 == nullptr);
+}
+
+i32 places(const i32 Holder::* constant)
+{
+  Holder holder;
+  Shown shown{constant}; // error
+  Shown named{.member = &Holder::limit}; // error
+  i32 Holder::* members[2] = {&Holder::count, constant}; // error
+  i32 Holder::* later = nullptr;
+  later = constant; // error
+  return holder.*shown.member + holder.*named.member + holder.*members[1] + holder.*later + read(holder, constant); // error
+}
+
+i32 main() { return variables(&Holder::limit, &Holder::count) + places(&Holder::limit) + (chosen(&Holder::count) == nullptr); }

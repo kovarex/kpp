@@ -1,0 +1,75 @@
+// spec: the condition of a noexcept(...) and of an implicit(...) is a constant bool or integer, or an object that converts to one ([except.spec] 2, [dcl.fct.spec] 4, [expr.const] 10): one that names what nothing declares, reads a variable, does not form for an instance's arguments or is a function, whose call's parentheses were forgotten, a fraction or a pointer is an error, a lambda's and a function type's too
+// factorio: none; until 2026-12-23 no such condition was looked at: `noexcept(missing)` made its function noexcept, which ended the program where it threw, and `implicit(missing)` made a constructor explicit, silently
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:27: error: 'missing' is not declared
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:28: error: the condition of noexcept(...) is no constant
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:32: error: the condition of noexcept(...) is a value of type bool()*, neither a bool nor an integer ([expr.const] 10)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:33: error: the condition of noexcept(...) is a value of type double, neither a bool nor an integer ([expr.const] 10)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:34: error: the condition of noexcept(...) is a value of type int32*, neither a bool nor an integer ([expr.const] 10)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:39: error: 'absent' is not declared
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:40: error: the condition of implicit(...) is no constant
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:41: error: the condition of implicit(...) is a value of type double, neither a bool nor an integer ([expr.const] 10)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:47: error: the condition of noexcept(...) is no constant (in T = Unknown)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:52: error: the condition of noexcept(...) is no constant (in T = Unknown)
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:55: error: 'nowhere' is not declared
+// error: condition_of_a_noexcept_or_an_implicit_that_is_no_constant_is_error.kpp:65: error: 'gone' is not declared
+i32 value = 3;
+
+struct Known
+{
+  static constexpr bool quiet = false;
+};
+
+struct Unknown
+{
+  i32 count = 1;
+};
+
+void first() noexcept(missing) {} // error
+void second() noexcept(value > 2) {} // error
+
+constexpr bool quiet() { return false; }
+
+void forgotten() noexcept(quiet) {} // error
+void fraction() noexcept(0.5) {} // error
+void pointer() noexcept(&value) {} // error
+void right() noexcept(quiet()) {}
+
+struct Counter
+{
+  implicit(absent) Counter(i32 count) : count(count) {} // error
+  implicit(value == 3) operator i32() const { return this.count; } // error
+  implicit(2.5) operator i64() const { return this.count; } // error
+
+  i32 count = 0;
+};
+
+template<class T>
+void third() noexcept(T::quiet) {} // error
+
+template<class T>
+struct Box
+{
+  void put() noexcept(T::quiet) {} // error
+};
+
+using Function = void (*)() noexcept(nowhere); // error
+
+i32 main()
+{
+  third<Known>();
+  third<Unknown>();
+  Box<Known> known;
+  known.put();
+  Box<Unknown> unknown;
+  unknown.put();
+  auto lambda = []() noexcept(gone) {}; // error
+  lambda();
+  first();
+  second();
+  forgotten();
+  fraction();
+  pointer();
+  right();
+  Function function = nullptr;
+  return function ? 1 : 0;
+}

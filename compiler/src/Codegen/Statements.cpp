@@ -310,7 +310,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
     initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0, initializationContext(v->bracedInit));
   else if (v->init)
-    initializeFrom(object, t, v->init, v, initializationContext(v->bracedInit)); // (`static bool b = x;` copies, `static bool b{x};` does not)
+    initializeVariable(object, t, v, v->init, v);
   else if (isClass(t))
     defaultConstructVariable(object, t, v, name, perThread);
   else if (global.enumWithConstructors(t))
@@ -450,6 +450,25 @@ auto codegen::Emitter::referenceInitializer(VariableDecl* v, Expr* init, const T
   return boundInitializer(init, refTy, v);
 }
 
+auto codegen::Emitter::initializeVariable(const std::string& addr, const Ty* t, const VariableDecl* v, Expr* init, Node* at) -> void
+{
+  // `i32* p(&object);`, `i64 count(number);`: the parser has the variable's type and the parentheses as a cast, but what they hold
+  // initializes the variable, and converts to its type as after an equals sign, by no cast ([dcl.init] 17.8, 17.9). (An object of a
+  // class converts by a cast's conversion functions; an explicit type is made of a number, and a number of it, as by a cast, design.md
+  // 33; an enumeration with constructors of its own by them.) Until 2026-12-23 a cast: `i32* p(&constant);` dropped the const and
+  // `Derived* d(base);`, `i32* p(5);` compiled, silently.
+  if (auto* cast = init->kind == NodeKind::FunctionalCastExpr ? static_cast<FunctionalCastExpr*>(init) : nullptr;
+      cast && cast->type == v->type && !cast->braced && cast->args.size() == 1 && cast->args[0]->kind != NodeKind::BraceInitExpr && !isPackExpansion(cast->args[0]) &&
+      t->isScalar() && !explicitType(t) && !global.enumWithConstructors(t))
+    if (const Ty* given = cast->args[0]->ty && cast->args[0]->ty->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(cast->args[0]->ty))) : nullptr;
+        given && !types.isDependent(given) && !isClass(given) && !explicitType(given))
+    {
+      initializeFrom(addr, t, cast->args[0], at, ConversionContext::Direct);
+      return;
+    }
+  initializeFrom(addr, t, init, at, initializationContext(v->bracedInit));
+}
+
 auto codegen::Emitter::boundInitializer(Expr* init, const Ty* refTy, Node* at) -> Expr*
 {
   Expr* bound = boundListElement(init, refTy, at);
@@ -585,8 +604,43 @@ auto codegen::Emitter::boundPlace(Expr* e, bool kept) -> std::string
   return lvalue(e);
 }
 
+auto codegen::Emitter::requireBinding(const Ty* refTy, Expr* init, bool direct, const std::string& what, Node* at, const Expr* cast) -> void
+{
+  const Ty* given = nullptr;
+  if (init->kind == NodeKind::BraceInitExpr)
+    given = argTypesOf(Span<Expr*>{&init, 1})[0];
+  else if (init->ty && init->ty->isKnown())
+    given = argumentType(init, withCurrentArgs(init->ty), types);
+  const Ty* reference = withCurrentArgs(refTy);
+  if (!given || !given->isKnown() || !reference || !reference->isReference() || types.isDependent(given) || types.isDependent(reference))
+    return;
+  // (a class under two types, a local one's or a closure's of an instance: canonicalClass)
+  auto canonical = [&](const Ty* t)
+  {
+    const Ty* c = types.stripRef(t);
+    if (!isClass(c) || declaredOnly(c))
+      return t;
+    const Ty* one = types.qualified(canonicalClass(c, at), c->isConst, c->isVolatile);
+    return t->kind == TyKind::LRef ? types.lref(one) : t->kind == TyKind::RRef ? types.rref(one) : one;
+  };
+  if (types.unqualified(types.stripRef(given)) != types.unqualified(types.stripRef(reference)))
+  {
+    given = canonical(given);
+    reference = canonical(reference);
+  }
+  const GlobalScope::BindingFault fault = cast ? global.castFault(reference, given, cast) : global.bindingFault(reference, given, direct);
+  if (fault == GlobalScope::BindingFault::None)
+    return;
+  // (not said again where the checker has said it, of the initializer or of a range-for's variable: the function's rest is emitted for
+  // the errors of its own and of the instances it asks for)
+  if (holdsCheckerError(init) || (currentFile && global.checkerErrorWithin(currentFile, at->token, at->token, checkerChecked)))
+    return;
+  fail(at, cast ? global.castFaultText(fault, cast, reference, given) : global.bindingFaultText(fault, what, reference, given));
+}
+
 auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct, bool kept, Node* at, const char* whose) -> std::string
 {
+  requireBinding(refTy, init, direct, std::string("the ") + whose, at);
   const Ty* target = types.unqualified(types.stripRef(refTy));
   // `const P& x = {6, 1};`, `P&& y = {7, 2};`, `const i32 (&r)[3] = {1, 2, 3};`: the list initializes a temporary of the type
   // referred to ([dcl.init.list] 3.10).
@@ -624,20 +678,6 @@ auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct,
     // An object of a derived class: its base's part. (Else one whose class the checker left open.)
     std::vector<std::pair<std::string, uint32_t>> path;
     const bool toBase = basePath(object.ty, target, path, at);
-    // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no more than
-    // one named, [dcl.init.ref] 5.4; nor the const object that an `operator const Label()` gives)
-    const Ty* owner = nullptr;
-    TemplateArgs opArgs;
-    if (refTy->kind == TyKind::RRef && !toBase)
-      if (FunctionDecl* op = conversionOperator(conversionObject(object), target, at, &owner, false, &opArgs))
-        if (const Ty* returned = conversionReturns(op, owner, &opArgs))
-        {
-          const bool named = returned->kind == TyKind::LRef;
-          if (named || (types.stripRef(returned)->isConst && !types.stripRef(refTy)->isConst))
-            fail(at, "the " + types.toString(refTy, &symbols) + " " + whose + " given the " + (named ? "lvalue" : "const object") + " that a conversion function of " +
-                         types.toString(object.ty, &symbols) + " gives (" + types.toString(returned, &symbols) + "): " +
-                         (named ? "an rvalue reference binds only a temporary or what move() gives" : "a reference that is not to const binds no const object"));
-        }
     const Value part = convert(object, target, at);
     address = part.text;
     if (!toBase)
@@ -810,20 +850,6 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
     // value, as `= expr` does (a copy into a temporary needs a copy constructor, Sprite's is
     // deleted).
     Expr* init = referenceInitializer(v, initializer, t);
-    // An rvalue reference binds no lvalue of its type (C++'s [dcl.init.ref] 5.4.4, as for a parameter:
-    // argumentText). Until 2026-11-05 `S&& r = a;` bound a itself, and a move from r moved a.
-    // (`auto&& value = this->state;` is an lvalue reference since D's cee07bff, as in C++.)
-    if (rvalueReferenceGivenLvalue(t, init, v))
-      fail(v, "the " + types.toString(t, &symbols) +
-                  " variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
-    if (const Ty* array = types.stripRef(t); array->kind == TyKind::Array && isArrayBraces(init) && t->kind != TyKind::RRef && !array->isConst)
-    {
-      const Ty* element = array;
-      while (element->kind == TyKind::Array)
-        element = element->inner;
-      if (!element->isConst)
-        fail(v, "the " + types.toString(t, &symbols) + " variable given a temporary array: a non-const lvalue reference binds only an array, never a temporary made for it");
-    }
     std::string addr;
     {
       ExtendingScope extending(*this);
@@ -847,7 +873,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
   else if (initializer && (isAggregate(t) || (t->kind == TyKind::Array && initializer->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
     initializeExtending(slot, t, v, initializer, "", false, initializationContext(v->bracedInit));
   else if (initializer)
-    initializeFrom(slot, t, initializer, v, initializationContext(v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
+    initializeVariable(slot, t, v, initializer, v);
   else if (isClass(t))
     defaultConstructVariable(slot, t, v, "", false);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
@@ -1194,16 +1220,26 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       {
         if (!r->value)
           unsupported(s, "return without a value in a function returning a reference");
-        checkRvalueReferenceResult(currentReturn, r->value);
-        if (isAggregate(types.stripRef(currentReturn)))
+        Expr* const referred = boundInitializer(r->value, currentReturn, s); // (`return {x};`: x)
+        requireBinding(currentReturn, referred, false, "the result", s);
+        const Ty* want = types.unqualified(types.stripRef(currentReturn));
+        const Ty* have = referred->ty && referred->ty->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(referred->ty))) : nullptr;
+        // What a conversion function refers to. (Until 2026-12-23 of a number the object's own first bytes were returned.)
+        std::optional<std::string> bound;
+        if (Value whole; have && isClass(have) && !types.isDependent(have) && !(isClass(want) && (sameClass(have, want, s) || isOrDerivesFrom(have, want, s))))
+          if ((bound = boundByConversion(currentReturn, referred, false, s, &whole)) && whole.isTemporary)
+            fail(referred, "a function returning " + types.toString(currentReturn, &symbols) + " returns a temporary that a conversion function of " +
+                               types.toString(have, &symbols) + " gives, which dies with the return");
+        if (bound)
+          retText = *bound;
+        else if (isAggregate(want))
         {
-          Value v = rvalue(r->value);
+          Value v = rvalue(referred);
           if (v.text.empty() || !v.ty || v.ty->kind == TyKind::Void)
-            fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns an expression without a value (of type void)");
+            fail(referred, "a function returning " + types.toString(currentReturn, &symbols) + " returns an expression without a value (of type void)");
           // A derived object returned as a base's reference is that base's subobject:
           // `PendingRobotsSetHook& asPendingRobotsHook() { return *this; }` returned the robot's
           // start, and unlinking that "hook" walked the vtable as its tree.
-          const Ty* want = types.unqualified(types.stripRef(currentReturn));
           if (isClass(v.ty) && isClass(want) && classKey(v.ty) != classKey(want))
             v = convert(v, want, s);
           requireSameClosure(v.ty, want, true, s); // (`const decltype(l1)& f() { return l2; }`: an error, never l2 as l1)
@@ -1215,31 +1251,22 @@ auto codegen::Emitter::statement(Stmt* s) -> void
           // int& i) { return i; }`): an error, where another type's would be a temporary that dies
           // with the return (and a non-const reference binds none). Until 2026-11-05 the int's own
           // bytes were returned as the double.
-          const Ty* want = types.unqualified(types.stripRef(currentReturn));
-          const Ty* have = r->value->ty && r->value->ty->isKnown() && !types.isDependent(r->value->ty) ? types.unqualified(types.stripRef(r->value->ty)) : nullptr;
+          if (have && types.isDependent(have))
+            have = nullptr;
           // `[]() -> decltype(auto) { return L"%lld"; }` (Unreal's CHARTEXT), a const wchar_t(&)[5] result: the literal's own
           // characters, an lvalue of that array, whose address the value the checker types it with (the pointer it decays
           // to) is. Until 2026-11-30 an error, "returns a value of type const wchar_t*".
-          const Ty* literal = have && have->kind == TyKind::Pointer && want->kind == TyKind::Array ? stringLiteralArray(r->value, r->value->ty, types) : nullptr;
-          Value whole;
+          const Ty* literal = have && have->kind == TyKind::Pointer && want->kind == TyKind::Array ? stringLiteralArray(referred, referred->ty, types) : nullptr;
           if (literal && types.unqualified(literal) == want)
-            retText = rvalue(r->value).text;
-          else if (std::optional<std::string> bound = boundByConversion(currentReturn, r->value, false, s, &whole))
-          {
-            // (what a conversion function refers to: until 2026-12-23 the object's own first bytes were returned as the number)
-            if (whole.isTemporary)
-              fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a temporary that a conversion function of " +
-                                 types.toString(have, &symbols) + " gives, which dies with the return");
-            retText = *bound;
-          }
+            retText = rvalue(referred).text;
           else
           {
             const bool pointers = have && have->kind == TyKind::Pointer && want->kind == TyKind::Pointer;
             if (have && want->isKnown() && !types.isDependent(want) && !isLambda(want) && (!isAggregate(have) || (isClass(have) && !types.isDependent(have))) && have != want &&
-                (isClass(have) || llType(have, s) != llType(want, s) || (pointers && !refersToOperand(types.stripRef(currentReturn), r->value))))
-              fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
+                (isClass(have) || llType(have, s) != llType(want, s) || (pointers && !refersToOperand(types.stripRef(currentReturn), referred))))
+              fail(referred, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
                                  ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
-            retText = lvalue(r->value);
+            retText = lvalue(referred);
           }
         }
       }
@@ -1574,7 +1601,7 @@ auto codegen::Emitter::elementIsOfVariable(const Ty* elementTy, const Ty* vt, No
     return false;
   const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
   if (element != variable && !(isClass(element) && isClass(variable) && sameClass(element, variable, at)))
-    return elementIsOwnerRead(elementTy, vt);
+    return global.elementIsOwnerRead(elementTy, vt);
   TemplateArgs args;
   return vt->isReference() || !(isLambda(variable) || constructorTakingObject(vt, elementTy, at, true, args));
 }
