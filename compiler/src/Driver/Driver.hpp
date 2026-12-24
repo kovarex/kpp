@@ -54,6 +54,7 @@ namespace driver
 #include "Build.hpp"
 #include "Runtime.hpp"
 #include "Link.hpp"
+#include "Profile.hpp"
 #include "ConfigConstants.hpp"
 #include "CImport.hpp"
 #include "ModuleCompile.hpp"

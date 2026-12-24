@@ -36,6 +36,8 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--lto thin\|full` | an optimized build's optimization across modules, in lld's link: ThinLTO (the default) or full LTO, one optimization over the whole program ("Whole-program optimization" below) |
 | `--lto-partitions N` | full LTO's code generated in N partitions (the default: one per thread); 1 when C libraries built with `-flto` join it |
 | `--opt-level N` | clang's `-O` for an optimized build's modules and its link: 2 (the default) or 3 |
+| `--profile-generate D` | an optimized build whose program counts what it runs and, as it ends, adds the counts to those in the directory D ("Profile guided optimization" below) |
+| `--profile-use P` | an optimized build optimized for such counts: those in the directory P, or a profile merged from them |
 | `--lib F` | passed to the link: a `.lib`, `-lname`, `-Wl,/OPT`, a `.res` |
 | `--cinclude D` | a directory searched by the C headers the code imports |
 | `--clang-flags F` | more flags for clang's compile of the modules |
@@ -76,6 +78,39 @@ api-ms-win-crt DLL), and lld's LTO puts every function and datum in a section of
 `/OPT:REF`. kpp compiles every C library without stack cookies (`/GS-`, clang's `-fno-stack-protector`).
 tests\lto.ps1 builds a program both ways for Windows and windows-gnu; tests\project.ps1 builds a configuration with
 `--lto full` and C flags of its own.
+
+**Profile guided optimization.** A program can be optimized for what it is seen to do: which functions run often, which
+way a branch mostly goes, how many times a loop runs. It takes two builds with a run of the first between them:
+
+```
+kpp game release --profile-generate counts    # a program that counts
+build/release/game --benchmark save.zip       # what the program is to be fast at, as many runs as it takes
+kpp game release --profile-use counts         # the program optimized for these runs
+```
+
+- **The counts** are LLVM's (clang's `-fprofile-generate` and `-fprofile-use`): one for each branch of each function,
+  written into the directory as the program ends by itself (one that is killed or crashes writes none), one `.profraw`
+  file for a program, to which its further runs add theirs. `LLVM_PROFILE_FILE` names another file. Threads count
+  without waiting for each other and lose a few, so two runs' counts are never quite the same. A counting program is
+  slower, and its code is not what a build without counts has: it is for counting alone.
+- **`--profile-use`** merges the directory's files with LLVM's llvm-profdata into one profile, `EXE.profdata`, which it
+  also takes itself: one file to keep and to build with elsewhere. A function that no run reached is optimized as
+  without a profile (llvm-profdata's `-sparse`). The profile's content is part of each module's cache key: the same
+  counts compile nothing again, others everything.
+- **Both builds are optimized ones**, and may differ otherwise: the counts of a ThinLTO build, which links faster, serve
+  a `--lto full` one.
+- **A profile ages with the program.** A function whose code changed since is optimized without its counts, never with
+  wrong ones: it is no error, and a note says how far the profile fits: `note: since the profile was made 12
+  function(s) changed and 3 are gone: 4.1% of its counts are not used`. The counts are taken after small functions are
+  inlined, so a function also changes with what it calls, with the number of modules (`--modules`), which decides what
+  is inlined before, and with the target.
+- **What it needs:** the library that writes the counts, compiler-rt's `profile`, and llvm-profdata, which merges them.
+  The Windows release has both; elsewhere they are clang's own (Ubuntu's libclang-rt-19-dev and llvm-19), and an error
+  says where they come from. A build with a merged profile needs neither.
+- In a project the two options go on the command line, D and P relative to where it is typed; a build.kpp may name a
+  profile that is kept (`argument("--profile-use")`, `argument("game.profdata")`, relative to the project).
+
+tests/profile_guided.py builds a program both ways, on Windows for both toolchains, and runs it.
 
 **The compile server.** `--server` anywhere on the line makes kpp a client. The server is keyed by kpp's version,
 commit and path, the working directory and the argument list, so every distinct argument list has its own server,
@@ -1611,10 +1646,11 @@ project files for an editor ("Project files for an IDE" above).
   own parsing must match).
 - **The bundled toolchain in the Windows release** is llvm-mingw's x86-64 part at its own relative paths, its
   ld.lld.exe LLVM's own ("The bundled toolchain's lld" below), so clang finds the rest from its `bin\`: `bin\`
-  (clang.exe, clang-19.exe, ld.lld.exe, llvm-ar.exe, llvm-rc.exe, llvm-dlltool.exe, libLLVM-19.dll,
+  (clang.exe, clang-19.exe, ld.lld.exe, llvm-ar.exe, llvm-rc.exe, llvm-dlltool.exe, llvm-profdata.exe, libLLVM-19.dll,
   libclang-cpp.dll, libc++.dll, libunwind.dll and the two .cfg files; and ld.lld.exe again as ld64.lld.exe, the name
   clang's Darwin driver runs for `-fuse-ld=lld`, from which lld takes its Mach-O driver), `include\`,
-  `lib\clang\19\include\`, `lib\clang\19\lib\windows\libclang_rt.builtins-x86_64.a`,
+  `lib\clang\19\include\`, `lib\clang\19\lib\windows\libclang_rt.builtins-x86_64.a` and
+  `libclang_rt.profile-x86_64.a` ("Profile guided optimization" above),
   `lib\clang\19\lib\darwin\libclang_rt.asan_osx_dynamic.dylib` (macOS arm64's AddressSanitizer, LLVM's own, not
   llvm-mingw's), `lib\clang\19\lib\x86_64-unknown-linux-gnu\` (Linux's ThreadSanitizer and AddressSanitizer
   runtimes, "Sanitizers" above), `x86_64-w64-mingw32\lib\` and `x86_64-w64-mingw32\share\mingw32\` (MinGW-w64's
@@ -1783,8 +1819,8 @@ game's source.
   `run_tests: ALL PASSED (part 2/2: checks 4/4)`; without `--part` it runs both, as by hand. run_tests runs its checks
   side by side, each a process of its own (tests\run_tests.ps1 lists them; `--jobs N` at once, by default a third of
   the logical processors, 4 to 12), and prints each one's output when it ends. `--full` is all of it. Without it,
-  run_tests is the quick run of the gate (below): the checks marked Full (concurrency, incremental, windows-gnu) are
-  left out, the Linux targets are not run under WSL, and the determinism check compares fewer thread counts.
+  run_tests is the quick run of the gate (below): the checks marked Full (concurrency, incremental, windows-gnu, profile
+  guided windows-gnu) are left out, the Linux targets are not run under WSL, and the determinism check compares fewer thread counts.
 - **Before a push (by hand):** `compiler\tests\gate.cmd`, run_tests' quick run and the spec side by side, ending
   `gate: ALL PASSED (...)` and exit 0. Beside them it builds the `*_release.kpp` snippets for Linux and runs them
   under WSL (skipped with a notice when WSL does not answer). What it leaves out runs here on every push.

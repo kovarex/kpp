@@ -1,0 +1,5 @@
+// spec: `--profile-use` naming no counts is an error, never a build without them
+// kpp: --release --profile-use {here}/no-such-counts
+// error: no counts there; a program built with --profile-generate DIR writes them into DIR as it ends
+// exit: 2
+int main() { return 0; }

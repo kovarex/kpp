@@ -1,0 +1,5 @@
+// spec: `--profile-generate` in a build that is not optimized is an error: the counts are for an optimized one
+// kpp: --no-optimize --profile-generate counts
+// error: --profile-generate goes with an optimized build (--release or --optimize)
+// exit: 2
+int main() { return 0; }

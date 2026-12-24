@@ -92,6 +92,9 @@
     bool coverage = false;         // --coverage: the program's own functions record which of their code ran (design.md 28)
     std::string coverageFile;      // --coverage-file: where the run writes it unless told (kpp-coverage.json in its directory)
     std::string clangFlags;        // --clang-flags: more flags for compiling the modules
+    std::string profileGenerate;   // --profile-generate DIR: the program counts what it runs, into DIR as it ends
+    std::string profileUse;        // --profile-use PATH: such counts, which the modules are optimized for
+    std::string profileKey;        // the hash of those counts, part of each module's cache key (profileOptions)
     bool sanitizeAddress = false;  // --sanitize address: AddressSanitizer (every function kpp defines checked, its runtime linked)
     bool sanitizeThread = false;   // --sanitize thread: ThreadSanitizer (Linux)
     bool sanitizeUndefined = false; // --sanitize undefined: kpp's own checks of undefined behaviour, through the assert hook

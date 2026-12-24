@@ -269,6 +269,10 @@ int compile(int argc, char** argv)
       }
       options.optLevel = level[0] - '0';
     }
+    else if (arg == "--profile-generate" && i + 1 < argc)
+      options.profileGenerate = argv[++i];
+    else if (arg == "--profile-use" && i + 1 < argc)
+      options.profileUse = argv[++i];
     else if (arg == "--codegen-threads" && i + 1 < argc)
       options.codegenThreads = unsigned(atoi(argv[++i]));
     else if (arg == "--lib" && i + 1 < argc)
@@ -846,7 +850,7 @@ int compile(int argc, char** argv)
     {
       std::error_code ec;
       std::string sanitizer = options.sanitizeThread ? "thread" : "address";
-      if (std::filesystem::path runtime = linuxSanitizerRuntime(options, options.sanitizeThread ? "tsan" : "asan");
+      if (std::filesystem::path runtime = linuxClangRuntime(options, options.sanitizeThread ? "tsan" : "asan");
           !std::filesystem::is_regular_file(runtime, ec))
       {
         fprintf(stderr,
@@ -880,7 +884,7 @@ int compile(int argc, char** argv)
       if (options.target.os == Target::Os::Linux)
       {
         std::filesystem::path own = compilerPath().parent_path() / "lib" / "clang" / "19";
-        if (linuxSanitizerRuntime(options, options.sanitizeThread ? "tsan" : "asan").string().starts_with(own.string()))
+        if (linuxClangRuntime(options, options.sanitizeThread ? "tsan" : "asan").string().starts_with(own.string()))
           options.libs.push_back("-resource-dir=" + own.string());
       }
       // macOS: the runtime by its path, not from clang's resource directory (which has none), and an
@@ -901,6 +905,8 @@ int compile(int argc, char** argv)
       // debug configuration asks for it, and a sanitized one based on debug links whole instead)
       options.incrementalLink = false;
     }
+    if (!profileOptions(options))
+      return 2;
     // config:: constants declared in source with their defaults (config.cpp), read before any file is
     // parsed: the parser's declaration-scope if constexpr, when and requires read their values.
     std::map<std::string, ConfigDeclared> declared;
@@ -959,6 +965,7 @@ int compile(int argc, char** argv)
         mix(files[i].text);
     }
     mix(environmentBlock()); // TMP (the import cache), KPP_CLANG, LIB...
+    mix(options.profileKey);
     // The files the link reads besides the build's own, by their size and time: a .natvis (--natvis)
     // or a library (--lib FILE) replaced with the same name is a new build, not the last one replayed
     // (the PDB would keep the old rules, the executable the old library). A missing one mixes in as
@@ -1012,8 +1019,8 @@ int compile(int argc, char** argv)
     if (replayBuild(h, outputs, left, headersSame, replayed))
       return replayed;
     // Step 3b: the kept build with the changed function bodies checked again, when that is all
-    // that changed.
-    if (keptBuild && !replayDisabled() && options.repeat == 1 && !options.dumpTokens && options.parse && !options.packages) // (--verify-incremental's build is from scratch)
+    // that changed (other counts of --profile-use are another compile of every module).
+    if (keptBuild && keptBuild->options.profileKey == options.profileKey && !replayDisabled() && options.repeat == 1 && !options.dumpTokens && options.parse && !options.packages) // (--verify-incremental's build is from scratch)
     {
       bool keptChanged = false, textBroken = false;
       if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged, textBroken))

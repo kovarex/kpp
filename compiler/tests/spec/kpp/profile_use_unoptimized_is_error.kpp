@@ -1,0 +1,5 @@
+// spec: `--profile-use` in a build that is not optimized is an error: nothing there would use the counts
+// kpp: --no-optimize --profile-use counts
+// error: --profile-use goes with an optimized build (--release or --optimize)
+// exit: 2
+int main() { return 0; }

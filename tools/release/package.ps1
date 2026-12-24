@@ -138,15 +138,15 @@ Copy-Item "$repository\tools\vs\vsix\Images\kpp-file.ico" "$kpp\kpp-file.ico"
 # The bundled toolchain, at its paths in llvm-mingw so clang finds the rest relative to its bin\ and
 # kpp finds bin\ next to itself: clang (which also compiles a project's C and C++ sources), lld (LLVM's
 # own 19.1.7 release's ld.lld.exe, which llvm-mingw.ps1 puts in place of llvm-mingw's: docs/build.md,
-# "The bundled toolchain's lld"), llvm-ar, llvm-rc, llvm-dlltool and their DLLs; MinGW-w64's and
+# "The bundled toolchain's lld"), llvm-ar, llvm-rc, llvm-dlltool, llvm-profdata and their DLLs; MinGW-w64's and
 # libc++'s headers; clang's headers
 # and builtins; the x86_64 import libraries and runtime. Not the i686, armv7 and aarch64 trees,
 # python, lldb, clangd or clang-tidy.
 $llvmMingw = & "$repository\tools\sysroot\llvm-mingw.ps1" | Select-Object -Last 1
 Lap 'toolchain'
 New-Item -ItemType Directory -Force "$kpp\bin", "$kpp\lib\clang\19\lib\windows", "$kpp\x86_64-w64-mingw32\share" | Out-Null
-foreach ($file in 'clang.exe', 'clang-19.exe', 'ld.lld.exe', 'llvm-ar.exe', 'llvm-rc.exe', 'llvm-dlltool.exe', 'libLLVM-19.dll',
-  'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll', 'x86_64-w64-windows-gnu.cfg', 'mingw32-common.cfg')
+foreach ($file in 'clang.exe', 'clang-19.exe', 'ld.lld.exe', 'llvm-ar.exe', 'llvm-rc.exe', 'llvm-dlltool.exe', 'llvm-profdata.exe',
+  'libLLVM-19.dll', 'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll', 'x86_64-w64-windows-gnu.cfg', 'mingw32-common.cfg')
 {
   Copy-Item "$llvmMingw\bin\$file" "$kpp\bin"
 }
@@ -157,6 +157,8 @@ Copy-Item "$llvmMingw\bin\ld.lld.exe" "$kpp\bin\ld64.lld.exe"
 CopyTree "$llvmMingw\include" "$kpp\include"
 CopyTree "$llvmMingw\lib\clang\19\include" "$kpp\lib\clang\19\include"
 Copy-Item "$llvmMingw\lib\clang\19\lib\windows\libclang_rt.builtins-x86_64.a" "$kpp\lib\clang\19\lib\windows"
+# What kpp --profile-generate links (docs/build.md, "Profile guided optimization"); llvm-profdata above merges its counts.
+Copy-Item "$llvmMingw\lib\clang\19\lib\windows\libclang_rt.profile-x86_64.a" "$kpp\lib\clang\19\lib\windows"
 # AddressSanitizer, for kpp --sanitize address (docs/build.md, "Sanitizers"): its libraries, and its DLL,
 # which kpp copies beside a sanitized executable (MinGW-w64's ASan is a DLL only).
 Copy-Item "$llvmMingw\lib\clang\19\lib\windows\libclang_rt.asan*-x86_64*" "$kpp\lib\clang\19\lib\windows"
@@ -312,6 +314,14 @@ try
   $foreign = @($dlls | Where-Object { $_ -notmatch '^(ucrtbase|api-ms-win-crt-[a-z0-9-]+|kernel32|user32|advapi32|shell32|ole32|ws2_32|ntdll)\.dll$' })
   if (-not $dlls -or $foreign.Count) { throw "the smoke program imports $($foreign -join ', '), which Windows does not have (all: $($dlls -join ', '))" }
   Write-Output "smoke test: built with the bundled toolchain for windows-gnu; the program imports $($dlls -join ', ')"
+  # Profile guided: the package's library that writes the counts, and its llvm-profdata, which merges them.
+  foreach ($option in '--profile-generate', '--profile-use')
+  {
+    $output = (& "$kpp\kpp.exe" --no-server release $option "$smoke\counts" --run 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $output -notmatch 'Hello from kpp') { throw "the packaged kpp did not build the new project with ${option}:`n$output" }
+  }
+  if (-not (Get-ChildItem "$smoke\counts\*.profraw")) { throw 'the program built with --profile-generate wrote no counts' }
+  Write-Output 'smoke test: built counting what it runs, and optimized for the counts'
   # FreeBSD as installed: no --sysroot, the package's own (an ELF FreeBSD program; linked, not run).
   Set-Content "$smoke\freebsd.kpp" "int main()`n{`n  std::println(`"Hello from kpp`");`n  return 0;`n}"
   $output = (& "$kpp\kpp.exe" --target freebsd --exe "$smoke\freebsd.elf" "$smoke\freebsd.kpp" 2>&1 | ForEach-Object { "$_" }) -join "`n"

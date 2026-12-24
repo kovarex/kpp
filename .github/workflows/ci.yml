@@ -1368,6 +1368,11 @@ jobs:
       - name: a loaded clang
         run: python3 compiler/tests/loaded_clang.py
 
+      # Programs that count what they run, and that are optimized for the counts (tests/profile_guided.py): what each
+      # prints, what is compiled again for other counts, and what a build says of functions that changed since.
+      - name: profile guided optimization
+        run: python3 compiler/tests/profile_guided.py
+
       - name: a project with C libraries
         run: |
           cp -r compiler/tests/targets/clibrary /tmp/clibrary
