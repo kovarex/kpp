@@ -1,0 +1,175 @@
+// spec: A static member put into a class that stays, given another type or taken out is incremental: one that is no constant, one that is built at startup, one whose type its initializer gives, a lambda, a pointer to a function. Until 2026-12-30 only a `static constexpr` one with its type written out was, any other a build of the whole program from scratch.
+// steps: incremental
+//--- step: without them
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().sum());
+}
+//--- step: put in and used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 7 4 4 2
+// expect: small 2 4 10
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  static inline i32 made = twice(3);
+  static constexpr auto LIMIT = i16(4);
+  static const std::String NAME = "small";
+  static constexpr auto NEXT = [](i32 x) { return x + 1; };
+  static i32 (*CHOSEN)(i32) = &twice;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  ++Table::made;
+  std::println("", Table().sum(), " ", Table::made, " ", sizeof(Table::made), " ", Table::LIMIT, " ", sizeof(Table::LIMIT));
+  std::println("", Table::NAME, " ", Table::NEXT(1), " ", sizeof(Table::NEXT(1)), " ", Table::CHOSEN(5));
+}
+//--- step: each of another type or value
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 9 8 5 4
+// expect: of another length than before 3 8 15
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  static inline i64 made = twice(4);
+  static constexpr auto LIMIT = 5;
+  static const std::String NAME = "of another length than before";
+  static constexpr auto NEXT = [](i32 x) { return i64(x) + 2; };
+  static i32 (*CHOSEN)(i32) = &thrice;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  ++Table::made;
+  std::println("", Table().sum(), " ", Table::made, " ", sizeof(Table::made), " ", Table::LIMIT, " ", sizeof(Table::LIMIT));
+  std::println("", Table::NAME, " ", Table::NEXT(1), " ", sizeof(Table::NEXT(1)), " ", Table::CHOSEN(5));
+}
+//--- step: no longer used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  static inline i64 made = twice(4);
+  static constexpr auto LIMIT = 5;
+  static const std::String NAME = "of another length than before";
+  static constexpr auto NEXT = [](i32 x) { return i64(x) + 2; };
+  static i32 (*CHOSEN)(i32) = &thrice;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().sum());
+}
+//--- step: taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().sum());
+}
+//--- step: put in again, two of them alone used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 5 small
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  static inline i32 made = twice(3);
+  static constexpr auto LIMIT = i16(4);
+  static const std::String NAME = "small";
+  static constexpr auto NEXT = [](i32 x) { return x + 1; };
+  static i32 (*CHOSEN)(i32) = &twice;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table::NEXT(4), " ", Table::NAME);
+}
+//--- step: taken out with their uses
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: table.kpp
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+class Table
+{
+public:
+  i32 plain = 1;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().sum());
+}

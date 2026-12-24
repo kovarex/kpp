@@ -1,0 +1,231 @@
+// spec: A class put into a class that stays, with all that it declares, one that is given another head (a base) or taken out is incremental, also where the class around it holds an object of it. Until 2026-12-30 each of these was a build of the whole program from scratch.
+// steps: incremental
+//--- step: without it
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Outer().sum());
+}
+//--- step: put in and used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 4 2 1 5
+// expect: 1 4
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  struct In
+  {
+    i32 value = 2;
+    struct Deep { i16 most = 3; };
+    enum class Kind : u8 { Low, High };
+    i32 twice() const { return this.value * 2; }
+    static i32 made() { return 5; }
+  };
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+void show()
+{
+  Outer::In in;
+  std::println("", in.twice(), " ", size<Outer::In>(), " ", size<Outer::In::Deep>(), " ", i32(Outer::In::Kind::High), " ", Outer::In::made());
+  std::println("", Outer().sum(), " ", size<Outer>());
+}
+//--- step: given a base and other members
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 8 8 4 2 6
+// expect: 1 4
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  struct In : public Rooted
+  {
+    i64 value = 2;
+    struct Deep { i16 most = 3; i16 least = 4; };
+    enum class Kind : u8 { Low, Middle, High };
+    i32 twice() const { return i32(this.value) * 2 + this.depth(); }
+    static i32 made() { return 6; }
+  };
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+void show()
+{
+  Outer::In in;
+  std::println("", in.twice(), " ", size<Outer::In>(), " ", size<Outer::In::Deep>(), " ", i32(Outer::In::Kind::High), " ", Outer::In::made());
+  std::println("", Outer().sum(), " ", size<Outer>());
+}
+//--- step: an object of it is a member now
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 8 8 4 2 6
+// expect: 1 16
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  struct In : public Rooted
+  {
+    i64 value = 2;
+    struct Deep { i16 most = 3; i16 least = 4; };
+    enum class Kind : u8 { Low, Middle, High };
+    i32 twice() const { return i32(this.value) * 2 + this.depth(); }
+    static i32 made() { return 6; }
+  };
+  In held;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+void show()
+{
+  Outer::In in;
+  std::println("", in.twice(), " ", size<Outer::In>(), " ", size<Outer::In::Deep>(), " ", i32(Outer::In::Kind::High), " ", Outer::In::made());
+  std::println("", Outer().sum(), " ", size<Outer>());
+}
+//--- step: its head and members of before
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 4 2 1 5
+// expect: 1 8
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  struct In
+  {
+    i32 value = 2;
+    struct Deep { i16 most = 3; };
+    enum class Kind : u8 { Low, High };
+    i32 twice() const { return this.value * 2; }
+    static i32 made() { return 5; }
+  };
+  In held;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+void show()
+{
+  Outer::In in;
+  std::println("", in.twice(), " ", size<Outer::In>(), " ", size<Outer::In::Deep>(), " ", i32(Outer::In::Kind::High), " ", Outer::In::made());
+  std::println("", Outer().sum(), " ", size<Outer>());
+}
+//--- step: taken out with the member
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Outer().sum());
+}
+//--- step: put in again with the member
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 4 2 1 5
+// expect: 1 8
+//--- file: outer.kpp
+struct Rooted
+{
+  i32 depth() const { return 4; }
+};
+class Outer
+{
+public:
+  i32 plain = 1;
+  struct In
+  {
+    i32 value = 2;
+    struct Deep { i16 most = 3; };
+    enum class Kind : u8 { Low, High };
+    i32 twice() const { return this.value * 2; }
+    static i32 made() { return 5; }
+  };
+  In held;
+  i32 sum() const { return this.plain; }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+void show()
+{
+  Outer::In in;
+  std::println("", in.twice(), " ", size<Outer::In>(), " ", size<Outer::In::Deep>(), " ", i32(Outer::In::Kind::High), " ", Outer::In::made());
+  std::println("", Outer().sum(), " ", size<Outer>());
+}

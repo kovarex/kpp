@@ -1011,6 +1011,10 @@ namespace codegen
     // nothing changed it, the next one that assembles taking its pieces by their inputs (unassembled: each of them).
     std::vector<uint64_t> pieceInputs;
     std::vector<bool> unassembledInputs;
+    // How the modules' texts, as last written, declare each function that a build which wrote no module (it had errors) has taken out
+    // or made again since: the next one that writes modules makes those anew that name a function declared otherwise now
+    // (rebuildModules, functionsRetyped).
+    NameKeyMap<std::string> declaredInTexts;
     // KPP_CHECK_PIECES: per output piece, its text's hash when last assembled (each piece kept is assembled too, and compared).
     std::vector<uint64_t> pieceTexts;
     // What each piece took by name or key, as its last assembly found them, from texts that change apart from what its inputs

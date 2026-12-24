@@ -7281,7 +7281,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       takeTableOut(info.vtableName, info.vtableText);
       takeTableOut(info.typeInfoName, info.descriptorText);
     }
-  NameKeyMap<std::string> declaredBefore; // (how each function that goes was declared: one emitted again may be declared otherwise)
+  // How each function that goes was declared: one emitted again may be declared otherwise. (With those that builds before took out
+  // which wrote no module, as the texts still declare them so: `i16 twice(i32 x)`, taken out with a variable that holds its address by
+  // an edit that leaves an error, may be put back with it as an i64 function; spec
+  // kpp/server_function_put_back_with_another_type_after_an_error_is_declared_anew.)
+  NameKeyMap<std::string> declaredBefore = std::exchange(sh.declaredInTexts, {});
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);
@@ -9874,6 +9878,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // changed since the last build that assembled them when taken by their inputs.
     for (unsigned k : which)
       (byInputs ? sh.unassembledInputs : sh.unassembled)[k] = true;
+    sh.declaredInTexts = std::move(declaredBefore);
     for (auto& em : emitters)
     {
       out.errors.insert(out.errors.end(), em->errors.begin(), em->errors.end());

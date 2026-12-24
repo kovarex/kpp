@@ -1139,40 +1139,52 @@ bool plainDataMember(const DeclaredMember& d)
            !v->structuredBindings.empty());
 }
 
-bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
+// A class whose members come and go one by one: no template or one's member, no union, none of the parser's own.
+static bool plainContainer(const Decl* container)
 {
-  VariableDecl* v = d.v;
-  if (!d.container || d.container->kind != NodeKind::ClassDecl)
+  if (!container || container->kind != NodeKind::ClassDecl)
     return false;
-  ClassDecl* c = static_cast<ClassDecl*>(d.container);
-  if (d.templated || c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || !c->isDefinition ||
-      c->name.empty() || (v->flags & (DF_Static | DF_Constexpr)) != (DF_Static | DF_Constexpr) ||
-      (v->flags & (DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_Inline)) || v->name.parts.size() != 1 || !v->structuredBindings.empty() ||
-      v->when || v->builtin || v->parent != c)
+  const ClassDecl* c = static_cast<const ClassDecl*>(container);
+  return !c->isTemplate && c->templateParams.empty() && c->keyword != Kw::union_ && !c->isTypedUnion && !c->lambda && !c->isClosure && c->isDefinition &&
+         !c->name.empty();
+}
+
+// Whether class `c` is a template or is in one (DeclaredFunction::templated is true of a function template too).
+static bool inClassTemplate(const Decl* c)
+{
+  for (; c; c = c->parent)
+    if (c->kind == NodeKind::ClassDecl && (c->isTemplate || !c->templateParams.empty()))
+      return true;
+  return false;
+}
+
+// (Until 2026-12-30 a constexpr one alone, with its type written out and no lambda in its initializer: any other put in, taken out or given
+// another type was a build from scratch, spec kpp/server_static_members_put_in_and_taken_out_are_incremental.)
+bool plainStaticMember(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
+{
+  const VariableDecl* v = d.v;
+  if (d.templated || !plainContainer(d.container) || v->parent != d.container || !(v->flags & DF_Static) ||
+      (v->flags & (DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern)) || v->isTemplate || !v->templateParams.empty() ||
+      v->name.parts.size() != 1 || !v->structuredBindings.empty() || v->when || v->builtin || v->tupleBinding)
     return false;
   for (const DeclaredMember* other : same)
     if (other != &d && other->v->token == v->token)
       return false;
-  uint32_t open = initializerStart(v, tokens, false);
-  return open != UINT32_MAX && initializerEligible(v, open, tokens, false);
+  return v->init ? initializerStart(v, tokens, false) != UINT32_MAX : !(v->flags & DF_Constexpr);
 }
 
 bool plainVariable(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same)
 {
   VariableDecl* v = d.v;
   if ((d.container && d.container->kind != NodeKind::NamespaceDecl) || d.templated || v->isTemplate || !v->templateParams.empty() ||
-      v->parent != d.container || (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC | DF_Inline)) ||
+      v->parent != d.container || (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC)) ||
       v->name.parts.size() != 1 || !v->structuredBindings.empty() || v->when || v->builtin || v->audience || v->tupleBinding ||
       (v->attributes & ATTR_Deprecated))
     return false;
   for (const DeclaredMember* other : same)
     if (other != &d && other->v->token == v->token)
       return false;
-  if (v->init ? initializerStart(v, tokens, false) == UINT32_MAX : (v->flags & DF_Constexpr) != 0)
-    return false;
-  bool declares = false;
-  forEachNode(v, [&](Node* n) { declares = declares || (n != v && declaresInFile(n)); });
-  return !declares;
+  return v->init ? initializerStart(v, tokens, false) != UINT32_MAX : !(v->flags & DF_Constexpr);
 }
 
 // A declaration's first token with the attributes written before it (`[[nodiscard]] int f()`, a test's registration
@@ -1239,47 +1251,23 @@ uint32_t declarationStart(const std::vector<Token>& tokens, const FunctionDecl* 
   return withAttributes(tokens, first - 2);
 }
 
-// Whether f has an `auto` or a `decltype` from its token `from` to its body (a type its body gives), or a class or an
-// enumeration declared in its body (a lambda's closure is none).
-static bool typeFromBody(const FunctionDecl* f, const std::vector<Token>& tokens, uint32_t from)
-{
-  uint32_t end = f->body ? f->body->token : f->endToken;
-  for (uint32_t k = from; k < end && k < tokens.size(); ++k)
-    if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_))
-      return true;
-  bool localType = false;
-  forEachNode(f->body, [&](Node* n)
-  {
-    if ((n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl)
-      localType = true;
-  });
-  return localType;
-}
-
 // What a plain function and a plain function template are: none of the kinds whose readers need not name it (the flags but
-// those allowed), a name of its own, and no type of its body's (typeFromBody).
-bool plainShape(const FunctionDecl* f, const std::vector<Token>& tokens, uint32_t from, uint32_t allowed)
+// those allowed), and a name of its own. What its body gives, its deduced result (`auto`), a constant that ran it, a class it declares
+// and returns, is had by what names it, or by what the evaluator ran it for (incrementalBuild). (Until 2026-12-30 a constexpr one, and one
+// with an `auto`, a `decltype` or a class of its body's, was a build from scratch when it came, went or changed, an `auto` function with
+// each edit of its body: specs kpp/server_constexpr_functions_put_in_and_taken_out_are_incremental,
+// kpp/server_functions_whose_body_gives_their_type_are_incremental.)
+bool plainShape(const FunctionDecl* f, uint32_t allowed)
 {
-  const uint32_t excluded = (DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
-                             DF_Consteval | DF_Specialization | DF_ExternC) &
+  const uint32_t excluded = (DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Specialization | DF_ExternC) &
                             ~allowed;
-  return !(f->flags & excluded) && !f->name.empty() && !f->name.last().special && f->objectArgs.empty() && !typeFromBody(f, tokens, from);
+  return !(f->flags & excluded) && !f->name.empty() && !f->name.last().special && f->objectArgs.empty();
 }
 
-bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed)
+bool plainFunction(const DeclaredFunction& d, uint32_t allowed)
 {
   const FunctionDecl* f = d.f;
-  return !d.templated && !f->isTemplate && f->templateParams.empty() && plainShape(f, tokens, f->token, allowed);
-}
-
-// A class whose members come and go one by one: no template or one's member, no union, none of the parser's own.
-static bool plainContainer(const Decl* container)
-{
-  if (!container || container->kind != NodeKind::ClassDecl)
-    return false;
-  const ClassDecl* c = static_cast<const ClassDecl*>(container);
-  return !c->isTemplate && c->templateParams.empty() && c->keyword != Kw::union_ && !c->isTypedUnion && !c->lambda && !c->isClosure && c->isDefinition &&
-         !c->name.empty();
+  return !d.templated && !f->isTemplate && f->templateParams.empty() && plainShape(f, allowed);
 }
 
 // A member function that no name finds, or that an expression finds by what it does: a constructor, a destructor, a conversion,
@@ -1289,28 +1277,29 @@ static bool isSpecialMember(const FunctionDecl* f)
   return (f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)) || (!f->name.empty() && f->name.last().special);
 }
 
-// One defined in its class, which is followed as a data member is, by that list (incrementalBuild). (Until 2026-12-22 one added,
-// taken out or given another signature was a build from scratch: specs kpp/server_constructor_added_and_changed_is_incremental,
-// kpp/server_operator_added_and_changed_is_incremental.)
-bool plainSpecialMember(const DeclaredFunction& d, const std::vector<Token>& tokens)
+// One defined in its class, a template too, which is followed as a data member is, by that list (incrementalBuild). (Until 2026-12-30 one
+// added, taken out or given another signature was a build from scratch: specs kpp/server_constructor_added_and_changed_is_incremental,
+// kpp/server_operator_added_and_changed_is_incremental; until 2026-12-30 a constexpr one or a template was.)
+bool plainSpecialMember(const DeclaredFunction& d)
 {
   const FunctionDecl* f = d.f;
-  if (!isSpecialMember(f) || d.templated || f->isTemplate || !f->templateParams.empty() || !plainContainer(d.container) || f->parent != d.container ||
-      f->name.parts.size() > 1 || !f->objectArgs.empty() || (!f->body && !(f->flags & (DF_Default | DF_Delete))))
+  const bool isTemplate = f->isTemplate || !f->templateParams.empty();
+  if (!isSpecialMember(f) || !plainContainer(d.container) || inClassTemplate(d.container) || f->parent != d.container || f->name.parts.size() > 1 ||
+      !f->objectArgs.empty() || (isTemplate ? !f->body || f->templateParams.empty() : !f->body && !(f->flags & (DF_Default | DF_Delete))))
     return false;
-  constexpr uint32_t excluded =
-    DF_Virtual | DF_Override | DF_Pure | DF_Final | DF_Friend | DF_Static | DF_Constexpr | DF_Consteval | DF_Specialization | DF_ExternC;
-  return !(f->flags & excluded) && !typeFromBody(f, tokens, f->token);
+  constexpr uint32_t excluded = DF_Virtual | DF_Override | DF_Pure | DF_Final | DF_Friend | DF_Static | DF_Specialization | DF_ExternC;
+  return !(f->flags & excluded);
 }
 
-bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens)
+bool plainFunctionTemplate(const DeclaredFunction& d)
 {
   const FunctionDecl* f = d.f;
-  return (!d.container || d.container->kind == NodeKind::NamespaceDecl) && !f->templateParams.empty() && f->name.parts.size() == 1 &&
-         !f->name.last().hasTemplateArgs && f->body && plainShape(f, tokens, declarationStart(tokens, f), 0);
+  const bool member = d.container && d.container->kind != NodeKind::NamespaceDecl;
+  return (!member || (plainContainer(d.container) && !inClassTemplate(d.container) && f->parent == d.container)) && !f->templateParams.empty() &&
+         f->name.parts.size() == 1 && !f->name.last().hasTemplateArgs && f->body && plainShape(f, 0);
 }
 
-bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
+bool plainOverride(const DeclaredFunction& d)
 {
   const FunctionDecl* f = d.f;
   if (f->overrideCondition || (f->flags & (DF_Pure | DF_Final | DF_Destructor | DF_Static)))
@@ -1319,20 +1308,31 @@ bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
   // one has none yet: it is a plain function): one taken out goes as a plain function's does, and as an override taken out
   // (incrementalBuild: its declaration overrides, or the build is one from scratch).
   if (f->name.parts.size() > 1 && (!d.container || d.container->kind != NodeKind::ClassDecl))
-    return (f->flags & DF_Virtual) && !(f->flags & DF_Override) && plainFunction(d, tokens, DF_Virtual);
+    return (f->flags & DF_Virtual) && !(f->flags & DF_Override) && plainFunction(d, DF_Virtual);
   if (!(f->flags & (DF_Override | DF_Virtual)) || !d.container || d.container->kind != NodeKind::ClassDecl ||
       f->parent != d.container || f->name.parts.size() != 1)
     return false;
-  return plainContainer(d.container) && plainFunction(d, tokens, DF_Virtual | DF_Override);
+  return plainContainer(d.container) && plainFunction(d, DF_Virtual | DF_Override);
 }
 
-void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClass>& out)
+void collectClasses(Span<Decl*> decls, Decl* container, bool inTemplate, const std::vector<Token>& tokens, std::vector<DeclaredClass>& out)
 {
+  const bool nested = container && container->kind == NodeKind::ClassDecl;
   for (Decl* d : decls)
+  {
     if (d && d->kind == NodeKind::NamespaceDecl)
-      collectClasses(static_cast<NamespaceDecl*>(d)->decls, d, out);
-    else if (d && d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
-      out.push_back({static_cast<ClassDecl*>(d), container});
+      collectClasses(static_cast<NamespaceDecl*>(d)->decls, d, inTemplate, tokens, out);
+    if (!d || d->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(d)->isDefinition)
+      continue;
+    auto* c = static_cast<ClassDecl*>(d);
+    // (in a class not one that a data member's type defines, `struct { i32 a; } inner;`, which is that member's, nor what the parser makes of a
+    // `union enum`, at its first token)
+    if (nested && (c->name.parts.size() != 1 || c->lambda || c->isClosure || (c->flags & DF_Friend) || c->number != UINT32_MAX ||
+                   c->token == container->token || c->endToken >= tokens.size() || !tokens[c->endToken].is(P::Semi)))
+      continue;
+    out.push_back({c, container, inTemplate});
+    collectClasses(c->members, c, inTemplate || c->isTemplate || !c->templateParams.empty(), tokens, out);
+  }
 }
 
 void collectEnums(Span<Decl*> decls, Decl* container, bool inTemplate, std::vector<DeclaredEnum>& out)
@@ -1401,7 +1401,10 @@ static bool wholeClass(const ClassDecl* c, const Decl* container, const std::vec
   return std::all_of(c->members.begin(), c->members.end(), [&](const Decl* m) { return comesWithItsClass(m, c, tokens); });
 }
 
-bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens) { return wholeClass(d.c, d.container, tokens); }
+bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens)
+{
+  return !d.templated && (!d.container || d.container->kind == NodeKind::NamespaceDecl || plainContainer(d.container)) && wholeClass(d.c, d.container, tokens);
+}
 
 // The name by which a lookup finds a type that m declares or brings into its class: a nested class's or enumeration's, an alias's, a
 // using-declaration's; UINT32_MAX: none.
@@ -1447,7 +1450,7 @@ bool wholeEnum(const DeclaredEnum& d, const std::vector<Token>& tokens)
       return false;
     auto* f = static_cast<const FunctionDecl*>(m);
     if ((f->flags & (DF_Friend | DF_Specialization | DF_ExternC)) || f->name.parts.size() != 1 || !f->objectArgs.empty() ||
-        (!f->body && !(f->flags & (DF_Default | DF_Delete))) || typeFromBody(f, tokens, f->token))
+        (!f->body && !(f->flags & (DF_Default | DF_Delete))))
       return false;
   }
   return true;
@@ -1684,7 +1687,7 @@ void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b,
 // (an enumeration that only a whole index takes: wholeEnum)
 static constexpr const char* wholeEnumRefused =
   "an enumeration changed (its underlying type, an enumerator or a member), was added or taken out: one that is no enum class, a template's, "
-  "one private to its file, under a `when` or deprecated, or with a friend or a member whose type its body gives";
+  "one private to its file, under a `when` or deprecated, or with a friend";
 
 bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out, std::string& why)
 {
@@ -1754,14 +1757,16 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
                       boundsOf(out.tokens, newFunctions, newContainers, newMembers, newAside), out.map);
   keepContainerEnds(oldTokens, out.tokens, oldContainers, newContainers, out.map);
   std::vector<bool> oldCovered(oldTokens.size(), false), newCovered(out.tokens.size(), false);
-  // Classes of namespaces added or removed whole (plainClass): a fixture test's, which the parser declares beside the test's
-  // function (parseTest), or one written. A kept class is one whose head (its first token, its attributes included, to its `{`)
+  // Classes added or removed whole (plainClass): a fixture test's, which the parser declares beside the test's function
+  // (parseTest), or one written. A kept class is one whose head (its first token, its attributes included, to its `{`)
   // and whose end (its `}` to its `;`) have places, side by side, at a new class's: its members are paired below, as any kept
   // class's are. The others are taken out, the new ones not paired put in, each with all of its tokens, and their members with
-  // them, not on their own.
+  // them, not on their own. A class in a class is kept beside the new one's in the class that its own is kept as. (Until 2026-12-30
+  // one put in, taken out or given another head in a class that stays was a build from scratch, "a change outside whole functions and
+  // data members": spec kpp/server_class_in_a_class_put_in_and_taken_out_is_incremental.)
   std::vector<DeclaredClass> oldClasses, newClasses;
-  collectClasses(old.decls, nullptr, oldClasses);
-  collectClasses(out.parsed->decls, nullptr, newClasses);
+  collectClasses(old.decls, nullptr, false, oldTokens, oldClasses);
+  collectClasses(out.parsed->decls, nullptr, false, out.tokens, newClasses);
   struct ClassSpan
   {
     uint32_t start = 0, open = UINT32_MAX, close = UINT32_MAX, end = 0; // its first token, its `{`, its `}`, one past its `;`
@@ -1894,19 +1899,26 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   std::unordered_map<uint32_t, std::pair<const DeclaredClass*, ClassSpan>> newClassAt; // a new class's first token -> it
   for (const DeclaredClass& d : newClasses)
     newClassAt[withAttributes(out.tokens, d.c->token)] = {&d, spanOf(d.c, out.tokens)};
-  std::unordered_set<const ClassDecl*> pairedNewClasses;
+  std::unordered_set<const Decl*> pairedNewClasses;
+  std::unordered_map<const Decl*, const Decl*> keptClassAs; // a kept class -> the new one it is kept as
   std::vector<const DeclaredClass*> removedClasses, addedClasses;
+  auto isClass = [](const Decl* d) { return d && d->kind == NodeKind::ClassDecl; };
   for (const DeclaredClass& d : oldClasses)
   {
+    auto around = isClass(d.container) ? keptClassAs.find(d.container) : keptClassAs.end();
+    if (isClass(d.container) && around == keptClassAs.end())
+      continue; // (it goes with the class it is in)
     ClassSpan span = spanOf(d.c, oldTokens);
     if (span.open != UINT32_MAX && span.close != UINT32_MAX && contiguous(span.start, span.open + 1) && contiguous(span.close, span.end))
       if (auto it = newClassAt.find(out.map[span.start]); it != newClassAt.end())
       {
+        const Decl* holder = it->second.first->container;
         const ClassSpan& now = it->second.second;
-        if (now.open != UINT32_MAX && now.close != UINT32_MAX && now.open - now.start == span.open - span.start &&
-            now.end - now.close == span.end - span.close && out.map[span.close] == now.close)
+        if ((around != keptClassAs.end() ? holder == around->second : !isClass(holder)) && now.open != UINT32_MAX && now.close != UINT32_MAX &&
+            now.open - now.start == span.open - span.start && now.end - now.close == span.end - span.close && out.map[span.close] == now.close)
         {
           pairedNewClasses.insert(it->second.first->c);
+          keptClassAs[d.c] = it->second.first->c;
           continue;
         }
       }
@@ -1915,7 +1927,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       oldCovered[k] = true;
   }
   for (const DeclaredClass& d : newClasses)
-    if (!pairedNewClasses.count(d.c))
+    if (!pairedNewClasses.count(d.c) && (!isClass(d.container) || pairedNewClasses.count(d.container)))
     {
       addedClasses.push_back(&d);
       ClassSpan span = spanOf(d.c, out.tokens);
@@ -2481,15 +2493,19 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!reached[k] && !newCovered[k])
       return why = "a change outside whole functions and data members", false;
   for (const DeclaredMember* d : removedMembers)
-    if (!plainDataMember(*d) && !plainStaticConstant(*d, oldTokens, removedMembers) && !plainVariable(*d, oldTokens, removedMembers))
-      return why = "a removed or changed variable: a data member of a template or a union, a static one (not a constexpr one), or a namespace's "
-                   "that a template declares, a thread_local or `extern` one, one with a lambda in it, or an alias",
+    if (!plainDataMember(*d) && !plainStaticMember(*d, oldTokens, removedMembers) && !plainVariable(*d, oldTokens, removedMembers))
+      return why = "a removed or changed variable: a data member of a template or a union, a static member's definition outside its class, a "
+                   "thread_local or `extern` one, one that a template declares, one of several that a declaration has, or an alias",
              false;
   for (const DeclaredMember* d : addedMembers)
-    if (!plainDataMember(*d) && !plainStaticConstant(*d, out.tokens, addedMembers) && !plainVariable(*d, out.tokens, addedMembers))
-      return why = "an added or changed variable: a data member of a template or a union, a static one (not a constexpr one), or a namespace's "
-                   "that a template declares, a thread_local or `extern` one, one with a lambda in it, or an alias",
+    if (!plainDataMember(*d) && !plainStaticMember(*d, out.tokens, addedMembers) && !plainVariable(*d, out.tokens, addedMembers))
+      return why = "an added or changed variable: a data member of a template or a union, a static member's definition outside its class, a "
+                   "thread_local or `extern` one, one that a template declares, one of several that a declaration has, or an alias",
              false;
+  // (a static member's definition outside its class, `i32 Table::made = 7;`, is attached to it by a whole index)
+  for (const DeclaredMember* d : removedMembers)
+    if ((d->v->flags & DF_Static) && kept.global->definitionOf(d->v) != d->v)
+      return why = "a removed or changed static data member with a definition outside its class", false;
   for (const auto* list : {&removedAside, &addedAside})
     for (const DeclaredAside* d : *list)
       if (!plainAside(*d))
@@ -2504,13 +2520,13 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if (d->f->builtin)
         return why = "an enumeration changed (its underlying type, an enumerator or a member)", false;
   for (const DeclaredFunction* d : removed)
-    if (!plainFunction(*d, oldTokens) && !plainOverride(*d, oldTokens) && !plainFunctionTemplate(*d, oldTokens) && !plainSpecialMember(*d, oldTokens))
-      return why = "a removed or changed function others may read without its name (a member template, virtual, constexpr, a friend, a constructor, a "
-                   "destructor or an operator of a class template or defined outside its class)", false;
+    if (!plainFunction(*d) && !plainOverride(*d) && !plainFunctionTemplate(*d) && !plainSpecialMember(*d))
+      return why = "a removed or changed function others may read without its name (a friend, an operator of a namespace, an explicit specialization, a "
+                   "class template's member, or a constructor, a destructor or an operator defined outside its class)", false;
   for (const DeclaredFunction* d : added)
-    if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens) && !plainFunctionTemplate(*d, out.tokens) && !plainSpecialMember(*d, out.tokens))
-      return why = "an added or changed function others may read without its name (a member template, virtual, constexpr, a friend, a constructor, a "
-                   "destructor or an operator of a class template or defined outside its class)", false;
+    if (!plainFunction(*d) && !plainOverride(*d) && !plainFunctionTemplate(*d) && !plainSpecialMember(*d))
+      return why = "an added or changed function others may read without its name (a friend, an operator of a namespace, an explicit specialization, a "
+                   "class template's member, or a constructor, a destructor or an operator defined outside its class)", false;
   // `void g(int a, int b = 5); void g(int a = 4, int b) { ... }`: each declaration of a function whose default arguments are
   // split over its declarations holds them all, the others' taken in (ParamDecl::inheritedDefault), which a whole index merges
   // (GlobalScope::mergeDefaultArguments). One of them removed or added, edited or moved, is built whole: until 2026-12-12 a kept
@@ -2525,6 +2541,28 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     for (const DeclaredFunction* d : *list)
       if (!d->f->name.empty() && splitNames.count(d->f->name.last().symbol))
         return why = "a function's default arguments are split over its declarations, one of which changed", false;
+  // A member template that an explicit specialization outside its class gives a body for some arguments: `template<> i32
+  // Plain::get(const char* at) { ... }`. Which template that is, and whether it is static, is told where the whole index attaches
+  // the definition (GlobalScope::finishIndex), so such a template changed, put in or taken out is a build from scratch (spec
+  // kpp/server_member_template_with_a_specialization_outside_its_class_follows_its_edit).
+  auto specializedOutside = [&](const Decl* container, const FunctionDecl* f)
+  {
+    if (!container || container->kind == NodeKind::NamespaceDecl || f->templateParams.empty() || f->name.empty())
+      return false;
+    const std::vector<FunctionDecl*> outside = kept.global->outOfLineDefinitions(container);
+    return std::any_of(outside.begin(), outside.end(), [&](const FunctionDecl* s)
+                       { return (s->flags & DF_Specialization) && s->name.last().symbol == f->name.last().symbol; });
+  };
+  for (const auto* list : {&removed, &added})
+    for (const DeclaredFunction* d : *list)
+    {
+      const Decl* container = d->container;
+      if (container && list == &added)
+        if (auto it = keptContainerAt.find(container->token); it != keptContainerAt.end())
+          container = it->second;
+      if (specializedOutside(container, d->f))
+        return why = "a member template changed, was added or removed, of which an explicit specialization is defined outside its class", false;
+    }
   // A kept class whose head is at a new class's is that class only when its `}` is at the new one's too (as a class of a
   // namespace is kept above). A class in a class has its members paired one by one: a data member's anonymous struct added
   // above another (`struct { i64 w; } extra;` above `struct { i32 a; } inner;`) can take the kept struct's head while the
@@ -2707,8 +2745,13 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     }
   if (!removedClasses.empty() || !addedClasses.empty())
   {
-    // A class's name declared elsewhere in its namespace (a forward declaration, another definition: a clash) is left to a whole
+    // A class's name declared elsewhere beside it (a forward declaration, another definition: a clash) is left to a whole
     // index, and so is a scoped library's top-level class (its namespace is the library's, design.md 16).
+    for (const auto* list : {&removedClasses, &addedClasses})
+      for (const DeclaredClass* d : *list)
+        for (const Decl* p = d->container; p; p = p->parent)
+          if (p->audience)
+            return why = "an added or removed class is in a class that is private to a package, a library or a list of functions and classes", false;
     auto namedInside = [&](const ClassDecl* c) // (looked up in a class derived from it too)
     {
       bool named = false;
@@ -2724,7 +2767,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if (!d->container && out.parsed->libraryScope != UINT32_MAX)
         return why = "a removed class is a top-level one of a scoped library", false;
       if (!kept.global->declaredOnlyBy(d->container, d->c->name.last().symbol, removedSet))
-        return why = "a removed class's name is declared elsewhere in its namespace too", false;
+        return why = "a removed class's name is declared elsewhere beside it too", false;
       if (kept.global->namedByElaborated(d->c->name.last().symbol) || namedInside(d->c))
         return why = "a removed class's name or one in it is an elaborated type specifier's, which may declare it then", false;
       out.removedClasses.push_back({d->c, d->container});
@@ -2738,10 +2781,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       {
         auto it = keptContainerAt.find(d->container->token);
         if (it == keptContainerAt.end() || it->second->kind != d->container->kind)
-          return why = "an added class's namespace is new", false;
+          return why = "an added class's namespace or class is new", false;
         keptContainer = it->second;
       }
-      out.addedNames.push_back({keptContainer, d->c->name.last().symbol, "an added class's name is declared elsewhere in its namespace too"});
+      out.addedNames.push_back({keptContainer, d->c->name.last().symbol, "an added class's name is declared elsewhere beside it too"});
       if (kept.global->namedByElaborated(d->c->name.last().symbol) || namedInside(d->c))
         return why = "an added class's name or one in it is an elaborated type specifier's, which may name it instead of what it named or declared",
                false;
@@ -2900,9 +2943,10 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   for (const FunctionChange::EnumEdit& edit : c.enumEdits)
     for (const EnumeratorDecl* en : edit.added)
       castsOf(en, edit.enumeration);
-  // The added functions: the kept file's, members of the kept declarations.
+  // The added declarations: the kept file's, in the kept namespaces and classes. So are those of the new parse's class or namespace around
+  // one that the tree has under it: a function pointer type's parameters, the closure of a lambda in its initializer, and the function
+  // that such a lambda's body belongs to (takeNode).
   std::unordered_map<Decl*, std::vector<Decl*>> into;
-  // (with it what its initializer declares there: a lambda's closure, its function)
   auto addTo = [&](Decl* container, Decl* d)
   {
     const Decl* parsedIn = d->parent;
@@ -3709,12 +3753,16 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
       gone.push_back(f);
       kept.removedFunctions.push_back(f);
       taken.push_back(f);
+      // (what the evaluator ran it for, as an edited body's; the types its body declares go in codegen, as a replaced one's)
+      if (f->body && std::find(constantBodies.begin(), constantBodies.end(), f) == constantBodies.end())
+        constantBodies.push_back(f);
+      forEachNode(f, [&](Node* n) { dropTypeOf(kept, n); });
     }
     for (auto& [f, container] : c.added)
       kept.addedFunctions.push_back(f);
     // A data member removed or changed: its name in its class, its declared type, its class's
     // member list (read by position) are what readers read.
-    // (a static constant, plainStaticConstant: in no layout; --debug-info's type of its class lists it, made again with a
+    // (a static one, plainStaticMember: in no layout; --debug-info's type of its class lists it, made again with a
     // changed layout's)
     // (a static constant's value, which codegen's evaluations read where no walk named it: through a template's instance,
     // `B::size` of `Total<Yes, No>`, removedGlobals)
@@ -3728,6 +3776,7 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
         kept.removedGlobals.push_back(v);
       lambdasGo(kept, v);
       taken.push_back(v);
+      forEachNode(v, [&](Node* n) { dropTypeOf(kept, n); }); // (its unnamed class, those a lambda in its initializer declares)
     }
     // A variable of a namespace taken out: its name is what readers read (plainVariable: what the evaluator read of it, it
     // read by its name), its value what codegen's evaluations read. (Until 2026-12-23 only a constexpr one could go or come.)
@@ -3737,6 +3786,7 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
       gone.push_back(v);
       taken.push_back(v);
       kept.removedGlobals.push_back(v);
+      forEachNode(v, [&](Node* n) { dropTypeOf(kept, n); });
     }
     // An alias taken out: its name is what readers read, its declared type what they read through it. A static_assert's walk
     // goes with it.
@@ -3934,6 +3984,8 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
       names.push_back(global.changedNameOf(v));
       if (!(v->flags & DF_Static) || kept.options.debugInfo)
         kept.changedLayouts.push_back(cls);
+      if ((v->flags & (DF_Static | DF_Constexpr)) == DF_Static)
+        kept.addedGlobals.push_back(v); // (one that a build from scratch may build at the program's start)
     }
     for (auto& [v, container] : c.addedVariables)
     {

@@ -163,25 +163,28 @@
   };
 
 
-  // A class a file defines in a namespace (its top level, a namespace's, a suite's), with the namespace (null at the top level).
+  // A class a file defines in a namespace (its top level, a namespace's, a suite's), or in a class, at any depth, by a declaration of its own
+  // (not `struct { ... } inner;`), with the declaration it is in (null at the top level) and whether a template holds it. A class comes before
+  // those in it.
   struct DeclaredClass
   {
     ClassDecl* c;
     Decl* container;
+    bool templated;
   };
 
 
-  void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClass>& out);
+  void collectClasses(Span<Decl*> decls, Decl* container, bool inTemplate, const std::vector<Token>& tokens, std::vector<DeclaredClass>& out);
 
 
   // Whether a class can come or go whole with what reads its name found (its name's readers, the declared types that read it,
-  // the instances made for it): one written `class X ... { ... };` in a namespace (a fixture test's, parseTest), no template,
-  // union, typed union or explicit type, not private to its file. What it declares comes and goes with it: its data and static
-  // members, its functions and function templates, defined in it (no out-of-line definition to attach), its friends, and its
-  // nested types, each a class or an enumeration that can (wholeEnum). None of them deprecated, none an anonymous class, a class
-  // template or a `using enum`. Not one written with a qualified name, `class First::Resolver { ... };`, another class's nested
-  // class: the index makes its name the last part and its parent First (GlobalScope::finishIndex), so a kept one is told by its
-  // parent, not its container.
+  // the instances made for it): one written `class X ... { ... };` in a namespace (a fixture test's, parseTest) or in a class whose
+  // members come and go one by one, no template, union, typed union or explicit type, not private to its file. What it declares comes
+  // and goes with it: its data and static members, its functions and function templates, defined in it (no out-of-line definition to
+  // attach), its friends, and its nested types, each a class or an enumeration that can (wholeEnum). None of them deprecated, none an
+  // anonymous class, a class template or a `using enum`. Not one written with a qualified name, `class First::Resolver { ... };`,
+  // another class's nested class: the index makes its name the last part and its parent First (GlobalScope::finishIndex), so a kept
+  // one is told by its parent, not its container.
   bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens);
 
 
@@ -200,8 +203,8 @@
 
   // Whether an enumeration or an explicit type can come or go whole, as a class can (plainClass): an enum class of a namespace or of a
   // class whose members come and go one by one, with a name of its own, no template's, not private to its file or under a `when`, and
-  // each of its functions defined in it, with no deduced type and no friend. The members the parser declares in it (str(), values,
-  // checkValid() ...) come and go with it.
+  // each of its functions defined in it, none a friend. The members the parser declares in it (str(), values, checkValid() ...) come and
+  // go with it.
   bool wholeEnum(const DeclaredEnum& d, const std::vector<Token>& tokens);
 
 
@@ -225,39 +228,38 @@
   bool plainDataMember(const DeclaredMember& d);
 
 
-  // Whether a static data member can come or go with what reads its name found: a constant of a plain class (as
-  // plainDataMember's), `static constexpr` with a type written out and an initializer that declares nothing (as an edited
-  // initializer's, initializerEligible), one to its declaration (same: the declarators of the edit's list at its first token).
-  // No class's layout holds it; --debug-info's class type lists it.
-  bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
+  // Whether a static data member can come or go with what reads its name found: one of a plain class (as plainDataMember's), no
+  // thread_local one, one to its declaration (same: the declarators of the edit's list at its first token). No class's layout holds it;
+  // --debug-info's class type lists it. A constant is data where code names it; what is built at startup is built named or not. One with a
+  // definition outside its class (`i32 Table::made = 7;`) is attached to it by a whole index alone.
+  bool plainStaticMember(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
 
 
   // Whether a variable of a namespace (its top level too) can come or go with what reads its name found: one that no template
-  // declares, private to its file or not, no thread_local or `extern` one, its initializer, if any, declaring nothing, one to its
-  // declaration (as plainStaticConstant's). Constant data codegen defines where code that is emitted names it; one built at
-  // startup it builds, named or not (Build::addedGlobals).
+  // declares, private to its file or not, no thread_local or `extern` one, one to its declaration (as plainStaticMember's). Constant
+  // data codegen defines where code that is emitted names it; one built at startup it builds, named or not (Build::addedGlobals).
   bool plainVariable(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
 
 
   // Whether a function can come or go without anything but its name's readers seeing it: no
   // template, no virtual or special member (layouts, vtables and traits read those without a
-  // lookup), not constexpr, no deduced return type, no class or enumeration in its body. allowed:
-  // the flags among those that it may have (plainOverride's).
-  bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed = 0);
+  // lookup), no friend. What its body gives, a deduced return type, a constant (a constexpr one) or a class
+  // declared in it, only what named the function has. allowed: the flags among those that it may have (plainOverride's).
+  bool plainFunction(const DeclaredFunction& d, uint32_t allowed = 0);
 
-  // Whether a function template can come or go as a plain function does: one of a namespace (its top level too), defined
-  // where it is declared, with a name of its own (no member template, explicit specialization or out-of-line definition),
+  // Whether a function template can come or go as a plain function does: one of a namespace (its top level too) or of a class whose
+  // members come and go one by one, defined where it is declared, with a name of its own (no explicit specialization or out-of-line definition),
   // and plain otherwise (its template header counts as its declaration's, so an edit of it takes it out and adds it). What
   // reads it names it: a call's overload set, which an added template may take, and what asked for an instance of one taken
   // out, whose instances go with it (GlobalScope::recheckInstancesOf's removed; codegen's definitions of them, rebuildLLVM).
-  bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens);
+  bool plainFunctionTemplate(const DeclaredFunction& d);
 
   // Whether a function is an override, or a virtual function its class introduces, that can come or go as a plain function
   // does, but for its class's tables, which its class's layout made again makes anew (incrementalBuild): a member function
   // of a plain class said `override` or `virtual` (or both), neither pure nor final nor a destructor, and plain otherwise, or
   // such a function's definition outside its class (one taken out: it has its declaration's `virtual`). What it overrides is
   // checked once grafted (GlobalScope::overriddenFunctions; one it introduces overrides nothing: virtualIntroduced).
-  bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens);
+  bool plainOverride(const DeclaredFunction& d);
 
 
   bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out, std::string& why);

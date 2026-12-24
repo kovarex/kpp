@@ -1,0 +1,88 @@
+// spec: a function that an edit takes out with the variables that hold its address, which leaves an error, and that a later one puts back with another type: every module of the program declares it with the type it has now, as a build from scratch writes them (docs/compile-speed.md, "The compile server"), and nothing but what uses them is made again.
+// steps: incremental
+//--- step: a function, and two variables that hold its address
+i32 main()
+{
+  std::println(late(5), " ", sizeof(REACH(1)));
+  return 0;
+}
+// expect: 60 2
+//--- file: extra.kpp
+// (the edited file)
+i16 twice(i32 x)
+{
+  i16 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i16(x * 3);
+  return sum;
+}
+i16 (*const REACH)(i32) = &twice;
+i16 (*reach)(i32) = &twice;
+//--- file: use.kpp
+i32 late(i32 x) { return i32(REACH(x)) + i32(reach(x)); }
+//--- step: all three taken out
+i32 main()
+{
+  std::println(late(5), " ", sizeof(REACH(1)));
+  return 0;
+}
+// error: .kpp:3: error: 'REACH' is not declared
+// error: use.kpp:1: error: 'REACH' is not declared
+// error: use.kpp:1: error: 'reach' is not declared
+//--- file: extra.kpp
+// (the edited file)
+//--- file: use.kpp
+i32 late(i32 x) { return i32(REACH(x)) + i32(reach(x)); }
+//--- step: put back with another result type
+i32 main()
+{
+  std::println(late(5), " ", sizeof(REACH(1)));
+  return 0;
+}
+// expect: 80 8
+//--- file: extra.kpp
+// (the edited file)
+i64 twice(i32 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i64(x * 4);
+  return sum;
+}
+i64 (*const REACH)(i32) = &twice;
+i64 (*reach)(i32) = &twice;
+//--- file: use.kpp
+i32 late(i32 x) { return i32(REACH(x)) + i32(reach(x)); }
+//--- step: taken out again
+i32 main()
+{
+  std::println(late(5), " ", sizeof(REACH(1)));
+  return 0;
+}
+// error: .kpp:3: error: 'REACH' is not declared
+// error: use.kpp:1: error: 'REACH' is not declared
+// error: use.kpp:1: error: 'reach' is not declared
+//--- file: extra.kpp
+// (the edited file)
+//--- file: use.kpp
+i32 late(i32 x) { return i32(REACH(x)) + i32(reach(x)); }
+//--- step: put back with the first type
+i32 main()
+{
+  std::println(late(5), " ", sizeof(REACH(1)));
+  return 0;
+}
+// expect: 100 2
+//--- file: extra.kpp
+// (the edited file)
+i16 twice(i32 x)
+{
+  i16 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i16(x * 5);
+  return sum;
+}
+i16 (*const REACH)(i32) = &twice;
+i16 (*reach)(i32) = &twice;
+//--- file: use.kpp
+i32 late(i32 x) { return i32(REACH(x)) + i32(reach(x)); }

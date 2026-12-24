@@ -1,0 +1,195 @@
+// spec: A variable whose initializer holds a lambda, or a data member with one in its default initializer, put into a file or a class that stays, changed or taken out is incremental, and what was made for the lambda (its code, the instances with its type) goes with it: the next lambda there is another one of the same name. Until 2026-12-30 each such edit was a build of the whole program from scratch.
+// steps: incremental
+//--- step: without them
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 2
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+struct Held
+{
+  i32 plain = 1;
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Held().plain, " ", other(1));
+}
+//--- step: put in and used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 3 6 3 12
+// expect: 15 24 7
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+constexpr auto NEXT = [](i32 x) { return x + 1; };
+i32 LEVEL = [] { return other(2); }();
+auto PICK = [](auto x) { return x * 2; };
+i32 (*CALLED)(i32) = [](i32 x) { return x * 3; };
+struct Held
+{
+  i32 plain = 1;
+  std::Function<i32(i32)> f = [](i32 x) { return x + 6; };
+};
+//--- file: use.kpp
+template<typename F>
+i32 called(F f) { return i32(f(10)) + i32(sizeof(f(10))); }
+void show()
+{
+  std::println("", NEXT(1), " ", LEVEL, " ", PICK(3), " ", PICK(1.5), " ", CALLED(4));
+  std::println("", called(NEXT), " ", called(PICK), " ", Held().f(1));
+}
+//--- step: other lambdas
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 3 7 12 6 25
+// expect: 20 44 9
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+constexpr auto NEXT = [](i32 x) { return i64(x) + 2; };
+i32 LEVEL = []
+{
+  struct In { i32 value = 7; };
+  return In().value;
+}();
+auto PICK = [](auto x) { return x * 4; };
+i32 (*CALLED)(i32) = [](i32 x) { return other(x) * 5; };
+struct Held
+{
+  i32 plain = 1;
+  std::Function<i32(i32)> f = [](i32 x) { return other(x) + 7; };
+};
+//--- file: use.kpp
+template<typename F>
+i32 called(F f) { return i32(f(10)) + i32(sizeof(f(10))); }
+void show()
+{
+  std::println("", NEXT(1), " ", LEVEL, " ", PICK(3), " ", PICK(1.5), " ", CALLED(4));
+  std::println("", called(NEXT), " ", called(PICK), " ", Held().f(1));
+}
+//--- step: the ones before
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 3 6 3 12
+// expect: 15 24 7
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+constexpr auto NEXT = [](i32 x) { return x + 1; };
+i32 LEVEL = [] { return other(2); }();
+auto PICK = [](auto x) { return x * 2; };
+i32 (*CALLED)(i32) = [](i32 x) { return x * 3; };
+struct Held
+{
+  i32 plain = 1;
+  std::Function<i32(i32)> f = [](i32 x) { return x + 6; };
+};
+//--- file: use.kpp
+template<typename F>
+i32 called(F f) { return i32(f(10)) + i32(sizeof(f(10))); }
+void show()
+{
+  std::println("", NEXT(1), " ", LEVEL, " ", PICK(3), " ", PICK(1.5), " ", CALLED(4));
+  std::println("", called(NEXT), " ", called(PICK), " ", Held().f(1));
+}
+//--- step: no longer used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 2
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+constexpr auto NEXT = [](i32 x) { return x + 1; };
+i32 LEVEL = [] { return other(2); }();
+auto PICK = [](auto x) { return x * 2; };
+i32 (*CALLED)(i32) = [](i32 x) { return x * 3; };
+struct Held
+{
+  i32 plain = 1;
+  std::Function<i32(i32)> f = [](i32 x) { return other(x) + 7; };
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Held().plain, " ", other(1));
+}
+//--- step: taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 2
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+struct Held
+{
+  i32 plain = 1;
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Held().plain, " ", other(1));
+}
+//--- step: others put in
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 3 7 12 6 25
+// expect: 20 44 7
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+constexpr auto NEXT = [](i32 x) { return i64(x) + 2; };
+i32 LEVEL = []
+{
+  struct In { i32 value = 7; };
+  return In().value;
+}();
+auto PICK = [](auto x) { return x * 4; };
+i32 (*CALLED)(i32) = [](i32 x) { return other(x) * 5; };
+struct Held
+{
+  i32 plain = 1;
+  std::Function<i32(i32)> f = [](i32 x) { return x + 6; };
+};
+//--- file: use.kpp
+template<typename F>
+i32 called(F f) { return i32(f(10)) + i32(sizeof(f(10))); }
+void show()
+{
+  std::println("", NEXT(1), " ", LEVEL, " ", PICK(3), " ", PICK(1.5), " ", CALLED(4));
+  std::println("", called(NEXT), " ", called(PICK), " ", Held().f(1));
+}
+//--- step: taken out with their uses
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 1 2
+//--- file: level.kpp
+i32 other(i32 x) { return x + 1; }
+struct Held
+{
+  i32 plain = 1;
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Held().plain, " ", other(1));
+}

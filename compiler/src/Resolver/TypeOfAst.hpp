@@ -1055,6 +1055,9 @@
   Scope* scopeToIndexIn(Decl* d);
   // Takes d's entry of that name out of the scope it is in.
   void takeOutEntry(const Decl* d, uint32_t symbol);
+  // What root declares of types, itself, those in it and those in the bodies of its functions and lambdas, is gone with it: nothing can name one
+  // now (takenOut), their scopes and the entries in them are none of the index's, and their relations no one's.
+  void takeOutTypes(Node* root);
   // Takes a class or an enumeration that an edit takes out whole out of the index: its entry, its scope's entries and those of the types
   // in it, what its walks and its members' read (GlobalScope::unindexClass, unindexEnum).
   void unindexType(Decl* d, uint32_t symbol);

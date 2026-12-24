@@ -1,0 +1,148 @@
+// spec: a compile server's build after an edit of a member template, of which an explicit specialization is defined outside its class (`template<> i32 Plain::get(const char* at) { ... }`), tells anew which template that is one of and whether it is static, as a build from scratch does: where the template becomes static, where a more special one is put in or taken out, and where no template takes the specialization any more, which is an error (docs/compile-speed.md, "What an edit builds again")
+// factorio: none
+//--- step: one template
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: it is static, and so is its specialization
+struct Plain
+{
+  template<typename T> static i32 get(T of) { (void)of; return 4; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", Plain::get("y"), " ", Plain::get(5));
+  return p.own - 1;
+}
+// expect: 22 22 4
+//--- step: no longer static
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: a more special one put in, whose specialization it is now
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  template<typename T> i32 get(const T* of) { (void)of; return 2; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: its body
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  template<typename T> i32 get(const T* of) { (void)of; return 3; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: taken out again
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: the template takes another parameter
+struct Plain
+{
+  template<typename T> i32 get(T of, i32 more) { (void)of; return more; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x", 1), " ", p.get(5, 2));
+  return p.own - 1;
+}
+// error: .kpp:7: error: an explicit specialization of Plain::get (`template<>`), but no member of Plain has its name and its type
+//--- step: and back
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 22; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 22 1
+//--- step: the specialization
+struct Plain
+{
+  template<typename T> i32 get(T of) { (void)of; return this.own; }
+  i32 own = 1;
+};
+
+template<> i32 Plain::get(const char* at) { (void)at; return 23; }
+
+i32 main()
+{
+  Plain p;
+  std::println("", p.get("x"), " ", p.get(5));
+  return p.own - 1;
+}
+// expect: 23 1

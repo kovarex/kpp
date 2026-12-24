@@ -5623,7 +5623,8 @@ GlobalScope::ChangedName GlobalScope::changedNameOf(const UsingAliasDecl* a)
 
 GlobalScope::ChangedName GlobalScope::changedNameOf(const ClassDecl* c)
 {
-  return ChangedName{c->name.empty() ? UINT32_MAX : c->name.last().symbol, nullptr};
+  const uint32_t symbol = c->name.empty() ? UINT32_MAX : c->name.last().symbol;
+  return c->parent && c->parent->kind == NodeKind::ClassDecl ? changedMemberOf(c->parent, symbol) : ChangedName{symbol, nullptr};
 }
 
 GlobalScope::ChangedName GlobalScope::changedNameOf(const EnumDecl* e)
@@ -7081,6 +7082,7 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   {
     impl->takeOutEntry(f, impl->functionSymbol(f->name));
   }
+  impl->takeOutTypes(f);
   impl->forgetUnitsOf(f);
   impl->forgetMergedOverloads();
 }
@@ -7192,9 +7194,7 @@ void GlobalScope::unindexMember(VariableDecl* v)
   impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
     impl->takeOutEntry(v, v->name.parts[0].symbol);
-  Impl::IndexedIn indexed; // (in a lambda in its initializer)
-  indexed.addLocalTypes(v);
-  impl->takeOut(v, indexed);
+  impl->takeOutTypes(v);
   impl->forgetUnitsOf(v); // (its initializer's walk)
   impl->forgetTyping(v); // (taken out with the alias its type names: unindexClass)
 }
@@ -7248,9 +7248,7 @@ void GlobalScope::unindexEnumerator(EnumDecl* e, EnumeratorDecl* en)
         shard.map.erase(it);
     }
   }
-  Impl::IndexedIn indexed; // (in a lambda in its value)
-  indexed.addLocalTypes(en);
-  impl->takeOut(en, indexed);
+  impl->takeOutTypes(en); // (in a lambda in its value)
   impl->forgetUnitsOf(en); // (its declared type's record)
 }
 
@@ -7318,24 +7316,31 @@ void GlobalScope::unindexClass(ClassDecl* c)
 
 void GlobalScope::unindexEnum(EnumDecl* e) { impl->unindexType(e, e->name.parts.size() == 1 ? e->name.parts[0].symbol : UINT32_MAX); }
 
-void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol)
+void GlobalScope::Impl::takeOutTypes(Node* root)
 {
-  ++indexVersion;
-  forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  // (its scope and the entries in it, those of the types declared in it and of what a function's body in it declares, and its name in
-  // its namespace)
+  // (a type's scope and the entries in it, those of the types declared in it and of what a function's or a lambda's body in it declares)
   IndexedIn indexed;
   auto scopeGoes = [&](const Decl* type)
   {
     if (type->ownScope && type->ownScope->owner == type)
       indexed.add(type->ownScope, 0);
   };
-  scopeGoes(d);
-  forEachMember(d, scopeGoes);
-  indexed.addLocalTypes(d);
+  if (root->kind == NodeKind::ClassDecl || root->kind == NodeKind::EnumDecl)
+  {
+    scopeGoes(static_cast<Decl*>(root));
+    forEachMember(static_cast<Decl*>(root), scopeGoes);
+  }
+  indexed.addLocalTypes(root);
+  takeOut(root, indexed);
+}
+
+void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol)
+{
+  ++indexVersion;
+  forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  takeOutTypes(d);
   if (symbol != UINT32_MAX)
     takeOutEntry(d, symbol);
-  takeOut(d, indexed);
   // (the walks of the class and of its members, with what they reported and read; and what typing them read: a removed member's
   // declared type is no one's now, and one that read a name changed with it, its own class's in a pointer to it, would make the
   // edit a build from scratch, invalidateReaders' "the declared type of a data member ... read a changed function". What they

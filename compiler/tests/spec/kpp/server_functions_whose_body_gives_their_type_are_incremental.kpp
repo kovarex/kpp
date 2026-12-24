@@ -1,0 +1,233 @@
+// spec: A function whose body gives its type (`auto`, `auto&`, `decltype(auto)`) put into a file or a class that stays, or taken out, is incremental, and so is an edit of its body, one that gives another type too: what calls it, and what is made of its result, is checked again. Until 2026-12-30 each of these was a build of the whole program from scratch.
+// steps: incremental
+//--- step: without them
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10
+//--- file: made.kpp
+class Holder
+{
+public:
+  i32 base = 10;
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Holder().base);
+}
+//--- step: put in and used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 4 4 5
+// expect: 10 4 2
+//--- file: made.kpp
+auto level(i32 x) { return x + 1; }
+decltype(auto) kept(i32& x) { return (x); }
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return this.base; }
+  static auto told() { return i16(6); }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+void show()
+{
+  i32 n = 5;
+  auto x = level(3);
+  i32 y = i32(sizeof(kept(n)));
+  std::println("", x, " ", size(x), " ", y, " ", n);
+  std::println("", Holder().pick(), " ", size(Holder().pick()), " ", size(Holder::told()));
+}
+//--- step: bodies that give other types
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 9 8 4 5
+// expect: 10.5 8 4
+//--- file: made.kpp
+auto level(i32 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 3;
+  return sum;
+}
+decltype(auto) kept(i32& x) { return x; }
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return f64(this.base) + 0.5; }
+  static auto told() { return [](i32 x) { return x * 2; }(8); }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+void show()
+{
+  i32 n = 5;
+  auto x = level(3);
+  i32 y = i32(sizeof(kept(n)));
+  std::println("", x, " ", size(x), " ", y, " ", n);
+  std::println("", Holder().pick(), " ", size(Holder().pick()), " ", size(Holder::told()));
+}
+//--- step: a line put in above, and one gives a class that it declares
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 3 2 8 4 8
+// expect: 10.5 8 4
+//--- file: made.kpp
+// what is made
+auto level(i32 x)
+{
+  struct Level
+  {
+    i32 value = 0;
+    i16 step = 2;
+  };
+  Level made;
+  made.value = x;
+  return made;
+}
+auto& kept(i32& x)
+{
+  ++x;
+  return x;
+}
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return f64(this.base) + 0.5; }
+  static auto told() { return [](i32 x) { return x * 2; }(8); }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+void show()
+{
+  i32 n = 5;
+  auto x = level(3);
+  i32 y = i32(sizeof(kept(n)));
+  kept(n) += 2;
+  std::println("", x.value, " ", x.step, " ", size(x), " ", y, " ", n);
+  std::println("", Holder().pick(), " ", size(Holder().pick()), " ", size(Holder::told()));
+}
+//--- step: the bodies before
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 4 4 5
+// expect: 10 4 2
+//--- file: made.kpp
+auto level(i32 x) { return x + 1; }
+decltype(auto) kept(i32& x) { return (x); }
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return this.base; }
+  static auto told() { return i16(6); }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+void show()
+{
+  i32 n = 5;
+  auto x = level(3);
+  i32 y = i32(sizeof(kept(n)));
+  std::println("", x, " ", size(x), " ", y, " ", n);
+  std::println("", Holder().pick(), " ", size(Holder().pick()), " ", size(Holder::told()));
+}
+//--- step: no longer used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10
+//--- file: made.kpp
+auto level(i32 x) { return x + 1; }
+decltype(auto) kept(i32& x) { return (x); }
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return f64(this.base) + 0.5; }
+  static auto told() { return [](i32 x) { return x * 2; }(8); }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Holder().base);
+}
+//--- step: taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10
+//--- file: made.kpp
+class Holder
+{
+public:
+  i32 base = 10;
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Holder().base);
+}
+//--- step: put in again
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 9 8 4 5
+// expect: 10 4 2
+//--- file: made.kpp
+auto level(i32 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 3;
+  return sum;
+}
+decltype(auto) kept(i32& x) { return x; }
+class Holder
+{
+public:
+  i32 base = 10;
+  auto pick() const { return this.base; }
+  static auto told() { return i16(6); }
+};
+//--- file: use.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)); }
+void show()
+{
+  i32 n = 5;
+  auto x = level(3);
+  i32 y = i32(sizeof(kept(n)));
+  std::println("", x, " ", size(x), " ", y, " ", n);
+  std::println("", Holder().pick(), " ", size(Holder().pick()), " ", size(Holder::told()));
+}
