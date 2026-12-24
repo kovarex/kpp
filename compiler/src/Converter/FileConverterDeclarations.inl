@@ -209,6 +209,12 @@
           counts.add("replaced by the override file");
           continue;
         }
+        if (repeatsDoubles(d, decls))
+        {
+          removeDecl(d);
+          counts.add("declarations for long double beside double's removed (one type in kpp)");
+          continue;
+        }
         if (kppNumberSelfAlias(d, symbols))
         {
           // `typedef uint8_t u8;` (Monocypher's): kpp's u8 is built in, and nothing may declare it (design.md 13)
@@ -3260,6 +3266,130 @@
           continue;
         }
         ++p;
+      }
+      return false;
+    }
+
+    std::optional<bool> longDoubles; // whether the file writes `long double` (repeatsDoubles)
+    bool longDoubleAt(uint32_t k) const { return k + 1 < toks.size() && toks[k].is(Kw::long_) && toks[k + 1].is(Kw::double_); }
+
+    // The name that d declares, as the file writes it: its template arguments with it, `long double` in them (longDouble) the
+    // `double` that it is in kpp. "" where the tokens do not have it.
+    std::string nameForOneDouble(const Decl* d, const QualifiedName& name, bool& longDouble) const
+    {
+      const uint32_t end = std::min<uint32_t>(d->endToken, uint32_t(toks.size()));
+      for (uint32_t k = d->token; k < end && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi); ++k)
+      {
+        std::string out;
+        bool writes = false;
+        uint32_t at = k;
+        for (size_t i = 0; i < name.parts.size() && at < end; ++i)
+        {
+          const NamePart& part = name.parts[i];
+          if (part.special ? !toks[at].is(Kw::operator_) && !toks[at].is(P::Tilde) : toks[at].getKind() != TokenKind::Identifier || toks[at].id != part.symbol)
+            break;
+          out += spelling(at++);
+          if (part.special)
+          {
+            longDouble = writes;
+            return out + std::to_string(part.special) + (part.special == 2 ? "#" + std::to_string(part.opToken) : "");
+          }
+          if (part.hasTemplateArgs)
+          {
+            const uint32_t close = at < end && toks[at].is(P::Less) ? templateArgumentsEnd(at) : UINT32_MAX;
+            if (close == UINT32_MAX)
+              break;
+            for (; at <= close; ++at)
+              if (longDoubleAt(at))
+                writes = true;
+              else
+                out += " " + std::string(spelling(at));
+          }
+          if (i + 1 == name.parts.size())
+          {
+            longDouble = writes;
+            return out;
+          }
+          if (at >= end || !toks[at].is(P::ColonColon))
+            break;
+          out += spelling(at++);
+        }
+      }
+      return std::string();
+    }
+
+    // Whether the signature of f, up to its body or its initializers, writes `long double`.
+    bool signatureWritesLongDouble(const FunctionDecl* f) const
+    {
+      int depth = 0;
+      for (uint32_t k = f->token; k < f->endToken && k < toks.size(); ++k)
+      {
+        if (longDoubleAt(k))
+          return true;
+        if (toks[k].is(P::LParen) || toks[k].is(P::LBracket))
+          ++depth;
+        else if (toks[k].is(P::RParen) || toks[k].is(P::RBracket))
+          --depth;
+        else if (depth == 0 && (toks[k].is(P::LBrace) || toks[k].is(P::Semi) || toks[k].is(P::Colon)))
+          return false;
+      }
+      return false;
+    }
+
+    // Whether d declares for C++'s `long double` what another declaration of its scope declares for `double`: an explicit or
+    // partial specialization, an overload, a conversion function, in its class or outside it (Eigen's `NumTraits<long double>` and
+    // `long double mini(const long double&, const long double&)`, abseil's `uint128::operator long double() const`). The two
+    // are one type in kpp, so that the second would declare the first again. Until 2026-12-22 both were written: kpp took one of
+    // two specializations without a word, or LLVM refused the functions ("invalid redefinition of function").
+    bool repeatsDoubles(Decl* d, Span<Decl*> decls)
+    {
+      auto nameOf = [](const Decl* of) -> const QualifiedName*
+      {
+        return of->kind == NodeKind::FunctionDecl ? &static_cast<const FunctionDecl*>(of)->name
+             : of->kind == NodeKind::ClassDecl    ? &static_cast<const ClassDecl*>(of)->name
+             : of->kind == NodeKind::VariableDecl ? &static_cast<const VariableDecl*>(of)->name
+                                                  : nullptr;
+      };
+      const QualifiedName* name = nameOf(d);
+      if (in.c || !name || name->empty())
+        return false;
+      if (!longDoubles)
+      {
+        longDoubles = false;
+        for (uint32_t k = 0; k < toks.size() && !*longDoubles; ++k)
+          longDoubles = longDoubleAt(k);
+      }
+      if (!*longDoubles)
+        return false;
+      auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+      bool longDouble = false;
+      const std::string written = nameForOneDouble(d, *name, longDouble);
+      if (written.empty() || (f ? !f->templateParams.empty() || (!longDouble && !signatureWritesLongDouble(f)) : !longDouble))
+        return false;
+      for (Decl* other : decls)
+      {
+        const uint32_t compared = DF_Const | DF_Volatile | DF_Specialization | DF_Constructor | DF_Destructor | DF_Conversion | DF_Typedef;
+        if (other == d || other->kind != d->kind || (other->flags & compared) != (d->flags & compared) || other->templateParams.size() != d->templateParams.size())
+          continue;
+        bool also = false;
+        if (nameForOneDouble(other, *nameOf(other), also) != written || also)
+          continue;
+        if (f)
+        {
+          auto* g = static_cast<FunctionDecl*>(other);
+          if (g->refQualifier == f->refQualifier && !signatureWritesLongDouble(g) && global.typeOfDecl(g) == global.typeOfDecl(f))
+            return true;
+          continue;
+        }
+        bool same = true;
+        for (size_t i = 0; same && i < d->templateParams.size(); ++i)
+        {
+          auto* a = static_cast<TemplateParamDecl*>(d->templateParams[i]);
+          auto* b = static_cast<TemplateParamDecl*>(other->templateParams[i]);
+          same = a->isType == b->isType && a->name == b->name && a->isPack == b->isPack;
+        }
+        if (same)
+          return true;
       }
       return false;
     }
