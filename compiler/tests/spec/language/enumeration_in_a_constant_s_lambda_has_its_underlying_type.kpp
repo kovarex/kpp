@@ -1,0 +1,25 @@
+// spec: An enumeration that a constant's lambda declares has the underlying type that the lambda's own alias names
+// spec: (`using T = decltype(t); enum class Row : typename T::Index { FIRST, SECOND };`), also where another file asks for the constant
+// spec: before the lambda's own file is checked: here this one does, as the other's checks begin with a slow static_assert. Until
+// spec: 2026-12-24 whoever asked for the enumeration's size then read the alias where it is written, which no check had typed yet, and
+// spec: took it for an i32's: 4, silently, in the builds where the files' checks came in that order.
+struct Narrow { using Index = u8; };
+struct Short { using Index = u16; };
+struct Wide { using Index = u64; };
+template<i32 N>
+struct Num { static constexpr i32 value = N; };
+using Generic = Num<genericRow(Narrow())>;
+using GenericWide = Num<genericRow(Wide())>;
+using Nested = Num<nestedRow(Narrow())>;
+using Static = Num<Table::ROW(Short())>;
+using Member = Num<Table().size>;
+using Default = Num<defaultRow()>;
+i32 main()
+{
+  std::println("", "generic ", Generic::value, " ", GenericWide::value);
+  std::println("", "nested ", Nested::value);
+  std::println("", "static ", Static::value);
+  std::println("", "member ", Member::value);
+  std::println("", "default ", Default::value);
+  return 0;
+}

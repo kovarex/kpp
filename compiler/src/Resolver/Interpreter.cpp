@@ -571,7 +571,7 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
   return it->second;
 }
 
-auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown) -> const Ty*
+auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown, const TypeContext* in) -> const Ty*
 {
   static thread_local ThreadCopy<const Ty*> copy;
   std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
@@ -602,8 +602,10 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
   if (def && def->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(def)->underlying)
   {
     DeclContext dc;
-    declContextFor(def, dc);
-    TypeContext ctx{dc.scope, &dc.params, own, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
+    if (!in)
+      declContextFor(def, dc);
+    const ParsedFile* file = def->file;
+    const TypeContext ctx = in ? *in : TypeContext{dc.scope, &dc.params, own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
     // (Kept for whoever asks later, so what it read is no asker's: until 2026-12-23 it was the first one's, and none's where codegen
     // asked first, so that `enum Kind : typename T::Count` in a class template kept its size after an edit of T, silently.)
     RecordReads into(&underlyingReads);

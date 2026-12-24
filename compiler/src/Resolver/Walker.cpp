@@ -22150,9 +22150,16 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       walkType(e->underlying);
       // Local to an instance of a function, this copy is that instance's alone, and only this walk
       // has its arguments (a class template's enumeration has them in its type: substFor): what
-      // they make its underlying type is kept for all who ask later.
-      if (activeSubst && ownsNodes() && Impl::effectiveParams(e).empty())
-        impl.declaredUnderlying(types.enumType(e), activeSubst);
+      // they make its underlying type is kept for all who ask later. So is that of any enumeration that a
+      // body declares, as this walk's own names make it: `using T = decltype(t); enum class Row : typename T::Index { ... };` in a lambda
+      // that a constant holds. Where another file asks for the constant before the lambda's own is walked, a copy of its initializer is,
+      // and whoever asked for Row's size read T where it is written, which no walk had typed yet: until 2026-12-24 Row had an i32's size
+      // then, silently, in some builds and not in others (spec language/enumeration_in_a_constant_s_lambda_has_its_underlying_type).
+      if (ownsNodes() && Impl::effectiveParams(e).empty() && (activeSubst || (e->underlying && Impl::declaredInFunction(e))))
+      {
+        const TypeContext here = ctx();
+        impl.declaredUnderlying(types.enumType(e), activeSubst, nullptr, &here);
+      }
       Scope* saved = scope;
       const Ty* savedThis = thisType;
       if (e->ownScope)

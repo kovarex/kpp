@@ -1,0 +1,49 @@
+constexpr i32 slowly(i32 rounds)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < rounds; ++i)
+    sum = (sum + i) % 1000;
+  return sum;
+}
+static_assert(slowly(60000) >= 0);
+constexpr auto genericRow = [](auto t)
+{
+  using T = decltype(t);
+  enum class Row : typename T::Index { FIRST, SECOND };
+  return i32(sizeof(Row));
+};
+constexpr auto nestedRow = [](auto t)
+{
+  using T = decltype(t);
+  auto inner = []
+  {
+    enum class Row : typename T::Index { FIRST, SECOND };
+    return i32(sizeof(Row));
+  };
+  return inner();
+};
+struct Table
+{
+  i32 size = [](Wide t)
+  {
+    using T = decltype(t);
+    enum class Row : typename T::Index { FIRST, SECOND };
+    return i32(sizeof(Row));
+  }(Wide());
+
+  static constexpr auto ROW = [](Short t)
+  {
+    using T = decltype(t);
+    enum class Row : typename T::Index { FIRST, SECOND };
+    return i32(sizeof(Row));
+  };
+};
+constexpr i32 defaultRow(i32 size = [](Narrow t)
+{
+  using T = decltype(t);
+  enum class Row : typename T::Index { FIRST, SECOND };
+  return i32(sizeof(Row));
+}(Narrow()))
+{
+  return size;
+}

@@ -105,8 +105,9 @@
   std::shared_mutex underlyingMutex;
   std::unordered_map<const Ty*, const Ty*> underlyingTypes;
   Dependencies underlyingReads; // what the written ones read, all together: an edit of one is built from scratch (invalidateReaders)
-  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr, bool* notKnown = nullptr); // local: of a function's instance, for an
-  // enumeration in its body; notKnown: set where the null is no int (enumerators not known yet), not where they fit in int
+  // local: of a function's instance, for an enumeration in its body; notKnown: set where the null is no int (enumerators not known yet), not
+  // where they fit in int; in: where the written type is read, the walk's own context for an enumeration that a body it walks declares
+  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr, bool* notKnown = nullptr, const TypeContext* in = nullptr);
   // ConstArith::enumRange: the range of values of an enumeration declared without an underlying
   // type, from its enumerators' values; nullopt for one declared with, an instance's (a class
   // template's member enum), or one whose enumerators are being evaluated or do not evaluate.
