@@ -2761,8 +2761,8 @@ by one, again at every upstream update.
   makes a name of its line's number stays, and so does a statement that the parse reads neither way: a parse error,
   converted word by word.
 - An assert where an expression stands, in a comma expression, a conditional or a for's step, a macro's or the file's
-  own (`(assert(i < n), v[i])`), is written as a lambda that asserts, called there: `(([&] { assert(i < n); }()), v[i])`,
-  since kpp's assert is a statement.
+  own (`(assert(i < n), v[i])`), is written as a lambda that asserts, called there
+  (`(([&] { assert(i < n); }()), v[i])`), since kpp's assert is a statement.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.
