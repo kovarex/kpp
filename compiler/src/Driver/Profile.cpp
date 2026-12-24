@@ -30,6 +30,76 @@ static int runProfileTool(const std::filesystem::path& tool, const std::vector<s
   return rc;
 }
 
+namespace
+{
+  // A function of a profile: its lines in llvm-profdata's text of it, its name and its counts.
+  struct CountedFunction
+  {
+    std::string_view lines, name;
+    std::vector<uint64_t> counts;
+  };
+}
+
+// The functions of a profile, from llvm-profdata's text of it: a function's name, its hash, the number of its counts and
+// the counts, a line each, then what its indirect calls called, to an empty line; between them comments (#) and, first, the
+// profile's kind (:ir).
+static std::vector<CountedFunction> countedFunctions(const std::string& text)
+{
+  std::vector<CountedFunction> functions;
+  bool inFunction = false;
+  uint64_t number = 0, counts = 0; // (of the function's numbers: its hash, how many counts it has, the counts)
+  for (size_t at = 0, end; at < text.size(); at = end)
+  {
+    end = std::min(text.find('\n', at), text.size() - 1) + 1;
+    std::string_view line = std::string_view(text).substr(at, end - at);
+    while (line.ends_with('\n') || line.ends_with('\r'))
+      line.remove_suffix(1);
+    if (line.empty())
+      inFunction = false;
+    else if (!inFunction && (line[0] == '#' || line[0] == ':'))
+      continue;
+    else if (!inFunction)
+    {
+      functions.push_back({{}, line, {}});
+      inFunction = true;
+      number = 0;
+    }
+    else if (uint64_t value = strtoull(line.data(), nullptr, 10); line[0] != '#')
+    {
+      if (++number == 2)
+        counts = value;
+      else if (number > 2 && number <= counts + 2)
+        functions.back().counts.push_back(value);
+    }
+    if (inFunction)
+      functions.back().lines = std::string_view(functions.back().name.data(), text.data() + end - functions.back().name.data());
+  }
+  return functions;
+}
+
+// The profile without the functions that hardly ran, its text: LLVM would make their code small, and another run may need them
+// all the time. It keeps those with a count among the largest, which make up 99.999% of all.
+static std::string withoutRareFunctions(const std::string& text)
+{
+  const std::vector<CountedFunction> functions = countedFunctions(text);
+  std::vector<uint64_t> counts;
+  uint64_t all = 0, sum = 0, least = 0;
+  for (const CountedFunction& function : functions)
+    for (uint64_t count : function.counts)
+    {
+      counts.push_back(count);
+      all += count;
+    }
+  std::sort(counts.begin(), counts.end(), std::greater<>());
+  for (size_t i = 0; i < counts.size() && sum < all - all / 100000; ++i)
+    sum += least = counts[i];
+  std::string kept = text.substr(0, functions.empty() ? text.size() : size_t(functions[0].lines.data() - text.data()));
+  for (const CountedFunction& function : functions)
+    if (std::any_of(function.counts.begin(), function.counts.end(), [&](uint64_t count) { return count >= least; }))
+      (kept += function.lines) += '\n';
+  return kept;
+}
+
 // The profile clang reads: the file --profile-use names when it is one, else the counts of the program's runs, that file or
 // the directory's .profraw files, merged into EXE.profdata. Empty when there is none, its error printed.
 static std::filesystem::path mergedProfile(const Options& options)
@@ -68,10 +138,22 @@ static std::filesystem::path mergedProfile(const Options& options)
             options.profileUse.c_str(), clangPath().c_str());
     return {};
   }
-  fs::path merged = fs::absolute(options.exe + ".profdata", ec), said = merged.string() + ".txt";
-  std::vector<std::string> arguments = {"merge", "-sparse", "-o", merged.string()};
+  fs::path merged = fs::absolute(options.exe + ".profdata", ec), said = merged.string() + ".log", text = merged.string() + ".txt";
+  std::vector<std::string> arguments = {"merge", "-sparse", "-text", "-o", text.string()};
   arguments.insert(arguments.end(), counts.begin(), counts.end());
-  if (int rc = runProfileTool(tool, arguments, said); rc != 0)
+  int rc = runProfileTool(tool, arguments, said);
+  if (rc == 0)
+  {
+    const std::string kept = withoutRareFunctions(readWholeFile(text));
+    if (FILE* file = host::openFile(text, "wb"))
+    {
+      fwrite(kept.data(), 1, kept.size(), file);
+      fclose(file);
+    }
+    rc = runProfileTool(tool, {"merge", "-sparse", "-o", merged.string(), text.string()}, said);
+  }
+  fs::remove(text, ec);
+  if (rc != 0)
   {
     fprintf(stderr, "--profile-use %s: the counts were not merged (llvm-profdata's exit code %d)\n%s", options.profileUse.c_str(), rc,
             readWholeFile(said).c_str());
@@ -158,47 +240,15 @@ std::string withoutProfileChanges(const std::string& messages)
 
 namespace
 {
-  struct CountedFunction
+  struct UsedCounts
   {
     uint64_t counts = 0;
     std::atomic<bool> defined = false;
   };
 }
 
-// The functions of a profile, from llvm-profdata's text of it: a function's name, its hash, the number of its counts and
-// the counts, a line each, then what its indirect calls called, to an empty line; between them comments (#) and, first, the
-// profile's kind (:ir).
-static std::unordered_map<std::string, CountedFunction> countedFunctions(const std::string& text)
-{
-  std::unordered_map<std::string, CountedFunction> functions;
-  CountedFunction* function = nullptr;
-  uint64_t number = 0, counts = 0; // (of the function's numbers: its hash, how many counts it has, the counts)
-  for (size_t at = 0, end; at < text.size(); at = end + 1)
-  {
-    end = std::min(text.find('\n', at), text.size());
-    std::string_view line(text.data() + at, end - at);
-    if (line.ends_with('\r'))
-      line.remove_suffix(1);
-    if (line.empty())
-      function = nullptr;
-    else if (line[0] == '#' || (!function && line[0] == ':'))
-      continue;
-    else if (!function)
-    {
-      size_t file = line.find(".ll;"); // (a module's own function: its file before its name)
-      function = &functions[std::string(file == line.npos ? line : line.substr(file + 4))];
-      number = 0;
-    }
-    else if (uint64_t value = strtoull(line.data(), nullptr, 10); ++number == 2)
-      counts = value;
-    else if (number > 2 && number <= counts + 2)
-      function->counts += value;
-  }
-  return functions;
-}
-
 // Marks the functions a module's IR defines: `define ... @NAME(`, or @"NAME" with its quotes and backslashes as \22 and \5C.
-static void markDefined(const std::string& ir, std::unordered_map<std::string, CountedFunction>& functions)
+static void markDefined(const std::string& ir, std::unordered_map<std::string, UsedCounts>& functions)
 {
   std::string name;
   for (size_t at = ir.starts_with("define ") ? 0 : ir.find("\ndefine "); at != ir.npos; at = ir.find("\ndefine ", at + 1))
@@ -245,7 +295,15 @@ void reportProfile(const Options& options, const std::vector<ProfiledModule>& mo
               changed.size());
     return;
   }
-  std::unordered_map<std::string, CountedFunction> functions = countedFunctions(readWholeFile(text));
+  std::unordered_map<std::string, UsedCounts> functions;
+  const std::string counted = readWholeFile(text);
+  for (const CountedFunction& function : countedFunctions(counted))
+  {
+    size_t file = function.name.find(".ll;"); // (a module's own function: its file before its name)
+    UsedCounts& used = functions[std::string(function.name.substr(file == function.name.npos ? 0 : file + 4))];
+    for (uint64_t count : function.counts)
+      used.counts += count;
+  }
   std::filesystem::remove(text, ec);
   std::filesystem::remove(said, ec);
   parallelFor(modules.size(), options.threads, [&](size_t k) { markDefined(readWholeFile(modules[k].ir), functions); });
