@@ -1,0 +1,301 @@
+// spec: an edit of the initializer that a static data member's definition outside its class has (`const i32 Version::LIMIT = 21;`)
+// is followed as an edit of a namespace's constant is: what read the member is checked and emitted again, a global built at
+// startup is built with the new one. Until 2026-12-23 it was a change outside function bodies, a build from scratch.
+// steps: incremental
+//--- step: all
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 42 6 1
+//--- step: a number of an object
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 2, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 202 one 42 6 1
+//--- step: and its name
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 3, "two"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 203 two 42 6 1
+//--- step: a constant
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 22;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 44 6 1
+//--- step: one more
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 23;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 46 6 1
+//--- step: a variable
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = 7;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 42 8 1
+//--- step: one that calls a function
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = more() + 7;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 42 9 1
+//--- step: the function
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 3; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = more() + 7;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 42 11 3
+//--- step: and all as they were
+class Version
+{
+public:
+  Version(i32 major, i32 minor, const char* name) : major(major), minor(minor), name(name) {}
+  i32 code() const { return this.major * 100 + this.minor; }
+  const std::String& label() const { return this.name; }
+
+  static const Version current;
+  static const i32 LIMIT;
+  static i32 counter;
+
+private:
+  i32 major = 0;
+  i32 minor = 0;
+  std::String name;
+};
+
+i32 more() { return 1; }
+
+const Version Version::current{2, 1, "one"};
+const i32 Version::LIMIT = 21;
+i32 Version::counter = 5;
+
+i32 doubled() { return Version::LIMIT * 2; }
+
+i32 main()
+{
+  ++Version::counter;
+  std::println("", Version::current.code(), " ", Version::current.label(), " ", doubled(), " ", Version::counter, " ", more());
+  return 0;
+}
+// expect: 201 one 42 6 1

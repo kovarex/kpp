@@ -809,7 +809,10 @@ public:
   std::vector<const void*> decisionsIn(Node* root);
   uint32_t functionSymbolOf(const FunctionDecl* f);
   ChangedName changedNameOf(const FunctionDecl* f);
-  ChangedName changedNameOf(const VariableDecl* v);
+  ChangedName changedNameOf(const VariableDecl* v); // (a static data member's definition outside its class: the member's)
+  // The static data member that a definition outside its class (`const i32 Gui::LIMIT = 21;`) defines; null for a definition of
+  // none, a namespace's variable among them.
+  const VariableDecl* memberDefinedBy(const VariableDecl* definition);
   ChangedName changedNameOf(const UsingAliasDecl* a);
   ChangedName changedMemberOf(const Decl* c, uint32_t symbol); // (a member of class c: a nested type's, an enumerator's, a using-declaration's name)
   ChangedName changedMethodsOf(const Decl* c); // (a class's list of member functions, methods(T): one added, taken out or made private)

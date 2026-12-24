@@ -403,19 +403,20 @@ elsewhere it lists every root each build. Then, by what changed:
   kept file takes the new text, its nodes are pointed at the new tokens (every node, a variable's alignas, a
   requires clause, a deduction guide and the mark of an `explicit` too: a literal reads its value from its token)
   and each changed function takes its new body (a constructor its member initializers too), so the declarations the
-  rest of the program points at stay. So does each function whose definition alone changed, of whatever kind, in a
-  file whose declarations changed too. A cast in new code that only the resolver tells from a subtraction (`(Small)
-  -x`, where `Small` is a type) is told where it stands, once every file has its new text. The errors and warnings
-  found in the file move with its tokens, so those of a unit not done again (an instance kept with its warning) say
-  their lines now; one in a replaced body is found again by its unit, done again, or the build is one from scratch.
-  The changed functions are walked again, nothing else: each alone, from where its file's walk started it (the scope,
-  the class and the template parameters around it, which the server notes as it walks each function), so an edit of
-  one function of a file of a hundred walks one. A file is walked whole instead when an initializer in it changed, a
-  declaration in it was edited, a walk in it read a change, a changed function's walk gives its signature (a deduced
-  `auto` return), or the build prints the resolve's statistics (without `--quiet`: a file's are its whole walk's). A
-  lambda in a changed body is a new one, of another closure type: what was made for the old one (a generic lambda's
-  call operators, the one codegen made for a pointer to function, a template's instance it was an argument of) is
-  taken out once the changed functions are walked again, as when a declaration holding the lambda is taken out.
+  rest of the program points at stay. So does each function whose definition alone changed, of whatever kind, and each
+  variable whose initializer alone did (below), in a file whose declarations changed too. A cast in new code that only
+  the resolver tells from a subtraction (`(Small) -x`, where `Small` is a type) is told where it stands, once every
+  file has its new text. The errors and warnings found in the file move with its tokens, so those of a unit not done
+  again (an instance kept with its warning) say their lines now; one in a replaced body is found again by its unit,
+  done again, or the build is one from scratch. The changed functions are walked again, nothing else: each alone, from
+  where its file's walk started it (the scope, the class and the template parameters around it, which the server notes
+  as it walks each function), so an edit of one function of a file of a hundred walks one. A file is walked whole
+  instead when an initializer in it changed, a declaration in it was edited, a walk in it read a change, a changed
+  function's walk gives its signature (a deduced `auto` return), or the build prints the resolve's statistics (without
+  `--quiet`: a file's are its whole walk's). A lambda in a changed body is a new one, of another closure type: what
+  was made for the old one (a generic lambda's call operators, the one codegen made for a pointer to function, a
+  template's instance it was an argument of) is taken out once the changed functions are walked again, as when a
+  declaration holding the lambda is taken out.
 - **Whole declarations:** a plain function (not virtual, special, constexpr or a friend) or a function template of a
   namespace (one defined where it is declared, its types written out) added, removed, changed in its signature or its
   template header, or made private to its file or global, a data member of a plain class added or removed, a constant
@@ -471,14 +472,14 @@ elsewhere it lists every root each build. Then, by what changed:
   `Bytes<capacity()>`, an alignment) or an enumeration's values ran (`Second = compute()`) is built from scratch: the
   server keeps the layouts and the values as they were made.
 - **A constant's initializer:** a variable's initializer at a namespace's or a class's level (a namespace's
-  `constexpr`, a const global, a class's static member) takes the new one as a body does, the copies of the old one
-  that the evaluator read are dropped, and what read the constant is walked and emitted again: what named it, what
-  the evaluator read it for (through a pointer or a reference to it, another constant made of it), and the code
-  that holds its value folded. One whose type the initializer gives (`auto`, `decltype`, an array of no bound), a
-  template's, a `thread_local`, one whose initializer declares something (a lambda) and one of several declared
-  together are built from scratch, and so is an edit of a constant that a class's layout read (an alignment, a
-  bit-field's width), that an enumeration's values read, or that a declared type read (an array bound, a template's
-  argument): the server keeps those as they were made.
+  `constexpr`, a const global, a class's static member, in the class or where it is defined outside it) takes the new
+  one as a body does, the copies of the old one that the evaluator read are dropped, and what read the constant is
+  walked and emitted again: what named it, what the evaluator read it for (through a pointer or a reference to it,
+  another constant made of it), and the code that holds its value folded. One whose type the initializer gives
+  (`auto`, `decltype`, an array of no bound), a template's, a `thread_local`, one whose initializer declares something
+  (a lambda) and one of several declared together are built from scratch, and so is an edit of a constant that a
+  class's layout read (an alignment, a bit-field's width), that an enumeration's values read, or that a declared type
+  read (an array bound, a template's argument): the server keeps those as they were made.
 - **What an enumeration's values read** besides: the server keeps them, and the type that holds them, as they were
   computed. An edit of a class that they measure or that one they measure holds (`Bytes = sizeof(Header)`, an
   offset), of a member that they name (`requires(Entry e) { e.name; }`), of another enumeration's enumerators whose

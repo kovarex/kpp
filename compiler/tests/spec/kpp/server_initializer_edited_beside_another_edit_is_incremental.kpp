@@ -1,0 +1,280 @@
+// spec: an edit of a variable's initializer beside another edit of its file (a function or a data member put in or taken out) is
+// followed as one alone is. Until 2026-12-23 the variable was taken out and put in there, which only a constexpr one could be: a
+// `const` of a namespace, a private one and a static member's definition outside its class were a build from scratch.
+// steps: incremental
+//--- step: all
+const i32 SIDE = 3;
+constexpr i32 CORNERS = 4;
+private const i32 HIDDEN = 5;
+i32 total = 6;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE));
+  return 0;
+}
+// expect: 16 4 5 8 7 3
+//--- step: a constant and a function added
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 4;
+private const i32 HIDDEN = 5;
+i32 total = 6;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 perimeter() { return SIDE * CORNERS; }
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE), " ", perimeter());
+  return 0;
+}
+// expect: 23 4 5 8 7 4 16
+//--- step: a constexpr one, the function stays
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 6;
+private const i32 HIDDEN = 5;
+i32 total = 6;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 perimeter() { return SIDE * CORNERS; }
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE), " ", perimeter());
+  return 0;
+}
+// expect: 23 6 5 8 7 4 24
+//--- step: a private one and the function taken out
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 6;
+private const i32 HIDDEN = 9;
+i32 total = 6;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE));
+  return 0;
+}
+// expect: 23 6 9 8 7 4
+//--- step: a variable and a data member added
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 6;
+private const i32 HIDDEN = 9;
+i32 total = 100;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+  i32 height = 2;
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE), " ", shape.height);
+  return 0;
+}
+// expect: 117 6 9 8 7 4 2
+//--- step: a static one defined outside, the data member taken out
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 6;
+private const i32 HIDDEN = 9;
+i32 total = 100;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 80;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE));
+  return 0;
+}
+// expect: 117 6 9 80 7 4
+//--- step: a constexpr one of the class, and a function added
+const i32 SIDE = 4;
+constexpr i32 CORNERS = 6;
+private const i32 HIDDEN = 9;
+i32 total = 100;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 70;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 80;
+
+i32 perimeter() { return SIDE * CORNERS; }
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE), " ", perimeter());
+  return 0;
+}
+// expect: 117 6 9 80 70 4 24
+//--- step: every one, and the function taken out
+const i32 SIDE = 1;
+constexpr i32 CORNERS = 2;
+private const i32 HIDDEN = 3;
+i32 total = 4;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 5;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 6;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE));
+  return 0;
+}
+// expect: 6 2 3 6 5 1
+//--- step: and all as they were
+const i32 SIDE = 3;
+constexpr i32 CORNERS = 4;
+private const i32 HIDDEN = 5;
+i32 total = 6;
+
+class Shape
+{
+public:
+  i32 area() const { return SIDE * SIDE + this.extra; }
+
+  static const i32 KINDS;
+  static constexpr i32 EDGES = 7;
+
+private:
+  i32 extra = 1;
+};
+
+const i32 Shape::KINDS = 8;
+
+i32 read(const i32& value) { return value; }
+
+i32 main()
+{
+  Shape shape;
+  total += shape.area();
+  std::println("", total, " ", CORNERS, " ", HIDDEN, " ", Shape::KINDS, " ", Shape::EDGES, " ", read(SIDE));
+  return 0;
+}
+// expect: 16 4 5 8 7 3

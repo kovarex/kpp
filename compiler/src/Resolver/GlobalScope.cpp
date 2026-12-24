@@ -4859,8 +4859,19 @@ std::vector<const void*> GlobalScope::instancesWalksUse(const ParsedFile& file)
 
 uint32_t GlobalScope::functionSymbolOf(const FunctionDecl* f) { return impl->functionSymbol(f->name); }
 
+const VariableDecl* GlobalScope::memberDefinedBy(const VariableDecl* definition)
+{
+  if (definition->name.parts.size() > 1)
+    for (const auto& [member, defined] : impl->variableDefinitions)
+      if (defined == definition && member->parent && (member->parent->kind == NodeKind::ClassDecl || member->parent->kind == NodeKind::EnumDecl))
+        return static_cast<const VariableDecl*>(member);
+  return nullptr;
+}
+
 GlobalScope::ChangedName GlobalScope::changedNameOf(const VariableDecl* v)
 {
+  if (const VariableDecl* member = memberDefinedBy(v))
+    v = member;
   ChangedName out{v->name.empty() ? UINT32_MAX : v->name.last().symbol, nullptr};
   if (v->parent && v->parent->kind == NodeKind::ClassDecl)
     out.classScope = v->parent->ownScope ? static_cast<const void*>(v->parent->ownScope) : ChangedName::anyClass;
