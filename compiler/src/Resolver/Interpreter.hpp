@@ -379,7 +379,8 @@
   // (a lambda's body has no substitution of its own for the packs it captured).
   bool constNamesPack(Expr* e, const TypeContext& ctx);
   // Whether a pattern chooses a function by its arguments' types (a call, a functional cast, a brace list; an operator, where
-  // an element is of a class or an enumeration: operators), which its node holds for one element alone: constExpand types it
+  // an element is of a class or an enumeration: operators) or holds what a walk decided of them (a requires-expression, the
+  // noexcept operator), which its node holds for one element alone: constExpand types it
   // for each (constPatternFor). Not one with a lambda, whose copy would be a closure type of its own.
   static bool constChoosesPerElement(Expr* pattern, bool operators);
   // Whether a template argument the caller has in effect (param: its parameter) stays for a call of f: only one f or

@@ -4296,6 +4296,45 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   return undecided && (!extra || *extra) ? std::nullopt : extra;
 }
 
+auto GlobalScope::Impl::requirementsMet(RequiresExpr* r, const TypeContext& ctx) -> std::optional<bool>
+{
+  // Until 2026-12-22 the node's answer was `false` where no walk had typed it, and the last instance's or the template's own
+  // walk's where one had: `template<typename T, bool B = requires(T t) { t.f(); }>`, `Flag<requires(T t) { t.f(); }>`, a
+  // member's `T table[requires(T t) { t.f(); } ? 2 : 5]` and a noexcept-specifier's had B false for every T, silently.
+  if (r->value >= 0)
+    return r->value != 0;
+  LocalStack locals = localsOf(ctx);
+  if (ctx.subst)
+    for (const Subst::Pair& p : ctx.subst->pairs)
+    {
+      if (!p.type || mentionsUnknown(p.type))
+        return std::nullopt;
+      // (the code generator's contexts know the arguments, not the parameters' names)
+      if (p.param && p.param->kind == NodeKind::TemplateParamDecl && (!ctx.locals || !ctx.locals->find(static_cast<TemplateParamDecl*>(p.param)->name)))
+        locals.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+    }
+  // A type that such a context does not know (an alias of the function's) says nothing about the requirements that name it.
+  bool known = true;
+  if (!ctx.locals)
+    forEachPatternName(r, [&](Node* n) {
+      if (n->kind != NodeKind::NamedType)
+        return;
+      const QualifiedName& name = static_cast<NamedType*>(n)->name;
+      if (name.parts.empty() || name.typeQualifier || name.global || isTypeTraitName(name.parts[0].symbol))
+        return;
+      Lookup l = lookupUnqualified(name.parts[0].symbol, ctx.scope, &locals, 0);
+      known = known && (l.decl || l.found != Found::No);
+    });
+  if (!known)
+    return std::nullopt;
+  TypeContext own = ctx;
+  own.locals = &locals;
+  Expr* typed = nullptr;
+  typeOfSignatureExpression(r, own, &typed);
+  const int8_t value = typed && typed->kind == NodeKind::RequiresExpr ? static_cast<RequiresExpr*>(typed)->value : int8_t(-1);
+  return value < 0 ? std::nullopt : std::optional<bool>(value != 0);
+}
+
 auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, Decl* owner, const Subst& s) -> std::optional<bool>
 {
   if (!constraint || constraint->kind != NodeKind::NamedType || !type || !type->isKnown() || types.isDependent(type))

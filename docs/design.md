@@ -2452,6 +2452,10 @@ by one, again at every upstream update.
   a private and a global function that one file declares, the better is called, as of any two. A
   private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
   still hides the global ones (`&helper`, its name as a value).
+- A private function template hides a global one of its template parameters, its parameters and its constraints, so a
+  specialization in the file is of the private one. A private function that its file declares and never defines stays its
+  file's: a use of it is an error ("plain is used, but no definition of it was found"), never a call of another file's
+  function of its parameters.
 - A using-declaration names the functions a call written in its place has: `using ::helper;` in a block or a namespace of
   a file with a private helper names that one beside the global ones, and so does a package's `private(package) using
   lib::helper;` beside a private helper of one of its files. A call that finds them through it has the same error where
