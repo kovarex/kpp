@@ -1,0 +1,21 @@
+// spec: [temp.variadic] 5, [temp.deduct] 8: `counts<Ts::count...>(0)`, `counts<(Ts::count + 1)...>(0)` and `counts<sizeof(Ts)...>(0)` in a signature and a requirement form where every element does, for no element too
+// written 2026-12-22 with the rule that a type is no value, which first took such a pattern, walked whole, for one that does not form
+struct Yes { static constexpr i32 count = 3; };
+struct None { };
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+template<i32... Ns> i32 counts(i32) { return (0 + ... + Ns); }
+template<typename... Ts> auto j(i32) -> decltype(counts<Ts::count...>(0), One());
+template<typename... Ts> Two j(...);
+template<typename... Ts> auto k(i32) -> decltype(counts<(Ts::count + 1)...>(0), One());
+template<typename... Ts> Two k(...);
+template<typename... Ts> auto l(i32) -> decltype(counts<sizeof(Ts)...>(0), One());
+template<typename... Ts> Two l(...);
+template<typename... Ts> concept C = requires { counts<Ts::count...>(0); };
+i32 main()
+{
+  std::println(sizeof(j<Yes, Yes>(0)) == 1, sizeof(j<Yes, None>(0)) == 1, sizeof(j<None, Yes>(0)) == 1, sizeof(j<>(0)) == 1, sizeof(j<Yes>(0)) == 1);
+  std::println(sizeof(k<Yes, Yes>(0)) == 1, sizeof(k<Yes, None>(0)) == 1, sizeof(k<None, Yes>(0)) == 1, sizeof(k<>(0)) == 1, sizeof(k<Yes>(0)) == 1);
+  std::println(sizeof(l<Yes, Yes>(0)) == 1, sizeof(l<Yes, None>(0)) == 1, sizeof(l<None, Yes>(0)) == 1, sizeof(l<>(0)) == 1, sizeof(l<Yes>(0)) == 1);
+  std::println(C<Yes, Yes>, C<Yes, None>, C<None, Yes>, C<>, C<Yes>);
+}

@@ -1,0 +1,17 @@
+// spec: [expr.const] 5, [temp.arg.nontype] 2: a variable that is no constant is no constant template argument: `total<P::variable...>()` for each type of a pack, beside another argument, of a method and in a function's address, and `total<A::variable>()`, are errors, never a call without them; found 2026-12-22 by comparing small programs with clang: `total<P::variable...>()` had no argument and gave 0, silently
+// error: a_pack_s_constants_that_are_not_known_is_error.kpp:13: error: codegen does not support emitting the function template total without element 1 of its argument Ns (<unknown>) yet (in called<A, B>(), requested by main())
+// error: a_pack_s_constants_that_are_not_known_is_error.kpp:14: error: codegen does not support emitting the function template total without element 2 of its argument Ns (<unknown>) yet (in besideKnown<A, B>(), requested by main())
+// error: a_pack_s_constants_that_are_not_known_is_error.kpp:15: error: codegen does not support emitting the function template Object::method without element 1 of its argument Ns (<unknown>) yet (in ofMethod<A, B>(), requested by main())
+// error: a_pack_s_constants_that_are_not_known_is_error.kpp:16: error: codegen does not support emitting the function template total without element 1 of its argument Ns (<unknown>) yet (in addressed<A, B>(), requested by main())
+// error: a_pack_s_constants_that_are_not_known_is_error.kpp:17: error: codegen does not support emitting the function template total without element 1 of its argument Ns (<unknown>) yet (in main())
+struct A { static i32 variable; };
+struct B { static i32 variable; };
+i32 A::variable = 1;
+i32 B::variable = 2;
+template<i32... Ns> i32 total() { return (0 + ... + Ns); }
+struct Object { template<i32... Ns> i32 method() const { return (0 + ... + Ns); } };
+template<typename... P> i32 called() { return total<P::variable...>(); }
+template<typename... P> i32 besideKnown() { return total<1, P::variable...>(); }
+template<typename... P> i32 ofMethod() { return Object().method<P::variable...>(); }
+template<typename... P> i32 addressed() { i32 (*p)() = &total<P::variable...>; return p(); }
+i32 main() { return called<A, B>() + besideKnown<A, B>() + ofMethod<A, B>() + addressed<A, B>() + total<A::variable>(); }

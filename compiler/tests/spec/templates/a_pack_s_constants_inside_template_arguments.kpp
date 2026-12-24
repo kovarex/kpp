@@ -1,0 +1,24 @@
+// spec: [temp.variadic] 5: a constant that names a pack inside a template argument that is expanded, `List<Num<P::number>...>`, `Sum<Num<P::number>::value...>`, `Num<P::number>()...`, `(0 + ... + Num<P::number>::value)`: each element's own
+// found 2026-12-22 by comparing small programs with clang: "a template argument of type A, B does not convert to int32, the type of Num's N"
+struct A { static constexpr i32 number = 3; using type = i8; };
+struct B { static constexpr i32 number = 4; using type = i64; };
+template<typename... T> struct List { static constexpr i32 count = i32(sizeof...(T)); };
+template<i32... Ns> struct Sum { static constexpr i32 value = (0 + ... + Ns); };
+template<i32 N> struct Num { static constexpr i32 value = N; i8 bytes[N]; };
+template<typename T, i32 N> struct Pair { static constexpr i32 value = i32(sizeof(T)) * 10 + N; };
+template<typename T> constexpr i32 size = i32(sizeof(T));
+template<typename... T> i32 total(T...) { return (0 + ... + i32(sizeof(T))); }
+template<typename... P> i32 inTemplateArgument() { return List<Num<P::number>...>::count; }
+template<typename... P> i32 inConstant() { return Sum<Num<P::number>::value...>::value; }
+template<typename... P> i32 nested() { return Sum<Num<Num<P::number>::value + 1>::value...>::value; }
+template<typename... P> i32 besideAnother() { return Sum<Pair<typename P::type, P::number>::value...>::value; }
+template<typename... P> i32 inFold() { return (1 * ... * i32(size<Num<P::number>>)); }
+template<typename... P> i32 inCall() { return total(Num<P::number>()...); }
+template<typename... P> constexpr i32 inVariable = (0 + ... + Num<P::number>::value);
+template<typename... P> i32 inSignature(List<Num<P::number>...>*) { return i32(sizeof...(P)); }
+i32 main()
+{
+  std::println(inTemplateArgument<A, B>(), " ", inConstant<A, B>(), " ", nested<A, B>(), " ", besideAnother<A, B>(), " ", inFold<A, B>());
+  std::println(inCall<A, B, A>(), " ", inVariable<A, B, B>, " ", inSignature<A, B>((List<Num<3>, Num<4>>*)nullptr));
+  std::println(inTemplateArgument<>(), " ", inConstant<>(), " ", inFold<>(), " ", inVariable<>);
+}

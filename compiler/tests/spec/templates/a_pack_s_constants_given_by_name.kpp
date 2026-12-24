@@ -1,0 +1,35 @@
+// spec: [temp.variadic] 5, [temp.arg.nontype] 1: a constant of each of a pack's types given by its name, `total<P::number...>()`, `total<size<P>...>()`, `total<P::made()...>()`, to a function, a method, a static one, a class, a variable, an alias, beside other arguments, in a function's address, a decltype and an array's length
+// found 2026-12-22 by comparing small programs with clang: `total<P::number...>()` had no argument and gave 0, silently, and so did a method
+struct A { static constexpr i32 number = 3; static constexpr i32 made() { return 5; } template<typename U> struct In { static constexpr i32 value = i32(sizeof(U)) + 1; }; };
+struct B { static constexpr i32 number = 4; static constexpr i32 made() { return 6; } template<typename U> struct In { static constexpr i32 value = i32(sizeof(U)) + 2; }; };
+struct None { };
+template<typename T> constexpr i32 size = i32(sizeof(T));
+template<typename T> struct Holds { static constexpr i32 value = T::number * 2; };
+template<i32... Ns> constexpr i32 total() { return (0 + ... + Ns); }
+template<typename T, i32... Ns> constexpr i32 after() { return i32(sizeof(T)) * 100 + (0 + ... + Ns); }
+template<i32 First, i32... Ns> constexpr i32 first() { return First * 100 + (0 + ... + Ns); }
+template<i32... Ns, typename T> constexpr i32 withArgument(T x) { return i32(x) * 100 + (0 + ... + Ns); }
+template<i32... Ns> struct Sum { static constexpr i32 value = (0 + ... + Ns); static i32 get() { return Sum::value; } };
+template<i32... Ns> struct Derived : Sum<Ns...> { };
+template<i32... Ns> constexpr i32 sum = (0 + ... + Ns);
+template<typename... T> using SumOf = Sum<T::number...>;
+struct Object { template<i32... Ns> i32 method() const { return (0 + ... + Ns); } template<i32... Ns> static i32 made() { return (0 + ... + Ns); } };
+template<typename... P> i32 toFunction() { return total<P::number...>() * 10000 + total<size<P*>...>() * 100 + total<Holds<P>::value...>(); }
+template<typename... P> i32 toCalled() { return total<P::made()...>() * 100 + total<P::template In<i64>::value...>(); }
+template<typename... P> i32 besideOthers() { return after<i32, P::number...>() + first<9, P::number...>() + first<P::number..., 1>() + total<1, P::number..., P::number...>(); }
+template<typename... P> i32 withArguments() { return withArgument<P::number...>(7) + withArgument<size<P>...>(1); }
+template<typename... P> i32 toMethod() { Object o; return o.method<P::number...>() * 100 + Object::made<size<P*>...>(); }
+template<typename... P> i32 toClass() { return Sum<P::number...>::value * 10000 + Derived<P::number..., 1>().get() * 100 + SumOf<P...>::value; }
+template<typename... P> i32 toVariable() { return sum<P::number...> * 100 + sum<size<P>..., 5>; }
+template<typename... P> i32 addressed() { i32 (*p)() = &total<P::number...>; i32 (*q)() = &total<size<P*>...>; return p() * 100 + q(); }
+template<typename... P> i32 inDecltype() { return decltype(Sum<size<P*>...>())::value * 100 + decltype(Sum<P::number...>{})::get(); }
+template<typename... P> i32 inArray() { i8 a[total<P::number...>()]; i8 b[Sum<size<P*>...>::value]; return i32(sizeof(a)) * 100 + i32(sizeof(b)); }
+template<typename... P> constexpr bool given(i8 (*)[total<P::number...>()]) { return true; }
+template<typename... P> constexpr bool given(...) { return false; }
+i32 main()
+{
+  std::println(toFunction<A, B>(), " ", toFunction<A, B, B>(), " ", toCalled<A, B>(), " ", besideOthers<A, B>(), " ", withArguments<A, B>());
+  std::println(toMethod<A, B>(), " ", toClass<A, B>(), " ", toVariable<A, B>(), " ", addressed<A, B>(), " ", inDecltype<A, B>(), " ", inArray<A, B>());
+  std::println(toFunction<>(), " ", toClass<>(), " ", toMethod<>(), " ", addressed<>(), " ", inDecltype<>());
+  std::println(i32(given<A, B>(nullptr)), i32(given<A>(nullptr)), i32(given<A, None>(nullptr)), i32(given<>(nullptr)));
+}
