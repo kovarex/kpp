@@ -24187,6 +24187,11 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         ElementRewrites rewrites; // (each element is typed from the body as written, not as arranged for no element)
         Restore rewritesRestore(elementRewrites);
         elementRewrites = &rewrites;
+        // (In an instance this walk says nothing: what is wrong there the elements' walks below say, and what names the
+        // variable looks wrong without one. Until 2026-12-24 `Num<f(1)>` of a lambda f that calls something with an X, in a
+        // function template's loop, was a template argument of type void.)
+        Restore undecidedRestore(undecidedBranches);
+        undecidedBranches += activeSubst != nullptr;
         names.body(f->body);
       }
       --forConstexprDepth;
