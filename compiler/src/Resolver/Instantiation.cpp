@@ -5821,8 +5821,14 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     // Partial ordering's argument, another template template parameter applied (`UU<int>` of
     // `S<UU<int>>` against `S<TT<T>>`): TT is UU, T int. Until 2026-11-08 nothing deduced from it,
     // so neither of `S<TT<int>>` and `S<TT<T>>` was at least as specialized as the other: ambiguous.
+    const Span<Decl*> asked = static_cast<TemplateParamDecl*>(pattern->decl)->innerParams;
     if (a->kind == TyKind::Param && a->decl && !a->args.empty())
     {
+      if (bool more = false; !templateFits(asked, a->decl, &more) || more)
+      {
+        out.failed = true;
+        return;
+      }
       if (!out.find(pattern->decl))
         out.pairs.push_back({pattern->decl, types.param(a->decl)});
       for (size_t i = 0; i < pattern->args.size(); ++i)
@@ -5869,9 +5875,10 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         given.push_back(e);
     // A pattern of more arguments than the instance has, but for a pack at its end, matches none and deduces nothing
     // ([temp.deduct.type] 9): `read(const TT<T, T>&)` takes no Box<i32>, though `TT<i32, i32>` is one where TT is Box
-    // (appliedTemplate).
+    // (appliedTemplate). Nor does the instance of a template that TT does not take.
     const Ty* last = pattern->args[pattern->args.size() - 1];
-    if (pattern->args.size() > given.size() + (isPackParam(last) || packUnderReferenceOrPointer(last) ? 1 : 0))
+    if (bool more = false; pattern->args.size() > given.size() + (isPackParam(last) || packUnderReferenceOrPointer(last) ? 1 : 0) ||
+                           !templateFits(asked, a->decl, &more) || more)
     {
       out.failed = true;
       return;
@@ -5885,6 +5892,13 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
   }
   if (pattern->kind == TyKind::Param)
   {
+    // `Of<TT>` of a template template parameter takes no Of<Num> of a template with other parameters than it asks for.
+    if (auto* p = static_cast<TemplateParamDecl*>(pattern->decl); p && !p->innerParams.empty())
+      if (bool more = false; !argumentKindFits(types.unqualified(types.stripRef(arg)), p, &more) || more)
+      {
+        out.failed = true;
+        return;
+      }
     // A non-type parameter given a value of another type deduces nothing ([temp.deduct.type] 20):
     // `template<int I> struct N<I>` does not match N<'a'> nor N<nullptr> of `template<auto V>
     // struct N`, which took the int one for both, the value converted. g++ has it so; clang calls
@@ -6579,21 +6593,80 @@ auto GlobalScope::Impl::specializationCandidates(FunctionDecl* f) -> std::vector
   return candidates;
 }
 
-auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
+auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p, bool* more) -> bool
 {
-  if (!t || !t->isKnown() || !p->innerParams.empty())
-    return true; // template template parameters take templates: not checked here
+  if (!t || !t->isKnown())
+    return true;
   if (t->kind == TyKind::Pack)
   {
     for (const Ty* e : t->args)
-      if (!argumentKindFits(e, p))
+      if (!argumentKindFits(e, p, more))
         return false;
     return true;
+  }
+  if (!p->innerParams.empty())
+  {
+    // Until 2026-12-24 anything was taken: `Helper<Num>` with a `template<typename, i32> Num` for a `template<typename,
+    // typename>`, `nothing<i32>()`, and an overload for the one kind of template took the objects of the other's, silently.
+    if (t->kind == TyKind::DependentMember)
+      return true; // (`T::template Inner`: an instance knows)
+    if (t->kind == TyKind::Param)
+      return t->args.empty() && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->innerParams.empty() && templateFits(p->innerParams, t->decl, more);
+    // (an alias template's arguments are those of the class templates around it, templateArgument)
+    return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl && !t->decl->templateParams.empty() &&
+           (t->args.empty() || t->decl->kind == NodeKind::UsingAliasDecl) && templateFits(p->innerParams, t->decl, more);
   }
   bool constantParam = t->kind == TyKind::Param && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->isType;
   if (p->isType)
     return t->kind != TyKind::Value && !constantParam;
   return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
+}
+
+auto GlobalScope::Impl::templateFits(Span<Decl*> asked, Decl* d, bool* more) -> bool
+{
+  const Span<Decl*> own = d->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(d)->innerParams : d->templateParams;
+  auto at = [&](size_t i) { return static_cast<TemplateParamDecl*>(own[i]); };
+  size_t i = 0;
+  for (Decl* a : asked)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(a);
+    for (; p->isPack && i < own.size(); ++i)
+      if (!templateParameterFits(p, at(i), more))
+        return false;
+    if (i >= own.size())
+    {
+      if (more && !p->isPack)
+        *more = true;
+      return true;
+    }
+    if (!templateParameterFits(p, at(i), more))
+      return false;
+    if (!at(i)->isPack)
+      ++i;
+  }
+  for (; i < own.size(); ++i)
+    if (!at(i)->isPack && !at(i)->defaultArg && !templateDefaultHolder(d, i))
+      return false;
+  return true;
+}
+
+auto GlobalScope::Impl::templateParameterFits(TemplateParamDecl* asked, TemplateParamDecl* own, bool* more) -> bool
+{
+  if (asked->isType != own->isType || asked->innerParams.empty() != own->innerParams.empty())
+    return false;
+  if (!asked->innerParams.empty())
+    return templateFits(own->innerParams, asked, more); // (own is given what asked is given)
+  if (asked->isType)
+    return true;
+  // Two constants: a value of the one's type is given to the other, any integer for any, no scoped enumerator for one.
+  const Ty* from = constantParamType(asked, nullptr, nullptr, 0);
+  const Ty* to = constantParamType(own, nullptr, nullptr, 0);
+  for (const Ty* t : {from, to})
+    if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || types.unqualified(t)->kind == TyKind::Auto || isUndeducedClassTemplate(types.unqualified(t)))
+      return true;
+  from = types.unqualified(from);
+  to = types.unqualified(to);
+  return from == to || pointerArgumentFits(from, to) || conversionRank(from, to, 0, false) != NotViable;
 }
 
 auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args) -> bool

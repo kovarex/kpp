@@ -1,0 +1,93 @@
+// spec: a function whose signature names a class or an alias of constraints that the call's arguments do not satisfy is no candidate, as in C++
+// factorio: none; until 2026-12-24 an alias's constraints were not looked at, so the first function of each pair was called, silently, and a class's were an error
+
+template<typename T>
+concept Short = sizeof(T) <= 4;
+
+template<typename T>
+struct Box
+{
+  using Type = T;
+  i32 value = 1;
+};
+
+template<Short T>
+using ShortBox = Box<T>;
+
+template<typename T> requires (sizeof(T) <= 4)
+struct Small
+{
+  using Type = T;
+  i32 value = 1;
+};
+
+template<typename T> i32 aliasPointer(ShortBox<T>*) { return 1; }
+template<typename T> i32 aliasPointer(...) { return 2; }
+template<typename T> i32 classPointer(Small<T>*) { return 1; }
+template<typename T> i32 classPointer(...) { return 2; }
+template<typename T> i32 member(typename ShortBox<T>::Type) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+template<typename T, typename = ShortBox<T>> i32 aliasDefault(i32) { return 1; }
+template<typename T> i32 aliasDefault(...) { return 2; }
+template<typename T, typename = Small<T>> i32 classDefault(i32) { return 1; }
+template<typename T> i32 classDefault(...) { return 2; }
+template<typename T> auto result(i32) -> Box<ShortBox<T>*>* { return nullptr; }
+template<typename T> auto result(...) -> i32 { return 2; }
+template<typename T> auto call(i32) -> decltype(Small<T>().value) { return 1; }
+template<typename T> auto call(...) -> i32 { return 2; }
+template<typename T> auto braces(i32) -> decltype(Small<T>{}.value) { return 1; }
+template<typename T> auto braces(...) -> i32 { return 2; }
+template<typename T> auto aliasCall(i32) -> decltype(ShortBox<T>().value) { return 1; }
+template<typename T> auto aliasCall(...) -> i32 { return 2; }
+template<typename T> auto aliasBraces(i32) -> decltype(ShortBox<T>{}.value) { return 1; }
+template<typename T> auto aliasBraces(...) -> i32 { return 2; }
+
+// Deduced from the argument: the parameter's type names the constrained template beside it.
+template<typename T> i32 deduced(T, ShortBox<T>*) { return 1; }
+template<typename T> i32 deduced(T, void*) { return 2; }
+
+template<typename...>
+using Void = void;
+
+template<typename T, typename U = void>
+struct Named
+{
+  static constexpr i32 value = 0;
+};
+
+template<typename T>
+struct Named<T, Void<ShortBox<T>>>
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T, typename U = void>
+struct Made
+{
+  static constexpr i32 value = 0;
+};
+
+template<typename T>
+struct Made<T, Void<decltype(Small<T>())>>
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T> concept NamesAlias = requires { typename ShortBox<T>; };
+template<typename T> concept MakesAlias = requires { ShortBox<T>(); };
+template<typename T> concept MakesClass = requires { Small<T>(); };
+template<typename T> concept BracesClass = requires { Small<T>{}; };
+
+template<typename T>
+void all()
+{
+  std::println(aliasPointer<T>(nullptr), classPointer<T>(nullptr), member<T>(0), aliasDefault<T>(0), classDefault<T>(0));
+  std::println(sizeof(result<T>(0)) == sizeof(void*), call<T>(0), braces<T>(0), aliasCall<T>(0), aliasBraces<T>(0), deduced(T(), nullptr));
+  std::println(Named<T>::value, Made<T>::value, NamesAlias<T>, MakesAlias<T>, MakesClass<T>, BracesClass<T>);
+}
+
+i32 main()
+{
+  all<i32>();
+  all<i64>();
+}

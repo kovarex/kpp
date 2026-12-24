@@ -1,0 +1,162 @@
+// spec: a comparison written `= default` throws exactly where one of the comparisons that it makes of the bases and members does ([except.spec] 11), and one that C++ rewrites (`a != b` as `!(a == b)`, `a < b` as `(a <=> b) < 0`, the operands turned round) as the operator that it calls: so says noexcept of it
+// factorio: none; until 2026-12-24 noexcept(a == b) was false for every operator== written `= default` that did not say noexcept itself, silently, and that of a rewritten comparison an error, "the noexcept operator does not decide a comparison C++ rewrites yet"
+class Quiet
+{
+public:
+  i32 x = 0;
+  Quiet() = default;
+  bool operator==(const Quiet&) const = default;
+};
+
+class Loud
+{
+public:
+  i32 x = 0;
+  Loud() = default;
+  bool operator==(const Loud& other) const { return this.x == other.x; }
+};
+
+class Said
+{
+public:
+  i32 x = 0;
+  Said() = default;
+  bool operator==(const Said& other) const noexcept { return this.x == other.x; }
+};
+
+class HoldsLoud
+{
+public:
+  Quiet quiet;
+  Loud loud[2];
+  HoldsLoud() = default;
+  bool operator==(const HoldsLoud&) const = default;
+};
+
+class HoldsSaid : public Quiet
+{
+public:
+  Said said;
+  Quiet quiet[3];
+  HoldsSaid() = default;
+  bool operator==(const HoldsSaid&) const = default;
+};
+
+class SaysNo
+{
+public:
+  i32 x = 0;
+  SaysNo() = default;
+  bool operator==(const SaysNo&) const noexcept(false) = default;
+};
+
+class SaysYes
+{
+public:
+  Loud loud;
+  SaysYes() = default;
+  bool operator==(const SaysYes&) const noexcept = default;
+};
+
+class Ordered
+{
+public:
+  i32 x = 0;
+  Ordered() = default;
+  auto operator<=>(const Ordered&) const = default;
+};
+
+class OrderedLoud
+{
+public:
+  i32 x = 0;
+  OrderedLoud() = default;
+  std::strong_ordering operator<=>(const OrderedLoud& other) const { return this.x <=> other.x; }
+  bool operator==(const OrderedLoud& other) const noexcept { return this.x == other.x; }
+};
+
+template<typename T>
+class Box
+{
+public:
+  T value{};
+  Box() = default;
+  bool operator==(const Box&) const = default;
+};
+
+template<typename T>
+class FriendBox
+{
+public:
+  T value{};
+  FriendBox() = default;
+  friend bool operator==(const FriendBox&, const FriendBox&) = default;
+};
+
+template<typename T>
+class Order
+{
+public:
+  T value{};
+  Order() = default;
+  auto operator<=>(const Order&) const = default;
+};
+
+template<typename T>
+class Below : public Box<T>
+{
+public:
+  Below() = default;
+};
+
+class Mixed
+{
+public:
+  i32 x = 0;
+  Mixed() = default;
+  bool operator==(const Said& other) const noexcept { return this.x == other.x; }
+  bool operator==(const Loud& other) const { return this.x == other.x; }
+};
+
+template<typename T>
+void equality(std::StringView name)
+{
+  T a;
+  T b;
+  std::println(name, " ", noexcept(a == b), " ", noexcept(a != b));
+}
+
+template<typename T>
+void order(std::StringView name)
+{
+  T a;
+  T b;
+  std::println(name, " ", noexcept(a == b), " ", noexcept(a < b), " ", noexcept(a >= b), " ", noexcept(a <=> b));
+}
+
+i32 main()
+{
+  equality<Quiet>("quiet");
+  equality<Loud>("loud");
+  equality<Said>("said");
+  equality<HoldsLoud>("holds loud");
+  equality<HoldsSaid>("holds said");
+  equality<SaysNo>("says no");
+  equality<SaysYes>("says yes");
+  equality<Box<i32>>("box i32");
+  equality<Box<Loud>>("box loud");
+  equality<Box<Box<Said>>>("box box said");
+  equality<FriendBox<i32>>("friend box i32");
+  equality<FriendBox<Loud>>("friend box loud");
+  equality<Below<i32>>("below i32");
+  equality<Below<Loud>>("below loud");
+  order<Ordered>("ordered");
+  order<OrderedLoud>("ordered loud");
+  order<Order<i32>>("order i32");
+  order<Order<OrderedLoud>>("order loud");
+  Mixed mixed;
+  Said said;
+  Loud loud;
+  std::println("turned round ", noexcept(said == mixed), " ", noexcept(said != mixed));
+  std::println("turned round ", noexcept(loud == mixed), " ", noexcept(loud != mixed));
+}

@@ -1,0 +1,117 @@
+// spec: docs/design.md "Explicit by default": an argument of a call of a lambda, through a pointer to a function or by an object's operator() converts to its parameter as one of a function called by its name does: by a constructor or a conversion function marked `implicit` alone
+// factorio: none; until 2026-12-24 such a call took any constructor and any conversion function, silently
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:85: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:90: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:91: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:92: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:93: error: copy-initialising int32 from From by its conversion operator, which converts only when marked implicit (design.md "Explicit by default"): int32(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:94: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:95: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:96: error: copy-initialising int32 from From by its conversion operator, which converts only when marked implicit (design.md "Explicit by default"): int32(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:97: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:98: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:99: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:100: error: no overload of Overloaded::operator() takes (int32)
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:101: error: no Taking::operator() takes (int32, int32): with T = int32, argument 2 (int32) does not convert to Strict
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:102: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:103: error: copy-list-initialising Strict by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:104: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:105: error: no invoke takes (
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:106: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:106: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in F = int32(Strict)*)
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:109: error: the argument for s (Shape&) of f is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: unmarked_conversion_of_an_argument_to_a_called_value_is_error.kpp:110: error: the argument for #1 (Shape&) of f is no lvalue of its type (it is const Shape): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+class Strict
+{
+public:
+  Strict(i32 v) : v(v) {}
+  Strict(i32 v, i32 w) : v(v + w) {}
+
+  i32 v = 0;
+};
+
+class From
+{
+public:
+  operator i32() const { return 5; }
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+class Shape
+{
+public:
+  i32 corners = 0;
+};
+
+i32 named(Strict s) { return s.v; }
+i32 number(i32 n) { return n; }
+i32 changed(Shape& shape) { return ++shape.corners; }
+
+class Called
+{
+public:
+  i32 operator()(Strict s) const { return s.v; }
+};
+
+class Overloaded
+{
+public:
+  i32 operator()(Strict s) const { return s.v; }
+  i32 operator()(Strict s, i32 more) const { return s.v + more; }
+};
+
+class Taking
+{
+public:
+  template<typename T>
+  i32 operator()(T first, Strict s) const { return i32(first) + s.v; }
+};
+
+class Giving
+{
+public:
+  using Function = i32 (*)(Strict);
+  implicit operator Function() const { return &named; }
+};
+
+class Holding
+{
+public:
+  i32 read() const { return this.function(5); }
+
+  i32 (*function)(Strict) = &named;
+};
+
+i32 lambda() { auto f = [](Strict s) { return s.v; }; return f(5); }
+i32 lambdaByReference() { auto f = [](const Strict& s) { return s.v; }; return f(5); }
+i32 lambdaAtOnce() { return [](Strict s) { return s.v; }(5); }
+i32 lambdaByConversionFunction() { auto f = [](i32 n) { return n; }; return f(From()); }
+i32 generic() { auto f = [](auto first, Strict s) { return first + s.v; }; return f(1, 5); }
+i32 pointer() { i32 (*f)(Strict) = &named; return f(5); }
+i32 pointerByConversionFunction() { i32 (*f)(i32) = &number; return f(From()); }
+i32 dereferenced() { i32 (*f)(Strict) = &named; return (*f)(5); }
+i32 reference() { i32 (&f)(Strict) = named; return f(5); }
+i32 object() { return Called()(5); }
+i32 objectOverloaded() { return Overloaded()(5); }
+i32 objectOfATemplate() { return Taking()(1, 5); }
+i32 objectsConversion() { return Giving()(5); }
+i32 list() { auto f = [](Strict s) { return s.v; }; return f({5}); }
+i32 narrowing() { auto f = [](Point p) { return p.x + p.y; }; return f({5, 2.5}); }
+i32 passed() { return std::invoke([](Strict s) { return s.v; }, 5); }
+template<typename F> i32 applied(F f) { return f(5); }
+i32 inATemplate() { return applied([](Strict s) { return s.v; }); }
+i32 pointerInATemplate() { return applied(&named); }
+i32 constObject() { const Shape shape; auto f = [](Shape& s) { return ++s.corners; }; return f(shape); }
+i32 constObjectByAPointer() { const Shape shape; i32 (*f)(Shape&) = &changed; return f(shape); }
+
+i32 main()
+{
+  return lambda() + lambdaByReference() + lambdaAtOnce() + lambdaByConversionFunction() + generic() + pointer() + pointerByConversionFunction() +
+         dereferenced() + reference() + object() + objectOverloaded() + objectOfATemplate() + objectsConversion() + list() + narrowing() + passed() +
+         inATemplate() + pointerInATemplate() + constObject() + constObjectByAPointer() + Holding().read();
+}

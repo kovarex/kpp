@@ -140,9 +140,11 @@ Clang's model, one file at a time with every name declared before its use, canno
     concepts they name, an atom being an expression with the arguments it is evaluated for, so that the atoms a
     concept defines are the same wherever it is named, while `requires integral<T>` written in two templates is two
     atoms. Constraints neither of which subsumes the other leave the call ambiguous, an error.
-  - A class template's constrained parameter is checked where the specialization is named: an argument that does
-    not satisfy it is an error. A partial specialization's constraints are checked for the arguments it deduces: one
-    whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints
+  - A class template's constrained parameter, and an alias template's, is checked where the template is named with its
+    arguments ([temp.names] 8): an argument that does not satisfy it is an error ("Brief<double>: T = double does not
+    satisfy Short"). An overload whose parameters or result name one so for the call's arguments is no candidate, and a
+    requirement that does is false. A partial specialization's constraints are checked for the arguments it deduces:
+    one whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints
     subsume the other's is taken.
   - A requires clause after a function's parameters constrains a template, or a function of a class template; on any
     other function it is an error ([dcl.decl] 4), since no call would ask it.
@@ -170,7 +172,8 @@ Clang's model, one file at a time with every name declared before its use, canno
     values in braces (Foo{...})". Braces and parentheses initialize an aggregate. A call of a single plain candidate
     has the function's result type whatever its arguments, so a call around it picks by that.
   - A class template, an alias template or a variable template named with too few or too many template arguments is
-    an error ([temp.arg] 4), in a type, in a qualifier (`Box<i32, i32>::size`) and in an expression: "Pair takes 2
+    an error ([temp.arg] 4), in a type, in a qualifier (`Box<i32, i32>::size`) and in an expression, an object made by
+    a call (`Box<i32, i32>()`) as one made with braces, and so is every other wrong argument below: "Pair takes 2
     template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes at least 1 template
     argument, 0 given". A default written on another declaration of the template counts; a
     nested class template's count is its own parameters', not its enclosing template's. Template arguments for a
@@ -204,10 +207,15 @@ Clang's model, one file at a time with every name declared before its use, canno
   parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
-  template's parameters (`Box<N>` of a constant N). A template template parameter takes a template. One of more
-  parameters than its template makes the template's class of the arguments that it takes: `S<V, A>` with S a
-  `Store<T>` is `Store<V>` (code converted from C++ names the containers with their allocator, which the library's
-  have not).
+  template's parameters (`Box<N>` of a constant N).
+- A template template parameter takes a template with the parameters it asks for ([temp.arg.template] 3): each a type, a
+  constant or a template as its own list says, a constant of a type that the list's converts to, any number of them
+  where the list has a pack, and default arguments or a pack for those that the list has no more. A type, an instance
+  or another template is an error where it is written, in an instance too; an overload, a partial specialization or a
+  pattern (`const Box<T, N>&`) that asks for another does not match. A parameter that asks for more than its template
+  has makes the template's class of the arguments that it takes: `S<V, A>` with S a `Store<T>` is `Store<V>` (code
+  converted from C++ names the containers with their allocator, which the library's have not). A pattern does not
+  match so, and a function that asks for more is called only where no other takes the template.
 - A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
   pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
   enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
@@ -3183,7 +3191,8 @@ overrides or not by its argument, and the error is at the instance that override
 `override`". An unmarked one is "g overrides a virtual function: write `i32 g() const override`, not `i32 g() const`"
 (", in Over<Base>" for an instance's). `virtual` beside `override` stays allowed. An instance's errors come from the
 loop over the class instances (the one that checks their static_asserts), not from a walk: while there is one, a compile
-server's build looks for them all again.
+server's build looks for them all again. A class that a function template's code declares, or a class template's member
+function, a lambda there too, is read in each instance of that code, by the instance's walk.
 
 `final` closes as in C++. A function overriding one a base says `final` is an error, whatever it says itself, a class
 template's at its instance ([class.virtual] 4): "f overrides Base's, which is final (line 9): rename it, or remove
@@ -5731,6 +5740,10 @@ C++'s `explicit` one is.
    `std::exchange(handle, {})`; a container's list is unnamed there too. Braces that deduce an array's bound or an
    InitializerList's elements are that parameter's own (`count({1, 2, 3})` of `const T (&)[N]`).
 
+   A call of a function's value, that is of a lambda, through a pointer or a reference to a function or by an object's
+   `operator()`, takes braces that name no type: `f({1, 2})` with `auto f = [](Point p) {...}` is checked as
+   `Point p = {1, 2};` is.
+
    In parentheses a list is the argument of a constructor of a class that has constructors (its own or inherited),
    never the object's own list, as C++'s direct-initialization has it: `new Pick({1, 4})`, `: pick({3, 4})`,
    `: super({7, 8})` and a delegating `: Pick({2, 9})` give Pick(Sum) the list as `Pick p({1, 4});` does, at run
@@ -5759,6 +5772,8 @@ C++'s `explicit` one is.
    `explicit operator bool`; `switch` on a class needs a marked conversion, as C++ needs a non-explicit one
    ([stmt.switch] 2). A copy (`bool b = x;`, an argument, a return, an assignment) takes only a marked one (an
    `implicit operator int()` beside it gives the bool).
+   Every argument converts by this rule, whatever is called: a function by its name, a lambda, a pointer to a function,
+   an object's `operator()`, a constructor; written out or an element of a pack (`take(args...)`), in each instance.
 5. Class template argument deduction by copy (`Box b = 5;`) takes marked constructors only, as C++'s explicit guide
    is no candidate there ([over.match.class.deduct] 3); written guides are as in C++, `explicit` on one included.
 6. Inherited constructors keep their base's mark; a copy or move constructor is never a conversion.
@@ -5911,9 +5926,14 @@ a reference that needs a check, typeid through a pointer. A lambda expression co
 it is made (a variable's copy from it as an lvalue, an init-capture from its initializer), and its closure, a
 temporary, is destroyed. In a template's own walk it stays undecided; a noexcept-specifier's
 `noexcept(noexcept(a = b))` is answered under the instance's arguments, by a copy of the expression typed under them
-(the evaluator's NoexceptExpr, as typeOfSignatureExpression does for decltype). Not built yet: a comparison C++
-rewrites, a braced list as an argument, a lambda whose captures are not known and a fold are errors naming what the
-operator does not decide.
+(the evaluator's NoexceptExpr, as typeOfSignatureExpression does for decltype).
+- A function written `= default` may throw where one that it calls may ([except.spec] 11): an operator= by those of the
+  bases and members, a comparison by theirs, an `==` that a defaulted `<=>` declares and a struct's implicit one too. One
+  that says noexcept itself is what it says. Its address has the type that this makes.
+- A comparison that C++ rewrites (`a != b` as `!(a == b)`, `a < b` as `(a <=> b) < 0`, the operands turned round) is the
+  operator that it calls.
+- Not built yet: a comparison rewritten by an operator<=> whose result is a class of the program's own, a braced list as
+  an argument, a lambda whose captures are not known and a fold are errors naming what the operator does not decide.
 
 ### What `c ? a : b` is
 

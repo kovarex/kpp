@@ -687,9 +687,10 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   0})`, not `draw({1, 0, 0})`, a template parameter's too once the call decided it (`std::exchange(handle, Handle{})`,
   where C++ takes `{}` as the default `U = T`), unless the parameter is an InitializerList (`std::max({a, b, c})`) or
   they are a container's list, which its InitializerList constructor marked `implicit` takes (`fill({1, 2, 3})` of a
-  `const std::Vector<i32>&`: every std container's is marked); nested braces never need one. In `return {x, y};` and
-  `Color c = {1, 0, 0};` a list of two or more values takes any constructor, and `{a}` needs `implicit`, inside a list
-  too. A default constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
+  `const std::Vector<i32>&`: every std container's is marked); nested braces never need one. In `return {x, y};`,
+  `Color c = {1, 0, 0};` and the call of a lambda, a pointer to a function or an object's `operator()`, whose braces
+  name no type, a list of two or more values takes any constructor, and `{a}` needs `implicit`, inside a list too. A
+  default constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
   conversion; `Box b = 5;` deduces from marked constructors only.
 - **Status:** built, with every rule's error. An unmarked constructor converts only in the C++ that `--convert` reads.
 - **Why:** an implicit conversion should be something the author asked for, and a keyword that does nothing goes.
@@ -1280,7 +1281,8 @@ static_assert(twice(4) == 8);
 - **C++:** `template<template<typename, typename> typename S, typename V, typename A> class Helper { S<V, A> storage; };`
   takes no class template of one parameter ([temp.arg.template] 3).
 - **kpp:** it does, and `S<V, A>` with S a `Store<T>` is `Store<V>`, the class of the arguments that the template
-  takes.
+  takes. A partial specialization and a pattern (`const S<V, A>&`) match as in C++, and a function template that asks
+  for as many parameters as the template has is chosen before one that asks for more.
 - **Why:** code converted from C++ names the standard containers with their allocator, which the library's have not.
 - **See:** spec `templates/template_template_parameter_of_more_parameters_than_its_template`.
 

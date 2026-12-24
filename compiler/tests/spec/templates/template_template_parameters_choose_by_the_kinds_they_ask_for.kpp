@@ -1,0 +1,155 @@
+// spec: [temp.arg.template] 3, [temp.deduct.type] 8: overloads, partial specializations and patterns of a template template parameter take the templates whose parameters are of the kinds it asks for: types, constants of a number or of an enumeration, templates, a pack of them; a template's own default arguments and packs count
+// factorio: none; until 2026-12-24 the kinds were not looked at: `Box<A, B>` of two types took a Num<i32, 3>, `Box<A>` of a type a Val<7>, silently, and overloads for templates of different kinds were ambiguous
+enum class Kind { First, Second };
+
+template<typename A, typename B>
+struct Two {};
+
+template<typename A>
+struct One {};
+
+template<typename A, i32 N>
+struct Num {};
+
+template<i32 N>
+struct Val {};
+
+template<typename A, Kind K>
+struct OfKind {};
+
+template<typename A, typename B = i32>
+struct Def {};
+
+template<typename... Ts>
+struct Any {};
+
+template<i32... Ns>
+struct Numbers {};
+
+template<template<typename> typename Box>
+struct Deep {};
+
+template<typename A>
+using Half = Two<A, i32>;
+
+template<template<typename, typename> typename Box>
+i32 which() { return 1; }
+
+template<template<typename, i32> typename Box>
+i32 which() { return 2; }
+
+template<template<typename> typename Box>
+i32 which() { return 3; }
+
+template<template<i32> typename Box>
+i32 which() { return 4; }
+
+template<template<template<typename> typename> typename Box>
+i32 which() { return 5; }
+
+template<template<typename, Kind K> typename Box>
+i32 which() { return 6; }
+
+template<typename X>
+struct Of
+{
+  static i32 number() { return 0; }
+};
+
+template<template<typename, typename> typename Box, typename A, typename B>
+struct Of<Box<A, B>>
+{
+  static i32 number() { return 1; }
+};
+
+template<template<typename, i32> typename Box, typename A, i32 N>
+struct Of<Box<A, N>>
+{
+  static i32 number() { return 2; }
+};
+
+template<template<typename> typename Box, typename A>
+struct Of<Box<A>>
+{
+  static i32 number() { return 3; }
+};
+
+template<template<i32> typename Box, i32 N>
+struct Of<Box<N>>
+{
+  static i32 number() { return 4; }
+};
+
+template<template<template<typename> typename> typename Box, template<typename> typename A>
+struct Of<Box<A>>
+{
+  static i32 number() { return 5; }
+};
+
+template<template<typename, Kind> typename Box, typename A, Kind K>
+struct Of<Box<A, K>>
+{
+  static i32 number() { return 6; }
+};
+
+template<typename X>
+i32 types(const X&) { return -1; }
+
+template<template<typename, typename> typename Box, typename A, typename B>
+i32 types(const Box<A, B>&) { return 1; }
+
+template<typename X>
+i32 type(const X&) { return -1; }
+
+template<template<typename> typename Box, typename A>
+i32 type(const Box<A>&) { return 1; }
+
+template<typename X>
+i32 number(const X&) { return -1; }
+
+template<template<i32> typename Box, i32 N>
+i32 number(const Box<N>&) { return N; }
+
+template<typename X>
+i32 numbers(const X&) { return -1; }
+
+template<template<i32...> typename Box, i32... Ns>
+i32 numbers(const Box<Ns...>&) { return i32(sizeof...(Ns)); }
+
+template<typename X>
+i32 kind(const X&) { return -1; }
+
+template<template<typename, Kind K> typename Box, typename A, Kind K>
+i32 kind(const Box<A, K>&) { return i32(K); }
+
+template<typename X>
+i32 any(const X&) { return -1; }
+
+template<template<typename...> typename Box, typename... Ts>
+i32 any(const Box<Ts...>&) { return i32(sizeof...(Ts)); }
+
+template<template<typename> typename Box>
+struct Holder
+{
+  static i32 number() { return 1; }
+};
+
+template<>
+struct Holder<One>
+{
+  static i32 number() { return 2; }
+};
+
+i32 main()
+{
+  std::println(which<Two>(), which<Num>(), which<One>(), which<Val>(), which<Deep>(), which<OfKind>(), " ", which<Half>());
+  std::println(Of<Two<i32, char>>::number(), Of<Num<i32, 3>>::number(), Of<One<i32>>::number(), Of<Val<7>>::number(), Of<Deep<One>>::number(),
+               Of<OfKind<i32, Kind::First>>::number(), Of<i32>::number());
+  std::println(types(Two<i32, char>()), " ", types(Num<i32, 3>()), " ", types(OfKind<i32, Kind::First>()), " ", types(Def<i32>()), " ", types(One<i32>()));
+  std::println(type(One<i32>()), " ", type(Val<7>()), " ", type(Deep<One>()), " ", type(Two<i32, i32>()));
+  std::println(number(One<i32>()), " ", number(Val<7>()), " ", number(Deep<One>()), " ", number(Num<i32, 7>()));
+  std::println(numbers(Numbers<1, 2>()), " ", numbers(Numbers<>()), " ", numbers(Any<i32, i32>()), " ", numbers(Val<7>()), " ", numbers(One<i32>()));
+  std::println(kind(OfKind<i32, Kind::Second>()), " ", kind(Num<i32, 1>()), " ", kind(Two<i32, i32>()));
+  std::println(any(Numbers<1, 2>()), " ", any(Any<>()), " ", any(Any<i32, i32>()), " ", any(Val<7>()), " ", any(One<i32>()));
+  std::println(Holder<One>::number(), " ", Holder<Def>::number(), " ", Holder<Any>::number(), " ", Holder<Half>::number());
+}

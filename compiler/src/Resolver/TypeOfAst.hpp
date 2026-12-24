@@ -183,6 +183,9 @@
   // Whether the elements of the expansions among the arguments of named's part are as many as the template takes that it names
   // (`Row<Ts...>` of a Row of two parameters): the type does not form otherwise.
   bool expansionsFit(NamedType* named, size_t part, const TypeContext& ctx, int depth);
+  // Whether the arguments of named's part satisfy the constraints of the class template or alias template that it names
+  // (unmetConstraint): `Four<T>*` of a T that Four's requires clause refuses does not form.
+  Formed constraintsForm(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note);
   // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
   // of a template template parameter; null for none.
   UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);
@@ -269,6 +272,9 @@
   // substitution (`noexcept(false)` is not; FlatMap's `noexcept(isNothrowMoveConstructible<T>)` as T
   // is). nullopt: the condition is no constant here.
   std::optional<bool> isNoexcept(FunctionDecl* f, const Subst* subst);
+  // The same of a function defaulted where its class declares it that has no noexcept of its own: as what it calls for the
+  // class's parts is ([except.spec] 10, 11).
+  std::optional<bool> defaultedNothrow(FunctionDecl* f, const Subst* subst);
 
   // Trait answers by (name, argument types): a trait of known types is a fact about them, asked
   // again and again (isTriviallyCopyable of a class walks its special members and bases each time,

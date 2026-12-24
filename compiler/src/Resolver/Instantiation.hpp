@@ -773,8 +773,16 @@
   // The specialisations of f's name in its scope or class, those of its overloads among them.
   std::vector<FunctionDecl*> specializationCandidates(FunctionDecl* f);
   // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
-  // constant one. One not known yet, or dependent on the enclosing template in a way that does not tell, fits.
-  static bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);
+  // constant one, a template with the parameters it asks for (templateFits, more) for a template template parameter. One
+  // not known yet, or dependent on the enclosing template in a way that does not tell, fits.
+  bool argumentKindFits(const Ty* t, const TemplateParamDecl* p, bool* more = nullptr);
+  // Whether template d may stand for a template template parameter whose own list of parameters is asked ([temp.arg.template]
+  // 3): each parameter of d is of the kind that the list has at its place, what the list has a pack for is any number of
+  // them, a pack of d's takes whatever the list has left of its kind, and what the list has none for has a default
+  // argument. A list of more parameters than d's is taken too, more then set (design.md 3: appliedTemplate drops the
+  // arguments too many): what chooses among several prefers one that asks for what d has, and a pattern matches no other.
+  bool templateFits(Span<Decl*> asked, Decl* d, bool* more = nullptr);
+  bool templateParameterFits(TemplateParamDecl* asked, TemplateParamDecl* own, bool* more);
   // Whether the type of spec, an explicit specialisation, is function template f's for the arguments that spec writes, those
   // deduced from its type and the defaults of the others ([temp.deduct.decl]), which are args, when given: those of the
   // instance of f's class that spec names among them (`template<> template<> int Box<int>::put<float>(float)`).

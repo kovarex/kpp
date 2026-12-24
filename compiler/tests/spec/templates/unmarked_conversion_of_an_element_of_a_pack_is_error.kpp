@@ -1,0 +1,67 @@
+// spec: docs/design.md "Explicit by default": each element of a pack passed on (`take(args...)`) is an argument of its own and converts to its parameter as an argument written there does: by a constructor or a conversion function marked `implicit` alone
+// factorio: none; until 2026-12-24 a pack of two or more elements was passed on by any constructor and any conversion function, silently
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:50: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:51: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:53: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:54: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:55: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:56: error: no constructor of Holder takes (int32&, int32&) (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:57: error: no constructor of Holder takes (int32&, int32&) (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:58: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:59: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:60: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:47: error: no constructor of Holder takes (int32, int32) (in Derived::Derived<int32, int32>(int32, int32, int32), requested by main())
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:52: error: codegen does not support passing a class (From) where a scalar is expected yet (in byAConversionFunction<int32, From>(int32, From), requested by main())
+class Strict
+{
+public:
+  Strict(i32 v) : v(v) {}
+
+  i32 v = 0;
+};
+
+class From
+{
+public:
+  operator i32() const { return 5; }
+};
+
+i32 taken(i32 a, Strict s) { return a + s.v; }
+i32 takenByReference(i32 a, const Strict& s) { return a + s.v; }
+i32 number(i32 a, i32 n) { return a + n; }
+
+class Holder
+{
+public:
+  Holder(i32 a, Strict s) : v(a + s.v) {}
+  i32 take(i32 a, Strict s) { return a + s.v + this.v; }
+  static i32 give(i32 a, Strict s) { return a + s.v; }
+  i32 operator()(i32 a, Strict s) const { return a + s.v + this.v; }
+
+  i32 v = 0;
+};
+
+class Derived : public Holder
+{
+public:
+  template<typename... A> Derived(i32, A... a) : super(a...) {}
+};
+
+template<typename... A> i32 toAFunction(A... a) { return taken(a...); }
+template<typename... A> i32 toAReference(A... a) { return takenByReference(a...); }
+template<typename... A> i32 byAConversionFunction(A... a) { return number(a...); }
+template<typename... A> i32 toAMember(Holder& h, A... a) { return h.take(a...); }
+template<typename... A> i32 toAStaticMember(A... a) { return Holder::give(a...); }
+template<typename... A> i32 toAnOperator(Holder& h, A... a) { return h(a...); }
+template<typename... A> i32 toAVariable(A... a) { Holder h(a...); return h.v; }
+template<typename... A> i32 toAValue(A... a) { return Holder(a...).v; }
+template<typename... A> i32 behindAnother(A... a) { return taken(1, a...); }
+template<typename... A> i32 forwarded(A&&... a) { return taken(std::forward<A>(a)...); }
+template<typename... A> i32 toALambda(A... a) { return [](i32 b, Strict s) { return b + s.v; }(a...); }
+
+i32 main()
+{
+  Holder h(1, Strict(2));
+  return toAFunction(1, 5) + toAReference(1, 5) + byAConversionFunction(1, From()) + toAMember(h, 1, 5) + toAStaticMember(1, 5) +
+         toAnOperator(h, 1, 5) + toAVariable(1, 5) + toAValue(1, 5) + behindAnother(5) + forwarded(1, 5) + toALambda(1, 5) + Derived(0, 1, 5).v;
+}

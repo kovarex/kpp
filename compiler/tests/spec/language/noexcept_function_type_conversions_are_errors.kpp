@@ -6,7 +6,7 @@
 // error: noexcept_function_type_conversions_are_errors.kpp:27: error: a pointer to a member function (int32() C::*) does not convert to int32() noexcept C::*
 // error: noexcept_function_type_conversions_are_errors.kpp:28: error: a static_cast does not make a function noexcept
 // error: noexcept_function_type_conversions_are_errors.kpp:29: error: a pointer (void()*) does not convert to void() noexcept*
-// error: noexcept_function_type_conversions_are_errors.kpp:30: error: codegen does not support a call that did not resolve
+// error: noexcept_function_type_conversions_are_errors.kpp:30: error: no tf takes (void()): with R = void, argument 1 (void()) does not convert to void() noexcept*
 // error: noexcept_function_type_conversions_are_errors.kpp:31: error: a template argument of type void()* does not convert to void() noexcept*, the type of byValue's F
 // error: noexcept_function_type_conversions_are_errors.kpp:32: error: a lambda that is not noexcept does not convert
 // error: noexcept_function_type_conversions_are_errors.kpp:44: error: this function overrides the noexcept function
