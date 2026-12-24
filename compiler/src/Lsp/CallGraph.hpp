@@ -4093,7 +4093,7 @@ struct CallGraph
       {
         TemplateArgs bound = around;
         if (around.elementPattern)
-          bound.patternsAround.push_back({around.elementPattern, around.elementIndex});
+          bound.patternsAround.push_back({around.elementPattern, around.elementPacks, around.elementIndex});
         bound.elementPacks = packs;
         bound.elementIndex = uint32_t(i);
         bound.elementPattern = pattern;

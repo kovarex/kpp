@@ -3463,10 +3463,7 @@ static void walkForElement(Walker& w, const TemplateArgs& args)
 {
   if (args.elementPacks.empty())
     return;
-  w.elementPacks = &args.elementPacks;
-  w.elementIndex = args.elementIndex;
-  w.elementPattern = args.elementPattern;
-  w.patternsAround = &args.patternsAround;
+  w.elementArgs = &args;
   w.elementClosure = elementClosures;
 }
 

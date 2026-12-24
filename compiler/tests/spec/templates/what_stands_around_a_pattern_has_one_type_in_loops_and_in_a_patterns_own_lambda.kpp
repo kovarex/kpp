@@ -1,0 +1,58 @@
+// spec: [temp.variadic] 8: what stands around an expansion's pattern has one type for all its elements in every statement: a range-for's variable, a for's and an if's, a structured binding, an alias, a constant, an element of a `for constexpr`, and the variables of a lambda that is itself the pattern of another expansion
+// found by looking at the forms beside those of a_local_made_of_a_whole_pack_keeps_its_type_beside_a_pattern: each was silently of one element's type until 2026-12-24
+template<typename... T> struct Bytes { u8 bytes[(sizeof(T) + ... + 0)]; };
+template<typename... T> Bytes<T...> bytesOf(const T&...) { return Bytes<T...>{}; }
+template<typename B, typename T> i32 use(const B& b, T x) { return i32(sizeof(b)) * 100 + i32(sizeof(x)); }
+template<typename... Args> i32 nested(Args... args)
+{
+  auto all = bytesOf(args...);
+  return ([&] { auto outer = args; auto both = bytesOf(outer, args...); return (use(both, args) + ... + use(all, outer)); }() + ...);
+}
+template<typename... Args> i32 inLoop(Args... args)
+{
+  i32 sum = 0;
+  auto all = bytesOf(args...);
+  auto list = std::Vector<decltype(all)>{all, all};
+  for (const auto& one : list)
+  {
+    auto again = bytesOf(one, args...);
+    sum += (use(one, args) + ...) + (use(again, args) + ...);
+  }
+  for (auto it = bytesOf(args..., args...); sum < 0; ++sum)
+    sum += (use(it, args) + ...);
+  if (auto held = bytesOf(args..., i64(1)); sizeof(held) > 0)
+    sum += (use(held, args) + ...);
+  return sum;
+}
+template<typename... Args> i32 inConstexpr(Args... args)
+{
+  i32 sum = 0;
+  auto all = bytesOf(args...);
+  for constexpr (typename T : types<i8, i64>)
+  {
+    auto here = bytesOf(all, T(1), args...);
+    sum += (use(here, args) + ...) + (use(all, T(1)) + ... + use(here, args));
+  }
+  return sum;
+}
+template<typename... Args> i32 inSwitch(Args... args)
+{
+  auto all = bytesOf(args...);
+  const auto& alias = all;
+  using All = decltype(all);
+  constexpr i32 count = i32(sizeof(all));
+  switch (count)
+  {
+    case count:
+    {
+      auto [first] = Bytes<Args...>{};
+      return (use(first, args) + ...) + (use(alias, args) + ...) + (use(All{}, args) + ...) + ((count * i32(sizeof(args))) + ...);
+    }
+    default: return 0;
+  }
+}
+i32 main()
+{
+  std::println(nested(i8(1), i32(2), f64(3)), " ", inLoop(i8(1), i32(2), f64(3)), " ", inSwitch(i8(1), i32(2), f64(3)));
+  std::println(inConstexpr(i8(1), i32(2), f64(3)));
+}

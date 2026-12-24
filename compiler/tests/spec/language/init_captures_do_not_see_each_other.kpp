@@ -1,0 +1,55 @@
+// spec: [expr.prim.lambda.capture] 6: a name in a capture's initializer is the one around the lambda, never another capture's: `[a = b, b = a]` holds the two exchanged, `[x = 1, y = x]` the outer x in y; also in a generic lambda, by reference and for a global
+// found by a probe after Blender's ThreadPool.kpp (2026-12-24): "b, a local of swapped, is used outside its function (a member function of a local class, or a lambda that does not capture it)"
+i32 x = 7;
+
+i32 besideALocal()
+{
+  i32 x = 5;
+  auto f = [x = 1, y = x] { return x * 10 + y; };
+  return f() + x * 100;
+}
+
+i32 besideAGlobal()
+{
+  auto f = [x = 1, y = x] { return x * 10 + y; };
+  return f();
+}
+
+i32 swapped()
+{
+  i32 a = 1, b = 2;
+  auto f = [a = b, b = a] { return a * 10 + b; };
+  return f();
+}
+
+i32 ofOtherTypes()
+{
+  i32 a = 1;
+  f64 b = 2.5;
+  auto f = [a = b, b = a](auto by) { return i32((a * 10 + b) * by + sizeof(a) * 100 + sizeof(b) * 1000); };
+  return f(2);
+}
+
+i32 byReference()
+{
+  i32 a = 1, b = 2;
+  auto f = [&a = b, &b = a] {
+    a = 5;
+    b = 6;
+  };
+  f();
+  return a * 10 + b;
+}
+
+constexpr i32 inAConstant()
+{
+  i32 a = 1, b = 2;
+  return [a = b, b = a] { return a * 10 + b; }();
+}
+
+i32 main()
+{
+  constexpr i32 constant = inAConstant();
+  std::println(besideALocal(), " ", besideAGlobal(), " ", swapped(), " ", ofOtherTypes(), " ", byReference(), " ", constant);
+  return 0;
+}

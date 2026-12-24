@@ -4582,8 +4582,6 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     // element, whose result the evaluator took for an int: 10 at compile time where run time gives 10.5, until 2026-11-16).
     probe.elementPacks = ctx.elementPacks;
     probe.elementIndex = ctx.elementIndex;
-    probe.elementPattern = copy;
-    probe.inElementPattern = true;
     probe.retypingElements = true;
     probe.expansionTrail.push_back(ctx.elementIndex); // (a lambda in it: that element's closure)
   }

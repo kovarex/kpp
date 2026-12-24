@@ -1,0 +1,58 @@
+// spec: [expr.prim.lambda.capture] 17, [temp.variadic] 8: a lambda that holds a pack by an initializer (`[...held = std::forward<Args>(args)]`), given to a function or called in a pattern beside it, is one closure of all its elements, generic or not, and its call operator is made for them whole
+// found by Blender's extern/audaspace/include/util/ThreadPool.kpp (2026-12-24): the closure given to std::makeShared<std::PackagedTask<...>> had another type while its fields were filled, one element after the other, and its instance for that type typed the fields' initializers for the last one: "a bool does not convert to Reader*"
+struct Reader
+{
+  i32 load(i32 count, bool last) { return last ? count + 1 : count; }
+};
+
+struct Pool
+{
+  template<typename T, typename... Args>
+  auto enqueue(T&& t, Args&&... args)
+  {
+    using Task = std::PackagedTask<std::InvokeResult<T, Args...>()>;
+    std::SharedPtr<Task> task = std::makeShared<Task>([bound0 = std::forward<T>(t), ...bound1 = std::forward<Args>(args)](auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1...); });
+    auto result = task->get_future();
+    (*task)();
+    return result;
+  }
+};
+
+f64 mixed(bool negative, const f64* value, i32 factor, f64 add) { return (negative ? -1 : 1) * *value * factor + add; }
+
+template<typename F>
+f64 run(F f) { return f(0.5, i8(2)); }
+
+template<typename... Args>
+f64 forwarded(Args&&... args)
+{
+  return run([...held = std::forward<Args>(args)](auto&&... more) mutable { return (f64(held) + ... + 0.0) * 10 + (f64(more) + ... + 0.0); });
+}
+
+template<typename... Args>
+f64 besides(Args... args)
+{
+  auto all = [...held = args] { return (f64(held) + ... + 0.0); };
+  auto scaled = [...held = args](auto by) { return (f64(held) + ... + 0.0) * f64(by) + f64(sizeof(by)); };
+  return ((all() * f64(args) + scaled(args)) + ...);
+}
+
+template<typename... Args>
+f64 function(Args&&... args)
+{
+  std::Function<f64()> task = [...bound = std::forward<Args>(args)]() { return (f64(bound) + ... + 0.0); };
+  return task();
+}
+
+i32 main()
+{
+  Reader reader;
+  i32 count = 4;
+  Pool pool;
+  auto loaded = pool.enqueue(&Reader::load, &reader, count, true);
+  f64 value = 2.5;
+  auto other = pool.enqueue(&mixed, true, &value, 3, 0.25);
+  std::println(loaded.get(), " ", other.get());
+  std::println(forwarded(1, 2.5, i8(3)), " ", besides(i8(1), 2.5, 3), " ", function(3, i8(4), 0.25));
+  return 0;
+}

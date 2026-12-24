@@ -1,0 +1,42 @@
+// spec: [temp.variadic] 5: an expansion inside a pattern expands its packs whole also where it stands in the initializer of a lambda's capture (`[y = args, x = total(args...)] { ... }()...`) and in a base's (`Leaf<T>(values, total(values...))...`)
+// found by a probe after Blender's ThreadPool.kpp (2026-12-24): the capture's initializer was called for the last element's type each time, silently; the base's was "codegen does not support a call with 3 arguments of a function that takes 1 yet"
+i64 pick(i8 value) { return value; }
+i64 pick(i32 value) { return i64(value) * 10; }
+i64 pick(f64 value) { return i64(value * 100.0); }
+
+template<typename... T>
+i64 total(T... values) { return (i64(sizeof(T)) + ... + 0) * 1000 + (pick(values) + ... + 0); }
+
+template<typename... Args>
+i64 folded(Args... args) { return ([y = args, x = total(args...)] { return pick(y) * x; }() + ...); }
+
+template<typename... Args>
+i64 expanded(Args... args) { return total([y = args, x = total(args...)] { return i32(pick(y) + x); }()...); }
+
+template<typename... Args>
+i64 picked(Args... args) { return ([y = args, x = (pick(args) + ...)](auto by) { return pick(y) * x + pick(by); }(args) + ...); }
+
+template<typename T>
+struct Leaf
+{
+  T value;
+  i64 all;
+
+  Leaf(T value, i64 all) : value(value), all(all) {}
+  i64 sum() const { return pick(this.value) + this.all; }
+};
+
+template<typename... T>
+struct Node : Leaf<T>...
+{
+  Node(T... values) : Leaf<T>(values, total(values...))... {}
+  i64 sum() const { return (static_cast<const Leaf<T>&>(this).sum() + ...); }
+};
+
+i32 main()
+{
+  std::println(folded(i8(1), 2.5, i32(3)), " ", expanded(i8(1), 2.5, i32(3)), " ", picked(i8(1), 2.5, i32(3)));
+  Node<i8, f64, i32> node(i8(1), 2.5, 3);
+  std::println(node.sum());
+  return 0;
+}

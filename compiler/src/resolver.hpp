@@ -31,13 +31,21 @@ struct TemplateArgs
   // `Array<Entry, sizeof...(Ts)>&`).
   std::vector<Decl*> elementPacks;
   uint32_t elementIndex = 0;
-  // The pattern of that expansion (the instance's copy's node): it is typed for the element, and an
-  // expansion inside it takes its packs whole (`sumAll(args, args...)...`: each element and all of
-  // them, [temp.variadic] 5); null where the code generator names no pattern.
+  // The pattern of that expansion (the instance's copy's node; a member initializer's first argument): it alone is typed
+  // for the element. An expansion inside it takes its packs whole (`sumAll(args, args...)...`: each element and all of
+  // them, [temp.variadic] 5), and so does everything around it. The walk notes that it met it.
   const Node* elementPattern = nullptr;
-  // Where that expansion is in the pattern of others, or in a lambda in it: their patterns, each with the element it is
-  // emitted for (a lambda in the inner pattern is a closure of its own for each element of each: Walker::expansionTrail).
-  std::vector<std::pair<const Node*, uint32_t>> patternsAround;
+  mutable bool patternTyped = false;
+  // Where that expansion is in the pattern of others, or in a lambda in it: their patterns, each with the packs it expands and
+  // the element it is emitted for (a lambda in the inner pattern is a closure of its own for each element of each:
+  // Walker::expansionTrail).
+  struct PatternAround
+  {
+    const Node* pattern;
+    std::vector<Decl*> packs;
+    uint32_t index;
+  };
+  std::vector<PatternAround> patternsAround;
 };
 
 // A lambda in a pack expansion's pattern whose body this thread types or emits for one element, for as long as the object

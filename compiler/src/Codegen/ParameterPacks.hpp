@@ -165,7 +165,7 @@
     {
       TemplateArgs args = around;
       if (around.elementPattern)
-        args.patternsAround.push_back({around.elementPattern, around.elementIndex});
+        args.patternsAround.push_back({around.elementPattern, around.elementPacks, around.elementIndex});
       args.elementPacks = packs;
       args.elementIndex = uint32_t(i);
       args.elementPattern = pattern;
@@ -275,7 +275,7 @@
       if (!currentArgs)
         unsupported(at, "a pack expansion outside an instantiation");
       TemplateArgs original = *currentArgs;
-      TemplateArgs elementArgs = argsOfElement(original, {}, k, nullptr);
+      TemplateArgs elementArgs = argsOfElement(original, {}, k, args[0]);
       if (typePack)
       {
         // `Leaf<A>(A())...`: the type pack's element k, its arguments in effect (forEachTypePackElement).
@@ -331,7 +331,7 @@
     // the pack bound to that element (a private copy: retypedPerElement), and the element's
     // arguments in effect; with a pattern, so are the other packs it names (`Is * Js`).
     template<class F>
-    void forEachTypePackElement(Decl* pack, F&& body, Node* pattern = nullptr, bool reversed = false)
+    void forEachTypePackElement(Decl* pack, F&& body, Node* pattern, bool reversed = false)
     {
       TemplateArgs original = *currentArgs;
       const Ty* bound = nullptr;
@@ -346,8 +346,7 @@
         // The pattern's mentions of the pack name element i; the parameters, the class instance
         // and its members keep the whole pack (`lists` an `Array<Entry, sizeof...(Ts)>&`).
         TemplateArgs elementArgs = argsOfElement(original, {pack}, i, pattern);
-        if (pattern)
-          addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
+        addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
         retypeForElement(elementArgs, true, &path);
         ArgsScope scope(*this, &elementArgs);
         Restore pathRestore(elementPathInEffect);

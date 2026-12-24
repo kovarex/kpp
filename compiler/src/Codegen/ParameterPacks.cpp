@@ -5,6 +5,7 @@
 
 auto codegen::Emitter::retypeForElement(const TemplateArgs& args, bool packElement, const std::vector<Stmt*>* path) -> void
 {
+  args.patternTyped = args.elementPacks.empty();
   if (retyped.lambda)
     global.retypeLambdaFor(retyped.lambdaTy, retyped.lambda, args, packElement);
   else if (retyped.initializer)
@@ -18,6 +19,8 @@ auto codegen::Emitter::retypeForElement(const TemplateArgs& args, bool packEleme
     global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
   if (!retypesFunction() || !path || path->empty())
     ++wholeRetypes;
+  if (!args.patternTyped) // (its nodes would have another element's types)
+    unsupported(const_cast<Node*>(args.elementPattern), "the pattern of an expansion that the walk for its element does not meet");
 }
 
 auto codegen::Emitter::retypedPerElement(Node* code, const TemplateArgs& args) -> bool
