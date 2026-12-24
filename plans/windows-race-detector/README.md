@@ -12,7 +12,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | # | Step | Needs | Status |
 |---|---|---|---|
 | 0 | [Linux baseline](steps/00-linux-baseline.md) (optional) | | not started |
-| 1 | [Instrument Windows builds](steps/01-instrumentation.md) | | not started; the pass is proven by hand |
+| 1 | [Instrument Windows builds](steps/01-instrumentation.md) | | done; code in handlers and cleanups is miscompiled until step 6 |
 | 2 | [Build the runtime](steps/02-runtime.md) | | not started |
 | 3 | [Shadow memory](steps/03-shadow-memory.md) | 2 | not started; a layout is drafted |
 | 4 | [Threads and locks](steps/04-threads-and-locks.md) | 1, 2, 3 | not started |

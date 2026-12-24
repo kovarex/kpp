@@ -16,6 +16,16 @@ compiler-rt sources and Go's master branch.
 - Entry points these programs need: `__tsan_init`, `func_entry`, `func_exit`, `read` and `write` of 1, 2, 4, 8 bytes and
   their `unaligned_` forms, `memcpy`, `memmove`, `memset`, and `atomic8/32/64` operations and fences. Other programs
   will add 16-bit and 16-byte ones and `vptr_read`/`vptr_update`.
+- **The pass breaks code inside Windows handlers and cleanups, silently.** Its `__tsan_*` calls get no `"funclet"` operand
+  bundle there, and LLVM's back end takes such a call as unreachable, so a catch's body stops at its first instrumented
+  access (in an optimized build the program crashes). With the bundles added to the instrumented IR by hand, the same
+  program is right (tried once: a debug build, msvc, clang 22.1.3). Broken with clang 19.1.7 for windows-gnu and 22.1.3
+  for msvc; pending spec `kpp/sanitize_thread_on_windows_handler_runs`.
+- An optimized (ThinLTO) build links only when the runtime has every function the pass declares, called or not:
+  `volatile_`, `unaligned_volatile_` and `read_write` forms, 128-bit atomics, `ignore_thread_begin`/`end`. The spec
+  `kpp/sanitize_thread_on_windows_calls_the_runtime.c` is a stand-in runtime with all of them.
+- C functions kpp declares are not dllimport (they go through the import thunk); only a few in code kpp writes itself
+  are (`RaiseException`, `FlsAlloc`). The renaming drops the dllimport, as the runtime is linked in.
 - Static local guards and `callOnce` use atomics, so they need nothing special.
 
 ## The runtime side is missing

@@ -240,6 +240,14 @@ not by an LLVM pass), so kpp has its own.
   `__tsan_vptr_read`/`__tsan_vptr_update`: a destructor's store of the pointer the object already has is no race with
   another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
+- Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program and has no runtime to link, so it refuses
+  `--sanitize thread` unless the environment variable `KPP_TSAN_WINDOWS` names a runtime library, which the link takes by
+  its path, or is `none` (the program brings one). clang's driver refuses the sanitizer for Windows, so the modules'
+  compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`: a function an exception
+  leaves does not call `__tsan_func_exit`, and the code of a handler or a cleanup is wrong once an exception runs it
+  (the pass's calls there lack the "funclet" operand bundle LLVM needs). A C function the runtime wraps
+  (Driver/ThreadSanitizer.cpp's table) is named `kpp_tsan_NAME` in the modules, called or its address taken, since
+  nothing intercepts it in the running program.
 - macOS arm64: ASan is a dylib only, LLVM 19.1.7's `libclang_rt.asan_osx_dynamic.dylib`, which no clang kpp builds
   with has, so kpp brings it at its place in clang's resource directory beside itself, `lib\clang\19\lib\darwin\` (a
   release's own; in a build of kpp `tools\sysroot\llvm-macos.ps1` puts it there: the one file taken from LLVM's macOS

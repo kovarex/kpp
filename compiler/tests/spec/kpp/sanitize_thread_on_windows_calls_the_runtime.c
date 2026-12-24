@@ -1,0 +1,89 @@
+// A stand-in for ThreadSanitizer's runtime: it does what each call asks for and counts the calls by kind.
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef unsigned long long u64;
+typedef unsigned __int128 u128;
+
+int reads, writes, entries, vptrReads, vptrUpdates, atomics, wrappedCalls, wrappedAllocations, wrappedRaises;
+
+#define ACCESS(NAME) \
+  void __tsan_read##NAME(void* p) { (void)p; ++reads; } \
+  void __tsan_write##NAME(void* p) { (void)p; ++writes; } \
+  void __tsan_read_write##NAME(void* p) { (void)p; ++reads; ++writes; } \
+  void __tsan_volatile_read##NAME(void* p) { (void)p; ++reads; } \
+  void __tsan_volatile_write##NAME(void* p) { (void)p; ++writes; } \
+  void __tsan_unaligned_volatile_read##NAME(void* p) { (void)p; ++reads; } \
+  void __tsan_unaligned_volatile_write##NAME(void* p) { (void)p; ++writes; } \
+  void __tsan_unaligned_read##NAME(void* p) { (void)p; ++reads; } \
+  void __tsan_unaligned_write##NAME(void* p) { (void)p; ++writes; } \
+  void __tsan_unaligned_read_write##NAME(void* p) { (void)p; ++reads; ++writes; }
+ACCESS(1)
+ACCESS(2)
+ACCESS(4)
+ACCESS(8)
+ACCESS(16)
+
+void __tsan_init(void) {}
+void __tsan_ignore_thread_begin(void) {}
+void __tsan_ignore_thread_end(void) {}
+void __tsan_func_entry(void* p) { (void)p; ++entries; }
+void __tsan_func_exit(void) {}
+void __tsan_vptr_read(void** p) { (void)p; ++vptrReads; }
+void __tsan_vptr_update(void** p, void* value) { (void)p; (void)value; ++vptrUpdates; }
+
+void* __tsan_memcpy(void* to, const void* from, u64 size) { return __builtin_memcpy(to, from, size); }
+void* __tsan_memmove(void* to, const void* from, u64 size) { return __builtin_memmove(to, from, size); }
+void* __tsan_memset(void* to, int value, u64 size) { return __builtin_memset(to, value, size); }
+
+#define FETCH(BITS, OPERATION) \
+  u##BITS __tsan_atomic##BITS##_fetch_##OPERATION(volatile u##BITS* p, u##BITS v, int order) \
+  { (void)order; ++atomics; return __atomic_fetch_##OPERATION(p, v, __ATOMIC_SEQ_CST); }
+#define ATOMIC(BITS) \
+  u##BITS __tsan_atomic##BITS##_load(const volatile u##BITS* p, int order) { (void)order; ++atomics; return __atomic_load_n(p, __ATOMIC_SEQ_CST); } \
+  void __tsan_atomic##BITS##_store(volatile u##BITS* p, u##BITS v, int order) { (void)order; ++atomics; __atomic_store_n(p, v, __ATOMIC_SEQ_CST); } \
+  u##BITS __tsan_atomic##BITS##_exchange(volatile u##BITS* p, u##BITS v, int order) { (void)order; ++atomics; return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); } \
+  u##BITS __tsan_atomic##BITS##_compare_exchange_val(volatile u##BITS* p, u##BITS expected, u##BITS v, int order, int failOrder) \
+  { (void)order; (void)failOrder; ++atomics; __atomic_compare_exchange_n(p, &expected, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return expected; } \
+  FETCH(BITS, add) FETCH(BITS, sub) FETCH(BITS, and) FETCH(BITS, or) FETCH(BITS, xor) FETCH(BITS, nand)
+ATOMIC(8)
+ATOMIC(16)
+ATOMIC(32)
+ATOMIC(64)
+
+// (not atomic: x86-64's 16-byte operations are a library's, and no program here has one)
+#define FETCH_128(OPERATION, RESULT) \
+  u128 __tsan_atomic128_fetch_##OPERATION(volatile u128* p, u128 v, int order) { (void)order; u128 old = *p; *p = RESULT; return old; }
+FETCH_128(add, old + v)
+FETCH_128(sub, old - v)
+FETCH_128(and, old & v)
+FETCH_128(or, old | v)
+FETCH_128(xor, old ^ v)
+FETCH_128(nand, ~(old & v))
+u128 __tsan_atomic128_load(const volatile u128* p, int order) { (void)order; return *p; }
+void __tsan_atomic128_store(volatile u128* p, u128 v, int order) { (void)order; *p = v; }
+u128 __tsan_atomic128_exchange(volatile u128* p, u128 v, int order) { (void)order; u128 old = *p; *p = v; return old; }
+u128 __tsan_atomic128_compare_exchange_val(volatile u128* p, u128 expected, u128 v, int order, int failOrder)
+{
+  (void)order;
+  (void)failOrder;
+  u128 old = *p;
+  if (old == expected)
+    *p = v;
+  return old;
+}
+void __tsan_atomic_thread_fence(int order) { (void)order; __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+void __tsan_atomic_signal_fence(int order) { (void)order; }
+
+int twice(int value) { return 2 * value; }
+int kpp_tsan_twice(int value) { ++wrappedCalls; return twice(value); }
+
+void* malloc(u64 size);
+void* kpp_tsan_malloc(u64 size) { ++wrappedAllocations; return malloc(size); }
+
+__declspec(dllimport) void RaiseException(unsigned long code, unsigned long flags, unsigned long count, const u64* arguments);
+void kpp_tsan_RaiseException(unsigned long code, unsigned long flags, unsigned long count, const u64* arguments)
+{
+  ++wrappedRaises;
+  RaiseException(code, flags, count, arguments);
+}

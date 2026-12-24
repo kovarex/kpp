@@ -12,6 +12,8 @@ table): each calls the real function and the runtime.
 | `WaitForSingleObject` on a thread's handle | when it succeeds, the waiter is after everything the thread did |
 | `CloseHandle` on a thread's handle | the handle is forgotten; its value may be used again |
 
+The table is `wrappedFunctions` in `compiler/src/Driver/ThreadSanitizer.cpp`; a wrapper is named `kpp_tsan_NAME`.
+
 ## Do
 
 1. Write the wrappers in the runtime library over `__tsan_mutex_*`, `__tsan_acquire`, `__tsan_release` and the thread

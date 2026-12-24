@@ -1,0 +1,7 @@
+// spec: `--sanitize thread` for Windows with a KPP_TSAN_WINDOWS that names no file is refused before anything is compiled, naming the file, not by the link
+// target: windows (the variable is Windows' runtime)
+// kpp: --sanitize thread
+// env: KPP_TSAN_WINDOWS=no-such-runtime.a
+// exit: 2
+// error: --sanitize thread: KPP_TSAN_WINDOWS=no-such-runtime.a: there is no such file
+int main() { return 0; }

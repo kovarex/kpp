@@ -58,6 +58,7 @@ namespace driver
 #include "ConfigConstants.hpp"
 #include "CImport.hpp"
 #include "ModuleCompile.hpp"
+#include "ThreadSanitizer.hpp"
 #include "FrontEnd.hpp"
 #include "BodyGraft.hpp"
 }

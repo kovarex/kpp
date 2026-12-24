@@ -45,6 +45,7 @@ add_executable(kpp
   src/Driver/Options.cpp
   src/Driver/Profile.cpp
   src/Driver/Runtime.cpp
+  src/Driver/ThreadSanitizer.cpp
   src/convert.cpp
   src/cppwriter.cpp
   src/format.cpp

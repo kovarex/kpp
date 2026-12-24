@@ -1,0 +1,5 @@
+4 2
+instrumented true true true true
+vtable pointers true true
+@twice(8) 10 wrapped 2 true
+true

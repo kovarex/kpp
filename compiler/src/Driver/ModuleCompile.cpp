@@ -96,6 +96,8 @@ void forTarget(std::string& text, const Options& options)
   withUnwindTables(text, targetAttributes(options));
   if (mac)
     text = withoutComdats(text);
+  if (options.sanitizeThread && options.target.windows())
+    nameSanitizerWrappers(text);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)
     text += vptrAccessMetadata;
 }

@@ -1,0 +1,50 @@
+// spec: `--sanitize thread` for Windows x86-64, which KPP_TSAN_WINDOWS turns on while kpp has no runtime for it, instruments kpp's code: loads, stores, atomic operations, functions' entries and vtable pointers call ThreadSanitizer's runtime (here the C file beside it, which counts the calls: `none` links no other), and a C function the runtime wraps, called, taken the address of or used by the code kpp writes itself (new's malloc), is the runtime's wrapper, while a text that spells its name stays as written
+// target: windows (Linux's runtime intercepts the functions itself)
+// kpp: --sanitize thread
+// env: KPP_TSAN_WINDOWS=none
+// env: KPP_TEST_TSAN_WRAP=twice,malloc
+extern "C" i32 twice(i32 value);
+extern "C" i32 reads;
+extern "C" i32 writes;
+extern "C" i32 entries;
+extern "C" i32 vptrReads;
+extern "C" i32 vptrUpdates;
+extern "C" i32 atomics;
+extern "C" i32 wrappedCalls;
+extern "C" i32 wrappedAllocations;
+
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+};
+
+class Derived : public Base
+{
+public:
+  i32 value() const override { return 2; }
+};
+
+i32 counter = 0;
+std::Atomic<i32> hits;
+
+void work(const Base& object)
+{
+  counter += object.value();
+  hits.fetchAdd(1);
+}
+
+int main()
+{
+  Base* object = new Derived();
+  work(*object);
+  work(*object);
+  std::println(counter, " ", hits.load());
+  delete object;
+  std::println("instrumented ", reads > 0, " ", writes > 0, " ", entries > 0, " ", atomics > 0);
+  std::println("vtable pointers ", vptrReads > 0, " ", vptrUpdates > 0);
+  i32 (*pointer)(i32) = twice;
+  std::println("@twice(", twice(4), ") ", pointer(5), " wrapped ", wrappedCalls, " ", wrappedAllocations > 0);
+  std::println(config::sanitizeThread);
+  return 0;
+}

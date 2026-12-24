@@ -814,9 +814,18 @@ int compile(int argc, char** argv)
       fprintf(stderr, "--sanitize address,thread: AddressSanitizer and ThreadSanitizer do not go together (clang refuses both)\n");
       return 2;
     }
-    if (options.sanitizeThread && options.target.os != Target::Os::Linux)
+    // KPP_TSAN_WINDOWS: the runtime of ThreadSanitizer for Windows x86-64, a library linked by its path, or `none` (the
+    // program brings one: a test's stand-in). kpp has none of its own yet, so without the variable the target is refused.
+    const char* windowsRuntime = options.target.windows() && !options.target.arm64() ? getenv("KPP_TSAN_WINDOWS") : nullptr;
+    const std::string threadRuntime = windowsRuntime ? windowsRuntime : "";
+    if (options.sanitizeThread && options.target.os != Target::Os::Linux && threadRuntime.empty())
     {
       fprintf(stderr, "--sanitize thread: ThreadSanitizer has a runtime for Linux only, not for --target %s\n", options.target.name.c_str());
+      return 2;
+    }
+    if (std::error_code ec; options.sanitizeThread && !threadRuntime.empty() && threadRuntime != "none" && !std::filesystem::is_regular_file(threadRuntime, ec))
+    {
+      fprintf(stderr, "--sanitize thread: KPP_TSAN_WINDOWS=%s: there is no such file (ThreadSanitizer's runtime for Windows)\n", threadRuntime.c_str());
       return 2;
     }
     if (options.sanitizeAddress && options.target.os != Target::Os::Windows && options.target.os != Target::Os::Linux &&
@@ -873,7 +882,16 @@ int compile(int argc, char** argv)
     options.configValues["sanitizeUndefined"] = parseConfigValue(options.sanitizeUndefined ? "true" : "false");
     options.configValues["sanitizeOverflow"] = parseConfigValue(options.sanitizeOverflow ? "true" : "false");
     options.configValues["coverage"] = parseConfigValue(options.coverage ? "true" : "false");
-    if (options.sanitizeAddress || options.sanitizeThread)
+    if (options.sanitizeThread && options.target.windows())
+    {
+      // clang's driver refuses -fsanitize=thread for Windows, its compiler proper does not. The pass cannot give functions
+      // of Windows' exception handling an exit on an exception's way out ("Scoped EH not supported").
+      options.clangFlags += std::string(options.clangFlags.empty() ? "" : " ") + "-Xclang -fsanitize=thread -mllvm -tsan-handle-cxx-exceptions=0";
+      if (threadRuntime != "none")
+        options.libs.push_back(threadRuntime);
+      options.incrementalLink = false;
+    }
+    else if (options.sanitizeAddress || options.sanitizeThread)
     {
       std::string flag = options.sanitizeAddress ? "-fsanitize=address" : "-fsanitize=thread";
       options.clangFlags += (options.clangFlags.empty() ? "" : " ") + flag;

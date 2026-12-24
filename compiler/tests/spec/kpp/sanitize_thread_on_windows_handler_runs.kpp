@@ -1,0 +1,36 @@
+// spec: under `--sanitize thread` for Windows a catch's body and a destructor that an exception runs do what they do without it, although their loads and stores are instrumented (the C file beside it stands in for the runtime), and a throw's RaiseException, a DLL's function, is the runtime's wrapper where it wraps it
+// pending: clang's ThreadSanitizer pass gives the calls it adds inside a Windows handler or cleanup no "funclet" operand bundle, and LLVM's back end takes a call without one there as unreachable: the body stops at its first instrumented access, silently (plans/windows-race-detector/steps/06-exceptions.md)
+// target: windows (Windows' exception handling alone has funclets)
+// kpp: --sanitize thread
+// env: KPP_TSAN_WINDOWS=none
+// env: KPP_TEST_TSAN_WRAP=RaiseException
+extern "C" i32 wrappedRaises;
+
+i32 counter = 0;
+
+class Guard
+{
+public:
+  ~Guard() { ++counter; }
+};
+
+void fail()
+{
+  Guard guard;
+  throw std::RuntimeError("thrown");
+}
+
+int main()
+{
+  try
+  {
+    fail();
+  }
+  catch (const std::RuntimeError& error)
+  {
+    ++counter;
+    std::println(error.what(), " ", counter);
+  }
+  std::println("after ", counter, " ", wrappedRaises);
+  return 0;
+}
