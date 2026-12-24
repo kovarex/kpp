@@ -1,0 +1,21 @@
+// spec: [temp.deduct.call] 6 — a function that is declared and then defined is one function, not an overload set: a template deduces its type from its name alone, as from `&name`, and from the one of two overloads that fits a parameter's type
+// found by converting Blender: glibc's ctype.h declares toupper and defines it inline, so that `std::transform(b, e, b, ::toupper)` was "a call that did not resolve"
+i32 twice(i32 x);
+i32 twice(i32 x) { return x * 2; }
+i32 twice(i32 x);
+
+i32 half(i32 x);
+i32 half(i32 x) { return x / 2; }
+f64 half(f64 x) { return x / 2; }
+
+template<typename F> i32 call(F f, i32 x) { return f(x); }
+template<typename R, typename A> R apply(R (*f)(A), A a) { return f(a); }
+template<typename... Fs> i32 all(i32 x, Fs... fs) { return (fs(x) + ... + 0); }
+
+i32 main()
+{
+  std::println(call(twice, 3), " ", call(&twice, 4), " ", call(::twice, 5), " ", apply(twice, 6), " ", all(1, twice, ::twice));
+  auto kept = twice;
+  std::println(kept(7), " ", apply<f64>(half, 5.0), " ", apply<i32>(half, 5));
+  return 0;
+}
