@@ -1,0 +1,33 @@
+// spec: a generic lambda whose parameter's type is a member of a class of its own template parameter is held by a variable
+// found by comparing generic lambdas in functions, in instances and in generic lambdas with what clang makes of them
+extern "C" i32 printf(const char* format, ...);
+
+template<typename X> struct Of { using Type = X; struct Part { X a{}; X b{}; }; X v{}; };
+template<typename X> struct Wide { using Type = i64; X v{}; };
+template<typename X> constexpr i32 size(const X&) { return i32(sizeof(X)); }
+
+template<typename T> i32 inFunction(T m)
+{
+  auto f = []<typename U>(Of<U> x, typename Of<U>::Type y) { return size(x) * 10 + size(y); };
+  auto g = [&m]<typename U>(U, typename U::Type y, typename Of<T>::Type z) { return size(m) * 100 + size(y) * 10 + size(z); };
+  return f(Of<i16>(), 1) * 1000 + g(Wide<i8>(), 1, m);
+}
+
+i32 main()
+{
+  auto f = []<typename U>(Of<U> x, typename Of<U>::Type y) { return size(x) * 10 + size(y); };
+  printf("%d %d\n", f(Of<i8>(), 1), f(Of<i32>(), 1));
+  auto g = []<typename U>(U x, typename U::Type y) -> typename U::Type { return typename U::Type(size(x) * 10 + size(y)); };
+  printf("%d %d\n", size(g(Of<i8>(), 1)), size(g(Wide<i8>(), 1)));
+  auto h = []<typename U>(Of<U>, const typename Of<U>::Part& part, typename Of<U>::Type* place) { return size(part) * 10 + size(*place); };
+  i16 word = 0;
+  printf("%d\n", h(Of<i16>(), Of<i16>::Part(), &word));
+  auto deeper = [](auto m)
+  {
+    auto k = []<typename U>(Of<U> x, typename Of<U>::Type y) { return size(x) * 10 + size(y); };
+    return k(Of<i8>(), 1) * 100 + k(Of<decltype(m)>(), m);
+  };
+  printf("%d %d\n", deeper(i16(1)), deeper(i64(1)));
+  printf("%d %d\n", inFunction(i8(1)), inFunction(i32(1)));
+  return 0;
+}

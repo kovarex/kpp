@@ -861,7 +861,10 @@ namespace
     switch (t->kind)
     {
       case TyKind::Param: return !(bound && bound->contains(t->decl));
-      case TyKind::Auto: case TyKind::DependentMember: return true;
+      case TyKind::Auto: return true;
+      // (`[]<typename U>(List<U> list, typename List<U>::Item item) { ... }` is of a type that depends on nothing around the lambda:
+      // until 2026-12-24 a variable that held it was code generation's "a local of unknown type")
+      case TyKind::DependentMember: return !bound || !dependent(t->inner, nullptr) || dependent(t->inner, bound);
       case TyKind::Array:
         if (t->decl && !(bound && bound->contains(t->decl)))
           return true; // `T[N]` with N a parameter
