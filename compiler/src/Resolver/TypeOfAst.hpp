@@ -267,9 +267,13 @@
   static bool isArithmeticKind(const Ty* t);
 
   // C++'s composite pointer type of two pointers: to their pointee when that is one type up to
-  // qualifiers, to void when one is void, to the base when one points to a class derived from the
+  // qualifiers (cvCombined), to void when one is void, to the base when one points to a class derived from the
   // other's; qualified as either pointee is. Null when the pointers have none.
   const Ty* compositePointer(const Ty* a, const Ty* b);
+
+  // Two types alike but for the qualifiers of their pointees and their arrays' elements: the type with the qualifiers of
+  // both at every level, const at each level above one where the two differ ([conv.qual] 3); null for any other two.
+  const Ty* cvCombined(const Ty* a, const Ty* b);
 
   // Whether `derived` is `base` or has it among its bases (classes only).
   bool derivesFrom(const Ty* derived, const Ty* base, int depth = 0);

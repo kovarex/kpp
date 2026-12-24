@@ -19641,8 +19641,11 @@ auto GlobalScope::Impl::Walker::conditionalOfOneType(Expr* x, const Ty* xt, Expr
   // CONSTANT's text out, `String t = first ? std::move(a) : b;` b's, and a `T&` parameter took `first ? shared() : T(1)`.
   const Ty* a = types.stripRef(xt);
   const Ty* b = types.stripRef(yt);
-  const Ty* ua = types.unqualified(a);
-  const Ty* ub = types.unqualified(b);
+  // (an array's qualifiers are its elements': until 2026-12-23 `first ? array : constArray` was a pointer to the first
+  // element, and of arrays of arrays the then branch's type)
+  auto unqualifiedArray = [&](const Ty* t) { return impl.arrayQualifiersOff(types.unqualified(t), true, true); };
+  const Ty* ua = unqualifiedArray(a);
+  const Ty* ub = unqualifiedArray(b);
   auto object = [](const Ty* t) { return t->kind == TyKind::Class || t->kind == TyKind::Lambda; };
   if (Impl::mentionsUnknown(a) || Impl::mentionsUnknown(b) || ua->kind == TyKind::Function || ua->kind == TyKind::Void)
     return nullptr;
@@ -19664,11 +19667,15 @@ auto GlobalScope::Impl::Walker::conditionalOfOneType(Expr* x, const Ty* xt, Expr
     return object(ua) ? a : ua->kind == TyKind::Array ? types.decay(a) : ua;
   }
   // Whether a reference to `to`, the operand of the category `named`, binds the operand `from` as it is, or its base's part.
-  auto holds = [](const Ty* t, const Ty* other) { return (t->isConst || !other->isConst) && (t->isVolatile || !other->isVolatile); };
+  auto holds = [](const Ty* t, const Ty* other) {
+    for (; t->kind == TyKind::Array && t->inner && other->kind == TyKind::Array && other->inner; t = t->inner)
+      other = other->inner;
+    return (t->isConst || !other->isConst) && (t->isVolatile || !other->isVolatile);
+  };
   auto binds = [&](const Ty* to, Category named, const Ty* from, Category given) {
     if (named == Category::Value || given == Category::Value || !holds(to, from))
       return false;
-    if (types.unqualified(to) != types.unqualified(from) && !impl.isBaseClass(types.unqualified(to), types.unqualified(from)))
+    if (unqualifiedArray(to) != unqualifiedArray(from) && !impl.isBaseClass(types.unqualified(to), types.unqualified(from)))
       return false;
     return named == given || (named == Category::Lvalue && object(types.unqualified(to)) && to->isConst && !to->isVolatile);
   };
@@ -19679,6 +19686,8 @@ auto GlobalScope::Impl::Walker::conditionalOfOneType(Expr* x, const Ty* xt, Expr
     if (binds(a, cx, b, cy))
       return reference(a, cx);
   }
+  if (ua->kind == TyKind::Array)
+    return nullptr; // (each a pointer to its first element: their composite pointer type)
   if (!object(ua))
     return ua;
   if (ua == ub)
