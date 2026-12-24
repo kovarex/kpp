@@ -21,18 +21,29 @@ LIBRARIES = ['-lpsapi', '-ldbghelp']
 
 SPEC = build.HERE.parent / 'tests' / 'spec' / 'kpp'
 SNIPPETS = '''atomic_wait_is_clean blocks_between_threads_are_clean condition_timeout_is_clean
-condition_timeout_orders_nothing data_race_is_reported detached_is_clean detached_race_is_reported
-lock_order_of_ended_locks_is_clean race_after_exceptions_is_reported race_after_longjmps_is_reported
-race_in_a_heap_block_is_reported shared_mutex_is_clean
-shared_mutex_writes_of_readers_are_reported synchronized_is_clean thread_locals_are_clean use_of_a_freed_block_is_reported
+condition_timeout_orders_nothing data_race_is_reported destructor_changing_vptr_is_reported
+destructor_keeps_vptr_without_report detached_is_clean detached_race_is_reported lock_order_inversion_is_reported
+lock_order_of_ended_locks_is_clean names_the_test_that_raced race_after_exceptions_is_reported
+race_after_longjmps_is_reported race_in_a_heap_block_is_reported shared_mutex_is_clean
+shared_mutex_writes_of_readers_are_reported suppressed_race_is_not_reported synchronized_is_clean thread_locals_are_clean
+use_of_a_freed_block_is_reported
 windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
-MESSAGES = {'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
+MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
+            'lock_order_inversion_is_reported': 'lock-order-inversion (potential deadlock)',
+            'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
             'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
 # Where the address of its race is in the heap block the report names.
 OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}
-# The most functions the stacks of the main thread's and the other thread's access have (a release build inlines some).
-STACKS = {'race_after_exceptions_is_reported': (4, 6), 'race_after_longjmps_is_reported': (4, 6)}
+# The most functions the stacks of the main thread's and the other thread's access have.
+STACKS = {'race_after_exceptions_is_reported': (3, 5), 'race_after_longjmps_is_reported': (3, 5)}
+# The functions of kpp code its two accesses are in, in either order, each of which the report has to give a line of.
+FUNCTIONS = {'condition_timeout_orders_nothing': 'kpp.main work', 'data_race_is_reported': 'kpp.main work',
+             'destructor_changing_vptr_is_reported': 'Base::work Base::~Base', 'detached_race_is_reported': 'kpp.main work',
+             'names_the_test_that_raced': 'bump races', 'race_after_exceptions_is_reported': 'write write',
+             'race_after_longjmps_is_reported': 'write write', 'race_in_a_heap_block_is_reported': 'kpp.main work',
+             'shared_mutex_writes_of_readers_are_reported': 'work work', 'use_of_a_freed_block_is_reported': 'kpp.main work',
+             'windows_pool_thread_race_is_reported': 'kpp.main work', 'write_after_atomic_notify_is_reported': 'kpp.main work'}
 
 failures = 0
 
@@ -50,20 +61,54 @@ def stacks_are_right(errors, most):
     return len(stacks) == 2 and all(0 < len(s) <= m for s, m in zip(stacks, most)) and stacks[0][0] == stacks[1][0]
 
 
-def run(name, command, code, expected, environment=None, offset=None, stacks=None):
+def racing_functions(errors):
+    """The functions of the first report's two accesses, sorted: the innermost of kpp code that has a line in its file."""
+    found = [re.search(r'^    #\d+ ([^( ]+).* \S.*\.kpp:\d+ \(', part, re.MULTILINE) for part in errors.split('\n\n')[:2]]
+    return ' '.join(sorted(match[1] for match in found if match))
+
+
+def run(name, command, code, expected, environment=None, offset=None, stacks=None, functions=None):
     """expected: the whole of the standard output; each text of a list has to be somewhere in the error output."""
     global failures
     output, messages = expected if isinstance(expected, tuple) else (expected, [])
     done = subprocess.run(command, capture_output=True, text=True, timeout=300, env={**os.environ, **(environment or {})})
-    right = done.returncode == code and done.stdout == output and all(text in done.stderr for text in messages)
+    # (a test build names its tests by their file's path)
+    printed = done.stdout.replace(f'{SPEC}{os.sep}', '')
+    right = done.returncode == code and printed == output and all(text in done.stderr for text in messages)
     if not messages and done.stderr or offset is not None and offset_in_block(done.stderr) != offset:
         right = False
     if stacks and not stacks_are_right(done.stderr, stacks):
+        right = False
+    if functions and racing_functions(done.stderr) != functions:
         right = False
     if not right:
         failures += 1
         print(f'FAILED: {name}: exit code {done.returncode}, not {code}, or another output\n{done.stdout}{done.stderr}')
     return right
+
+
+def test_options(name, program, directory):
+    """TSAN_OPTIONS with a program that has one race, between main and work()."""
+    suppressions = directory / 'suppressions.txt'
+    for spelling in (str(suppressions), suppressions.as_posix(), f"'{suppressions}'", suppressions.name):
+        suppressions.write_text('# a comment\n\ncalled_from_lib:nothing\nrace:^work()$\n', encoding='utf-8', newline='\r\n')
+        run(f'{name}, suppressions={spelling}', [program], 0, ('', ['Matched 1 suppressions']),
+            {'TSAN_OPTIONS': f'suppressions={spelling}:print_suppressions=1'})
+    suppressions.write_text('race:another\n', encoding='utf-8')
+    run(f'{name}, not suppressed', [program], 66, ('', ['WARNING: ThreadSanitizer: data race']),
+        {'TSAN_OPTIONS': f'suppressions={suppressions}'})
+    run(f'{name}, exitcode', [program], 5, ('', ['WARNING: ThreadSanitizer: data race']), {'TSAN_OPTIONS': 'exitcode=5'})
+    run(f'{name}, profile_memory', [program], 66, ('', ['0s: RSS ']),
+        {'TSAN_OPTIONS': 'profile_memory=stderr:ignore_noninstrumented_modules=1'})
+    log = directory / 'report'
+    run(f'{name}, log_path', [program], 66, '', {'TSAN_OPTIONS': f'log_path={log}'})
+    written = list(directory.glob('report.*'))
+    if len(written) != 1 or 'data race' not in written[0].read_text(encoding='utf-8'):
+        global failures
+        failures += 1
+        print(f'FAILED: {name}, log_path: wrote {written}')
+    for file in written:
+        file.unlink()
 
 
 def main():
@@ -113,12 +158,14 @@ def main():
                     (TESTS / 'reports_while_threads_end.kpp', 66, ('400\n', ['WARNING: ThreadSanitizer: data race']))]
     for name in SNIPPETS.split():
         source = SPEC / f'sanitize_thread_{name}.kpp'
-        code = re.search(r'^// exit: (\d+)$', source.read_text(encoding='utf-8'), re.MULTILINE)
+        code = re.search(r'^// exit: 66$', source.read_text(encoding='utf-8'), re.MULTILINE)
         output = source.with_suffix('.expected')
         output = output.read_text(encoding='utf-8') if output.exists() else ''
         message = MESSAGES.get(name, 'WARNING: ThreadSanitizer: data race')
         kpp_programs.append((source, 66, (output, [message])) if code else (source, 0, output))
     for source, code, expected in kpp_programs:
+        snippet = source.stem.removeprefix('sanitize_thread_')
+        is_test = '\n// kpp: --tests ' in source.read_text(encoding='utf-8')
         for mode in ([], ['--release']):
             name = f'{source.stem} {mode[0] if mode else "--debug"}'
             program = programs / (source.stem + '.exe')
@@ -128,16 +175,18 @@ def main():
                 c_library = ['--lib', programs / (source.stem + '.o')]
                 subprocess.run([arguments.clang, '--target=x86_64-w64-windows-gnu', '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]],
                                check=True)
-            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, *c_library, '--exe', program, source],
-                           check=True, stdout=subprocess.DEVNULL,
+            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, *c_library,
+                            *(['--tests'] if is_test else []), '--exe', program, source], check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
-                passed = sum(pool.map(lambda _: run(name, [program], code, expected, {'TSAN_OPTIONS': 'atexit_sleep_ms=0'},
-                                                    OFFSETS.get(source.stem.removeprefix('sanitize_thread_')),
-                                                    STACKS.get(source.stem.removeprefix('sanitize_thread_'))),
+                passed = sum(pool.map(lambda _: run(name, [program, *(['--jobs', '0'] if is_test else [])], code, expected,
+                                                    {'TSAN_OPTIONS': 'atexit_sleep_ms=0'}, OFFSETS.get(snippet), STACKS.get(snippet),
+                                                    FUNCTIONS.get(snippet)),
                                       range(arguments.starts)))
             print(f'{name}: {passed} of {arguments.starts} starts are right', flush=True)
+            if snippet == 'data_race_is_reported':
+                test_options(name, program, programs)
     print(f'{failures} FAILED' if failures else 'ALL PASSED')
     return failures != 0
 

@@ -1,0 +1,19 @@
+// spec: a program built with `--sanitize thread` can bring its own ThreadSanitizer suppressions: a C function __tsan_default_suppressions (in the C file beside it) returns what a file of TSAN_OPTIONS=suppressions=FILE holds, here `race:suppressedWork`, and a race in that function is no report and leaves the exit code at 0
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 0
+int counter = 0;
+
+void suppressedWork()
+{
+  counter = counter + 1;
+}
+
+int main()
+{
+  std::Thread thread(suppressedWork);
+  counter = counter + 1;
+  thread.join();
+  std::println("done");
+  return 0;
+}

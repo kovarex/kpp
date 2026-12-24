@@ -1,5 +1,6 @@
-// The threads of a Windows program for ThreadSanitizer's runtime. A thread kpp code starts begins in startThread; one it
-// did not start (a thread pool's, a driver's) is met at the first kpp function it enters, since most never enter one.
+// The threads of a Windows program for ThreadSanitizer's runtime. A thread kpp code starts begins in
+// __tsan_thread_start_func; one it did not start (a thread pool's, a driver's) is met at the first kpp function it
+// enters, since most never enter one.
 //
 // A thread's end is only noted while the system ends it: the loader's lock is held then, and a thread writing a report
 // holds the runtime's locks while it loads dbghelp.dll, which takes the loader's. What an end needs is done by the next
@@ -172,8 +173,8 @@ struct StartArguments
   Tid tid;
 };
 
-// (a tail call would take this function out of the thread's stack)
-__attribute__((disable_tail_calls)) static DWORD WINAPI startThread(void* pointer)
+// By this name a report leaves it out of the thread's stack, where a tail call would have put its caller.
+extern "C" __attribute__((disable_tail_calls)) DWORD WINAPI __tsan_thread_start_func(void* pointer)
 {
   const StartArguments arguments = *static_cast<StartArguments*>(pointer);
   InternalFree(pointer);
@@ -209,7 +210,7 @@ SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* 
   auto* arguments = static_cast<StartArguments*>(InternalAlloc(sizeof(StartArguments)));
   *arguments = {start, parameter, kInvalidTid};
   DWORD threadId = 0;
-  HANDLE thread = CreateThread(attributes, stackSize, startThread, arguments, flags | CREATE_SUSPENDED, &threadId);
+  HANDLE thread = CreateThread(attributes, stackSize, __tsan_thread_start_func, arguments, flags | CREATE_SUSPENDED, &threadId);
   const DWORD error = GetLastError();
   if (!thread)
   {

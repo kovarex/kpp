@@ -6,3 +6,6 @@
 - The spec `kpp/server_declared_type_or_evaluation_of_a_call_packed_by_its_walk_follows_an_overload_added_and_removed`
   fails in a checkout whose `compiler\` is 86 characters and passes through a short drive: its name makes too long a path.
 - `kpp publish` does not read a key with Git's `ssh-keygen` (first on the PATH in Git Bash), only with Windows' OpenSSH's.
+- When a test worker (`--jobs`) ends with ThreadSanitizer's exit code 66 after all its tests, the runner also prints `--jobs: the workers
+  did not run every test`, which is not so, and a small program's run then exits with 2, not 66 (seen on Windows; the code
+  is not Windows' own).

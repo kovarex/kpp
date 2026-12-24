@@ -50,13 +50,7 @@ compiler-rt sources and Go's master branch.
   needed.
 - LLVM's files for POSIX were missing a dozen functions, in `compiler/tsan/windows.cpp`. An optimized build also asks for
   the pass's functions kpp never calls (`volatile_`, `read_write`): they stop the program.
-- Not written, each stopping the program with a message unless said otherwise:
-
-| Function in windows.cpp | Step |
-|---|---|
-| `WriteMemoryProfile`, `called_from_lib` suppressions, `ignore_noninstrumented_modules` | 7 |
-
-- For step 7: LLVM's `InstallDeadlySignalHandlers` does nothing on Windows, so a crash prints no TSan stack.
+- LLVM's `InstallDeadlySignalHandlers` does nothing on Windows, so a crash prints no TSan stack (left so).
 - For step 8: LLVM's interface functions are dllexport, so an instrumented executable has 243 exports. msvc was not tried.
 
 ## Where a Windows process has its memory
@@ -127,8 +121,6 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - A program whose threads still run at its end waits a second there (`atexit_sleep_ms`), as on Linux.
 - **A race is not reported when the earlier access has left its thread's history**: a loop that waits by polling an
   `Atomic` pushes it out within a millisecond (a snippet missed 37% of its races so). Snippets access after the wait.
-- `detect_deadlocks` is already on, LLVM's default (step 7, item 5).
-- For step 7: names in stacks are wrong or missing (`_sanitizer_get_module_and_offset_for_pc` stands for any function).
 
 ## The heap (step 5)
 
@@ -166,6 +158,27 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - Compiling the modules of a small program (32 threads): 0.05 s plain and 1.1 s with the detector in debug (the plain ones
   do not start clang), 0.29 and 0.52 s in release.
 
+## Reports and the test runner (step 7)
+
+- **DbgHelp reads names and lines from lld's PDB, kpp's names as kpp writes them.** Without a PDB it names a function after the
+  nearest export; with one of public names alone an optimized build's internal functions are named wrong. So the
+  driver turns `--debug-info` on for Windows' `--sanitize thread`.
+- Functions inlined at an address come from `SymQueryInlineTrace` (`compiler/tsan/symbols.cpp`), so a release build's report names
+  the same functions as a debug build's. A line DbgHelp returned is only good until its next call: its file name changes.
+- **The hook**: `__attribute__((weak))` works in a COFF static library (lld, windows-gnu, debug and ThinLTO); LLVM leaves it
+  out on Windows. `__tsan_default_suppressions` and `__tsan_default_options` can be defined the same way.
+- `TSAN_OPTIONS=suppressions=C:\path` ended at the drive's colon, and an empty line of a file with CRLF stopped the program.
+- Every `sanitize_thread_*` snippet but `on_windows_is_error` passes through `run_spec.py` with the runtime, its `target: linux` line
+  changed in a copy: debug, release and with `--debug-info`. The two `windows_pool_thread` ones are pending until step 8.
+- Compared with Linux by what the snippets say and their source (kind of report, the two functions: `FUNCTIONS` in test.py), not
+  by a Linux run: there is none here. A known difference: a wrapped C function is `kpp_tsan_free`, not `free`.
+- **KPP-Factorio's tests run under the detector** (bb5e245c3a6, debug-tsan, windows-gnu, a scratch clone whose `build.kpp` allows
+  it): 10,577 tests, 8 workers, 7.5 minutes. 195 failed, all by the false report of "The heap": memory from
+  `getaddrinfo` (SocketAddress.kpp) and COM (SystemUtil.kpp) where kpp code had freed a block. With those two functions
+  suppressed: 0 failed, 12 workers, 5.9 minutes. **So step 9's false report matters for the game.**
+- **Lock order reports**: none in the game, its `deadlock:ThreadPool` suppression removed too. They cost no noise there and a
+  snippet shows that they work, so they stay on.
+
 ## kpp makes it easier than C++
 
 - Locks, condition variables and threads of the standard library go through `stdlib/platform/PlatformWindows.kpp`.
@@ -183,7 +196,7 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 
 ## Not checked
 
-- Speed and memory of a real program (step 3 has three small ones).
+- Speed and memory of a real program against its plain build (step 3 has three small ones, step 7 the game's test time).
 
 ## Sources
 

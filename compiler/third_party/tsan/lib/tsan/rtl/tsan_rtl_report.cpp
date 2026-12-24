@@ -48,6 +48,26 @@ void __tsan_on_report(const ReportDesc *rep) {
 }
 
 static void StackStripMain(SymbolizedStack *frames) {
+#if SANITIZER_WINDOWS  // kpp: main can be wmain and have several frames below;
+                       // DbgHelp takes an underscore off the thread's start.
+  SymbolizedStack *last_own = nullptr;
+  for (SymbolizedStack *cur = frames; cur && cur->next; cur = cur->next) {
+    const char *name = cur->info.function;
+    const char *caller = cur->next->info.function;
+    if (name && (0 == internal_strcmp(name, "main") ||
+                 0 == internal_strcmp(name, "wmain")))
+      last_own = cur;
+    if (caller && 0 == internal_strcmp(caller, "_tsan_thread_start_func")) {
+      last_own = cur;
+      break;
+    }
+  }
+  if (last_own) {
+    last_own->next->ClearAll();
+    last_own->next = nullptr;
+  }
+  return;
+#endif
   SymbolizedStack *last_frame = nullptr;
   SymbolizedStack *last_frame2 = nullptr;
   for (SymbolizedStack *cur = frames; cur; cur = cur->next) {

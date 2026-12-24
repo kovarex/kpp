@@ -31,6 +31,9 @@ decltype(::SymSetOptions) *SymSetOptions;
 decltype(::SymSetSearchPathW) *SymSetSearchPathW;
 decltype(::UnDecorateSymbolName) *UnDecorateSymbolName;
 
+// kpp: defined in compiler/tsan/symbols.cpp.
+SymbolizedStack *AddInlinedFrames(uptr addr, SymbolizedStack *frame);
+
 namespace {
 
 class WinSymbolizerTool final : public SymbolizerTool {
@@ -147,6 +150,7 @@ bool WinSymbolizerTool::SymbolizePC(uptr addr, SymbolizedStack *frame) {
                                  (DWORD64)addr, &offset, symbol);
   if (!got_objname)
     return false;
+  frame = AddInlinedFrames(addr, frame);  // kpp: DbgHelp names the outermost.
 
   DWORD unused;
   IMAGEHLP_LINE64 line_info;

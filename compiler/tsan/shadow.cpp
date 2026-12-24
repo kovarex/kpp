@@ -162,6 +162,31 @@ void CountAccessOutsideLayout(uptr address)
     atomic_store_relaxed(&firstOutside, address);
 }
 
+struct ShadowSize
+{
+  uptr shadow = 0;
+  uptr meta = 0;
+};
+
+static ShadowSize committedShadow()
+{
+  ShadowSize size;
+  forEachCommitted(ShadowBeg(), ShadowEnd(), [&](uptr from, uptr to) { size.shadow += to - from; });
+  forEachCommitted(MetaShadowBeg(), MetaShadowEnd(), [&](uptr from, uptr to) { size.meta += to - from; });
+  return size;
+}
+
+// TSAN_OPTIONS=profile_memory: a line each time the background thread wakes.
+void WriteMemoryProfile(char* buffer, uptr size, u64 uptime)
+{
+  const ShadowSize shadow = committedShadow();
+  uptr threads;
+  uptr running;
+  ctx->thread_registry.GetNumberOfThreads(&threads, &running);
+  internal_snprintf(buffer, size, "%llus: RSS %zu MB: shadow:%zu meta:%zu threads:%zu/%zu\n", uptime / 1000000000,
+                    GetRSS() >> 20, shadow.shadow >> 20, shadow.meta >> 20, running, threads);
+}
+
 void printShadowSummary()
 {
   if (const u64 count = atomic_load_relaxed(&accessesOutside))
@@ -169,11 +194,8 @@ void printShadowSummary()
            "the race detector covers\n", count, atomic_load_relaxed(&firstOutside));
   if (!Verbosity())
     return;
-  uptr shadow = 0;
-  uptr meta = 0;
-  forEachCommitted(ShadowBeg(), ShadowEnd(), [&](uptr from, uptr to) { shadow += to - from; });
-  forEachCommitted(MetaShadowBeg(), MetaShadowEnd(), [&](uptr from, uptr to) { meta += to - from; });
-  Printf("ThreadSanitizer: committed %zu KB of shadow and %zu KB of meta shadow, %llu times on touch\n", shadow >> 10, meta >> 10,
-         atomic_load_relaxed(&commitsOnTouch));
+  const ShadowSize size = committedShadow();
+  Printf("ThreadSanitizer: committed %zu KB of shadow and %zu KB of meta shadow, %llu times on touch\n", size.shadow >> 10,
+         size.meta >> 10, atomic_load_relaxed(&commitsOnTouch));
 }
 }

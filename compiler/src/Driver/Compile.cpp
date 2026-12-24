@@ -894,6 +894,7 @@ int compile(int argc, char** argv)
       if (threadRuntime != "none")
         options.libs.push_back(threadRuntime);
       options.incrementalLink = false;
+      options.debugInfo = true; // (without a PDB a report names each function after the nearest exported one)
     }
     else if (options.sanitizeAddress || options.sanitizeThread)
     {

@@ -103,6 +103,12 @@ void FlagParser::parse_flag(const char *env_option_name) {
     value = ll_strndup(buf_ + value_start + 1, pos_ - value_start - 1);
     ++pos_; // consume the closing quote
   } else {
+#if SANITIZER_WINDOWS  // kpp: the colon of C:/path is no separator.
+    if (ToLower(buf_[pos_]) >= 'a' && ToLower(buf_[pos_]) <= 'z' &&
+        buf_[pos_ + 1] == ':' &&
+        (buf_[pos_ + 2] == '\\' || buf_[pos_ + 2] == '/'))
+      pos_ += 2;
+#endif
     while (buf_[pos_] != 0 && !is_space(buf_[pos_])) ++pos_;
     if (buf_[pos_] != 0 && !is_space(buf_[pos_]))
       fatal_error("expected separator or eol");

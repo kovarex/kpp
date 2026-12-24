@@ -247,7 +247,11 @@ not by an LLVM pass), so kpp has its own.
   kpp function it runs, and nothing orders it after the one that caused it. The heap is the C library's: a block kpp code
   gets is its new owner's from then on, using it after its free is reported, and a report on its memory says who
   allocated it. A block C code gets where kpp code freed one is not seen, so kpp code using it can be reported as a use
-  after that free. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests the runtime. The program's memory is covered below
+  after that free. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests the runtime. DbgHelp gives a report's stacks
+  their names and lines, functions inlined by an optimized build included, from the PDB, so this build always writes one,
+  as with `--debug-info`. `TSAN_OPTIONS` is Linux's, and an option's path may have a drive's colon
+  (`suppressions=C:\work\tsan.txt`); a wrapped C function has its wrapper's name in a stack (`kpp_tsan_free`), and a
+  suppression of a file matches backslashes. The program's memory is covered below
   0400'0000'0000 and from 7d00'0000'0000 (`MappingWindows`, tsan_platform.h); an access elsewhere is not checked, and the
   program's end says how many there were. Shadow memory is committed as it is touched, by a vectored exception handler: a
   debugger that stops at access violations stops there too. So kpp refuses `--sanitize thread` unless the environment

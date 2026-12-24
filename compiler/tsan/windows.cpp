@@ -7,12 +7,10 @@
 #include "sanitizer_common/sanitizer_stacktrace.h"
 #include "shadow.h"
 #include "threads.h"
-#include "tsan_flags.h"
 #include "tsan_interface.h"
 #include "tsan_mman.h"
 #include "tsan_platform.h"
 #include "tsan_rtl.h"
-#include "tsan_suppressions.h"
 
 #include <stdio.h>
 
@@ -26,8 +24,6 @@ namespace __tsan
 
 void InitializePlatformEarly() {}
 void InitializePlatform() {}
-
-void WriteMemoryProfile(char*, uptr, u64) { notWritten("the memory profile (TSAN_OPTIONS=profile_memory)"); }
 
 // The program keeps the system's heap (heap.cpp).
 void ReplaceSystemMalloc() {}
@@ -52,19 +48,12 @@ void InitializeInterceptors()
   }
 }
 
-// Zeroed, it ignores nothing. (LLVM has neither its constructor nor its list of the loaded modules on Windows.)
+// Zeroed, it ignores nothing: called_from_lib suppressions and ignore_noninstrumented_modules are about the calls of
+// intercepted functions that code without instrumentation makes, and only kpp code calls this runtime's wrappers.
 alignas(LibIgnore) static char libignorePlace[sizeof(LibIgnore)];
 LibIgnore* libignore() { return reinterpret_cast<LibIgnore*>(libignorePlace); }
 
-void InitializeLibIgnore()
-{
-  if (flags()->ignore_noninstrumented_modules)
-    notWritten("TSAN_OPTIONS=ignore_noninstrumented_modules");
-  const SuppressionContext& suppressions = *Suppressions();
-  for (uptr i = 0; i < suppressions.SuppressionCount(); ++i)
-    if (internal_strcmp(suppressions.SuppressionAt(i)->type, kSuppressionLib) == 0)
-      notWritten("a called_from_lib suppression");
-}
+void InitializeLibIgnore() {}
 
 // Asked only for a range LLVM's GetThreadStackAndTls gives, which gives none on Windows (threads.cpp does).
 void ImitateTlsWrite(ThreadState*, uptr, uptr) { notWritten("ImitateTlsWrite"); }

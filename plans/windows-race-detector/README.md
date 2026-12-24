@@ -18,7 +18,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | 4 | [Threads and locks](steps/04-threads-and-locks.md) | 1, 2, 3 | done for windows-gnu on Windows 10 |
 | 5 | [Heap](steps/05-heap.md) | 4 | done for windows-gnu on Windows 10 |
 | 6 | [Exceptions](steps/06-exceptions.md) | 4 | done for windows-gnu on Windows 10 |
-| 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | not started |
+| 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | done for windows-gnu on Windows 10; not compared with a Linux run |
 | 8 | [Ship it](steps/08-ship.md) | 7 | not started |
 | 9 | [Wider coverage](steps/09-wider-coverage.md) | 8 | not started |
 

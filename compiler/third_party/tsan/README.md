@@ -21,6 +21,14 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
     the shadow of a large range is zeroed by its pages (`ZeroShadowRange`, shadow.cpp), as elsewhere, not written whole.
   - lib/tsan/rtl/tsan_interface.inc, tsan_rtl.h: `__tsan_func_entry` makes a thread known that the program did not start
     (`EnterForeignThread`, threads.cpp), and tsan_report.cpp says so of it, not that it is a GCD worker.
+  - lib/tsan/rtl/tsan_rtl_report.cpp: a stack ends at `main` or `wmain`, or where the runtime starts a thread, however many
+    frames of the C library's start are below.
+  - lib/sanitizer_common/sanitizer_internal_defs.h: `SANITIZER_WEAK_DEFAULT_IMPL` is weak on Windows too, so that a program
+    can define `__tsan_on_report` and the others.
+  - lib/sanitizer_common/sanitizer_symbolizer_win.cpp: a stack has the functions inlined at an address too
+    (`AddInlinedFrames`, symbols.cpp).
+  - lib/sanitizer_common/sanitizer_flag_parser.cpp: the colon after a drive's letter does not end an option's value.
+  - lib/sanitizer_common/sanitizer_suppressions.cpp: a suppressions file with Windows' line ends may have empty lines.
   - lib/sanitizer_common/sanitizer_win.cpp: `internal_start_thread` and `internal_join_thread` were empty.
 
 To update: unpack the new archive's lib/ and LICENSE.TXT here, make the changes above that it lacks, run build.py until
