@@ -1899,6 +1899,9 @@
     // same words in another instance's call (`Range<Weekday>({}, x)` inside Range<Tenum>) name Weekday in one instance
     // only. Else empty.
     std::string spelledInItsTemplate(Decl* d, const Ty* to);
+    // In an instance of a class template: a class or an enumeration that the template declares, by the name that finds it from
+    // here (`Entry` for Space<M>::Shard::Entry), the same in every instance. Empty for any other type.
+    std::string spelledInTheTemplateWalked(const Ty* t);
     // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
     // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
     // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.

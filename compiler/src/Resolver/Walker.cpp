@@ -12987,6 +12987,19 @@ auto GlobalScope::Impl::Walker::spelledInItsTemplate(Decl* d, const Ty* to) -> s
   return end != UINT32_MAX ? Impl::spelledTokens(d->file, core->token, end) : std::string();
 }
 
+auto GlobalScope::Impl::Walker::spelledInTheTemplateWalked(const Ty* t) -> std::string
+{
+  Decl* d = activeSubst && t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->isBraceList() ? t->decl : nullptr;
+  if (!d || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl) || !d->templateParams.empty() || Impl::effectiveParams(d).empty() ||
+      withoutName(d))
+    return {};
+  const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+  if (name.parts.size() != 1 || name.last().symbol == UINT32_MAX || impl.substitute(impl.selfType(d), *activeSubst) != t ||
+      impl.lookupUnqualified(name.last().symbol, scope, &locals, 0).decl != d)
+    return {};
+  return std::string(impl.symbols.name(name.last().symbol));
+}
+
 auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to) -> std::string
 {
   Type* core = p ? p->type : nullptr;
@@ -13197,6 +13210,8 @@ auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty*
                                           : [&]
                                             {
                                               std::string written = spelledInItsTemplate(own, to);
+                                              if (written.empty()) // (`std::Vector<Entry> all(count, {0, 0})`)
+                                                written = spelledInTheTemplateWalked(t);
                                               return !written.empty() ? written : spelledParameterType(p, to);
                                             }();
            !type.empty())

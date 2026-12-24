@@ -1,0 +1,71 @@
+// error: braces_of_a_class_templates_own_class_are_named_as_it_names_it_is_error.kpp:32: error: the braces of a function argument name their type: write `Entry{0, 0}`, not `{0, 0}` (design.md "Explicit by default")
+// error: braces_of_a_class_templates_own_class_are_named_as_it_names_it_is_error.kpp:50: error: the braces of a function argument name their type: write `Info{ .valid = false }`, not `{ .valid = false }` (design.md "Explicit by default")
+// no-warning: braces_of_a_class_templates_own_class_are_named_as_it_names_it_is_error.kpp:50: error: the braces of a function argument name their type, here
+// spec: docs/design.md "Explicit by default": the braces of an argument in a class template's member, of a class that the template declares, are named as its code names the class, one name for every instance
+// found by Blender's Mikktspace, whose message said "another in another instance, so no fix fits the line"; Tree<Hull> is of a class local to a function, which no name written in Tree reaches
+struct Quads
+{
+};
+
+struct Triangles
+{
+};
+
+template<typename Mesh>
+class Space
+{
+public:
+  struct Shard
+  {
+    struct Entry
+    {
+      Entry(u32 key, u32 data) : key(key), data(data) {}
+
+      u32 key;
+      u32 data;
+    };
+
+    std::Vector<Entry> entries;
+
+    u32 count()
+    {
+      std::Vector<Entry> sorted(3, {0, 0});
+      return u32(sorted.size() + this.entries.size()) + sorted[0].key + sorted[0].data;
+    }
+  };
+  Shard shard;
+};
+
+template<typename Mesh>
+struct Tree
+{
+  struct Info
+  {
+    bool valid = true;
+    i32 depth = 0;
+  };
+
+  std::Vector<Info> cache;
+
+  void build() { this.cache.assign(2, { .valid = false }); }
+};
+
+usize hulls()
+{
+  struct Hull
+  {
+    i32 points = 4;
+  };
+  Tree<Hull> hull;
+  hull.build();
+  return hull.cache.size();
+}
+
+i32 main()
+{
+  Space<Quads> quads;
+  Space<Triangles> triangles;
+  Tree<Quads> tree;
+  tree.build();
+  return i32(quads.shard.count() - triangles.shard.count() + tree.cache.size() - hulls());
+}
