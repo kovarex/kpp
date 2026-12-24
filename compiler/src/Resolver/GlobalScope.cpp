@@ -2378,6 +2378,7 @@ thread_local uint64_t GlobalScope::Impl::valueCycles = 0;
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;
+thread_local const GlobalScope::Impl::ConstRunOf* GlobalScope::Impl::constRunOf = nullptr;
 thread_local GlobalScope::Impl::Walker* GlobalScope::Impl::walkOnStack = nullptr;
 thread_local const GlobalScope::Impl::TypeContext* GlobalScope::Impl::constSiteCtx = nullptr;
 thread_local const GlobalScope::Impl::ConstDefaultRun* GlobalScope::Impl::constDefaultRun = nullptr;
@@ -3800,6 +3801,13 @@ GlobalScope::LambdaNames GlobalScope::closureNames(LambdaExpr* l, const Ty* clos
 GlobalScope::LambdaNames GlobalScope::namesOfLambda(LambdaExpr* l)
 {
   return impl->namesOfLambda(l);
+}
+
+std::optional<GlobalScope::ClosureMaker> GlobalScope::closureMaker(const Ty* closure)
+{
+  std::lock_guard lock(impl->closureInstanceMutex);
+  auto it = impl->closureMakers.find(impl->types.unqualified(closure));
+  return it == impl->closureMakers.end() ? std::nullopt : std::optional<ClosureMaker>(it->second);
 }
 
 void GlobalScope::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,

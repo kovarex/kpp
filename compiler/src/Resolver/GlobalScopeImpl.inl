@@ -1693,6 +1693,8 @@
   // its call operator under them (emitOwnCallOperator).
   std::mutex closureInstanceMutex;
   std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> closureInstanceArgs;
+  // GlobalScope::closureMaker's answers, by the closure type (noteClosureMaker), under the same mutex.
+  std::unordered_map<const Ty*, GlobalScope::ClosureMaker> closureMakers;
 
   // A closure type's call operator as a member function (closureCall, OverloadResolution.hpp): the
   // declaration, the one overload a member lookup of operator() gives, the closure type and its

@@ -977,6 +977,18 @@ public:
   LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
   // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted.
   LambdaNames namesOfLambda(LambdaExpr* l);
+  // The function or constructor of a template's instance whose run by the interpreter made closure, the closure type of a
+  // lambda with nothing in its brackets written in it: the declaration a call of it names, its own template arguments and its
+  // class's type (null: none). Its code alone emits the lambda's call operator, so a constant that holds the lambda's function
+  // uses it (Emitter::useClosureMaker). None for a function of a class that a function declares, or of an enumeration, and for
+  // a consteval one, which has no code.
+  struct ClosureMaker
+  {
+    FunctionDecl* function = nullptr;
+    std::vector<std::pair<Decl*, const Ty*>> args;
+    const Ty* classType = nullptr;
+  };
+  std::optional<ClosureMaker> closureMaker(const Ty* closure);
   // What a lambda's body names, from its AST alone: the locals of the functions around it (each once,
   // in the order first written: used) and whether it uses `this`. inner gathers what is declared
   // inside it (its parameters, its locals, nested lambdas' own), which is no capture; C++ declares a
