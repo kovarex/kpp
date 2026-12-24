@@ -2278,7 +2278,7 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> 
 auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> SpecialMembers
 {
   SpecialMembers s;
-  Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(types.unqualified(of)) : Subst{};
+  Subst args = of && of->kind == TyKind::Class ? substFor(types.unqualified(of)) : Subst{};
   FunctionDecl* moveAssignConst = nullptr;
   bool ignored = false;
   // (the last one written of each kind, unless an earlier one is the more constrained)
@@ -2356,7 +2356,7 @@ auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> Func
   auto args = [&]() -> const Subst&
   {
     if (!known)
-      known = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+      known = of && of->kind == TyKind::Class ? substFor(of) : Subst{};
     return *known;
   };
   FunctionDecl* chosen = nullptr;
@@ -2433,7 +2433,7 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
   {
     // (as its noexcept condition says under the class's arguments: `noexcept(false)` is not; and its default arguments, which
     // the copy evaluates, [except.spec] 8)
-    Subst s = of && !of->args.empty() ? substFor(of) : Subst{};
+    Subst s = of ? substFor(of) : Subst{};
     const Subst* sp = s.pairs.empty() ? nullptr : &s;
     std::optional<bool> nothrow = isNoexcept(f, sp);
     for (size_t i = 1; i < f->params.size(); ++i)

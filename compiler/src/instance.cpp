@@ -565,7 +565,7 @@ Expr* InstanceCopier::expr(const Expr* e)
       }
       if (!keepTypes)
       {
-        c->templateArgCount = 0;
+        c->deducedArgs = nullptr;
         c->calleeClass = nullptr;
         c->callOperator = nullptr; // decided by the copy's own walk
         if (c->literalForms)
@@ -913,7 +913,10 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::PackType: push(static_cast<PackType*>(n)->pattern); break;
       case NodeKind::ParamDecl: case NodeKind::VariableDecl: case NodeKind::TemplateParamDecl: case NodeKind::ClassDecl: case NodeKind::EnumDecl:
       case NodeKind::EnumeratorDecl: case NodeKind::FunctionDecl: case NodeKind::UsingAliasDecl: case NodeKind::StaticAssertDecl: case NodeKind::FriendDecl:
+      case NodeKind::UsingNameDecl: case NodeKind::UsingDirectiveDecl:
       {
+        // (A using-declaration's class or function too: until 2026-12-23 it was the template's own, so that `using Base::Base;` of
+        // a class in a function's instance named the class Base as the template's body declares it.)
         auto* d = static_cast<Decl*>(n);
         fix(d->parent);
         for (Decl* tp : d->templateParams)
@@ -981,6 +984,7 @@ void InstanceCopier::fixReferences(Node* root)
             break;
           }
           case NodeKind::UsingAliasDecl: push(static_cast<UsingAliasDecl*>(n)->type); break;
+          case NodeKind::UsingNameDecl: pushName(static_cast<UsingNameDecl*>(n)->name); break;
           case NodeKind::StaticAssertDecl: push(static_cast<StaticAssertDecl*>(n)->cond); break;
           case NodeKind::FriendDecl: push(static_cast<FriendDecl*>(n)->type); fix(static_cast<FriendDecl*>(n)->decl); break;
           default: break;

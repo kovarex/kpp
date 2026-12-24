@@ -190,6 +190,10 @@
   const std::vector<Entry>* ofSeveralAudiences(const std::vector<Entry>* functions);
   std::vector<uint8_t> audienceLevels(const std::vector<Entry>* functions);
 
+  // The template parameter that a plain alias stands for by its name alone, through further aliases, as a lookup of the
+  // parameter's name gives it (Found::Dependent); found nothing where it stands for something else.
+  Lookup parameterOfAlias(Decl* alias, int depth);
+
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 

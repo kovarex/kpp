@@ -7761,10 +7761,14 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     // A class template's bases are linked to its scope once, without its arguments, so a base
     // the arguments choose (`struct X : BoolConstant<B>`, `Conditional<c, Value<T>, T>`) is
     // missing there or is some other class: an instantiation's members come from its own bases. So do those of any class
-    // that has, on the way to the class the member was found in, an instance that may be a specialization (replaceableBefore).
-    const bool replaceable = found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t) &&
-                             impl.replaceableBefore(cls, l.foundIn, 0);
-    if ((!t->args.empty() || replaceable) && !types.isDependent(t) && !cls->baseTypes.empty())
+    // that has, on the way to the class the member was found in, an instance that may be a specialization (replaceableBefore),
+    // or that found it in a template that has one: `struct Item : Mid<i32>` with `template<typename T> struct Mid : Shape<T>` and
+    // `template<> struct Shape<i32>`, and a class of a function's instance deriving from Shape<T>. (Until 2026-12-23 such a
+    // class's call of a member function was the general Shape's, on the specialization's object, silently.)
+    const bool inBase = found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t);
+    const bool replaceable = inBase && impl.replaceableBefore(cls, l.foundIn, 0);
+    const bool specialized = inBase && Impl::replaceableBySpecialisation(l.foundIn->owner);
+    if ((impl.madeWithArguments(t) || replaceable || specialized) && !types.isDependent(t) && !cls->baseTypes.empty())
     {
       bool viaOtherClass = false;
       if (found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class)
@@ -9187,20 +9191,21 @@ auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param, con
   return t;
 }
 
-auto GlobalScope::Impl::Walker::recordTemplateArgs(CallExpr* call, FunctionDecl* f, const Subst& s) -> void
+auto GlobalScope::Impl::Walker::recordTemplateArgs(CallExpr* call, const Span<Decl*>& params, const Subst& s) -> void
 {
-  const Ty* found[8] = {};
-  uint8_t n = 0;
-  for (Decl* p : f->templateParams)
+  InlineVector<const Ty*, 8> found;
+  for (Decl* p : params)
   {
     const Ty* t = s.find(p);
-    if (!t || n >= 8)
+    if (!t)
       break;
-    found[n++] = t;
+    found.push_back(t);
   }
-  for (uint8_t i = 0; i < n; ++i)
-    call->templateArgs[i] = found[i];
-  call->templateArgCount = n;
+  // (what an earlier walk of the call recorded, when it is the same)
+  if (const Span<const Ty*> before = call->templateArgs(); std::equal(found.begin(), found.end(), before.begin(), before.end()))
+    return;
+  Arena& arena = impl.instanceArena();
+  call->deducedArgs = found.empty() ? nullptr : arena.make<Span<const Ty*>>(Span<const Ty*>{arena.array(found.begin(), found.size()), uint32_t(found.size())});
 }
 
 auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call, const std::vector<const Ty*>* operands) -> const Ty*
@@ -9244,7 +9249,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
         return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)
       if (call)
       {
-        recordTemplateArgs(call, f, s);
+        recordTemplateArgs(call, f->templateParams, s);
         checkBracedDeducedArguments(f, s, args);
         noteDeducedArguments(fnTy, s, args);
       }
@@ -9277,7 +9282,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)
     if (call)
     {
-      recordTemplateArgs(call, f, subst);
+      recordTemplateArgs(call, f->templateParams, subst);
       checkBracedDeducedArguments(f, subst, args); // `std::exchange(handle, {})`
       noteDeducedArguments(fnTy, subst, args);
     }
@@ -9286,8 +9291,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       if (debugCalls)
       {
         std::string line = std::string(call ? "call " : "call(no expr) ") + impl.debugName(f->name.last().symbol) + ":";
-        for (size_t i = 0; call && i < call->templateArgCount; ++i)
-          line += " " + types.toString(call->templateArgs[i], &impl.symbols);
+        for (const Ty* a : call ? call->templateArgs() : Span<const Ty*>{})
+          line += " " + types.toString(a, &impl.symbols);
         line += " | args:";
         for (const Ty* a : argTypes())
           line += " " + types.toString(a, &impl.symbols);
@@ -9990,7 +9995,7 @@ auto GlobalScope::Impl::Walker::choiceVaries(const Ty* result, Decl* d, const st
 
 auto GlobalScope::Impl::Walker::leftUnchosen(CallExpr* c, Expr* callee, Decl*& resolved) -> const Ty*
 {
-  c->templateArgCount = 0;
+  c->deducedArgs = nullptr;
   if (!probesSharedNodes())
     c->calleeClass = nullptr;
   resolved = nullptr;
@@ -15099,8 +15104,9 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
       if (!f->templateParams.empty())
       {
         Subst deduced;
-        for (size_t i = 0; i < c->templateArgCount && i < f->templateParams.size(); ++i)
-          deduced.pairs.push_back({f->templateParams[i], c->templateArgs[i]});
+        const Span<const Ty*> recorded = c->templateArgs();
+        for (size_t i = 0; i < recorded.size() && i < f->templateParams.size(); ++i)
+          deduced.pairs.push_back({f->templateParams[i], recorded[i]});
         ft = deduced.pairs.size() == f->templateParams.size() ? impl.declaredTypeOf(f, &deduced, 0) : nullptr;
         if (ft && (ft->kind != TyKind::Function || types.isDependent(ft)))
           ft = nullptr;
@@ -15643,7 +15649,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       std::vector<const Ty*> argTypes = argTypesOf(c->args);
       if (leftToInstances(d, l.overloads, argTypes))
       {
-        c->templateArgCount = 0;
+        c->deducedArgs = nullptr;
         n->resolved = nullptr;
         record(n, types.unknown());
         return unknown(Why::None);
@@ -15697,7 +15703,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         // one's). A single plain candidate stays: the code generator converts the arguments
         // itself and says so when it cannot.
         bool constObjectError = checkConstObjectOverloads(d, l.overloads, argTypes, classSubst, implicitObject, &n->name.last(), c->args, c->token); // `touch(1)` in a const member function
-        c->templateArgCount = 0;
+        c->deducedArgs = nullptr;
         // `holdsAlternative<int>(v)`, `get<int>(v)` on a typed union (E's report): std::variant's
         // functions take none; it is asked with `v == U::Name` and read with `v[Name]` (design.md 8.5).
         // (It was codegen's "a call that did not resolve".)
@@ -15929,7 +15935,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       std::vector<const Ty*> argTypes = argTypesOf(c->args);
       if (leftToInstances(r.decl, r.overloads, argTypes))
       {
-        c->templateArgCount = 0;
+        c->deducedArgs = nullptr;
         m->resolved = nullptr;
         record(m, types.unknown());
         return unknown(Why::None);
@@ -15962,7 +15968,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       {
         bool constObjectError = checkConstObjectOverloads(r.decl, r.overloads, argTypes, &r.subst, object, &last, c->args, m->token); // `items.push_back(1)` on a const Vector
         ++stats.membersBound;
-        c->templateArgCount = 0; // as for a name
+        c->deducedArgs = nullptr; // as for a name
         if (r.instances || !onlyPlainCandidate(r.decl, r.overloads)) // (one function of two instances is two: InstanceArgs)
         {
           m->resolved = nullptr;
@@ -16074,8 +16080,6 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
       return unknown(Why::Deduction);
     own.pairs.push_back({p, a});
   }
-  if (own.pairs.size() > 8)
-    return unknown(Why::Deduction);
   // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
   if ((probing || substituting) && argumentsRefusedInCall(Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, &own, argTypes))
     return unknown(Why::Overload);
@@ -16085,9 +16089,7 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
       pattern = impl.substitute(pattern, own);
     checkValueArguments(callee, {l->params, types.function(types.unknown(), Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, t->variadic)}, c);
   }
-  for (size_t i = 0; i < own.pairs.size(); ++i)
-    c->templateArgs[i] = own.pairs[i].type;
-  c->templateArgCount = uint8_t(own.pairs.size()); // the count last: other threads type the same call
+  recordTemplateArgs(c, l->templateParams, own);
   // The instantiation's own copy of the body, typed once (null while the lambda calls itself
   // through a capture).
   const Ty* callTy = instantiationDepth > maxInstantiationDepth ? nullptr : impl.checkLambdaInstance(t, own, nullptr, &stats);
@@ -20867,9 +20869,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         for (const Subst::Pair& p : activeSubst->pairs)
           if (!withCall.find(p.param))
             withCall.pairs.push_back(p);
-      if (!fd->templateParams.empty() && c->templateArgCount == fd->templateParams.size())
-        for (size_t i = 0; i < c->templateArgCount; ++i)
-          withCall.pairs.push_back({fd->templateParams[i], c->templateArgs[i]});
+      if (const Span<const Ty*> recorded = c->templateArgs(); recorded.size() == fd->templateParams.size())
+        for (size_t i = 0; i < recorded.size(); ++i)
+          withCall.pairs.push_back({fd->templateParams[i], recorded[i]});
       if (!withCall.pairs.empty())
         subst = &withCall;
       any = callArgumentsThrow(fd, impl.declaredTypeOf(fd, subst, 0), subst, c->args, unsupported) || any;

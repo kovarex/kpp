@@ -493,7 +493,7 @@ struct CallGraph
           Decl* around = part.root && part.root->kind == NodeKind::FunctionDecl ? static_cast<Decl*>(part.root) : enclosingFunction(part.file->decls, n->token);
           std::vector<const Ty*> given;
           if (c)
-            given.assign(c->templateArgs, c->templateArgs + std::min<size_t>(d->templateParams.size(), std::size(c->templateArgs)));
+            given = deducedArguments(c, d);
           else
             given = g.writtenArguments(name, around, part.args);
           const Ty* in = c && c->calleeClass ? c->calleeClass : n->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(n)->base ? static_cast<MemberExpr*>(n)->base->ty : nullptr;
@@ -917,6 +917,15 @@ struct CallGraph
     const bool pack = d && ((d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack) ||
                             (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isPack));
     return pack ? d : nullptr;
+  }
+
+  // The template arguments that the checker deduced for a call of f, one for each of its template parameters (null: not known).
+  static std::vector<const Ty*> deducedArguments(const CallExpr* c, const Decl* f)
+  {
+    const Span<const Ty*> deduced = c->templateArgs();
+    std::vector<const Ty*> out(deduced.begin(), deduced.begin() + std::min(deduced.size(), f->templateParams.size()));
+    out.resize(f->templateParams.size());
+    return out;
   }
 
   Code& codeOf(const FunctionDecl* f)
@@ -2128,9 +2137,10 @@ struct CallGraph
       else
         return nullptr;
     }
-    for (size_t i = 0; i < f->templateParams.size() && i < c->templateArgCount && i < std::size(c->templateArgs); ++i)
-      if (c->templateArgs[i])
-        args.pairs.push_back({f->templateParams[i], c->templateArgs[i]});
+    const std::vector<const Ty*> given = deducedArguments(c, f);
+    for (size_t i = 0; i < given.size(); ++i)
+      if (given[i])
+        args.pairs.push_back({f->templateParams[i], given[i]});
     if (args.empty())
       return nullptr;
     ft = this->global.typeOfDeclIn(f, args);
@@ -2665,7 +2675,7 @@ struct CallGraph
         return;
       callee = this->g.canonical(callee);
       if (call && !callee->templateParams.empty())
-        given.assign(call->templateArgs, call->templateArgs + std::min<size_t>(callee->templateParams.size(), std::size(call->templateArgs)));
+        given = deducedArguments(call, callee);
       bool onObject = sameObject && !(callee->flags & DF_Static) && this->unit.as && !this->otherObject;
       const Ty* of = nullptr;
       if (callee->flags & DF_Default)
@@ -3790,7 +3800,7 @@ struct CallGraph
         }
         else
           args = this->memberArguments(called, callee, c->calleeClass);
-        withArguments(called, Types(c->templateArgs, c->templateArgs + std::min<size_t>(called->templateParams.size(), std::size(c->templateArgs))), args);
+        withArguments(called, deducedArguments(c, called), args);
         ft = this->functionType(called, args);
       }
       else

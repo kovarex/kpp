@@ -473,7 +473,7 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
   const Ty* charPointer = types.pointer(types.qualified(types.charType(8, false), true, false));
   if (which == 2)
   {
-    const Ty* e = c->templateArgCount ? withCurrentArgs(c->templateArgs[0]) : nullptr;
+    const Ty* e = c->templateArgs().empty() ? nullptr : withCurrentArgs(c->templateArgs()[0]);
     e = e ? types.unqualified(types.stripRef(e)) : nullptr;
     if (!e || e->kind != TyKind::Enum)
       unsupported(c, "kppEnumTypeName of no enumeration");
@@ -609,12 +609,13 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
     args = global.classArgsOf(canonicalClass(classTy, at));
   if (!f->templateParams.empty())
   {
-    if (!call || call->templateArgCount != f->templateParams.size())
+    const Span<const Ty*> deduced = call ? call->templateArgs() : Span<const Ty*>{};
+    if (deduced.size() != f->templateParams.size())
       unsupported(at, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
     bool hasUnknown = false;
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
-      const Ty* ta = call->templateArgs[i];
+      const Ty* ta = deduced[i];
       args.pairs.push_back({f->templateParams[i], ta});
       if (!ta || !ta->isKnown())
         hasUnknown = true;

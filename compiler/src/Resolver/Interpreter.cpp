@@ -663,7 +663,7 @@ auto GlobalScope::Impl::bitFieldWidth(Expr* e, const Subst* subst, int depth) ->
   Subst own;
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<ParenExpr*>(e)->inner;
-  if (bindingHolder && !bindingHolder->args.empty())
+  if (bindingHolder && madeWithArguments(bindingHolder))
   {
     own = substFor(bindingHolder); // (a binding's field: its class's instance's width)
     subst = &own;
@@ -689,7 +689,7 @@ auto GlobalScope::Impl::bitFieldWidth(Expr* e, const Subst* subst, int depth) ->
             return found;
       return nullptr;
     };
-    if (const Ty* c = owner ? declaring(object, 0) : nullptr; c && !c->args.empty())
+    if (const Ty* c = owner ? declaring(object, 0) : nullptr; c && madeWithArguments(c))
     {
       own = substFor(c);
       subst = &own;
@@ -2794,9 +2794,9 @@ auto GlobalScope::Impl::constParametersOf(const CallExpr* c, FunctionDecl* f, co
   if (!constOrderTells(c->args))
     return {};
   Subst own = bound;
-  if (c->templateArgCount == f->templateParams.size())
-    for (size_t i = 0; i < f->templateParams.size(); ++i)
-      own.pairs.push_back({f->templateParams[i], c->templateArgs[i]}); // (as the walk deduced them)
+  if (const Span<const Ty*> recorded = c->templateArgs(); recorded.size() == f->templateParams.size())
+    for (size_t i = 0; i < recorded.size(); ++i)
+      own.pairs.push_back({f->templateParams[i], recorded[i]}); // (as the walk deduced them)
   else if (c->callOperator == f)
   {
     // (an operator() template's, which the walk does not record: as the arguments deduce them)
@@ -3865,7 +3865,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     std::vector<ConstValue> values;
     if (!constArguments(c->args, ctx, depth, values))
       return std::nullopt;
-    const Ty* e = c->templateArgCount ? c->templateArgs[0] : !given.empty() ? given[0] : nullptr;
+    const Span<const Ty*> recorded = c->templateArgs();
+    const Ty* e = !recorded.empty() ? recorded[0] : !given.empty() ? given[0] : nullptr;
     if (e && ctx.subst && types.isDependent(e))
       e = substitute(e, *ctx.subst);
     Subst bound;
@@ -10562,12 +10563,13 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     // (Its own parameters the closure type's lambda's, as codegen keys the instance: lambdaOf.)
     const Ty* lambdaTy = closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr;
     LambdaExpr* original = lambdaTy && lambdaTy->kind == TyKind::Lambda ? lambdaOf(lambdaTy) : nullptr;
-    if (!original || original->templateParams.size() != l->templateParams.size() || c->templateArgCount != original->templateParams.size())
+    const Span<const Ty*> recorded = c->templateArgs();
+    if (!original || original->templateParams.size() != l->templateParams.size() || recorded.size() != original->templateParams.size())
       return std::nullopt;
     Subst own;
     for (size_t i = 0; i < original->templateParams.size(); ++i)
     {
-      const Ty* a = c->templateArgs[i];
+      const Ty* a = recorded[i];
       if (!a || !a->isKnown() || types.isDependent(a))
         return std::nullopt;
       own.pairs.push_back({original->templateParams[i], a});

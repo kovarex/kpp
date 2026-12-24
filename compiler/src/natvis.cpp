@@ -1292,13 +1292,14 @@ namespace
     c.args = object && object->kind == TyKind::Class ? v.global.classArgsOf(object) : TemplateArgs();
     if (!called->templateParams.empty())
     {
-      if (!call || call->templateArgCount != called->templateParams.size())
+      const Span<const Ty*> deduced = call ? call->templateArgs() : Span<const Ty*>{};
+      if (deduced.size() != called->templateParams.size())
         return fail(v, at, "a call of a function template whose arguments are not known here");
       for (size_t i = 0; i < called->templateParams.size(); ++i)
       {
-        if (!call->templateArgs[i] || !call->templateArgs[i]->isKnown() || types.isDependent(call->templateArgs[i]))
+        if (!deduced[i] || !deduced[i]->isKnown() || types.isDependent(deduced[i]))
           return fail(v, at, "a call of a function template whose arguments are not known here");
-        c.args.pairs.push_back({called->templateParams[i], call->templateArgs[i]});
+        c.args.pairs.push_back({called->templateParams[i], deduced[i]});
       }
     }
     Decl* defined = c.args.empty() ? v.global.definitionOf(called) : v.global.definitionOf(called, c.args);
@@ -1473,11 +1474,12 @@ namespace
       return fail(v, call, "calls nested deeper than 8");
     if (!body->templateParams.empty())
     {
-      if (call->templateArgCount != body->templateParams.size())
+      const Span<const Ty*> deduced = call->templateArgs();
+      if (deduced.size() != body->templateParams.size())
         return fail(v, call, "a call of a generic lambda whose arguments are not known here");
       TemplateArgs own;
       for (size_t i = 0; i < body->templateParams.size(); ++i)
-        own.pairs.push_back({body->templateParams[i], call->templateArgs[i]});
+        own.pairs.push_back({body->templateParams[i], deduced[i]});
       const Ty* closure = call->callee && call->callee->ty ? types.unqualified(types.stripRef(call->callee->ty)) : nullptr;
       LambdaExpr* instance = nullptr;
       TemplateArgs full;

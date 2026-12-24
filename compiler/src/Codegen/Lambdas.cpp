@@ -1625,11 +1625,12 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     // A generic lambda: the call's deduced arguments (recorded by the type checker, as for a
     // function template) pick the instantiation of its call operator, emitted at first use.
     CallExpr* call = at && at->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(at) : nullptr;
-    if (!call || call->templateArgCount != l->templateParams.size())
+    const Span<const Ty*> deduced = call ? call->templateArgs() : Span<const Ty*>{};
+    if (deduced.size() != l->templateParams.size())
       unsupported(at, "a call to a generic lambda whose parameter types were not deduced");
     TemplateArgs own;
     for (size_t i = 0; i < l->templateParams.size(); ++i)
-      own.pairs.push_back({l->templateParams[i], call->templateArgs[i]});
+      own.pairs.push_back({l->templateParams[i], deduced[i]});
     callTy = global.lambdaInstance(t, own, &instanceArgs, &genericBody);
     if (!callTy || !genericBody)
       unsupported(at, "a generic lambda whose body could not be typed for this call");

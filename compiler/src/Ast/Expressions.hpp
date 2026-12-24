@@ -16,7 +16,6 @@ struct CallExpr : Expr
 {
   Expr* callee;
   Span<Expr*> args;
-  uint8_t templateArgCount = 0; // templateArgs' count; with literalForms in the 4 bytes after args
   // A string literal with a suffix of the program's (`"abc"_x`, the parser's userLiteral) is `operator""_x<"abc">()` or
   // `operator""_x("abc", 3)` (C++20 [lex.ext] 5), as the operators the name finds say: the parser writes the nodes of
   // both, the name's template argument and the call's two arguments, and their counts say which one the call is
@@ -29,9 +28,12 @@ struct CallExpr : Expr
   // code typed once for all its instances (a variable template's initializer, a constraint, a template argument), whose walk
   // knows none of them: the evaluator asks anew under them (GlobalScope::Impl::constCall).
   bool ofInstance = false;
-  // Deduced template arguments of the called function template, in parameter order (filled by
-  // the type checker; at most 8, which is all code generation supports).
-  const Ty* templateArgs[8] = {};
+  // The deduced template arguments of the called function template or generic lambda, in parameter order, as the type
+  // checker's last walk of the call recorded them (Walker::recordTemplateArgs): a list that never changes, since other threads
+  // may type the same call, so whoever reads it takes it once. (Until 2026-12-23 8 at most: a call of a template with more
+  // parameters was refused by code generation.)
+  Span<const Ty*> templateArgs() const { return deducedArgs ? *deducedArgs : Span<const Ty*>{}; }
+  const Span<const Ty*>* deducedArgs = nullptr;
   // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
   // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
   // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class

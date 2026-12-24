@@ -1,0 +1,19 @@
+// spec: a class that a function template's body derives from a template's instance has the members of the specialization that stands for it ([temp.expl.spec], [temp.spec.partial])
+// found by Blender's conversion (Eigen's products): the general template's member functions ran on the specialization's object, silently
+template<typename X> struct Shape { i32 name() const { return 2; } i32 whole = 1; static i32 made() { return 4; } enum { size = 5 }; i32 operator()(i32 x) const { return x; } i32 operator[](i32 x) const { return x; } i32 operator+(i32 x) const { return x + this.whole; } operator i32() const { return this.whole; } };
+template<> struct Shape<i32> { i32 name() const { return 20; } i32 whole = 10; static i32 made() { return 40; } enum { size = 50 }; i32 operator()(i32 x) const { return x * 10; } i32 operator[](i32 x) const { return x * 10; } i32 operator+(i32 x) const { return x * 10 + this.whole; } operator i32() const { return this.whole * 10; } };
+template<typename X> struct Shape<X *> { i32 name() const { return 200; } i32 whole = 100; static i32 made() { return 400; } enum { size = 500 }; i32 operator()(i32 x) const { return x * 100; } i32 operator[](i32 x) const { return x * 100; } i32 operator+(i32 x) const { return x * 100 + this.whole; } operator i32() const { return this.whole * 100; } };
+template<typename T> void local()
+{
+  struct Local : Shape<T>
+  {
+    i32 all() const { return this.name() * 100 + this.whole + Local::made() * 100000 + i32(Local::size) * 1000000; }
+    i32 ops() const { return this(1) + this[2] * 1000 + (this + 3) * 1000000; }
+  };
+  struct Twice : Local { i32 all() const { return this.name() * 100 + this.whole + Twice::made() * 100000 + i32(Twice::size) * 1000000; } };
+  Local l;
+  Twice t;
+  std::println(l.all(), " ", t.all(), " ", l.name(), " ", t.name(), " ", l.whole, " ", t.whole, " ", Local::made(), " ", Twice::made(), " ", i32(Local::size), " ", i32(Twice::size));
+  std::println(l.ops(), " ", l(1), " ", l[1], " ", l + 1, " ", i32(l), " ", t(1), " ", t[1], " ", t + 1, " ", i32(t));
+}
+i32 main() { local<f64>(); local<i32>(); local<u8 *>(); }
