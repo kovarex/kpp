@@ -247,7 +247,8 @@ The license above does not cover these; each keeps its own terms:
 - compiler/third_party/tsan/: ThreadSanitizer, the core of LLVM 19.1.7's race
   detector, by the LLVM Project's contributors, under the Apache License 2.0
   with LLVM Exceptions, as kpp (compiler/third_party/tsan/LICENSE.TXT), with
-  kpp's changes (compiler/third_party/tsan/README.md).
+  kpp's changes (compiler/third_party/tsan/README.md). A Windows release has it
+  as the libraries that --sanitize thread links into a program.
 - stdlib/core/Calendar.kpp: daysFromCivil and civilFromDays are Howard
   Hinnant's date algorithms, which he donated to the public domain.
 - programs/factorio/: the conversion of Factorio, the game of Wube Software.

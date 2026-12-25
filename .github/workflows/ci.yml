@@ -171,7 +171,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: kpp
-          path: compiler/build/kpp.exe
+          # (one directory's: the artifact keeps their paths below compiler/build, where each job unpacks it)
+          path: |
+            compiler/build/kpp.exe
+            compiler/build/lib/clang/19/lib/windows/kpp_tsan-x86_64.lib
           retention-days: 3
           if-no-files-found: error
 
@@ -314,6 +317,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = & tools\sysroot\llvm-mingw.ps1 | Select-Object -Last 1
           "KPP_CLANG=$root\bin\clang.exe" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+          # ThreadSanitizer's runtime for this toolchain (the build job's is Visual Studio's)
+          python compiler\tsan\build.py --clang "$root\bin\clang.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'compiler\tsan\build.py failed' }
 
       # (debug-info: each module the back end in kpp compiles is read both by kpp's reader of its IR and by
       # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/compile-speed.md,

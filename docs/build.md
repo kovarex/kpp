@@ -1690,7 +1690,8 @@ project files for an editor ("Project files for an IDE" above).
   `lib\clang\19\include\`, `lib\clang\19\lib\windows\libclang_rt.builtins-x86_64.a` and
   `libclang_rt.profile-x86_64.a` ("Profile guided optimization" above),
   `lib\clang\19\lib\darwin\libclang_rt.asan_osx_dynamic.dylib` (macOS arm64's AddressSanitizer, LLVM's own, not
-  llvm-mingw's), `lib\clang\19\lib\x86_64-unknown-linux-gnu\` (Linux's ThreadSanitizer and AddressSanitizer
+  llvm-mingw's), `lib\clang\19\lib\windows\libkpp_tsan-x86_64.a` and `kpp_tsan-x86_64.lib` (Windows'
+  ThreadSanitizer, kpp's own build, with `LICENSE-compiler-rt.txt`), `lib\clang\19\lib\x86_64-unknown-linux-gnu\` (Linux's ThreadSanitizer and AddressSanitizer
   runtimes, "Sanitizers" above), `x86_64-w64-mingw32\lib\` and `x86_64-w64-mingw32\share\mingw32\` (MinGW-w64's
   COPYING files). Also included: `LICENSE-llvm-mingw.txt` (the archive's LICENSE.TXT) and `NOTICE-toolchain.txt`,
   which gives each part's licence. The i686, armv7 and aarch64 trees, python, lldb, clangd and clang-tidy are left
@@ -1851,7 +1852,7 @@ game's source.
   every job.
 - **build:** kpp, once, with `compiler\build.cmd` through ccache (below) and with LLVM's libraries for the back end
   inside kpp, so with TPDE in it too (compile-speed.md, "The back end"), handed to the other Windows jobs as the
-  artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
+  artifact `kpp` (compiler\build\kpp.exe and, beside it, ThreadSanitizer's runtime for msvc; kept 3 days).
 - **run_tests:** two jobs, `compiler\tests\run_tests.cmd --full --part 1` and `--part 2`: part 2 is determinism,
   concurrency, generate, project and format ours, part 1 everything else. Each ends with its own line, as
   `run_tests: ALL PASSED (part 2/2: checks 4/4)`; without `--part` it runs both, as by hand. run_tests runs its checks

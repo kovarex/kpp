@@ -174,6 +174,15 @@ Copy-Item "$macRuntime\libclang_rt.asan_osx_dynamic.dylib" "$kpp\lib\clang\19\li
 $linuxRuntimes = & "$repository\tools\sysroot\llvm-linux.ps1" | Select-Object -Last 1
 New-Item -ItemType Directory -Force "$kpp\lib\clang\19\lib\x86_64-unknown-linux-gnu" | Out-Null
 Copy-Item "$linuxRuntimes\libclang_rt.*" "$kpp\lib\clang\19\lib\x86_64-unknown-linux-gnu"
+# Windows x86-64's ThreadSanitizer runtime, kpp's own (compiler\tsan: LLVM's core, which no clang has for Windows), a
+# library for each toolchain: Visual Studio's from compiler\build.cmd's build, as kpp.exe; the bundled one's built here,
+# by its clang.
+$threadRuntime = "$repository\compiler\build\lib\clang\19\lib\windows\kpp_tsan-x86_64.lib"
+if (-not (Test-Path $threadRuntime)) { throw "no $threadRuntime, which compiler\build.cmd makes when it finds Python" }
+Copy-Item $threadRuntime "$kpp\lib\clang\19\lib\windows"
+python "$repository\compiler\tsan\build.py" --clang "$llvmMingw\bin\clang.exe" --out "$kpp\lib\clang\19\lib\windows"
+if ($LASTEXITCODE -ne 0) { throw "compiler\tsan\build.py failed ($LASTEXITCODE)" }
+Copy-Item "$repository\compiler\third_party\tsan\LICENSE.TXT" "$kpp\LICENSE-compiler-rt.txt"
 CopyTree "$llvmMingw\x86_64-w64-mingw32\lib" "$kpp\x86_64-w64-mingw32\lib"
 CopyTree "$llvmMingw\x86_64-w64-mingw32\share\mingw32" "$kpp\x86_64-w64-mingw32\share\mingw32"
 Copy-Item "$llvmMingw\LICENSE.TXT" "$kpp\LICENSE-llvm-mingw.txt"
@@ -192,7 +201,10 @@ Some files are not llvm-mingw's: lib\clang\19\lib\darwin\libclang_rt.asan_osx_dy
 AddressSanitizer's runtime for macOS arm64, and lib\clang\19\lib\x86_64-unknown-linux-gnu\, ThreadSanitizer's
 and AddressSanitizer's runtimes for Linux x86-64, are LLVM 19.1.7's compiler-rt from LLVM's own macOS and
 Linux releases (https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7), unchanged: Apache-2.0
-WITH LLVM-exception, as kpp.
+WITH LLVM-exception, as kpp. lib\clang\19\lib\windows\libkpp_tsan-x86_64.a and kpp_tsan-x86_64.lib,
+ThreadSanitizer's runtime for Windows x86-64, are built from LLVM 19.1.7's compiler-rt with kpp's changes and
+kpp's own part (https://github.com/kovarex/kpp, compiler/third_party/tsan and compiler/tsan), under the same
+licence: LICENSE-compiler-rt.txt.
 "@ | Set-Content "$kpp\NOTICE-toolchain.txt"
 
 # FreeBSD 14.3's sysroot, so that `--target freebsd` builds as installed (kpp takes sysroots\NAME beside
@@ -322,6 +334,17 @@ try
   }
   if (-not (Get-ChildItem "$smoke\counts\*.profraw")) { throw 'the program built with --profile-generate wrote no counts' }
   Write-Output 'smoke test: built counting what it runs, and optimized for the counts'
+  # ThreadSanitizer: the package's runtime, a race reported with its functions and their lines, exit code 66.
+  $race = "$repository\compiler\tests\spec\kpp\sanitize_thread_data_race_is_reported.kpp"
+  $output = (& "$kpp\kpp.exe" --sanitize thread --exe "$smoke\race.exe" $race 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  if ($LASTEXITCODE -ne 0) { throw "the packaged kpp did not build a program with --sanitize thread:`n$output" }
+  $ErrorActionPreference = 'Continue' # (the report is on stderr)
+  $report = (& "$smoke\race.exe" 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -ne 66 -or $report -notmatch 'WARNING: ThreadSanitizer: data race' -or
+      $report -notmatch 'work.*sanitize_thread_data_race_is_reported\.kpp:\d+') { throw "the packaged kpp's --sanitize thread did not report a data race (exit $code):`n$report" }
+  Write-Output 'smoke test: --sanitize thread reported a data race with its functions and lines'
   # FreeBSD as installed: no --sysroot, the package's own (an ELF FreeBSD program; linked, not run).
   Set-Content "$smoke\freebsd.kpp" "int main()`n{`n  std::println(`"Hello from kpp`");`n  return 0;`n}"
   $output = (& "$kpp\kpp.exe" --target freebsd --exe "$smoke\freebsd.elf" "$smoke\freebsd.kpp" 2>&1 | ForEach-Object { "$_" }) -join "`n"
