@@ -1,0 +1,33 @@
+// spec: under `--sanitize thread` for Windows a wait that ends by its timeout, or by another of its handles, orders the thread after no one: what the thread that sets the event wrote before is a data race
+// target: windows (its handles)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
+extern "C" int SetEvent(void* event);
+extern "C" u32 WaitForMultipleObjects(u32 count, void* const* handles, int all, u32 milliseconds);
+
+void* never = CreateEventW(nullptr, 1, 0, nullptr);
+void* set = CreateEventW(nullptr, 1, 0, nullptr);
+void* before = CreateEventW(nullptr, 1, 1, nullptr);
+std::Atomic<bool> done;
+i32 value = 0;
+
+void work()
+{
+  value = 1;
+  SetEvent(set);
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  std::Thread thread(work);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  void* handles[2] = {before, set};
+  release_assert(WaitForMultipleObjects(1, &never, 0, 1) == 258);
+  release_assert(WaitForMultipleObjects(2, handles, 0, 1) == 0);
+  ++value;
+  thread.join();
+  return 0;
+}

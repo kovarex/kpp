@@ -20,6 +20,7 @@
 #include <windows.h>
 
 #include <errno.h>
+#include <process.h>
 
 extern "C" const IMAGE_DOS_HEADER __ImageBase;
 extern "C" ULONG _tls_index;
@@ -195,7 +196,7 @@ extern "C" __attribute__((disable_tail_calls)) DWORD WINAPI __tsan_thread_start_
   return arguments.start(arguments.parameter);
 }
 
-static void acquireThreadEnd(ThreadState* thr, HANDLE handle)
+void acquireThreadEnd(ThreadState* thr, void* handle)
 {
   const DWORD id = GetThreadId(handle); // (0 for what is no thread)
   if (id == 0)
@@ -209,21 +210,15 @@ static void acquireThreadEnd(ThreadState* thr, HANDLE handle)
   if (end->second.epoch == ctx->global_epoch)
     thr->clock.Acquire(end->second.clock);
 }
-}
 
-using namespace __tsan;
-
-extern "C"
-{
 // The runtime knows the thread before it runs: it starts suspended.
-SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start,
-                                                           void* parameter, DWORD flags, DWORD* id)
+template<typename Create>
+static ALWAYS_INLINE HANDLE createThread(ThreadState* thr, LPTHREAD_START_ROUTINE start, void* parameter, DWORD flags, DWORD* id, Create create)
 {
-  WrapperScope scope(GET_CALLER_PC());
   auto* arguments = static_cast<StartArguments*>(InternalAlloc(sizeof(StartArguments)));
   *arguments = {start, parameter, kInvalidTid};
   DWORD threadId = 0;
-  HANDLE thread = CreateThread(attributes, stackSize, __tsan_thread_start_func, arguments, flags | CREATE_SUSPENDED, &threadId);
+  HANDLE thread = create(arguments, &threadId);
   const DWORD error = GetLastError();
   if (!thread)
   {
@@ -242,7 +237,7 @@ SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* 
     }
   }
   // Detached to the runtime: its join is for one waiter, a handle has any number.
-  arguments->tid = ThreadCreate(scope.thr, StackTrace::GetCurrentPc(), 0, true);
+  arguments->tid = ThreadCreate(thr, StackTrace::GetCurrentPc(), 0, true);
   if (id)
     *id = threadId;
   if (!(flags & CREATE_SUSPENDED))
@@ -250,16 +245,36 @@ SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* 
   SetLastError(error);
   return thread;
 }
+}
 
-SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForSingleObject(HANDLE handle, DWORD milliseconds)
+using namespace __tsan;
+
+extern "C"
+{
+SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start,
+                                                           void* parameter, DWORD flags, DWORD* id)
 {
   WrapperScope scope(GET_CALLER_PC());
-  const DWORD result = WaitForSingleObject(handle, milliseconds);
-  const DWORD error = GetLastError();
-  if (result == WAIT_OBJECT_0)
-    acquireThreadEnd(scope.thr, handle);
-  SetLastError(error);
-  return result;
+  return createThread(scope.thr, start, parameter, flags, id, [&](StartArguments* arguments, DWORD* threadId)
+  {
+    return CreateThread(attributes, stackSize, __tsan_thread_start_func, arguments, flags | CREATE_SUSPENDED, threadId);
+  });
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE uintptr_t kpp_tsan__beginthreadex(void* attributes, unsigned stackSize, _beginthreadex_proc_type start,
+                                                                void* parameter, unsigned flags, unsigned* id)
+{
+  WrapperScope scope(GET_CALLER_PC());
+  DWORD threadId = 0;
+  HANDLE thread = createThread(scope.thr, reinterpret_cast<LPTHREAD_START_ROUTINE>(start), parameter, flags, &threadId,
+                               [&](StartArguments* arguments, DWORD* created)
+  {
+    return reinterpret_cast<HANDLE>(_beginthreadex(attributes, stackSize, reinterpret_cast<_beginthreadex_proc_type>(__tsan_thread_start_func),
+                                                   arguments, flags | CREATE_SUSPENDED, reinterpret_cast<unsigned*>(created)));
+  });
+  if (id && thread)
+    *id = threadId;
+  return reinterpret_cast<uintptr_t>(thread);
 }
 
 #ifdef _MSC_VER

@@ -39,7 +39,11 @@ build kpp/sanitize_thread_synchronized_is_clean  --sanitize thread for Windows i
 build kpp/sanitize_thread_thread_locals_are_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_use_of_a_freed_block_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_block_of_c_code_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_critical_section_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_errno_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_event_timeout_orders_nothing  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_handles_are_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pool_thread_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pool_thread_race_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_pool_work_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_write_after_atomic_notify_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR

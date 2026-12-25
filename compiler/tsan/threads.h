@@ -23,6 +23,9 @@ void attachMainThread();
 // Does what the threads that ended have left to do.
 void processEndedThreads();
 
+// After a wait for a handle: orders the thread after all of the thread the handle is of, if it is a thread's.
+void acquireThreadEnd(ThreadState* thr, void* handle);
+
 // The calling thread's state; a thread the runtime has not met, which kpp code did not start, becomes known here.
 inline ThreadState* currentThread()
 {

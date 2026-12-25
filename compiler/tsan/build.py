@@ -24,7 +24,7 @@ symbolizer_libbacktrace symbolizer_libcdep symbolizer_markup symbolizer_report s
 thread_registry unwind_win win'''
 SOURCES = ([LIB / 'tsan' / 'rtl' / f'tsan_{name}.cpp' for name in TSAN.split()] +
            [LIB / 'sanitizer_common' / f'sanitizer_{name}.cpp' for name in COMMON.split()] +
-           [HERE / name for name in ('heap.cpp', 'locks.cpp', 'shadow.cpp', 'symbols.cpp', 'threads.cpp', 'windows.cpp')])
+           [HERE / name for name in ('heap.cpp', 'locks.cpp', 'shadow.cpp', 'symbols.cpp', 'threads.cpp', 'waits.cpp', 'windows.cpp')])
 
 # -fms-extensions: LLVM's own flag for MinGW (__pragma, __declspec). -fno-builtin: internal_memset must not become a call
 # of memset. Static locals and pure virtual functions must not ask for a C++ runtime: a kpp program links none.

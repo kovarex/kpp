@@ -246,15 +246,18 @@ not by an LLVM pass), so kpp has its own.
   have a drive's colon). **What it does not see**, as nothing intercepts C functions in the running program:
   - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. (On Linux the C
     library's functions are intercepted, and so checked, whoever calls them.)
-  - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code
-    (`CreateThread`, `WaitForSingleObject` on a thread, the SRW locks and condition variables): a lock inside a C library,
-    an event, a semaphore, a critical section. Data that such a one alone guards is reported as a race.
-  - What caused the work of a thread kpp code did not start (a thread pool's): the thread is known from the first kpp
-    function it runs, and nothing orders it after the code that gave it the work.
+  - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code: threads
+    and the waits for them, SRW locks, critical sections, condition variables, events, semaphores, mutexes, one-time
+    initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted to a completion port. Data that
+    something else alone guards is reported as a race: a lock inside a C library or a DLL, overlapped I/O, a thread pool's
+    timers, waits and work objects, `MsgWaitForMultipleObjects`, a handle's duplicate (but a thread's).
+  - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from the
+    first kpp function it runs, and nothing orders it after other threads.
   - Heap blocks C code or a DLL gets or frees. One that kpp code wrote and C code freed leaves those writes behind: they
     can be reported as a race with what kpp code does to the next block C code gets there. (A block kpp code frees leaves
     nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and clears its
     shadow before the system gets it.)
+  - What a prebuilt library or a system DLL does is out of reach for good: suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
     itself: accesses there are not checked, and the program's end says how many there were.
 - Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit

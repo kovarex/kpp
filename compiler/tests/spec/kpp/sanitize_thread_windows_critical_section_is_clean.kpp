@@ -1,0 +1,65 @@
+// spec: under `--sanitize thread` for Windows a critical section, entered twice by one thread too, a condition variable that waits with it and a one-time initialization order the threads that use them: no report
+// target: windows (its critical sections)
+// kpp: --sanitize thread
+struct Section
+{
+  void* parts[5]; // a CRITICAL_SECTION
+};
+
+extern "C" void InitializeCriticalSection(Section* section);
+extern "C" void DeleteCriticalSection(Section* section);
+extern "C" void EnterCriticalSection(Section* section);
+extern "C" int TryEnterCriticalSection(Section* section);
+extern "C" void LeaveCriticalSection(Section* section);
+extern "C" int SleepConditionVariableCS(void** condition, Section* section, u32 milliseconds);
+extern "C" int InitOnceExecuteOnce(void** once, int (*initialize)(void** once, void* parameter, void** context), void* parameter, void** context);
+
+Section section;
+void* condition = nullptr;
+void* once = nullptr;
+i32 value = 0;
+i32 made = 0;
+
+int make([[maybe_unused]] void** once, [[maybe_unused]] void* parameter, [[maybe_unused]] void** context)
+{
+  ++made;
+  return 1;
+}
+
+void work()
+{
+  InitOnceExecuteOnce(&once, make, nullptr, nullptr);
+  release_assert(made == 1);
+  for (i32 i = 0; i < 100; ++i)
+  {
+    if (i % 2 == 0 || !TryEnterCriticalSection(&section))
+      EnterCriticalSection(&section);
+    EnterCriticalSection(&section);
+    ++value;
+    LeaveCriticalSection(&section);
+    ++value;
+    LeaveCriticalSection(&section);
+  }
+  std::win32::WakeAllConditionVariable(std::win32::conditionVariable(&condition));
+}
+
+int main()
+{
+  for (i32 round = 0; round < 3; ++round)
+  {
+    InitializeCriticalSection(&section);
+    EnterCriticalSection(&section);
+    value = 0;
+    LeaveCriticalSection(&section);
+    std::Thread first(work);
+    std::Thread second(work);
+    EnterCriticalSection(&section);
+    while (value != 400)
+      SleepConditionVariableCS(&condition, &section, 0xFFFFFFFFu);
+    LeaveCriticalSection(&section);
+    first.join();
+    second.join();
+    DeleteCriticalSection(&section);
+  }
+  return 0;
+}

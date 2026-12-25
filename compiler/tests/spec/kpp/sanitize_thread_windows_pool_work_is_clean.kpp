@@ -1,0 +1,50 @@
+// spec: under `--sanitize thread` for Windows work given to the system's thread pool, and a packet posted to a completion port, come after what the code that gave them did before: no report
+// target: windows (its thread pool)
+// kpp: --sanitize thread
+extern "C" int TrySubmitThreadpoolCallback(void (*callback)(void* instance, void* context), void* context, void* environment);
+extern "C" int QueueUserWorkItem(unsigned long (*callback)(void* context), void* context, u32 flags);
+extern "C" void* CreateIoCompletionPort(void* file, void* port, u64 key, u32 threads);
+extern "C" int PostQueuedCompletionStatus(void* port, u32 bytes, u64 key, void* overlapped);
+extern "C" int GetQueuedCompletionStatus(void* port, u32* bytes, u64* key, void** overlapped, u32 milliseconds);
+
+struct Job
+{
+  i32 value = 0;
+};
+
+void* port = CreateIoCompletionPort((void*)-1i64, nullptr, 0, 0);
+
+void work([[maybe_unused]] void* instance, void* context)
+{
+  Job* job = (Job*)context;
+  ++job->value;
+  release_assert(PostQueuedCompletionStatus(port, 0, 1, job) != 0);
+}
+
+unsigned long workItem(void* context)
+{
+  work(nullptr, context);
+  return 0;
+}
+
+int main()
+{
+  for (i32 i = 0; i < 100; ++i)
+  {
+    Job* job = new Job();
+    job->value = i;
+    release_assert(i % 2 == 0 ? TrySubmitThreadpoolCallback(work, job, nullptr) != 0 : QueueUserWorkItem(workItem, job, 0) != 0);
+  }
+  i32 sum = 0;
+  for (i32 i = 0; i < 100; ++i)
+  {
+    u32 bytes = 0;
+    u64 key = 0;
+    void* done = nullptr;
+    release_assert(GetQueuedCompletionStatus(port, &bytes, &key, &done, 0xFFFFFFFFu) != 0);
+    Job* job = (Job*)done;
+    sum += job->value;
+    delete job;
+  }
+  return sum == 5050 ? 0 : 1;
+}
