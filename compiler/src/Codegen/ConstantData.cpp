@@ -404,8 +404,10 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       // kpp/server_constant_pointer_to_a_data_member_follows_its_class_s_layout).
       if (globalLayouts)
         globalLayouts->push_back(types.stripRef(cls));
-      std::optional<uint64_t> offset = memberOffset(cls, v.target->decl, at);
-      return offset ? std::optional<std::string>(std::to_string(*offset)) : std::nullopt;
+      // (in the base that the pointer was made of, `constexpr i64 Both::* toY = &Base<i64>::y;`: another base may have the member too)
+      const Ty* in = v.target->owner && isClass(v.target->owner) ? types.stripRef(v.target->owner) : cls;
+      const std::optional<uint64_t> base = baseOffsetIn(cls, in, at), offset = memberOffset(base ? in : cls, v.target->decl, at);
+      return offset ? std::optional<std::string>(std::to_string(base.value_or(0) + *offset)) : std::nullopt;
     }
     case TyKind::Array:
     {

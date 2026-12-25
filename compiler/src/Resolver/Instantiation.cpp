@@ -983,6 +983,12 @@ auto GlobalScope::Impl::memberSubst(const Ty* t, Scope* foundIn, int depth) -> S
   return substFor(t);
 }
 
+auto GlobalScope::Impl::memberSubst(const Ty* t, Decl* member, Scope* foundIn, int depth) -> Subst
+{
+  const Ty* in = t && t->kind == TyKind::Class && !types.isDependent(t) ? memberInstance(t, member) : nullptr;
+  return in ? substFor(in) : memberSubst(t, foundIn, depth);
+}
+
 auto GlobalScope::Impl::usingDeclarationOf(Scope* cls, uint32_t symbol) -> UsingNameDecl*
 {
   if (symbol != UINT32_MAX)
@@ -2332,15 +2338,10 @@ auto GlobalScope::Impl::textPieceOf(const Expr* e, const Ty* given) -> TextPiece
   if (string && t->kind == TyKind::Class)
   {
     // Its own `void appendTo(String& out) const`, or a base's.
-    Subst subst;
-    std::vector<FunctionDecl*> members = constMembersNamed(t, appendTo, subst, 0);
-    std::vector<FunctionDecl*> constOnes;
-    for (FunctionDecl* f : members)
-      if ((f->flags & DF_Const) && !(f->flags & DF_Static))
-        constOnes.push_back(f);
+    MemberFunctions members = constMembersNamed(t, appendTo, 0);
+    members.filter([](const FunctionDecl* f) { return (f->flags & DF_Const) && !(f->flags & DF_Static); });
     bool ambiguous = false;
-    if (!constOnes.empty() && chooseAmong(constOnes, {types.lref(string)}, subst.empty() ? nullptr : &subst, types.lref(types.qualified(t, true, false)),
-                                          ambiguous) && !ambiguous)
+    if (chooseMember(members, {types.lref(string)}, types.lref(types.qualified(t, true, false)), ambiguous) && !ambiguous)
     {
       out.type = t;
       return thunk("appendMemberPiece");
@@ -2550,7 +2551,7 @@ auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const Deduc
   // (2.10), the copy before a constructor (2.11), and a constructor that is no template before one that is (2.12).
   if (a.f && b.f)
   {
-    const bool aMore = moreSpecialized(a.f, b.f, argTypes.size(), nullptr), bMore = moreSpecialized(b.f, a.f, argTypes.size(), nullptr);
+    const bool aMore = moreSpecialized(a.f, b.f, argTypes.size(), nullptr, nullptr), bMore = moreSpecialized(b.f, a.f, argTypes.size(), nullptr, nullptr);
     if (aMore != bMore)
       return aMore;
     const bool aNarrower = constraintsSubsume(a.f, b.f), bNarrower = constraintsSubsume(b.f, a.f);
@@ -3411,55 +3412,64 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       Lookup inner = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
       auto* u = static_cast<UsingNameDecl*>(d);
       const LocalStack ofDeclaration = namesAround(d);
+      const ParsedFile* file = d->file; // (its text, for an expression in the qualifier: `using Base<i32(sizeof(T))>::Node;`)
+      const TypeContext around{lexicalScopeOf(d), &ofDeclaration, ctx.subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
       auto asWritten = [&]
       {
         NamedType written{};
         written.kind = NodeKind::NamedType;
         written.name = u->name;
-        return convertType(&written, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
+        return convertType(&written, around, depth + 1);
       };
       // `using Packed = Bits<T, N>; using Packed::Value;` where the template Bits is only declared, or has no Value: the one of
       // the partial specialization that the instance's arguments pick. (Until 2026-12-23 a type unknown to every instance:
       // Blender's NormalizedIntVecBase.)
-      if (!inner.decl && !lastPart.hasTemplateArgs && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+      const bool ofClass = d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1;
+      if (!inner.decl && !lastPart.hasTemplateArgs && ofClass)
         return asWritten();
+      // `using typename Base<T>::Box;` in a class template, then `Box<i8>`: the member template of the class the qualifier
+      // names under the arguments of the instance it is named in, of the specialization they pick, with that class's
+      // arguments for its enclosing parameters and the written ones typed where it is named. Until 2026-12-14 the static
+      // lookup's, the primary's Box with its enclosing parameter unbound: the primary's in the instance whose base is a
+      // specialization with its own Box, silently, and "a local of unknown type" for a local of the type (spec
+      // templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick). So a member alias template, and
+      // in a class that is no template (`using Base<i64>::Box;`): until 2026-12-25 of an unknown type. So `using B::Box;` of a
+      // parameter B: until 2026-12-25 the type B, silently (`sizeof(Box<i8>)` was B's size).
+      const auto takesArguments = [](const Decl* named)
+      { return (named->kind == NodeKind::ClassDecl || named->kind == NodeKind::UsingAliasDecl) && !named->templateParams.empty(); };
+      const bool ofInstance = !inner.decl || inner.found == Found::Dependent; // (the class it names is known to an instance alone)
+      if (lastPart.hasTemplateArgs && ofClass && (ofInstance || takesArguments(inner.decl)))
+      {
+        NamedType qualifier{};
+        qualifier.kind = NodeKind::NamedType;
+        qualifier.token = u->token;
+        qualifier.name = u->name;
+        qualifier.name.parts.count -= 1;
+        const Ty* q = convertType(&qualifier, around, depth + 1);
+        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+        if (q && q->kind == TyKind::Class && q->decl && !types.isDependent(q))
+          if (const Ty* picked = resolveSpecialization(q, depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
+            if (Scope* inside = classScopeOf(picked))
+            {
+              Lookup member;
+              lookupMember(inside, lastPart.symbol, member, depth + 1);
+              lookupThroughBaseInstances(picked, lastPart.symbol, member, depth + 1);
+              if (member.decl && (takesArguments(member.decl) || member.decl->kind == NodeKind::UsingNameDecl)) // (`using Base<i64>::Box;` there)
+              {
+                Subst ms = memberSubst(picked, member.foundIn, depth + 1);
+                return typeOfTypeDecl(member.decl, member, lastPart, TypeContext{inside, nullptr, ms.empty() ? nullptr : &ms}, depth + 1,
+                                      writtenIn ? writtenIn : &ctx);
+              }
+            }
+        if (ofInstance)
+          return types.unknown();
+      }
       if (inner.decl && inner.decl != d)
       {
         // `using typename T::Kind;` in a class template that derives from its parameter: the type of T's class. (Until 2026-12-23
         // a type unknown to every instance, "the member kind has an unknown type".)
-        if (inner.found == Found::Dependent && !lastPart.hasTemplateArgs && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+        if (inner.found == Found::Dependent && !lastPart.hasTemplateArgs && ofClass)
           return asWritten();
-        // `using typename Base<T>::Box;` in a class template, then `Box<i8>`: the member template of the class the qualifier
-        // names under the arguments of the instance it is named in, of the specialization they pick, with that class's
-        // arguments for its enclosing parameters and the written ones typed where it is named. Until 2026-12-14 the static
-        // lookup's, the primary's Box with its enclosing parameter unbound: the primary's in the instance whose base is a
-        // specialization with its own Box, silently, and "a local of unknown type" for a local of the type (spec
-        // templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick).
-        if (lastPart.hasTemplateArgs && ctx.subst && inner.decl->kind == NodeKind::ClassDecl && !inner.decl->templateParams.empty() &&
-            d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
-        {
-          NamedType qualifier{};
-          qualifier.kind = NodeKind::NamedType;
-          qualifier.token = u->token;
-          qualifier.name = u->name;
-          qualifier.name.parts.count -= 1;
-          const Ty* q = convertType(&qualifier, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
-          q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-          if (q && q->kind == TyKind::Class && q->decl && !types.isDependent(q))
-            if (const Ty* picked = resolveSpecialization(q, depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
-              if (Scope* inside = classScopeOf(picked))
-              {
-                Lookup member;
-                lookupMember(inside, lastPart.symbol, member, depth + 1);
-                lookupThroughBaseInstances(picked, lastPart.symbol, member, depth + 1);
-                if (member.decl && member.decl->kind == NodeKind::ClassDecl && !member.decl->templateParams.empty())
-                {
-                  Subst ms = memberSubst(picked, member.foundIn, depth + 1);
-                  return typeOfTypeDecl(member.decl, member, lastPart, TypeContext{inside, nullptr, ms.empty() ? nullptr : &ms}, depth + 1,
-                                        writtenIn ? writtenIn : &ctx);
-                }
-              }
-        }
         // `using std::Vector;` then `Vector<int>`: the arguments written where it is named, typed there (the declaration's
         // own name has none: until 2026-11-16 "no constructor or deduction guide of Vector deduces its arguments from ()").
         if (lastPart.hasTemplateArgs)
@@ -3471,7 +3481,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         Decl* target = throughUsing(inner.decl, depth + 1); // (`using Super::Scope;` of a base's own `using Base::Scope;`)
         bool namesType = target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl || target->kind == NodeKind::UsingAliasDecl ||
                          (target->kind == NodeKind::VariableDecl && (target->flags & DF_Typedef));
-        if (namesType && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+        if (namesType && ofClass)
           return asWritten();
         return typeOfTypeDecl(inner.decl, inner, u->name.last(), TypeContext{lexicalScopeOf(d), &ofDeclaration, nullptr}, depth + 1);
       }
@@ -7319,7 +7329,7 @@ auto GlobalScope::Impl::specializesAnother(FunctionDecl* f, FunctionDecl* spec) 
     auto* g = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
     if (another || !g || g == f || g->templateParams.empty() || (g->flags & DF_Specialization) || !specializationMatches(g, spec, nullptr) || sameFunction(g, f))
       return;
-    another = moreSpecialized(g, f, count, nullptr) || (!moreSpecialized(f, g, count, nullptr) && moreConstrained(g, f, nullptr));
+    another = moreSpecialized(g, f, count, nullptr, nullptr) || (!moreSpecialized(f, g, count, nullptr, nullptr) && moreConstrained(g, f, nullptr, nullptr));
   });
   return another;
 }

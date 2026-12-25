@@ -105,12 +105,13 @@
   // The base classes (as instances, under p's arguments) whose constructors class def of type p
   // inherits with `using Vector2::Vector2;`, and those they inherit in turn.
   void inheritedConstructorSources(ClassDecl* def, const Ty* p, std::vector<const Ty*>& out, int depth, int level = 0);
-  // The base (an instance, under p's arguments) whose constructors class def of type p inherits by its using-declaration u
-  // (inheritsConstructors: `using Base::Base;`, `using BaseType::TFutureBase;` through an alias); null if no known class.
-  const Ty* inheritedConstructorBase(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth);
-  // Class p's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom): one naming
-  // that base, or a base that inherits them from it in turn; null if none (GlobalScope::inheritingDeclaration).
-  UsingNameDecl* inheritingDeclaration(const Ty* p, const Ty* declaring);
+  // Adds the base (an instance, under p's arguments) whose constructors class def of type p inherits by its using-declaration u
+  // (inheritsConstructors: `using Base::Base;`, `using BaseType::TFutureBase;` through an alias), each element's of a pack
+  // expansion (`using Base<Types>::Base...;`); false, with none added, where one is no known class.
+  bool inheritedConstructorBases(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth, std::vector<const Ty*>& out);
+  // The base of class p that a using-declaration of it names and that brings it the constructors of declaring (chooseConstructor's
+  // inheritedFrom): that one, or a base that inherits them from it in turn; null if none (GlobalScope::inheritingBase).
+  const Ty* inheritingBase(const Ty* p, const Ty* declaring);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none (GlobalScope::enumWithConstructors).
   EnumDecl* enumWithConstructors(const Ty* t);
@@ -665,15 +666,14 @@
   // constraint (-1) is subsumed by every one and subsumes only another none.
   bool subsumes(const NormalConstraint& pn, int pt, const NormalConstraint& qn, int qt);
 
-  // Whether a is more constrained than b ([temp.func.order] 6.2.2, [over.match.best] 2.6): their
-  // template parameters taken position by position, a's associated constraints subsume b's and not
-  // the other way. false when either's cannot be normalized, or their template parameter counts
-  // differ.
-  bool moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst);
+  // Whether a is more constrained than b ([temp.func.order] 6.2.2, [over.match.best] 2.6; ofA, ofB: the arguments of the class
+  // of each, as below): their template parameters taken position by position, a's associated constraints subsume b's and not
+  // the other way. false when either's cannot be normalized, or their template parameter counts differ.
+  bool moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB);
 
   // Whether a and b take the same parameter types, b's template parameters taken as a's position by
   // position (the condition under which constraints order two functions).
-  bool equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst);
+  bool equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB);
 
   // Of functions that have a target's type of `parameters` parameters, each with the arguments of its class's instance and its own
   // in subst, the one that the target chooses ([over.over] 4): none whose constraints do not hold, a template's instance only
@@ -708,7 +708,7 @@
   // (`reverse(T&)` over `reverse(T&&)`), then the more qualified one (`begin(const C&)` over
   // `begin(C&)`); equal otherwise, a template with no trailing pack beats one whose pack takes
   // no argument (`emplace(it, key)` over `emplace(it, key, values...)`).
-  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* classSubst);
+  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB);
 
   // Whether t names one of params, a template's parameters, that deduction binds (not one the first
   // `given` pairs of s, the class's and the explicit arguments, already bound; not under `T::x`).
@@ -858,7 +858,8 @@
   // chooseAmong's choice by type among candidates no one of which takes the arguments by position: the one that takes
   // them so (lastArgumentsByType), none, or ambiguous where several do.
   FunctionDecl* chooseByType(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst,
-                             const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit);
+                             const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit,
+                             const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex);
 
   // Why f is no candidate for a call with these arguments (classSubst: its class's), as chooseAmong leaves it out: their
   // count, "it takes 2 arguments"; for a plain function an argument its parameter does not take, "argument 1 (int32)
@@ -879,10 +880,10 @@
   // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
   // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
   // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen. afterDeduction, when given, is asked
-  // of a function template once the arguments have deduced its parameters: false leaves it out. beside, when given, adds
-  // candidates that no declaration among them gives, or removes some, before they are compared. userDefined false: no
-  // argument converts by a constructor or a conversion function ([over.best.ics] 4).
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction = nullptr, const std::function<void(std::vector<Candidate>&)>* beside = nullptr, bool userDefined = true);
+  // of a function template, by its index, once the arguments have deduced its parameters: false leaves it out. beside, when
+  // given, adds candidates that no declaration among them gives, or removes some, before they are compared. userDefined
+  // false: no argument converts by a constructor or a conversion function ([over.best.ics] 4).
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(size_t, Subst&)>* afterDeduction = nullptr, const std::function<void(std::vector<Candidate>&)>* beside = nullptr, bool userDefined = true);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a

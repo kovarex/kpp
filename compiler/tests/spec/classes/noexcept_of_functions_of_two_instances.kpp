@@ -1,0 +1,35 @@
+// spec: noexcept of a call asks the member function of the instance that is called, of a class with two instances of a class template for its bases, one that a using-declaration or a qualifier names among them
+// factorio: none; until 2026-12-25 it was false for every one of them, without a word
+// What Base<i32>'s functions may throw, Base<i64>'s may not.
+template<typename T>
+struct Base
+{
+  i32 size() const noexcept(sizeof(T) == 8) { return i32(sizeof(T)); }
+  static i32 of() noexcept(sizeof(T) == 8) { return i32(sizeof(T)); }
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::size;
+  using Base<i64>::of;
+
+  bool first() const { return noexcept(this.Base<i32>::size()); }
+  bool second() const { return noexcept(this.size()); }
+};
+
+template<typename B>
+bool sizeOf(const B& both)
+{
+  return noexcept(both.size());
+}
+
+i32 main()
+{
+  Both both;
+  std::println(noexcept(both.size()), " ", noexcept((&both)->size()), " ", noexcept(both.of()), " ", noexcept(Both::of()), " ",
+               noexcept(both.Both::size()));
+  std::println(noexcept(both.Base<i32>::size()), " ", noexcept(both.Base<i64>::size()), " ", noexcept(both.Base<i32>::of()),
+               " ", noexcept(both.Base<i64>::of()));
+  std::println(both.first(), " ", both.second(), " ", sizeOf(both));
+  return 0;
+}

@@ -644,15 +644,19 @@ auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, con
   emittingShared = false;
 }
 
-auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes, Node* at) -> const Ty*
+auto codegen::Emitter::friendOfTemplate(FunctionDecl* f) -> bool
 {
   if (!(f->flags & DF_Friend) || !(f->flags & DF_Static))
-    return nullptr;
-  Decl* owner = global.owningClass(f);
-  bool templated = false; // (its class's, or a class around it: `Union<T>::Point`'s friend)
-  for (Decl* o = owner; o && (o->kind == NodeKind::ClassDecl || o->kind == NodeKind::EnumDecl); o = o->parent)
-    templated = templated || !o->templateParams.empty();
-  if (!owner || !templated)
+    return false;
+  for (Decl* o = global.owningClass(f); o && (o->kind == NodeKind::ClassDecl || o->kind == NodeKind::EnumDecl); o = o->parent)
+    if (!o->templateParams.empty())
+      return true; // (its class's, or a class around it: `Union<T>::Point`'s friend)
+  return false;
+}
+
+auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes, Node* at) -> const Ty*
+{
+  if (!friendOfTemplate(f))
     return nullptr;
   const Ty* cls = global.hiddenFriendClass(f, argTypes);
   if (!cls)

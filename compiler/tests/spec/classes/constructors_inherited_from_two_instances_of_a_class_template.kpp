@@ -1,0 +1,83 @@
+// spec: `using Base<i32>::Base; using Base<i64>::Base;` inherits the constructors of both, and an object is made by the one that overload resolution chooses among all of them: that base by it, the other by its default constructor ([class.inhctor.init])
+// factorio: none; until 2026-12-25 every one of them made the first base, without a word
+template<typename T> struct Base
+{
+  Base() = default;
+  implicit Base(T value) : size(i32(sizeof(value))) {}
+  Base(T value, i32 more) : size(i32(sizeof(value)) * 100 + more) {}
+
+  template<typename U> Base(U* from, T value) : size(i32(sizeof(U)) * 1000 + i32(sizeof(value))) { (void)from; }
+
+  i32 size = 0;
+};
+
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+};
+
+struct Reversed : Base<i8>, Base<i64>
+{
+  using Base<i64>::Base;
+  using Base<i8>::Base;
+};
+
+struct Deeper : Both
+{
+  using Both::Both;
+};
+
+struct Holder
+{
+  Holder() : both(i64(4), 7) {}
+
+  Both both;
+};
+
+struct Heir : Both
+{
+  Heir() : Both(i64(4), 8) {}
+};
+
+void show(const Base<i8>& narrow, const Base<i64>& wide) { std::print(narrow.size, " ", wide.size, "|"); }
+template<typename B> void show(const B& b) { show(static_cast<const Base<i8>&>(b), static_cast<const Base<i64>&>(b)); }
+void take(const Both& both) { show(both); }
+Both give() { return i64(3); }
+
+template<typename B> void construct()
+{
+  show(B(i8(1)));
+  show(B(i64(1)));
+  B narrow(i8(1), 5);
+  show(narrow);
+  B wide(i64(1), 6);
+  show(wide);
+  i16 from = 0;
+  show(B(&from, i8(2)));
+  show(B(&from, i64(2)));
+  B copied = i64(3);
+  show(copied);
+  B braced{i64(3)};
+  show(braced);
+  B* made = new B(i64(4), 7);
+  show(*made);
+  delete made;
+  B list[2] = {i8(4), i64(4)};
+  show(list[0]);
+  show(list[1]);
+  std::println();
+}
+
+i32 main()
+{
+  construct<Both>();
+  construct<Reversed>();
+  construct<Deeper>();
+  take(i64(3));
+  show(give());
+  show(Holder().both);
+  show(Heir());
+  std::println();
+  return 0;
+}

@@ -1,0 +1,557 @@
+// spec: a compile server's builds after edits of a class template that a class and a pack of bases have two instances of, whose constructors and operators using-declarations bring in, are what builds from scratch give, in the program, in constants and in what the traits answer: a constructor's body, an operator's, a further parameter, a constrained template, a constructor of the class's own
+// factorio: none; until 2026-12-25 the first build's `Both(i64(4))` built Base<i8>, silently
+// steps: any
+//--- step: both instances
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 100 8 8009 902 true
+// expect: constant 100 8 8009 902 true
+// expect: answers true false true false
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(T value) : value(value), size(i32(sizeof(value))) {}
+  i32 operator()(T a) const { return i32(sizeof(a)) + i32(a); }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: the constructor's body
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 200 9 9009 902 true
+// expect: constant 200 9 9009 902 true
+// expect: answers true false true false
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(T value) : value(value), size(i32(sizeof(value)) + 1) {}
+  i32 operator()(T a) const { return i32(sizeof(a)) + i32(a); }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: the call operator's body
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 200 9 9017 1703 true
+// expect: constant 200 9 9017 1703 true
+// expect: answers true false true false
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(T value) : value(value), size(i32(sizeof(value)) + 1) {}
+  i32 operator()(T a) const { return i32(sizeof(a)) * 2 + i32(a); }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: a further parameter with a default, of both
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 400 11 11014 1407 true
+// expect: constant 400 11 11014 1407 true
+// expect: answers true true true true
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(T value, i32 more = 3) : value(value), size(i32(sizeof(value)) + more) {}
+  i32 operator()(T a, i32 b = 5) const { return i32(sizeof(a)) + i32(a) + b; }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: a constrained constructor template
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 300 10 10014 1407 false
+// expect: constant 300 10 10014 1407 false
+// expect: answers true false true true
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  template<typename U> Base(U value) requires (sizeof(U) == sizeof(T)) : value(T(value)), size(i32(sizeof(value)) + 2) {}
+  i32 operator()(T a, i32 b = 5) const { return i32(sizeof(a)) + i32(a) + b; }
+  bool operator==(T other) const { return sizeof(other) == 1 || other + 1 == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: a constructor of its own that takes an i64
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 300 900 10009 902 false
+// expect: constant 300 900 10009 902 false
+// expect: answers true false true false
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+
+  Both(i64 own) { this.Base<i64>::size = i32(own) + 896; }
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  template<typename U> Base(U value) requires (sizeof(U) == sizeof(T)) : value(T(value)), size(i32(sizeof(value)) + 2) {}
+  i32 operator()(T a) const { return i32(sizeof(a)) + i32(a); }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};
+
+//--- step: the first again
+i32 main()
+{
+  std::println("program ", narrow(), " ", wide(), " ", packed(), " ", called(), " ", equal());
+  std::println("constant ", NARROW, " ", WIDE, " ", PACKED, " ", CALLED, " ", EQUAL);
+  std::println("answers ", std::isConstructible<Both, i64>, " ", std::isConstructible<Both, i64, i32>, " ", std::isInvocable<const Both&, i64>, " ",
+               std::isInvocable<const Both&, i64, i32>);
+  return 0;
+}
+// expect: program 100 8 8009 902 true
+// expect: constant 100 8 8009 902 true
+// expect: answers true false true false
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+  using Base<i8>::operator();
+  using Base<i64>::operator();
+  using Base<i8>::operator==;
+  using Base<i64>::operator==;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+  using Base<T>::operator()...;
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 100 + wide.size; }
+
+i32 narrow()
+{
+  Both both(i8(4));
+  return sizes(both, both);
+}
+
+i32 wide()
+{
+  Both both(i64(4));
+  return sizes(both, both);
+}
+
+i32 packed()
+{
+  Pack<i8, i64> pack = Pack<i8, i64>(i64(4));
+  return sizes(pack, pack) * 1'000 + pack(i64(1));
+}
+
+i32 called()
+{
+  const Both both(i8(4));
+  return both(i64(1)) * 100 + both(i8(1));
+}
+
+bool equal()
+{
+  const Both both(i64(4));
+  return both == i64(4);
+}
+
+constexpr i32 NARROW = narrow();
+constexpr i32 WIDE = wide();
+constexpr i32 PACKED = packed();
+constexpr i32 CALLED = called();
+constexpr bool EQUAL = equal();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(T value) : value(value), size(i32(sizeof(value))) {}
+  i32 operator()(T a) const { return i32(sizeof(a)) + i32(a); }
+  bool operator==(T other) const { return other == this.value; }
+
+  T value = T(0);
+  i32 size = 0;
+};

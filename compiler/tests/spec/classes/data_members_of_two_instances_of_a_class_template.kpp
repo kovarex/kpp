@@ -1,0 +1,118 @@
+// spec: `using Base<i64>::value;` in a class that has two instances of the class template for its bases names that instance's data member, whichever base is the first: read, written, a bit field, an array, a class's object, a member of an anonymous union, in the class's own code, a derived class's, a template's and a lambda's
+// factorio: none; until 2026-12-25 it was the first base's, without a word: `both.value = 5000000000` wrote Base<i32>'s value (705032704)
+template<typename T>
+struct Part
+{
+  T held = T(sizeof(T));
+
+  i32 size() const { return i32(sizeof(T)) * 3; }
+};
+
+template<typename T>
+struct Base
+{
+  T value = T(sizeof(T));
+  i32 width = i32(sizeof(T)) * 10;
+  T items[2] = {T(sizeof(T)), T(7)};
+  u32 bits : sizeof(T) = 3;
+  Part<T> part;
+
+  union
+  {
+    T whole = T(sizeof(T));
+    u8 bytes[8];
+  };
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::width;
+  using Base<i64>::items;
+  using Base<i64>::bits;
+  using Base<i64>::part;
+  using Base<i64>::whole;
+
+  i64 twice = this.value * 2;
+
+  i64 own() const { return this.value + this.width; }
+  auto reader() { return [&this] { return this.value; }; }
+};
+
+// The other one of the two, though it is the second base here.
+struct Reversed : Base<i64>, Base<i32>
+{
+  using Base<i32>::value;
+  using Base<i32>::width;
+  using Base<i32>::items;
+  using Base<i32>::bits;
+  using Base<i32>::part;
+  using Base<i32>::whole;
+};
+
+struct Deeper : Both
+{
+};
+
+// A base that a parameter names.
+template<typename T>
+struct Of : Base<i32>, Base<T>
+{
+  using Base<T>::value;
+  using Base<T>::width;
+  using Base<T>::items;
+  using Base<T>::bits;
+  using Base<T>::part;
+  using Base<T>::whole;
+
+  T own() const { return this.value + this.width; }
+};
+
+template<typename B>
+void show(const B& both)
+{
+  std::print(both.value, " ", both.width, " ", both.items[0], " ", both.items[1], " ", both.bits, " ", both.part.held, " ",
+             both.part.size(), " ", both.whole);
+}
+
+template<typename B, typename Value>
+void write(B& both, Value value)
+{
+  both.value = value;
+  ++both.width;
+  both.items[1] = value;
+  both.bits = 9;
+  both.bits += 10;
+  both.part.held = value;
+  both.whole = value;
+}
+
+template<typename B, typename Value>
+void use(Value value)
+{
+  B both;
+  show(both);
+  std::print("|");
+  write(both, value);
+  show(both);
+  std::print("|");
+  show<Base<i32>>(both);
+  std::print("|");
+  show<Base<i64>>(both);
+  std::println("|", sizeof(both.value), " ", sizeof(both.items), " ", sizeof(both.whole));
+}
+
+i32 main()
+{
+  use<Both>(i64(5000000000));
+  use<Reversed>(i32(5));
+  use<Deeper>(i64(5000000000));
+  use<Of<i64>>(i64(5000000000));
+
+  Both both;
+  std::println(both.twice, " ", both.own(), " ", both.reader()(), " ", Of<i64>().own());
+  // (an anonymous union's, named through its base)
+  both.Base<i64>::whole = 5000000000;
+  std::println(both.whole, " ", both.Base<i32>::whole, " ", both.Base<i64>::whole);
+  return 0;
+}

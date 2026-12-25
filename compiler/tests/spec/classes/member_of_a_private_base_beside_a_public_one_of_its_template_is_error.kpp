@@ -1,0 +1,34 @@
+// spec: a member of a private base is refused beside a public base that is another instance of the same class template, and the error names the base by its instance
+// factorio: none; until 2026-12-25 the member of the public base was refused too where the private one came first, and the error called Base<i32> `PrivateFirst::super`
+// error: member_of_a_private_base_beside_a_public_one_of_its_template_is_error.kpp:22: error: Base::value is a member of a base of PrivateFirst that is not accessible, named in the function valueOfPrivate
+// error: member_of_a_private_base_beside_a_public_one_of_its_template_is_error.kpp:23: error: Base::value is a member of a base of PrivateLast that is not accessible, named in the function valueOfPrivate
+// error: member_of_a_private_base_beside_a_public_one_of_its_template_is_error.kpp:24: error: Base::size is a member of a base of PrivateFirst that is not accessible, named in the function sizeOfPrivate
+// error: member_of_a_private_base_beside_a_public_one_of_its_template_is_error.kpp:25: error: Base<int32> is a base of PrivateLast that is not accessible, converted to in the function toPrivate
+template<typename T>
+class Base
+{
+public:
+  i32 size() const { return i32(sizeof(T)); }
+
+  T value = T(sizeof(T));
+};
+
+class PrivateFirst : Base<i32>, public Base<i64> {};
+
+class PrivateLast : public Base<i64>, Base<i32> {};
+
+i64 ofPublic(PrivateFirst& both) { return both.Base<i64>::value + both.Base<i64>::size(); }
+i64 ofPublic(PrivateLast& both) { return both.Base<i64>::value + both.Base<i64>::size(); }
+i32 valueOfPrivate(PrivateFirst& both) { return both.Base<i32>::value; }
+i32 valueOfPrivate(PrivateLast& both) { return both.Base<i32>::value; }
+i32 sizeOfPrivate(PrivateFirst& both) { return both.Base<i32>::size(); }
+Base<i32>& toPrivate(PrivateLast& both) { return both; }
+
+i32 main()
+{
+  PrivateFirst first;
+  PrivateLast last;
+  std::println(ofPublic(first), ofPublic(last), valueOfPrivate(first), valueOfPrivate(last), sizeOfPrivate(first),
+               toPrivate(last).value);
+  return 0;
+}

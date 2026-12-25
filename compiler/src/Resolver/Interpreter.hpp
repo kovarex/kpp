@@ -523,7 +523,7 @@
   // The candidates a class offers for a member function or operator named symbol, its own or a
   // base's, and the arguments of the class they are found in for an object of type t.
   // templates: member function templates too (their own parameters the caller's to bind).
-  std::vector<FunctionDecl*> constMembersNamed(const Ty* t, uint32_t symbol, Subst& subst, int depth, bool templates = false);
+  MemberFunctions constMembersNamed(const Ty* t, uint32_t symbol, int depth, bool templates = false);
 
   // The free functions named symbol that an operator on operands of these types finds: visible from ctx's scope and the
   // arguments' classes' namespaces, and friends, the hidden ones among them.
@@ -924,6 +924,9 @@
   std::optional<ConstPath> constFieldPath(const Ty* t, Decl* field, int depth);
   // The path from an object of class t to the data member a pointer to member names, in its part of the class the pointer names it of.
   std::optional<ConstPath> constFieldPath(const Ty* t, const ConstTarget& member);
+  // constFieldPath to the field that its name in an object of class t is: where two bases of t have one, instances of its class
+  // template, the one that a using-declaration names (memberInstance); t is then that instance and through ends with the path to it.
+  std::optional<ConstPath> constNamedField(const Ty*& t, Decl* field, ConstPath& through);
 
   // The value at path inside v, or nullopt when a part on the way is no object or is unset.
   std::optional<ConstValue> constPart(const ConstValue& v, const ConstPath& path);

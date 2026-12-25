@@ -1,0 +1,91 @@
+// spec: a constant reads and writes the data member, the static member and the variable template of the instance that a using-declaration names, of a class with two instances of a class template for its bases
+// factorio: none; until 2026-12-25 each of these was no constant
+template<typename T>
+struct Base
+{
+  T value = T(sizeof(T));
+  T items[2] = {T(sizeof(T)), T(7)};
+  u32 bits : sizeof(T) = 3;
+  static constexpr i32 SIZE = i32(sizeof(T)) * 100;
+  template<typename U>
+  static constexpr i32 PAIR = i32(sizeof(T) * 100 + sizeof(U));
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::items;
+  using Base<i64>::bits;
+  using Base<i64>::SIZE;
+  using Base<i64>::PAIR;
+
+  i64 twice = this.value * 2;
+
+  i64 own() const { return this.value; }
+};
+
+struct Deeper : Both
+{
+};
+
+template<typename T>
+struct Of : Base<i32>, Base<T>
+{
+  using Base<T>::value;
+  using Base<T>::items;
+  using Base<T>::bits;
+  using Base<T>::SIZE;
+  using Base<T>::PAIR;
+
+  T own() const { return this.value; }
+};
+
+template<typename B>
+constexpr B written()
+{
+  B both;
+  both.value = 5000000000;
+  both.items[1] = 6000000000;
+  both.bits = 9;
+  both.bits += 10;
+  ++both.items[0];
+  return both;
+}
+
+template<typename B>
+constexpr i64 throughPointer()
+{
+  B both;
+  auto toValue = &B::value;
+  both.*toValue = 7;
+  B* pointer = &both;
+  i64* value = &pointer->value;
+  *value += 1;
+  return both.value * 100 + both.Base<i32>::value;
+}
+
+template<typename B>
+void show()
+{
+  constexpr B MADE;
+  constexpr B WRITTEN = written<B>();
+  constexpr i64 VALUE = WRITTEN.value;
+  constexpr i64 OTHER = WRITTEN.Base<i32>::value;
+  constexpr i64 MEMBER = WRITTEN.*(&B::value);
+  std::print(MADE.value, " ", MADE.items[0], " ", MADE.bits, "|", VALUE, " ", OTHER, " ", MEMBER, " ", WRITTEN.items[0], " ",
+             WRITTEN.items[1], " ", WRITTEN.bits, " ", WRITTEN.own());
+  constexpr i64 POINTER = throughPointer<B>();
+  std::println("|", POINTER, " ", sizeof(i8[B::SIZE]));
+}
+
+static_assert(Both().value == 8 && Both().twice == 16 && Both().items[0] == 8 && Both().Base<i32>::value == 4);
+static_assert(written<Both>().value == 5000000000 && written<Both>().Base<i32>::value == 4 && written<Both>().bits == 19);
+static_assert(Both::SIZE == 800 && Both::PAIR<i16> == 802 && Deeper::SIZE == 800 && Of<i64>::SIZE == 800);
+
+i32 main()
+{
+  show<Both>();
+  show<Deeper>();
+  show<Of<i64>>();
+  return 0;
+}

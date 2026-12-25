@@ -1,0 +1,78 @@
+// spec: a using-declaration whose base is named by a value that only the instance's arguments give, `using Base<i32(sizeof(T))>::value;` or through an alias of `Base<Size<T>::VALUE>`, brings in that base's constructors, types, functions, operators, static and data members, beside another instance of the template as the first base, in a constant too
+// factorio: none; until 2026-12-25 the data member and the static one were the first base's, without a word (4 and 400 for 8 and 800); a function, an operator and a type were refused
+template<typename T> struct Size
+{
+  static constexpr i32 VALUE = i32(sizeof(T));
+};
+
+template<i32 N> struct Room
+{
+  i8 bytes[N];
+};
+
+template<i32 N> struct Base
+{
+  Base() = default;
+  implicit Base(Room<N>) : value(N * 10) {}
+
+  struct Node
+  {
+    i32 held = N;
+  };
+
+  i32 size() const { return N; }
+  bool operator==(Room<N>) const { return N == 8; }
+  static i32 twice() { return N * 2; }
+
+  static constexpr i32 SHARED = N * 100;
+  i32 value = N;
+};
+
+template<typename T> struct Written : Base<4>, Base<i32(sizeof(T))>
+{
+  using Base<i32(sizeof(T))>::Base;
+  using typename Base<i32(sizeof(T))>::Node;
+  using Base<i32(sizeof(T))>::size;
+  using Base<i32(sizeof(T))>::operator==;
+  using Base<i32(sizeof(T))>::twice;
+  using Base<i32(sizeof(T))>::SHARED;
+  using Base<i32(sizeof(T))>::value;
+};
+
+template<typename T> struct Named : Base<4>, Base<Size<T>::VALUE>
+{
+  using Super = Base<Size<T>::VALUE>;
+  using Super::Super;
+  using typename Super::Node;
+  using Super::size;
+  using Super::operator==;
+  using Super::twice;
+  using Super::SHARED;
+  using Super::value;
+};
+
+template<typename B> i32 inTemplate(B both)
+{
+  typename B::Node node;
+  return both.value + both.size() * 10 + B::twice() * 100 + B::SHARED * 1000 + node.held * 10000000;
+}
+
+template<typename B> void show(B both)
+{
+  typename B::Node node;
+  std::println(both.value, " ", both.size(), " ", both == Room<8>(), " ", B::twice(), " ", B::SHARED, " ", node.held);
+  std::println(inTemplate(both));
+}
+
+i32 main()
+{
+  Written<i64> written{Room<8>()};
+  Named<i64> named = Room<8>();
+  Written<i64>::Node node;
+  constexpr i32 read = Written<i64>().value + Named<i64>().size() + Written<i64>::SHARED + Named<i64>::twice();
+  std::println(written.value, " ", written.size(), " ", written == Room<8>(), " ", Written<i64>::SHARED, " ", node.held);
+  std::println(read);
+  show(written);
+  show(named);
+  return 0;
+}

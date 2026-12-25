@@ -1,0 +1,34 @@
+// spec: a data member and a function of a base that a class has twice are ambiguous, though a using-declaration names them through one of the two ([class.member.lookup], [class.access.base])
+// factorio: none; until 2026-12-25 the first one's was read and called, without a word
+// error: member_of_a_base_that_a_class_has_twice_is_error.kpp:27: error: the conversion of const Both to its base Root is ambiguous: it has that base more than once (in main())
+// error: member_of_a_base_that_a_class_has_twice_is_error.kpp:27: error: the conversion of const Both to its base Root is ambiguous: it has that base more than once (in readX(const Both&))
+// error: member_of_a_base_that_a_class_has_twice_is_error.kpp:28: error: the conversion of Both to its base Root is ambiguous: it has that base more than once (in readSize(const Both&))
+struct Root
+{
+  i32 x = 1;
+
+  i32 size() const { return this.x; }
+  static i32 count() { return 3; }
+};
+
+template<typename T>
+struct Base : Root
+{
+};
+
+// The using-declarations name Root's members, and Both has two Roots.
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::x;
+  using Base<i64>::size;
+  using Base<i64>::count;
+};
+
+i32 readX(const Both& both) { return both.x; }
+i32 readSize(const Both& both) { return both.size(); }
+
+i32 main()
+{
+  Both both;
+  return readX(both) + readSize(both) + both.count() == 5 ? 0 : 1;
+}

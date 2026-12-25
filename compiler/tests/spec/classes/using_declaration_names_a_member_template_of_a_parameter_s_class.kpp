@@ -1,0 +1,65 @@
+// spec: `using B::Pair;` in a class template that derives from its parameter B: `Pair<i8>` is the member class template's instance, or the member alias template's, of the class that B is
+// factorio: none; until 2026-12-25 `Pair<i8>` was the type B itself, without a word where only its size was asked: `sizeof(From<Base<i64>>::Pair<i8>)` 28 for 16
+template<typename T>
+struct Holder
+{
+  T held = T(sizeof(T));
+};
+
+template<typename T>
+struct Base
+{
+  i32 pad[7];
+
+  template<typename U>
+  struct Pair
+  {
+    U first = U(1);
+    T second = T(2);
+  };
+
+  template<typename U>
+  using Other = Holder<T>;
+
+  template<typename U>
+  using List = std::Array<U, sizeof(T)>;
+};
+
+struct Middle : Base<i16>
+{
+  using Base<i16>::Pair;
+};
+
+template<typename B>
+struct From : B
+{
+  using B::Pair;
+  using B::Other;
+  using B::List;
+
+  Pair<i8> made;
+
+  i32 size() const { return i32(sizeof(Other<i8>)); }
+};
+
+template<typename B>
+void use()
+{
+  typename From<B>::template Pair<i32> pair;
+  typename From<B>::template Other<i8> other;
+  std::println(pair.first, " ", pair.second, " ", sizeof(pair), " ", other.held, " ", sizeof(other), " ",
+               sizeof(From<B>::template List<i8>));
+}
+
+i32 main()
+{
+  std::println(sizeof(From<Base<i64>>::Pair<i8>), " ", sizeof(From<Base<i64>>::Other<i8>), " ",
+               sizeof(From<Base<i64>>::List<i32>));
+  From<Base<i64>>::Pair<i8> pair;
+  From<Middle>::Pair<i64> middle;
+  std::println(pair.first, " ", pair.second, " ", middle.first, " ", sizeof(middle), " ", sizeof(From<Middle>::Other<i8>));
+  std::println(From<Base<i64>>().made.second, " ", From<Base<i64>>().size(), " ", From<Middle>().size());
+  use<Base<i64>>();
+  use<Middle>();
+  return 0;
+}

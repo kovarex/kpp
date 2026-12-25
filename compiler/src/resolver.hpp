@@ -1533,10 +1533,12 @@ public:
   // whether two took it as well (null then); element, when given: the chosen one's E, as the elements deduce a template's.
   FunctionDecl* chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr,
                                       const Ty** element = nullptr);
-  // Class classType's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom):
-  // one naming that base (`using Base::Base;`, through an alias `using BaseType::TFutureBase;`), or a base inheriting them
-  // from it in turn (`using D::D;` for a constructor D inherits from B); null if none.
-  UsingNameDecl* inheritingDeclaration(const Ty* classType, const Ty* declaring);
+  // The base of class classType that a using-declaration of it names and that brings it the constructors of declaring
+  // (chooseConstructor's inheritedFrom): that one (`using Base::Base;`, through an alias `using BaseType::TFutureBase;`), or a
+  // base inheriting them from it in turn (`using D::D;` for a constructor D inherits from B); null if none.
+  const Ty* inheritingBase(const Ty* classType, const Ty* declaring);
+  // Adds every base whose constructors a using-declaration of class classType names; false where one is no known class.
+  bool inheritedConstructorBases(const Ty* classType, std::vector<const Ty*>& out);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none. Its values are made by them as a class's objects are: one without an
   // initializer (a local, a member, an element, `E()`, `E{}`) by its default constructor; `E(x)` of one number or
@@ -1591,6 +1593,32 @@ public:
   // argument types (an instance of a class template: its arguments are the function's); null for
   // any other function, or when two instances of its class are among the arguments.
   const Ty* hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes);
+  // The class that declares member function f, which the checker chose for an operator of an object of class t: t or one of its
+  // bases. Of two instances of one class template among them (`struct Both : Base<i32>, Base<i64>` with a using-declaration of
+  // each one's operator==) the one whose function the arguments' types and the object choose, as the walk ranked them. Null
+  // where t has none, or they choose neither.
+  const Ty* memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object);
+  // The class whose member, a data member or an enumerator, its name in class t is: t or one of its bases. Of two instances of
+  // one class template among them the one that a using-declaration names (`using Base<i64>::value;`), else the first.
+  const Ty* memberInstance(const Ty* t, const Decl* member);
+  // The usual deallocation function that a delete of an object of class t calls ([expr.delete] 10): of its class's own operator
+  // delete, or the bases' that its lookup finds, a using-declaration's among them. overAligned: whether t is aligned to more than
+  // new gives by itself, so that the forms with a std::align_val_t go first.
+  struct Deallocation
+  {
+    FunctionDecl* function = nullptr; // (null: the lookup finds none, or none of the usual form)
+    const Ty* in = nullptr;           // the class that declares it
+    bool sized = false;               // it takes the block's size
+    bool aligned = false;             // it takes the block's alignment
+    bool declared = false;            // the lookup finds an operator delete
+    bool ambiguous = false;           // two classes' that take the same: function is one of them
+  };
+  Deallocation usualDeallocation(const Ty* t, bool overAligned);
+  // The member function of the name that named, a using-declaration in class t, brings in which an operator of an object of t
+  // runs, those that t declares itself among the candidates, and in in the class that declares it (a closure's call operator:
+  // the closure). templates: whether function templates are candidates.
+  FunctionDecl* chooseMember(const Ty* t, const UsingNameDecl* named, const std::vector<const Ty*>& argTypes, const Ty* object, bool templates,
+                             const Ty*& in);
   // What a class operand converts to for a built-in operator when no operator function takes it
   // (`area < smallBlueprintAreaSize` with a Const<float>): the result type of its one non-explicit
   // conversion operator to a non-class type, its own or inherited; null when it has none or

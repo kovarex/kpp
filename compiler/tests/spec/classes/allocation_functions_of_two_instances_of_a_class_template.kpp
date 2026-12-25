@@ -1,0 +1,46 @@
+// spec: a new-expression chooses among the operator new of two bases that are instances of one class template, each by its own arguments, and delete calls the operator delete of the one that a using-declaration names
+// factorio: none; until 2026-12-25 such a new was refused
+extern "C" import "stdlib.h";
+
+template<typename Arena> struct Allocated
+{
+  static void* operator new(usize size, Arena& arena)
+  {
+    arena.taken += i32(size);
+    return malloc(size);
+  }
+
+  static void operator delete(void* memory) { free(memory); }
+};
+
+struct Small
+{
+  i32 taken = 0;
+};
+
+struct Large
+{
+  i64 name = 5;
+  i32 taken = 100;
+};
+
+struct Item : Allocated<Small>, Allocated<Large>
+{
+  using Allocated<Small>::operator new;
+  using Allocated<Large>::operator new;
+  using Allocated<Large>::operator delete;
+
+  i32 value[4] = {};
+};
+
+i32 main()
+{
+  Small small;
+  Large large;
+  Item* a = new (small) Item();
+  Item* b = new (large) Item();
+  std::println(small.taken, " ", large.taken, " ", large.name);
+  delete a;
+  delete b;
+  return 0;
+}

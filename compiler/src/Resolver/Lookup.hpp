@@ -363,6 +363,8 @@
     const Ty* cls;
   };
   void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out);
+  // The class instance declaring f, a hidden friend that a call with arguments of these types runs (GlobalScope::hiddenFriendClass).
+  const Ty* hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes);
 
   // The class arguments an overload set's candidates differ in: the functions two instances of one class template bring
   // into one set (`using Base<i16>::width; using Base<i64>::width;`, `using Base<Ts>::size...;` over Base<i32> and
@@ -395,6 +397,52 @@
     const Ty* chosenClass = nullptr;
     EntrySubsts* build(const InstanceArgs* instances, const Subst* shared);
   };
+
+  // The functions of a name that the member lookup in a class finds, those of its using-declarations among them, as the walk
+  // has them (Walker::memberOf): shared, the class arguments that they share, and instances, those that they differ in
+  // (instances.entry of each function; empty where they differ in none).
+  struct MemberFunctions
+  {
+    std::vector<FunctionDecl*> functions;
+    Subst shared;
+    InstanceArgs instances;
+    bool ambiguous = false; // two bases have the name and no using-declaration names one: the functions are the first one's
+    // Leaves those that keep holds for.
+    template<typename Keep>
+    void filter(Keep&& keep)
+    {
+      size_t kept = 0;
+      for (size_t i = 0; i < functions.size(); ++i)
+        if (keep(functions[i]))
+        {
+          if (i < instances.entry.size())
+            instances.entry[kept] = instances.entry[i];
+          functions[kept++] = functions[i];
+        }
+      functions.resize(kept);
+      if (kept < instances.entry.size())
+        instances.entry.resize(kept);
+    }
+  };
+  MemberFunctions memberFunctions(const Ty* t, uint32_t symbol);
+  // The one of them that a call with arguments of these types on the object (null: none, or not known) runs, chooseAmong's, each
+  // a candidate under its own class arguments: set.shared is then the chosen one's, and in (where given) the class that a
+  // using-declaration names it in, null for one that the lookup finds without.
+  FunctionDecl* chooseMember(MemberFunctions& set, const std::vector<const Ty*>& argTypes, const Ty* object, bool& ambiguous,
+                             const Ty** in = nullptr, bool userDefined = true);
+  // The classes that declare member among t and its bases, in the order of the bases: two where they are instances of one
+  // class template (`struct Both : Base<i32>, Base<i64>`). An anonymous struct's or union's member is of the class around it.
+  std::vector<const Ty*> declaringClasses(const Ty* t, const Decl* member);
+  // The one of them that f, found through a using-declaration naming class in (null: found without one), is declared by.
+  const Ty* declaringClass(const Ty* t, const FunctionDecl* f, const Ty* in);
+  // The one of them whose f an operator of an object of class t runs, f chosen for it already (GlobalScope::memberInstance).
+  const Ty* memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object);
+  // The one of them whose member, a data member or an enumerator, its name in t is: the one that a using-declaration names
+  // (`using Base<i64>::value;`), else the first.
+  const Ty* memberInstance(const Ty* t, const Decl* member);
+  // GlobalScope::usualDeallocation of the operator delete (or operator delete[]) that the lookup in t found.
+  Deallocation usualDeallocation(const MemberFunctions& found, const Ty* t, bool overAligned);
+  const Ty* alignValType(); // std::align_val_t (null without the library)
 
   // The hidden friends named symbol the arguments find (hiddenFriends) as one lookup, and in subst
   // their classes' template arguments; the classes of two found sets being instances of one template

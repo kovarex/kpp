@@ -1,0 +1,52 @@
+// spec: `using Bases::Bases...;` and `using Base<T>::Base...;` inherit the constructors of every class of the pack, and the base whose constructor is chosen is made by it
+// factorio: none; until 2026-12-25 `Pack<i8, i64>` made its first base alone by any of them, without a word, and a pack of classes had the constructors of one
+template<typename T> struct Base
+{
+  Base() = default;
+  implicit Base(T value) : size(i32(sizeof(value))) {}
+  Base(T value, i32 more) : size(i32(sizeof(value)) * 100 + more) {}
+
+  i32 size = 0;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+};
+
+struct Last
+{
+  Last() = default;
+  Last(const char* name) : length(i32(std::strlen(name))) {}
+
+  i32 length = 0;
+};
+
+template<typename... Bases> struct Bundle : Bases..., Last
+{
+  using Bases::Bases...;
+  using Last::Last;
+
+  i32 own = 5;
+};
+
+using Two = Bundle<Base<i16>, Base<i32>>;
+
+template<typename T> i32 sizeOf(const Base<T>& base) { return base.size; }
+
+i32 main()
+{
+  Pack<i8, i64> narrow(i8(1)), wide(i64(1), 6);
+  Pack<i8, i64> copied = i64(1);
+  std::println(sizeOf<i8>(narrow), " ", sizeOf<i64>(narrow), "|", sizeOf<i8>(wide), " ", sizeOf<i64>(wide), "|",
+               sizeOf<i8>(copied), " ", sizeOf<i64>(copied));
+  Pack<i64> one(i64(1), 6);
+  Pack<> none;
+  (void)none;
+  std::println(one.size, " ", std::isConstructible<Pack<>, i32>);
+  Two number(i32(1), 3), named("name");
+  std::println(sizeOf<i16>(number), " ", sizeOf<i32>(number), " ", number.length, " ", number.own, "|", sizeOf<i16>(named), " ",
+               sizeOf<i32>(named), " ",
+               named.length, " ", named.own);
+  return 0;
+}

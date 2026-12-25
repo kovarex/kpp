@@ -634,7 +634,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
               const Ty* mp = types.unqualified(types.stripRef(bound->inner));
               const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
               std::string addr;
-              if (!cls || !isClass(cls) || !fieldAddress(cls, bound->decl, "null", addr, e))
+              if (!cls || !isClass(cls) || !namedFieldAddress(cls, bound->decl, "null", addr, e))
                 unsupported(e, "a pointer to a member given as a template argument that is no field of its class");
               std::string r = newTemp();
               append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
@@ -887,25 +887,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         unsupported(e, "a member descriptor has name, type, offset, initializer and hasInitializer only");
       }
       std::string addr = lvalue(e);
-      // Use the field's declared type when the expression type is unknown.
-      const Ty* memberTy = e->ty;
-      const Ty* memberTyStripped = memberTy ? types.stripRef(memberTy) : nullptr;
-      if ((!memberTyStripped || !memberTyStripped->isKnown()) && m->resolved && m->resolved->kind == NodeKind::VariableDecl)
-        memberTy = declType(m->resolved);
-      memberTyStripped = memberTy ? types.stripRef(memberTy) : nullptr;
-      if ((!memberTyStripped || !memberTyStripped->isKnown()) && !m->member.empty())
-      {
-        // Try finding the field by name for its declared type.
-        const Ty* bt = m->base->ty ? types.stripRef(m->base->ty) : nullptr;
-        if (m->op == P::Arrow && bt && bt->kind == TyKind::Pointer)
-          bt = types.stripRef(bt->inner);
-        if (bt && isClass(bt))
-          if (Decl* fd = findFieldByName(bt, m->member.last().symbol, e))
-            memberTy = declType(fd);
-      }
+      if (!e->ty || !types.stripRef(e->ty)->isKnown())
+        unsupported(e, "a member of unknown type");
       if (const BitfieldInfo* bits = bitfieldNamed(e)) // (one whose place is not known is an error, never its whole unit)
-        return loadBitfield(addr, *bits, types.stripRef(memberTy), e);
-      return load(addr, memberTy, e);
+        return loadBitfield(addr, *bits, types.stripRef(e->ty), e);
+      return load(addr, e->ty, e);
     }
     case NodeKind::IndexExpr:
     {
@@ -1546,7 +1532,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // The class's own operator new, or a global one the program declares, with the size and
         // the placement arguments (the type checker's choice, Walker::chooseAllocation).
-        const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, e) : nullptr;
+        const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, e, allocationTypes(n)) : nullptr;
         if (global.owningClass(n->allocator) && !in)
           unsupported(e, "the operator new chosen for a class that does not declare it");
         // (a global operator new(size) for an over-aligned type: the type checker found no aligned one, which the
@@ -1846,6 +1832,16 @@ auto codegen::Emitter::deallocationCall(FunctionDecl* f, const std::string& size
   return text + ")";
 }
 
+auto codegen::Emitter::allocationTypes(const NewExpr* n) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> given{types.sizeType()};
+  if (n->alignedAllocation)
+    given.push_back(nullptr); // (a std::align_val_t)
+  for (Expr* a : n->placement)
+    given.push_back(argumentType(a, a->ty, types));
+  return given;
+}
+
 auto codegen::Emitter::allocationArgs(FunctionDecl* f, const Ty* in, Span<const Ty*> own, Node* at) -> TemplateArgs
 {
   TemplateArgs args = in ? global.classArgsOf(in) : TemplateArgs{};
@@ -1858,91 +1854,26 @@ auto codegen::Emitter::allocationArgs(FunctionDecl* f, const Ty* in, Span<const 
   return args;
 }
 
-auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& sized, Node* at, int depth) -> FunctionDecl*
-{
-  if (!cls || !isClass(cls) || depth > maxClassNesting)
-    return nullptr;
-  const Ty* key = canonicalClass(cls, at);
-  ClassDecl* c = classDef(key->decl, at);
-  if (!c)
-    return nullptr;
-  FunctionDecl* unsized = nullptr;
-  FunctionDecl* withSize = nullptr;
-  bool declared = false;
-  // (whether f's second parameter is the size: `operator delete(void*, size_t)`, the usual sized form)
-  auto takesSize = [&](FunctionDecl* f, const Ty* in)
-  {
-    const Ty* fnTy = global.typeOfDeclIn(f, global.classArgsOf(in));
-    return fnTy && fnTy->kind == TyKind::Function && fnTy->args.size() == 2 && fnTy->args[1] &&
-           types.unqualified(types.stripRef(fnTy->args[1])) == types.sizeType();
-  };
-  for (Decl* m : c->members)
-  {
-    if (m->kind != NodeKind::FunctionDecl)
-      continue;
-    auto* f = static_cast<FunctionDecl*>(m);
-    if (f->name.empty() || f->name.last().special != 0 || sym(f->name.last().symbol) != "operator delete")
-      continue;
-    declared = true;
-    // (a form taking std::align_val_t is no usual one here: the vtable's delete of an over-aligned class through it is not
-    // built, and `(void*, align_val_t)` taken for the sized form would get the size as the alignment)
-    bool takesAlignment = false;
-    for (Decl* p : f->params)
-    {
-      Type* pt = static_cast<ParamDecl*>(p)->type;
-      if (pt && pt->kind == NodeKind::NamedType && !static_cast<NamedType*>(pt)->name.empty() &&
-          static_cast<NamedType*>(pt)->name.last().symbol != UINT32_MAX && sym(static_cast<NamedType*>(pt)->name.last().symbol) == "align_val_t")
-        takesAlignment = true;
-    }
-    if (takesAlignment)
-    {
-      if (heapOverAligned(key, at))
-        unsupported(at, "the delete of " + types.toString(key, &symbols) + " through its virtual destructor, by its operator delete taking std::align_val_t");
-      continue;
-    }
-    if (!f->templateParams.empty())
-      continue; // (a template is no usual deallocation function, [basic.stc.dynamic.deallocation] 3)
-    if (f->params.size() == 1 && !unsized)
-      unsized = f;
-    else if (f->params.size() == 2 && !withSize && takesSize(f, key))
-      withSize = f; // (never a placement form of two parameters: library/usual_operator_delete_is_never_a_placement_form)
-  }
-  if (declared)
-  {
-    if (!unsized && !withSize)
-      fail(at, "the operator delete of " + types.toString(key, &symbols) + ", which a virtual destructor's delete calls, has no usual form, operator delete(void*) or operator delete(void*, size_t)");
-    owner = key;
-    sized = !unsized;
-    return unsized ? unsized : withSize;
-  }
-  FunctionDecl* found = nullptr;
-  for (const Ty* b : basesOf(c, global.classArgsOf(key), at))
-  {
-    const Ty* from = nullptr;
-    bool fromSized = false;
-    if (FunctionDecl* f = classDeallocation(b, from, fromSized, at, depth + 1))
-    {
-      if (found && f != found)
-        fail(at, "the operator delete of " + types.toString(key, &symbols) + " is ambiguous: more than one of its bases declares one");
-      found = f;
-      owner = from;
-      sized = fromSized;
-    }
-  }
-  return found;
-}
-
 auto codegen::Emitter::deleterFor(const Ty* key, const std::string& irName, std::string& definitions, Node* at) -> std::string
 {
-  const Ty* owner = nullptr;
-  bool sized = false;
-  FunctionDecl* f = classDeallocation(key, owner, sized, at);
+  const GlobalScope::Deallocation usual = global.usualDeallocation(key, heapOverAligned(key, at));
+  const auto refuse = [&](const char* why)
+  {
+    fail(at, "the operator delete of " + types.toString(key, &symbols) + ", which a virtual destructor's delete calls, " + why);
+  };
+  if (usual.ambiguous)
+    refuse("is ambiguous: more than one of its bases declares one");
+  if (usual.declared && !usual.function)
+    refuse("has no usual form, operator delete(void*) or operator delete(void*, size_t)");
+  if (usual.aligned)
+    unsupported(at, "the delete of " + types.toString(key, &symbols) + " through its virtual destructor, by its operator delete taking std::align_val_t");
+  FunctionDecl* const f = usual.function;
   // (an over-aligned class's own, its block given back as it was allocated: a delete through a base reads it)
   bool aligned = !f && !programAllocationFunctions() && heapOverAligned(key, at);
   if (!f && !programAllocationFunctions() && !aligned)
     return "null";
   std::string name = "@\"delete." + irName + "\"";
-  std::string call = f ? deallocationCall(f, sized ? std::to_string(sizeOf(key, at)) : "", owner, "%block", {}, at)
+  std::string call = f ? deallocationCall(f, usual.sized ? std::to_string(sizeOf(key, at)) : "", usual.in, "%block", {}, at)
                        : globalFreeCall("%block", std::to_string(sizeOf(key, at)), false, at, heapOverAligned(key, at) ? alignOf(key, at) : 0);
   append(definitions, "$", name.substr(1), " = comdat any\ndefine linkonce_odr void ", name, "(ptr %block) comdat {\nentry:\n  call ", call, "\n  ret void\n}\n");
   return name;
@@ -2315,7 +2246,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   TemplateArgs allocatorArgs;
   if (n->allocator)
   {
-    allocatorIn = global.owningClass(n->allocator) ? declaringClass(innermostElement(t), n->allocator, n) : nullptr;
+    allocatorIn = global.owningClass(n->allocator) ? declaringClass(innermostElement(t), n->allocator, n, allocationTypes(n)) : nullptr;
     if (global.owningClass(n->allocator) && !allocatorIn)
       unsupported(n, "the operator new[] chosen for a class that does not declare it");
     allocatorArgs = allocationArgs(n->allocator, allocatorIn, n->allocatorArgs, n);
@@ -2701,7 +2632,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     if (!d || d->kind != NodeKind::VariableDecl || !cls || !isClass(cls))
       unsupported(u, "a pointer to a member that is neither a field nor a function");
     std::string addr;
-    if (!fieldAddress(cls, d, "null", addr, u))
+    if (!namedFieldAddress(cls, d, "null", addr, u))
       unsupported(u, "a pointer to a member that is not a field");
     std::string r = newTemp();
     append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
@@ -3115,7 +3046,10 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
                         e);
     }
     Value object = withCheckedConst(rvalue(operands[0]), operands[0]);
-    const Ty* foundIn = isClass(object.ty) ? declaringClass(object.ty, f, e) : nullptr;
+    std::vector<const Ty*> argTypes;
+    for (Expr* o : Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)})
+      argTypes.push_back(argumentType(o, o->ty, types));
+    const Ty* foundIn = isClass(object.ty) ? declaringClass(object.ty, f, e, argTypes, conversionObject(object)) : nullptr;
     if (!foundIn)
       unsupported(e, "a call of the operator " + writtenName(f) + " the checker chose, on an object of a class that does not declare it");
     return operatorRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
@@ -3329,10 +3263,13 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     return callChosenOperator(b, chosen, b->calleeMember, Span<Expr*>{operands, 2});
   }
   // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, `a != b` as `!(a == b)`, `P0 < O1` as `(P0 <=> O1)
-  // < 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`, of operands of no class, an enumeration among them: the operator the checker
-  // chose (Walker::enumComparison), given the operands in the order it takes them (until 2026-12-13 the built-in operator).
-  if ((op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
-      b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
+  // < 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator that the checker chose (Walker::overloadedOperator,
+  // enumComparison), given the operands in the order it takes them. The == that a defaulted <=> implies is no function:
+  // rewrittenComparison.
+  const bool equality = op == P::EqEq || op == P::NotEq;
+  if ((equality || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
+      b->call == OperatorCall::Rewritten && b->callee && (choicesRecorded || (!isClass(lt) && !isClass(rt))) &&
+      !(equality && P(b->callee->name.last().opToken) == P::Spaceship))
   {
     Expr* operands[2] = {b->rewrittenReversed ? b->rhs : b->lhs, b->rewrittenReversed ? b->lhs : b->rhs};
     Restore restoreWatch(operatorWatch);
@@ -3381,7 +3318,6 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       return findMemberFunction(types.unqualified(lt), operatorName(which), argTypesOf(one), types.unqualified(lt), b, &foundIn, true) ||
              freeOperator(which, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b);
     };
-    bool equality = op == P::EqEq || op == P::NotEq;
     if (!own(op) && !(equality ? own(P::EqEq) : own(P::Spaceship)))
     {
       Value l = rvalue(b->lhs), r = rvalue(b->rhs);
@@ -3541,33 +3477,11 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   if (isAssignment(op))
   {
     const Ty* t = types.stripRef(b->lhs->ty);
-    if ((!t || !t->isKnown()) && b->lhs->kind == NodeKind::MemberExpr)
-    {
-      auto* mx = static_cast<MemberExpr*>(b->lhs);
-      if (mx->resolved && mx->resolved->kind == NodeKind::VariableDecl)
-        t = types.stripRef(declType(mx->resolved));
-      if ((!t || !t->isKnown()) && !mx->member.empty())
-      {
-        const Ty* bt = mx->base->ty ? types.stripRef(mx->base->ty) : nullptr;
-        if (mx->op == P::Arrow && bt && bt->kind == TyKind::Pointer)
-          bt = types.stripRef(bt->inner);
-        if (bt && isClass(bt))
-          if (Decl* fd = findFieldByName(bt, mx->member.last().symbol, b))
-            t = types.stripRef(declType(fd));
-      }
-    }
     if ((!t || !t->isKnown()) && b->lhs->kind == NodeKind::NameExpr)
       if (auto local = locals.find(static_cast<NameExpr*>(b->lhs)->resolved); local != locals.end() && local->second.ty && local->second.ty->isKnown())
         t = types.stripRef(local->second.ty); // `xmm7 = _mm_shufflelo_epi16(...)` into an SSE `auto` local
     if (!t || !t->isKnown())
-    {
-      // Fall back to the RHS type when the LHS type is unknown.
-      const Ty* rhsTy = b->rhs->ty ? types.stripRef(b->rhs->ty) : nullptr;
-      if (rhsTy && rhsTy->isKnown())
-        t = rhsTy;
-      else
-        unsupported(b, "an assignment to an expression of unknown type");
-    }
+      unsupported(b, "an assignment to an expression of unknown type");
     // The right operand first, then the left one's place (C++17 [expr.ass] 1).
     Value rhs = op == P::Assign && b->rhs->kind == NodeKind::BraceInitExpr ? braceScalar(static_cast<BraceInitExpr*>(b->rhs), t, b) // `mod->id.crc = {};`
                                                                             : rvalue(b->rhs);
@@ -3868,6 +3782,8 @@ auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn
   std::vector<const Ty*> operands{first};
   if (second)
     operands.push_back(second);
+  if (friendOfTemplate(f) && !global.hiddenFriendClass(f, operands))
+    return false; // (a friend of two instances of its class, neither better: no call)
   const Ty* friendOf = friendClass(f, operands, at);
   return global.freeOperatorBeatsMember(f, friendOf ? global.classArgsOf(friendOf) : TemplateArgs{}, member, global.classArgsOf(foundIn), first, second);
 }

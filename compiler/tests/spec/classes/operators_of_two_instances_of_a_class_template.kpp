@@ -1,0 +1,77 @@
+// spec: the operators that using-declarations bring in from two bases that are instances of one class template, `==`, `<`, `+`, `+=`, `()`, `[]` and `->*`, run on the base of the instance whose operator overload resolution chooses, in the program, a pack's class and a derived one
+// factorio: none; until 2026-12-25 the first base's ran, without a word: `both == i64(4)` compared Base<i32>'s value
+template<typename T> struct Base
+{
+  bool operator==(T other) const { return this.value + 1 == other; }
+  bool operator<(T other) const { return i64(sizeof(other)) < i64(other); }
+  i32 operator+(T other) const { return i32(sizeof(other)) * 10 + i32(other); }
+  i32 operator[](T index) const { return i32(sizeof(index)) * 10 + i32(index); }
+  i32 operator()(T a, i32 b) const { return i32(sizeof(a)) * 10 + b; }
+  i32 operator->*(T a) const { return i32(sizeof(a)); }
+  Base& operator+=(T other)
+  {
+    this.value = T(this.value + other);
+    return this;
+  }
+
+  T value = T(sizeof(T));
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i32>::operator==;
+  using Base<i64>::operator==;
+  using Base<i32>::operator<;
+  using Base<i64>::operator<;
+  using Base<i32>::operator+;
+  using Base<i64>::operator+;
+  using Base<i32>::operator[];
+  using Base<i64>::operator[];
+  using Base<i32>::operator();
+  using Base<i64>::operator();
+  using Base<i32>::operator->*;
+  using Base<i64>::operator->*;
+  using Base<i32>::operator+=;
+  using Base<i64>::operator+=;
+};
+
+template<typename... Bases> struct Pack : Bases...
+{
+  using Bases::operator==...;
+  using Bases::operator<...;
+  using Bases::operator+...;
+  using Bases::operator[]...;
+  using Bases::operator()...;
+  using Bases::operator->*...;
+  using Bases::operator+=...;
+};
+
+struct Deeper : Both {};
+
+template<typename B, typename T> void use(B& both, T number)
+{
+  std::print(both == number, " ", number == both, " ", both != number, " ", both < number, " ", both + number, " ",
+             both[number], " ", both(number, 7), " ",
+             both->*number);
+  both += number;
+  std::print(" ", static_cast<const Base<i32>&>(both).value, " ", static_cast<const Base<i64>&>(both).value, "|");
+}
+
+template<typename B> void show()
+{
+  B both;
+  use(both, i32(5));
+  use(both, i64(9));
+  std::println();
+}
+
+i32 main()
+{
+  Both both;
+  std::println(both == i32(5), " ", both == i64(9), " ", both[i64(3)], " ", both(i64(3), 4), " ", both + i64(3), " ",
+               both < i64(5));
+  show<Both>();
+  show<Pack<Base<i32>, Base<i64>>>();
+  show<Deeper>();
+  return 0;
+}

@@ -203,14 +203,11 @@
     // global operator new's: Unreal's TChunkedArray's).
     TemplateArgs allocationArgs(FunctionDecl* f, const Ty* in, Span<const Ty*> own, Node* at);
 
-    // The usual operator delete of class cls, as a delete-expression's lookup finds it ([expr.delete]
-    // 10, [class.free]): the class's own, else its bases' (one of them; two is an error), its
-    // `operator delete(void*)` before `operator delete(void*, size_t)` (sized). owner: the class that
-    // declares it. Null when none declares one.
-    FunctionDecl* classDeallocation(const Ty* cls, const Ty*& owner, bool& sized, Node* at, int depth = 0);
+    // What n's allocation function is given: the size, the alignment where it takes one, the placement arguments.
+    std::vector<const Ty*> allocationTypes(const NewExpr* n);
 
     // Slot -3 of class key's vtables (emitVtables): a function `void(ptr block)` calling key's
-    // operator delete (classDeallocation) on the whole object's block, its definition added to
+    // operator delete (GlobalScope::usualDeallocation) on the whole object's block, its definition added to
     // definitions, named after irName; "null" when key has none (delete frees).
     std::string deleterFor(const Ty* key, const std::string& irName, std::string& definitions, Node* at);
 

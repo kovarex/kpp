@@ -1,0 +1,60 @@
+// spec: constructors inherited from two instances of one class template make the same object in a constant as in the program
+// factorio: none; until 2026-12-25 such an object was no constant
+template<typename T> struct Base
+{
+  Base() = default;
+  implicit Base(T value) : size(i32(sizeof(value))) {}
+  Base(T value, i32 more) : size(i32(sizeof(value)) * 100 + more) {}
+
+  i32 size = 0;
+};
+
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+};
+
+struct Deeper : Both
+{
+  using Both::Both;
+
+  i32 own = 3;
+};
+
+struct Given : Base<i8>, Base<i64>
+{
+  Given(i64 value) : Base<i64>(value, 3) {}
+};
+
+i32 sizes(const Base<i8>& narrow, const Base<i64>& wide) { return narrow.size * 1000 + wide.size; }
+
+template<typename B> i32 converted()
+{
+  B b = i64(1);
+  return sizes(b, b);
+}
+
+template<typename B> void construct()
+{
+  constexpr B narrow(i8(1), 5), wide(i64(1), 6);
+  constexpr i32 a = sizes(narrow, narrow), b = sizes(wide, wide), c = converted<B>();
+  std::println(a, " ", b, " ", c, " ", converted<B>());
+}
+
+i32 main()
+{
+  construct<Both>();
+  construct<Pack<i8, i64>>();
+  construct<Deeper>();
+  constexpr Deeper deeper(i64(1), 6);
+  constexpr Given given(i64(1));
+  constexpr i32 own = deeper.own, named = sizes(given, given);
+  std::println(own, " ", named);
+  return 0;
+}

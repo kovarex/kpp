@@ -1,0 +1,47 @@
+// spec: delete calls the usual operator delete whose requires clause its class's arguments meet, also behind a virtual destructor
+// factorio: none; until 2026-12-25 the first one that the class declares was called, whether its clause holds or not, without a word
+extern "C" import "stdlib.h";
+
+template<typename T>
+struct Local
+{
+  static void operator delete(void* memory) requires (sizeof(T) == 4)
+  {
+    std::print("four ");
+    free(memory);
+  }
+
+  static void operator delete(void* memory) requires (sizeof(T) == 8)
+  {
+    std::print("eight ");
+    free(memory);
+  }
+
+  static void operator delete[](void* memory) requires (sizeof(T) > 100) { free(memory); }
+
+  static void operator delete[](void* memory, usize size)
+  {
+    std::print("array ", size, " ");
+    free(memory);
+  }
+
+  T value = T(1);
+};
+
+template<typename T>
+class Open : public Local<T>
+{
+public:
+  virtual ~Open() {}
+};
+
+i32 main()
+{
+  delete new Local<i32>();
+  delete new Local<i64>();
+  delete[] new Local<i64>[2];
+  delete new Open<i32>();
+  delete new Open<i64>();
+  std::println();
+  return 0;
+}

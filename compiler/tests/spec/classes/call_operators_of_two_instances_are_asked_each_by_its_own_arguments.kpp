@@ -1,0 +1,44 @@
+// spec: isInvocable, InvokeResult, isNothrowInvocable and noexcept ask the call operators of two bases that are instances of one class template each by its own arguments
+// factorio: none; until 2026-12-25 they asked the first base's alone: InvokeResult of the second's arguments was no type
+template<typename T> struct Base
+{
+  T operator()(T a) const { return T(a + 1); }
+  T operator()(T a, i32) noexcept { return a; }
+};
+
+struct Both : Base<i8*>, Base<i64*>
+{
+  using Base<i8*>::operator();
+  using Base<i64*>::operator();
+};
+
+template<typename... Bases> struct Overloaded : Bases...
+{
+  using Bases::operator()...;
+};
+
+template<typename F, typename... Args> void show()
+{
+  std::print(std::isInvocable<F, Args...>, " ", std::isInvocable<const F&, Args...>, " ", std::isNothrowInvocable<F, Args...>,
+             "|");
+}
+
+template<typename F, typename Arg> using Result = std::InvokeResult<F, Arg>;
+
+i32 main()
+{
+  show<Both, i8*>();
+  show<Both, i64*>();
+  show<Both, i64*, i32>();
+  show<Both, i16*>();
+  std::println(std::isSame<Result<Both, i8*>, i8*>, " ", std::isSame<Result<const Both&, i64*>, i64*>);
+  auto text = [](const char* s) { return s[0]; };
+  auto number = [](auto* n) requires (!std::isSame<decltype(n), const char*>) { return *n; };
+  using Visitor = Overloaded<decltype(text), Base<i8*>, Base<i64*>, decltype(number)>;
+  (void)number;
+  show<Visitor, i64*>();
+  show<Visitor, i16*>();
+  std::println(std::isSame<Result<Visitor, i64*>, i64*>, " ", std::isSame<Result<Visitor, const char*>, char>, " ",
+               std::isSame<Result<Visitor, i16*>, i16>);
+  return 0;
+}

@@ -186,6 +186,11 @@ auto codegen::Emitter::memberOffset(const Ty* t, Decl* m, Node* at, int depth) -
   t = types.unqualified(types.stripRef(t));
   if (!isClass(t) || depth > maxClassNesting)
     return std::nullopt;
+  if (const Ty* in = depth ? nullptr : fieldInstance(t, m, at))
+  {
+    const std::optional<uint64_t> base = baseOffsetIn(t, in, at), inner = memberOffset(in, m, at, 1);
+    return base && inner ? std::optional<uint64_t>(*base + *inner) : std::nullopt;
+  }
   classSizeAndAlign(t, at); // laid out, the fields' sizes known
   auto lock = sharedLock();
   StructInfo& info = structFor(t, at);

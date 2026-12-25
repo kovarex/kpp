@@ -295,6 +295,11 @@
 
     // The instantiation of the class template owner that cls is or derives from; null if none.
     const Ty* instantiationIn(const Ty* cls, Decl* owner, Node* at, int depth = 0);
+    // Every one that cls is or derives from, each once, in the order of the bases.
+    void instantiationsIn(const Ty* cls, Decl* owner, Node* at, std::vector<const Ty*>& found, int depth = 0);
+    // The one whose data member or variable template member's name in cls is: of two bases that are instances of its class
+    // template, the one that a using-declaration names (GlobalScope::memberInstance). Null if none.
+    const Ty* memberInstance(const Ty* cls, Decl* member, Node* at);
     // The same through cls's enclosing classes (`Box<char>::Inner`, whose arguments are Box's, naming
     // Box's static member bare): null if none encloses an instantiation of owner.
     const Ty* enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at);
@@ -303,9 +308,9 @@
     // alias: inheritsConstructors), which makes it no aggregate.
     bool inheritsAnyConstructors(ClassDecl* c);
     // A construction of t (class c) from args by a constructor it inherits: the base the using-declaration bringing the one
-    // chosen names (its name as a constructor initializer would spell it), whose own construction from args runs it, its
-    // access checked here as the class's ([namespace.udecl] 19); null when c inherits none.
-    std::optional<QualifiedName> inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
+    // chosen names, whose own construction from args runs it (constructInherited), its access checked here as the class's
+    // ([namespace.udecl] 19); null when c inherits none.
+    const Ty* inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
 
     // The address of the object a global names: the global itself, or, for a reference global,
     // what it was bound to. classTy: the instantiation, for a static member of a class template.

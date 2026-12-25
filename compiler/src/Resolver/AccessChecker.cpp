@@ -999,11 +999,12 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
     return nullptr;
   if (t->kind == TyKind::Pointer)
     return t->inner;
-  const Lookup arrow = t->kind == TyKind::Class && !types.isDependent(t) ? instanceMember(t, opSymbols[uint32_t(P::Arrow)], 0) : Lookup{};
-  if (!arrow.decl || arrow.decl->kind != NodeKind::FunctionDecl)
+  MemberFunctions arrow = t->kind == TyKind::Class && !types.isDependent(t) ? constMembersNamed(t, opSymbols[uint32_t(P::Arrow)], 0) : MemberFunctions{};
+  if (arrow.functions.empty())
     return nullptr;
-  Subst subst = memberSubst(t, arrow.foundIn, 0);
-  const Ty* ft = settledFunctionType(static_cast<FunctionDecl*>(arrow.decl), subst.empty() ? nullptr : &subst);
+  bool ambiguous = false;
+  FunctionDecl* f = arrow.functions.size() > 1 || !arrow.instances.empty() ? chooseMember(arrow, {}, types.lref(t), ambiguous) : nullptr;
+  const Ty* ft = settledFunctionType(f ? f : arrow.functions[0], arrow.shared.empty() ? nullptr : &arrow.shared);
   if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || containsAuto(ft->inner))
     return nullptr;
   return arrowObject(ft->inner, depth + 1);
@@ -1359,10 +1360,12 @@ auto GlobalScope::Impl::closesConstruction(const Ty* t, ClassDecl* def, int dept
     if (!u || !inheritsConstructors(u, def))
       continue;
     // (each as accessible as it is in the base, [namespace.udecl] 19; a base that is not known may close one)
-    const Ty* base = depth < maxNestedLevels ? inheritedConstructorBase(def, t, u, 0) : nullptr;
-    ClassDecl* own = base ? classDefinition(base) : nullptr;
-    if (!own || closesConstruction(base, own, depth + 1))
+    std::vector<const Ty*> named;
+    if (depth >= maxNestedLevels || !inheritedConstructorBases(def, t, u, 0, named))
       return true;
+    for (const Ty* base : named)
+      if (ClassDecl* own = classDefinition(base); !own || closesConstruction(base, own, depth + 1))
+        return true;
   }
   return false;
 }
@@ -1528,21 +1531,35 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
   }
 }
 
-auto GlobalScope::Impl::baseOfClass(const Ty* t, Decl* cls, int depth) -> const Ty*
+auto GlobalScope::Impl::basesOfClass(const Ty* t, const Decl* cls) -> std::vector<const Ty*>
 {
-  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
-  if (!t || t->kind != TyKind::Class || !cls || depth > maxNestedLevels)
-    return nullptr;
-  if (t->decl == cls)
-    return t;
-  ClassDecl* def = types.isDependent(t) ? nullptr : classDefinition(t);
-  std::vector<const Ty*> bases;
-  if (!def || !directBases(t, def, bases))
-    return nullptr;
-  for (const Ty* b : bases)
-    if (const Ty* found = baseOfClass(b, cls, depth + 1))
-      return found;
-  return nullptr;
+  std::vector<const Ty*> found;
+  const auto collect = [&](auto& self, const Ty* c, int depth) -> void
+  {
+    c = c ? types.unqualified(types.stripRef(c)) : nullptr;
+    if (!c || c->kind != TyKind::Class || depth > maxNestedLevels)
+      return;
+    if (c->decl == cls)
+    {
+      if (std::find(found.begin(), found.end(), c) == found.end())
+        found.push_back(c);
+      return;
+    }
+    ClassDecl* def = types.isDependent(c) ? nullptr : classDefinition(c);
+    std::vector<const Ty*> bases;
+    if (def && directBases(c, def, bases))
+      for (const Ty* b : bases)
+        self(self, b, depth + 1);
+  };
+  if (cls)
+    collect(collect, t, 0);
+  return found;
+}
+
+auto GlobalScope::Impl::baseOfClass(const Ty* t, const Decl* cls) -> const Ty*
+{
+  const std::vector<const Ty*> bases = basesOfClass(t, cls);
+  return bases.empty() ? nullptr : bases[0];
 }
 
 auto GlobalScope::Impl::reachesMember(const Ty* object, Decl* member, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
@@ -1557,14 +1574,15 @@ auto GlobalScope::Impl::reachesMember(const Ty* object, Decl* member, FunctionDe
     owner = nullptr;
   if (owner ? object->decl == owner : !enumerator)
     return true;
-  // Through the base whose class cls is: the path to it accessible. Not known (no such base found): accessible.
+  // Through a base whose class cls is: the path to it accessible, to one of them where object has several instances of a template
+  // (`both.Base<i64>::value`, whose name Base is that of each of them). Not known (no such base found): accessible.
   auto through = [&](Decl* cls)
   {
-    const Ty* base = baseOfClass(object, cls);
-    const Ty* p = base ? types.unqualified(base) : nullptr;
-    if (!p || p == object || p->kind != TyKind::Class || types.isDependent(p) || !isBaseClass(p, object))
-      return true;
-    return baseAccessibleAt(object, p, fn, context, self, instance);
+    const std::vector<const Ty*> bases = basesOfClass(object, cls);
+    return bases.empty() || std::any_of(bases.begin(), bases.end(), [&](const Ty* p)
+    {
+      return p == object || types.isDependent(p) || !isBaseClass(p, object) || baseAccessibleAt(object, p, fn, context, self, instance);
+    });
   };
   uint32_t symbol = owner == member ? UINT32_MAX : usingSymbol(member);
   ClassDecl* def = symbol != UINT32_MAX && (enumerator || owner->ownScope) ? classDefinition(object) : nullptr;

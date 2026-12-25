@@ -2045,35 +2045,34 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
   return choose(merged);
 }
 
-const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes)
+const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes) { return impl->hiddenFriendClass(f, argTypes); }
+
+const Ty* GlobalScope::memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object)
 {
-  if (!f || !(f->flags & DF_Friend) || !(f->flags & DF_Static) || f->name.empty())
-    return nullptr;
-  std::vector<Impl::HiddenFriends> sets;
-  uint32_t symbol = impl->functionSymbol(f->name);
-  for (const Ty* a : argTypes)
-    impl->hiddenFriends(a, symbol, sets);
-  std::vector<const Ty*> classes; // the instances declaring f
-  for (const Impl::HiddenFriends& h : sets)
-    for (const Entry& e : *h.entries)
-      if (e.decl == f && std::find(classes.begin(), classes.end(), h.cls) == classes.end())
-        classes.push_back(h.cls);
-  if (classes.size() < 2)
-    return classes.empty() ? nullptr : classes[0];
-  // Two instances of one class template declare it (Compatible<i32>::mixin's and Compatible<i64>::mixin's operator==): the
-  // one whose function overload resolution prefers for these arguments, as the walk ranked each with its own (InstanceArgs);
-  // none when neither is (the walk said so). Until 2026-12-01 none: the walk did not take the call either.
-  std::vector<Subst> substs;
-  for (const Ty* cls : classes)
-    substs.push_back(impl->substFor(cls));
-  std::vector<const Subst*> each;
-  for (const Subst& own : substs)
-    each.push_back(&own);
-  std::vector<FunctionDecl*> candidates(classes.size(), f);
+  return impl->memberInstance(t, f, argTypes, object);
+}
+
+const Ty* GlobalScope::memberInstance(const Ty* t, const Decl* member) { return impl->memberInstance(t, member); }
+
+GlobalScope::Deallocation GlobalScope::usualDeallocation(const Ty* t, bool overAligned)
+{
+  return impl->usualDeallocation(impl->memberFunctions(t, impl->symOperatorDelete), t, overAligned);
+}
+
+FunctionDecl* GlobalScope::chooseMember(const Ty* t, const UsingNameDecl* named, const std::vector<const Ty*>& argTypes, const Ty* object, bool templates,
+                                        const Ty*& in)
+{
+  Impl::MemberFunctions set = impl->memberFunctions(t, impl->functionSymbol(named->name));
+  if (!templates)
+    set.filter([](const FunctionDecl* f) { return f->templateParams.empty(); });
   bool ambiguous = false;
-  size_t chosen = SIZE_MAX;
-  FunctionDecl* best = impl->chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr, &each, &chosen);
-  return best && !ambiguous && chosen < classes.size() ? classes[chosen] : nullptr;
+  const Ty* through = nullptr;
+  FunctionDecl* f = impl->chooseMember(set, argTypes, object, ambiguous, &through);
+  if (f)
+    in = closureOfCallOperator(f);
+  if (f && !in)
+    in = impl->declaringClass(t, f, through);
+  return in ? f : nullptr;
 }
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }
@@ -3664,9 +3663,20 @@ FunctionDecl* GlobalScope::chooseListConstructor(const Ty* classType, const Ty* 
   return impl->chooseListConstructor(classType, list, inheritedFrom, ambiguous, element);
 }
 
-UsingNameDecl* GlobalScope::inheritingDeclaration(const Ty* classType, const Ty* declaring)
+const Ty* GlobalScope::inheritingBase(const Ty* classType, const Ty* declaring)
 {
-  return impl->inheritingDeclaration(classType, declaring);
+  return impl->inheritingBase(classType, declaring);
+}
+
+bool GlobalScope::inheritedConstructorBases(const Ty* classType, std::vector<const Ty*>& out)
+{
+  ClassDecl* def = impl->classDefinition(classType);
+  bool known = def != nullptr;
+  if (def)
+    for (Decl* m : membersRead(def))
+      if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
+        known = impl->inheritedConstructorBases(def, classType, static_cast<UsingNameDecl*>(m), 0, out) && known;
+  return known;
 }
 
 EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)
@@ -6465,6 +6475,8 @@ void GlobalScope::makeAliasNames()
     {
       if (d->access == Access::Private || d->access == Access::Protected)
         continue; // (a name code outside the class cannot write)
+      if (impl->symbols.name(static_cast<UsingAliasDecl*>(d)->name) == "super")
+        continue; // (the built-in one of a class with a base: `Belt::super` is no name for `Component<Belt>`)
       if (d->parent && d->parent->kind == NodeKind::ClassDecl && d->access == Access::Default &&
           static_cast<ClassDecl*>(d->parent)->keyword == Kw::class_)
         continue;

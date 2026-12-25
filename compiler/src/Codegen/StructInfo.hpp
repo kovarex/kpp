@@ -8,6 +8,9 @@ struct StructInfo
   std::unordered_map<Decl*, uint32_t> fieldIndex;
   std::vector<std::pair<Decl*, uint32_t>> bases; // base class definition -> field index
   std::vector<bool> basePublic;            // beside bases: is it a public base?
+  // Two of the classes that it derives from, directly or not, are one class or instances of one class template: a member's
+  // declaration alone does not say in which of them it is (fieldInstance).
+  bool repeatedBase = false;
   std::vector<Decl*> fieldDecls;           // data members in layout order
   // An empty class (no data members, no vtable, only empty bases) is one byte as an object of
   // its own (`{ i8 }`) and none as a base: such a base's field is `[0 x i8]` (C++'s empty-base

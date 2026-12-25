@@ -1,0 +1,45 @@
+// spec: isConstructible, isNothrowConstructible, isConvertible and a requirement ask the constructors inherited from two instances of one class template, each by its own arguments
+// factorio: none; until 2026-12-25 they asked the first base's alone, without a word: false for each that the second's takes
+template<typename T> struct Base
+{
+  Base() = default;
+  implicit Base(T* pointer) : by(i32(sizeof(*pointer))) {}
+  Base(T* pointer, i32 more) noexcept : by(i32(sizeof(*pointer)) + more) {}
+
+  i32 by = 0;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+};
+
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+};
+
+template<typename B, typename... Args> concept Makes = requires (Args... args) { B(args...); };
+
+template<typename B, typename... Args> void show()
+{
+  std::print(std::isConstructible<B, Args...>, " ", std::hasConstructor<B, Args...>, " ", std::isNothrowConstructible<B,
+             Args...>, " ", Makes<B, Args...>, "|");
+}
+
+template<typename B> void answers()
+{
+  show<B, i8*>();
+  show<B, i64*>();
+  show<B, i64*, i32>();
+  show<B, i16*>();
+  std::println(std::isConvertible<i64*, B>, " ", std::isConvertible<i16*, B>);
+}
+
+i32 main()
+{
+  answers<Both>();
+  answers<Pack<i8, i64>>();
+  return 0;
+}

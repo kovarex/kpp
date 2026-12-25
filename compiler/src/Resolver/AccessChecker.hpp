@@ -352,8 +352,11 @@
   // object). Not known (an instance not made, a class without a definition): accessible.
   bool baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self = nullptr,
                         const Ty* instance = nullptr);
-  // Class t itself, or the base of it (followed through its bases) whose class cls is; null when none is found.
-  const Ty* baseOfClass(const Ty* t, Decl* cls, int depth = 0);
+  // Class t itself, or the bases of it (followed through its bases) whose class cls is: more than one where they are instances of
+  // one class template.
+  std::vector<const Ty*> basesOfClass(const Ty* t, const Decl* cls);
+  // The first of them; null when there is none.
+  const Ty* baseOfClass(const Ty* t, const Decl* cls);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its

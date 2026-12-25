@@ -1,0 +1,73 @@
+// spec: delete through a base whose destructor is virtual gives the memory to the operator delete that the lookup in the object's class finds, one that a using-declaration names among its bases' ([class.dtor] 13)
+// factorio: none; until 2026-12-25 such a class was refused as ambiguous
+extern "C" import "stdlib.h";
+
+class First
+{
+public:
+  virtual ~First() {}
+  static void operator delete(void* memory)
+  {
+    std::print("first ");
+    free(memory);
+  }
+};
+
+class Second
+{
+public:
+  static void operator delete(void* memory)
+  {
+    std::print("second ");
+    free(memory);
+  }
+};
+
+template<typename T>
+class Sized
+{
+public:
+  static void operator delete(void* memory, usize size)
+  {
+    std::print("sized ", sizeof(T), " ", size, " ");
+    free(memory);
+  }
+};
+
+class OfFirst : public First, public Second
+{
+public:
+  using First::operator delete;
+};
+
+class OfSecond : public First, public Second
+{
+public:
+  using Second::operator delete;
+};
+
+class Other : public First, public Sized<i32>, public Sized<i64>
+{
+public:
+  using Sized<i64>::operator delete;
+
+  i64 values[4] = {1, 2, 3, 4};
+};
+
+// Each is destroyed through a pointer to its class, and one to its first base, whose destructor is virtual.
+template<typename T, typename First>
+void destroy()
+{
+  delete new T();
+  First* base = new T();
+  delete base;
+  std::println();
+}
+
+i32 main()
+{
+  destroy<OfFirst, First>();
+  destroy<OfSecond, First>();
+  destroy<Other, First>();
+  return 0;
+}

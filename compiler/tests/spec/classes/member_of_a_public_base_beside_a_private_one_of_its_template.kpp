@@ -1,0 +1,47 @@
+// spec: `both.Base<i64>::value` is accessible where that base is public, beside another instance of the class template that Both has for a private or protected base
+// factorio: none; until 2026-12-25 it was refused where the private base came first, the access asked of the first instance
+template<typename T>
+class Base
+{
+public:
+  i32 size() const { return i32(sizeof(T)); }
+  template<typename U>
+  i32 with(U other) const { return i32(sizeof(T) * 10 + sizeof(other)); }
+
+  static inline i32 shared = i32(sizeof(T)) * 100;
+
+  T value = T(sizeof(T));
+};
+
+class PrivateFirst : Base<i32>, public Base<i64>
+{
+public:
+  i32 own() const { return this.Base<i32>::size() + i32(this.Base<i32>::value); }
+};
+
+class PrivateLast : public Base<i64>, Base<i32>
+{
+public:
+  using Base<i32>::size;
+};
+
+class ProtectedFirst : protected Base<i32>, public Base<i64> {};
+
+class Below : public ProtectedFirst
+{
+public:
+  i32 own() const { return this.Base<i32>::size() * 10 + this.Base<i64>::size(); }
+};
+
+i32 main()
+{
+  PrivateFirst first;
+  first.Base<i64>::value += 5;
+  std::println(first.Base<i64>::value, " ", first.Base<i64>::size(), " ", first.Base<i64>::with(i8(1)), " ",
+               first.Base<i64>::shared, " ", first.own());
+  PrivateLast last;
+  std::println(last.Base<i64>::value, " ", last.Base<i64>::size(), " ", last.size());
+  Below below;
+  std::println(below.Base<i64>::value, " ", below.Base<i64>::with(i16(1)), " ", below.own());
+  return 0;
+}

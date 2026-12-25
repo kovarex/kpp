@@ -1,0 +1,37 @@
+// spec: `object.less` of a static member function, not called, is the function also where a base has a data member of the name
+// factorio: none; until 2026-12-25 it was the base's data member, taken for the function's address, without a word: the program crashed
+struct Base
+{
+  i32 less = 5;
+  i64 pad = 7;
+};
+
+struct Derived : Base
+{
+  static i32 less(i32 a, i32 b) { return a - b; }
+};
+
+template<typename T>
+struct Of : Base
+{
+  static T less(T a, T b) { return a * b; }
+};
+
+i32 call(i32 (*function)(i32, i32)) { return function(9, 2); }
+
+template<typename T>
+i32 through(const T& object)
+{
+  auto taken = object.less;
+  return taken(5, 3) * 100 + call(object.less);
+}
+
+i32 main()
+{
+  Derived derived;
+  Derived* pointer = &derived;
+  auto taken = derived.less;
+  std::println(taken(5, 3), " ", call(derived.less), " ", call(pointer->less), " ", derived.less(4, 1), " ", derived.Base::less);
+  std::println(through(derived), " ", through(Of<i32>()));
+  return 0;
+}

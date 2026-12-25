@@ -1,0 +1,49 @@
+// spec: a using-declaration names a base's variable template, alias template and class template, which the class and the classes below it name with template arguments
+// factorio: none; until 2026-12-25 each was refused
+template<typename T>
+struct Part
+{
+  T held = T(sizeof(T));
+};
+
+template<typename T>
+struct Base
+{
+  template<typename U>
+  static constexpr i32 WIDTH = i32(sizeof(T) * 100 + sizeof(U));
+  template<typename U>
+  using Other = Part<T>;
+  template<typename U>
+  struct Pair
+  {
+    T first = T(1);
+    U second = U(2);
+  };
+};
+
+struct One : Base<i64>
+{
+  using Base<i64>::WIDTH;
+  using Base<i64>::Other;
+  using Base<i64>::Pair;
+};
+
+struct Below : One
+{
+  using One::WIDTH;
+  using One::Other;
+  using One::Pair;
+};
+
+i32 main()
+{
+  i8 bytes[One::WIDTH<i16>];
+  One::Other<i8> made;
+  One::Pair<i64> pair;
+  std::println(sizeof(bytes), " ", sizeof(made), " ", made.held, " ", sizeof(pair), " ", pair.first + pair.second);
+  i8 further[Below::WIDTH<i32>];
+  Below::Other<i8> other;
+  Below::Pair<i64> both;
+  std::println(sizeof(further), " ", sizeof(other), " ", other.held, " ", sizeof(both), " ", both.first + both.second);
+  return 0;
+}

@@ -1,0 +1,93 @@
+// spec: the static members, enumerators, member types and variable templates that using-declarations bring in from one of two bases that are instances of one class template are that instance's
+// factorio: none; until 2026-12-25 a static member, an enumerator and a variable template were the first base's, without a word (400 for 800)
+template<typename T>
+struct Base
+{
+  static i32 shared = i32(sizeof(T));
+  static constexpr i32 SIZE = i32(sizeof(T)) * 100;
+  static constexpr T TABLE[2] = {T(sizeof(T)), T(7)};
+  template<typename U>
+  static constexpr i32 PAIR = i32(sizeof(T) * 100 + sizeof(U));
+  template<typename U>
+  static U made = U(sizeof(T));
+
+  enum : i32
+  {
+    Bytes = sizeof(T)
+  };
+
+  enum class Kind : u8 { Small = u8(sizeof(T)), Large = u8(sizeof(T) * 2) };
+
+  using Type = T;
+
+  struct Inner
+  {
+    T held = T(sizeof(T));
+  };
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::shared;
+  using Base<i64>::SIZE;
+  using Base<i64>::TABLE;
+  using Base<i64>::PAIR;
+  using Base<i64>::made;
+  using Base<i64>::Bytes;
+  using Base<i64>::Kind;
+  using Base<i64>::Type;
+  using Base<i64>::Inner;
+
+  static i32 both() { return This::shared + This::SIZE; }
+  i32 ofThis() const { return this.shared + this.SIZE; }
+};
+
+struct Deeper : Both
+{
+};
+
+template<typename T>
+struct Of : Base<i32>, Base<T>
+{
+  using Base<T>::shared;
+  using Base<T>::SIZE;
+  using Base<T>::TABLE;
+  using Base<T>::PAIR;
+  using Base<T>::made;
+  using Base<T>::Bytes;
+  using Base<T>::Kind;
+  using Base<T>::Type;
+  using Base<T>::Inner;
+
+  static i32 both() { return This::shared + This::SIZE; }
+  i32 ofThis() const { return this.shared + this.SIZE; }
+};
+
+template<typename B>
+void use()
+{
+  B both;
+  std::print(both.shared, " ", B::shared, " ", both.SIZE, " ", B::SIZE, " ", both.TABLE[0], " ", B::TABLE[0], " ",
+             B::template PAIR<i16>, " ", B::template made<i16>, "|");
+  std::print(i32(B::Bytes), " ", i32(both.Bytes), " ", u8(B::Kind::Small), " ", sizeof(typename B::Type), " ",
+             typename B::Inner().held, "|");
+  both.shared += 1;
+  B::shared += 1;
+  B::template made<i16> += 10;
+  std::print(B::shared, " ", Base<i32>::shared, " ", Base<i64>::shared, " ", Base<i32>::made<i16>, " ", Base<i64>::made<i16>,
+             "|");
+  std::println(sizeof(both.TABLE), " ", sizeof(i8[B::SIZE]), " ", B::both(), " ", both.ofThis());
+}
+
+i32 main()
+{
+  use<Both>();
+  use<Deeper>();
+  use<Of<i64>>();
+
+  Both both;
+  std::println(both.shared, " ", Both::shared, " ", both.SIZE, " ", Both::PAIR<i64>, " ", Both::made<i16>, " ",
+               i32(Both::Bytes), " ", Both::Kind::Large, " ", sizeof(Both::Type), " ",
+               Both::Inner().held);
+  return 0;
+}

@@ -946,6 +946,27 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       }
   for (size_t i = 0; i < baseKeys.size(); ++i)
     info.bases.push_back({baseKeys[i]->decl, baseIndex[i]});
+  if (baseKeys.size() == 1)
+    info.repeatedBase = structFor(baseKeys[0], at).repeatedBase;
+  else if (!baseKeys.empty())
+  {
+    std::vector<Decl*> classes;
+    const auto collect = [&](auto& self, const Ty* base) -> void
+    {
+      if (!isClass(base)) // (a lambda)
+        return;
+      classes.push_back(classDef(canonicalClass(base, at)->decl, at));
+      std::vector<const Ty*> further;
+      for (StructInfo& of = structFor(base, at); auto& [baseDef, index] : of.bases)
+        further.push_back(of.fieldTypes[index]);
+      for (const Ty* b : further)
+        self(self, b);
+    };
+    for (const Ty* base : baseKeys)
+      collect(collect, base);
+    std::sort(classes.begin(), classes.end());
+    info.repeatedBase = std::adjacent_find(classes.begin(), classes.end()) != classes.end();
+  }
   int bitUnitIndex = -1;    // the storage field the current run of bit fields shares
   uint32_t bitUnitBits = 0; // its size in bits
   uint32_t bitUsed = 0;
@@ -2252,32 +2273,6 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
       *bits = bitfieldIn(info, member);
     return true;
   }
-  // Fallback: the resolver may have a different Decl* for the same field (e.g. an out-of-line
-  // definition or a using-declaration). Match by name when the pointer lookup fails.
-  if (member->kind == NodeKind::VariableDecl)
-  {
-    auto* vd = static_cast<VariableDecl*>(member);
-    if (!vd->name.empty())
-    {
-      uint32_t nameSymbol = vd->name.last().symbol;
-      for (auto& [d, idx] : info.fieldIndex)
-      {
-        if (d->kind == NodeKind::VariableDecl)
-        {
-          auto* fd = static_cast<VariableDecl*>(d);
-          if (!fd->name.empty() && fd->name.last().symbol == nameSymbol)
-          {
-            out = info.isUnion ? objectAddr : gep(info.name, objectAddr, idx);
-            if (info.isUnion)
-              noteUnionMember(info, idx, objectAddr, at);
-            if (bits)
-              *bits = bitfieldIn(info, d);
-            return true;
-          }
-        }
-      }
-    }
-  }
   std::vector<std::pair<Decl*, uint32_t>> anonymous = info.anonymous;
   std::vector<std::pair<Decl*, uint32_t>> bases = info.bases;
   std::vector<const Ty*> fieldTypes = info.fieldTypes;
@@ -2301,7 +2296,52 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
   return false;
 }
 
-auto codegen::Emitter::findFieldByName(const Ty* classTy, uint32_t nameSymbol, Node* at, int depth) -> Decl*
+auto codegen::Emitter::fieldInstance(const Ty* classTy, Decl* member, Node* at) -> const Ty*
+{
+  if (!isClass(classTy) || !structFor(classTy, at).repeatedBase)
+    return nullptr;
+  const auto holds = [&](auto& self, const Ty* cls) -> bool
+  {
+    StructInfo& info = structFor(cls, at);
+    if (info.fieldIndex.count(member))
+      return true;
+    const std::vector<std::pair<Decl*, uint32_t>> anonymous = info.anonymous;
+    const Span<const Ty*> classArgs = anonymous.empty() ? Span<const Ty*>{} : canonicalClass(cls, at)->args;
+    return std::any_of(anonymous.begin(), anonymous.end(), [&](const auto& part) { return self(self, types.classType(part.first, classArgs)); });
+  };
+  int having = 0; // (how many of its parts, two of one class too: which of them no name says, an error of basePath's)
+  const auto search = [&](auto& self, const Ty* cls) -> void
+  {
+    if (holds(holds, cls))
+    {
+      ++having;
+      return;
+    }
+    StructInfo& info = structFor(cls, at);
+    std::vector<const Ty*> baseTypes;
+    for (auto& [baseDef, index] : info.bases)
+      baseTypes.push_back(info.fieldTypes[index]);
+    for (const Ty* base : baseTypes)
+      if (isClass(base)) // (no lambda)
+        self(self, base);
+  };
+  search(search, classTy);
+  return having > 1 ? memberInstance(classTy, member, at) : nullptr;
+}
+
+auto codegen::Emitter::namedFieldAddress(const Ty*& classTy, Decl* member, const std::string& objectAddr, std::string& out, Node* at, const BitfieldInfo** bits) -> bool
+{
+  const Ty* in = fieldInstance(classTy, member, at);
+  if (!in)
+    return fieldAddress(classTy, member, objectAddr, out, at, bits);
+  std::string base;
+  if (!baseAddress(classTy, in, objectAddr, base, at))
+    return false;
+  classTy = in;
+  return fieldAddress(in, member, base, out, at, bits);
+}
+
+auto codegen::Emitter::anonymousMember(const Ty* classTy, uint32_t nameSymbol, Node* at, int depth) -> Decl*
 {
   if (depth > maxClassNesting || !classTy || classTy->kind != TyKind::Class || !classTy->decl)
     return nullptr;
@@ -2329,14 +2369,9 @@ auto codegen::Emitter::findFieldByName(const Ty* classTy, uint32_t nameSymbol, N
     }
     // Search anonymous struct/union members.
     if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
-      if (Decl* found = findFieldByName(types.classType(m, classTy->args), nameSymbol, at, depth + 1))
+      if (Decl* found = anonymousMember(types.classType(m, classTy->args), nameSymbol, at, depth + 1))
         return found;
   }
-  // Search base classes.
-  for (const Ty* bt : basesOf(c, args, at))
-    if (bt && bt->kind == TyKind::Class)
-      if (Decl* found = findFieldByName(bt, nameSymbol, at, depth + 1))
-        return found;
   if (absent)
     fail(at, "'" + sym(nameSymbol) + "' does not exist in " + types.toString(classTy, &symbols) +
                  ": its `when` condition does not hold there (design.md 19)");

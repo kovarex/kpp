@@ -1,0 +1,49 @@
+// spec: the operators of two bases that are instances of one class template run in a constant as in the program
+// factorio: none; until 2026-12-25 such a call was no constant
+template<typename T> struct Base
+{
+  bool operator==(T other) const { return this.value + 1 == other; }
+  bool operator<(T other) const { return i64(sizeof(other)) < i64(other); }
+  i32 operator[](T index) const { return i32(sizeof(index)) * 10 + i32(index + this.value); }
+  i32 operator()(T a, i32 b) const { return i32(sizeof(a)) * 10 + i32(this.value) + b; }
+  Base& operator+=(T other)
+  {
+    this.value = T(this.value + other);
+    return this;
+  }
+
+  T value = T(sizeof(T));
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i32>::operator==;
+  using Base<i64>::operator==;
+  using Base<i32>::operator<;
+  using Base<i64>::operator<;
+  using Base<i32>::operator[];
+  using Base<i64>::operator[];
+  using Base<i32>::operator();
+  using Base<i64>::operator();
+  using Base<i32>::operator+=;
+  using Base<i64>::operator+=;
+};
+
+template<typename T> i32 use(T number)
+{
+  Both both;
+  both += number;
+  return (both == number ? 1 : 0) + (both != number ? 20 : 0) +
+         (both < number ? 300 : 0) + both[number] * 1'000 + both(number, 7) * 1'000'000;
+}
+
+i32 main()
+{
+  constexpr i32 narrow = use(i32(5)), wide = use(i64(9));
+  std::println(narrow, " ", wide);
+  std::println(use(i32(5)), " ", use(i64(9)));
+  constexpr Both both;
+  constexpr bool equal = both == i64(9), other = both == i32(9);
+  std::println(equal, " ", other);
+  return 0;
+}

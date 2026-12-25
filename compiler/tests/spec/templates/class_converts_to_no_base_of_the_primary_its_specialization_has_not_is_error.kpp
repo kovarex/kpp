@@ -5,9 +5,9 @@
 // error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:32: error: a pointer (Impl<int32>/spec1bcd71c2_0*) does not convert to Other* without a cast
 // error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:33: error: a pointer (FarPrimary*) does not convert to Extra* without a cast
 // error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:34: error: e (Other&) is bound to an object of another type (FarPartial): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
-// error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:35: error: a pointer (FarPartial*) does not convert to FarPrimary::super* without a cast
+// error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:35: error: a pointer (FarPartial*) does not convert to Impl<int32, int32>* without a cast
 // error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:36: error: a FarFull does not convert to const Other&: FarFull does not derive from Other, no constructor of Other takes it, and no conversion operator of FarFull gives one
-// error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:37: error: a FarPartial does not convert to FarPrimary::super: FarPartial does not derive from FarPrimary::super, no constructor of FarPrimary::super takes it, and no conversion operator of FarPartial gives one
+// error: class_converts_to_no_base_of_the_primary_its_specialization_has_not_is_error.kpp:37: error: a FarPartial does not convert to Impl<int32, int32>: FarPartial does not derive from Impl<int32, int32>, no constructor of Impl<int32, int32> takes it, and no conversion operator of FarPartial gives one
 struct Other { i32 other = 1; };
 struct Extra { i32 extra = 2; };
 template<typename A, typename B> struct Impl : Other { i32 value = 5; };

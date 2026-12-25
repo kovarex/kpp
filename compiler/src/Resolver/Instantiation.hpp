@@ -227,6 +227,9 @@
   // base instantiation the member is declared in (`ItemPrototype::IDType` with `using IDType =
   // IDTypeParameter;` in the base Prototype<ItemID>), else t's own.
   Subst memberSubst(const Ty* t, Scope* foundIn, int depth);
+  // memberSubst of member, a data member or an enumerator that its name in class t is: of two base instantiations that declare
+  // it, that of the one which a using-declaration names (memberInstance).
+  Subst memberSubst(const Ty* t, Decl* member, Scope* foundIn, int depth);
 
   // A name written unqualified inside a class, or a class nested in it, and found in the scope of
   // one of the class's base classes (`const_iterator(*this)` in a member of ParticleSurface :

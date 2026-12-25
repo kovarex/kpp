@@ -116,7 +116,7 @@ auto codegen::Emitter::madeParameter(BinaryExpr* b) -> const Ty*
   if (!f || !object || !conditionHolds(f))
     return nullptr;
   const std::vector<const Ty*> operands = {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)};
-  const Ty* in = !b->calleeMember ? friendClass(f, operands, b) : object->kind == TyKind::Enum ? enumInstance(object) : isClass(object) ? declaringClass(object, f, b) : nullptr;
+  const Ty* in = !b->calleeMember ? friendClass(f, operands, b) : object->kind == TyKind::Enum ? enumInstance(object) : isClass(object) ? declaringClass(object, f, b, {operands[1]}, operands[0]) : nullptr;
   if (b->calleeMember && !in)
     return nullptr;
   TemplateArgs args = in ? global.classArgsOf(in) : TemplateArgs{};
@@ -249,79 +249,32 @@ auto codegen::Emitter::findMemberFunction(const Ty* classTy, const std::string& 
       if (q.size() > name.size() + 1 && q.ends_with(name) && q.compare(q.size() - name.size() - 2, 2, "::") == 0)
         candidates.push_back(f);
     }
-    // A using-declaration of the name (`using A::operator(); using B::operator();`, `using
-    // X::operator();` with X a parameter of the class, `using Ts::operator()...;`): the functions
-    // of the bases it names are candidates too, as the checker has them; the first base's alone
-    // called A's operator()(int) for o(3.0) (B's double), its result read as a double.
-    std::unordered_map<FunctionDecl*, const Ty*> usedFrom;
-    TemplateArgs classArgs = global.classArgsOf(cls);
+    // A using-declaration of the name (`using A::operator(); using B::operator();`, `using Ts::operator()...;`): the functions
+    // that it brings in are candidates beside the class's own, each under the arguments of the class that it is of, as the walk
+    // has them.
     for (Decl* m : c->members)
     {
       if (m->kind != NodeKind::UsingNameDecl || static_cast<UsingNameDecl*>(m)->isEnum)
         continue;
-      const QualifiedName& un = static_cast<UsingNameDecl*>(m)->name;
-      if (un.parts.size() != 2 || un.parts[0].hasTemplateArgs)
+      const NamePart& last = static_cast<UsingNameDecl*>(m)->name.last();
+      if ((last.special == 2 && last.opToken < uint32_t(P::Count) ? operatorName(P(last.opToken)) : last.special == 0 ? sym(last.symbol) : std::string()) != name)
         continue;
-      const NamePart& last = un.last();
-      std::string usedName = last.special == 2 && last.opToken < uint32_t(P::Count) ? operatorName(P(last.opToken))
-                             : last.special == 0 ? sym(last.symbol) : std::string();
-      if (usedName.empty() || usedName != name)
-        continue;
-      // The bases it names: one written by its name, or the argument (each element of a pack)
-      // of the class's parameter of that name.
-      std::vector<const Ty*> named;
-      for (const auto& [param, arg] : classArgs.pairs)
-        if (param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->name == un.parts[0].symbol && arg)
-        {
-          if (arg->kind == TyKind::Pack)
-            named.insert(named.end(), arg->args.begin(), arg->args.end());
-          else
-            named.push_back(arg);
-        }
-      StructInfo& info = structFor(cls, at);
-      for (auto& [baseDef, index] : info.bases)
-      {
-        const Ty* base = info.fieldTypes[index];
-        bool chosen = false;
-        for (const Ty* n : named)
-          chosen = chosen || ((isClass(n) || isLambda(n)) && canonicalClass(n, at) == canonicalClass(base, at));
-        if (named.empty() && !isLambda(base))
-          if (ClassDecl* bd = classDef(base->decl, at); bd && !bd->name.empty() && bd->name.last().symbol == un.parts[0].symbol)
-            chosen = true;
-        if (!chosen)
-          continue;
-        if (isLambda(base))
-        {
-          // `using Ts::operator()...;` with a closure among Ts: its call operator.
-          if (FunctionDecl* call = name == "operator()" ? global.closureCallOperator(base) : nullptr)
-          {
-            candidates.push_back(call);
-            usedFrom[call] = base;
-          }
-          continue;
-        }
-        for (Decl* bm : classDef(base->decl, at)->members)
-        {
-          if (bm->kind != NodeKind::FunctionDecl || (!templates && !bm->templateParams.empty()))
-            continue;
-          auto* f = static_cast<FunctionDecl*>(bm);
-          const std::string& q = qualifiedName(f);
-          if (q.size() > name.size() + 1 && q.ends_with(name) && q.compare(q.size() - name.size() - 2, 2, "::") == 0)
-          {
-            candidates.push_back(f);
-            usedFrom[f] = canonicalClass(base, at);
-          }
-        }
-      }
+      const Ty* in = nullptr;
+      found = global.chooseMember(cls, static_cast<UsingNameDecl*>(m), argTypes, objectTy ? objectTy : cls, templates, in);
+      if (found && foundIn)
+        *foundIn = isLambda(in) ? in : canonicalClass(in, at);
+      if (found)
+        return;
+      candidates.clear(); // (none of them takes the operands)
+      break;
     }
     if (!candidates.empty())
     {
-      const Ty* obj = objectTy ? objectTy : cls;
-      found = global.chooseOverload(candidates, argTypes, classArgs, obj);
+      found = global.chooseOverload(candidates, argTypes, global.classArgsOf(cls), objectTy ? objectTy : cls);
       if (found)
       {
         if (foundIn)
-          *foundIn = usedFrom.count(found) ? usedFrom[found] : cls;
+          *foundIn = cls;
         return;
       }
     }
@@ -395,22 +348,32 @@ auto codegen::Emitter::operatorCall(Value object, const std::string& name, Span<
   return memberCall(object, f, foundIn, args, at, sret);
 }
 
-auto codegen::Emitter::declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at) -> const Ty*
+auto codegen::Emitter::declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at, const std::vector<const Ty*>& argTypes, const Ty* object) -> const Ty*
 {
-  std::function<const Ty*(const Ty*)> search = [&](const Ty* cls) -> const Ty*
+  std::vector<const Ty*> declaring;
+  std::function<void(const Ty*)> search = [&](const Ty* cls)
   {
+    if (isLambda(cls))
+      return;
     if (classDef(cls->decl, at) == f->parent)
-      return cls;
+    {
+      if (std::find(declaring.begin(), declaring.end(), cls) == declaring.end())
+        declaring.push_back(cls);
+      return;
+    }
     StructInfo& info = structFor(cls, at);
     std::vector<const Ty*> baseTypes;
     for (auto& [baseDef, index] : info.bases)
       baseTypes.push_back(info.fieldTypes[index]);
     for (const Ty* b : baseTypes)
-      if (const Ty* found = search(b))
-        return found;
-    return nullptr;
+      search(b);
   };
-  return search(canonicalClass(types.unqualified(types.stripRef(objectTy)), at));
+  const Ty* cls = canonicalClass(types.unqualified(types.stripRef(objectTy)), at);
+  search(cls);
+  if (declaring.size() < 2)
+    return declaring.empty() ? nullptr : declaring[0];
+  const Ty* chosen = global.memberInstance(cls, f, argTypes, object);
+  return chosen ? canonicalClass(chosen, at) : nullptr;
 }
 
 auto codegen::Emitter::memberCall(Value object, FunctionDecl* f, const Ty* foundIn, Span<Expr*> args, Node* at, const std::string& sret) -> Value

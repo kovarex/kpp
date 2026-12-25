@@ -1008,6 +1008,8 @@ auto codegen::Emitter::initializerArgs(const Ty* cls, Node* at) -> TemplateArgs
 
 auto codegen::Emitter::initializerClass(const Ty* t, const FunctionDecl::CtorInit& init, Node* at, const TemplateArgs* args) -> const Ty*
 {
+  if (init.base)
+    return canonicalClass(init.base, at);
   if (init.member.empty())
     return nullptr;
   const Ty* cls = canonicalClass(t, at);
@@ -1026,7 +1028,7 @@ auto codegen::Emitter::initializerNamesOther(const Ty* t, const FunctionDecl::Ct
 {
   // Only a name with template arguments or a qualified one can name another class than its
   // last part spells: `Chain<Tail...>(...)`, `UnitTest::TestRunner(reporter)` in a TestRunner.
-  if (init.member.empty() || (!init.member.last().hasTemplateArgs && init.member.parts.size() == 1))
+  if (!init.base && (init.member.empty() || (!init.member.last().hasTemplateArgs && init.member.parts.size() == 1)))
     return false;
   const Ty* named = initializerClass(t, init, at);
   return named && named != canonicalClass(cls, at);
@@ -1845,14 +1847,7 @@ auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t,
   {
     // One the class inherits (`using Base::Base;`): that base built from the list, whose own list-initialization chooses the
     // same constructor, the class's own members from their defaults, as constructInto builds a base's constructor's.
-    UsingNameDecl* through = global.inheritingDeclaration(cls, inheritedFrom);
-    if (!through)
-      unsupported(at, "constructing " + types.toString(t, &symbols) + " by an InitializerList constructor it inherits through no using-declaration found");
-    FunctionDecl::CtorInit init{};
-    init.member = through->name;
-    init.member.parts.count -= 1;
-    init.args = args;
-    initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
+    constructInherited(addr, t, global.inheritingBase(cls, inheritedFrom), args, at);
     return true;
   }
   TemplateArgs ctorArgs = global.classArgsOf(cls);
@@ -1860,6 +1855,17 @@ auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t,
     global.deduceArgs(ctor, {listTy}, ctorArgs); // `template<class O> Pair(InitializerList<O>)`: O from the elements
   callFunction(ctor, ctorArgs, cls, addr, "", args, at);
   return true;
+}
+
+auto codegen::Emitter::constructInherited(const std::string& addr, const Ty* t, const Ty* base, Span<Expr*> args, Node* at) -> void
+{
+  if (!base)
+    unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits through no using-declaration found");
+  FunctionDecl::CtorInit init{};
+  init.member = static_cast<ClassDecl*>(base->decl)->name;
+  init.base = base;
+  init.args = args;
+  initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
 }
 
 auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Span<Expr*> args, bool braced, Node* at, bool listElements) -> void
@@ -2056,13 +2062,9 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   // `using Base::Base;`: the base's constructors, when none of the class's own takes the
   // arguments (a copy stays a copy).
   if (!copyLike && (!hasUserConstructors(c) || !constructorFor(t, args, at, copyInit)))
-    if (std::optional<QualifiedName> base = inheritedConstructorBase(c, t, args, at, copyInit))
+    if (const Ty* base = inheritedConstructorBase(c, t, args, at, copyInit))
     {
-      // Inherited constructors: the arguments build that base, everything else is default.
-      FunctionDecl::CtorInit init{};
-      init.member = *base;
-      init.args = args;
-      initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
+      constructInherited(addr, t, base, args, at);
       return;
     }
   if (args.size() == 1 && isPackExpansion(args[0]))
@@ -2245,7 +2247,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
               static_cast<VariableDecl*>(members[j])->name.last().symbol == designator)
             found = j;
         for (size_t j = 0; j < members.size() && found == members.size(); ++j)
-          if (members[j]->kind == NodeKind::ClassDecl && findFieldByName(types.classType(members[j], canonicalClass(t, at)->args), designator, at))
+          if (members[j]->kind == NodeKind::ClassDecl && anonymousMember(types.classType(members[j], canonicalClass(t, at)->args), designator, at))
             found = j;
         // (the checker's errors, checkDesignatedElements; at the value, so that this one is not shown beside them)
         if (found == members.size())
@@ -3261,7 +3263,7 @@ auto codegen::Emitter::addressOfDecl(Decl* d, Node* e) -> std::string
 auto codegen::Emitter::memberObject(const Ty* classTy, Decl* d, const std::string& object, Node* e, const BitfieldInfo** bits) -> std::string
 {
   std::string addr;
-  if (!fieldAddress(classTy, d, object, addr, e, bits))
+  if (!namedFieldAddress(classTy, d, object, addr, e, bits))
   {
     // A `when` member on a class template's parameters that this instance does not have (design.md
     // 19): a use of it is an error in the instance being built.
@@ -3541,12 +3543,8 @@ auto codegen::Emitter::constructBy(const std::string& addr, const Ty* t, Expr* e
   Expr* one = e;
   if (from.in)
   {
-    // An inherited constructor: that base is made of the object, everything else is default.
-    FunctionDecl::CtorInit init{};
-    init.member = *inheritedConstructorBase(classDef(t->decl, at), t, Span<Expr*>{&one, 1}, at, copyInit);
-    init.args = Span<Expr*>{&one, 1};
     inheritedChoice = {e, from};
-    initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
+    constructInherited(addr, t, global.inheritingBase(canonicalClass(t, at), from.in), Span<Expr*>{&one, 1}, at);
     return;
   }
   if (copyInit && (from.function->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)

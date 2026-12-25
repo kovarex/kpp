@@ -1,0 +1,47 @@
+// spec: a range-for and a piece of a Text use the begin, end and appendTo of the instance that a using-declaration names, of a class with two instances of a class template for its bases
+// factorio: none; until 2026-12-25 both were refused
+template<typename T, i32 COUNT> struct Items
+{
+  T* begin() { return this.items; }
+  T* end() { return this.items + COUNT; }
+
+  T items[COUNT] = {};
+};
+
+struct Belt : Items<i32, 2>, Items<i64, 3>
+{
+  using Items<i64, 3>::begin;
+  using Items<i64, 3>::end;
+};
+
+template<typename Out> struct Printed
+{
+  void appendTo(Out& out) const { out << "Printed " << sizeof(this.number); }
+
+  i64 number = 0;
+};
+
+struct Other
+{
+  i32 count = 0;
+};
+
+struct Named : Printed<Other>, Printed<std::String>
+{
+  using Printed<Other>::appendTo;
+  using Printed<std::String>::appendTo;
+};
+
+i32 main()
+{
+  Belt belt;
+  i32 count = 0;
+  for (auto& item : belt)
+    item = i64(sizeof(item)) + count++;
+  i64 sum = 0;
+  for (i64 item : belt)
+    sum = sum * 10 + item;
+  std::println(count, " ", sum, " ", belt.Items<i32, 2>::items[1]);
+  std::println(Named());
+  return 0;
+}

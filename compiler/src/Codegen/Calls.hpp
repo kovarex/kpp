@@ -128,9 +128,11 @@
     // One of those written for enumeration e (Shared::enumFunctions).
     void noteEnumFunction(const Ty* e, const std::string& name);
 
-    // The class a friend function defined in a class (a hidden friend, a static member to the
-    // compiler) is called through: for one of a class template, the instance among the arguments'
-    // classes whose function it is (its arguments are the function's); null for any other function.
+    // Whether f is a friend function defined in a class (a hidden friend, a static member to the compiler) of a class
+    // template, or in one of a class around it.
+    bool friendOfTemplate(FunctionDecl* f);
+    // The class such a function is called through: the instance among the arguments' classes whose function it is (its
+    // arguments are the function's); null for any other function.
     const Ty* friendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes, Node* at);
     // The class instance the walk chose a call's callee in, among the functions of several instances of one class template
     // (CallExpr::calleeClass: `o.width(2.5)` of `using Base<Ts>::width...;` is Base<f64>'s), as a qualifier the call is

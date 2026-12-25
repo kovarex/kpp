@@ -223,7 +223,8 @@ struct FunctionDecl : Decl
 {
   // braced: `m{a, b}`, args the list's elements (`m{{3, 4}}`'s one element a list); designated: `m{.x = 1}`, braced too,
   // its one argument the list itself, whose designators name m's members (in `m{{.x = 1}}` that list is m's argument).
-  struct CtorInit { QualifiedName member; Span<Expr*> args; bool braced; bool isPack; bool designated = false; };
+  // base: the class itself, of an initializer that code generation makes for the base whose constructor a class inherits.
+  struct CtorInit { QualifiedName member; Span<Expr*> args; bool braced; bool isPack; bool designated = false; const Ty* base = nullptr; };
 
   // A member function's ref qualifier (DF_RefQual says it has one): RefQualifier::LValue `f() &`,
   // which an lvalue object calls, RValue `f() &&`, which an rvalue one does ([over.match.funcs] 4).

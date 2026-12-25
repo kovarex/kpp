@@ -123,8 +123,9 @@
     FunctionDecl* freeDereference(UnaryExpr* u);
 
     // The class that declares member f, objectTy's own class or one of its bases (as instantiated for
-    // objectTy): where a member the checker chose is called. Null when none does.
-    const Ty* declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at);
+    // objectTy): where a member the checker chose is called. Null when none does. The arguments' types and the object choose
+    // between two bases that are instances of one class template (GlobalScope::memberInstance).
+    const Ty* declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at, const std::vector<const Ty*>& argTypes = {}, const Ty* object = nullptr);
 
     // Calls member operator f, declared in foundIn (the object's class or a base), on object.
     Value memberCall(Value object, FunctionDecl* f, const Ty* foundIn, Span<Expr*> args, Node* at, const std::string& sret = "");

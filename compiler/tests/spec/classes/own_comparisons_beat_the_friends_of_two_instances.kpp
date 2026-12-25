@@ -1,0 +1,101 @@
+// spec: a class whose bases are two instances of a class template with a hidden friend operator== and operator<=> is compared, also by `!=`, `<` and as a member of a class with a defaulted comparison, by its own operators, defaulted, member or free ones
+// factorio: none; until 2026-12-25 `a != b` and `a < b` were refused
+template<typename T>
+struct Less
+{
+  T held = T(sizeof(T));
+
+  friend bool operator==(const Less& a, const Less& b) { return a.held + 1 == b.held; }
+  friend std::strong_ordering operator<=>(const Less& a, const Less& b) { return b.held <=> a.held; }
+};
+
+struct Defaulted : Less<i32>, Less<i64>
+{
+  friend bool operator==(const Defaulted&, const Defaulted&) = default;
+  friend std::strong_ordering operator<=>(const Defaulted&, const Defaulted&) = default;
+};
+
+struct Member : Less<i32>, Less<i64>
+{
+  bool operator==(const Member& other) const { return this.own == other.own; }
+  std::strong_ordering operator<=>(const Member& other) const { return this.own <=> other.own; }
+
+  i32 own = 1;
+};
+
+struct Free : Less<i32>, Less<i64>
+{
+  i32 own = 1;
+};
+
+bool operator==(const Free& a, const Free& b) { return a.own == b.own; }
+std::strong_ordering operator<=>(const Free& a, const Free& b) { return a.own <=> b.own; }
+
+struct Outer
+{
+  Defaulted defaulted;
+  Member member;
+  Free free;
+
+  bool operator==(const Outer&) const = default;
+  std::strong_ordering operator<=>(const Outer&) const = default;
+};
+
+template<typename T>
+i32 answers(const T& a, const T& b)
+{
+  return i32(a == b) + i32(a != b) * 10 + i32(a < b) * 100 + i32(a > b) * 1000 + i32(a <= b) * 10'000 + i32(a >= b) * 100'000 +
+         i32((a <=> b) < 0) * 1'000'000 + i32((a <=> b) > 0) * 10'000'000;
+}
+
+i32 ofDefaulted(i32 narrow, i64 wide)
+{
+  Defaulted a;
+  Defaulted b;
+  b.Less<i32>::held = narrow;
+  b.Less<i64>::held = wide;
+  return answers(a, b);
+}
+
+i32 ofMember(i32 own)
+{
+  Member a;
+  Member b;
+  b.own = own;
+  return i32(a == b) + i32(a != b) * 10 + i32(a < b) * 100 + i32(a > b) * 1000 + answers(b, a) * 2;
+}
+
+i32 ofFree(i32 own)
+{
+  Free a;
+  Free b;
+  b.own = own;
+  return i32(a == b) + i32(a != b) * 10 + i32(a < b) * 100 + i32(a > b) * 1000 + answers(b, a) * 2;
+}
+
+i32 ofOuter(i64 wide, i32 member, i32 free)
+{
+  Outer a;
+  Outer b;
+  b.defaulted.Less<i32>::held = 5;
+  b.defaulted.Less<i64>::held = wide;
+  b.member.own = member;
+  b.free.own = free;
+  return answers(a, b);
+}
+
+i32 main()
+{
+  std::println(ofDefaulted(4, 8), " ", ofDefaulted(5, 9), " ", ofDefaulted(4, 7), " ", ofDefaulted(5, 10));
+  std::println(ofMember(1), " ", ofMember(0), " ", ofMember(2));
+  std::println(ofFree(1), " ", ofFree(0), " ", ofFree(2));
+  std::println(ofOuter(9, 1, 1), " ", ofOuter(10, 1, 1), " ", ofOuter(9, 0, 1), " ", ofOuter(9, 1, 2));
+  constexpr i32 MEMBER[] = {ofMember(1), ofMember(0), ofMember(2)};
+  constexpr i32 FREE[] = {ofFree(1), ofFree(0), ofFree(2)};
+  for (i32 value : MEMBER)
+    std::print(value, " ");
+  for (i32 value : FREE)
+    std::print(value, " ");
+  std::println();
+  return 0;
+}

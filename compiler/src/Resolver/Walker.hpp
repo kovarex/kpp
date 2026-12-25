@@ -1067,8 +1067,19 @@
       // The class arguments of merged's entries where two instances of one class template bring them (InstanceArgs);
       // pickOverload takes them as EntrySubsts::build makes them of subst.
       std::shared_ptr<InstanceArgs> instances;
+      // The class that the lookup found decl in, a member that is no function: the object's class or the base of it, the
+      // instance that a using-declaration names (`using Base<i64>::value;` beside a base Base<i32>).
+      const Ty* in = nullptr;
       Why why = Why::None;
     };
+
+    // The functions that memberOf found.
+    static MemberFunctions functionsOf(const MemberResult& found);
+
+    // pickOverload among the functions that memberOf found (r), each under the class arguments of its instance: r.subst is
+    // then the chosen one's.
+    FunctionDecl* pickMember(MemberResult& r, const std::vector<const Ty*>& argTypes, const Ty* objectTy, bool& ambiguous,
+                             std::vector<FunctionDecl*>* tied = nullptr);
 
     // The object whose member m, `a->b`, names, a being of type t: follows operator-> on class types (depth: past the first one).
     const Ty* objectForArrow(const Ty* t, const MemberExpr* m, int depth = 0);
@@ -1093,9 +1104,12 @@
     // parameters they differ in bound to no type in baseArgs.
     std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs, InstanceArgs* instances = nullptr);
 
-    // The class instance a using-declaration's qualifier names without any class's arguments (`using Base<i64>::width;`):
-    // null where it names a class that is no template's instance, or depends on a parameter (usingQualifierIn's then).
-    const Ty* instanceQualifierOf(const UsingNameDecl* u);
+    // The class that the qualifier of a class's using-declaration u, in the scope in, is for the members that it names, where a
+    // class template's arguments decide which these are: usingQualifierIn's in owner, else the one written without any class's
+    // arguments, an instance (`using Base<i64>::width;`, `using Long::width;` with `using Long = Base<i64>;`) or a class that
+    // has the member of one (`using Middle::width;` with `struct Middle : Base<i64>`). Null where no arguments do; target is
+    // then what u names.
+    const Ty* usingClassIn(const UsingNameDecl* u, const Ty* owner, Scope* in, Lookup& target);
 
     // The class a using-declaration `using Q::name;` of a class template names Q as in owner, the instance whose class
     // declares it: Q under owner's arguments where they decide it (an alias `using Super = Handler<Mode>;`, a template-id
@@ -1109,6 +1123,10 @@
     bool usingPackQualifiersIn(const UsingNameDecl* u, const Ty* owner, std::vector<const Ty*>& out);
 
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
+    // memberOf in class t for no code that names the member, which says what is wrong with the lookup: nothing for no known class.
+    static MemberResult memberNamed(Impl& impl, const Ty* t, uint32_t symbol, bool* ambiguous = nullptr);
+    // The class whose member m names in an object of class object: its qualifier's (`p->Base::size()`), else object.
+    const Ty* namedClass(MemberExpr* m, const Ty* object);
 
     // True if the class or one of its bases has a base type that could not be resolved.
     bool hasUnknownBase(Scope* cls, int depth);
@@ -1131,7 +1149,13 @@
     // types are concrete (a template's own walk decides nothing; its instances do), C++'s
     // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors. In a requirement's probe or a substitution: true, the call
     // no valid expression (counted in probeErrors), and none is called.
-    bool reportAmbiguousCall(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // classes: those that the functions are looked up in (tiedCandidates).
+    bool reportAmbiguousCall(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
+                             const std::vector<const Ty*>& classes = {});
+    // Each of an ambiguity's functions as its error names it, its type and its place: under classSubst, and one that is tied
+    // with itself, a member of two instances of its class which are bases of classes, under each instance's arguments. None
+    // where the type of one is not known.
+    std::vector<std::string> tiedCandidates(const std::vector<FunctionDecl*>& tied, const Subst* classSubst, const std::vector<const Ty*>& classes);
     // Whether a call's tie is one an argument of unknown type made (unknown types decide no overload), outside a template's
     // generic walk and a probe: no callee the code generator could trust, whose error is the argument's where one was said.
     bool tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied);
@@ -1206,15 +1230,15 @@
     // a variable's are.
     const Ty* countedArray(const NewExpr* n, const Ty* array);
 
-    // The operator delete a delete-expression of a class t object calls ([expr.delete] 10): the class's
-    // own `operator delete(void*)`, else its `operator delete(void*, size_t)` (sized). Null when the
-    // class (or a base) declares none (declared false) or only other forms (declared true).
-    // array: its operator delete[] (delete[]).
-    FunctionDecl* usualDeallocation(const Ty* t, uint32_t token, bool& sized, bool& declared, bool array, bool* aligned = nullptr);
-    // std::align_val_t (null without the library), and whether t is aligned to more than a new-expression's default 16
-    // bytes (new-extended, [basic.align] 3), so that its allocation and deallocation functions take its alignment
-    const Ty* alignValType();
+    // The operator delete (array: operator delete[]) that a delete-expression of a class t object calls, of those that the
+    // lookup finds.
+    Deallocation usualDeallocation(const Ty* t, uint32_t token, bool array);
+    // Whether t is aligned to more than a new-expression's default 16 bytes (new-extended, [basic.align] 3), so that its
+    // allocation and deallocation functions take its alignment
     bool newExtended(const Ty* t);
+    // Whether f may throw, an allocation or deallocation function that a new or a delete of an object of class t chose for
+    // arguments of these types: a class template's member under the arguments of the instance that declares it.
+    bool allocationThrows(FunctionDecl* f, const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported);
 
     // instances (EntrySubsts::build of the set's InstanceArgs): each entry of overloads with its own class arguments,
     // chooseAmong's candidateSubsts, and there the arguments and the class of the instance whose function was chosen.
@@ -2232,8 +2256,10 @@
       const Decl* declared = nullptr; // the member, the alternative's tag (null: a base)
     };
     bool comparedParts(const Ty* cls, ClassDecl* def, std::vector<ComparedPart>& parts);
-    // The class that declares f, a member of an object of class t or a friend that takes it: t or a base of it (null: neither).
-    const Ty* declaringClass(const FunctionDecl* f, const Ty* t);
+    // The class whose operator function f is, chosen for operands of these types (second null: a unary one): a member's the
+    // object's, first's, or a base of that one, a hidden friend's an operand's. Of two instances of one class template the one
+    // whose function the operands choose. Null for any other function.
+    const Ty* operatorClass(FunctionDecl* f, bool member, const Ty* first, const Ty* second);
 
     // What compares such a part, of type t (an array's elements), by the operator by, == or <=> (or <): the built-in operator of
     // a scalar, an operator function (under subst; implied: the == that its defaulted <=>, function, implies), the values of a

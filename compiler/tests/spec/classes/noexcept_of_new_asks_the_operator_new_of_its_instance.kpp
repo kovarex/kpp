@@ -1,0 +1,50 @@
+// spec: noexcept of a new-expression asks a class template's operator new under the arguments of the instance that declares it, `noexcept(sizeof(T) == 8)`
+// factorio: none; until 2026-12-25 the operator did not decide it
+extern "C" import "stdlib.h";
+
+template<typename T>
+struct Base
+{
+  Base() noexcept {}
+  static void* operator new(usize size) noexcept(sizeof(T) == 8) { return malloc(size); }
+  static void* operator new[](usize size) noexcept(sizeof(T) == 8) { return malloc(size); }
+  static void operator delete(void* memory) noexcept(sizeof(T) == 8) { free(memory); }
+  static void operator delete[](void* memory) noexcept(sizeof(T) == 8) { free(memory); }
+};
+
+struct One : Base<i64>
+{
+};
+
+struct Wide : Base<i32>, Base<i64>
+{
+  using Base<i64>::operator new;
+  using Base<i64>::operator new[];
+  using Base<i64>::operator delete;
+  using Base<i64>::operator delete[];
+};
+
+struct Small : Base<i64>, Base<i32>
+{
+  using Base<i32>::operator new;
+  using Base<i32>::operator new[];
+  using Base<i32>::operator delete;
+  using Base<i32>::operator delete[];
+};
+
+template<typename T>
+void show()
+{
+  std::println(noexcept(new T()), " ", noexcept(new T[2]));
+}
+
+i32 main()
+{
+  std::println(noexcept(new One()), " ", noexcept(new Small()));
+  show<Base<i64>>();
+  show<Base<i32>>();
+  show<One>();
+  show<Wide>();
+  show<Small>();
+  return 0;
+}

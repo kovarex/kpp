@@ -1,0 +1,35 @@
+// spec: an operator that a class declares hides, among those that its using-declarations bring in from two instances of a class template, the one with the same parameters, in a constant too
+// factorio: none; until 2026-12-25 the constant was refused
+template<typename T>
+struct Base
+{
+  i32 operator()(T a) const { return i32(sizeof(a)) * 10 + i32(a); }
+  i32 operator[](T a) const { return i32(sizeof(a)) * 100 + i32(a); }
+};
+
+struct Own : Base<i32>, Base<i64>
+{
+  using Base<i32>::operator();
+  using Base<i64>::operator();
+  using Base<i32>::operator[];
+  using Base<i64>::operator[];
+
+  i32 operator()(f64 a) const { return i32(a * 2.0); }
+  i32 operator()(i64 a) const { return -i32(a); }
+  i32 operator[](i32 a) const { return -i32(a) * 2; }
+};
+
+i32 run()
+{
+  Own own;
+  return own(1) * 1'000'000 + own(i64(5)) * 10'000 + own(2.5) * 1'000 + own[3] * 1'000 + own[i64(4)];
+}
+
+i32 main()
+{
+  Own own;
+  std::println(own(1), " ", own(i64(5)), " ", own(2.5), " ", own[3], " ", own[i64(4)]);
+  constexpr i32 CONSTANT = run();
+  std::println(run(), " ", CONSTANT);
+  return 0;
+}

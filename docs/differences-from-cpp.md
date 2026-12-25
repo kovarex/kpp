@@ -612,6 +612,14 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 - **See:** [design 21][d21]; specs `language/placement_new_over_const_object_is_error`,
   `language/placement_new_replaces_transparently`.
 
+### An `operator delete` whose requires clause does not hold is none (built)
+
+- **C++:** [expr.delete] 10 chooses among a class's usual ones by their parameters alone, so two that their requires
+  clauses tell apart are ambiguous (clang).
+- **kpp:** `delete` calls the one whose clause its class's arguments meet, as every other call does.
+- **Why:** the clause says for which arguments the function is there.
+- **See:** spec `classes/operator_delete_is_chosen_by_its_requires_clause`.
+
 ### Required `override` (built)
 
 - **C++:** `override` is optional.

@@ -1599,8 +1599,6 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       baseTy = types.stripRef(baseTy);
       if (!baseTy || !isClass(baseTy))
         unsupported(e, "a member access on a non-class object");
-      if ((!d || d->kind != NodeKind::VariableDecl) && !m->member.empty())
-        d = findFieldByName(baseTy, m->member.last().symbol, e);
       if (!d || d->kind != NodeKind::VariableDecl)
       {
         // (an operator's part has no symbol: `this.Base::operator[](0)` crashed here naming it, 2026-12-01)
@@ -1634,8 +1632,12 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
           if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
             objectTy = base;
           else if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
-            if (const Ty* base = baseInstantiation(objectTy, owner, e))
-              objectTy = base;
+          {
+            const Ty* base = declaringClass(objectTy, f, e);
+            if (!base) // (one of each of two bases)
+              unsupported(e, "an overloaded static member function named through an object without a call (" + name + ")");
+            objectTy = base;
+          }
           refuseCAddress(f, e);
           return useFunction(f, calleeArgs(f, objectTy, nullptr, e), objectTy, e);
         }
@@ -1650,7 +1652,12 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
         const Ty* qualifier = memberQualifier(m, baseTy, e);
         return globalAddress(static_cast<VariableDecl*>(d), e, qualifier ? qualifier : baseTy);
       }
-      if (const Ty* qualifier = memberQualifier(m, baseTy, e))
+      const Ty* qualifier = memberQualifier(m, baseTy, e);
+      // (`both.[m]` with m of `members(Base<i64>)`: that base's, of two instances that Both has as bases)
+      if (const Ty* named = m->dynamicMember && m->dynamicMember->ty ? withCurrentArgs(types.unqualified(types.stripRef(m->dynamicMember->ty))) : nullptr;
+          named && named->kind == TyKind::Member && !named->args.empty() && isClass(named->args[0]))
+        qualifier = canonicalClass(named->args[0], e);
+      if (qualifier)
       {
         // `this->Hook<Robot, TagB>::id`: the field of the instance of its class that the
         // qualifier is or derives from (the first base holding a field of that declaration was
@@ -2169,8 +2176,7 @@ auto codegen::Emitter::implicitThisQualifier(NameExpr* n, Node* at) -> const Ty*
 
 auto codegen::Emitter::moveToQualifier(const Ty*& objectTy, std::string& object, Decl* member, const Ty* qualifier, Node* at) -> void
 {
-  Decl* owner = global.owningClass(member);
-  const Ty* instance = owner ? instantiationIn(qualifier, owner, at) : nullptr;
+  const Ty* instance = memberInstance(qualifier, member, at);
   if (!instance)
     return;
   auto moveTo = [&](const Ty* base)
@@ -2216,16 +2222,16 @@ auto codegen::Emitter::staticMemberClass(VariableDecl* v, Node* e, Node* at, con
     // `IsPointerLike<int*>::value` with value declared in IsPointerLike<T*>'s base Yes
     // (Constant<bool, true>): the base's instantiation.
     const Ty* c = canonicalClass(classTy, at);
-    if (const Ty* found = instantiationIn(c, owner, at))
+    if (const Ty* found = memberInstance(c, v, at))
       return found;
     return c;
   }
   if (const Ty* q = qualifierType(e, at))
-    if (const Ty* found = instantiationIn(q, owner, at))
+    if (const Ty* found = memberInstance(q, v, at))
       return found;
   if (currentClassTy)
   {
-    if (const Ty* found = instantiationIn(currentClassTy, owner, at))
+    if (const Ty* found = memberInstance(currentClassTy, v, at))
       return found;
     if (const Ty* found = enclosingInstantiationIn(currentClassTy, owner, at))
       return found;
@@ -2258,6 +2264,39 @@ auto codegen::Emitter::instantiationIn(const Ty* cls, Decl* owner, Node* at, int
       if (const Ty* found = instantiationIn(bt, owner, at, depth + 1))
         return found;
   return nullptr;
+}
+
+auto codegen::Emitter::instantiationsIn(const Ty* cls, Decl* owner, Node* at, std::vector<const Ty*>& found, int depth) -> void
+{
+  if (!cls || !isClass(cls) || depth > maxClassNesting)
+    return;
+  const Ty* c = canonicalClass(cls, at);
+  ClassDecl* def = classDef(c->decl, at);
+  if (def == classDef(owner, at))
+  {
+    if (std::find(found.begin(), found.end(), c) == found.end())
+      found.push_back(c);
+    return;
+  }
+  const TemplateArgs args = global.classArgsOf(c);
+  for (const Ty* bt : basesOf(def, args, at))
+    if (bt && isClass(bt) && !types.isDependent(bt))
+      instantiationsIn(bt, owner, at, found, depth + 1);
+}
+
+auto codegen::Emitter::memberInstance(const Ty* cls, Decl* member, Node* at) -> const Ty*
+{
+  std::vector<const Ty*> found;
+  for (Decl* owner = global.owningClass(member); owner && found.empty(); owner = global.owningClass(owner))
+  {
+    instantiationsIn(cls, owner, at, found);
+    if (owner->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(owner)->name.empty())
+      break; // (a member of an anonymous struct or union is one of the class around it)
+  }
+  if (found.size() < 2)
+    return found.empty() ? nullptr : found[0];
+  const Ty* named = global.memberInstance(canonicalClass(cls, at), member);
+  return named ? canonicalClass(named, at) : found[0];
 }
 
 auto codegen::Emitter::enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at) -> const Ty*
@@ -2303,14 +2342,10 @@ auto codegen::Emitter::inheritsAnyConstructors(ClassDecl* c) -> bool
   return false;
 }
 
-auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit) -> std::optional<QualifiedName>
+auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit) -> const Ty*
 {
-  std::vector<UsingNameDecl*> inheriting;
-  for (Decl* m : c->members)
-    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
-      inheriting.push_back(static_cast<UsingNameDecl*>(m));
-  if (inheriting.empty())
-    return std::nullopt;
+  if (!inheritsAnyConstructors(c))
+    return nullptr;
   // The constructor overload resolution chooses among the class's own and the inherited ones (chooseConstructor) and the
   // using-declaration that brings it: that base is built from the arguments, its own choice the same constructor, or the one
   // it inherits in turn. Until 2026-11-30 the first `using X::X;`'s base, whatever was chosen (`D d("x")` of `struct D : A,
@@ -2327,14 +2362,14 @@ auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<
   const Ty* cls = canonicalClass(t, at);
   const Ty* declaring = nullptr;
   FunctionDecl* chosen = global.chooseConstructor(cls, argTypesOf(args), anyNull && !pack ? &nulls : nullptr, &declaring, copyInit);
-  UsingNameDecl* through = chosen && declaring ? global.inheritingDeclaration(cls, declaring) : nullptr;
-  if (!through && inheriting.size() > 1)
+  if (const Ty* base = chosen && declaring ? global.inheritingBase(cls, declaring) : nullptr)
+    return base;
+  // (no inherited one chosen: the one base's construction from the arguments says why; `using Base<Types>::Base...;` of no
+  // element brings none)
+  std::vector<const Ty*> named;
+  if (!global.inheritedConstructorBases(cls, named) || named.size() > 1)
     unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from one of several bases, none chosen for these arguments");
-  if (!through)
-    through = inheriting[0]; // (no inherited one chosen: the one base's construction from the arguments says why)
-  QualifiedName base = through->name;
-  base.parts.count -= 1;
-  return base;
+  return named.empty() ? nullptr : named[0];
 }
 
 auto codegen::Emitter::threadLocalAddress(const std::string& global, bool atStart) -> std::string

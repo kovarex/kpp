@@ -289,11 +289,15 @@
     // class's layout, an anonymous member's or a base's. bits, when given, gets the member's bit-field
     // place in the layout that holds it (null for a member that is no bit field).
     bool fieldAddress(const Ty* classTy, Decl* member, const std::string& objectAddr, std::string& out, Node* at, const BitfieldInfo** bits = nullptr);
+    // fieldAddress of the member that its name in classTy is: of two bases that have it, instances of its class template, the one
+    // that a using-declaration names (memberInstance); classTy is then that base.
+    bool namedFieldAddress(const Ty*& classTy, Decl* member, const std::string& objectAddr, std::string& out, Node* at, const BitfieldInfo** bits = nullptr);
+    // That base; null where the member is classTy's own or only one base has it.
+    const Ty* fieldInstance(const Ty* classTy, Decl* member, Node* at);
 
-    // Look up a field by symbol name in a class's own members and its bases (used when the
-    // resolver left MemberExpr::resolved null).  Searches the AST directly, without building
-    // struct layouts, so it's safe for types that structFor would choke on.
-    Decl* findFieldByName(const Ty* classTy, uint32_t nameSymbol, Node* at, int depth = 0);
+    // The data member of the name that classTy, an anonymous struct or union, or one in it declares: what a designator of the
+    // class around them names (`{.y = 2}`). Null where they have none.
+    Decl* anonymousMember(const Ty* classTy, uint32_t nameSymbol, Node* at, int depth = 0);
 
     // Whether data member m of class c exists in the instance key (args its arguments): a `when`
     // member on a class template's parameters (design.md 19) is decided per instance, its condition

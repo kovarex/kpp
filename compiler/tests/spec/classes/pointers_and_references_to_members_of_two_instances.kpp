@@ -1,0 +1,58 @@
+// spec: `&Both::value`, `&both.value`, a reference to it and offsetof are those of the instance that a using-declaration names, of a class with two instances of a class template for its bases
+// factorio: none; until 2026-12-25 they were the first base's: its type refused the pointer to the second's
+template<typename T>
+struct Base
+{
+  T value = T(sizeof(T));
+  i32 width = i32(sizeof(T)) * 10;
+  T items[2] = {T(1), T(sizeof(T))};
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::width;
+  using Base<i64>::items;
+};
+
+struct Deeper : Both
+{
+};
+
+template<auto Member, typename B>
+auto read(const B& both)
+{
+  return both.*Member;
+}
+
+template<typename B>
+i64 readWidth(const B& both)
+{
+  return both.*(&B::width);
+}
+
+constexpr auto TO_WIDTH = &Both::width;
+constexpr i32 Both::* TO_WIDTH_OF_BOTH = &Both::width;
+i32 Deeper::* toWidthOfDeeper = &Deeper::width;
+
+i32 main()
+{
+  Both both;
+  i64* value = &both.value;
+  *value = 5000000000;
+  std::println(both.value, " ", both.Base<i32>::value);
+  i64& reference = both.items[1];
+  reference += 1;
+  std::println(both.items[1], " ", both.Base<i32>::items[1]);
+
+  auto toValue = &Both::value;
+  both.*toValue = 6;
+  (&both)->*toValue += 1;
+  std::println(both.value, " ", both.Base<i32>::value, " ", std::isSame<decltype(toValue), i64 Base<i64>::*>);
+  std::println(both.*TO_WIDTH, " ", both.*TO_WIDTH_OF_BOTH, " ", Deeper().*toWidthOfDeeper, " ", read<&Both::width>(both), " ",
+               readWidth(both), " ",
+               readWidth(Deeper()));
+  std::println(&(both.*TO_WIDTH) == &both.Base<i64>::width, " ", offsetof(Both, value) > offsetof(Both, width));
+  std::println(both.*(&Base<i32>::width), " ", both.*(&Base<i64>::width));
+  return 0;
+}

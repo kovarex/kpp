@@ -1,0 +1,51 @@
+// spec: noexcept of an operator and of a construction asks the function of the instance that overload resolution chooses, of a class with two instances of a class template for its bases
+// factorio: none; until 2026-12-25 the operator did not decide them
+// What Base<i32>'s functions may throw, Base<i64>'s may not.
+template<typename T>
+struct Base
+{
+  Base() = default;
+  Base(T*) noexcept(sizeof(T) == 8) {}
+
+  i32 operator()(T a) const noexcept(sizeof(T) == 8) { return i32(a); }
+  i32 operator[](T a) const noexcept(sizeof(T) == 8) { return i32(a); }
+  bool operator==(T a) const noexcept(sizeof(T) == 8) { return a == T(1); }
+  i32 operator+(T a) const noexcept(sizeof(T) == 8) { return i32(a); }
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i32>::Base;
+  using Base<i64>::Base;
+  using Base<i32>::operator();
+  using Base<i64>::operator();
+  using Base<i32>::operator[];
+  using Base<i64>::operator[];
+  using Base<i32>::operator==;
+  using Base<i64>::operator==;
+  using Base<i32>::operator+;
+  using Base<i64>::operator+;
+};
+
+template<typename B, typename T>
+void ask(const B& both, T a)
+{
+  T* pointer = &a;
+  std::println(noexcept(both(a)), " ", noexcept(both[a]), " ", noexcept(both == a), " ", noexcept(a != both), " ",
+               noexcept(both + a), " ", noexcept(B(pointer)));
+}
+
+i32 main()
+{
+  Both both;
+  ask(both, i32(1));
+  ask(both, i64(1));
+
+  i32 a = 1;
+  i64 b = 1;
+  std::println(noexcept(both(a)), " ", noexcept(both[a]), " ", noexcept(both == a), " ", noexcept(a != both), " ",
+               noexcept(both + a), " ", noexcept(Both(&a)));
+  std::println(noexcept(both(b)), " ", noexcept(both[b]), " ", noexcept(both == b), " ", noexcept(b != both), " ",
+               noexcept(both + b), " ", noexcept(Both(&b)));
+  return 0;
+}

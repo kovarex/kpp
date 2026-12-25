@@ -1,0 +1,126 @@
+// spec: a using-declaration's qualifier names one of two bases that are instances of one class template however it is spelled: an alias, a typedef, an alias template, a member alias, a class derived from the instance, a template's parameter
+// factorio: none; until 2026-12-25 the member was the first base's, without a word (400 for 800)
+template<typename T>
+struct Base
+{
+  Base() = default;
+  Base(T value) : value(value) {}
+
+  i32 size() const { return i32(sizeof(T)) * 100; }
+  static i32 of() { return i32(sizeof(T)) * 1000; }
+  bool operator==(T other) const { return sizeof(T) == 8 && other == T(4); }
+  T operator[](T index) const { return this.value + index; }
+  template<typename U>
+  i32 both(U) const { return i32(sizeof(T)) * 10000 + i32(sizeof(U)); }
+
+  T value = T(sizeof(T));
+  static i32 shared = i32(sizeof(T));
+};
+
+using Long = Base<i64>;
+typedef Base<i64> Old;
+template<typename T>
+using Of = Base<T>;
+
+struct ByAlias : Base<i32>, Long
+{
+  using Long::Long;
+  using Long::size;
+  using Long::of;
+  using Long::operator==;
+  using Long::operator[];
+  using Long::both;
+  using Long::value;
+  using Long::shared;
+};
+
+struct ByTypedef : Base<i32>, Old
+{
+  using Old::Old;
+  using Old::size;
+  using Old::of;
+  using Old::operator==;
+  using Old::operator[];
+  using Old::both;
+  using Old::value;
+  using Old::shared;
+};
+
+struct ByAliasTemplate : Base<i32>, Of<i64>
+{
+  using Of<i64>::Of;
+  using Of<i64>::size;
+  using Of<i64>::of;
+  using Of<i64>::operator==;
+  using Of<i64>::operator[];
+  using Of<i64>::both;
+  using Of<i64>::value;
+  using Of<i64>::shared;
+};
+
+struct ByMember : Base<i32>, Base<i64>
+{
+  using Mine = Base<i64>;
+  using Mine::Mine;
+  using Mine::size;
+  using Mine::of;
+  using Mine::operator==;
+  using Mine::operator[];
+  using Mine::both;
+  using Mine::value;
+  using Mine::shared;
+};
+
+struct Middle : Base<i64>
+{
+  using Base<i64>::Base;
+};
+
+// Through a class that derives from the instance.
+struct ByMiddle : Base<i32>, Middle
+{
+  using Middle::Middle;
+  using Middle::size;
+  using Middle::of;
+  using Middle::operator==;
+  using Middle::operator[];
+  using Middle::both;
+  using Middle::value;
+  using Middle::shared;
+};
+
+template<typename B>
+struct ByParameter : Base<i32>, B
+{
+  using B::B;
+  using B::size;
+  using B::of;
+  using B::operator==;
+  using B::operator[];
+  using B::both;
+  using B::value;
+  using B::shared;
+};
+
+template<typename C>
+void show(const char* name)
+{
+  C c(i64(5));
+  std::println(name, " ", c.size(), " ", C::of(), " ", c == 4, " ", c[i64(5000000000)], " ", c.both(i8(1)), " ", c.value, " ",
+               C::shared, " ", c.Base<i32>::value);
+}
+
+i32 main()
+{
+  show<ByAlias>("alias");
+  show<ByTypedef>("typedef");
+  show<ByAliasTemplate>("alias template");
+  show<ByMember>("member");
+  show<ByMiddle>("middle");
+  show<ByParameter<Long>>("parameter");
+
+  ByAlias c(i64(6));
+  std::println(c.size(), " ", ByAlias::of(), " ", c == 4, " ", c[i64(5000000000)], " ", c.both(i8(1)), " ", c.value, " ",
+               ByAlias::shared, " ", c.Base<i32>::value);
+  return 0;
+}

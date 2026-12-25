@@ -1,0 +1,33 @@
+// spec: an inherited constructor of a base that a class has twice is ambiguous where both of the bases between inherit it ([class.inhctor.init] 2)
+// factorio: none; until 2026-12-25 the first was taken, without a word
+// error: constructor_inherited_from_a_base_that_a_class_has_twice_is_error.kpp:31: error: the construction of D from (int32) is ambiguous: more than one constructor takes it as well
+// The example of [class.inhctor.init] 2: which of D's two A a value is for, no constructor says.
+struct A
+{
+  A(i32 value) : value(value) {}
+  A() = default;
+
+  i32 value = 0;
+};
+
+struct B1 : A
+{
+  using A::A;
+};
+
+struct B2 : A
+{
+  using A::A;
+};
+
+struct D : B1, B2
+{
+  using B1::B1;
+  using B2::B2;
+};
+
+i32 main()
+{
+  D d(i32(5));
+  return d.B1::value;
+}

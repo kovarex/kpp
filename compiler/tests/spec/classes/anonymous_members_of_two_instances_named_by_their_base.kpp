@@ -1,0 +1,47 @@
+// spec: `both.Base<i64>::whole` of a member of an anonymous union or struct is that base's, of a class with two instances of the class template for its bases, and so is one that a using-declaration names
+// factorio: none; until 2026-12-25 it was the first base's, without a word (4 for 8)
+template<typename T>
+struct Base
+{
+  union
+  {
+    T whole = T(sizeof(T));
+    u8 bytes[8];
+  };
+
+  struct
+  {
+    i32 x = i32(sizeof(T)) * 10;
+    T y = T(sizeof(T)) * 100;
+  };
+};
+
+// No using-declaration: each is named by its base.
+struct Both : Base<i32>, Base<i64>
+{
+  i64 first() const { return i64(this.Base<i32>::x) * 100000 + this.Base<i32>::y; }
+  i64 second() const { return i64(this.Base<i64>::x) * 100000 + this.Base<i64>::y; }
+};
+
+template<typename Which, typename B>
+i64 read(const B& both)
+{
+  return i64(both.Which::whole) * 1000000 + i64(both.Which::x) * 1000 + i64(both.Which::y);
+}
+
+i32 main()
+{
+  Both both;
+  std::println(both.Base<i32>::whole, " ", both.Base<i64>::whole, " ", both.Base<i32>::x, " ", both.Base<i64>::x, " ",
+               both.Base<i32>::y, " ", both.Base<i64>::y);
+  std::println(both.first(), " ", both.second(), " ", read<Base<i32>>(both), " ", read<Base<i64>>(both));
+  both.Base<i64>::x = 5;
+  both.Base<i64>::y = 5000000000;
+  both.Base<i64>::whole = 7;
+  std::println(both.Base<i32>::whole, " ", both.Base<i64>::whole, " ", both.Base<i32>::x, " ", both.Base<i64>::x, " ",
+               both.Base<i32>::y, " ", both.Base<i64>::y);
+  Both* pointer = &both;
+  std::println(pointer->Base<i32>::bytes[0], " ", pointer->Base<i64>::bytes[0], " ", sizeof(both.Base<i32>::y), " ",
+               sizeof(both.Base<i64>::y));
+  return 0;
+}

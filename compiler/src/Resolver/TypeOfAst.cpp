@@ -1622,34 +1622,6 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   if (name == "isTriviallyCopyable") return one() ? triviallyCopyable(one()) : std::nullopt;
   // An argument of type t as std::declval<T>() gives it: an object of a class or a closure that ends where t is no reference.
   auto declvalOf = [&](const Ty* t) { return t && isObjectType(types.unqualified(t)) && t->isKnown() && !types.isDependent(t) ? types.rref(t) : t; };
-  // The constructors class t declares (deleted ones left out) for a construction from so many arguments, with those
-  // `using Base::Base;` inherits; s gains the base's arguments.
-  auto declaredConstructors = [&](const Ty* t, ClassDecl* def, size_t arguments, Subst& s, std::vector<FunctionDecl*>& ctors)
-  {
-    for (Decl* m : membersRead(def))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete))
-        ctors.push_back(static_cast<FunctionDecl*>(m));
-    // `using Vector2::Vector2;`: the base's constructors are the class's too, under the base's arguments (`using
-    // BaseType::TFutureBase;` through an alias too), but its copy and move ones given the base alone ([over.match.funcs] 8),
-    // and so are those the base inherits by its own. Until
-    // 2026-12-23 not the last ones, nor those of a base that the class's arguments make another one than the general
-    // template's: a class was then constructible from nothing they take.
-    std::vector<const Ty*> bases;
-    inheritedConstructorSources(def, t, bases, 0);
-    for (const Ty* bt : bases)
-    {
-      ClassDecl* base = classDefinition(bt);
-      if (!base)
-        continue;
-      for (const Subst::Pair& p : substFor(bt).pairs)
-        if (!s.find(p.param))
-          s.pairs.push_back(p);
-      for (Decl* bm : membersRead(base))
-        if (bm->kind == NodeKind::FunctionDecl && (bm->flags & DF_Constructor) && !(bm->flags & DF_Delete))
-          if (auto* f = static_cast<FunctionDecl*>(bm); arguments != 1 || f->params.empty() || selfParameter(f->params[0], base) == 0)
-            ctors.push_back(f);
-    }
-  };
   if (name == "hasConstructor")
   {
     // hasConstructor<T, Args...> (kpp's, kovarex 2026-11-20, for the game's DeserialiserHelper: whether a struct has its own
@@ -1683,12 +1655,38 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     for (size_t i = 1; i < a.size(); ++i)
       if (!a[i] || !a[i]->isKnown() || types.isDependent(a[i]))
         return std::nullopt;
+    // Those it declares, deleted ones left out, and those that `using Vector2::Vector2;` inherits (`using BaseType::TFutureBase;`
+    // through an alias too), each under its base's arguments, but a base's copy and move ones given the base alone
+    // ([over.match.funcs] 8), and those that the base inherits by its own. Until 2026-12-23 not the last ones, nor those of a
+    // base that the class's arguments make another one than the general template's: a class was then constructible from nothing
+    // they take.
     std::vector<FunctionDecl*> ctors;
-    Subst s = substFor(t);
-    declaredConstructors(t, def, a.size() - 1, s, ctors);
+    for (Decl* m : membersRead(def))
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete))
+        ctors.push_back(static_cast<FunctionDecl*>(m));
+    std::vector<const Ty*> bases;
+    inheritedConstructorSources(def, t, bases, 0);
+    std::vector<Subst> baseArgs;
+    baseArgs.reserve(bases.size());
+    std::vector<const Subst*> ctorArgs(bases.empty() ? 0 : ctors.size(), nullptr);
+    for (const Ty* bt : bases)
+      if (ClassDecl* base = classDefinition(bt))
+      {
+        const Subst& bs = baseArgs.emplace_back(substFor(bt));
+        for (Decl* m : membersRead(base))
+          if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete))
+            if (auto* f = static_cast<FunctionDecl*>(m); a.size() != 2 || f->params.empty() || selfParameter(f->params[0], base) == 0)
+            {
+              ctors.push_back(f);
+              ctorArgs.push_back(&bs);
+            }
+      }
+    const Subst s = substFor(t);
     std::vector<const Ty*> args(a.begin() + 1, a.end());
     bool ambiguous = false;
-    return !ctors.empty() && (chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguous) != nullptr || ambiguous);
+    return !ctors.empty() && (chooseAmong(ctors, args, s.empty() ? nullptr : &s, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
+                                          bases.empty() ? nullptr : &ctorArgs) != nullptr ||
+                              ambiguous);
   }
   if (name == "isConstructible")
   {
@@ -2442,7 +2440,7 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
 auto GlobalScope::Impl::chosenByConstraints(FunctionDecl* f, FunctionDecl* g, const Subst& args) -> bool
 {
   const Subst* s = args.pairs.empty() ? nullptr : &args;
-  return (f->requiresClause || g->requiresClause) && equivalentParameters(f, g, s) && moreConstrained(f, g, s);
+  return (f->requiresClause || g->requiresClause) && equivalentParameters(f, g, s, s) && moreConstrained(f, g, s, s);
 }
 
 auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> FunctionDecl*
@@ -5297,45 +5295,31 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
           auto* u = static_cast<UsingNameDecl*>(m);
           usingBases = usingBases || (!u->isEnum && u->name.parts.size() >= 2 && u->name.last().special == 2 && u->name.last().opToken == uint32_t(P::LParen));
         }
-      if (!out.empty() && !usingBases)
+      if (usingBases)
+      {
+        out.clear();
+        const MemberFunctions set = memberFunctions(cls, opSymbols[uint32_t(P::LParen)]);
+        for (size_t i = 0; i < set.functions.size(); ++i)
+        {
+          const int32_t instance = i < set.instances.entry.size() ? set.instances.entry[i] : -1;
+          const ClosureCall* closure = closureCallOf(set.functions[i]);
+          out.push_back({set.functions[i], closure ? closure->closure : declaringClass(cls, set.functions[i], instance >= 0 ? set.instances.classes[instance] : nullptr)});
+        }
+      }
+      if (!out.empty())
         return true;
       std::vector<const Ty*> bases;
       if (!directBases(cls, def, bases))
         return false;
-      // (a base's that one of the class's own takes the place of: the same parameters and qualifiers, [namespace.udecl] 15,
-      // where neither is a template and their types name no template parameter, as Walker::withUsingOverloads hides them)
-      size_t ownCount = out.size();
-      auto hidden = [&](FunctionDecl* base)
-      {
-        const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
-        const Ty* bt = base->templateParams.empty() ? declaredTypeOf(base, nullptr, 0) : nullptr;
-        if (!bt || bt->kind != TyKind::Function || dependentParameters(bt))
-          return false;
-        for (size_t i = 0; i < ownCount; ++i)
-        {
-          FunctionDecl* own = out[i].first;
-          const Ty* ot = own->templateParams.empty() ? declaredTypeOf(own, nullptr, 0) : nullptr;
-          if (ot && (own->flags & quals) == (base->flags & quals) && own->refQualifier == base->refQualifier && ot->kind == TyKind::Function &&
-              ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()))
-            return true;
-        }
-        return false;
-      };
-      std::vector<std::pair<FunctionDecl*, const Ty*>> first;
       for (const Ty* b : bases)
       {
         std::vector<std::pair<FunctionDecl*, const Ty*>> inBase;
         if (!self(self, types.unqualified(b), inBase, depth + 1))
           return false;
-        if (inBase.empty())
-          continue;
-        if (!usingBases && !first.empty() && inBase != first)
-          ambiguousLookup = true; // (the same ones through two bases, a virtual base's, are one lookup)
-        if (first.empty())
-          first = inBase;
-        for (const auto& candidate : inBase)
-          if (std::find(out.begin(), out.end(), candidate) == out.end() && !hidden(candidate.first))
-            out.push_back(candidate);
+        if (!inBase.empty() && !out.empty() && inBase != out)
+          ambiguousLookup = true; // (the same ones through two bases are one lookup)
+        if (out.empty())
+          out = std::move(inBase);
       }
       return true;
     };
@@ -5344,21 +5328,27 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     if (found.empty() || ambiguousLookup)
       return false;
     std::vector<FunctionDecl*> candidates;
-    Subst s;
+    std::vector<Subst> classArgs; // (each under its own class's: two instances of one class template declare two functions)
     for (const auto& [fn, owner] : found)
     {
       candidates.push_back(fn);
-      for (const Subst::Pair& p : substFor(owner).pairs)
-        if (!s.find(p.param))
-          s.pairs.push_back(p);
+      classArgs.push_back(owner && owner->kind == TyKind::Class ? substFor(owner) : Subst{});
     }
+    std::vector<const Subst*> each;
+    for (const Subst& own : classArgs)
+      each.push_back(&own);
     // (called on declval<F>(), an rvalue unless F is an lvalue reference. Until 2026-12-22 the object's value category was not
     // known here, so that `operator()() &` beside `operator()() &&` was ambiguous and isInvocable false, silently)
     const Ty* callee = types.stripRef(f);
     bool ambiguous = false;
-    FunctionDecl* chosen = chooseAmong(candidates, args, s.pairs.empty() ? nullptr : &s, f->kind == TyKind::LRef ? f : types.rref(callee), ambiguous);
+    size_t index = 0;
+    FunctionDecl* chosen = chooseAmong(candidates, args, nullptr, f->kind == TyKind::LRef ? f : types.rref(callee), ambiguous, nullptr, nullptr, nullptr, nullptr,
+                                       &each, &index);
     if (!chosen || ambiguous)
       return false;
+    if (const ClosureCall* closure = closureCallOf(chosen)) // (of a lambda's closure, a base)
+      return invocable(f->kind == TyKind::LRef ? types.lref(types.qualified(closure->closure, callee->isConst, callee->isVolatile))
+                                               : types.qualified(closure->closure, callee->isConst, callee->isVolatile), args, result);
     // One that does not take the object, const or of the other value category, is no candidate ([over.match.funcs] 4, 5):
     // until 2026-12-22 a class's only one was, silently, `isInvocable<const Counter>` of an operator() that is not const true.
     if (!(chosen->flags & DF_Static) &&
@@ -5373,7 +5363,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       return false;
     if (result)
     {
-      const Ty* ft = settledFunctionType(chosen, s.pairs.empty() ? nullptr : &s);
+      const Ty* ft = settledFunctionType(chosen, index < classArgs.size() && !classArgs[index].empty() ? &classArgs[index] : nullptr);
       *result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
     }
     return true;
@@ -5458,10 +5448,10 @@ auto GlobalScope::Impl::dereferencedObject(const Ty* object) -> std::optional<co
   if (!def)
     return std::nullopt;
   const Ty* given = object->isReference() ? object : types.rref(object);
-  Subst args;
-  std::vector<FunctionDecl*> members = constMembersNamed(cls, opSymbols[uint32_t(P::Star)], args, 0);
+  MemberFunctions members = constMembersNamed(cls, opSymbols[uint32_t(P::Star)], 0);
   bool ambiguous = false;
-  FunctionDecl* star = members.empty() ? nullptr : chooseAmong(members, {}, args.empty() ? nullptr : &args, given, ambiguous);
+  FunctionDecl* star = chooseMember(members, {}, given, ambiguous);
+  Subst args = members.shared;
   if (ambiguous || (star && !accessOf(star, nullptr, {}, classScopeOf(cls), nullptr).allowed))
     return nullptr;
   if (!star)
@@ -5492,7 +5482,7 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
   if (!l.decl || l.decl->kind != NodeKind::VariableDecl || !(l.decl->flags & DF_Static))
     return std::nullopt;
   auto* v = static_cast<VariableDecl*>(l.decl);
-  Subst sub = memberSubst(cls, l.foundIn, depth + 1);
+  Subst sub = memberSubst(cls, v, l.foundIn, depth + 1);
   VariableDecl* def = v->init ? v : variableDefinitionFor(v, &sub);
   if (!def->init)
     return std::nullopt;

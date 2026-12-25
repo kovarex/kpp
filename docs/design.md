@@ -4195,7 +4195,7 @@ two instances of one template that a call's arguments reach are two functions ea
 arguments, and the call runs the instance chosen, as C++ has it (two mixin bases, `Compatible<i32>::mixin` and
 `Compatible<i64>::mixin`, each declaring `operator==(const TType&, TCompatibleType)`). The checker records the
 instance on a call, as it does for the functions using-declarations bring from two instances of one template (`using
-Base<Ts>::size...;`); for an operator, code generation ranks the instances declaring its friend again. A defaulted
+Base<Ts>::size...;`); for an operator, code generation ranks the instances' friends or members again. A defaulted
 friend comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member
 comparison. A constant expression calls a hidden friend of an instance with that instance's arguments, as a call at
 run time does.
@@ -4273,6 +4273,23 @@ Size&, float)`, whose base has an operator*(float), calls the friend, and so do 
 and what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
 that a using-declaration brings in is the class's own. A free operator better for one operand and worse for the other
 is ambiguous with the member: an error.
+
+**A using-declaration names the member of one base.** `struct Both : Small, Wide { using Wide::value; };` has Wide's
+`value`, though Small has one too, and so where the bases are two instances of one class template, `struct Both :
+Base<i32>, Base<i64> { using Base<i64>::value; };`. The base is the one that the qualifier names, however it is
+spelled: an alias, a template's parameter, a class that derives from the instance. That goes for a data member, a
+static one, a type, an enumerator, a member template and a function, in a constant too; `both.Base<i32>::value` names
+the other base's.
+- Of functions that using-declarations bring from several instances of one class template, operators and constructors
+  among them, each is a function of its own, ranked with its instance's arguments ([over.match.funcs]). `both ==
+  i64(4)` runs Base<i64>'s operator on that base, and `Both both(i64(5));` makes that base by the inherited constructor
+  and the other one by its default constructor ([class.inhctor.init]).
+- Two that take the arguments equally well are ambiguous, and so is a name that several bases have and no
+  using-declaration decides. A member of a base that a class has twice is ambiguous though a using-declaration names it
+  ([class.member.lookup]). Each of them is an error where the name is used.
+- `delete` calls the `operator delete` that this lookup finds ([expr.delete] 10), behind a virtual destructor in the
+  class of the object ([class.dtor] 13), and of two bases' that serve alike neither: an error. One whose requires
+  clause does not hold is not among them.
 
 **A comparison's operators and its rewritten candidates are ranked together.** `a == b`, `a != b` and the relations
 rank the operators that take the operands as written beside the rewritten candidates, forward and reversed, as C++

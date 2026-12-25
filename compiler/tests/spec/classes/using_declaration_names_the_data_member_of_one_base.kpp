@@ -1,0 +1,107 @@
+// spec: a class whose two bases each have a data member of a name has the one that its using-declaration names, `using Wide::value;` of `struct Both : Small, Wide`: read, written, a bit field, an array, a member of an anonymous union, by a pointer or a reference to it, in a template and in a constant
+// factorio: none; until 2026-12-25 the program read and wrote the first base's bytes, whichever the using-declaration named, without a word (8589934593 for 5000000000); a constant had the right one
+struct Small
+{
+  i32 value = 1;
+  i32 other = 2;
+  i32 items[2] = {3, 4};
+  u32 bits : 4 = 5;
+
+  union
+  {
+    i32 whole = 6;
+    u8 bytes[4];
+  };
+};
+
+struct Wide
+{
+  i64 value = 5000000000;
+  i64 other = 70;
+  i64 items[2] = {80, 90};
+  u32 pad : 3 = 1;
+  u32 bits : 10 = 100;
+
+  union
+  {
+    i64 whole = 6000000000;
+    u8 bytes[8];
+  };
+};
+
+// Small has a member of each name as well, and is the first base.
+struct Both : Small, Wide
+{
+  using Wide::value;
+  using Wide::items;
+  using Wide::bits;
+  using Wide::whole;
+  using Small::other;
+
+  i64 twice = this.value * 2;
+
+  i64 sum() const { return this.value + this.other; }
+  auto reader() { return [&this] { return this.value; }; }
+};
+
+struct Deeper : Both
+{
+};
+
+template<typename First, typename Second>
+struct Of : First, Second
+{
+  using Second::value;
+  using Second::items;
+  using Second::bits;
+  using Second::whole;
+  using First::other;
+};
+
+template<typename B>
+void show(const B& both)
+{
+  std::print(both.value, " ", both.other, " ", both.items[1], " ", both.bits, " ", both.whole);
+}
+
+template<typename B>
+void use()
+{
+  B both;
+  show(both);
+  std::print(", ");
+  both.value += 1;
+  both.other = 20;
+  both.items[1] = 7000000000;
+  both.bits = 1000;
+  both.whole *= 2;
+  show(both);
+  B* pointer = &both;
+  const B copy = both;
+  auto value = &B::value;
+  i64& reference = pointer->value;
+  reference += 1;
+  std::println(", ", both.Small::value, " ", both.Small::items[1], " ", both.Small::bits, " ", both.Small::whole, ", ",
+               both.*value, " ", copy.*value, " ",
+               pointer->value, " ", sizeof(both.value));
+}
+
+constexpr i64 evaluated()
+{
+  Both both;
+  both.value += 1;
+  both.bits = 1000;
+  return both.value + both.bits + both.other + both.Small::value;
+}
+
+i32 main()
+{
+  use<Both>();
+  use<Deeper>();
+  use<Of<Small, Wide>>();
+  Both both;
+  std::println(both.twice, " ", both.sum(), " ", both.reader()(), " ", offsetof(Both, value) == sizeof(Small));
+  constexpr i64 COUNTED = evaluated();
+  std::println(COUNTED, " ", evaluated());
+  return 0;
+}

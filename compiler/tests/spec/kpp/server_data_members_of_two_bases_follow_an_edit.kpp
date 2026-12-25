@@ -1,0 +1,520 @@
+// spec: a compile server's builds follow which base's member a using-declaration names, `using Base<i64>::value;` for `using Base<i8>::value;` and `using Wide::value;` for `using Small::value;`, and edits of those bases: the member read and written, its size, a static member and a type, in the program and in constants
+// factorio: none; until 2026-12-25 the first base's member was read and written after the using-declaration named the second's, silently
+// steps: any
+//--- step: the first of the two instances, the first of the two bases
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 2208 1 2 10 3305
+// expect: constant 2208 1 2 10 3305
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::value;
+  using Base<i8>::COUNT;
+  using Base<i8>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Small::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T));
+};
+
+struct Small
+{
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 5;
+};
+
+//--- step: the second instance
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 9109 8 16 80 3305
+// expect: constant 9109 8 16 80 3305
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::COUNT;
+  using Base<i64>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Small::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T));
+};
+
+struct Small
+{
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 5;
+};
+
+//--- step: the second base
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 9109 8 16 80 6206
+// expect: constant 9109 8 16 80 6206
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::COUNT;
+  using Base<i64>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Wide::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T));
+};
+
+struct Small
+{
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 5;
+};
+
+//--- step: the member's initializer
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 10210 8 16 80 7207
+// expect: constant 10210 8 16 80 7207
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::COUNT;
+  using Base<i64>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Wide::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T)) + T(1);
+};
+
+struct Small
+{
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 6;
+};
+
+//--- step: a member before it, in the template and in the first base
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 10210 8 16 80 7207
+// expect: constant 10210 8 16 80 7207
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::COUNT;
+  using Base<i64>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Wide::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  i32 first = 7;
+  T value = T(sizeof(T)) + T(1);
+};
+
+struct Small
+{
+  i64 first = 8;
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 6;
+};
+
+//--- step: the static member and the type
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 10210 8 24 160 7207
+// expect: constant 10210 8 24 160 7207
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::COUNT;
+  using Base<i64>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Wide::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 3>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 20;
+  i32 first = 7;
+  T value = T(sizeof(T)) + T(1);
+};
+
+struct Small
+{
+  i64 first = 8;
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 6;
+};
+
+//--- step: the first ones again
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 2208 1 3 20 3305
+// expect: constant 2208 1 3 20 3305
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::value;
+  using Base<i8>::COUNT;
+  using Base<i8>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Small::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 3>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 20;
+  i32 first = 7;
+  T value = T(sizeof(T));
+};
+
+struct Small
+{
+  i64 first = 8;
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 5;
+};
+
+//--- step: the start
+i32 main()
+{
+  std::println("program ", read(), " ", size(), " ", kept(), " ", counted(), " ", plain());
+  std::println("constant ", READ, " ", SIZE, " ", KEPT, " ", COUNTED, " ", PLAIN);
+  return 0;
+}
+// expect: program 2208 1 2 10 3305
+// expect: constant 2208 1 2 10 3305
+//--- file: use.kpp
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::value;
+  using Base<i8>::COUNT;
+  using Base<i8>::Kept;
+};
+
+struct Ordinary : Small, Wide
+{
+  using Small::value;
+};
+
+constexpr i64 read()
+{
+  Both both;
+  both.value += 1;
+  return i64(both.value) * 1'000 + both.Base<i8>::value * 100 + both.Base<i64>::value;
+}
+
+constexpr i32 size() { return i32(sizeof(Both::value)); }
+constexpr i32 kept() { return i32(sizeof(Both::Kept)); }
+constexpr i32 counted() { return Both::COUNT; }
+
+constexpr i64 plain()
+{
+  Ordinary ordinary;
+  ordinary.value += 1;
+  return i64(ordinary.value) * 1'000 + ordinary.Small::value * 100 + ordinary.Wide::value;
+}
+
+constexpr i64 READ = read();
+constexpr i32 SIZE = size();
+constexpr i32 KEPT = kept();
+constexpr i32 COUNTED = counted();
+constexpr i64 PLAIN = plain();
+
+//--- file: base.kpp
+template<typename T> struct Base
+{
+  using Kept = std::Array<T, 2>;
+  static constexpr i32 COUNT = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T));
+};
+
+struct Small
+{
+  i32 value = 2;
+};
+
+struct Wide
+{
+  i64 value = 5;
+};

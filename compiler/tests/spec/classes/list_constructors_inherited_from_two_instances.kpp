@@ -1,0 +1,37 @@
+// spec: `Both both{1, 2, 3};` and `Both both = {i64(1), 2};` choose among the constructors that Both inherits from two instances of one class template as `Both both(...)` does, one that takes a std::InitializerList first
+// factorio: none; until 2026-12-25 the code generator refused them
+template<typename T> struct Base
+{
+  Base() = default;
+  Base(std::InitializerList<T*> list) : size(i32(sizeof(T)) * 10 + i32(list.size())) {}
+
+  i32 size = 0;
+};
+
+struct Both : Base<i8>, Base<i64>
+{
+  using Base<i8>::Base;
+  using Base<i64>::Base;
+};
+
+template<typename... T> struct Pack : Base<T>...
+{
+  using Base<T>::Base...;
+};
+
+template<typename B> void construct()
+{
+  i8 narrow = 0;
+  i64 wide = 0;
+  B a{&narrow, &narrow}, b{&wide, &wide, &wide}, c = {&wide};
+  for (const B& one : {a, b, c})
+    std::print(static_cast<const Base<i8>&>(one).size, " ", static_cast<const Base<i64>&>(one).size, "|");
+  std::println();
+}
+
+i32 main()
+{
+  construct<Both>();
+  construct<Pack<i8, i64>>();
+  return 0;
+}

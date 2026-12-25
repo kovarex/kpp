@@ -1,0 +1,52 @@
+// spec: noexcept of a delete asks a class template's operator delete under the arguments of the instance that declares it, `noexcept(sizeof(T) == 8)`
+// factorio: none; until 2026-12-25 it was false for each, without a word
+extern "C" import "stdlib.h";
+
+template<typename T>
+struct Base
+{
+  Base() noexcept {}
+  static void* operator new(usize size) noexcept(sizeof(T) == 8) { return malloc(size); }
+  static void* operator new[](usize size) noexcept(sizeof(T) == 8) { return malloc(size); }
+  static void operator delete(void* memory) noexcept(sizeof(T) == 8) { free(memory); }
+  static void operator delete[](void* memory) noexcept(sizeof(T) == 8) { free(memory); }
+};
+
+struct One : Base<i64>
+{
+};
+
+struct Wide : Base<i32>, Base<i64>
+{
+  using Base<i64>::operator new;
+  using Base<i64>::operator new[];
+  using Base<i64>::operator delete;
+  using Base<i64>::operator delete[];
+};
+
+struct Small : Base<i64>, Base<i32>
+{
+  using Base<i32>::operator new;
+  using Base<i32>::operator new[];
+  using Base<i32>::operator delete;
+  using Base<i32>::operator delete[];
+};
+
+template<typename T>
+void show(T* object)
+{
+  std::println(noexcept(delete object), " ", noexcept(delete[] object));
+}
+
+i32 main()
+{
+  One* one = nullptr;
+  Small* small = nullptr;
+  std::println(noexcept(delete one), " ", noexcept(delete small));
+  show<Base<i64>>(nullptr);
+  show<Base<i32>>(nullptr);
+  show<One>(nullptr);
+  show<Wide>(nullptr);
+  show<Small>(nullptr);
+  return 0;
+}

@@ -1,0 +1,53 @@
+// spec: a delete for which using-declarations bring in the usual operator delete of two bases is ambiguous ([expr.delete] 10); one of the class's own hides them
+// factorio: none; until 2026-12-25 the first base's was called, without a word
+// error: operator_delete_of_two_bases_as_good_is_ambiguous_is_error.kpp:43: error: the delete of a Named is ambiguous: more than one of its class's operator delete takes it as well
+// error: operator_delete_of_two_bases_as_good_is_ambiguous_is_error.kpp:44: error: the delete[] of Both is ambiguous: more than one of its class's operator delete[] takes it as well
+extern "C" import "stdlib.h";
+
+struct First
+{
+  static void operator delete(void* memory) { free(memory); }
+};
+
+struct Second
+{
+  static void operator delete(void* memory) { free(memory); }
+};
+
+template<typename T>
+struct Base
+{
+  static void operator delete[](void* memory) { free(memory); }
+};
+
+struct Named : First, Second
+{
+  using First::operator delete;
+  using Second::operator delete;
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i32>::operator delete[];
+  using Base<i64>::operator delete[];
+};
+
+// One of its own is taken before those that the using-declarations bring in.
+struct Own : First, Second
+{
+  using First::operator delete;
+  using Second::operator delete;
+  static void operator delete(void* memory) { free(memory); }
+};
+
+void giveNamed(Named* named) { delete named; }
+void giveBoth(Both* both) { delete[] both; }
+void giveOwn(Own* own) { delete own; }
+
+i32 main()
+{
+  giveNamed(new Named());
+  giveBoth(new Both[2]);
+  giveOwn(new Own());
+  return 0;
+}

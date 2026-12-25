@@ -1,0 +1,26 @@
+// spec: constructors inherited from two instances of one class template that take an argument equally well are ambiguous
+// factorio: none; until 2026-12-25 the first base's was taken, without a word
+// error: constructor_of_two_instances_as_good_is_ambiguous_is_error.kpp:22: error: the construction of Both from (uint32) is ambiguous: more than one constructor takes it as well
+// error: constructor_of_two_instances_as_good_is_ambiguous_is_error.kpp:23: error: the construction of Both from (double) is ambiguous: more than one constructor takes it as well
+// error: constructor_of_two_instances_as_good_is_ambiguous_is_error.kpp:24: error: copy-initialising Both from uint32 is ambiguous: more than one of its constructors takes it as well
+template<typename T> struct Base
+{
+  Base() = default;
+  implicit Base(T value) : value(value) {}
+
+  T value = T(0);
+};
+
+struct Both : Base<i32>, Base<i64>
+{
+  using Base<i32>::Base;
+  using Base<i64>::Base;
+};
+
+i32 main()
+{
+  Both a(u32(3));
+  Both b(1.5);
+  Both c = u32(1);
+  return a.Base<i64>::value + b.Base<i64>::value + c.Base<i64>::value > i64(0) ? 0 : 1;
+}

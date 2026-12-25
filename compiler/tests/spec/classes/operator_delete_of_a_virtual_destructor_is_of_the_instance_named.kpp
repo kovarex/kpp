@@ -1,0 +1,50 @@
+// spec: delete of an object with a virtual destructor whose bases are two instances of one class template, each with an operator delete, calls that of the one that a using-declaration names, whichever base is the last
+// factorio: none; until 2026-12-25 it was the last base's, without a word
+extern "C" import "stdlib.h";
+
+template<typename T>
+class Base
+{
+public:
+  virtual ~Base() {}
+  static void operator delete(void* memory)
+  {
+    std::print("base ", sizeof(T), " ");
+    free(memory);
+  }
+};
+
+class Small : public Base<i64>, public Base<i32>
+{
+public:
+  using Base<i32>::operator delete;
+};
+
+class Large : public Base<i64>, public Base<i32>
+{
+public:
+  using Base<i64>::operator delete;
+};
+
+class Deeper : public Large
+{
+};
+
+// Each is destroyed through a pointer to its class, and one to its first base, whose destructor is virtual.
+template<typename T, typename First>
+void destroy()
+{
+  delete new T();
+  First* base = new T();
+  delete base;
+  std::println();
+}
+
+i32 main()
+{
+  destroy<Small, Base<i64>>();
+  destroy<Large, Base<i64>>();
+  destroy<Small, Base<i32>>();
+  destroy<Deeper, Base<i32>>();
+  return 0;
+}

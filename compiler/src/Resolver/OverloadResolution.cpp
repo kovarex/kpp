@@ -442,7 +442,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
       out.push_back(declaredTypeOf(param, s.empty() ? nullptr : &s, 0));
     return out;
   };
-  Subst all = substFor(p); // the class's arguments, then each base's whose constructors it inherits
+  const Subst ofClass = substFor(p);
   std::vector<const Ty*> inherited;
   inheritedConstructorSources(def, p, inherited, 0);
   // A constructor template is never instantiated to take the class itself by value, its first parameter, with every other
@@ -456,7 +456,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     if (single != p || f->templateParams.empty() || f->params.empty())
       return false;
     auto* first = static_cast<ParamDecl*>(f->params[0]);
-    const Ty* t = declaredTypeOf(first, all.empty() ? nullptr : &all, 0);
+    const Ty* t = declaredTypeOf(first, ofClass.empty() ? nullptr : &ofClass, 0);
     if (!t || t->kind != TyKind::Param || std::find(f->templateParams.begin(), f->templateParams.end(), t->decl) == f->templateParams.end())
       return false; // (a reference, the class's own parameter, any other type: no copy constructor's signature)
     if (first->isPack)
@@ -483,8 +483,8 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     {
       auto* f = static_cast<FunctionDecl*>(m);
       if (!inherited.empty() && f->templateParams.empty())
-        ownParameters.push_back(parameterTypes(f, all));
-      if ((implicitOnly && !converts(f, all)) || takesItselfByValue(f))
+        ownParameters.push_back(parameterTypes(f, ofClass));
+      if ((implicitOnly && !converts(f, ofClass)) || takesItselfByValue(f))
         continue;
       candidates.push_back(f);
     }
@@ -492,12 +492,17 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   std::vector<const Ty*> chain{p};
   chain.insert(chain.end(), inherited.begin(), inherited.end());
   std::vector<const Ty*> declaringBase(candidates.size(), nullptr);
+  // Each inherited one is typed under its base's arguments, which two instances of one class template have as two (`struct Both :
+  // Base<i32>, Base<i64> { using Base<i32>::Base; using Base<i64>::Base; };`).
+  std::vector<Subst> baseArgs;
+  baseArgs.reserve(inherited.size());
+  std::vector<const Subst*> candidateArgs(inherited.empty() ? 0 : candidates.size(), nullptr);
   for (const Ty* bt : inherited)
   {
     ClassDecl* bd = classDefinition(bt);
     if (!bd)
       continue;
-    Subst bs = substFor(bt);
+    const Subst& bs = baseArgs.emplace_back(substFor(bt));
     for (Decl* m : membersRead(bd))
     {
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
@@ -514,9 +519,8 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
         continue;
       candidates.push_back(f);
       declaringBase.push_back(bt);
+      candidateArgs.push_back(&bs);
     }
-    for (const Subst::Pair& pair : bs.pairs)
-      all.pairs.push_back(pair);
   }
   // The one object given, of a known class: one of the class itself, or of a class derived from it (related), is copied or
   // moved where the implicit constructors, or the class's own, take it best; one of another class may convert itself.
@@ -525,24 +529,18 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
                        ? single
                        : nullptr;
   const bool related = object && (object == p || isBaseClass(p, object));
-  auto baseOf = [&](FunctionDecl* f) -> const Ty*
-  {
-    for (size_t i = own; i < candidates.size(); ++i)
-      if (candidates[i] == f)
-        return declaringBase[i];
-    return nullptr;
-  };
   // A copy or move constructor of the class's own.
   auto copiesOne = [&](FunctionDecl* f) { return f->templateParams.empty() && !f->params.empty() && selfParameter(f->params[0], def, p) != 0; };
-  const std::function<bool(FunctionDecl*, Subst&)> afterDeduction = [&](FunctionDecl* f, Subst& deduced)
+  const std::function<bool(size_t, Subst&)> afterDeduction = [&](size_t candidate, Subst& deduced)
   {
+    FunctionDecl* f = candidates[candidate];
     if (implicitOnly && f->explicitCondition && isExplicit(f, &deduced))
       return false;
     if (argTypes.size() == 1 && !f->templateParams.empty() && isFunctionImpl(p) && !callableWith(argTypes[0], p, 0))
       return false; // (a std::Function takes what gives a result of its own: conversionRank's rule)
     if (!object || f->params.empty())
       return true;
-    const Ty* base = baseOf(f);
+    const Ty* base = declaringBase[candidate];
     if (!related && !base)
       return true;
     const Ty* first = declaredTypeOf(f->params[0], &deduced, 0);
@@ -650,14 +648,14 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   bool ambiguous = false;
   std::vector<FunctionDecl*> tied;
   const bool userDefined = !implicitOnly || argTypes.size() != 1 || related || !argTypes[0] || types.stripRef(argTypes[0])->isBraceList();
-  FunctionDecl* chosen = candidates.empty() && !(object && from) ? nullptr
-                                                                 : chooseAmong(candidates, argTypes, all.empty() ? nullptr : &all, nullptr, ambiguous, nullptr,
-                                                                               nullConstants, &tied, nullptr, nullptr, &index, &afterDeduction,
-                                                                               object ? &beside : nullptr, userDefined);
+  FunctionDecl* chosen = nullptr;
+  if (!candidates.empty() || (object && from))
+    chosen = chooseAmong(candidates, argTypes, ofClass.empty() ? nullptr : &ofClass, nullptr, ambiguous, nullptr, nullConstants, &tied, nullptr,
+                         inherited.empty() ? nullptr : &candidateArgs, &index, &afterDeduction, object ? &beside : nullptr, userDefined);
   // A struct's member-wise construction (design.md 30) that takes the arguments better than the deleted or tied
   // constructors chosen: none of them (SelectSlotParameters<T>'s deleted (T, i8) and (T, u8), tied for (T, u16) by narrowing, made its
   // member-wise (T, u16) unreachable, which the C++ constructor it replaced was not; kovarex, 2026-11-22).
-  if ((chosen || ambiguous) && memberwiseBesideConstructors(def) && memberwiseOutranks(p, def, argTypes, chosen, tied, all))
+  if ((chosen || ambiguous) && memberwiseBesideConstructors(def) && memberwiseOutranks(p, def, argTypes, chosen, tied, ofClass))
   {
     chosen = nullptr;
     ambiguous = false;
@@ -676,8 +674,9 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     // (tied with a declared one: that one, as where declared ones tie)
     auto declared = std::find_if(tied.begin(), tied.end(), [&](FunctionDecl* f) { return std::find(candidates.begin(), candidates.end(), f) != candidates.end(); });
     chosen = ambiguous && declared != tied.end() ? *declared : nullptr;
+    index = size_t(std::find(candidates.begin(), candidates.end(), chosen) - candidates.begin());
   }
-  const Ty* declaring = chosen ? baseOf(chosen) : nullptr;
+  const Ty* declaring = chosen ? declaringBase[index] : nullptr;
   if (from && (ambiguous || !made))
   {
     // (two copy or move constructors of its own that tie are objectCopy's to refuse)
@@ -1339,22 +1338,26 @@ auto GlobalScope::Impl::chooseListConstructor(const Ty* classType, const Ty* lis
       out.push_back(declaredTypeOf(param, s.empty() ? nullptr : &s, 0));
     return out;
   };
-  Subst all = substFor(p); // the class's arguments, then each base's whose constructors it inherits
+  const Subst ofClass = substFor(p);
   std::vector<const Ty*> inherited;
   inheritedConstructorSources(def, p, inherited, 0);
   std::vector<FunctionDecl*> candidates;
   std::vector<const Ty*> declaringBase;
+  std::vector<Subst> baseArgs; // (as chooseConstructor has them)
+  baseArgs.reserve(inherited.size());
+  std::vector<const Subst*> candidateArgs;
   std::vector<std::vector<const Ty*>> ownParameters; // (an own constructor hides an inherited one with its parameters)
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
     {
       auto* f = static_cast<FunctionDecl*>(m);
       if (!inherited.empty() && f->templateParams.empty())
-        ownParameters.push_back(parameterTypes(f, all));
-      if (isListConstructor(f, all))
+        ownParameters.push_back(parameterTypes(f, ofClass));
+      if (isListConstructor(f, ofClass))
       {
         candidates.push_back(f);
         declaringBase.push_back(nullptr);
+        candidateArgs.push_back(nullptr);
       }
     }
   // `{}` takes no inherited one: the class has a default constructor of its own beside them (implicit, [class.default.ctor]
@@ -1366,7 +1369,7 @@ auto GlobalScope::Impl::chooseListConstructor(const Ty* classType, const Ty* lis
     ClassDecl* bd = classDefinition(bt);
     if (!bd)
       continue;
-    Subst bs = substFor(bt);
+    const Subst& bs = baseArgs.emplace_back(substFor(bt));
     for (Decl* m : membersRead(bd))
     {
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
@@ -1379,9 +1382,8 @@ auto GlobalScope::Impl::chooseListConstructor(const Ty* classType, const Ty* lis
           continue;
       candidates.push_back(f);
       declaringBase.push_back(bt);
+      candidateArgs.push_back(&bs);
     }
-    for (const Subst::Pair& pair : bs.pairs)
-      all.pairs.push_back(pair);
   }
   // A candidate's E, a template's as the elements deduce it (`template<class O> Pair(InitializerList<O>)` given `{5, 6}`:
   // i32); null where not known.
@@ -1418,20 +1420,20 @@ auto GlobalScope::Impl::chooseListConstructor(const Ty* classType, const Ty* lis
       {
         candidates.erase(candidates.begin() + ptrdiff_t(i));
         declaringBase.erase(declaringBase.begin() + ptrdiff_t(i));
+        candidateArgs.erase(candidateArgs.begin() + ptrdiff_t(i));
       }
     }
   if (candidates.empty())
     return nullptr;
   bool ambiguous = false;
-  FunctionDecl* chosen = chooseAmong(candidates, {list}, all.empty() ? nullptr : &all, nullptr, ambiguous);
+  size_t index = 0;
+  FunctionDecl* chosen = chooseAmong(candidates, {list}, ofClass.empty() ? nullptr : &ofClass, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
+                                     inherited.empty() ? nullptr : &candidateArgs, &index);
   if (ambiguousOut)
     *ambiguousOut = ambiguous;
   if (!chosen || ambiguous)
     return nullptr;
-  const Ty* declaring = nullptr;
-  for (size_t i = 0; i < candidates.size(); ++i)
-    if (candidates[i] == chosen)
-      declaring = declaringBase[i];
+  const Ty* declaring = declaringBase[index];
   if (inheritedFrom)
     *inheritedFrom = declaring;
   if (elementOut)
@@ -1781,16 +1783,18 @@ auto GlobalScope::Impl::inheritedConstructorSources(ClassDecl* def, const Ty* p,
   {
     if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
       continue;
-    const Ty* bt = inheritedConstructorBase(def, p, static_cast<UsingNameDecl*>(m), depth);
-    if (!bt)
-      continue;
-    out.push_back(bt);
-    if (ClassDecl* bd = classDefinition(bt))
-      inheritedConstructorSources(bd, bt, out, depth, level + 1);
+    std::vector<const Ty*> named;
+    inheritedConstructorBases(def, p, static_cast<UsingNameDecl*>(m), depth, named);
+    for (const Ty* bt : named)
+    {
+      out.push_back(bt);
+      if (ClassDecl* bd = classDefinition(bt))
+        inheritedConstructorSources(bd, bt, out, depth, level + 1);
+    }
   }
 }
 
-auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth) -> const Ty*
+auto GlobalScope::Impl::inheritedConstructorBases(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth, std::vector<const Ty*>& out) -> bool
 {
   Subst s = substFor(p);
   NamedType written{};
@@ -1798,18 +1802,33 @@ auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, Us
   written.token = u->token;
   written.name = u->name;
   written.name.parts.count -= 1;
+  PackType expansion{};
+  expansion.kind = NodeKind::PackType;
+  expansion.token = u->token;
+  expansion.pattern = &written;
   LocalStack params = namesAround(u);
   for (Decl* tp : def->templateParams)
     params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   ParsedFile* file = def->file;
   Scope* inside = classScopeOf(p) ? classScopeOf(p) : def->ownScope;
   TypeContext bctx{inside, &params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  const Ty* bt = convertType(&written, bctx, depth + 1);
-  bt = bt ? types.unqualified(types.stripRef(bt)) : nullptr;
-  return bt && bt->kind == TyKind::Class && bt->decl && !types.isDependent(bt) ? bt : nullptr;
+  const Ty* bt = u->isPack ? convertType(&expansion, bctx, depth + 1) : convertType(&written, bctx, depth + 1);
+  std::vector<const Ty*> named;
+  if (u->isPack && bt && bt->kind == TyKind::Pack)
+    named.assign(bt->args.begin(), bt->args.end());
+  else
+    named.push_back(bt);
+  for (const Ty*& one : named)
+  {
+    one = one ? types.unqualified(types.stripRef(one)) : nullptr;
+    if (!one || one->kind != TyKind::Class || !one->decl || types.isDependent(one))
+      return false;
+  }
+  out.insert(out.end(), named.begin(), named.end());
+  return true;
 }
 
-auto GlobalScope::Impl::inheritingDeclaration(const Ty* p, const Ty* declaring) -> UsingNameDecl*
+auto GlobalScope::Impl::inheritingBase(const Ty* p, const Ty* declaring) -> const Ty*
 {
   p = p ? types.unqualified(types.stripRef(p)) : nullptr;
   ClassDecl* def = p && declaring && p->kind == TyKind::Class && !types.isDependent(p) ? classDefinition(p) : nullptr;
@@ -1818,16 +1837,19 @@ auto GlobalScope::Impl::inheritingDeclaration(const Ty* p, const Ty* declaring) 
   for (Decl* m : membersRead(def))
   {
     auto* u = m->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(m) : nullptr;
-    const Ty* bt = u && inheritsConstructors(u, def) ? inheritedConstructorBase(def, p, u, 0) : nullptr;
-    if (!bt)
-      continue;
-    if (bt == declaring)
-      return u;
-    std::vector<const Ty*> further;
-    if (ClassDecl* bd = classDefinition(bt))
-      inheritedConstructorSources(bd, bt, further, 0, 1);
-    if (std::find(further.begin(), further.end(), declaring) != further.end())
-      return u;
+    std::vector<const Ty*> named;
+    if (u && inheritsConstructors(u, def))
+      inheritedConstructorBases(def, p, u, 0, named);
+    for (const Ty* bt : named)
+    {
+      if (bt == declaring)
+        return bt;
+      std::vector<const Ty*> further;
+      if (ClassDecl* bd = classDefinition(bt))
+        inheritedConstructorSources(bd, bt, further, 0, 1);
+      if (std::find(further.begin(), further.end(), declaring) != further.end())
+        return bt;
+    }
   }
   return nullptr;
 }
@@ -2446,12 +2468,11 @@ auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int de
       // (`using BaseType::TFutureBase;` through an alias too: inheritsConstructors, as chooseConstructor has it)
       if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), static_cast<ClassDecl*>(def)))
         continue;
-      const Ty* bt = inheritedConstructorBase(static_cast<ClassDecl*>(def), p, static_cast<UsingNameDecl*>(m), depth);
-      if (!bt)
-        continue;
-      Scope* bs = classScopeOf(bt);
-      if (bs && bs->owner && bs->owner->kind == NodeKind::ClassDecl && inherits(bs->owner, bt, level + 1))
-        return true;
+      std::vector<const Ty*> named;
+      inheritedConstructorBases(static_cast<ClassDecl*>(def), p, static_cast<UsingNameDecl*>(m), depth, named);
+      for (const Ty* bt : named)
+        if (Scope* bs = classScopeOf(bt); bs && bs->owner && bs->owner->kind == NodeKind::ClassDecl && inherits(bs->owner, bt, level + 1))
+          return true;
     }
     return false;
   };
@@ -5250,12 +5271,12 @@ auto GlobalScope::Impl::subsumes(const NormalConstraint& pn, int pt, const Norma
   return true;
 }
 
-auto GlobalScope::Impl::moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst) -> bool
+auto GlobalScope::Impl::moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB) -> bool
 {
   if (a == b || a->templateParams.size() != b->templateParams.size() || (!constrained(a) && !constrained(b)))
     return false;
   // a's parameters stand for themselves, b's for a's at the same position.
-  Subst sa = classSubst ? *classSubst : Subst{}, sb = sa;
+  Subst sa = ofA ? *ofA : Subst{}, sb = ofB ? *ofB : Subst{};
   for (size_t i = 0; i < a->templateParams.size(); ++i)
   {
     sa.pairs.push_back({a->templateParams[i], types.param(a->templateParams[i])});
@@ -5281,12 +5302,17 @@ auto GlobalScope::Impl::chooseForTarget(const std::vector<FunctionOfTarget>& mat
   auto better = [&](size_t i, size_t j)
   {
     FunctionDecl *f = matching[i].function, *g = matching[j].function;
-    Subst ofClass; // (the class's arguments, f's own parameters standing for themselves)
-    for (const Subst::Pair& p : matching[i].subst.pairs)
-      if (std::find(f->templateParams.begin(), f->templateParams.end(), p.param) == f->templateParams.end())
-        ofClass.pairs.push_back(p);
-    return (isTemplate(i) && moreSpecialized(f, g, parameters, &ofClass)) ||
-           ((constrained(f) || constrained(g)) && equivalentParameters(f, g, &ofClass) && moreConstrained(f, g, &ofClass));
+    auto ofClass = [](const FunctionOfTarget& m) // (its class's arguments, its own parameters standing for themselves)
+    {
+      Subst s;
+      for (const Subst::Pair& p : m.subst.pairs)
+        if (std::find(m.function->templateParams.begin(), m.function->templateParams.end(), p.param) == m.function->templateParams.end())
+          s.pairs.push_back(p);
+      return s;
+    };
+    const Subst ofF = ofClass(matching[i]), ofG = ofClass(matching[j]);
+    return (isTemplate(i) && moreSpecialized(f, g, parameters, &ofF, &ofG)) ||
+           ((constrained(f) || constrained(g)) && equivalentParameters(f, g, &ofF, &ofG) && moreConstrained(f, g, &ofF, &ofG));
   };
   for (size_t i : left)
     if (std::all_of(left.begin(), left.end(), [&](size_t j) { return i == j || sameFunction(matching[i].function, matching[j].function) || better(i, j); }))
@@ -5300,12 +5326,12 @@ auto GlobalScope::Impl::chooseForTarget(const std::vector<FunctionOfTarget>& mat
   return matching.size();
 }
 
-auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst) -> bool
+auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB) -> bool
 {
   if (a->templateParams.size() != b->templateParams.size() || a->params.size() != b->params.size())
     return false;
-  const Ty* ta = declaredTypeOf(a, classSubst, 0);
-  const Ty* tb = declaredTypeOf(b, classSubst, 0);
+  const Ty* ta = declaredTypeOf(a, ofA, 0);
+  const Ty* tb = declaredTypeOf(b, ofB, 0);
   if (!ta || !tb || ta->kind != TyKind::Function || tb->kind != TyKind::Function || ta->variadic != tb->variadic || ta->args.size() != tb->args.size())
     return false;
   Subst s;
@@ -5477,10 +5503,10 @@ auto GlobalScope::Impl::moreQualified(const Ty* x, const Ty* y) -> bool
   return (x->isConst || !y->isConst) && (x->isVolatile || !y->isVolatile) && (x->isConst != y->isConst || x->isVolatile != y->isVolatile);
 }
 
-auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* classSubst) -> bool
+auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB) -> bool
 {
-  const Ty* at = declaredTypeOf(a, classSubst, 0);
-  const Ty* bt = declaredTypeOf(b, classSubst, 0);
+  const Ty* at = declaredTypeOf(a, ofA, 0);
+  const Ty* bt = declaredTypeOf(b, ofB, 0);
   if (!at || !bt || at->kind != TyKind::Function || bt->kind != TyKind::Function)
     return false;
   Subst fromA, fromB; // b's parameters deduced from a's types, a's from b's
@@ -6737,8 +6763,9 @@ auto GlobalScope::Impl::memberwiseOutranks(const Ty* t, ClassDecl* def, const st
   return true;
 }
 
-auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst,
-                                     const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit) -> FunctionDecl*
+auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst,
+                                     const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit,
+                                     const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
 {
   lastArgumentsByType = {};
   bool objectConst = objectTy && types.stripRef(objectTy)->isConst;
@@ -6748,8 +6775,10 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
   std::vector<int32_t> chosenOrder;
   size_t found = 0;
   std::string why;
-  for (FunctionDecl* f : candidates)
+  for (size_t index = 0; index < candidates.size(); ++index)
   {
+    FunctionDecl* f = candidates[index];
+    const Subst* classSubst = candidateSubsts && (*candidateSubsts)[index] ? (*candidateSubsts)[index] : sharedSubst;
     if (isFunctionSpecialization(f) || (f->flags & DF_Delete) || !f->templateParams.empty())
       continue;
     if (objectTy && !(f->flags & DF_Static) && ((objectConst && !(f->flags & DF_Const)) || (objectVolatile && !(f->flags & DF_Volatile))))
@@ -6773,6 +6802,8 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
       chosen = f;
       chosenType = ft;
       chosenOrder = std::move(*order);
+      if (chosenIndex)
+        *chosenIndex = index;
     }
   }
   if (found > 1)
@@ -6924,7 +6955,7 @@ auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, 
 
 thread_local bool GlobalScope::Impl::membersThroughBases = true;
 
-auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction, const std::function<void(std::vector<Candidate>&)>* beside, bool userDefined) -> FunctionDecl*
+auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(size_t, Subst&)>* afterDeduction, const std::function<void(std::vector<Candidate>&)>* beside, bool userDefined) -> FunctionDecl*
 {
   bool argsConcrete = true, argPack = false;
   for (const Ty* at : argTypes)
@@ -7021,7 +7052,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         if (!complete)
           continue;
       }
-      if (afterDeduction && !(*afterDeduction)(f, deduced))
+      if (afterDeduction && !(*afterDeduction)(index, deduced))
         continue;
     }
     // A function parameter pack before other parameters (`template<typename... A> g(A... a, i32 x)`) has the elements the
@@ -7234,7 +7265,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     (*beside)(viable);
   ambiguous = false;
   if (viable.empty())
-    return byType && argsConcrete && !candidateSubsts ? chooseByType(candidates, argTypes, sharedSubst, objectTy, ambiguous, bindExplicit) : nullptr;
+    return byType && argsConcrete ? chooseByType(candidates, argTypes, sharedSubst, objectTy, ambiguous, bindExplicit, candidateSubsts, chosenIndex) : nullptr;
   auto better = [&](const Candidate& a, const Candidate& b)
   {
     bool someBetter = false;
@@ -7378,21 +7409,17 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       return a.resultRank < b.resultRank;
     if (!someBetter && a.f->templateParams.empty() && !b.f->templateParams.empty())
       return true;
-    // (the tie-breakers below compare two declarations under one class's arguments: of candidates typed with others, two
-    // instances' members, neither is the better by them)
-    if (a.subst != b.subst)
-      return someBetter;
-    const Subst* classSubst = a.subst;
-    if (!someBetter && !a.f->templateParams.empty() && !b.f->templateParams.empty() &&
-        moreSpecialized(a.f, b.f, argTypes.size(), classSubst))
+    const bool templates = !a.f->templateParams.empty() && !b.f->templateParams.empty();
+    if (!someBetter && templates && moreSpecialized(a.f, b.f, argTypes.size(), a.subst, b.subst))
       return true; // `f(Vector<T>)` over `f(T&)`: C++'s partial ordering of function templates
     // Alike but for their constraints (the same parameters, b's template parameters taken as a's):
     // the more constrained ([temp.func.order] 6.2.2; of two non-templates, [over.match.best] 2.6):
     // `template<SmallInt T>` over `template<Small T>` with SmallInt = Small<T> && integral<T>,
     // `requires integral<T>` over no requires clause. Two whose constraints neither subsumes stay
-    // tied: ambiguous (sameFunction keeps them apart). Until 2026-11-05 the first declared won.
-    if (!someBetter && a.f->templateParams.empty() == b.f->templateParams.empty() && (constrained(a.f) || constrained(b.f)) &&
-        equivalentParameters(a.f, b.f, classSubst) && moreConstrained(a.f, b.f, classSubst))
+    // tied: ambiguous (sameFunction keeps them apart). Until 2026-11-05 the first declared won. Of two instances' members
+    // that are no templates neither is the better by their constraints: they are no members of one class.
+    if (!someBetter && (templates || a.subst == b.subst) && a.f->templateParams.empty() == b.f->templateParams.empty() &&
+        (constrained(a.f) || constrained(b.f)) && equivalentParameters(a.f, b.f, a.subst, b.subst) && moreConstrained(a.f, b.f, a.subst, b.subst))
       return true;
     return someBetter;
   };

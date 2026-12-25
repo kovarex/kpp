@@ -450,6 +450,10 @@
     // Pair(InitializerList<O>)`, one inherited by `using Base::Base;`); false when none takes the list.
     bool listConstructorInto(const std::string& addr, const Ty* t, BraceInitExpr* list, Span<Expr*> args, Node* at);
 
+    // Builds the object of class t at addr by a constructor of its base, one that it inherits (inheritedConstructorBase): that
+    // base is made of args, everything else is default.
+    void constructInherited(const std::string& addr, const Ty* t, const Ty* base, Span<Expr*> args, Node* at);
+
     // Constructs an object of class type t at addr from constructor arguments.
     // (class, argument) of the one-argument constructions under way: a constructor whose parameter
     // needs the same conversion again would otherwise recurse until the stack runs out.

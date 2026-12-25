@@ -1,0 +1,83 @@
+// spec: a using-declaration names a data member of the base that it writes where one base is an instance of a class template's specialization and one of the template itself, or both of one specialization, each with its members at places of its own
+// factorio: none; until 2026-12-25 the first base that has a member of the name was read and written, without a word (12884901928 for 8)
+template<typename T>
+struct Base
+{
+  T value = T(sizeof(T));
+  i32 width = i32(sizeof(T));
+};
+
+template<typename T>
+struct Base<T*>
+{
+  i32 width = i32(sizeof(T)) * 10;
+  T value = T(sizeof(T)) * T(10);
+  i32 more = 3;
+};
+
+template<>
+struct Base<bool>
+{
+  i32 more = 4;
+  i32 width = 5;
+  i64 value = 6;
+};
+
+// One base is an instance of a specialization and one of the primary template.
+struct Mixed : Base<i32*>, Base<i64>
+{
+  using Base<i64>::value;
+  using Base<i64>::width;
+};
+
+struct Explicit : Base<bool>, Base<i32>, Base<i64*>
+{
+  using Base<i64*>::value;
+  using Base<i32>::width;
+  using Base<bool>::more;
+};
+
+struct Pointers : Base<i32*>, Base<i64*>
+{
+  using Base<i64*>::value;
+  using Base<i32*>::width;
+  using Base<i64*>::more;
+};
+
+template<typename T>
+struct Of : Base<i32*>, Base<T>
+{
+  using Base<T>::value;
+  using Base<T>::width;
+
+  i64 sum() const { return i64(this.value) + this.width; }
+};
+
+template<typename B>
+void use()
+{
+  B both;
+  std::print(both.value, " ", both.width, " ", sizeof(both.value), ", ");
+  both.value = 9;
+  both.width += 100;
+  const B copy = both;
+  std::print(copy.value, " ", copy.width, " ", copy.*(&B::value), " ", copy.*(&B::width));
+}
+
+i32 main()
+{
+  use<Mixed>();
+  std::println();
+  use<Explicit>();
+  std::println();
+  use<Pointers>();
+  std::println();
+  use<Of<i64>>();
+  std::println(", ", Of<i64>().sum());
+  use<Of<i16*>>();
+  std::println(", ", Of<i16*>().sum());
+  use<Of<bool>>();
+  std::println(", ", Of<bool>().sum());
+  std::println(Mixed().Base<i32*>::value, " ", Explicit().Base<bool>::value, " ", Explicit().more, " ", Pointers().more);
+  return 0;
+}
