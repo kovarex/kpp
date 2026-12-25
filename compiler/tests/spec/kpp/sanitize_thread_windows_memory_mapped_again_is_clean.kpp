@@ -1,0 +1,92 @@
+// spec: under `--sanitize thread` for Windows memory a thread took with VirtualAlloc or MapViewOfFile and gave back (also by a VirtualFree the detector does not see) or decommitted is new memory to the thread that gets its address next, with nothing ordering the two (a relaxed Atomic orders nothing): no report
+// target: windows (its functions)
+// kpp: --sanitize thread
+// exit: 0
+extern "C" void* VirtualAlloc(void* address, usize size, u32 type, u32 protection);
+extern "C" int VirtualFree(void* address, usize size, u32 type);
+extern "C" void* CreateFileMappingW(void* file, void* attributes, u32 protection, u32 sizeHigh, u32 sizeLow, const u16* name);
+extern "C" void* MapViewOfFile(void* mapping, u32 access, u32 offsetHigh, u32 offsetLow, usize size);
+extern "C" int UnmapViewOfFile(const void* address);
+extern "C" void* GetModuleHandleA(const char* name);
+extern "C" void* GetProcAddress(void* module, const char* name);
+
+const usize SIZE = 1 << 20;
+const u32 COMMIT = 0x1000;
+const u32 RESERVE = 0x2000;
+const u32 DECOMMIT = 0x4000;
+const u32 RELEASE = 0x8000;
+const u32 READ_WRITE = 4;
+
+enum class Way : u8 { Seen, Unseen, View, Decommitted };
+
+std::Atomic<i32*> given;
+std::Atomic<bool> taken;
+
+void use(i32* numbers, i32 value)
+{
+  for (usize i : {usize(0), usize(1000), SIZE / 8, SIZE / 4 - 1})
+    numbers[i] = value;
+}
+
+i32* take(Way way)
+{
+  if (way != Way::View)
+    return (i32*)VirtualAlloc(nullptr, SIZE, RESERVE | COMMIT, READ_WRITE);
+  void* mapping = CreateFileMappingW((void*)i64(-1), nullptr, READ_WRITE, 0, u32(SIZE), nullptr);
+  return (i32*)MapViewOfFile(mapping, 2, 0, 0, 0);
+}
+
+bool giveBack(i32* memory, Way way)
+{
+  switch (way)
+  {
+    case Way::Seen:
+      return VirtualFree(memory, 0, RELEASE) != 0;
+    case Way::Unseen:
+      auto function = (int (*)(void*, usize, u32))GetProcAddress(GetModuleHandleA("kernel32.dll"), "VirtualFree");
+      return function(memory, 0, RELEASE) != 0;
+    case Way::View:
+      return UnmapViewOfFile(memory) != 0;
+    case Way::Decommitted:
+      return VirtualFree(memory, SIZE, DECOMMIT) != 0;
+  }
+}
+
+void work(Way way)
+{
+  i32* memory = take(way);
+  release_assert(memory != nullptr);
+  use(memory, 1);
+  release_assert(giveBack(memory, way));
+  given.store(memory, std::MemoryOrder::relaxed);
+  while (!taken.load(std::MemoryOrder::relaxed)) // (its stack is not where the memory was)
+    std::thisThread::yield();
+}
+
+// Whether the address was the thread's memory before: the system may have given it to something else in between.
+bool isTakenAgain(Way way)
+{
+  given.store(nullptr, std::MemoryOrder::relaxed);
+  taken.store(false, std::MemoryOrder::relaxed);
+  std::Thread thread(work, way);
+  i32* memory = nullptr;
+  while (!(memory = given.load(std::MemoryOrder::relaxed)))
+    std::thisThread::yield();
+  bool again = VirtualAlloc(memory, SIZE, way == Way::Decommitted ? COMMIT : RESERVE | COMMIT, READ_WRITE) == memory;
+  if (again)
+    use(memory, 2);
+  taken.store(true, std::MemoryOrder::relaxed);
+  thread.join();
+  return again;
+}
+
+int main()
+{
+  for (Way way : Way::values)
+  {
+    i32 tries = 1;
+    while (!isTakenAgain(way))
+      release_assert(++tries <= 100, way);
+  }
+  return 0;
+}

@@ -265,6 +265,9 @@ not by an LLVM pass), so kpp has its own.
     reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block kpp code frees
     leaves nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and
     clears its shadow before the system gets it.)
+  - Uses of memory after its `VirtualFree` or `UnmapViewOfFile`: the next to get the address has new memory, also when
+    `VirtualAlloc` or `MapViewOfFile` gave it. Memory that kpp code takes by another function (`VirtualAlloc2`,
+    `MapViewOfFileEx`) where something unseen gave it back can be reported as a race with its earlier use.
   - What a DLL does, the system's or another, is out of reach for good: annotate the kpp code around it as above, or
     suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by

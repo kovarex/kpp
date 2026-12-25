@@ -4,9 +4,10 @@
 
 namespace driver
 {
-// compiler/tsan/heap.cpp
-static const std::vector<std::string_view> heapFunctions = {
-  "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup", "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
+// compiler/tsan/heap.cpp: what gives and takes memory, in kpp code alone (a library's `free` is another wrapper).
+static const std::vector<std::string_view> memoryFunctions = {
+  "MapViewOfFile", "UnmapViewOfFile", "VirtualAlloc", "VirtualFree", "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup",
+  "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
 };
 // The other C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
 static const std::vector<std::string_view> wrappedFunctions = {
@@ -27,7 +28,7 @@ static constexpr std::string_view wrapperPrefix = "kpp_tsan_";
 
 static bool isWrapped(std::string_view name)
 {
-  for (const std::vector<std::string_view>* list : {&wrappedFunctions, &heapFunctions})
+  for (const std::vector<std::string_view>* list : {&wrappedFunctions, &memoryFunctions})
     if (std::find(list->begin(), list->end(), name) != list->end())
       return true;
   // KPP_TEST_TSAN_WRAP=NAME,NAME (spec kpp/sanitize_thread_on_windows_calls_the_runtime): more, which a stand-in runtime wraps.

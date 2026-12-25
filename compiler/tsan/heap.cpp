@@ -1,4 +1,5 @@
-// The heap of a Windows program for ThreadSanitizer's runtime. The blocks are the system's; the runtime is told of each,
+// The heap of a Windows program for ThreadSanitizer's runtime, and the memory it maps itself (VirtualAlloc, MapViewOfFile),
+// which is new to the program each time. The heap's blocks are the system's; the runtime is told of each,
 // and its record of one lies in the meta shadow of the block's first bytes. A block C code gets or frees stays unknown.
 //
 // C code can get any block the system has, so one kpp code frees goes back with nothing in its shadow: what kpp code did
@@ -75,6 +76,30 @@ static void giveBack(void* block, uptr size, bool aligned)
     _aligned_free(block);
   else
     free(block);
+}
+
+// Where the memory that was reserved with this address as its first ends.
+static uptr endOfReservation(uptr begin)
+{
+  MEMORY_BASIC_INFORMATION region;
+  uptr end = begin;
+  while (VirtualQuery(reinterpret_cast<void*>(end), &region, sizeof(region)) && region.State != MEM_FREE &&
+         reinterpret_cast<uptr>(region.AllocationBase) == begin)
+    end = reinterpret_cast<uptr>(region.BaseAddress) + region.RegionSize;
+  return end;
+}
+
+// Whole pages are as if never used. Only the shadow they have is reset: a reservation can be larger than the machine's memory.
+static void forgetPages(ThreadState* thr, uptr begin, uptr end)
+{
+  if (begin >= end || !thr->is_inited || thr->ignore_interceptors || IsOutsideLayout(begin) || IsOutsideLayout(end - 1))
+    return;
+  forgetObjects(thr, begin, end - begin);
+  const uptr shadow = reinterpret_cast<uptr>(MemToShadow(begin));
+  uptr from;
+  uptr to;
+  for (uptr at = shadow; nextCommitted(at, shadow + (end - begin) * kShadowMultiplier, &from, &to); at = to)
+    ZeroShadowRange(from, to);
 }
 
 // The blocks a thread freed last, the oldest first.
@@ -326,6 +351,58 @@ SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan__aligned_realloc(void* block, size_
   }
   scope.releaseAligned(block);
   return moved;
+}
+
+// Memory is forgotten when it is given back, before another thread can have it, and when it is taken, for what gave it back
+// unseen.
+SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan_VirtualAlloc(void* address, SIZE_T size, DWORD type, DWORD protection)
+{
+  WrapperScope scope(GET_CALLER_PC());
+  void* memory = VirtualAlloc(address, size, type, protection);
+  const LastError error;
+  // (pages committed in a reservation may be in use already)
+  if (memory && (!address || (type & MEM_RESERVE)))
+    forgetPages(scope.thr, reinterpret_cast<uptr>(memory), endOfReservation(reinterpret_cast<uptr>(memory)));
+  return memory;
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_VirtualFree(void* address, SIZE_T size, DWORD type)
+{
+  WrapperScope scope(GET_CALLER_PC());
+  {
+    const LastError error;
+    const uptr begin = RoundDownTo(reinterpret_cast<uptr>(address), GetPageSizeCached());
+    // (without a size it is all of the reservation, or fails where the address is not its first)
+    const uptr end = size ? RoundUpTo(reinterpret_cast<uptr>(address) + size, GetPageSizeCached()) : endOfReservation(begin);
+    forgetPages(scope.thr, begin, end);
+  }
+  return VirtualFree(address, size, type);
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan_MapViewOfFile(HANDLE mapping, DWORD access, DWORD offsetHigh, DWORD offsetLow, SIZE_T size)
+{
+  WrapperScope scope(GET_CALLER_PC());
+  void* view = MapViewOfFile(mapping, access, offsetHigh, offsetLow, size);
+  const LastError error;
+  if (view)
+    forgetPages(scope.thr, reinterpret_cast<uptr>(view), endOfReservation(reinterpret_cast<uptr>(view)));
+  return view;
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_UnmapViewOfFile(const void* view)
+{
+  WrapperScope scope(GET_CALLER_PC());
+  {
+    const LastError error;
+    MEMORY_BASIC_INFORMATION region;
+    // (any address of a view will do)
+    if (VirtualQuery(view, &region, sizeof(region)) && region.State != MEM_FREE && region.Type != MEM_PRIVATE)
+    {
+      const uptr begin = reinterpret_cast<uptr>(region.AllocationBase);
+      forgetPages(scope.thr, begin, endOfReservation(begin));
+    }
+  }
+  return UnmapViewOfFile(view);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE char* kpp_tsan__strdup(const char* text)
