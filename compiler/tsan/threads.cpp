@@ -136,10 +136,11 @@ static void takeThreadLocals(ThreadState* thr, uptr pc)
   thr->tls_size = size;
   const uptr aligned = RoundDownTo(begin, kShadowCell);
   MemoryRangeImitateWrite(thr, pc, aligned, RoundUpTo(begin + size, kShadowCell) - aligned);
-  // (so is its errno, in a block of the C library's)
+  // (its errno too is in a block an earlier thread's use may show in. Not a write of this thread's: the C library frees the
+  // block before the end of the thread is noted, and it can be C code's by then)
   const uptr errorNumber = reinterpret_cast<uptr>(&errno);
   reinterpret_cast<ProgramThread*>(thr)->errorNumber = errorNumber;
-  MemoryRangeImitateWrite(thr, pc, RoundDownTo(errorNumber, kShadowCell), kShadowCell);
+  MemoryResetRange(thr, pc, RoundDownTo(errorNumber, kShadowCell), kShadowCell);
 }
 
 // The state the runtime's own allocations need already.
