@@ -12,7 +12,9 @@ static const std::vector<std::string_view> memoryFunctions = {
 // The other C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
 static const std::vector<std::string_view> wrappedFunctions = {
   // compiler/tsan/threads.cpp
-  "CreateThread", "__tlregdtor", "_beginthreadex",
+  "CreateThread", "_beginthreadex",
+  // compiler/tsan/thread_locals.cpp
+  "__cxa_thread_atexit", "__tlregdtor",
   // compiler/tsan/addresses.cpp
   "GetProcAddress",
   // compiler/tsan/locks.cpp
@@ -161,8 +163,7 @@ std::string libraryCopiesCommand(const Options& options)
       names.append(prefix).append(name).append(" ").append(prefix).append(wrapperPrefix).append(wrapper).append("\n");
   };
   for (std::string_view name : wrappedFunctions)
-    if (name != "__tlregdtor")
-      rename(name, name);
+    rename(name, name);
   rename("free", "freeOfC");
   const std::string file = options.exe + (cmd ? ".tsan.cmd" : ".tsan.sh");
   for (const auto& [path, text] : {std::pair(options.exe + ".tsan.names", &names), std::pair(file, &script)})

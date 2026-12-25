@@ -15,6 +15,8 @@ extern "C"
 {
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_AcquireSRWLockExclusive(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return AcquireSRWLockExclusive(lock);
   WrapperScope scope(GET_CALLER_PC());
   const uptr pc = StackTrace::GetCurrentPc();
   MutexPreLock(scope.thr, pc, addressOf(lock));
@@ -24,6 +26,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_AcquireSRWLockExclusive(SRWLOCK* loc
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_AcquireSRWLockShared(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return AcquireSRWLockShared(lock);
   WrapperScope scope(GET_CALLER_PC());
   const uptr pc = StackTrace::GetCurrentPc();
   MutexPreReadLock(scope.thr, pc, addressOf(lock));
@@ -33,6 +37,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_AcquireSRWLockShared(SRWLOCK* lock)
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOLEAN kpp_tsan_TryAcquireSRWLockExclusive(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return TryAcquireSRWLockExclusive(lock);
   WrapperScope scope(GET_CALLER_PC());
   const BOOLEAN locked = TryAcquireSRWLockExclusive(lock);
   if (locked)
@@ -42,6 +48,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOLEAN kpp_tsan_TryAcquireSRWLockExclusive(SRWLOC
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOLEAN kpp_tsan_TryAcquireSRWLockShared(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return TryAcquireSRWLockShared(lock);
   WrapperScope scope(GET_CALLER_PC());
   const BOOLEAN locked = TryAcquireSRWLockShared(lock);
   if (locked)
@@ -51,6 +59,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOLEAN kpp_tsan_TryAcquireSRWLockShared(SRWLOCK* 
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_ReleaseSRWLockExclusive(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return ReleaseSRWLockExclusive(lock);
   WrapperScope scope(GET_CALLER_PC());
   MutexUnlock(scope.thr, StackTrace::GetCurrentPc(), addressOf(lock));
   ReleaseSRWLockExclusive(lock);
@@ -58,6 +68,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_ReleaseSRWLockExclusive(SRWLOCK* loc
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_ReleaseSRWLockShared(SRWLOCK* lock)
 {
+  if (holdsLoadersLock())
+    return ReleaseSRWLockShared(lock);
   WrapperScope scope(GET_CALLER_PC());
   MutexReadUnlock(scope.thr, StackTrace::GetCurrentPc(), addressOf(lock));
   ReleaseSRWLockShared(lock);
@@ -66,6 +78,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_ReleaseSRWLockShared(SRWLOCK* lock)
 // The lock is held again after it, however it ended.
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SleepConditionVariableSRW(CONDITION_VARIABLE* condition, SRWLOCK* lock, DWORD milliseconds, ULONG flags)
 {
+  if (holdsLoadersLock())
+    return SleepConditionVariableSRW(condition, lock, milliseconds, flags);
   WrapperScope scope(GET_CALLER_PC());
   const uptr pc = StackTrace::GetCurrentPc();
   const bool shared = flags & CONDITION_VARIABLE_LOCKMODE_SHARED;

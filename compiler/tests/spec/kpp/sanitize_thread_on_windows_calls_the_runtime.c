@@ -114,10 +114,8 @@ __declspec(dllimport) u32 WaitForSingleObject(void* handle, u32 milliseconds);
 u32 kpp_tsan_WaitForSingleObject(void* handle, u32 milliseconds) { return WaitForSingleObject(handle, milliseconds); }
 __declspec(dllimport) void* GetProcAddress(void* module, const char* name);
 void* kpp_tsan_GetProcAddress(void* module, const char* name) { return GetProcAddress(module, name); }
-#ifdef _MSC_VER
 int __tlregdtor(void (*function)(void));
 int kpp_tsan___tlregdtor(void (*function)(void)) { return __tlregdtor(function); }
-#endif
 
 void* malloc(u64 size);
 void* kpp_tsan_malloc(u64 size) { ++wrappedAllocations; return malloc(size); }

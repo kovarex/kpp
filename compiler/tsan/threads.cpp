@@ -43,16 +43,17 @@ static Mutex endsMutex;               // of threadEnds, and held while ended thr
 alignas(ThreadEnds) static char threadEndsPlace[sizeof(ThreadEnds)];
 static ThreadEnds* threadEnds;
 
-// msvc: runs the destructors of an ending thread's thread_local variables (kpp_tsan___tlregdtor).
-static DWORD threadLocalsSlot;
-
-static void NTAPI destroyThreadLocals(void* function) { reinterpret_cast<void (*)()>(function)(); }
-
 void attachMainThread()
 {
   set_cur_thread(reinterpret_cast<ThreadState*>(mainThread));
-  // (before the C library has a slot of its own: slots end in their order, and a destructor may use the C library)
-  threadLocalsSlot = FlsAlloc(destroyThreadLocals);
+  attachThreadLocals();
+}
+
+bool holdsLoadersLock()
+{
+  const uptr process = __readgsqword(0x60); // TEB.ProcessEnvironmentBlock
+  const auto* lock = *reinterpret_cast<const RTL_CRITICAL_SECTION* const*>(process + 0x110); // PEB.LoaderLock
+  return reinterpret_cast<uptr>(lock->OwningThread) == GetCurrentThreadId();
 }
 
 static ThreadEnds& ends()
@@ -254,6 +255,8 @@ extern "C"
 SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start,
                                                            void* parameter, DWORD flags, DWORD* id)
 {
+  if (holdsLoadersLock())
+    return CreateThread(attributes, stackSize, start, parameter, flags, id);
   WrapperScope scope(GET_CALLER_PC());
   return createThread(scope.thr, start, parameter, flags, id, [&](StartArguments* arguments, DWORD* threadId)
   {
@@ -264,6 +267,8 @@ SANITIZER_INTERFACE_ATTRIBUTE HANDLE kpp_tsan_CreateThread(SECURITY_ATTRIBUTES* 
 SANITIZER_INTERFACE_ATTRIBUTE uintptr_t kpp_tsan__beginthreadex(void* attributes, unsigned stackSize, _beginthreadex_proc_type start,
                                                                 void* parameter, unsigned flags, unsigned* id)
 {
+  if (holdsLoadersLock())
+    return _beginthreadex(attributes, stackSize, start, parameter, flags, id);
   WrapperScope scope(GET_CALLER_PC());
   DWORD threadId = 0;
   HANDLE thread = createThread(scope.thr, reinterpret_cast<LPTHREAD_START_ROUTINE>(start), parameter, flags, &threadId,
@@ -276,22 +281,4 @@ SANITIZER_INTERFACE_ATTRIBUTE uintptr_t kpp_tsan__beginthreadex(void* attributes
     *id = threadId;
   return reinterpret_cast<uintptr_t>(thread);
 }
-
-#ifdef _MSC_VER
-int __tlregdtor(void (*function)());
-
-// The Visual C++ runtime runs a thread's thread_local destructors in its TLS callback, under the loader's lock: one that
-// waited there for a lock of the runtime's stopped the program when that lock's holder was loading dbghelp.dll for a
-// report. A fiber-local slot's callback runs before, without the loader's lock. The main thread's stay with exit(), which
-// runs them before the statics' destructors and without that lock.
-SANITIZER_INTERFACE_ATTRIBUTE int kpp_tsan___tlregdtor(void (*function)())
-{
-  if (currentThread() == reinterpret_cast<ThreadState*>(mainThread))
-    return __tlregdtor(function);
-  // (each module of kpp's registers the one function, which runs all of the thread's destructors)
-  void* const registered = FlsGetValue(threadLocalsSlot);
-  CHECK(!registered || registered == reinterpret_cast<void*>(function));
-  return FlsSetValue(threadLocalsSlot, reinterpret_cast<void*>(function)) ? 0 : -1;
-}
-#endif
 }

@@ -3,6 +3,7 @@
 #include "sanitizer_common/sanitizer_common.h"
 #include "sanitizer_common/sanitizer_dbghelp.h"
 #include "sanitizer_common/sanitizer_symbolizer_internal.h"
+#include "symbols.h"
 
 namespace __sanitizer
 {
@@ -64,4 +65,45 @@ SymbolizedStack* AddInlinedFrames(uptr address, SymbolizedStack* frame)
   }
   return frame;
 }
+
+static void loadSymbolsOf(uptr address, decltype(&::SymLoadModuleExW) load)
+{
+  MEMORY_BASIC_INFORMATION region;
+  wchar_t path[MAX_PATH];
+  if (!VirtualQuery(reinterpret_cast<void*>(address), &region, sizeof(region)) || region.Type != MEM_IMAGE)
+    return;
+  const uptr base = reinterpret_cast<uptr>(region.AllocationBase);
+  const DWORD length = GetModuleFileNameW(reinterpret_cast<HMODULE>(base), path, ARRAY_SIZE(path));
+  if (length == 0 || length == ARRAY_SIZE(path))
+    return;
+  const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+  load(GetCurrentProcess(), nullptr, path, nullptr, base, headers->OptionalHeader.SizeOfImage, nullptr, 0);
+}
+
+// DbgHelp's own list of the process's modules is made under the loader's lock (loadDbgHelp): it is told of each as a report
+// first names a function of it.
+void LoadSymbolsOf(uptr address)
+{
+  static auto* const load = fromDbgHelp<decltype(::SymLoadModuleExW)>("SymLoadModuleExW");
+  if (!SymGetModuleBase64(GetCurrentProcess(), address))
+    loadSymbolsOf(address, load);
+}
+}
+
+using namespace __sanitizer;
+
+// A first use of DbgHelp, then closed: the program may open it itself.
+void __tsan::loadDbgHelp()
+{
+  const HMODULE module = LoadLibraryA("dbghelp.dll");
+  if (!module)
+    return; // (the first report says it)
+  const auto initialize = reinterpret_cast<decltype(&::SymInitialize)>(GetProcAddress(module, "SymInitialize"));
+  const auto load = reinterpret_cast<decltype(&::SymLoadModuleExW)>(GetProcAddress(module, "SymLoadModuleExW"));
+  const auto cleanup = reinterpret_cast<decltype(&::SymCleanup)>(GetProcAddress(module, "SymCleanup"));
+  if (!initialize || !load || !cleanup || !initialize(GetCurrentProcess(), nullptr, FALSE))
+    return;
+  // (a system DLL: the program's own PDB may be large)
+  loadSymbolsOf(reinterpret_cast<uptr>(GetModuleHandleW(L"kernel32.dll")), load);
+  cleanup(GetCurrentProcess());
 }

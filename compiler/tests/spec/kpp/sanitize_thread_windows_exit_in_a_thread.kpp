@@ -1,0 +1,38 @@
+// spec: under `--sanitize thread` for Windows exit() called by another thread than main destroys that thread's thread_local variables before the statics, as without it
+// target: windows (it is Windows' runtime that destroys them)
+// pending on windows-gnu: a thread's thread_locals go after the statics (their fiber-local slot, design.md)
+// kpp: --sanitize thread
+extern "C" void exit(i32 code);
+
+class Global
+{
+public:
+  std::String text = "the global's text, too long to be kept in the string itself";
+
+  ~Global() { std::println("the global is destroyed"); }
+};
+
+Global global;
+
+class Local
+{
+public:
+  i32 uses = 0;
+
+  ~Local() { std::println("the thread's is destroyed, beside ", global.text); }
+};
+
+thread_local Local local;
+
+void work()
+{
+  ++local.uses;
+  exit(0);
+}
+
+int main()
+{
+  std::Thread thread(work);
+  thread.join();
+  return 1;
+}

@@ -113,30 +113,40 @@ extern "C"
 {
 SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForSingleObject(HANDLE handle, DWORD milliseconds)
 {
+  if (holdsLoadersLock())
+    return WaitForSingleObject(handle, milliseconds);
   WrapperScope scope(GET_CALLER_PC());
   return waited(scope.thr, WaitForSingleObject(handle, milliseconds), handle);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForSingleObjectEx(HANDLE handle, DWORD milliseconds, BOOL alertable)
 {
+  if (holdsLoadersLock())
+    return WaitForSingleObjectEx(handle, milliseconds, alertable);
   WrapperScope scope(GET_CALLER_PC());
   return waited(scope.thr, WaitForSingleObjectEx(handle, milliseconds, alertable), handle);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForMultipleObjects(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds)
 {
+  if (holdsLoadersLock())
+    return WaitForMultipleObjects(count, handles, all, milliseconds);
   WrapperScope scope(GET_CALLER_PC());
   return waited(scope.thr, WaitForMultipleObjects(count, handles, all, milliseconds), count, handles, all);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_WaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable)
 {
+  if (holdsLoadersLock())
+    return WaitForMultipleObjectsEx(count, handles, all, milliseconds, alertable);
   WrapperScope scope(GET_CALLER_PC());
   return waited(scope.thr, WaitForMultipleObjectsEx(count, handles, all, milliseconds, alertable), count, handles, all);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_SignalObjectAndWait(HANDLE signal, HANDLE handle, DWORD milliseconds, BOOL alertable)
 {
+  if (holdsLoadersLock())
+    return SignalObjectAndWait(signal, handle, milliseconds, alertable);
   WrapperScope scope(GET_CALLER_PC());
   Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(signal));
   return waited(scope.thr, SignalObjectAndWait(signal, handle, milliseconds, alertable), handle);
@@ -144,6 +154,8 @@ SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_SignalObjectAndWait(HANDLE signal, 
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SetEvent(HANDLE event)
 {
+  if (holdsLoadersLock())
+    return SetEvent(event);
   WrapperScope scope(GET_CALLER_PC());
   Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(event));
   return SetEvent(event);
@@ -151,6 +163,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SetEvent(HANDLE event)
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_ReleaseSemaphore(HANDLE semaphore, LONG count, LONG* before)
 {
+  if (holdsLoadersLock())
+    return ReleaseSemaphore(semaphore, count, before);
   WrapperScope scope(GET_CALLER_PC());
   Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(semaphore));
   return ReleaseSemaphore(semaphore, count, before);
@@ -158,6 +172,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_ReleaseSemaphore(HANDLE semaphore, L
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_ReleaseMutex(HANDLE mutex)
 {
+  if (holdsLoadersLock())
+    return ReleaseMutex(mutex);
   WrapperScope scope(GET_CALLER_PC());
   Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(mutex));
   return ReleaseMutex(mutex);
@@ -165,6 +181,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_ReleaseMutex(HANDLE mutex)
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_PostQueuedCompletionStatus(HANDLE port, DWORD bytes, ULONG_PTR key, OVERLAPPED* overlapped)
 {
+  if (holdsLoadersLock())
+    return PostQueuedCompletionStatus(port, bytes, key, overlapped);
   WrapperScope scope(GET_CALLER_PC());
   Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(port));
   return PostQueuedCompletionStatus(port, bytes, key, overlapped);
@@ -173,6 +191,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_PostQueuedCompletionStatus(HANDLE po
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_GetQueuedCompletionStatus(HANDLE port, DWORD* bytes, ULONG_PTR* key, OVERLAPPED** overlapped,
                                                                        DWORD milliseconds)
 {
+  if (holdsLoadersLock())
+    return GetQueuedCompletionStatus(port, bytes, key, overlapped, milliseconds);
   WrapperScope scope(GET_CALLER_PC());
   const BOOL taken = GetQueuedCompletionStatus(port, bytes, key, overlapped, milliseconds);
   // (a failed operation's packet is one too)
@@ -183,6 +203,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_GetQueuedCompletionStatus(HANDLE por
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_EnterCriticalSection(CRITICAL_SECTION* section)
 {
+  if (holdsLoadersLock())
+    return EnterCriticalSection(section);
   WrapperScope scope(GET_CALLER_PC());
   const uptr pc = StackTrace::GetCurrentPc();
   MutexPreLock(scope.thr, pc, addressOf(section), MutexFlagWriteReentrant);
@@ -192,6 +214,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_EnterCriticalSection(CRITICAL_SECTIO
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_TryEnterCriticalSection(CRITICAL_SECTION* section)
 {
+  if (holdsLoadersLock())
+    return TryEnterCriticalSection(section);
   WrapperScope scope(GET_CALLER_PC());
   const BOOL entered = TryEnterCriticalSection(section);
   if (entered)
@@ -201,6 +225,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_TryEnterCriticalSection(CRITICAL_SEC
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_LeaveCriticalSection(CRITICAL_SECTION* section)
 {
+  if (holdsLoadersLock())
+    return LeaveCriticalSection(section);
   WrapperScope scope(GET_CALLER_PC());
   MutexUnlock(scope.thr, StackTrace::GetCurrentPc(), addressOf(section));
   LeaveCriticalSection(section);
@@ -208,6 +234,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_LeaveCriticalSection(CRITICAL_SECTIO
 
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_DeleteCriticalSection(CRITICAL_SECTION* section)
 {
+  if (holdsLoadersLock())
+    return DeleteCriticalSection(section);
   WrapperScope scope(GET_CALLER_PC());
   MutexDestroy(scope.thr, StackTrace::GetCurrentPc(), addressOf(section));
   DeleteCriticalSection(section);
@@ -216,6 +244,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_DeleteCriticalSection(CRITICAL_SECTI
 // The section is entered again after it, however it ended.
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SleepConditionVariableCS(CONDITION_VARIABLE* condition, CRITICAL_SECTION* section, DWORD milliseconds)
 {
+  if (holdsLoadersLock())
+    return SleepConditionVariableCS(condition, section, milliseconds);
   WrapperScope scope(GET_CALLER_PC());
   const uptr pc = StackTrace::GetCurrentPc();
   MutexUnlock(scope.thr, pc, addressOf(section));
@@ -226,6 +256,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SleepConditionVariableCS(CONDITION_V
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_InitOnceExecuteOnce(INIT_ONCE* once, PINIT_ONCE_FN function, void* parameter, void** context)
 {
+  if (holdsLoadersLock())
+    return InitOnceExecuteOnce(once, function, parameter, context);
   WrapperScope scope(GET_CALLER_PC());
   Initialization initialization = {function, parameter};
   const BOOL done = InitOnceExecuteOnce(once, runInitialization, &initialization, context);
@@ -236,6 +268,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_InitOnceExecuteOnce(INIT_ONCE* once,
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_TrySubmitThreadpoolCallback(PTP_SIMPLE_CALLBACK function, void* context, PTP_CALLBACK_ENVIRON environment)
 {
+  if (holdsLoadersLock())
+    return TrySubmitThreadpoolCallback(function, context, environment);
   WrapperScope scope(GET_CALLER_PC());
   PoolWork* work = giveWork(scope.thr, reinterpret_cast<void*>(function), context);
   const BOOL given = TrySubmitThreadpoolCallback(runCallback, work, environment);
@@ -246,6 +280,8 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_TrySubmitThreadpoolCallback(PTP_SIMP
 
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_QueueUserWorkItem(LPTHREAD_START_ROUTINE function, void* context, ULONG flags)
 {
+  if (holdsLoadersLock())
+    return QueueUserWorkItem(function, context, flags);
   WrapperScope scope(GET_CALLER_PC());
   PoolWork* work = giveWork(scope.thr, reinterpret_cast<void*>(function), context);
   const BOOL given = QueueUserWorkItem(runWorkItem, work, flags);

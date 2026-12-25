@@ -1,0 +1,43 @@
+// spec: a program under `--sanitize thread` for Windows ends while detached threads allocate and lock, though the destructor of a thread_local variable of its main thread does so too
+// target: windows (Linux's C library destroys them while the threads still run)
+// kpp: --sanitize thread
+std::Mutex mutex;
+
+class Local
+{
+public:
+  std::Vector<i32> items;
+
+  ~Local()
+  {
+    for (i32 i = 0; i < 100; ++i)
+    {
+      std::LockGuard<std::Mutex> lock(mutex);
+      std::Vector<i32> copy = this.items;
+      this.items.push_back(i32(copy.size()));
+    }
+    std::println("destroyed ", this.items.size());
+  }
+};
+
+thread_local Local local;
+
+void work()
+{
+  while (true)
+  {
+    std::Vector<i32> items;
+    items.push_back(1);
+    std::Mutex own;
+    std::LockGuard<std::Mutex> lock(own);
+  }
+}
+
+int main()
+{
+  local.items.push_back(1);
+  for (i32 i = 0; i < 16; ++i)
+    std::Thread(work).detach();
+  std::thisThread::sleepFor(std::Milliseconds(30));
+  return 0;
+}

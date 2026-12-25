@@ -1,0 +1,34 @@
+// spec: `--sanitize thread` for Windows reports a race of the destructor of the main thread's thread_local variable with a thread that still runs, and the exit code is a report's
+// target: windows (it is Windows' runtime that destroys them)
+// kpp: --sanitize thread
+// exit: 66
+i32 racy = 0;
+
+class Local
+{
+public:
+  i32 uses = 0;
+
+  ~Local()
+  {
+    ++racy;
+    std::println("destroyed ", this.uses);
+  }
+};
+
+thread_local Local local;
+
+void work()
+{
+  ++racy;
+  while (true)
+    std::thisThread::sleepFor(std::Milliseconds(5));
+}
+
+int main()
+{
+  ++local.uses;
+  std::Thread(work).detach();
+  std::thisThread::sleepFor(std::Milliseconds(50));
+  return 0;
+}

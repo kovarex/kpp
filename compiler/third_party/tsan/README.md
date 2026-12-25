@@ -27,7 +27,8 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
     can define `__tsan_on_report` and the others. For msvc clang gets clang's definitions (`THREADLOCAL`, `LIKELY`), not
     cl's: with `__declspec(thread)` tsan_rtl.h does not compile.
   - lib/sanitizer_common/sanitizer_symbolizer_win.cpp: a stack has the functions inlined at an address too
-    (`AddInlinedFrames`, symbols.cpp).
+    (`AddInlinedFrames`, symbols.cpp), and DbgHelp is told of the modules (`LoadSymbolsOf`), as finding them itself takes
+    the loader's lock.
   - lib/sanitizer_common/sanitizer_flag_parser.cpp: the colon after a drive's letter does not end an option's value.
   - lib/sanitizer_common/sanitizer_suppressions.cpp: a suppressions file with Windows' line ends may have empty lines.
   - lib/sanitizer_common/sanitizer_win.cpp: `internal_start_thread` and `internal_join_thread` were empty.

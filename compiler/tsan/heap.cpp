@@ -296,8 +296,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_freeOfC(void* block)
   const LastError error;
   if (const uptr at = reinterpret_cast<uptr>(block), size = _msize(block); !IsOutsideLayout(at) && !IsOutsideLayout(at + size))
   {
-    // (a thread the runtime has not met stays so: this one may be ending, under the loader's lock)
-    if (ThreadState* thr = cur_thread(); thr && thr->is_inited)
+    // (a thread the runtime has not met stays so)
+    if (ThreadState* thr = cur_thread(); thr && thr->is_inited && !holdsLoadersLock())
       forgetObjects(thr, at, size);
     MemoryResetRange(nullptr, 0, at, size);
   }

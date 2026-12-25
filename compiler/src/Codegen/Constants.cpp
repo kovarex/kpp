@@ -2691,11 +2691,12 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
   ensureMalloc();
   if (declaredNames.claim("@llvm.threadlocal.address.p0"))
     decls += "declare ptr @llvm.threadlocal.address.p0(ptr)\n"; // (kpp.thread.exits: this thread's)
-  if (sh.target.msvc())
+  if (sh.target.msvc() || sh.sanitizeThread)
   {
     // The Visual C++ runtime's list of a thread's destructors, which exit() runs first of all, as
     // C++ needs ([basic.start.term] 2), and a thread's end too. A fiber-local slot's callback ran
-    // on the main thread only after the statics were gone.
+    // on the main thread only after the statics were gone. (ThreadSanitizer's runtime has its own,
+    // for both toolchains: windows-gnu's slot would run after the runtime's end.)
     if (declaredNames.claim("@__tlregdtor"))
       decls += "declare i32 @__tlregdtor(ptr)\n";
     append(shared, sharedComdat("@kpp.thread.exits"), "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n");

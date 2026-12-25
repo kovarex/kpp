@@ -33,6 +33,7 @@ decltype(::UnDecorateSymbolName) *UnDecorateSymbolName;
 
 // kpp: defined in compiler/tsan/symbols.cpp.
 SymbolizedStack *AddInlinedFrames(uptr addr, SymbolizedStack *frame);
+void LoadSymbolsOf(uptr addr);
 
 namespace {
 
@@ -52,7 +53,8 @@ bool is_dbghelp_initialized = false;
 
 bool TrySymInitialize() {
   SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME | SYMOPT_LOAD_LINES);
-  return SymInitialize(GetCurrentProcess(), 0, TRUE);
+  // kpp: was TRUE, for which DbgHelp waits for the loader's lock (LoadSymbolsOf).
+  return SymInitialize(GetCurrentProcess(), 0, FALSE);
   // FIXME: We don't call SymCleanup() on exit yet - should we?
 }
 
@@ -146,6 +148,7 @@ bool WinSymbolizerTool::SymbolizePC(uptr addr, SymbolizedStack *frame) {
   symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
   symbol->MaxNameLen = MAX_SYM_NAME;
   DWORD64 offset = 0;
+  LoadSymbolsOf(addr);  // kpp: the modules are not known, see TrySymInitialize.
   BOOL got_objname = SymFromAddr(GetCurrentProcess(),
                                  (DWORD64)addr, &offset, symbol);
   if (!got_objname)

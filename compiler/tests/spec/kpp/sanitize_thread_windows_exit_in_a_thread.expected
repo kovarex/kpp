@@ -1,0 +1,2 @@
+the thread's is destroyed, beside the global's text, too long to be kept in the string itself
+the global is destroyed

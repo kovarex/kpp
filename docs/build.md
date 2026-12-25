@@ -294,8 +294,12 @@ not by an LLVM pass), so kpp has its own.
   catch the exception or `longjmp` over kpp's functions. A destructor an exception runs is before that: a report's stack
   of an access in it has the functions already left between it and its caller. `--via-cpp` is refused beside it. A C function the runtime wraps
   (Driver/ThreadSanitizer.cpp's table) is named `kpp_tsan_NAME` in the modules, called or its address taken, since
-  nothing intercepts it in the running program. For msvc the runtime destroys a thread's `thread_local` variables from a
-  fiber-local slot's callback, as windows-gnu does: the Visual C++ runtime does it under the loader's lock, which a report needs.
+  nothing intercepts it in the running program. The runtime destroys a thread's `thread_local` variables, kpp code's
+  and a linked C++ library's, from a fiber-local slot's callback: the C++ runtimes do it under the loader's lock, which a
+  report needs. The thread that ends the program has them destroyed while the other threads still run, so a race there is
+  reported too; a program that ends by `_exit` or `ExitProcess` leaves them undestroyed. What a library does under the
+  loader's lock (a Visual C++ `thread_local` variable's constructor, a TLS callback, a `DllMain`) is not seen: a wrapper only
+  calls the system's function there.
 - macOS arm64: ASan is a dylib only, LLVM 19.1.7's `libclang_rt.asan_osx_dynamic.dylib`, which no clang kpp builds
   with has, so kpp brings it at its place in clang's resource directory beside itself, `lib\clang\19\lib\darwin\` (a
   release's own; in a build of kpp `tools\sysroot\llvm-macos.ps1` puts it there: the one file taken from LLVM's macOS

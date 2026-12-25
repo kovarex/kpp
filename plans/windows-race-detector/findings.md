@@ -190,8 +190,17 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - **The one real difference: where `thread_local` destructors run.** kpp registers them with `__tlregdtor` for msvc, whose TLS
   callback runs under the loader's lock (windows-gnu: a fiber-local callback, without it). A `free` there waited for a slot
   whose owner was loading dbghelp.dll for a report: `reports_while_threads_end` hung in about half its runs (stacks seen).
-  `kpp_tsan___tlregdtor` (threads.cpp) uses a fiber-local slot, but for the main thread, whose destructors `exit()` runs.
-  C++ code linked in keeps the Visual C++ runtime's way, but it calls none of the detector.
+  `kpp_tsan___tlregdtor` (thread_locals.cpp) uses a fiber-local slot, and `exit()` runs those of the thread that calls it.
+  A linked C++ library's go the same way (`__tlregdtor`, MinGW-w64's `__cxa_thread_atexit`): left to the C++ runtime, a
+  program with them hung in 6 of 20 runs, and with a constructor that locks (Visual C++ builds a `thread_local` in a TLS
+  callback) in 20 of 20. So the wrappers of locks, waits and threads record nothing under the loader's lock (the PEB's).
+- **DbgHelp needs the loader's lock too**: to load itself, for its delay-loaded DLLs, and in `SymInitialize` with `fInvadeProcess`.
+  A report holds the runtime's locks then. When a TLS callback waited for a lock of the library's whose holder waited for
+  the runtime's, the program hung (1 to 4 of 100 runs, stacks seen). So the runtime uses DbgHelp once at the start,
+  closes it, and names the modules to it itself (`LoadSymbolsOf`). No start-up cost was measurable.
+- **windows-gnu destroys the main thread's `thread_local` variables inside ExitProcess**, once the other threads are gone with
+  whichever of the runtime's locks they held: 9 of 20 runs hung. Its runtime runs them in its own `atexit` function, before it
+  decides the exit code. Inside ExitProcess (`RtlDllShutdownInProgress`) it runs none.
 - DbgHelp names `__tsan_thread_start_func` whole with the runtime's debug information, with an underscore less without it.
 - The runtime exports its interface, so link.exe wrote an import library beside each program: kpp passes `/NOIMPLIB` as for ASan.
 - clang evaluates a call's arguments from the last to the first for msvc: two C tests relied on the other order.

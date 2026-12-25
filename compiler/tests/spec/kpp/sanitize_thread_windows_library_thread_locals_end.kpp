@@ -1,0 +1,41 @@
+// spec: under `--sanitize thread` for Windows the constructor and the destructor of a C++ library's thread_local variable (the C file beside it does what C++ code does for one) may lock and free while other threads' races are reported: the program goes on. It runs at its thread's end, and the main thread's when the program ends
+// target: windows (Linux's C library runs them without a lock that a report needs)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" void useLocal();
+extern "C" i32 destroyedLocals();
+i32 raced[64];
+
+template<i32 number>
+[[noinline]] void race() { ++raced[number]; }
+
+void work(i32 number)
+{
+  useLocal();
+  for constexpr (i32 candidate : {0, 1, 2, 3, 4, 5, 6, 7})
+    if (candidate == number)
+      race<candidate>();
+}
+
+void spawn(i32 number)
+{
+  for (i32 i = 0; i < 50; ++i)
+  {
+    std::Thread first(work, number);
+    std::Thread second(work, number);
+    first.join();
+    second.join();
+  }
+}
+
+int main()
+{
+  useLocal();
+  std::Thread spawners[8];
+  for (i32 i = 0; i < 8; ++i)
+    spawners[i] = std::Thread(spawn, i);
+  for (std::Thread& spawner : spawners)
+    spawner.join();
+  std::println(destroyedLocals());
+  return 0;
+}

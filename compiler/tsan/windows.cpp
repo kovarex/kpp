@@ -7,6 +7,7 @@
 #include "sanitizer_common/sanitizer_stacktrace.h"
 #include "shadow.h"
 #include "threads.h"
+#include "symbols.h"
 #include "tsan_interface.h"
 #include "tsan_mman.h"
 #include "tsan_platform.h"
@@ -23,7 +24,7 @@ namespace __tsan
 }
 
 void InitializePlatformEarly() {}
-void InitializePlatform() {}
+void InitializePlatform() { loadDbgHelp(); }
 
 // The program keeps the system's heap (heap.cpp).
 void ReplaceSystemMalloc() {}
@@ -31,6 +32,8 @@ void ReplaceSystemMalloc() {}
 static void finalize()
 {
   ThreadState* thr = currentThread();
+  // (now: ExitProcess would run them once the exit code is decided and the threads that hold the runtime's locks are gone)
+  destroyLateThreadLocals();
   processEndedThreads();
   printShadowSummary();
   const int failed = Finalize(thr);
