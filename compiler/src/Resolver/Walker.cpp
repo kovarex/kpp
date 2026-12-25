@@ -22097,8 +22097,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // of a data member's default initializer was looked for in the class of the function that declares it)
         thisType = impl.thisTypeOf(impl.substitute(impl.selfType(c), *activeSubst));
       // A class declared in a function body: its member functions find the class's members and
-      // bases before the function's locals, which are below this frame (lookupUnqualified).
-      bool local = bodyOf && c->ownScope;
+      // bases before the function's locals, which are below this frame (lookupUnqualified). In a lambda's body too, whose
+      // walk may be of no function's body (a generic one's instance, one outside of any function). Until 2026-12-25 there not:
+      // in `[](auto k) { using Item = i64; struct Own { using Item = i8; static i32 size() { return sizeof(Item); } }; ... }`
+      // size() gave 8, silently (spec language/a_class_that_a_lambda_declares_finds_its_own_members_first).
+      bool local = c->ownScope && (bodyOf || Impl::declaredInFunction(c));
       if (local)
         locals.classFrames.push_back({locals.mark(), c->ownScope});
       walkDecls(c->members);
