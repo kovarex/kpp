@@ -15,8 +15,6 @@ A static library with the C++ side of TSan for Windows x86-64. The first of the 
    and ELF or Mach-O directives): replace or leave out.
 5. A build script beside it, with the bundled clang: no exceptions, no RTTI, a C interface only.
 
-Try it with `KPP_TSAN_WINDOWS=<the library's path>` and `--sanitize thread` (docs/build.md, "Sanitizers").
-
 ## Risk
 
 Unknown amount of POSIX assumptions in the C++ side. If the change list grows past what can be carried to the next LLVM

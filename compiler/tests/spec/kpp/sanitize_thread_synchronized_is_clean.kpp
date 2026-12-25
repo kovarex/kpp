@@ -1,4 +1,4 @@
-// spec: under `--sanitize thread` a program whose threads share data only through the standard library's Mutex, ConditionVariable, Atomic and Thread's join has no report and exits as it would without it: the library's locks are the C library's pthread ones, which ThreadSanitizer's runtime intercepts, and an Atomic's operations are LLVM's atomic instructions, which it instruments with their order
+// spec: under `--sanitize thread` a program whose threads share data only through the standard library's Mutex, ConditionVariable, Atomic and Thread's join has no report and exits as it would without it: the library's locks are seen by ThreadSanitizer's runtime, on Linux the C library's pthread ones, which it intercepts, on Windows the system's SRW locks, which kpp names its wrappers for as it compiles, and an Atomic's operations are LLVM's atomic instructions, which it instruments with their order
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 std::Mutex mutex;
