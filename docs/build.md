@@ -241,7 +241,8 @@ not by an LLVM pass), so kpp has its own.
   another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
 - Windows x86-64's ThreadSanitizer reports the data races of kpp code's threads, ordered by the standard library's
-  locks, condition variables, atomics and joins, wrong lock orders, and uses of a heap block after its free. The exit
+  locks, condition variables, atomics and joins, wrong lock orders, and uses of a heap block's first 1 KB after its
+  free (as on Linux, a later use further in is not found). The exit
   code after a report is 66, and `TSAN_OPTIONS` is as on Linux (`suppressions=C:\work\tsan.txt`: an option's path may
   have a drive's colon). **What it does not see**, as nothing intercepts C functions in the running program:
   - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. The locks, waits
@@ -263,8 +264,8 @@ not by an LLVM pass), so kpp has its own.
     the first kpp function it runs, and nothing orders it after other threads.
   - Heap blocks a DLL gets or frees. One that kpp code wrote and a DLL freed leaves those writes behind: they can be
     reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block kpp code frees
-    leaves nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and
-    clears its shadow before the system gets it.)
+    leaves nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of its first 1 KB is
+    reported, and clears its shadow before the system gets it.)
   - Uses of memory after its `VirtualFree` or `UnmapViewOfFile`: the next to get the address has new memory, also when
     `VirtualAlloc` or `MapViewOfFile` gave it. Memory that kpp code takes by another function (`VirtualAlloc2`,
     `MapViewOfFileEx`) where something unseen gave it back can be reported as a race with its earlier use.
