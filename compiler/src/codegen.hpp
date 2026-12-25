@@ -243,6 +243,10 @@ void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedM
 // name its callers' calls and its definition have. False sets changed to the first that is not.
 bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed);
 
+// The class cls (as written: a template's for its instances) has a member function that an edit gave another access or another declared
+// type, the function kept: the next rebuildLLVM describes the class and its member functions to the debugger again.
+void describeAgain(CodegenSession& session, const Decl* cls);
+
 // A file whose kept tokens an edit moved (a compile server's build, remapKeptFile): each line before the edit that a kept token
 // is on, all of them on one line now, with that line (sorted, from 1: a line whose tokens are on two lines now is left out), the
 // lines before the edit on which a kept token's column changed (sorted), or all: every position in it counts as moved (the kept

@@ -674,8 +674,18 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
                      "types: " + debugId(2) + ")\n" + debugId(2) + " = !{ " + list + " }\n";
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
+  const bool changed = sh.debugGeneration > 0 && !made.text.empty() && made.text != text;
+  const std::vector<uint64_t> before = changed ? made.text.typeKeys() : std::vector<uint64_t>();
   made.text = std::move(text);
   made.type = nullptr;
+  // (Its class's definition and its own code name it by its key, so neither tells that its access or its type is another now. Until
+  // 2026-12-25 the objects of a debug build for Windows kept the declaration they had: spec
+  // kpp/server_member_functions_are_described_to_the_debugger_as_declared_now.)
+  if (changed)
+  {
+    shard.methodsChanged.push_back(key);
+    std::set_difference(before.begin(), before.end(), made.text.typeKeys().begin(), made.text.typeKeys().end(), std::back_inserter(shard.typesUnnamed));
+  }
   return placeholder;
 }
 
@@ -835,7 +845,11 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
       {
         auto* m = static_cast<FunctionDecl*>(c->members[i]);
         bool always = (m->flags & (DF_Static | DF_Virtual | DF_Override)) != 0;
-        if (std::string method = always ? debugMethod(ct, c, m, i, args) : debugMethodWithCode(*spelling, i); !method.empty())
+        std::string method = always ? std::string() : debugMethodWithCode(*spelling, i);
+        // (one with code in a class that an edit changed: its declaration made again, though its code may be what it was)
+        if (always || (!method.empty() && sh.classesDescribedAgain.count(c)))
+          method = debugMethod(ct, c, m, i, args);
+        if (!method.empty())
           append(elements, (elements.empty() ? "" : ", "), method);
       }
   std::string tag = info.isUnion || c->keyword == Kw::union_ ? "DW_TAG_union_type" : c->keyword == Kw::class_ ? "DW_TAG_class_type" : "DW_TAG_structure_type";

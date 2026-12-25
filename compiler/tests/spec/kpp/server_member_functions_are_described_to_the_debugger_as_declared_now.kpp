@@ -1,0 +1,465 @@
+// spec: after an edit in a compile server a class lists its member functions to the debugger as they are declared now: one whose parameter or result has another type, one made private, a static one that nothing calls given another type, one put in (until 2026-12-25 the objects of a debug build for Windows with --debug-info kept the old description or left the function out)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: take has a parameter of another type
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i64 n) const { return i32(n) + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i64 n) const { return i32(n) + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i64 n) const { return i32(n) + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i64 n) const { return i32(n) + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: and is private
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i32 take(i64 n) const { return i32(n) + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i32 take(i64 n) const { return i32(n) + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i32 take(i64 n) const { return i32(n) + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i32 take(i64 n) const { return i32(n) + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: and gives another type back
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: times, which nothing calls, gives another type back
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: one more function that nothing calls
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  static i32 none() { return 0; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  static i32 none() { return 0; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  static i32 none() { return 0; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+private:
+  i64 take(i64 n) const { return n + this.value; }
+public:
+  static i64 times(i32 n) { return n * 3; }
+  static i32 none() { return 0; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", one(), " ", two());
+  return 0;
+}
+// expect: 52 53
+//--- file: classes.kpp
+class Kit
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 3;
+};
+
+class Board
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Wheel
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+
+class Robot
+{
+public:
+  i32 own() const { return i32(this.take(4)) + this.value; }
+  i32 take(i32 n) const { return n + this.value; }
+  static i32 times(i32 n) { return n * 3; }
+  i32 value = 5;
+};
+//--- file: one.kpp
+i32 one()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own();
+}
+//--- file: two.kpp
+i32 two()
+{
+  Kit kit;
+  Board board;
+  Wheel wheel;
+  Robot robot;
+  return kit.own() + board.own() + wheel.own() + robot.own() + 1;
+}

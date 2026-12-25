@@ -1055,6 +1055,9 @@ namespace codegen
       std::unordered_map<uint64_t, DebugTypeText> types;
       std::vector<uint64_t> classesNamed;
       std::unordered_map<uint64_t, const Ty*> arrays; // (of classes, whose size changes with their layouts: rebuildModules)
+      // The member functions that a compile server's build describes otherwise than the build before, and the types that those
+      // descriptions named and name no more (Emitter::debugMethod): rebuildModules assembles again the modules that hold one.
+      std::vector<uint64_t> methodsChanged, typesUnnamed;
     };
     static constexpr size_t debugTypeShardCount = 64;
     DebugTypeShard debugTypeShards[debugTypeShardCount];
@@ -1082,6 +1085,9 @@ namespace codegen
     // The types that a class's definition named before a compile server's build made it again and names no more (homeDebugClasses, a
     // data member taken out): rebuildModules asks whether anything names them still.
     std::vector<uint64_t> debugTypesUnnamed;
+    // The classes as written whose member functions an edit put in, took out or gave another access or declared type (describeAgain):
+    // the next rebuildModules defines them again, with those functions' declarations.
+    std::unordered_set<const Decl*> classesDescribedAgain;
     // The classes whose definitions hold a static constant's value read from another constant
     // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
     std::mutex debugConstantReadersMutex;

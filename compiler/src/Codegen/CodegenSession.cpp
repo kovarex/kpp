@@ -3571,6 +3571,12 @@ bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functio
   return true;
 }
 
+void describeAgain(CodegenSession& session, const Decl* cls)
+{
+  if (session.shared && session.shared->fullDebugInfo)
+    session.shared->classesDescribedAgain.insert(cls);
+}
+
 void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedModules)
 {
   if (!session.shared)
@@ -6559,18 +6565,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<unsigned> enumDebugModules;
   // (a piece with no trace, or one not complete, may hold it: its module assembled again too; a piece given to an edited
   // file now has none, its module assembled again anyway)
-  auto holdersAgain = [&](uint64_t key)
+  auto holdersAgain = [&](std::vector<uint64_t> keys)
   {
-    const unsigned outputs = sh.outputModules();
-    for (unsigned piece = 0; piece < outputs; ++piece)
+    std::sort(keys.begin(), keys.end());
+    std::vector<char> holds(keys.empty() ? 0 : sh.outputModules(), 0);
+    onParts(holds.size(), [&](size_t piece)
     {
-      bool holds = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete;
-      if (!holds)
-        for (const Shared::TakenDebugType& taken : sh.pieceTraces[piece].debugTypes)
-          holds = holds || taken.key == key;
-      if (holds)
+      holds[piece] = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete ||
+                     std::any_of(sh.pieceTraces[piece].debugTypes.begin(), sh.pieceTraces[piece].debugTypes.end(),
+                                 [&](const Shared::TakenDebugType& taken) { return std::binary_search(keys.begin(), keys.end(), taken.key); });
+    });
+    for (unsigned piece = 0; piece < holds.size(); ++piece)
+      if (holds[piece])
         enumDebugModules.push_back(piece < 2 * sh.moduleCount ? piece % sh.moduleCount : sh.editModule(piece - 2 * sh.moduleCount));
-    }
   };
   if (!changedEnums.empty())
   {
@@ -6673,7 +6680,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (sh.fullDebugInfo)
       {
         (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
-        holdersAgain(debugClassKey(t));
+        holdersAgain({debugClassKey(t)});
       }
     }
   }
@@ -7653,6 +7660,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
       shard.classesNamed.push_back(key);
       classesNamedAgain = true;
+      sh.debugTypesUnnamed.push_back(key); // (asked for below: the edit may have taken out the last text that names it)
     }
   };
   // And a class's definition holds its static constants' values (Emitter::staticConstant): the class of a changed global (a
@@ -7677,6 +7685,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (const Ty* ct : it->second)
           nameAgain(ct);
     }
+  }
+  // And it lists its static and virtual member functions whether or not they have code, and describes each one listed by its access and
+  // its declared type: a class that an edit gave a member function or took one from, or one of whose member functions has another access or
+  // declared type now (describeAgain), is defined again too. (Until 2026-12-25 it was not: spec
+  // kpp/server_member_functions_are_described_to_the_debugger_as_declared_now.)
+  if (sh.fullDebugInfo && sh.target.windows())
+  {
+    for (const std::vector<FunctionDecl*>* functions : {&added, &removed})
+      for (const FunctionDecl* f : *functions)
+        if (f->parent && f->parent->kind == NodeKind::ClassDecl)
+          sh.classesDescribedAgain.insert(f->parent);
+    bool ofTemplates = false; // (one with instances: found among all the classes that are defined, some 10,000 in a large program)
+    for (const Decl* c : sh.classesDescribedAgain)
+      if (!c->templateParams.empty() || e.global.isTemplateContext(const_cast<Decl*>(c)))
+        ofTemplates = true;
+      else if (const Ty* ct = e.types.classType(const_cast<Decl*>(c), {}); sh.debugClassesDefined.count(debugClassKey(ct)))
+        nameAgain(ct);
+    if (ofTemplates)
+      for (uint64_t key : sh.debugClassesDefined)
+        if (const Shared::DebugTypeText* entry = sh.findDebugType(key); entry && entry->type && sh.classesDescribedAgain.count(entry->type->decl))
+          nameAgain(entry->type);
   }
   if (sh.fullDebugInfo && sh.target.windows())
   {
@@ -7709,10 +7738,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         note(sh.definitions[k][i].text, 1);
     }
+    // (An edit that gives a member function another type makes a new function of the same place in the class: one rebuild emits it, and
+    // the next drops the old one, which no text reaches any more. A function keeps its code while a definition that is left names it:
+    // until 2026-12-25 that second rebuild took it from the class's list, spec
+    // kpp/server_member_functions_are_described_to_the_debugger_as_declared_now.)
+    std::vector<uint64_t> lost;
+    for (const auto& [method, change] : methods)
+      if (change.definitions < 0)
+        lost.push_back(method);
+    std::sort(lost.begin(), lost.end());
+    std::vector<std::atomic<bool>> stays(lost.size());
+    if (!lost.empty())
+      onParts(sh.moduleCount, [&](size_t k)
+      {
+        for (const Shared::Definition& d : sh.definitions[k])
+          for (size_t i = 0; i < d.text.typeKeyCount(); ++i)
+            if (auto it = std::lower_bound(lost.begin(), lost.end(), d.text.typeKeys()[i]); it != lost.end() && *it == d.text.typeKeys()[i])
+              stays[size_t(it - lost.begin())] = true;
+      });
     // (the emission is done: the shards are read and written on this thread alone)
     for (const auto& [method, change] : methods)
     {
-      if (change.definitions == 0)
+      if (change.definitions == 0 || (change.definitions < 0 && stays[size_t(std::lower_bound(lost.begin(), lost.end(), method) - lost.begin())]))
         continue;
       Shared::DebugTypeShard& methodShard = sh.debugTypeShard(method);
       if (auto it = methodShard.types.find(method); it != methodShard.types.end())
@@ -7723,6 +7770,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines those again)
         classShard.classesNamed.push_back(change.classKey);
         classesNamedAgain = true;
+        sh.debugTypesUnnamed.push_back(change.classKey); // (asked for below, as those of nameAgain)
       }
     }
   }
@@ -8630,6 +8678,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   firstNamed = firstNamed || std::any_of(namedUndefined.begin(), namedUndefined.end(), [&](const Ty* t) { return e.laidOutClass(t) != nullptr; });
   if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
     e.homeDebugClasses();
+  for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
+  {
+    sh.debugTypesUnnamed.insert(sh.debugTypesUnnamed.end(), shard.typesUnnamed.begin(), shard.typesUnnamed.end());
+    shard.typesUnnamed.clear();
+  }
   if (!sh.debugTypesUnnamed.empty()) // (what the definitions made again name no more, a class laid out again among it)
   {
     const size_t droppedBefore = debugClassesDropped.size();
@@ -8651,6 +8704,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.unassembled.resize(sh.moduleCount);
       sh.unassembled[key % sh.moduleCount] = true;
     }
+  sh.classesDescribedAgain.clear();
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
   std::vector<char> textChanged(sh.moduleCount, 0), linesChanged(sh.moduleCount, 0); // (which, and linesOnly: set by the threads)
@@ -8705,7 +8759,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // debug build for Windows, the constant it defines as it was, spec kpp/server_constant_made_again_beside_moved_lines.)
   for (const auto& [key, before] : enumDebugBefore)
     if (const Shared::DebugTypeText* now = sh.findDebugType(key); now && now->text != before)
-      holdersAgain(key);
+      holdersAgain({key});
+  std::vector<uint64_t> methodsChanged; // (the member functions that this build describes otherwise)
+  for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
+  {
+    methodsChanged.insert(methodsChanged.end(), shard.methodsChanged.begin(), shard.methodsChanged.end());
+    shard.methodsChanged.clear();
+  }
+  holdersAgain(std::move(methodsChanged));
   for (const std::vector<unsigned>* more : {&declarationModules, &enumDebugModules})
     for (unsigned k : *more)
       if (k < sh.moduleCount)

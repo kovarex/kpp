@@ -3300,6 +3300,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
           names.push_back(global.changedMethodsOf(cls));
           if (isSpecialMember(static_cast<const FunctionDecl*>(m)))
             kept.changedLayouts.push_back(cls);
+          if (kept.codegen)
+            describeAgain(*kept.codegen, cls);
           break;
         case NodeKind::ClassDecl:
           if (const auto* nested = static_cast<const ClassDecl*>(m); !nested->name.empty())
@@ -3859,6 +3861,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (const auto& [f, before] : retyped)
       if (!before || global.typeOfDecl(const_cast<Decl*>(f)) != before)
         retypedNow.push_back(f);
+    for (const Decl* f : retypedNow)
+      if (const Decl* cls = kept.codegen ? global.owningClass(const_cast<Decl*>(f)) : nullptr)
+        describeAgain(*kept.codegen, cls);
     std::string renamed;
     if (codegenCanFollow && kept.codegen && !retypedNow.empty() && !namesStand(*kept.codegen, retypedNow, renamed))
       inFull("codegen's name " + renamed + " is another function's now: its declared type changed");
