@@ -2,6 +2,7 @@
 // target: windows (Linux's C library runs them without a lock that a report needs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" void useLocal();
 extern "C" i32 destroyedLocals();
 i32 raced[64];

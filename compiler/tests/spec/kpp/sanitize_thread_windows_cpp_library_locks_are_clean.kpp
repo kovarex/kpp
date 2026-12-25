@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows what a C++ library linked in (the C++ file beside it) orders with std::mutex, std::shared_mutex, std::condition_variable and std::thread is ordered for kpp code: no report
 // target: windows (Linux's runtime intercepts what they call)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" void lockIt();
 extern "C" void unlockIt();
 extern "C" void lockShared();

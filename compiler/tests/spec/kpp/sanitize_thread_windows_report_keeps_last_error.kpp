@@ -2,6 +2,7 @@
 // target: windows (its last error)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
 extern "C" void SetLastError(unsigned long error);
 extern "C" unsigned long GetLastError();

@@ -2,6 +2,7 @@
 // target: windows (Linux's runtime intercepts them)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: heap-use-after-free (pid=
 extern "C" void dropBlock(void* block);
 extern "C" void* moveBlock(void* block);
 extern "C" void* makeBlock();

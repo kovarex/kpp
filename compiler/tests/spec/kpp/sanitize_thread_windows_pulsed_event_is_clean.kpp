@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows PulseEvent orders the threads it wakes after what was done before it, as SetEvent does: no report
 // target: windows (its events)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
 extern "C" int PulseEvent(void* event);
 

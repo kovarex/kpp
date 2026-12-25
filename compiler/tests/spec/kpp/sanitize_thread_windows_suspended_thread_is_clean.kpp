@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows a thread created suspended (CreateThread's or _beginthreadex's) runs after what its creator did before ResumeThread, whatever rights the handle it is resumed by has: no report
 // target: windows (its threads)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" u64 _beginthreadex(void* attributes, u32 stackSize, u32 (*start)(void*), void* parameter, u32 flags, u32* id);
 extern "C" unsigned long ResumeThread(void* thread);
 extern "C" void* OpenThread(unsigned long access, int inherit, unsigned long id);

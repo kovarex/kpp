@@ -2,6 +2,7 @@
 // target: windows (it is Windows' runtime that destroys them)
 // pending on windows-gnu: a thread's thread_locals go after the statics (their fiber-local slot, design.md)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" void exit(i32 code);
 
 class Global

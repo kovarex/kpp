@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows a C++ library linked in (the C++ file beside it) that replaces `operator new` and `operator delete` keeps its own
 // target: windows (Linux's runtime intercepts them)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" i32 deletesOfItsOwn();
 
 int main() { return deletesOfItsOwn() == 2 ? 0 : 1; }

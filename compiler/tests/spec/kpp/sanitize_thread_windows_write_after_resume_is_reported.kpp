@@ -2,6 +2,7 @@
 // target: windows (its threads)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" unsigned long ResumeThread(void* thread);
 extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
 extern "C" void Sleep(unsigned long milliseconds);

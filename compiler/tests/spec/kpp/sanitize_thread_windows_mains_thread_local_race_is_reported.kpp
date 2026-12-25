@@ -2,6 +2,7 @@
 // target: windows (it is Windows' runtime that destroys them)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 i32 racy = 0;
 
 class Local
