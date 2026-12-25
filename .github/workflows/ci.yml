@@ -332,6 +332,62 @@ jobs:
           KPP_BACKEND: ${{ matrix.config == 'tpde' && 'tpde' || '' }}
         run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp' || matrix.config == 'tpde') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || matrix.config == 'tpde' && '--debug-info' || matrix.config != 'debug' && format('--{0}', matrix.config) || '' }}
 
+  # The tests of ThreadSanitizer's runtime for Windows (compiler/tsan/test.py: what its reports say, the heap's and the
+  # handles' wrappers, TSAN_OPTIONS, and the spec's sanitize_thread snippets in debug and --release, each 10 times), for
+  # each toolchain's. windows-gnu's has the spec's own debug run of those snippets too, as the spec job builds that target
+  # with --release alone.
+  tsan_runtime:
+    needs: [build, tested]
+    if: needs.tested.outputs.run == ''
+    runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
+    timeout-minutes: 60
+    name: tsan_runtime ${{ matrix.toolchain }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msvc, windows-gnu]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kpp
+          path: compiler/build
+
+      - name: Tools
+        if: matrix.toolchain == 'msvc'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+          if (-not $vs) { throw 'no Visual Studio with the Clang component' }
+          "KPP_CLANG=$vs\VC\Tools\Llvm\x64\bin\clang.exe" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
+      - name: llvm-mingw cache
+        if: matrix.toolchain == 'windows-gnu'
+        uses: actions/cache@v4
+        with:
+          path: build/llvm-mingw
+          key: llvm-mingw-${{ hashFiles('tools/sysroot/llvm-mingw.ps1') }}
+
+      - name: llvm-mingw
+        if: matrix.toolchain == 'windows-gnu'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = & tools\sysroot\llvm-mingw.ps1 | Select-Object -Last 1
+          "KPP_CLANG=$root\bin\clang.exe" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
+      # (it builds the runtime first, beside kpp.exe, where the next step's kpp finds it)
+      - name: the runtime's tests
+        shell: cmd
+        run: python -X utf8 compiler\tsan\test.py --clang "%KPP_CLANG%" --kpp compiler\build\kpp.exe --starts 10
+
+      - name: spec's sanitize_thread snippets, debug
+        if: matrix.toolchain == 'windows-gnu'
+        shell: cmd
+        run: compiler\tests\spec.cmd --no-doc --filter sanitize_thread --target windows-gnu
+
   # The differential tests (compiler/tests/differential/README.md; kovarex, 2026-11-16): the threads'
   # comparison programs and random program generators, each built by kpp and as C++ by clang++ (MSVC's
   # target, and llvm-mingw's where the two C++ builds may differ), their outputs compared, in debug and
@@ -2055,13 +2111,13 @@ jobs:
         run: python3 compiler/tests/spec/run_spec.py --jobs "$(sysctl -n hw.ncpu)"
 
   # Publishes the package, only when the jobs it needs are green: run_tests' halves, every spec shard,
-  # differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host and
-  # macos_spec (after a push that tested found green, the test jobs among them are skipped, and package, linux_host,
+  # tsan_runtime, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host
+  # and macos_spec (after a push that tested found green, the test jobs among them are skipped, and package, linux_host,
   # linux_arm64 and macos_host must be green). If one of them is red or cancelled it publishes nothing: no release,
   # no tag, no kpp.net upload, and Latest stays where it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run,
   # libraries_freebsd_build, libraries_freebsd_run) or macos_build: a red one of those alone does not stop a release.
   publish:
-    needs: [tested, run_tests, spec, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
+    needs: [tested, run_tests, spec, tsan_runtime, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
     # (a skipped need skips this job unless its if names a status: !cancelled() does, and the rest says which may be skipped)
     if: >-
       !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'

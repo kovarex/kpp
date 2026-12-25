@@ -11,6 +11,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import traceback
 
 import build
 
@@ -60,6 +61,16 @@ FUNCTIONS = {'condition_timeout_orders_nothing': 'kpp.main work', 'data_race_is_
 failures = 0
 
 
+def compiled(name, command, environment=None):
+    """Whether a program's build succeeded: one that did not is a failure, and the other tests still run."""
+    global failures
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environment)
+    if done.returncode:
+        failures += 1
+        print(f'FAILED: {name}: did not compile\n{done.stdout}')
+    return done.returncode == 0
+
+
 def offset_in_block(errors):
     """Where the first report's address is in the heap block it names."""
     address = re.search(r' of size \d+ at 0x(\w+) by ', errors)
@@ -82,8 +93,15 @@ def racing_functions(errors):
 def run(name, command, code, expected, environment=None, offset=None, stacks=None, functions=None):
     """expected: the whole of the standard output; each text of a list has to be somewhere in the error output."""
     global failures
+    if not command[0]:
+        return False # (its build failed: counted there)
     output, messages = expected if isinstance(expected, tuple) else (expected, [])
-    done = subprocess.run(command, capture_output=True, text=True, timeout=300, env={**os.environ, **(environment or {})})
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=300, env={**os.environ, **(environment or {})})
+    except subprocess.TimeoutExpired:
+        failures += 1
+        print(f'FAILED: {name}: did not end in 300 s')
+        return False
     # (a test build names its tests by their file's path)
     printed = done.stdout.replace(f'{SPEC}{os.sep}', '')
     right = done.returncode == code and printed == output and all(text in done.stderr for text in messages)
@@ -129,9 +147,14 @@ def main():
     parser.add_argument('--kpp', required=True, type=pathlib.Path)
     parser.add_argument('--starts', type=int, default=100)
     arguments = parser.parse_args()
+    for tool in (arguments.clang, arguments.kpp):
+        if not tool.is_file():
+            print(f'FAILED: there is no {tool}')
+            return 1
     out = build.beside(arguments.kpp)
     if subprocess.run([sys.executable, build.HERE / 'build.py', '--clang', arguments.clang, '--out', out],
                       stdout=subprocess.DEVNULL).returncode:
+        print('FAILED: the runtime did not build')
         return 1
     library = build.library_in(out, arguments.clang)
     target = 'windows' if build.is_msvc(arguments.clang) else 'windows-gnu'
@@ -140,8 +163,7 @@ def main():
 
     def compile(source, flags):
         program = programs / (pathlib.Path(source).stem + '.exe')
-        subprocess.run([arguments.clang, *flags, TESTS / source, library, *LIBRARIES, '-o', program], check=True)
-        return program
+        return program if compiled(source, [arguments.clang, *flags, TESTS / source, library, *LIBRARIES, '-o', program]) else None
 
     os.environ.pop('TSAN_OPTIONS', None)
     run('layout and reset', [compile('shadow_test.cpp', [*build.FLAGS, '-Wno-unused-command-line-argument'])], 0,
@@ -187,18 +209,19 @@ def main():
             program = programs / (source.stem + '.exe')
             program.unlink(missing_ok=True)
             c_library = []
-            for c_source in (source.with_suffix('.c'), source.with_suffix('.cpp')):
-                if not c_source.exists():
-                    continue
+            c_source = next((file for file in (source.with_suffix('.c'), source.with_suffix('.cpp')) if file.exists()), None)
+            if c_source:
                 c_library = ['--lib', programs / (source.stem + '.o')]
                 # (the define: Visual Studio 2022's clang takes a newer Visual C++'s headers where that is installed too)
                 cpp_flags = ['-std=c++17', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'] if c_source.suffix == '.cpp' else []
-                subprocess.run([arguments.clang, *cpp_flags, '-O1', '-c', c_source, '-o', c_library[1]], check=True)
+                if not compiled(name, [arguments.clang, *cpp_flags, '-O1', '-c', c_source, '-o', c_library[1]]):
+                    continue
                 if c_source.suffix == '.cpp' and target == 'windows-gnu': # (an msvc object names its C++ library itself)
                     c_library += ['--lib', '-l:libc++.a', '--lib', '-l:libunwind.a']
-            subprocess.run([arguments.kpp, '--target', target, '--sanitize', 'thread', *mode, *c_library,
-                            *(['--tests'] if is_test else []), '--exe', program, source], check=True, stdout=subprocess.DEVNULL,
-                           env={**os.environ, 'KPP_CLANG': arguments.clang.as_posix()})
+            if not compiled(name, [arguments.kpp, '--target', target, '--sanitize', 'thread', *mode, *c_library,
+                            *(['--tests'] if is_test else []), '--exe', program, source],
+                            {**os.environ, 'KPP_CLANG': arguments.clang.as_posix()}):
+                continue
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
                 passed = sum(pool.map(lambda _: run(name, [program, *(['--jobs', '0'] if is_test else [])], code, expected,
@@ -213,4 +236,10 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        code = main()
+    except Exception as error:
+        traceback.print_exc(file=sys.stdout)
+        print(f'FAILED: {type(error).__name__}: {error}')
+        code = 1
+    sys.exit(code)

@@ -1912,6 +1912,11 @@ game's source.
   directory deleted while a handle to it is open keeps its name until the handle closes, and its directory cannot be
   removed until then ("The directory is not empty"). So a snippet closes its streams and ends its iterators before it
   removes what they hold.
+- **tsan_runtime:** `compiler/tsan/test.py --starts 10`, the tests of ThreadSanitizer's runtime for Windows ("Sanitizers"
+  above), a job for each toolchain's runtime: what its reports say, the functions it wraps, `TSAN_OPTIONS`, and the
+  spec's sanitize_thread snippets in debug and `--release`, 10 runs of each. The windows-gnu job also runs those snippets
+  as the spec does in debug (`compiler\tests\spec.cmd --no-doc --filter sanitize_thread --target windows-gnu`), as the
+  spec's jobs build windows-gnu with `--release` alone. The gate leaves both out.
 - **differential:** compiler/tests/differential/run.py, in debug and `--release`, 2 shards each: the comparison
   programs and random program generators, each built by kpp and as C++ by clang++ (MSVC's target, and llvm-mingw's
   where the two C++ builds may differ), their outputs compared. A difference not in pending.txt fails, and so does a
@@ -1968,8 +1973,8 @@ game's source.
   `package` (zip, installer, kpp-vscode.vsix, kpp-visualstudio.vsix), and the setup installed twice over a kpp in use
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
-  differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host,
-  macos_spec; on a push that **tested** found, only package, linux_host, linux_arm64 and macos_host, the others
+  tsan_runtime, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec,
+  macos_host, macos_spec; on a push that **tested** found, only package, linux_host, linux_arm64 and macos_host, the others
   being skipped): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
   no tag, no upload, and Latest stays where it was. It does not wait for the FreeBSD jobs or macos_build, so a red one
   of those alone does not stop a release.
