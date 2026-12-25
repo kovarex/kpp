@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` for Windows a global Mutex, whose lock has no end there, may be held, locked and unlocked by a detached thread while the program ends: no report
+// target: windows (a pthread mutex is destroyed, which the thread's use of it breaks)
+// kpp: --sanitize thread
+std::Mutex held;
+std::Mutex used;
+i32 count = 0;
+std::Atomic<bool> isHeld;
+
+void hold()
+{
+  std::LockGuard<std::Mutex> lock(held);
+  isHeld.store(true);
+  while (true)
+  {
+    std::LockGuard<std::Mutex> other(used);
+    ++count;
+  }
+}
+
+int main()
+{
+  std::Thread(hold).detach();
+  while (!isHeld.load())
+    std::thisThread::yield();
+  return 0;
+}

@@ -25,7 +25,7 @@ ACCESS(8)
 ACCESS(16)
 
 void __tsan_init(void) {}
-void __tsan_mutex_destroy(void* lock, unsigned flags) { (void)lock; (void)flags; }
+void __kpp_tsan_lock_ended(void* lock) { (void)lock; }
 void __tsan_acquire(void* address) { (void)address; }
 void __tsan_release(void* address) { (void)address; }
 void __tsan_ignore_thread_begin(void) {}

@@ -9,10 +9,29 @@
 
 using namespace __tsan;
 
+extern "C" const IMAGE_DOS_HEADER __ImageBase;
+
 static uptr addressOf(const void* pointer) { return reinterpret_cast<uptr>(pointer); }
+
+static bool isStatic(const void* pointer)
+{
+  const uptr image = addressOf(&__ImageBase);
+  const uptr size = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + __ImageBase.e_lfanew)->OptionalHeader.SizeOfImage;
+  return addressOf(pointer) - image < size;
+}
 
 extern "C"
 {
+// kpp's own, called by the destructor its locks have under the detector alone, for the next lock at the address. A static
+// lock's is only the program's end, when a thread that still runs may use it: Windows' locks have no end.
+SANITIZER_INTERFACE_ATTRIBUTE void __kpp_tsan_lock_ended(SRWLOCK* lock)
+{
+  if (isStatic(lock))
+    return;
+  WrapperScope scope(GET_CALLER_PC());
+  MutexDestroy(scope.thr, StackTrace::GetCurrentPc(), addressOf(lock));
+}
+
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_AcquireSRWLockExclusive(SRWLOCK* lock)
 {
   if (holdsLoadersLock())

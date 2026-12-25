@@ -114,7 +114,8 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
   lock (measured), so they still belong to their thread.
 - A thread's `thread_local` block is heap memory the system gives to the next thread: its shadow is written at each start.
 - **An SRW lock has no destroy function**, so two locks on the stack at an ended pair's addresses gave a false "lock order
-  inversion". `platform::Lock` has a destructor under `config::sanitizeThread` alone, which calls `__tsan_mutex_destroy`.
+  inversion". `platform::Lock` has a destructor under `config::sanitizeThread` alone, which calls `__kpp_tsan_lock_ended`. For a
+  static lock that does nothing: a thread that still runs at the program's end may use it.
   A lock in C code's structures has none.
 - Starting and joining one thread took 0.6 ms while its stack's shadow (2 MB) was written whole, and takes 0.07 to 0.16 ms
   with `ZeroShadowRange`. For step 5: `MemoryRangeSet` uses it for every range over `clear_shadow_mmap_threshold` (64 KB).
