@@ -695,6 +695,10 @@ namespace codegen
     // and no text emitted since does: whether another text does is asked by the first build without errors that writes its
     // modules.
     std::set<std::string> globalsUnchecked;
+    // What was made for a lambda that is still in the program, its call operator, its thunk, the instances of templates made for its closure,
+    // and went with the function that had asked for it first: whether a text that stays names one that nothing made again is asked
+    // by the first build without errors that writes its modules.
+    std::set<std::string> lambdaCodeUnchecked;
     // The names of the types that are no more (`%closure.X`, `%struct.X`) whose lines that text still has: the line of another
     // type of the name takes the old one's place.
     std::set<std::string, std::less<>> typeLinesGone;
@@ -707,7 +711,7 @@ namespace codegen
     // (unqualified) lambda type: the arguments of the template instance that made the closure, under which rebuildLLVM emits
     // one again on its own when a layout it used, a body it inlined or a position it holds changed.
     std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
-    NameKeySet lambdaInstances;     // call operators of generic lambdas emitted so far, by IR name
+    NameKeyMap<const Ty*> lambdaInstances; // call operators of generic lambdas and thunks of lambdas emitted so far, by IR name: whose closure
     // A lambda's function-pointer thunk (Emitter::lambdaThunk), by its IR name -> the (unqualified) closure whose call operator it
     // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator, or
     // once no text reaches it (rebuildLLVM: the thunks of old closures; unreachedOnDemand).

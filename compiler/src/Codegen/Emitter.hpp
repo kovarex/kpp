@@ -182,7 +182,7 @@ namespace codegen
     NameKeyMap<std::string>& instanceGlobals = sh.instanceGlobals;
     NameSet& declaredNames = sh.declaredNames;
     std::unordered_map<const Ty*, ClosureInfo>& closures = sh.closures;
-    NameKeySet& lambdaInstances = sh.lambdaInstances;
+    NameKeyMap<const Ty*>& lambdaInstances = sh.lambdaInstances;
     NameSet& requested = sh.requested;
     // What this emitter asked for: the next level's functions (the driver gathers them).
     std::vector<Instantiation> worklist;

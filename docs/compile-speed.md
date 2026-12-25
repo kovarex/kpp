@@ -595,18 +595,21 @@ a global made on demand (a static member of a class template's instance, a varia
 functions that build and destroy it. One made for an edited function's lambda (`FunctionOnHeap<closure>::operations`)
 goes with the old closure, and the first use of the new closure's, which has the same name, makes it anew. So does an
 instance whose template argument is a function that the edit gave another signature (`applied<&twice>`), whose name
-spells the argument alike. Overloads that differ in a constraint or in their result alone have one name for the same
-arguments (`textOf<Item>`): each use of a name notes which function it takes, and where that is another one than the
-definition's (`toText()` put in Item, and the call takes the overload that requires it) the definition is made again
-as that function's. What the emission adds to the shared declarations, which every module takes its share of (the
-first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
-captures other variables now), goes into their text where a build from scratch has it, and the modules that define it
-or hold what changed are assembled again. Then it assembles again only the modules whose definitions changed, and the
-back end compiles only those whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8,
-ptr %p, i64 16`), not its number in its class's struct type, so code names a class's type to reach its fields no more
-(`StructInfo::fieldOffsets`): after a data member is added, the code that reaches only fields that kept their offsets
-is the text it was, and so is a module that holds no other (the game's Inserter given a data member in the middle of
-its others: 16 of its 33 debug modules compiled again).
+spells the argument alike. What is made for a lambda that others can use too, one that a constant, a parameter's
+default or a function's result holds (a generic one's call operator, the function of its conversion to a pointer),
+goes with the function whose emission asked for it first; where a text that stays names it then, codegen runs in full.
+Overloads that differ in a constraint or in their result alone have one name for the same arguments (`textOf<Item>`):
+each use of a name notes which function it takes, and where that is another one than the definition's (`toText()` put
+in Item, and the call takes the overload that requires it) the definition is made again as that function's. What the
+emission adds to the shared declarations, which every module takes its share of (the first use of such a global, of a
+string that one names, of a C function or of a type, the type of a closure that captures other variables now), goes
+into their text where a build from scratch has it, and the modules that define it or hold what changed are assembled
+again. Then it assembles again only the modules whose definitions changed, and the back end compiles only those whose
+text is new. A field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its number in
+its class's struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`): after
+a data member is added, the code that reaches only fields that kept their offsets is the text it was, and so is a
+module that holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug
+modules compiled again).
 
 To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
 that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and

@@ -1,0 +1,678 @@
+// spec: what code generation makes for a lambda that a constant, a default argument, a data member's default or a function's result holds (a generic one's call operator, its pointer to function, the std::Function made of it) stays as long as one function uses it, whichever of two an edit takes the use out of. (Until 2026-12-25 it went with the function that had asked for it first, and each build ended with `undefined symbol` until the other one was edited too.)
+// kpp: --modules 1
+// steps: any
+//--- step: 1 two functions use each lambda
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 2 a parameter's default: the first function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 68 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 3 a data member's default: the first function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 79 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 4 a constant's generic lambda: the first function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 70 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 5 one that a template gives back: the first function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 79 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 6 one that a pointer to function takes: the first function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 60 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 7 all of them again
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 8 a parameter's default: the second function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 208
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 9 a data member's default: the second function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 249
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 10 a constant's generic lambda: the second function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 260
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 11 one that a template gives back: the second function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 239
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + pointed(n);
+}
+//--- step: 12 one that a pointer to function takes: the second function uses it no more
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 200
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1);
+}
+//--- step: 13 all of them again
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- step: 14 only the first function uses them
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 89 11
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return n;
+}
+//--- step: 15 only the second one does
+i32 main()
+{
+  std::println("", one(1), " ", two(11));
+  return 0;
+}
+// expect: 1 289
+//--- file: things.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+i32 taking(i32 n, std::Function<i32(i32)> f = [](i32 n) { i32 sum = 3; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+
+struct Kit
+{
+  i32 level = 4;
+  std::Function<i32(i32)> f = [&this](i32 n) { i32 sum = this.level; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; };
+};
+
+inline constexpr auto TOTAL = [](const auto& board, i32 n) { i32 sum = n; for (i32 i = 0; i < 3; ++i) sum += i32(board.size) + i; return sum; };
+
+template<typename T> auto adding(T by)
+{
+  return [by](T n) { T sum = by; for (i32 i = 0; i < 3; ++i) sum += n + T(i); return sum; };
+}
+
+i32 pointed(i32 n, i32 (*f)(i32) = [](i32 n) { i32 sum = 7; for (i32 i = 0; i < 3; ++i) sum += n + i; return sum; })
+{
+  return f(n) + f(n + 1);
+}
+//--- file: one.kpp
+i32 one(i32 n)
+{
+  return n;
+}
+//--- file: two.kpp
+i32 two(i32 n)
+{
+  return taking(n) + Kit().f(n) + TOTAL(Board(), n) + adding(n)(n + 1) + pointed(n);
+}

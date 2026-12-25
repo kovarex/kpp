@@ -5776,6 +5776,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         noteLost(std::string_view(d.text).substr(at, length), d.name);
       droppedBeyond = droppedBeyond || !unreachedNames.count(d.owner);
       droppedNames.insert(d.name);
+      // (what was made for a lambda that stays, which goes with the function that asked for it first: another may use it, below)
+      const Ty* closure = d.closure;
+      if (!closure)
+        if (auto made = sh.lambdaInstances.find(d.name); made != sh.lambdaInstances.end())
+          closure = made->second;
+      if (closure ? !goneDecl(closure->decl) : d.emitted && madeOfLocals(d) && d.asked.hasLambda && !goneIn(d))
+        if (!unreachedNames.count(d.name))
+          sh.lambdaCodeUnchecked.insert(d.name);
       droppedUses.insert(droppedUses.end(), d.layouts.begin(), d.layouts.end());
       if (sh.fullDebugInfo)
         droppedDebugTypes.insert(droppedDebugTypes.end(), d.text.typeKeys(), d.text.typeKeys() + d.text.typeKeyCount());
@@ -6513,7 +6521,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [t, info] : sh.closures)
       if (!sh.definedIn.count(info.functionName))
         sh.closuresEmitted.erase(t);
-    erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
+    erase_if(sh.lambdaInstances, [&](const auto& made) { return !sh.definedIn.count(made.first); });
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
   // (the exception runtime is written once, after a build from scratch emitted every function
@@ -8026,6 +8034,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "a changed layout's helper " + helper + ", which nothing made again and " + namerOf(helper) + " names";
       return out;
     }
+  // What is made for a lambda, its call operator, its thunk, the instances of templates made for its closure, belongs to the function whose
+  // emission asked for it first, and went with it where that function is gone or was emitted again without the use. Others that stay may
+  // use the lambda too: a constant's, a parameter's or a data member's default (`std::Function<i32(i32)> f = [](i32 n) { ... }`), one
+  // that a function gives back. Codegen in full where such a text names what nothing made again. Until 2026-12-25 the program did not
+  // link ("undefined symbol: __lambda_...::operator()(int32)") until that text was emitted again or the server ended (spec
+  // kpp/server_lambda_that_two_functions_use_stays_while_one_does).
+  if (!sh.lambdaCodeUnchecked.empty() && !withErrors && assembleModules && unreachedNow.empty() && unusedNow.empty())
+  {
+    std::vector<std::string> lost;
+    for (const std::string& name : sh.lambdaCodeUnchecked)
+      if (!sh.definedIn.count(name))
+        lost.push_back(name);
+    sh.lambdaCodeUnchecked.clear();
+    if (!lost.empty())
+      for (const std::vector<char>& named : textsNaming(lost))
+        for (size_t i = 0; i < lost.size(); ++i)
+          if (named[i])
+          {
+            out.declined = lost[i] + ", made for a lambda, went with the function that asked for it first, and " + namerOf(lost[i]) + " names it";
+            return out;
+          }
+  }
   // Errors keep the session when they came from program functions' own emissions (as generate keeps
   // it), each of those emitted again only for its last error failing again.
   bool errors = false;

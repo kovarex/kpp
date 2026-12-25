@@ -1406,7 +1406,7 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
     bool firstUse;
     {
       auto lock = sharedLock();
-      firstUse = lambdaInstances.insert(functionName).second;
+      firstUse = lambdaInstances.emplace(functionName, t).second;
     }
     if (firstUse)
     {
@@ -1432,7 +1432,7 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   std::string name = "@\"" + irString(t) + "::thunk" + suffix + "\"";
   {
     auto lock = sharedLock();
-    if (!lambdaInstances.insert(name).second)
+    if (!lambdaInstances.emplace(name, t).second)
       return name;
   }
   bool hasSret = returnsInMemory(ret);
@@ -1780,7 +1780,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
   if (genericLambda)
   {
     auto lock = sharedLock();
-    firstUse = lambdaInstances.insert(functionName).second;
+    firstUse = lambdaInstances.emplace(functionName, t).second;
   }
   if (firstUse)
   {
