@@ -127,6 +127,8 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - `compiler/tsan/heap.cpp`; LLVM's code needed no change. Wrapped: `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`,
   `_aligned_realloc`, `_aligned_free`, `strdup`, `_strdup`, `_wcsdup`: all that kpp's code generator, the standard library
   and KPP-Factorio's sources call by name of the C library's heap.
+- **A wrapped name the program defines itself is left alone in every module and library** (`ownWrappedFunctions`). It works for the
+  C library's names only: the runtime's use of `ReleaseMutex` brings the import library's, a duplicate symbol on both toolchains.
 - `realloc` always moves. In place, or in the C library's own move, the old block could be another thread's before the
   runtime marks it freed.
 - LLVM marks only a freed block's first 1 KB, so a later use further in is not reported as one.

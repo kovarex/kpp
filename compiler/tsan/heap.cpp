@@ -4,6 +4,8 @@
 // C code can get any block the system has, so one kpp code frees goes back with nothing in its shadow: what kpp code did
 // with it would be a race with, or a use after free by, the next that reads what C code put there. The shadow of a freed
 // block is what a later use of it is found by, so a thread holds the blocks it freed last back for a while.
+#define _CRT_NONSTDC_NO_DEPRECATE // (strdup, which is wrapped by that name too)
+#define _CRTIMP // (not dllimport for MinGW-w64: a library may define one of these functions itself)
 #include "sanitizer_common/sanitizer_common.h"
 #include "shadow.h"
 #include "threads.h"
@@ -227,17 +229,14 @@ MBlock* JavaHeapBlock(uptr address, uptr* start)
 
 using namespace __tsan;
 
+// By the function of the wrapper's name, which a library linked in may define itself.
 template<typename Char>
-static ALWAYS_INLINE Char* duplicate(HeapScope& scope, const Char* text, uptr length)
+static ALWAYS_INLINE Char* duplicate(HeapScope& scope, const Char* text, uptr length, Char* (*function)(const Char*))
 {
   const uptr size = (length + 1) * sizeof(Char);
-  auto* copy = static_cast<Char*>(malloc(size));
-  scope.allocated(copy, size);
-  if (!copy)
-    return nullptr;
-  if (scope.thr->is_inited && !scope.thr->ignore_interceptors)
+  auto* copy = static_cast<Char*>(scope.allocated(function(text), size));
+  if (copy && scope.thr->is_inited && !scope.thr->ignore_interceptors)
     MemoryAccessRange(scope.thr, StackTrace::GetCurrentPc(), reinterpret_cast<uptr>(text), size, false);
-  __builtin_memcpy(copy, text, size);
   return copy;
 }
 
@@ -332,18 +331,18 @@ SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan__aligned_realloc(void* block, size_
 SANITIZER_INTERFACE_ATTRIBUTE char* kpp_tsan__strdup(const char* text)
 {
   HeapScope scope(GET_CALLER_PC());
-  return text ? duplicate(scope, text, strlen(text)) : nullptr;
+  return text ? duplicate(scope, text, strlen(text), _strdup) : nullptr;
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE char* kpp_tsan_strdup(const char* text)
 {
   HeapScope scope(GET_CALLER_PC());
-  return text ? duplicate(scope, text, strlen(text)) : nullptr;
+  return text ? duplicate(scope, text, strlen(text), strdup) : nullptr;
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE wchar_t* kpp_tsan__wcsdup(const wchar_t* text)
 {
   HeapScope scope(GET_CALLER_PC());
-  return text ? duplicate(scope, text, wcslen(text)) : nullptr;
+  return text ? duplicate(scope, text, wcslen(text), _wcsdup) : nullptr;
 }
 }

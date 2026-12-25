@@ -248,6 +248,10 @@ not by an LLVM pass), so kpp has its own.
     and threads of the C libraries linked in (`--lib`, build.kpp's `cLibrary`) are seen: the link takes copies of them,
     `EXE.tsanN.NAME`, in which llvm-objcopy named the runtime's wrappers. It takes no object of clang's `-flto`. (On
     Linux the C library's functions are intercepted, and so checked, whoever calls them.)
+  - What a function the program defines itself does under a name of the table in Driver/ThreadSanitizer.cpp (its own
+    `free`): kpp code and the C libraries call it, not the wrapper, so the detector learns nothing from the call. A
+    program that defines one of the table's functions of Windows (`ReleaseMutex`) does not link, "already defined", nor
+    does one with a C library that defines one, or `free`.
   - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code or a
     linked C library: threads and the waits for them, SRW locks, critical sections, condition variables, events,
     semaphores, mutexes, one-time initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted

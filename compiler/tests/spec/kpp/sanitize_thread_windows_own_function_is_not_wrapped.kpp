@@ -1,0 +1,47 @@
+// spec: under `--sanitize thread` for Windows a function the program defines itself under a name the runtime wraps (here _wcsdup and free) is what every module calls, and what a C library linked in (the C file beside it) calls, and one such a library defines (_strdup) is what the program calls: none is silently replaced by the C library's
+// target: windows (Linux's runtime intercepts the functions itself)
+// kpp: --sanitize thread --modules 64
+// exit: 0
+extern "C" void* GetProcessHeap();
+extern "C" int HeapFree(void* heap, u32 flags, void* block);
+extern "C" void freeInLibrary();
+extern "C" char* _strdup(const char* text);
+
+i32 copies = 0;
+i32 freed = 0;
+
+extern "C" u16* _wcsdup(const u16*) // (not strdup, whose meaning LLVM knows)
+{
+  ++copies;
+  return nullptr;
+}
+
+extern "C" void free(void* block)
+{
+  ++freed;
+  HeapFree(GetProcessHeap(), 0, block);
+}
+
+template<typename T>
+struct Box
+{
+  T value;
+  u16* copy() const { return _wcsdup(this.value); }
+};
+
+int main()
+{
+  const u16 text[2] = {97, 0};
+  u16* (*pointer)(const u16*) = _wcsdup;
+  release_assert(pointer(text) == nullptr);
+  Box<const u16*> box(text);
+  release_assert(box.copy() == nullptr);
+  release_assert(copies == 2, "copies = ", copies);
+  i32 before = freed;
+  freeInLibrary();
+  release_assert(freed == before + 1, "the library's free is not the program's");
+  char* copy = _strdup("text");
+  release_assert(copy[0] == '*', "the library's _strdup was not called");
+  std::free(copy);
+  return 0;
+}

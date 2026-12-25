@@ -1,8 +1,13 @@
 // The driver: --sanitize thread for Windows; the declarations, in namespace driver (Driver.hpp includes this), the
 // definitions in ThreadSanitizer.cpp.
-  // A sanitized Windows module's text with its uses (calls and addresses alike) of the C functions the runtime wraps
-  // naming the wrappers. Done on the finished text, so that the code kpp writes by hand (new's malloc) is renamed too.
-  void nameSanitizerWrappers(std::string& text);
+  // The C functions the runtime wraps on Windows that the program defines itself (kpp code of C linkage): every module and
+  // library goes on using the program's.
+  std::unordered_set<std::string> ownWrappedFunctions(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols);
+
+  // A sanitized Windows module's text with its uses (calls and addresses alike) of the C functions the runtime wraps, but
+  // the program's own, naming the wrappers. Done on the finished text, so that the code kpp writes by hand (new's malloc)
+  // is renamed too.
+  void nameSanitizerWrappers(std::string& text, const std::unordered_set<std::string>& own);
 
   // The program's C and C++ libraries (--lib) in a sanitized Windows build: nothing intercepts their locks in the running
   // program, so the link takes copies (llvm-objcopy) whose uses of the system's locks, waits and threads are the runtime's

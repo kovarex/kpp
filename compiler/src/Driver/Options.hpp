@@ -97,6 +97,7 @@
     std::string profileKey;        // the hash of those counts, part of each module's cache key (profileOptions)
     bool sanitizeAddress = false;  // --sanitize address: AddressSanitizer (every function kpp defines checked, its runtime linked)
     bool sanitizeThread = false;   // --sanitize thread: ThreadSanitizer (Linux, Windows x86-64)
+    std::unordered_set<std::string> ownWrapped; // (what the program itself defines of the functions it wraps on Windows: ownWrappedFunctions)
     bool sanitizeUndefined = false; // --sanitize undefined: kpp's own checks of undefined behaviour, through the assert hook
     bool sanitizeOverflow = false;  // --sanitize overflow: signed overflow, which kpp wraps, checked the same way
     bool incrementalLink = false;  // --incremental-link: a debug build's link redoes only the objects that changed (link.exe's, or linksInPlace)

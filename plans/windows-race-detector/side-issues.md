@@ -9,3 +9,6 @@
 - When a test worker (`--jobs`) ends with ThreadSanitizer's exit code 66 after all its tests, the runner also prints `--jobs: the workers
   did not run every test`, which is not so, and a small program's run then exits with 2, not 66 (seen on Windows; the code
   is not Windows' own).
+- A release build of a program that defines `strdup` itself (`extern "C"`) goes wrong without any sanitizer: LLVM knows C's `strdup` by its
+  name and drops or changes calls of it, so calls that should count in the program's own do not. Debug builds are right. Probably so for
+  each name of LLVM's library functions; clang's `-fno-builtin` is what C has for it.

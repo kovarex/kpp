@@ -97,7 +97,7 @@ void forTarget(std::string& text, const Options& options)
   if (mac)
     text = withoutComdats(text);
   if (options.sanitizeThread && options.target.windows())
-    nameSanitizerWrappers(text);
+    nameSanitizerWrappers(text, options.ownWrapped);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)
     text += vptrAccessMetadata;
 }
@@ -654,6 +654,8 @@ void runCodegen(Build& build)
   std::vector<std::unique_ptr<ParsedFile>>& parsed = build.parsed;
   GlobalScope& global = *build.global;
   SymbolTable& symbols = *build.symbols;
+  if (build.options.sanitizeThread && build.options.target.windows())
+    build.options.ownWrapped = ownWrappedFunctions(parsed, symbols);
   const Options& options = build.options;
   using Clock = std::chrono::steady_clock;
   if (!options.target.windows() && definesWideEntryOnly(parsed, symbols))

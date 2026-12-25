@@ -42,9 +42,28 @@ static size_t symbolEnd(std::string_view text, size_t at)
   return at;
 }
 
-void nameSanitizerWrappers(std::string& text)
+std::unordered_set<std::string> ownWrappedFunctions(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols)
 {
-  // Only what the module declares: a function of that name the program defines itself stays its own.
+  std::unordered_set<std::string> own;
+  auto collect = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (const Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<const NamespaceDecl*>(d)->decls);
+      else if (d->kind == NodeKind::FunctionDecl && (d->flags & DF_ExternC) && !(d->when && d->whenKnown == 0))
+        if (auto* f = static_cast<const FunctionDecl*>(d); f->body && !f->name.empty() && f->name.last().symbol != UINT32_MAX)
+          if (std::string_view name = symbols.name(f->name.last().symbol); isWrapped(name))
+            own.emplace(name);
+  };
+  for (const std::unique_ptr<ParsedFile>& file : parsed)
+    if (file && !file->isImported)
+      collect(collect, file->decls);
+  return own;
+}
+
+void nameSanitizerWrappers(std::string& text, const std::unordered_set<std::string>& own)
+{
+  // Only what the module declares: LLVM takes no declaration beside a definition.
   std::unordered_set<std::string_view> declared;
   for (size_t at = text.starts_with("declare ") ? 0 : text.find("\ndeclare "); at != std::string::npos; at = text.find("\ndeclare ", at + 1))
   {
@@ -52,7 +71,7 @@ void nameSanitizerWrappers(std::string& text)
     if (name == 0)
       break;
     std::string_view symbol = std::string_view(text).substr(name, symbolEnd(text, name) - name);
-    if (isWrapped(symbol))
+    if (isWrapped(symbol) && !own.count(std::string(symbol)))
       declared.insert(symbol);
   }
   if (declared.empty())
@@ -135,6 +154,8 @@ std::string libraryCopiesCommand(const Options& options)
   std::string names;
   auto rename = [&](std::string_view name, std::string_view wrapper)
   {
+    if (options.ownWrapped.count(std::string(name)))
+      return;
     for (std::string_view prefix : {"", "__imp_"})
       names.append(prefix).append(name).append(" ").append(prefix).append(wrapperPrefix).append(wrapper).append("\n");
   };
