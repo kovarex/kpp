@@ -1,0 +1,26 @@
+// spec: a lambda's capture by copy of a parameter, a lambda's parameter or a structured binding whose class's copy or destructor does something (`[owner]` of a std::SharedPtr) keeps that object alive, no unused capture, as one of a local is; one of a plain type or by reference, captured and never used, stays the error
+// error: unused_capture_of_a_parameter_or_a_binding_that_keeps_something_alive_is_kept.kpp:13: error: the lambda captures n and never uses it: remove it from the captures
+// error: unused_capture_of_a_parameter_or_a_binding_that_keeps_something_alive_is_kept.kpp:14: error: the lambda captures p and never uses it: remove it from the captures
+// error: unused_capture_of_a_parameter_or_a_binding_that_keeps_something_alive_is_kept.kpp:15: error: the lambda captures owner and never uses it: remove it from the captures
+// error: unused_capture_of_a_parameter_or_a_binding_that_keeps_something_alive_is_kept.kpp:16: error: the lambda captures b and never uses it: remove it from the captures
+// error: unused_capture_of_a_parameter_or_a_binding_that_keeps_something_alive_is_kept.kpp:18: error: the lambda captures n and never uses it: remove it from the captures
+// found 2026-12-23: beside Unreal's Lyra; the check said to remove `[owner]` of a std::SharedPtr that the function takes, which would end the object before the lambda runs
+struct Plain { i32 v; };
+struct Parts { std::SharedPtr<i32> a; i32 b; };
+i32 own(std::SharedPtr<i32> owner) { auto f = [owner] { return 1; }; return f(); }
+i32 reference(const std::SharedPtr<i32>& owner) { auto f = [owner] { return 1; }; return f(); }
+template<typename T> i32 generic(T owner) { auto f = [owner] { return 1; }; return f(); }
+i32 number(i32 n) { auto f = [n] { return 1; }; return f(); }
+i32 plain(Plain p) { auto f = [p] { return 1; }; return f(); }
+i32 byReference(std::SharedPtr<i32> owner) { auto f = [&owner] { return 1; }; return f(); }
+i32 binding(Parts parts) { auto [a, b] = parts; auto f = [a, b] { return 1; }; return f(); }
+i32 inner() { auto f = [](std::SharedPtr<i32> owner) { auto g = [owner] { return 1; }; return g(); }; return f(std::makeShared<i32>(1)); }
+i32 innerNumber() { auto f = [](i32 n) { auto g = [n] { return 1; }; return g(); }; return f(1); }
+i32 main()
+{
+  const std::SharedPtr<i32> one = std::makeShared<i32>(1);
+  std::println(own(one), " ", reference(one));
+  std::println(generic(one), " ", generic(one));
+  std::println(number(1) + plain(Plain{1}) + byReference(one), " ", binding(Parts{one, 2}) + inner() + innerNumber());
+  return 0;
+}
