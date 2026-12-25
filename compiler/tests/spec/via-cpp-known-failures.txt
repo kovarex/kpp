@@ -14,6 +14,7 @@ fails kpp/debug_names_spell_a_specialisation_by_its_arguments  the PDB has the C
 fails kpp/tpde_windows_catches_by_scope_table  TPDE's scope tables: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
 fails kpp/tpde_windows_cleanup_funclets  TPDE's funclets: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
 fails kpp/tpde_windows_locals_read_by_dbghelp  TPDE's CodeView: the C++ back end's functions are the C++ compiler's, whose debug information names the generated C++'s variables (a0, t17, kpp_lp), not the snippet's
+build kpp/profile_generate_with_sanitize_thread_counts  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_annotated_order_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_atomic_wait_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_blocks_between_threads_are_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR

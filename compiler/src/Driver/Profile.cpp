@@ -129,6 +129,7 @@ bool profileOptions(Options& options)
     // (what changed since is said of a template's instances too, which LLVM leaves out by itself)
     flags = "\"-fprofile-use=" + profile.generic_string() + "\" -mllvm -no-pgo-warn-mismatch-comdat-weak=false";
   }
+  // (last: instrumentFunclets drops all from windowsThreadFlags on)
   options.clangFlags += (options.clangFlags.empty() ? "" : " ") + flags;
   return true;
 }

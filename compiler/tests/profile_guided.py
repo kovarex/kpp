@@ -5,7 +5,9 @@
 # - the same counts compile nothing again, other counts in the same directory do, through a compile server too;
 # - functions that changed since the counts were made are reported, with the share of the counts they lose;
 # - counts that are missing or broken, and builds that have none, are errors;
-# - in a project the paths are the command line's or, in build.kpp, the project's.
+# - in a project the paths are the command line's or, in build.kpp, the project's;
+# - on Windows a program with --sanitize thread, whose modules with handlers clang compiles in two steps, counts and uses the
+#   counts as one without it.
 # usage: python3 compiler/tests/profile_guided.py [KPP [TARGET CLANG]]   (KPP: compiler/build/kpp without one; TARGET is this
 #        machine's, built with that clang: windows-gnu with llvm-mingw's)
 import os
@@ -29,6 +31,36 @@ MAIN = """i32 main(i32 argc, char** argv)
 OFTEN = """[[noinline]] u64 often(u64 n) { return n % 3 == 0 ? n / 3 : n * 5; }
 """
 SELDOM = """[[noinline]] u64 seldom(u64 n) { return n % 7 == 0 ? n / 7 : n * 11; }
+"""
+GUARDED = """class Guard
+{
+  u64& total;
+
+public:
+  Guard(u64& total) : total(total) {}
+  ~Guard() { ++this.total; }
+};
+
+i32 main(i32 argc, char** argv)
+{
+  u64 total = 0;
+  for (u64 i = 0; i < 100000; ++i)
+  {
+    Guard guard(total);
+    total += often(i);
+  }
+  try
+  {
+    if (argc > 1)
+      total += seldom(total);
+  }
+  catch (const std::RuntimeError& error)
+  {
+    std::println(error.what());
+  }
+  std::println(total);
+  return 0;
+}
 """
 BUILD = """void build(Project& project)
 {
@@ -91,6 +123,8 @@ def main():
 
         def sections(program):
             found, section = {}, ''
+            if not os.path.exists(path(program + '.s')):
+                return found
             with open(path(program + '.s')) as text:
                 for line in text:
                     if named := re.match(r'\s+\.section\s+(\S+)', line):
@@ -166,6 +200,30 @@ def main():
         ages('a function that is gone in one module', 0, 1, *one)
         write('sources/often.kpp', OFTEN)
         write('sources/main.kpp', MAIN)
+
+        # (for windows-gnu the runtime is there once compiler/tsan/build.py made it)
+        runtime = 'libkpp_tsan-x86_64.a' if target else 'kpp_tsan-x86_64.lib'
+        if os.name == 'nt' and not os.path.exists(os.path.join(os.path.dirname(kpp), 'lib', 'clang', '19', 'lib', 'windows', runtime)):
+            print('note: --sanitize thread is not tried: no %s beside kpp' % runtime)
+        elif os.name == 'nt':
+            write('sources/main.kpp', GUARDED)
+            guarded = str(int(less) + 100000)
+            for how, modules in ('sanitized', '3'), ('sanitized in one module', '1'):
+                name = 'sanitized' + modules
+                options = ['--sanitize', 'thread', '--modules', modules, '--exe', name + SUFFIX]
+                build(how + ', counting', *options, '--profile-generate', name + '-counts')
+                prints(how + ', counting', name, guarded)
+                uses = [*options, '--profile-use', name + '-counts']
+                said = build(how + ' with its counts', *uses, '--emit-asm', name + '.s')
+                check(how + ': nothing changed since', 'since the profile was made' not in said, said)
+                prints(how + ' with its counts', name, guarded)
+                found = sections(name)
+                check(how + ': the counts say what is hot', ['hot' in found.get(s, '') for s in ('often', 'seldom')] == [True, False], found)
+                write('sources/often.kpp', OFTEN.replace('n / 3 :', '(n > 6 ? n / 3 : n) :'))
+                ages(how + ', a function that changed since', 1, 0, *uses)
+                ages(how + ', nothing compiled again', 1, 0, *uses)
+                write('sources/often.kpp', OFTEN)
+            write('sources/main.kpp', MAIN)
 
         # (what is wrong with the command line alone: tests/spec/kpp/profile_*)
         write('broken', 'no counts')

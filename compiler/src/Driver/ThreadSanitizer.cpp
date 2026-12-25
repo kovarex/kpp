@@ -302,6 +302,12 @@ static size_t bareSanitizerCall(std::string_view line)
   return std::string_view::npos;
 }
 
+// A function's `define` line, for an error. (clang's file has CRLF)
+static std::string defineLine(std::string_view function)
+{
+  return std::string(function.substr(0, function.find_first_of("\r\n")));
+}
+
 // The bundles of one function's calls, written into out with the function's text.
 static bool addFuncletBundles(std::string_view function, std::string& out, std::string& error)
 {
@@ -381,7 +387,7 @@ static bool addFuncletBundles(std::string_view function, std::string& out, std::
       auto target = byLabel.find(successor);
       if (target == byLabel.end())
       {
-        error = "ThreadSanitizer: no block " + std::string(successor) + " in the instrumented " + std::string(function.substr(0, function.find(char(10))));
+        error = "ThreadSanitizer: no block " + std::string(successor) + " in the instrumented " + defineLine(function);
         return false;
       }
       reached.push_back({target->second, funclet});
@@ -396,7 +402,8 @@ static bool addFuncletBundles(std::string_view function, std::string& out, std::
     if (block.funclets.size() > 1)
     {
       // (LLVM would copy the block for each, which one bundle cannot say)
-      error = "ThreadSanitizer: a block with memory accesses is shared by a handler or cleanup and other code: " + std::string(function.substr(0, function.find('\n')));
+      error = "ThreadSanitizer: a block with memory accesses is shared by a handler or cleanup and other code: " + defineLine(function) +
+              "; build without --sanitize thread, and report this as a bug of kpp";
       return false;
     }
     for (size_t at : block.calls)
@@ -410,14 +417,37 @@ static bool addFuncletBundles(std::string_view function, std::string& out, std::
   return true;
 }
 
-bool instrumentFunclets(const std::string& compile, const std::string& text, std::string& source, std::string& clangFlags, std::string& error)
+// The first step's optimizer, using a profile, notes how often functions call each other in a module flag; the second step's
+// writes its own, and LLVM takes no module with two.
+static void dropCallGraphProfile(std::string& text)
 {
+  const size_t named = text.find("!\"CG Profile\"");
+  size_t flags = text.find("\n!llvm.module.flags = !{");
+  if (named == std::string::npos || flags == std::string::npos)
+    return;
+  const size_t line = text.rfind('\n', named) + 1;
+  const std::string node = text.substr(line, text.find(' ', line) - line); // `!34`
+  flags = text.find('{', flags) + 1;
+  const size_t end = text.find('}', flags);
+  std::string kept;
+  for (size_t at = flags, next; at < end; at = next + 2)
+  {
+    next = std::min(text.find(", ", at), end);
+    if (text.compare(at, next - at, node) != 0)
+      kept.append(kept.empty() ? "" : ", ").append(text, at, next - at);
+  }
+  text.replace(flags, end - flags, kept);
+}
+
+bool instrumentFunclets(const std::string& compile, const std::string& text, std::string& source, std::string& clangFlags, std::string& said, std::string& error)
+{
+  said.clear();
   const size_t flags = clangFlags.find(windowsThreadFlags);
   if (flags == std::string::npos || !hasFunclets(text))
     return true;
   const std::string path = source + ".tsan.ll", messages = source + ".tsan.txt";
   const int exitCode = host::shell(compile + " " + clangFlags + " -S -emit-llvm \"" + source + "\" -o \"" + path + "\" 2> \"" + messages + "\"");
-  const std::string said = readWholeFile(messages);
+  said = readWholeFile(messages);
   std::error_code removed;
   std::filesystem::remove(messages, removed);
   if (exitCode != 0)
@@ -443,6 +473,7 @@ bool instrumentFunclets(const std::string& compile, const std::string& text, std
     from = end + 1;
   }
   out.append(instrumented, from, std::string::npos);
+  dropCallGraphProfile(out);
   FILE* file = host::openFile(path, "wb");
   const bool written = file && fwrite(out.data(), 1, out.size(), file) == out.size();
   if (!file || fclose(file) != 0 || !written)
@@ -451,7 +482,9 @@ bool instrumentFunclets(const std::string& compile, const std::string& text, std
     return false;
   }
   source = path;
-  clangFlags.erase(flags, windowsThreadFlags.size());
+  // (and what follows it, profileOptions' flags: the first step put the counting in, or used the counts. Another time would
+  // count twice, or take the instrumented functions for changed ones)
+  clangFlags.erase(flags);
   return true;
 }
 }

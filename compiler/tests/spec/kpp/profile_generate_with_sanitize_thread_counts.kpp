@@ -1,0 +1,32 @@
+// spec: `--profile-generate` goes with `--sanitize thread` for Windows, where clang compiles a module with a handler or a cleanup in two steps, one of which puts the counting in: the program links, runs and counts
+// target: windows (the two steps are Windows')
+// kpp: --release --sanitize thread --profile-generate {here}/../../../build/spec-profile
+// exit: 0
+i32 ended = 0;
+
+class Guard
+{
+public:
+  ~Guard() { ++ended; }
+};
+
+[[noinline]] void check(i32 value)
+{
+  Guard guard;
+  if (value > 2)
+    throw std::RuntimeError("too large");
+}
+
+i32 main()
+{
+  try
+  {
+    for (i32 i = 0; i < 10; ++i)
+      check(i);
+  }
+  catch (const std::RuntimeError& error)
+  {
+    ++ended;
+  }
+  return ended == 5 ? 0 : 1;
+}

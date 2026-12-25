@@ -1539,8 +1539,8 @@ void runCodegen(Build& build)
     // (with a profile, what clang says of the functions that changed since, as a module's compile below says it)
     const std::string said = options.profileUse.empty() || options.deferLink ? std::string() : options.exe + ".clang.txt";
     const std::string saying = said.empty() ? std::string() : " 2> \"" + said + "\"";
-    std::string clangFlags = options.clangFlags, instrumented = llPath, instrumentError;
-    if (!instrumentFunclets("\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags, cg.ir, instrumented, clangFlags, instrumentError))
+    std::string clangFlags = options.clangFlags, instrumented = llPath, instrumentSaid, instrumentError;
+    if (!instrumentFunclets("\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags, cg.ir, instrumented, clangFlags, instrumentSaid, instrumentError))
     {
       fprintf(stderr, "%s: error: %s\n", llPath.c_str(), instrumentError.c_str());
       codegenExit = 1;
@@ -1548,7 +1548,18 @@ void runCodegen(Build& build)
     }
     if (instrumented != llPath)
       source = "\"" + instrumented + "\"";
-    std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + clangFlags + " " + source + " -o \"" + options.exe + "\" " +
+    if (said.empty())
+      fputs(instrumentSaid.c_str(), stderr);
+    // (an instrumented module that counts is linked as an object: the link's -fprofile-generate would have the compile in the
+    // same command put the counting in again)
+    std::string compileCommand, linked = source, countingObject;
+    if (instrumented != llPath && !options.profileGenerate.empty())
+    {
+      countingObject = options.exe + ".o";
+      linked = "\"" + countingObject + "\"";
+      compileCommand = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + clangFlags + " -c " + source + " -o " + linked + " && ";
+    }
+    std::string command = compileCommand + "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + clangFlags + " " + linked + " -o \"" + options.exe + "\" " +
                           (fullLTO ? "-fuse-ld=lld " + ltoLinkFlags(options) + " " : std::string()) + linkFlags(options, wideEntry(parsed, symbols, options.target)) +
                           saying + splitDebugInfoCommand(options);
     // --toolchain xcode: the module compiled by kpp's clang into an object, which Xcode's clang links (two
@@ -1558,7 +1569,7 @@ void runCodegen(Build& build)
                 platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     // --emit-asm: the module compiled to assembly as the command above compiles it, or, when the link generates its
     // code (--lto full), that link writing assembly.
-    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + clangFlags + " " + source;
+    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + clangFlags + " " + (asmFromLink ? linked : source);
     if (asmFromLink)
       asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(parsed, symbols, options.target));
     else
@@ -1583,6 +1594,8 @@ void runCodegen(Build& build)
     if (!said.empty())
     {
       std::error_code removed;
+      if (!instrumentSaid.empty())
+        writeFile(said, instrumentSaid + readWholeFile(said));
       fputs(withoutProfileChanges(readWholeFile(said)).c_str(), stderr);
       reportProfile(options, {{llPath, said}});
       std::filesystem::remove(said, removed);
@@ -1594,6 +1607,14 @@ void runCodegen(Build& build)
     }
     if (asmFromLink)
       asmLink(asmCommand);
+    // (kept after a failure, whose messages name it, and for a deferred link, which may run again)
+    if (instrumented != llPath && rc == 0)
+    {
+      std::error_code removed;
+      std::filesystem::remove(instrumented, removed);
+      if (!countingObject.empty())
+        std::filesystem::remove(countingObject, removed);
+    }
     return;
   }
   if (stop)
@@ -1754,9 +1775,9 @@ void runCodegen(Build& build)
       std::string checkPath = objects[k] + ".verify.o";
       if (!writeFile(llPath, cg.modules[k]))
         return;
-      std::string source = llPath, clangFlags = options.clangFlags;
+      std::string source = llPath, clangFlags = options.clangFlags, said;
       const std::string compile = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags;
-      bool made = instrumentFunclets(compile, cg.modules[k], source, clangFlags, error) &&
+      bool made = instrumentFunclets(compile, cg.modules[k], source, clangFlags, said, error) &&
                   host::shell(compile + " " + clangFlags + " -c \"" + source + "\" -o \"" + checkPath + "\"") == 0 && readFile(checkPath, compiled);
       std::error_code ec;
       if (source != llPath)
@@ -1855,8 +1876,8 @@ void runCodegen(Build& build)
         return;
       }
     }
-    std::string clangFlags = options.clangFlags, instrumentError;
-    if (!instrumentFunclets("\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags, cg.modules[k], source, clangFlags, instrumentError))
+    std::string clangFlags = options.clangFlags, instrumentSaid, instrumentError;
+    if (!instrumentFunclets("\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags, cg.modules[k], source, clangFlags, instrumentSaid, instrumentError))
     {
       moduleFailed(k, 1, llPath, instrumentError);
       return;
@@ -1870,6 +1891,8 @@ void runCodegen(Build& build)
       std::error_code removed;
       if (options.profileUse.empty()) // (with a profile kept for reportProfile, which reads an unchanged module's too)
         std::filesystem::remove(errPath, removed); // (-w: nothing else in it)
+      else if (!instrumentSaid.empty())
+        writeFile(errPath, instrumentSaid + readWholeFile(errPath));
       if (windowsThreads && source != llPath)
         std::filesystem::remove(source, removed);
       moduleCompiled(k, hashText);
@@ -1993,8 +2016,9 @@ void runCodegen(Build& build)
       }
       const std::string& written = textForTarget ? cg.modules[k] : text;
       const std::string compile = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags;
-      std::string source = llPath, clangFlags = options.clangFlags, error;
-      const bool made = writeFile(llPath, written) && instrumentFunclets(compile, written, source, clangFlags, error);
+      std::string source = llPath, clangFlags = options.clangFlags, said, error;
+      const bool made = writeFile(llPath, written) && instrumentFunclets(compile, written, source, clangFlags, said, error);
+      fputs(withoutProfileChanges(said).c_str(), stderr);
       if (!made || host::shell(compile + " " + clangFlags + " -S \"" + source + "\" -o \"" + asmPiece + number + "\"") != 0)
         ++asmFailures;
       if (!error.empty())
