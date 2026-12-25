@@ -22677,7 +22677,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // Not from a template's own (generic) walk: what its body deduces there is no
         // instance's type (a closure of the generic body), and callers read it or not by which
         // file was walked first.
-        if (deduced && deduced->isKnown() && !types.isDependent(deduced) && !inGenericTemplate())
+        // Nor from code generation's walk for one element of a `for constexpr` in a lambda that f returns: the closure is typed
+        // for the element there, and until 2026-12-25 a caller emitted by another thread meanwhile called the closure of that
+        // type, whose call operator was then written twice.
+        if (deduced && deduced->isKnown() && !types.isDependent(deduced) && !inGenericTemplate() && !retypingElements)
         {
           // Cache the deduced signature for callers in other files, shaped as the result is written (`auto&&`, `const auto&`):
           // the declared type as computed (the auto one), never declaredTypeOf's, which is the deduced one once a walk of the
