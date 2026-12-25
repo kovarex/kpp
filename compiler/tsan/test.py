@@ -37,7 +37,7 @@ windows_handles_are_clean windows_library_thread_locals_end windows_mains_thread
 windows_memory_mapped_again_is_clean windows_own_function_is_not_wrapped windows_pool_thread_is_clean
 windows_pool_thread_race_is_reported windows_pool_work_is_clean windows_pulsed_event_is_clean
 windows_report_keeps_last_error windows_static_mutex_at_exit_is_clean windows_suspended_thread_is_clean
-windows_thread_id_is_set_before_it_runs
+windows_thread_id_is_set_before_it_runs windows_too_deep_recursion_is_reported
 windows_wild_pointer_is_reported windows_write_after_resume_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
 MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
@@ -45,6 +45,7 @@ MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dto
             'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
             'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free',
             'windows_block_freed_again_by_c_code_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free',
+            'windows_too_deep_recursion_is_reported': "FATAL: ThreadSanitizer: the program's calls are nested deeper than 65024",
             'windows_wild_pointer_is_reported': 'FATAL: ThreadSanitizer: the program accessed 0x123400000000'}
 # Where the address of its race is in the heap block the report names.
 OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}

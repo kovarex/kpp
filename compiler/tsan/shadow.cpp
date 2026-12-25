@@ -35,12 +35,26 @@ static bool commit(uptr begin, uptr end)
   return VirtualAlloc(reinterpret_cast<void*>(begin), end - begin, MEM_COMMIT, PAGE_READWRITE) != nullptr;
 }
 
+// The page after the record of a thread's calls, which has no bound but this one.
+static bool isEndOfCalls(const ThreadState* thr, uptr address)
+{
+  const uptr end = thr && thr->is_inited ? reinterpret_cast<uptr>(thr->shadow_stack_end) : 0;
+  return end != 0 && address >= end && address < end + GetPageSizeCached();
+}
+
 static LONG CALLBACK commitTouched(EXCEPTION_POINTERS* exception)
 {
   const EXCEPTION_RECORD& record = *exception->ExceptionRecord;
   // (a jump to an address there faults again however much is committed: the program crashes as without the detector)
   if (record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record.ExceptionInformation[0] == EXCEPTION_EXECUTE_FAULT)
     return EXCEPTION_CONTINUE_SEARCH;
+  if (ThreadState* thr = cur_thread(); isEndOfCalls(thr, record.ExceptionInformation[1]))
+  {
+    Printf("FATAL: ThreadSanitizer: the program's calls are nested deeper than %zu, the most the race detector records; the last ones:\n",
+           static_cast<uptr>(thr->shadow_stack_end - thr->shadow_stack));
+    PrintCurrentStack(thr, 0);
+    Die();
+  }
   if (!isShadow(record.ExceptionInformation[1]))
     return EXCEPTION_CONTINUE_SEARCH;
   const uptr begin = RoundDownTo(record.ExceptionInformation[1], CHUNK);

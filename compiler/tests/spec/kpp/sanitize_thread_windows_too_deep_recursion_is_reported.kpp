@@ -1,0 +1,32 @@
+// spec: under `--sanitize thread` for Windows a recursion deeper than the calls the detector records (65,024), which takes a larger stack than a thread has by itself, runs up to there and then stops the program with an error that says so
+// target: windows (its threads)
+// kpp: --sanitize thread
+// exit: 66
+// stderr: FATAL: ThreadSanitizer: the program's calls are nested deeper than 65024
+const u32 STACK_SIZE_IS_A_RESERVATION = 0x10000;
+
+i32 ended = 0;
+
+[[noinline]] void deeper(i32 depth)
+{
+  if (depth > 0)
+    deeper(depth - 1);
+  ++ended;
+}
+
+unsigned long work(void*)
+{
+  deeper(60000);
+  std::println(ended);
+  fflush(nullptr);
+  deeper(70000);
+  std::println(ended);
+  return 0;
+}
+
+int main()
+{
+  void* thread = std::win32::CreateThread(nullptr, 64 << 20, work, nullptr, STACK_SIZE_IS_A_RESERVATION, nullptr);
+  std::win32::WaitForSingleObject(thread, 0xFFFFFFFFu);
+  return 0;
+}

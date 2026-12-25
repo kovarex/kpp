@@ -284,6 +284,8 @@ not by an LLVM pass), so kpp has its own.
     wrong pointer, is an error that stops the program with exit code 66. One of C code's is not seen and does not crash.
   - A heap block's size after something the detector does not see changed it in place (`_expand`, a DLL's `HeapReAlloc`):
     the block is taken for one of C code's, so a race with its `free` or a use after it is not reported.
+- Calls nest up to 65,024 deep in a thread, more than its default 1 MB of stack holds: with a larger stack, a deeper
+  recursion stops the program with an error that names the last calls, exit code 66.
 - Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit
   limit. It is committed as it is touched, by a vectored exception handler: a debugger that stops at access violations
   stops there too.

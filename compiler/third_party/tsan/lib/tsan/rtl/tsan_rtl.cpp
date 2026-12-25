@@ -428,6 +428,11 @@ ThreadState::ThreadState(Tid tid)
 #endif
   shadow_stack_pos = shadow_stack;
   shadow_stack_end = shadow_stack + kInitStackSize;
+#if SANITIZER_WINDOWS  // kpp: FuncEntry checks no bound; shadow.cpp reports it.
+  shadow_stack_end -= GetPageSizeCached() / sizeof(uptr);
+  CHECK(MprotectNoAccess(reinterpret_cast<uptr>(shadow_stack_end),
+                         GetPageSizeCached()));
+#endif
 }
 
 #if !SANITIZER_GO

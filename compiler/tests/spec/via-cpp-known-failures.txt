@@ -66,6 +66,7 @@ build kpp/sanitize_thread_windows_static_mutex_at_exit_is_clean  --sanitize thre
 build kpp/sanitize_thread_windows_suppressed_file_outside_ascii  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_suspended_thread_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_thread_id_is_set_before_it_runs  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_too_deep_recursion_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_wild_pointer_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_write_after_resume_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_write_after_atomic_notify_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
