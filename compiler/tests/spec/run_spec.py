@@ -23,6 +23,8 @@ snippet says what it is about:
                                                   the snippet's directory: the paths printed are its name)
     // exit: 3                                   (the program's exit code; 0 or 1 when not given; with error
                                                   lines, the compiler's, 1 when not given)
+    // stderr: ThreadSanitizer: data race (pid=   (the program's error output says this, where it runs; one line per
+                                                  text: an exit code alone does not tell which error a program had)
     // target: windows (why)                     (the snippet is about that target alone: skipped for others;
                                                   windows has windows-gnu too, windows-msvc is MSVC's ABI alone;
                                                   `linux windows` is both)
@@ -380,13 +382,13 @@ AREA_TITLES = {
 
 
 def header(path):
-    info = {"spec": os.path.splitext(os.path.basename(path))[0], "factorio": "", "pending": None, "errors": [], "warnings": [], "no-warnings": [], "run": None, "test": None,
+    info = {"spec": os.path.splitext(os.path.basename(path))[0], "factorio": "", "pending": None, "errors": [], "warnings": [], "no-warnings": [], "stderr": [], "run": None, "test": None,
             "exit": None, "kpp": "", "target": None, "arch": None, "this": "", "steps": "", "env": {}}
     with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("//--- step"):
                 break # (a snippet of steps: each step's own expect and error lines are its own)
-            m = re.match(r"//\s*(spec|factorio|pending(?: on [\w -]+?)?|error|warning|no-warning|run|test|exit|kpp|target|arch|this|steps|env):\s*(.*)", line.strip())
+            m = re.match(r"//\s*(spec|factorio|pending(?: on [\w -]+?)?|error|warning|no-warning|stderr|run|test|exit|kpp|target|arch|this|steps|env):\s*(.*)", line.strip())
             if not m:
                 if line.strip() and not line.startswith("//"):
                     break
@@ -400,6 +402,8 @@ def header(path):
                     info["pending"] = m.group(2).strip()
             elif m.group(1) in ("error", "warning", "no-warning"):
                 info[m.group(1) + "s"].append(m.group(2).strip())
+            elif m.group(1) == "stderr":
+                info["stderr"].append(m.group(2).strip())
             elif m.group(1) == "env":
                 name, _, value = m.group(2).strip().partition("=")
                 info["env"][name.strip()] = value.strip()
@@ -423,6 +427,12 @@ def where_stopped(r):
     err = [l.strip() for l in r.stderr.replace("\r\n", "\n").split("\n") if l.strip()]
     said = next((l for l in err if l.startswith("unhandled exception")), err[-1] if err else "")
     return (f", after `{out[-1][:160]}`" if out else ", before any output") + (f": {said[:300]}" if said else "")
+
+
+def missing_on_stderr(r, info):
+    """The FAIL note for the first `// stderr:` text a program's error output does not have, or None."""
+    missing = [t for t in info["stderr"] if t not in r.stderr]
+    return f"no `{missing[0]}` on stderr, whose first line is `{first_complaint(r.stderr)[:300]}`" if missing else None
 
 
 def first_complaint(text):
@@ -522,6 +532,8 @@ def build_and_run(path, area, name, work):
     if info["run"] is not None or info["test"] is not None:
         return finish(run_command(path, info, modules + libs, expected_path, result, work))
     if is_steps(path):
+        if info["stderr"]:
+            result["status"] = "FAIL"; result["note"] = "`// stderr:` is not checked in a snippet of steps"; return finish(result)
         if TARGET and not (TARGET == "linux" and NATIVE):
             result["status"] = "skip"; return result
         return finish(run_steps(path, info, work, modules + libs, result))
@@ -626,6 +638,9 @@ def build_and_run(path, area, name, work):
         ended = f"was ended by signal {-r.returncode}" if r.returncode < 0 else f"exited with 0x{r.returncode & 0xFFFFFFFF:X}"
         result["status"] = "FAIL"; result["note"] = f"program {ended}" + (f", expected {want}" if want is not None else "") + where_stopped(r)
         return finish(result)
+    if note := missing_on_stderr(r, info):
+        result["status"] = "FAIL"; result["note"] = note
+        return finish(result)
     # (a --tests program names its tests by their files' paths, which a `test:` snippet's own run makes
     # relative: here the snippet's directory is taken out, so that its expected output holds on any machine)
     compare(r.stdout.replace(os.path.dirname(os.path.abspath(path)) + os.sep, ""), expected_path, result)
@@ -684,6 +699,9 @@ def run_command(path, info, libs, expected_path, result, work):
         complaint = first_complaint(r.stderr)
         if complaint:
             result["note"] += f": {complaint}"
+        return result
+    if note := missing_on_stderr(r, info):
+        result["status"] = "FAIL"; result["note"] = note
         return result
     compare(r.stdout, expected_path, result)
     return result

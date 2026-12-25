@@ -2,6 +2,7 @@
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" i32 protect(void (*callback)(i32), i32 value);
 extern "C" void leave();
 

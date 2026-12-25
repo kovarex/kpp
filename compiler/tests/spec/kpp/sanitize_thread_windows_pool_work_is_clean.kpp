@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows work given to the system's thread pool, and a packet posted to a completion port, come after what the code that gave them did before: no report
 // target: windows (its thread pool)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" int TrySubmitThreadpoolCallback(void (*callback)(void* instance, void* context), void* context, void* environment);
 extern "C" int QueueUserWorkItem(unsigned long (*callback)(void* context), void* context, u32 flags);
 extern "C" void* CreateIoCompletionPort(void* file, void* port, u64 key, u32 threads);

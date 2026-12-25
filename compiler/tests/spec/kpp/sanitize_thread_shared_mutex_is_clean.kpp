@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a SharedMutex orders its writer before the readers and the readers before the next writer, locked or taken by a try: no report
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 std::SharedMutex mutex;
 int value = 0;
 

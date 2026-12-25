@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a detached thread starts after what its creator did before, and an Atomic it stores orders its creator after it: no report, whether it has ended or not
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 int given = 0;
 int value = 0;
 std::Atomic<bool> done;

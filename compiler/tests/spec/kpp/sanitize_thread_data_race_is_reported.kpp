@@ -2,6 +2,7 @@
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 int counter = 0;
 
 void work()

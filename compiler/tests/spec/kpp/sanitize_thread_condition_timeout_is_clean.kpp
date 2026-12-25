@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a ConditionVariable's wait that ends by its timeout has given its lock up meanwhile and has it again after: a value another thread sets under the lock, with no notify, is read with no report
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 std::Mutex mutex;
 std::ConditionVariable condition;
 bool ready = false;

@@ -2,6 +2,7 @@
 // target: windows (its handles)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
 extern "C" int SetEvent(void* event);
 extern "C" u32 WaitForMultipleObjects(u32 count, void* const* handles, int all, u32 milliseconds);

@@ -2,6 +2,7 @@
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race on vptr (ctor/dtor vs virtual call) (pid=
 extern "C" void handshakeCalled();
 extern "C" void handshakeWaitCalled();
 extern "C" void handshakeStop();

@@ -2,6 +2,7 @@
 // target: windows (its thread pool)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" int TrySubmitThreadpoolCallback(void (*callback)(void* instance, void* context), void* context, void* environment);
 
 std::Atomic<bool> done;

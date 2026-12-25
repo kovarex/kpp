@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a lock that lies where an ended one lay is a new lock: two locks on the stack, taken in one order by one call and in the other by the next, are no lock order inversion
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 int value = 0;
 
 [[noinline]] void lockBoth(int first)

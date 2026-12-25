@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows a wait on an event, a semaphore, a mutex or a thread (_beginthreadex's too), alone or among several of which one or all are waited for, orders the thread after what the signalling one did before: no report
 // target: windows (its handles)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
 extern "C" int SetEvent(void* event);
 extern "C" void* CreateSemaphoreW(void* attributes, i32 count, i32 most, const wchar_t* name);

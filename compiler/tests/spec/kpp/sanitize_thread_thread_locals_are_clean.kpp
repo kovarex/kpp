@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` each thread's own copy of a thread_local variable, which the system may put where an ended thread's was, and its destructor, which runs before the thread's end that a join waits for, have no report
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 std::Atomic<int> started;
 int destroyed = 0;
 

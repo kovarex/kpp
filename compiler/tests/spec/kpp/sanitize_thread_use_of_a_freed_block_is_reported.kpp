@@ -2,6 +2,7 @@
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: heap-use-after-free (pid=
 std::Atomic<bool> done;
 
 void work(i32* block)

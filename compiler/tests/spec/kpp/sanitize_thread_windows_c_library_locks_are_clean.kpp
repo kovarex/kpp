@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` for Windows the locks, threads and waits of a C library linked in (the C file beside it) order kpp code's threads, called by their names or found by GetProcAddress, and a block kpp code wrote and the library freed is new memory in the next thread it gives it to: no report
 // target: windows (Linux's runtime intercepts them)
 // kpp: --sanitize thread
+// exit: 0
 extern "C" void lockNamed();
 extern "C" void unlockNamed();
 extern "C" void lockFound();

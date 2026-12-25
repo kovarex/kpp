@@ -2,6 +2,7 @@
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
+// stderr: WARNING: ThreadSanitizer: lock-order-inversion (potential deadlock) (pid=
 std::Mutex first;
 std::Mutex second;
 

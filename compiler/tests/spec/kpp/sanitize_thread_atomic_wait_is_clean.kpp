@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a thread that Atomic::wait lets go on is after the store it waited for: no report
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 int value = 0;
 std::Atomic<int> turn;
 

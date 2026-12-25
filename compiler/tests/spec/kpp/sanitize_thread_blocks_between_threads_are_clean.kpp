@@ -1,6 +1,7 @@
 // spec: under `--sanitize thread` a heap block one thread frees and another gets is that one's from then on, whatever the first did with it, and a block handed over under a Mutex, written, grown and freed by the next thread, is no race: no report, for blocks of new, new of an aligned type, a Vector, a String and one of megabytes
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
+// exit: 0
 struct alignas(64) Aligned
 {
   i32 values[40];
