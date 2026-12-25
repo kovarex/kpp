@@ -2244,13 +2244,6 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens) && !plainFunctionTemplate(*d, out.tokens) && !plainSpecialMember(*d, out.tokens))
       return why = "an added or changed function others may read without its name (a member template, virtual, constexpr, a friend, a constructor, a "
                    "destructor or an operator of a class template or defined outside its class)", false;
-  // A declaration taken out while its out-of-line definition stays: a build from scratch reports it.
-  for (const DeclaredFunction* d : removed)
-    if (!d->f->body && d->container && d->container->kind == NodeKind::ClassDecl && d->container->ownScope)
-      for (FunctionDecl* def : kept.global->outOfLineDefinitions(d->container))
-        if (kept.global->functionSymbolOf(def) == kept.global->functionSymbolOf(d->f) &&
-            std::none_of(removed.begin(), removed.end(), [&](const DeclaredFunction* r) { return r->f == def; }))
-          return why = "a declaration removed whose definition stays", false;
   // `void g(int a, int b = 5); void g(int a = 4, int b) { ... }`: each declaration of a function whose default arguments are
   // split over its declarations holds them all, the others' taken in (ParamDecl::inheritedDefault), which a whole index merges
   // (GlobalScope::mergeDefaultArguments). One of them removed or added, edited or moved, is built whole: until 2026-12-12 a kept
@@ -2859,6 +2852,25 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         return false;
       }
     }
+  }
+  // The declaration of a class's or an enumeration's function taken out while its definition outside stays, in whichever file: a build
+  // from scratch reports it. Until 2026-12-25 it was asked of classes alone, so that the program was built without a message once an
+  // enumeration's declaration was gone or had another type of parameter, and of each file by itself: a declaration and its definition taken
+  // out together, each in a file of its own, was a build from scratch (spec
+  // kpp/server_enumeration_s_function_defined_outside_needs_its_declaration).
+  {
+    std::unordered_set<const Decl*> takenOut;
+    for (const FunctionChange& c : functionEdits)
+      for (const auto& [f, container] : c.removed)
+        takenOut.insert(f);
+    for (const FunctionChange& c : functionEdits)
+      for (const auto& [f, container] : c.removed)
+        if (!f->body && container && (container->kind == NodeKind::ClassDecl || container->kind == NodeKind::EnumDecl))
+          if (Decl* def = kept.global->definitionOf(f); def && def != f && !takenOut.count(def))
+          {
+            logBuildNote("not incremental: " + files[c.index].path.string() + ": a declaration removed whose definition stays");
+            return false;
+          }
   }
   double parseTime = seconds(Clock::now() - start);
   keptChanged = true;

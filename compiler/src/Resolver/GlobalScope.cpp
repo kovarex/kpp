@@ -5236,11 +5236,6 @@ namespace
   }
 }
 
-std::vector<FunctionDecl*> GlobalScope::outOfLineDefinitions(const Decl* cls)
-{
-  return cls && cls->ownScope ? cls->ownScope->outOfLineMembers : std::vector<FunctionDecl*>{};
-}
-
 void GlobalScope::forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit)
 {
   // (the shards scanned on every thread, the full game's in a body edit; the copies visited in the

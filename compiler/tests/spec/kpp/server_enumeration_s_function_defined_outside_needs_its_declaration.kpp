@@ -1,0 +1,338 @@
+// spec: the declaration of a function of an enumeration taken out by an edit, or given another parameter, while the function's definition outside the enumeration stays, is the error that a build from scratch gives, "the out-of-line definition of Dir::unused matches no declaration in Dir", as a class's is, also where nothing calls the function; it goes once the declaration is back or the definition goes too. (Until 2026-12-25 a compile server's build gave no error for an enumeration's, and the program was built.)
+//--- step: 1 as written
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 2 the declaration of an enumeration's function, which nothing calls, goes: its definition stays
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// error: defined.kpp:4: error: the out-of-line definition of Dir::unused matches no declaration in Dir
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 3 the declaration is back
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 4 it declares another type of parameter
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// error: defined.kpp:4: error: the out-of-line definition of Dir::unused matches no declaration in Dir
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i64 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 5 and back
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 6 one that is called
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// error: defined.kpp:2: error: the out-of-line definition of Dir::scaled matches no declaration in Dir
+// error: .kpp:3: error: Dir has no member 'scaled'
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 7 and back
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 8 the declaration and the definition go together
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 9 and back
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 10 a class's: the same
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// error: defined.kpp:7: error: the out-of-line definition of Box::unused matches no declaration in Box
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }
+//--- step: 11 and back
+i32 main()
+{
+  std::println("", Dir::West.code(5), " ", Dir::East.scaled(3), " ", Dir::count(4), " ", Box().code(5));
+  return 0;
+}
+// expect: 35 3000 104 15
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i64 scaled(i64 by) const;
+  static i32 count(i32 k);
+  i32 unused(i32 k) const;
+};
+
+struct Box
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 unused(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i64 Dir::scaled(i64 by) const { return by * 1000; }
+i32 Dir::count(i32 k) { return 100 + k; }
+i32 Dir::unused(i32 k) const { return 200 + k; }
+
+i32 Box::code(i32 k) const { return this.at * k; }
+i32 Box::unused(i32 k) const { return this.at + k; }

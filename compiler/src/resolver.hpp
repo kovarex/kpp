@@ -848,7 +848,6 @@ public:
   // level): a cast where HANDLE is a type, told once every name is indexed, as finishIndex tells a parsed file's
   // (ParsedFile::castCandidates).
   void decideCasts(const ParsedFile& file, const std::vector<std::pair<BinaryExpr*, Decl*>>& casts);
-  std::vector<FunctionDecl*> outOfLineDefinitions(const Decl* cls); // the out-of-line member definitions attached to a class
   // Step 4, a template's body changed: its instances (function instances, class instances' members)
   // copied from the new body and checked again, their statistics replacing theirs; false when one
   // cannot be (only codegen made it, it deduces another return type). Between beginRewalk and

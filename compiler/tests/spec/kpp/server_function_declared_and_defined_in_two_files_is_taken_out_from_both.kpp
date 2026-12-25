@@ -1,0 +1,198 @@
+// spec: a function of a class or of an enumeration that is declared in one file and defined in another can be put in and taken out, both files in one edit, from the program the compile server kept. (Until 2026-12-25 taking a class's out built the program from scratch: the declaration's file by itself said that its definition stays.)
+// steps: incremental
+//--- step: 1 as written
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5));
+  return 0;
+}
+// expect: 15 35
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Way::code(i32 k) const { return 7 * k; }
+//--- step: 2 a function more of each, declared in one file and defined in another
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5));
+  return 0;
+}
+// expect: 15 35
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Dir::more(i32 k) const { return this.at + k * 1; }
+i32 Way::code(i32 k) const { return 7 * k; }
+i32 Way::more(i32 k) const { return 100 + k * 1; }
+//--- step: 3 they are called
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5), " ", Dir().more(5), " ", Way::East.more(6));
+  return 0;
+}
+// expect: 15 35 8 106
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Dir::more(i32 k) const { return this.at + k * 1; }
+i32 Way::code(i32 k) const { return 7 * k; }
+i32 Way::more(i32 k) const { return 100 + k * 1; }
+//--- step: 4 their bodies are others
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5), " ", Dir().more(5), " ", Way::East.more(6));
+  return 0;
+}
+// expect: 15 35 13 112
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Dir::more(i32 k) const { return this.at + k * 2; }
+i32 Way::code(i32 k) const { return 7 * k; }
+i32 Way::more(i32 k) const { return 100 + k * 2; }
+//--- step: 5 they are called no more
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5));
+  return 0;
+}
+// expect: 15 35
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Dir::more(i32 k) const { return this.at + k * 2; }
+i32 Way::code(i32 k) const { return 7 * k; }
+i32 Way::more(i32 k) const { return 100 + k * 2; }
+//--- step: 6 declaration and definition go together
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5));
+  return 0;
+}
+// expect: 15 35
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Way::code(i32 k) const { return 7 * k; }
+//--- step: 7 and come again, with their uses
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5), " ", Dir().more(5), " ", Way::East.more(6));
+  return 0;
+}
+// expect: 15 35 18 118
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  i32 more(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Dir::more(i32 k) const { return this.at + k * 3; }
+i32 Way::code(i32 k) const { return 7 * k; }
+i32 Way::more(i32 k) const { return 100 + k * 3; }
+//--- step: 8 all of it goes
+i32 main()
+{
+  std::println("", Dir().code(5), " ", Way::West.code(5));
+  return 0;
+}
+// expect: 15 35
+//--- file: declared.kpp
+struct Dir
+{
+  i32 at = 3;
+  i32 code(i32 k) const;
+};
+
+enum class Way : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+};
+//--- file: defined.kpp
+i32 Dir::code(i32 k) const { return this.at * k; }
+i32 Way::code(i32 k) const { return 7 * k; }
