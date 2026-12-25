@@ -1263,6 +1263,21 @@ auto GlobalScope::Impl::namesAround(Decl* d) -> LocalStack
   return out;
 }
 
+auto GlobalScope::Impl::pushInstanceParams(LocalStack& names, const Subst& instance) -> void
+{
+  const size_t around = names.mark();
+  for (const Subst::Pair& p : instance.pairs)
+  {
+    if (!p.param || p.param->kind != NodeKind::TemplateParamDecl)
+      continue;
+    // (the parameter itself or, in a copy of the code, the one at its place: Subst::find)
+    const auto itself = [&](const LocalStack::Item& item)
+    { return item.decl && item.decl->kind == NodeKind::TemplateParamDecl && item.decl->token == p.param->token && item.decl->file == p.param->file; };
+    if (std::none_of(names.items.begin(), names.items.begin() + around, itself))
+      names.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  }
+}
+
 auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward) -> void
 {
   if (!s)
