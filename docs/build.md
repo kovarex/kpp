@@ -244,21 +244,24 @@ not by an LLVM pass), so kpp has its own.
   locks, condition variables, atomics and joins, wrong lock orders, and uses of a heap block after its free. The exit
   code after a report is 66, and `TSAN_OPTIONS` is as on Linux (`suppressions=C:\work\tsan.txt`: an option's path may
   have a drive's colon). **What it does not see**, as nothing intercepts C functions in the running program:
-  - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. (On Linux the C
-    library's functions are intercepted, and so checked, whoever calls them.)
-  - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code: threads
-    and the waits for them, SRW locks, critical sections, condition variables, events, semaphores, mutexes, one-time
-    initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted to a completion port. Data that
-    something else alone guards is reported as a race: a lock inside a C library or a DLL, overlapped I/O, a thread pool's
-    timers, waits and work objects, `MsgWaitForMultipleObjects`, a handle's duplicate (but a thread's).
-    `std::happensBefore` and `std::happensAfter` (docs/stdlib/thread.md) in the kpp code on both sides tell the detector.
-  - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from the
-    first kpp function it runs, and nothing orders it after other threads.
-  - Heap blocks C code or a DLL gets or frees. One that kpp code wrote and C code freed leaves those writes behind: they
-    can be reported as a race with what kpp code does to the next block C code gets there. (A block kpp code frees leaves
-    nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and clears its
-    shadow before the system gets it.)
-  - What a prebuilt library or a system DLL does is out of reach for good: annotate the kpp code around it as above, or
+  - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. The locks, waits
+    and threads of the C libraries linked in (`--lib`, build.kpp's `cLibrary`) are seen: the link takes copies of them,
+    `EXE.tsanN.NAME`, in which llvm-objcopy named the runtime's wrappers. It takes no object of clang's `-flto`. (On
+    Linux the C library's functions are intercepted, and so checked, whoever calls them.)
+  - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code or a
+    linked C library: threads and the waits for them, SRW locks, critical sections, condition variables, events,
+    semaphores, mutexes, one-time initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted
+    to a completion port. Data that something else alone guards is reported as a race: a lock inside a DLL, a C
+    library's atomic operations, overlapped I/O, a thread pool's timers, waits and work objects,
+    `MsgWaitForMultipleObjects`, a handle's duplicate (but a thread's). `std::happensBefore` and `std::happensAfter`
+    (docs/stdlib/thread.md) in the kpp code on both sides tell the detector.
+  - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from
+    the first kpp function it runs, and nothing orders it after other threads.
+  - Heap blocks a DLL gets or frees. One that kpp code wrote and a DLL freed leaves those writes behind: they can be
+    reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block kpp code frees
+    leaves nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and
+    clears its shadow before the system gets it.)
+  - What a DLL does, the system's or another, is out of reach for good: annotate the kpp code around it as above, or
     suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
     itself: accesses there are not checked, and the program's end says how many there were.
@@ -1691,7 +1694,7 @@ project files for an editor ("Project files for an IDE" above).
   own parsing must match).
 - **The bundled toolchain in the Windows release** is llvm-mingw's x86-64 part at its own relative paths, its
   ld.lld.exe LLVM's own ("The bundled toolchain's lld" below), so clang finds the rest from its `bin\`: `bin\`
-  (clang.exe, clang-19.exe, ld.lld.exe, llvm-ar.exe, llvm-rc.exe, llvm-dlltool.exe, llvm-profdata.exe, libLLVM-19.dll,
+  (clang.exe, clang-19.exe, ld.lld.exe, llvm-ar.exe, llvm-rc.exe, llvm-dlltool.exe, llvm-objcopy.exe, llvm-profdata.exe, libLLVM-19.dll,
   libclang-cpp.dll, libc++.dll, libunwind.dll and the two .cfg files; and ld.lld.exe again as ld64.lld.exe, the name
   clang's Darwin driver runs for `-fuse-ld=lld`, from which lld takes its Mach-O driver), `include\`,
   `lib\clang\19\include\`, `lib\clang\19\lib\windows\libclang_rt.builtins-x86_64.a` and

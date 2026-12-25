@@ -1569,14 +1569,14 @@ void runCodegen(Build& build)
     }
     if (options.deferLink) // (one module: its compile goes with the link)
     {
-      deferLinkCommand(options, linkTemporaryFolder(options) + command);
+      deferLinkCommand(options, linkTemporaryFolder(options) + libraryCopiesCommand(options) + command);
       if (asmFromLink)
         asmLink(asmCommand);
       report("clang:   deferred with the link\n");
       return;
     }
     start = Clock::now();
-    int rc = host::shell(linkTemporaryFolder(options) + command);
+    int rc = host::shell(linkTemporaryFolder(options) + libraryCopiesCommand(options) + command);
     report("clang:   %.3f s (%s, exit %d)\n", seconds(Clock::now() - start), level, rc);
     if (!said.empty())
     {
@@ -2026,7 +2026,7 @@ void runCodegen(Build& build)
     linkCommand = elfLinkCommand(elfLinkAsk.arguments, options.exe, lines.objects);
   if (linkCommand.empty()) // (--toolchain xcode: Xcode's clang, which runs Apple's linker)
     linkCommand = "\"" + platformClangPath() + "\" @\"" + responsePath + "\"";
-  std::string link = linkTemporaryFolder(options) + linkCommand;
+  std::string link = linkTemporaryFolder(options) + libraryCopiesCommand(options) + linkCommand;
   if (options.keepGoing) // the link's complaints (unresolved externals) go to a file next to the executable
     link += " > \"" + options.exe + ".link.txt\" 2>&1";
   link += splitDebugInfoCommand(options); // (an optimized ELF build's DWARF into NAME.debug)

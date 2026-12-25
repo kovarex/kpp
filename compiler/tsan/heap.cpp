@@ -263,6 +263,23 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_free(void* block)
   scope.release(block);
 }
 
+// What `free` is in the program's C and C++ libraries, whose blocks stay unknown: what kpp code did with this one says
+// nothing about the next at its address. Its races are not looked for, as what orders C code's threads may be unseen.
+SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_freeOfC(void* block)
+{
+  if (!block)
+    return;
+  const LastError error;
+  if (const uptr at = reinterpret_cast<uptr>(block), size = _msize(block); !IsOutsideLayout(at) && !IsOutsideLayout(at + size))
+  {
+    // (a thread the runtime has not met stays so: this one may be ending, under the loader's lock)
+    if (ThreadState* thr = cur_thread(); thr && thr->is_inited)
+      forgetObjects(thr, at, size);
+    MemoryResetRange(nullptr, 0, at, size);
+  }
+  free(block);
+}
+
 // Always moves: in the C library's own the old block could be another thread's before the runtime knows it is freed.
 SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan_realloc(void* block, size_t size)
 {

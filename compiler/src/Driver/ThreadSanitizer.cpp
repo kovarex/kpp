@@ -4,12 +4,16 @@
 
 namespace driver
 {
-// The C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
+// compiler/tsan/heap.cpp
+static const std::vector<std::string_view> heapFunctions = {
+  "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup", "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
+};
+// The other C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
 static const std::vector<std::string_view> wrappedFunctions = {
   // compiler/tsan/threads.cpp
   "CreateThread", "__tlregdtor", "_beginthreadex",
-  // compiler/tsan/heap.cpp
-  "_aligned_free", "_aligned_malloc", "_aligned_realloc", "_strdup", "_wcsdup", "calloc", "free", "malloc", "realloc", "strdup",
+  // compiler/tsan/addresses.cpp
+  "GetProcAddress",
   // compiler/tsan/locks.cpp
   "AcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockExclusive", "ReleaseSRWLockShared", "SleepConditionVariableSRW",
   "TryAcquireSRWLockExclusive", "TryAcquireSRWLockShared",
@@ -23,8 +27,9 @@ static constexpr std::string_view wrapperPrefix = "kpp_tsan_";
 
 static bool isWrapped(std::string_view name)
 {
-  if (std::find(wrappedFunctions.begin(), wrappedFunctions.end(), name) != wrappedFunctions.end())
-    return true;
+  for (const std::vector<std::string_view>* list : {&wrappedFunctions, &heapFunctions})
+    if (std::find(list->begin(), list->end(), name) != list->end())
+      return true;
   // KPP_TEST_TSAN_WRAP=NAME,NAME (spec kpp/sanitize_thread_on_windows_calls_the_runtime): more, which a stand-in runtime wraps.
   const char* test = getenv("KPP_TEST_TSAN_WRAP");
   return test && ("," + std::string(test) + ",").find("," + std::string(name) + ",") != std::string::npos;
@@ -82,6 +87,74 @@ void nameSanitizerWrappers(std::string& text)
   }
   out.append(text, from, std::string::npos);
   text = std::move(out);
+}
+
+static bool isRenamed(const Options& options, const std::string& library)
+{
+  if (!options.sanitizeThread || !options.target.windows() || library.empty() || library[0] == '-')
+    return false;
+  const std::filesystem::path runtime = windowsThreadRuntime(options), path = library;
+  const std::string extension = path.extension().string();
+  if (runtime.empty() || path == runtime || (extension != ".lib" && extension != ".a" && extension != ".o" && extension != ".obj"))
+    return false;
+  // (an import library's sections; one that is not there yet is the project's, built from its sources)
+  return readWholeFile(path).find(".idata$") == std::string::npos;
+}
+
+std::string linkedLibrary(const Options& options, const std::string& library)
+{
+  if (!isRenamed(options, library))
+    return library;
+  const size_t index = size_t(std::find(options.libs.begin(), options.libs.end(), library) - options.libs.begin());
+  return options.exe + ".tsan" + std::to_string(index) + "." + std::filesystem::path(library).filename().string();
+}
+
+std::string libraryCopiesCommand(const Options& options)
+{
+  // (a file: cmd takes no line that names every library of a large program)
+  const bool cmd = hostTarget().windows();
+  std::string tool, script = cmd ? "@echo off\r\n" : "set -e\n";
+  for (const std::string& library : options.libs)
+    if (isRenamed(options, library))
+    {
+      if (tool.empty() && (tool = llvmTool("llvm-objcopy").string()).empty())
+      {
+        fprintf(stderr, "error: --sanitize thread for Windows links copies of the program's C libraries, made by llvm-objcopy, which is neither "
+                        "beside %s nor on PATH\n", clangPath().c_str());
+        codegenExit = 1;
+        return "";
+      }
+      script += "\"" + tool + "\" \"--redefine-syms=" + options.exe + ".tsan.names\" \"" + library + "\" \"" + linkedLibrary(options, library) + "\"" +
+                (cmd ? " || exit /b 1\r\n" : "\n");
+    }
+  if (tool.empty())
+    return "";
+  if (cmd)
+    for (size_t at = script.find('%'); at != std::string::npos; at = script.find('%', at + 2))
+      script.insert(at, 1, '%');
+  std::string names;
+  auto rename = [&](std::string_view name, std::string_view wrapper)
+  {
+    for (std::string_view prefix : {"", "__imp_"})
+      names.append(prefix).append(name).append(" ").append(prefix).append(wrapperPrefix).append(wrapper).append("\n");
+  };
+  for (std::string_view name : wrappedFunctions)
+    if (name != "__tlregdtor")
+      rename(name, name);
+  rename("free", "freeOfC");
+  const std::string file = options.exe + (cmd ? ".tsan.cmd" : ".tsan.sh");
+  for (const auto& [path, text] : {std::pair(options.exe + ".tsan.names", &names), std::pair(file, &script)})
+  {
+    FILE* out = host::openFile(path, "wb");
+    const bool written = out && fwrite(text->data(), 1, text->size(), out) == text->size();
+    if (!out || fclose(out) != 0 || !written)
+    {
+      fprintf(stderr, "error: cannot write %s\n", path.c_str());
+      codegenExit = 1;
+      return "";
+    }
+  }
+  return (cmd ? "call \"" : "sh \"") + file + "\" && ";
 }
 
 // The name at `at` (after its `%`, or a block's label): `"..."` with its quotes, or a plain one.

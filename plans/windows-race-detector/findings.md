@@ -225,6 +225,23 @@ process's working set and its job object's commit. Spread of the times: under 10
 - `--via-cpp` is refused beside it, so CI's via-cpp run has the snippets in `via-cpp-known-failures.txt`.
 - CI's changes (the artifact `kpp` with two files, the windows-gnu spec's build of the runtime, `package`) have not run.
 
+## Wider coverage (step 9)
+
+- **Handles** (`compiler/tsan/waits.cpp`): each has a clock at a place chosen by its value, since a handle has no address. Places
+  shared by two handles, and signals a wait did not end by, only add order: they can hide a race, not make one up.
+- **C libraries** are linked as copies in which llvm-objcopy renames the system's locks, waits and threads to the wrappers
+  (`--redefine-syms`, the `__imp_` names too; both linkers then find the runtime's function for an `__imp_` name).
+  - Not `malloc`: the runtime imitates a write by the allocating thread, so a block handed over by C code's atomics, which are
+    unseen, would be a new false report. `free` alone is replaced, by one that clears the block's shadow (`kpp_tsan_freeOfC`).
+  - SDL finds its lock functions by GetProcAddress, so that is wrapped. `&AcquireSRWLockExclusive` is an import thunk's address with
+    MinGW-w64, so the functions are compared by name, not by address.
+  - Instrumenting C code's loads and stores is not done: its unseen atomics (inline assembly, intrinsics of MSVC's) would need
+    clang's pass over all of the library, C++ exceptions included, and nothing found so far asks for it.
+- **KPP-Factorio's 10,577 tests need no suppression any more**: 0 failed and no report, built by Visual Studio's
+  toolchain with an empty suppressions file, and by windows-gnu with the suppressions the game has, the C libraries renamed in
+  both (12 workers, 6.8 minutes). The link takes 2 s, the copies of five libraries included.
+- Not tried: the game itself with its window and sound, whose SDL threads call kpp code.
+
 ## kpp makes it easier than C++
 
 - Locks, condition variables and threads of the standard library go through `stdlib/platform/PlatformWindows.kpp`.

@@ -4,6 +4,15 @@
   // naming the wrappers. Done on the finished text, so that the code kpp writes by hand (new's malloc) is renamed too.
   void nameSanitizerWrappers(std::string& text);
 
+  // The program's C and C++ libraries (--lib) in a sanitized Windows build: nothing intercepts their locks in the running
+  // program, so the link takes copies (llvm-objcopy) whose uses of the system's locks, waits and threads are the runtime's
+  // wrappers too. Their accesses stay unseen, and their heap blocks unknown, but the shadow of one they free is cleared.
+  // linkedLibrary is what the link names for a library, the library itself where nothing is to rename (a DLL's import
+  // library); libraryCopiesCommand makes the copies, before the link in one shell line, since a project's own libraries are
+  // built while kpp compiles. Empty when there are none.
+  std::string linkedLibrary(const Options& options, const std::string& library);
+  std::string libraryCopiesCommand(const Options& options);
+
   // What instruments a module for Windows. clang's driver refuses -fsanitize=thread there, its compiler proper does not. The
   // pass cannot give functions of Windows' exception handling an exit on an exception's way out ("Scoped EH not supported").
   inline constexpr std::string_view windowsThreadFlags = "-Xclang -fsanitize=thread -mllvm -tsan-handle-cxx-exceptions=0";

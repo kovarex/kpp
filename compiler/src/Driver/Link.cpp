@@ -187,7 +187,9 @@ std::string linkFlags(const Options& options, bool wideEntry)
     for (const std::string& symbol : options.keepSymbols)
       flags += " -Wl,-u," + symbol;
     for (const std::string& lib : options.libs)
-      flags += " \"" + lib + "\"";
+      flags += " \"" + linkedLibrary(options, lib) + "\"";
+    if (options.sanitizeThread) // (a renamed function that a library takes from a DLL is the runtime's, linked in)
+      flags += " -Wl,--Xlink=/ignore:4217";
     return flags;
   }
   // macOS (design.md, "Targets and hosts", stage 8, M3): ld64.lld through clang's Darwin driver,
@@ -276,7 +278,9 @@ std::string linkFlags(const Options& options, bool wideEntry)
   for (const std::string& symbol : options.keepSymbols)
     flags += " -Wl,/INCLUDE:" + symbol;
   for (const std::string& lib : options.libs)
-    flags += " \"" + lib + "\"";
+    flags += " \"" + linkedLibrary(options, lib) + "\"";
+  if (options.sanitizeThread) // (as above)
+    flags += " -Wl,/IGNORE:4217";
   return flags;
 }
 

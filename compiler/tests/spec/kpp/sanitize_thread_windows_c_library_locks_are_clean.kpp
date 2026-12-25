@@ -1,0 +1,46 @@
+// spec: under `--sanitize thread` for Windows the locks, threads and waits of a C library linked in (the C file beside it) order kpp code's threads, called by their names or found by GetProcAddress, and a block kpp code wrote and the library freed is new memory in the next thread it gives it to: no report
+// target: windows (Linux's runtime intercepts them)
+// kpp: --sanitize thread
+extern "C" void lockNamed();
+extern "C" void unlockNamed();
+extern "C" void lockFound();
+extern "C" void unlockFound();
+extern "C" int* makeBlock();
+extern "C" void dropBlock(int* block);
+extern "C" void* startWork(void (*function)());
+extern "C" void awaitWork(void* thread);
+
+i32 named = 0;
+i32 found = 0;
+i32 given = 0;
+
+void work()
+{
+  release_assert(given == 1);
+  for (i32 i = 0; i < 200; ++i)
+  {
+    lockNamed();
+    ++named;
+    unlockNamed();
+    lockFound();
+    ++found;
+    unlockFound();
+  }
+  for (i32 i = 0; i < 200; ++i)
+  {
+    int* block = makeBlock();
+    block[0] = i;
+    block[9999] = i;
+    dropBlock(block);
+  }
+}
+
+int main()
+{
+  given = 1;
+  void* first = startWork(work);
+  void* second = startWork(work);
+  awaitWork(first);
+  awaitWork(second);
+  return named == 400 && found == 400 ? 0 : 1;
+}

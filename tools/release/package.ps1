@@ -138,14 +138,14 @@ Copy-Item "$repository\tools\vs\vsix\Images\kpp-file.ico" "$kpp\kpp-file.ico"
 # The bundled toolchain, at its paths in llvm-mingw so clang finds the rest relative to its bin\ and
 # kpp finds bin\ next to itself: clang (which also compiles a project's C and C++ sources), lld (LLVM's
 # own 19.1.7 release's ld.lld.exe, which llvm-mingw.ps1 puts in place of llvm-mingw's: docs/build.md,
-# "The bundled toolchain's lld"), llvm-ar, llvm-rc, llvm-dlltool, llvm-profdata and their DLLs; MinGW-w64's and
+# "The bundled toolchain's lld"), llvm-ar, llvm-rc, llvm-dlltool, llvm-objcopy, llvm-profdata and their DLLs; MinGW-w64's and
 # libc++'s headers; clang's headers
 # and builtins; the x86_64 import libraries and runtime. Not the i686, armv7 and aarch64 trees,
 # python, lldb, clangd or clang-tidy.
 $llvmMingw = & "$repository\tools\sysroot\llvm-mingw.ps1" | Select-Object -Last 1
 Lap 'toolchain'
 New-Item -ItemType Directory -Force "$kpp\bin", "$kpp\lib\clang\19\lib\windows", "$kpp\x86_64-w64-mingw32\share" | Out-Null
-foreach ($file in 'clang.exe', 'clang-19.exe', 'ld.lld.exe', 'llvm-ar.exe', 'llvm-rc.exe', 'llvm-dlltool.exe', 'llvm-profdata.exe',
+foreach ($file in 'clang.exe', 'clang-19.exe', 'ld.lld.exe', 'llvm-ar.exe', 'llvm-rc.exe', 'llvm-dlltool.exe', 'llvm-objcopy.exe', 'llvm-profdata.exe',
   'libLLVM-19.dll', 'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll', 'x86_64-w64-windows-gnu.cfg', 'mingw32-common.cfg')
 {
   Copy-Item "$llvmMingw\bin\$file" "$kpp\bin"
