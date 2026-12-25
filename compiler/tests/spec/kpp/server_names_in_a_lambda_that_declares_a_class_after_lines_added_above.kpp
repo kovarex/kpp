@@ -1,0 +1,161 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a name in a class that a lambda with an `auto` parameter declares is what the function around the lambda declares, after lines were added or removed above it too
+// found 2026-12-25: after the function was added above, the server's build gave 401 for 41 and 4501 for 761, silently, and the class with a base was an error: the body of a lambda kept its place in the text before the edit, up to which the names around it are looked up
+// steps: incremental
+//--- step: the program
+enum Outer { Count = 40 };
+constexpr i32 size = 90;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T>
+i32 counted(T v)
+{
+  enum { Count = 4 };
+  auto f = [](auto k)
+  {
+    struct Own { static constexpr i32 count = Count; };
+    return Own::count * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+template<typename T>
+i32 based(T v)
+{
+  constexpr i32 size = 5;
+  auto f = [](auto k)
+  {
+    struct Own : Num<size> { using Twice = Num<size * 2>; };
+    return Own::value * 1000 + Own::Twice::value * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+struct Holder
+{
+  i32 made = []
+  {
+    enum { Count = 6 };
+    auto f = [](auto k)
+    {
+      struct Own { static constexpr i32 count = Count; };
+      return [](auto n) { struct In { static constexpr i32 count = Count + 1; }; return In::count * 100 + Own::count * 10 + n; }(k);
+    };
+    return f(1);
+  }();
+};
+
+i32 main()
+{
+  std::println(counted(i8(0)), " ", based(i8(0)), " ", Holder().made);
+  return 0;
+}
+// expect: 41 5101 761
+//--- step: a function added above, and other instances
+i32 added(i32 a, i32 b, i32 c)
+{
+  i32 d = a + b + c;
+  return d * 2 + a * b * c + a * a + b * b + c * c;
+}
+
+enum Outer { Count = 40 };
+constexpr i32 size = 90;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T>
+i32 counted(T v)
+{
+  enum { Count = 4 };
+  auto f = [](auto k)
+  {
+    struct Own { static constexpr i32 count = Count; };
+    return Own::count * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+template<typename T>
+i32 based(T v)
+{
+  constexpr i32 size = 5;
+  auto f = [](auto k)
+  {
+    struct Own : Num<size> { using Twice = Num<size * 2>; };
+    return Own::value * 1000 + Own::Twice::value * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+struct Holder
+{
+  i32 made = []
+  {
+    enum { Count = 6 };
+    auto f = [](auto k)
+    {
+      struct Own { static constexpr i32 count = Count; };
+      return [](auto n) { struct In { static constexpr i32 count = Count + 1; }; return In::count * 100 + Own::count * 10 + n; }(k);
+    };
+    return f(1);
+  }();
+};
+
+i32 main()
+{
+  std::println(counted(i8(0)), " ", based(i8(0)), " ", Holder().made, " ", counted(0), " ", based(0));
+  return 0;
+}
+// expect: 41 5101 761 44 5104
+//--- step: the function above made shorter
+i32 added(i32 a)
+{
+  return a;
+}
+
+enum Outer { Count = 40 };
+constexpr i32 size = 90;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T>
+i32 counted(T v)
+{
+  enum { Count = 4 };
+  auto f = [](auto k)
+  {
+    struct Own { static constexpr i32 count = Count; };
+    return Own::count * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+template<typename T>
+i32 based(T v)
+{
+  constexpr i32 size = 5;
+  auto f = [](auto k)
+  {
+    struct Own : Num<size> { using Twice = Num<size * 2>; };
+    return Own::value * 1000 + Own::Twice::value * 10 + i32(sizeof(k));
+  };
+  return f(v);
+}
+
+struct Holder
+{
+  i32 made = []
+  {
+    enum { Count = 6 };
+    auto f = [](auto k)
+    {
+      struct Own { static constexpr i32 count = Count; };
+      return [](auto n) { struct In { static constexpr i32 count = Count + 1; }; return In::count * 100 + Own::count * 10 + n; }(k);
+    };
+    return f(1);
+  }();
+};
+
+i32 main()
+{
+  std::println(counted(i8(0)), " ", based(i8(0)), " ", Holder().made);
+  return 0;
+}
+// expect: 41 5101 761

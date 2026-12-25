@@ -625,9 +625,9 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   bool lost = false;
   std::unordered_set<Node*> done;
   std::vector<ClassDecl*> closures; // (those remapped: their parents follow, below)
-  auto remap = [&](Node* n)
+  auto remapOne = [&](Node* n)
   {
-    if (skip.count(n) || !done.insert(n).second)
+    if (!done.insert(n).second)
       return;
     if (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->lambda)
       closures.push_back(static_cast<ClassDecl*>(n));
@@ -638,6 +638,21 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       lost = true;
       return t;
     });
+  };
+  auto remap = [&](Node* n)
+  {
+    if (skip.count(n))
+      return;
+    remapOne(n);
+    // The functions that what a lambda's body declares belongs to, which no walk over the nodes reaches: a name in the body is
+    // looked up in the function around up to their place (Impl::declContextFor). Until 2026-12-25 they kept the tokens of the
+    // text before: after lines were added above `enum { Count = 4 }; auto f = [](auto k) { struct Own { ... = Count; }; ... };`
+    // the server's build took the program's `Count`, silently (spec
+    // kpp/server_names_in_a_lambda_that_declares_a_class_after_lines_added_above).
+    if (n->kind == NodeKind::LambdaExpr)
+      for (Decl* own : {static_cast<LambdaExpr*>(n)->ownFunction, static_cast<LambdaExpr*>(n)->bodyFunction})
+        if (own)
+          remapOne(own);
   };
   // A structured binding's hidden variables of a tuple-like object (Walker::tupleBindings: `get<0>(object)` at its name), which
   // its walk made and the tree does not hold: their tokens move with the names, a function's and an instance's copy's alike
@@ -871,15 +886,18 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
       }
       else if (n->kind == NodeKind::LiteralExpr)
         static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
-      else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+      else if (n->kind == NodeKind::LambdaExpr)
       {
-        templateLambdas.push_back(static_cast<LambdaExpr*>(n));
-        if (Decl* own = static_cast<LambdaExpr*>(n)->bodyFunction)
-        {
-          own->file = &file;
-          if (own->parent == newF)
-            own->parent = keptF;
-        }
+        auto* l = static_cast<LambdaExpr*>(n);
+        if (!l->templateParams.empty())
+          templateLambdas.push_back(l);
+        for (Decl* own : {l->ownFunction, l->bodyFunction})
+          if (own)
+          {
+            own->file = &file;
+            if (own->parent == newF)
+              own->parent = keptF;
+          }
       }
     });
     if (declaresTypes)
