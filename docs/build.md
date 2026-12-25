@@ -270,7 +270,9 @@ not by an LLVM pass), so kpp has its own.
     reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block that a linked C or
     C++ library frees or moves, by `free`, `realloc`, `_aligned_free` or `delete`, leaves nothing; one that kpp code had
     freed before is reported as a use after free. A block kpp code frees leaves nothing: its thread holds it back for a
-    while, up to 1 MB of them, in which a use of its first 1 KB is reported, and clears its shadow before the system gets it.)
+    while, in which a use of its first 1 KB is reported, and clears its shadow before the system gets it. A thread holds
+    the last 1,024 blocks it freed at most, 1 MB of them together, and none over 512 KB, so a use after the free of a
+    larger one is not reported.)
   - Uses of memory after its `VirtualFree` or `UnmapViewOfFile`: the next to get the address has new memory, also when
     `VirtualAlloc` or `MapViewOfFile` gave it. Memory that kpp code takes by another function (`VirtualAlloc2`,
     `MapViewOfFileEx`) where something unseen gave it back can be reported as a race with its earlier use.
