@@ -1,6 +1,7 @@
 // What the wrappers tell of handles, locks and errors that kpp's standard library does not use: several waiters for one
 // thread, one of them with a handle of its own, a closed handle, a shared lock's condition variable. With an argument:
-// `race`, a wait that timed out, which orders nothing, or `long`, threads that start and end for half a second.
+// `race`, a wait that timed out, which orders nothing, `long`, threads that start and end for half a second, or `unseen`,
+// a wait for a thread the runtime never met, which has the id of an ended one it did.
 #include <windows.h>
 #include <stdio.h>
 
@@ -26,6 +27,12 @@ static DWORD WINAPI write(void* event)
   return 5;
 }
 
+static DWORD WINAPI increment(void* number)
+{
+  ++*(int*)number;
+  return 0;
+}
+
 static DWORD WINAPI writeSlowly(void* event)
 {
   write(event);
@@ -49,6 +56,43 @@ static DWORD WINAPI makeReady(void* unused)
   return 0;
 }
 
+enum { COUNT = 40 };
+
+// Which of the ended threads one that has slept has the id of: Windows gives an id again after all other free ones, some
+// 300,000 threads later. (not instrumented: so many accesses push the ended threads' out of the runtime's history)
+__attribute__((no_sanitize("thread"))) static int findReused(const DWORD* ids, HANDLE* unseen)
+{
+  for (int tries = 0; tries < 3000000; ++tries)
+  {
+    DWORD id;
+    *unseen = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)(void*)Sleep, NULL, 0, &id);
+    for (int i = 0; i < COUNT; ++i)
+      if (ids[i] == id)
+        return i;
+    CloseHandle(*unseen);
+  }
+  return -1;
+}
+
+static int waitForUnseen(void)
+{
+  static int values[COUNT];
+  DWORD ids[COUNT];
+  HANDLE unseen;
+  for (int i = 0; i < COUNT; ++i)
+  {
+    HANDLE thread = kpp_tsan_CreateThread(NULL, 0, increment, &values[i], 0, &ids[i]);
+    WaitForSingleObject(thread, INFINITE); // (not told to the runtime)
+    CloseHandle(thread);
+  }
+  Sleep(20); // (an id is told from its last use by the system's clock)
+  const int reused = findReused(ids, &unseen);
+  if (reused < 0)
+    return 0;
+  kpp_tsan_WaitForSingleObject(unseen, INFINITE);
+  return ++values[reused];
+}
+
 static DWORD join(HANDLE thread)
 {
   DWORD code = 0;
@@ -70,6 +114,12 @@ int main(int count, char** arguments)
     const DWORD result = kpp_tsan_WaitForSingleObject(thread, 1);
     printf("%lu %lu\n", result, GetLastError());
     ++value;
+    return 0;
+  }
+
+  if (mode == 'u')
+  {
+    printf("%d\n", waitForUnseen());
     return 0;
   }
 

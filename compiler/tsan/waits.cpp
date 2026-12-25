@@ -161,6 +161,15 @@ SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_SetEvent(HANDLE event)
   return SetEvent(event);
 }
 
+SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_PulseEvent(HANDLE event)
+{
+  if (holdsLoadersLock())
+    return PulseEvent(event);
+  WrapperScope scope(GET_CALLER_PC());
+  Release(scope.thr, StackTrace::GetCurrentPc(), placeOf(event));
+  return PulseEvent(event);
+}
+
 SANITIZER_INTERFACE_ATTRIBUTE BOOL kpp_tsan_ReleaseSemaphore(HANDLE semaphore, LONG count, LONG* before)
 {
   if (holdsLoadersLock())

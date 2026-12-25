@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` for Windows PulseEvent orders the threads it wakes after what was done before it, as SetEvent does: no report
+// target: windows (its events)
+// kpp: --sanitize thread
+extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
+extern "C" int PulseEvent(void* event);
+
+void* pulsed = CreateEventW(nullptr, 1, 0, nullptr);
+i32 value = 0;
+
+unsigned long work(void*)
+{
+  std::win32::WaitForSingleObject(pulsed, 0xFFFFFFFFu);
+  ++value;
+  return 0;
+}
+
+int main()
+{
+  void* thread = std::win32::CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
+  ++value;
+  // (a pulse reaches only who waits already)
+  do
+    PulseEvent(pulsed);
+  while (std::win32::WaitForSingleObject(thread, 1) != 0);
+  return value == 2 ? 0 : 1;
+}

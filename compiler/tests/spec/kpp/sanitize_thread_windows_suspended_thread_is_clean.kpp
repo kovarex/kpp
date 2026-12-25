@@ -1,0 +1,51 @@
+// spec: under `--sanitize thread` for Windows a thread created suspended (CreateThread's or _beginthreadex's) runs after what its creator did before ResumeThread, whatever rights the handle it is resumed by has: no report
+// target: windows (its threads)
+// kpp: --sanitize thread
+extern "C" u64 _beginthreadex(void* attributes, u32 stackSize, u32 (*start)(void*), void* parameter, u32 flags, u32* id);
+extern "C" unsigned long ResumeThread(void* thread);
+extern "C" void* OpenThread(unsigned long access, int inherit, unsigned long id);
+
+const u32 suspended = 4;
+const u32 forever = 0xFFFFFFFFu;
+
+i32 value = 0;
+
+unsigned long work(void*)
+{
+  ++value;
+  return 0;
+}
+
+u32 workBegun(void*)
+{
+  ++value;
+  return 0;
+}
+
+int main()
+{
+  for (i32 i = 0; i < 100; ++i)
+  {
+    unsigned long id = 0;
+    void* thread = std::win32::CreateThread(nullptr, 0, work, nullptr, suspended, &id);
+    ++value;
+    release_assert(ResumeThread(thread) == 1);
+    std::win32::WaitForSingleObject(thread, forever);
+    std::win32::CloseHandle(thread);
+
+    thread = std::win32::CreateThread(nullptr, 0, work, nullptr, suspended, &id);
+    void* resumer = OpenThread(2, 0, id); // (THREAD_SUSPEND_RESUME alone)
+    ++value;
+    release_assert(ResumeThread(resumer) == 1);
+    std::win32::WaitForSingleObject(thread, forever);
+    std::win32::CloseHandle(thread);
+    std::win32::CloseHandle(resumer);
+
+    thread = (void*)_beginthreadex(nullptr, 0, workBegun, nullptr, suspended, nullptr);
+    ++value;
+    release_assert(ResumeThread(thread) == 1);
+    std::win32::WaitForSingleObject(thread, forever);
+    std::win32::CloseHandle(thread);
+  }
+  return value == 600 ? 0 : 1;
+}

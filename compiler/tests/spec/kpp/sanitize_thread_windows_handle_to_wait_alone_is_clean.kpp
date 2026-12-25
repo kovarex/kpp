@@ -1,0 +1,27 @@
+// spec: under `--sanitize thread` for Windows a wait for a thread's end by a handle that may do nothing but wait (SYNCHRONIZE) orders the waiter after the thread, as one by its creator's handle does: no report
+// target: windows (its threads)
+// kpp: --sanitize thread
+extern "C" void* OpenThread(unsigned long access, int inherit, unsigned long id);
+
+i32 value = 0;
+
+unsigned long work(void*)
+{
+  ++value;
+  return 0;
+}
+
+int main()
+{
+  for (i32 i = 0; i < 100; ++i)
+  {
+    unsigned long id = 0;
+    void* thread = std::win32::CreateThread(nullptr, 0, work, nullptr, 0, &id);
+    void* waiter = OpenThread(0x00100000, 0, id);
+    release_assert(waiter && std::win32::WaitForSingleObject(waiter, 0xFFFFFFFFu) == 0);
+    ++value;
+    std::win32::CloseHandle(waiter);
+    std::win32::CloseHandle(thread);
+  }
+  return value == 200 ? 0 : 1;
+}

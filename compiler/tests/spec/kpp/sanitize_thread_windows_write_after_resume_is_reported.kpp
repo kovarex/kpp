@@ -1,0 +1,29 @@
+// spec: under `--sanitize thread` for Windows what a thread's creator does after ResumeThread is not ordered before the thread's work: a write there races with it
+// target: windows (its threads)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" unsigned long ResumeThread(void* thread);
+extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
+extern "C" void Sleep(unsigned long milliseconds);
+
+i32 value = 0;
+
+unsigned long work(void*)
+{
+  ++value;
+  return 0;
+}
+
+int main()
+{
+  void* thread = std::win32::CreateThread(nullptr, 0, work, nullptr, 4, nullptr); // (CREATE_SUSPENDED)
+  ResumeThread(thread);
+  unsigned long code = 259;
+  while (code == 259) // (still active; asking orders nothing)
+  {
+    Sleep(1);
+    release_assert(GetExitCodeThread(thread, &code) != 0);
+  }
+  ++value;
+  return 0;
+}

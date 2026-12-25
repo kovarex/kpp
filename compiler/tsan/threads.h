@@ -12,6 +12,7 @@ struct ProgramThread
   ProgramThread* nextEnded;
   HeldBlocks* heldBlocks; // null until it frees one
   uptr errorNumber;       // where its errno is
+  u64 created;            // when the system made it
 };
 
 // Gives the heap back what an ending thread freed.

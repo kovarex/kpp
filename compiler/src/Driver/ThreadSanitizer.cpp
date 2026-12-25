@@ -12,7 +12,7 @@ static const std::vector<std::string_view> memoryFunctions = {
 // The other C functions whose uses become uses of the runtime's wrapper, wrapperPrefix before the name.
 static const std::vector<std::string_view> wrappedFunctions = {
   // compiler/tsan/threads.cpp
-  "CreateThread", "_beginthreadex",
+  "CreateThread", "ResumeThread", "_beginthreadex",
   // compiler/tsan/thread_locals.cpp
   "__cxa_thread_atexit", "__tlregdtor",
   // compiler/tsan/addresses.cpp
@@ -22,7 +22,7 @@ static const std::vector<std::string_view> wrappedFunctions = {
   "TryAcquireSRWLockExclusive", "TryAcquireSRWLockShared",
   // compiler/tsan/waits.cpp
   "DeleteCriticalSection", "EnterCriticalSection", "GetQueuedCompletionStatus", "InitOnceExecuteOnce", "LeaveCriticalSection",
-  "PostQueuedCompletionStatus", "QueueUserWorkItem", "ReleaseMutex", "ReleaseSemaphore", "SetEvent", "SignalObjectAndWait",
+  "PostQueuedCompletionStatus", "PulseEvent", "QueueUserWorkItem", "ReleaseMutex", "ReleaseSemaphore", "SetEvent", "SignalObjectAndWait",
   "SleepConditionVariableCS", "TryEnterCriticalSection", "TrySubmitThreadpoolCallback", "WaitForMultipleObjects",
   "WaitForMultipleObjectsEx", "WaitForSingleObject", "WaitForSingleObjectEx",
 };

@@ -13,8 +13,8 @@
   WRAPPED(AcquireSRWLockExclusive) WRAPPED(AcquireSRWLockShared) WRAPPED(ReleaseSRWLockExclusive) WRAPPED(ReleaseSRWLockShared) \
   WRAPPED(SleepConditionVariableSRW) WRAPPED(TryAcquireSRWLockExclusive) WRAPPED(TryAcquireSRWLockShared) WRAPPED(CreateThread) \
   WRAPPED(DeleteCriticalSection) WRAPPED(EnterCriticalSection) WRAPPED(GetQueuedCompletionStatus) WRAPPED(InitOnceExecuteOnce) \
-  WRAPPED(LeaveCriticalSection) WRAPPED(PostQueuedCompletionStatus) WRAPPED(QueueUserWorkItem) WRAPPED(ReleaseMutex) \
-  WRAPPED(ReleaseSemaphore) WRAPPED(SetEvent) WRAPPED(SignalObjectAndWait) WRAPPED(SleepConditionVariableCS) \
+  WRAPPED(LeaveCriticalSection) WRAPPED(PostQueuedCompletionStatus) WRAPPED(PulseEvent) WRAPPED(QueueUserWorkItem) WRAPPED(ReleaseMutex) \
+  WRAPPED(ReleaseSemaphore) WRAPPED(ResumeThread) WRAPPED(SetEvent) WRAPPED(SignalObjectAndWait) WRAPPED(SleepConditionVariableCS) \
   WRAPPED(TryEnterCriticalSection) WRAPPED(TrySubmitThreadpoolCallback) WRAPPED(WaitForMultipleObjects) \
   WRAPPED(WaitForMultipleObjectsEx) WRAPPED(WaitForSingleObject) WRAPPED(WaitForSingleObjectEx)
 

@@ -109,7 +109,8 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
   - **A thread's end is only queued in the TLS callback**, for the same reason; the next thread that starts, waits for a
     thread or exits does the rest.
   - **`CloseHandle` is not wrapped.** A wait finds the thread by `GetThreadId(handle)`; the id stays the thread's while a
-    handle is open, so duplicated handles work and a reused handle value cannot mislead. An id keeps its last clock.
+    handle is open, so duplicated handles work and a reused handle value cannot mislead. An id keeps its last clock
+    with its thread's creation time, as Windows gives it to another thread after some 300,000 more (measured).
 - kpp's `thread_local` destructors (fiber-local storage callbacks) run before the TLS callbacks and without the loader's
   lock (measured), so they still belong to their thread.
 - A thread's `thread_local` block is heap memory the system gives to the next thread: its shadow is written at each start.
