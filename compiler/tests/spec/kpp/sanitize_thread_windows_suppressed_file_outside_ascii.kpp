@@ -1,0 +1,12 @@
+// spec: a report of `--sanitize thread` for Windows names a source file as it is called, letters outside ASCII included, in UTF-8: a suppression of the file závod.kpp (in the C file beside it) covers the race there, and no report is written
+// target: windows (its DbgHelp)
+// kpp: --sanitize thread
+i32 value = 0;
+
+int main()
+{
+  std::Thread thread(work);
+  ++value;
+  thread.join();
+  return 0;
+}

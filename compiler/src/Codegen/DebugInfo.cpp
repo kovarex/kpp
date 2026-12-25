@@ -34,8 +34,9 @@ auto codegen::Emitter::debugFileOf(const ParsedFile* file) -> const std::string&
                                                                                                     : std::filesystem::absolute(file->path, ec).string();
     if (ec)
       path = file->path;
+    // (UTF-8, as every reader of debug information takes it: Windows' narrow paths are in the system's code page)
     std::string escaped;
-    for (char c : path)
+    for (char8_t c : std::filesystem::path(path).u8string())
       if (c == '\\' || c == '"' || (unsigned char)c < 0x20)
       {
         char hex[4];
@@ -43,7 +44,7 @@ auto codegen::Emitter::debugFileOf(const ParsedFile* file) -> const std::string&
         escaped += hex;
       }
       else
-        escaped += c;
+        escaped += char(c);
     text = "!DIFile(filename: \"" + escaped + "\", directory: \"\")";
   }
   return text;

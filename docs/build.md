@@ -289,7 +289,8 @@ not by an LLVM pass), so kpp has its own.
   none is refused, naming the place. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests it.
 - Its reports' names and lines, functions inlined by an optimized build included, are DbgHelp's, from the PDB, so such a
   build always writes one, as with `--debug-info`. A wrapped C function has its wrapper's name in a stack
-  (`kpp_tsan_free`), and a suppression of a file matches backslashes.
+  (`kpp_tsan_free`), and a suppression of a file matches backslashes and takes
+  the name in UTF-8.
 - How kpp builds for it: clang's driver refuses the sanitizer for Windows, so the modules'
   compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`. The calls the pass adds in a handler or a cleanup lack the "funclet" operand
   bundle, without which LLVM cuts the code there, so a module that has any is compiled in two steps: clang instruments

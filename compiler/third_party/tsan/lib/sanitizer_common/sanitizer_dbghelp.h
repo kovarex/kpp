@@ -26,9 +26,10 @@ namespace __sanitizer {
 
 extern decltype(::StackWalk64) *StackWalk64;
 extern decltype(::SymCleanup) *SymCleanup;
-extern decltype(::SymFromAddr) *SymFromAddr;
+extern decltype(::SymFromAddrW) *SymFromAddrW;  // kpp: was SymFromAddr
 extern decltype(::SymFunctionTableAccess64) *SymFunctionTableAccess64;
-extern decltype(::SymGetLineFromAddr64) *SymGetLineFromAddr64;
+// kpp: was SymGetLineFromAddr64, whose names are in the system's code page.
+extern decltype(::SymGetLineFromAddrW64) *SymGetLineFromAddrW64;
 extern decltype(::SymGetModuleBase64) *SymGetModuleBase64;
 extern decltype(::SymGetSearchPathW) *SymGetSearchPathW;
 extern decltype(::SymInitialize) *SymInitialize;

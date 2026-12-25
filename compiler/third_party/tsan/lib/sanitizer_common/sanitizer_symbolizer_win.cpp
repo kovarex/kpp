@@ -21,9 +21,9 @@ namespace __sanitizer {
 
 decltype(::StackWalk64) *StackWalk64;
 decltype(::SymCleanup) *SymCleanup;
-decltype(::SymFromAddr) *SymFromAddr;
+decltype(::SymFromAddrW) *SymFromAddrW;
 decltype(::SymFunctionTableAccess64) *SymFunctionTableAccess64;
-decltype(::SymGetLineFromAddr64) *SymGetLineFromAddr64;
+decltype(::SymGetLineFromAddrW64) *SymGetLineFromAddrW64;
 decltype(::SymGetModuleBase64) *SymGetModuleBase64;
 decltype(::SymGetSearchPathW) *SymGetSearchPathW;
 decltype(::SymInitialize) *SymInitialize;
@@ -34,6 +34,7 @@ decltype(::UnDecorateSymbolName) *UnDecorateSymbolName;
 // kpp: defined in compiler/tsan/symbols.cpp.
 SymbolizedStack *AddInlinedFrames(uptr addr, SymbolizedStack *frame);
 void LoadSymbolsOf(uptr addr);
+char *ToUtf8(const wchar_t *text);
 
 namespace {
 
@@ -78,9 +79,9 @@ void InitializeDbgHelpIfNeeded() {
   } while (0)
   DBGHELP_IMPORT(StackWalk64);
   DBGHELP_IMPORT(SymCleanup);
-  DBGHELP_IMPORT(SymFromAddr);
+  DBGHELP_IMPORT(SymFromAddrW);
   DBGHELP_IMPORT(SymFunctionTableAccess64);
-  DBGHELP_IMPORT(SymGetLineFromAddr64);
+  DBGHELP_IMPORT(SymGetLineFromAddrW64);
   DBGHELP_IMPORT(SymGetModuleBase64);
   DBGHELP_IMPORT(SymGetSearchPathW);
   DBGHELP_IMPORT(SymInitialize);
@@ -142,28 +143,29 @@ bool WinSymbolizerTool::SymbolizePC(uptr addr, SymbolizedStack *frame) {
   InitializeDbgHelpIfNeeded();
 
   // See https://docs.microsoft.com/en-us/windows/win32/debug/retrieving-symbol-information-by-address
-  InternalMmapVector<char> buffer(sizeof(SYMBOL_INFO) +
-                                  MAX_SYM_NAME * sizeof(CHAR));
-  PSYMBOL_INFO symbol = (PSYMBOL_INFO)&buffer[0];
-  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  // kpp: the names are asked for as UTF-16 and given as UTF-8.
+  InternalMmapVector<char> buffer(sizeof(SYMBOL_INFOW) +
+                                  MAX_SYM_NAME * sizeof(WCHAR));
+  PSYMBOL_INFOW symbol = (PSYMBOL_INFOW)&buffer[0];
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
   symbol->MaxNameLen = MAX_SYM_NAME;
   DWORD64 offset = 0;
   LoadSymbolsOf(addr);  // kpp: the modules are not known, see TrySymInitialize.
-  BOOL got_objname = SymFromAddr(GetCurrentProcess(),
-                                 (DWORD64)addr, &offset, symbol);
+  BOOL got_objname = SymFromAddrW(GetCurrentProcess(),
+                                  (DWORD64)addr, &offset, symbol);
   if (!got_objname)
     return false;
   frame = AddInlinedFrames(addr, frame);  // kpp: DbgHelp names the outermost.
 
   DWORD unused;
-  IMAGEHLP_LINE64 line_info;
-  line_info.SizeOfStruct = sizeof(IMAGEHLP_LINE64);
-  BOOL got_fileline = SymGetLineFromAddr64(GetCurrentProcess(), (DWORD64)addr,
-                                           &unused, &line_info);
-  frame->info.function = internal_strdup(symbol->Name);
+  IMAGEHLP_LINEW64 line_info;
+  line_info.SizeOfStruct = sizeof(IMAGEHLP_LINEW64);
+  BOOL got_fileline = SymGetLineFromAddrW64(GetCurrentProcess(), (DWORD64)addr,
+                                            &unused, &line_info);
+  frame->info.function = ToUtf8(symbol->Name);
   frame->info.function_offset = (uptr)offset;
   if (got_fileline) {
-    frame->info.file = internal_strdup(line_info.FileName);
+    frame->info.file = ToUtf8(line_info.FileName);
     frame->info.line = line_info.LineNumber;
   }
   // Only consider this a successful symbolization attempt if we got file info.
