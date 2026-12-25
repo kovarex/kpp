@@ -693,12 +693,13 @@ auto codegen::Emitter::capturedPlace(Expr* init, const std::string& field, Lambd
   return named ? referenceTarget(named, init, false, kept, l, "capture") : boundPlace(init, kept);
 }
 
-auto codegen::Emitter::noteClosureWriter(const Ty* t) -> void
+auto codegen::Emitter::noteClosureWriter(const Ty* t, bool emitsOperator) -> void
 {
   auto lock = sharedLock();
   ClosureWriter& writer = sh.closureWriters[types.unqualified(t)];
-  if (!writer.writtenIn.empty())
+  if (!writer.writtenIn.empty() && !emitsOperator)
     return;
+  writer.ownerHashed = false;
   writer.writtenIn = currentFunctionName;
   writer.owner = owner == currentFunctionName ? std::string() : owner;
   writer.writtenInContext = currentContext;
@@ -879,7 +880,12 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
   if (first)
   {
     // (Several functions write one closure: a default member initializer's lambda each constructor,
-    // a default argument's each call site: lambdaHome is the lambda's, whoever writes it.)
+    // a default argument's each call site: lambdaHome is the lambda's, whoever writes it. Its writer is the one whose
+    // texts hold the operator, not the first that came to the lambda, which another thread may have overtaken since: an
+    // edit takes both with the writer. Until 2026-12-25 an edit of the first one had the operator emitted a second time
+    // beside the other's ("invalid redefinition of function"; spec
+    // kpp/server_lambda_of_a_member_s_default_that_several_functions_make_has_one_operator).)
+    noteClosureWriter(t, true);
     NameHome home(*this, lambdaHome(l, info.functionName));
     emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, nullptr);
   }

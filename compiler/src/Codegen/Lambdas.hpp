@@ -139,7 +139,7 @@
     Value makeClosure(LambdaExpr* l, const std::string& into = "");
     // Notes the function being emitted as the one that the lambda of type t is written in (Shared::closureWriters): its class is what
     // `this` in the lambda's body points to, its name the requester that the operator's diagnostics give.
-    void noteClosureWriter(const Ty* t);
+    void noteClosureWriter(const Ty* t, bool emitsOperator = false);
     // An error where init, what `[&v = init]` of l refers to, is a bit-field.
     void refuseBitFieldCapture(Expr* init, LambdaExpr* l);
 
