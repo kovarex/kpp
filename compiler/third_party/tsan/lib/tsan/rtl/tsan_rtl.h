@@ -74,7 +74,7 @@ typedef SizeClassAllocator32<AP32> PrimaryAllocator;
 struct AP64 {  // Allocator64 parameters. Deliberately using a short name.
 #    if defined(__s390x__)
   typedef MappingS390x Mapping;
-#    elif SANITIZER_WINDOWS  // kpp
+#    elif SANITIZER_WINDOWS  // kpp: the allocator's place in its layout.
   typedef MappingWindows Mapping;
 #    else
   typedef Mapping48AddressSpace Mapping;

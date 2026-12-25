@@ -768,7 +768,7 @@ ALWAYS_INLINE auto SelectMapping(Arg arg) {
 #else  // SANITIZER_GO
 #  if SANITIZER_IOS && !SANITIZER_IOSSIM
   return Func::template Apply<MappingAppleAarch64>(arg);
-#  elif SANITIZER_WINDOWS64  // kpp
+#  elif SANITIZER_WINDOWS64  // kpp: LLVM has Windows' layout for Go alone.
   return Func::template Apply<MappingWindows>(arg);
 #  elif defined(__x86_64__) || SANITIZER_APPLE
   return Func::template Apply<Mapping48AddressSpace>(arg);
@@ -813,7 +813,7 @@ ALWAYS_INLINE auto SelectMapping(Arg arg) {
 template <typename Func>
 void ForEachMapping() {
   Func::template Apply<Mapping48AddressSpace>();
-  Func::template Apply<MappingWindows>();  // kpp
+  Func::template Apply<MappingWindows>();  // kpp: beside those LLVM has.
   Func::template Apply<MappingMips64_40>();
   Func::template Apply<MappingAppleAarch64>();
   Func::template Apply<MappingAarch64_39>();
@@ -934,9 +934,10 @@ ALWAYS_INLINE
 bool IsAppMem(uptr mem) { return SelectMapping<IsAppMemImpl>(mem); }
 
 #if SANITIZER_WINDOWS
-// kpp: !IsAppMem in one comparison, as every access of the program asks. An
-// address no program can have (null, above 47 bits) may count as inside: the
-// access stops the program anyway.
+// kpp: !IsAppMem in one comparison, as every access of the program asks, but
+// for the runtime's own heap (kHeapMemBeg to kHeapMemEnd), which is outside
+// here and inside there. An address no program can have (null, above 47 bits)
+// may count as inside: the access stops the program anyway.
 ALWAYS_INLINE
 bool IsOutsideLayout(uptr mem) {
   static_assert(MappingWindows::kLoAppMemEnd == 4ull << 40 &&

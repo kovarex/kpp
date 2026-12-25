@@ -584,7 +584,7 @@ static void MemoryRangeSet(uptr addr, uptr size, RawShadow val) {
   // Reset middle part.
   RawShadow* mid2 = RoundDown(end, kPageSize);
   if (mid2 > mid1) {
-#if SANITIZER_WINDOWS  // kpp
+#if SANITIZER_WINDOWS  // kpp: decommitted, not mapped anew.
     ZeroShadowRange((uptr)mid1, (uptr)mid2);
 #else
     if (!MmapFixedSuperNoReserve((uptr)mid1, (uptr)mid2 - (uptr)mid1))
