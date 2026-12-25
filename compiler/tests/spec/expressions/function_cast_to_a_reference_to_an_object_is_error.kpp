@@ -1,0 +1,13 @@
+// spec: a function is no object: const_cast and static_cast make no reference to one of it ([expr.const.cast] 4, [expr.static.cast] 3, 4); one to its own type they do
+// factorio: none; until 2026-12-29 kpp built `const_cast<bool&>(runs) = true`, silently, which writes into the function's code
+// error: function_cast_to_a_reference_to_an_object_is_error.kpp:9: error: a const_cast to bool& of an object of another type (int32(int32)): it changes a type's const and volatile alone ([expr.const.cast] 3)
+// error: function_cast_to_a_reference_to_an_object_is_error.kpp:10: error: a static_cast (bool&) is bound to a value (int32(int32)), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: function_cast_to_a_reference_to_an_object_is_error.kpp:11: error: a static_cast to const int64& initializes the reference, as an equals sign does ([expr.static.cast] 4): a pointer (int32(int32)*) does not convert to int64 without a cast: a pointer converts to bool and to other pointers only
+i32 runs(i32 value) { return value; }
+i32 main()
+{
+  bool seen = const_cast<bool&>(runs);
+  seen = static_cast<bool&>(runs);
+  seen = static_cast<const i64&>(runs) != 0;
+  return static_cast<i32 (&)(i32)>(runs)(0) + seen;
+}

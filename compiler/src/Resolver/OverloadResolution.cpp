@@ -976,9 +976,12 @@ auto GlobalScope::Impl::castFault(const Ty* reference, const Ty* given, const Ex
     if (given->isReference() && !castReadsObject(reference, given))
       return Fault::OtherType;
   }
-  if (object->kind == TyKind::Function)
+  // (until 2026-12-29 any cast of a function, `const_cast<bool&>(run)` too)
+  const bool function = object->kind == TyKind::Function;
+  const bool toFunction = bound->kind == TyKind::Function && named != Kw::const_cast_;
+  if (function && (!named || named == Kw::reinterpret_cast_ || toFunction))
     return Fault::None;
-  if (named == Kw::const_cast_ && !types.similar(object, bound))
+  if (named == Kw::const_cast_ && (function || !types.similar(object, bound)))
     return Fault::OtherType;
   if (named == Kw::const_cast_ || named == Kw::dynamic_cast_)
     return (reference->kind == TyKind::LRef && !lvalue) || (named == Kw::const_cast_ && !given->isReference() && object->isScalar()) ? Fault::Value : Fault::None;
@@ -2986,8 +2989,10 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         // of it, as code generation says (until 2026-12-14 it was a pointer conversion here, so isConvertible<void (*)(),
         // void*> held and `g(&target)` called g(void*) beside g(bool), where C++ calls g(bool), and code generation refused
         // it).
+        // (`const char*` is no `void*`, nor is a pointer to a row of a `const i32 grid[2][3]`: an array is as const as its
+        // elements)
         if (pi->kind == TyKind::Void)
-          return ai->kind == TyKind::Function || (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3; // (`const char*` is no `void*`)
+          return ai->kind == TyKind::Function || dropsQualifiers(ai, pi) ? NotViable : 3;
         if (ai->kind == TyKind::Class && classOrClosure(pi) && isBaseClass(pi, ai))
           return (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3;
         return NotViable;

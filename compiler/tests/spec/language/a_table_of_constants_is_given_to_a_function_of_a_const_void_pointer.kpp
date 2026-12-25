@@ -1,0 +1,26 @@
+// spec: an array is as const and as volatile as its elements ([basic.type.qualifier] 3): of two functions the one with a `void*` takes no table of constants ([conv.ptr] 2), and a requirement of the conversion is not met
+// factorio: none; until 2026-12-29 it was called for one, silently
+extern "C" i32 printf(const char* format, ...);
+
+i32 take(void*) { return 1; }
+i32 take(...) { return 2; }
+i32 hold(void* const&) { return 1; }
+i32 hold(const void* const&) { return 2; }
+i32 read(const void*) { return 1; }
+i32 read(const volatile void*) { return 2; }
+
+template<typename T>
+constexpr bool erased = requires(T& table, void* bytes) { bytes = table; };
+
+i32 main()
+{
+  const i32 grid[2][2] = {{1, 2}, {3, 4}};
+  i32 plain[2][2] = {{1, 2}, {3, 4}};
+  volatile i32 ports[2][2] = {{1, 2}, {3, 4}};
+  const i32 (*row)[2] = grid;
+  printf("%d %d %d %d\n", take(grid), take(plain), take(row), take(ports));
+  printf("%d %d %d\n", hold(grid), hold(plain), hold(row));
+  printf("%d %d %d\n", read(grid), read(plain), read(ports));
+  printf("%d %d %d\n", erased<const i32[2][2]>, erased<i32[2][2]>, erased<volatile i32[2]>);
+  return 0;
+}

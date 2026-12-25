@@ -576,7 +576,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       zeroIsNoPointer(at);
     return {"null", to};
   }
-  if (tk == TyKind::Pointer && fk == TyKind::Int)
+  if (tk == TyKind::Pointer && (fk == TyKind::Int || fk == TyKind::Char))
   {
     // Without a cast only the literal 0 is a pointer, the null one (C++ [conv.ptr]/1); a constant
     // 0 makes the same null pointer. `int* p = n;` is an error, as `int y = &x;` is below.
@@ -738,6 +738,11 @@ auto codegen::Emitter::keepNull(const std::string& original, const std::string& 
 
 auto codegen::Emitter::keepsQualifiers(const Ty* source, const Ty* target) -> bool
 {
+  // (an array's own are its elements')
+  while (source->kind == TyKind::Array && source->inner)
+    source = source->inner;
+  while (target->kind == TyKind::Array && target->inner)
+    target = target->inner;
   return (target->isConst || !source->isConst) && (target->isVolatile || !source->isVolatile);
 }
 

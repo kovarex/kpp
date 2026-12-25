@@ -1,0 +1,23 @@
+// spec: = changes an object that is no array ([expr.ass] 1, [basic.lval] 6): no function is assigned to, given a pointer to another, itself or nullptr, and no array is, given another or a number
+// factorio: none; until 2026-12-29 kpp built `runs = other`, silently, storing the address over the function's code, which ends the program; an array was code generation's error
+// error: assignment_to_a_function_or_an_array_is_error.kpp:13: error: a function (int32(int32)) is no object that = changes ([expr.ass] 1, [basic.lval] 6)
+// error: assignment_to_a_function_or_an_array_is_error.kpp:14: error: a function (int32(int32)) is no object that = changes ([expr.ass] 1, [basic.lval] 6)
+// error: assignment_to_a_function_or_an_array_is_error.kpp:15: error: a function (int32(int32)) is no object that = changes ([expr.ass] 1, [basic.lval] 6)
+// error: assignment_to_a_function_or_an_array_is_error.kpp:16: error: an array (int32[2]) is no object that = changes ([expr.ass] 1, [basic.lval] 6)
+// error: assignment_to_a_function_or_an_array_is_error.kpp:17: error: an array (int32[2]) is no object that = changes ([expr.ass] 1, [basic.lval] 6)
+i32 runs(i32 value) { return value; }
+i32 changed(i32 (*other)(i32), i32 number)
+{
+  i32 list[2] = {1, 2};
+  i32 more[2] = {3, 4};
+  runs = other;
+  runs = runs;
+  runs = nullptr;
+  list = more;
+  list = number;
+  return runs(list[0]) + number;
+}
+i32 main()
+{
+  return changed(&runs, 5);
+}

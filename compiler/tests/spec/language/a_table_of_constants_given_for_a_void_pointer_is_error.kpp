@@ -1,0 +1,28 @@
+// spec: an array is as const and as volatile as its elements ([basic.type.qualifier] 3): the address of a row of a table of constants does not become a `void*` ([conv.ptr] 2), through which they could be written
+// factorio: none; until 2026-12-29 kpp took each of these, silently
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:15: error: a pointer (const int32[2]*) does not convert to void* without a cast
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:19: error: a pointer (const int32[2]*) does not convert to void* without a cast
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:20: error: a pointer (const int32[2]*) does not convert to void* without a cast
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:21: error: a pointer (const int32[2]*) does not convert to void* without a cast
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:22: error: a pointer (volatile int32[2]*) does not convert to const void* without a cast
+// error: a_table_of_constants_given_for_a_void_pointer_is_error.kpp:23: error: a pointer (const int32[2]*) does not convert to void* without a cast
+const i32 grid[2][2] = {{1, 2}, {3, 4}};
+volatile i32 ports[2][2] = {{1, 2}, {3, 4}};
+
+void clear(void*) {}
+struct Block { void* bytes; };
+
+void* first() { return grid; }
+
+i32 main()
+{
+  void* bytes = grid;
+  bytes = &grid[1];
+  clear(grid);
+  const void* seen = ports;
+  Block block{grid};
+  const void* read = grid;
+  volatile void* port = ports;
+  void* cast = (void*)grid;
+  return bytes && seen && read && port && cast && block.bytes && first() ? 0 : 1;
+}

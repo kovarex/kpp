@@ -1,0 +1,58 @@
+// spec: & takes the address of an lvalue ([expr.unary.op] 3): of no literal, enumerator, number that a call, an operator, a cast or a conditional gives, address that & or pointer arithmetic gives, object that a call or braces make, nor of such an object's member
+// factorio: none; until 2026-12-29 kpp built them, silently: the address of a temporary that the statement's end takes away
+// error: address_of_a_value_is_error.kpp:33: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:34: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:35: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:36: error: the address of a value (Color), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:37: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:38: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:39: error: the address of a value (int64), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:40: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:41: error: the address of a value (Point), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:42: error: the address of a value (Point), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:43: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:44: error: the address of a value (bool), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:45: error: the address of a value (int32*), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:46: error: the address of a value (uint64), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:47: error: the address of a value (int32*), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:48: error: the address of a value (float), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:49: error: the address of a value (int32*), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:50: error: the address of a value (Plain), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+// error: address_of_a_value_is_error.kpp:51: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)
+enum class Color : i32 { Red, Green };
+enum Plain { First, Second };
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+i32 count() { return 5; }
+Point make() { return Point{1, 2}; }
+i32 addresses(i32 number, bool flag, i32* where)
+{
+  const i32* a = &count();
+  const i32* b = &5;
+  const i32* c = &(number + 1);
+  const Color* d = &Color::Red;
+  const i32* e = &number++;
+  const i32* f = &i32(number);
+  const i64* g = &static_cast<i64>(number);
+  const i32* h = &(flag ? 1 : number);
+  const Point* i = &make();
+  const Point* j = &Point{1, 2};
+  const i32* k = &make().x;
+  const bool* l = &!flag;
+  i32* const* m = &(where + 1);
+  const usize* n = &sizeof(number);
+  i32* const* o = &(&number);
+  const f32* p = &1.5f;
+  i32* const* q = &where++;
+  const Plain* r = &First;
+  const i32* s = &(number, 5);
+  return *a + *b + *c + i32(*d) + *e + *f + i32(*g) + *h + i->x + j->x + *k + *l + **m + i32(*n) + **o + i32(*p) + **q + i32(*r) + *s;
+}
+i32 main()
+{
+  i32 number = 3;
+  return addresses(1, true, &number);
+}

@@ -1,0 +1,64 @@
+// spec: an expression that C++ does not form for a template's arguments is an error of the instance that has them, where it stands: the address of a value ([expr.unary.op] 3), = of an array ([expr.ass] 1), new of a reference ([expr.new] 1), a number given for an array's reference ([dcl.init.ref] 5), braces that narrow ([dcl.init.list] 7), % of a fraction ([expr.mul] 2), ->* of a void* ([expr.mptr.oper] 3)
+// factorio: none; until 2026-12-29 kpp built each instance, silently, but for the array's assignment and new of a reference
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:18: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3) (in T = int32)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:23: error: the address of a value (int32), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3) (in N = 3)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:28: error: an array (int32[3]) is no object that = changes ([expr.ass] 1, [basic.lval] 6) (in T = int32[3])
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:32: error: new makes no object of a reference, int32& (in T = int32&)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:38: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5) (in Ts = int32)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:43: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in To = uint8, From = int32)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:47: error: no built-in % takes float and Plain: C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values (in T = float, E = Plain)
+// error: what_an_instance_s_arguments_do_not_form_is_error.kpp:51: error: the left operand of ->* is a void*: it takes a pointer to an object of Point or of a class derived from it ([expr.mptr.oper] 3) (in T = void)
+struct Point
+{
+  i32 x;
+};
+enum Plain { First, Second };
+template<typename T> i32 next(T value)
+{
+  const T* p = &(value + T(1));
+  return i32(*p);
+}
+template<i32 N> i32 constant()
+{
+  const i32* p = &N;
+  return *p;
+}
+template<typename T> void set(T& to, const T& from)
+{
+  to = from;
+}
+template<typename T> i32 made(i32& value)
+{
+  delete new T(value);
+  return value;
+}
+i32 sum(const i32 (&list)[3]) { return list[0] + list[1] + list[2]; }
+template<typename... Ts> i32 given(Ts&... values)
+{
+  return sum(values...);
+}
+template<typename To, typename From> To give(From from)
+{
+  const From held = from;
+  return To{held};
+}
+template<typename T, typename E> i32 rest(T value, E divisor)
+{
+  return i32(value % divisor);
+}
+template<typename T> i32 member(T* object)
+{
+  return object->*&Point::x;
+}
+i32 main()
+{
+  i32 number = 3;
+  i32 list[3] = {1, 2, 3}, other[3] = {4, 5, 6};
+  Point point{1};
+  void* data = &point;
+  set(number, 5);
+  set(list, other);
+  i32 all = next(1) + constant<3>() + made<i32>(number) + made<i32&>(number) + given(list) + given(number);
+  all += give<i32, i32>(301) + give<u8, i32>(301) + rest(5, Second) + rest(1.5f, Second);
+  return all + member(&point) + member(data);
+}

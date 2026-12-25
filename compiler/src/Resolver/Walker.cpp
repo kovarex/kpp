@@ -14347,6 +14347,14 @@ auto GlobalScope::Impl::Walker::checkReferenceBindings(const std::string& callee
                                      "): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)");
       continue;
     }
+    // (until 2026-12-29 `take(5)` of a `const i32 (&)[3]` bound the 5's temporary and read past it, `take(two)` past two's end)
+    using Fault = GlobalScope::BindingFault;
+    const bool toArray = pt->kind == TyKind::Array && pt->count && !given->isBraceList();
+    if (const Fault fault = toArray ? impl.bindingFault(param, given, false) : Fault::None; fault != Fault::None)
+    {
+      reportHere(from[i]->token, impl.bindingFaultText(fault, "the argument for " + name + " of " + callee, param, given));
+      continue;
+    }
     if (param->kind == TyKind::LRef && impl.bindsTemporary(param))
       continue;
     if (impl.conversionRank(given, param) < Impl::NotViable)
@@ -19427,6 +19435,18 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
       return user;
     }
   std::string refused = builtinOperatorRefused(op, ls, rs, b->lhs, b->rhs);
+  const bool toNoObject = op == P::Assign && (ls->kind == TyKind::Array || ls->kind == TyKind::Function) && told(ls);
+  // (`square.size = 3` of a member function: code generation says that it is one, to be called)
+  const Decl* assigned = b->lhs->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(b->lhs)->resolved : nullptr;
+  const bool toMemberFunction = assigned && assigned->kind == NodeKind::FunctionDecl && Impl::isInstanceMember(assigned);
+  if (toNoObject && !toMemberFunction && !probing && !substituting && b->rhs->kind != NodeKind::BraceInitExpr)
+  {
+    // (until 2026-12-29 `function = pointer` was built, silently, and an array's was code generation's error)
+    reportCheck(b->token, std::string(ls->kind == TyKind::Array ? "an array" : "a function") + " (" +
+                            types.toString(types.unqualified(ls), &symbols) +
+                            ") is no object that = changes ([expr.ass] 1, [basic.lval] 6)");
+    return l;
+  }
   if (!refused.empty() && (probing || substituting || op != P::Assign) && // (`=` in a body: the conversion's own error)
       !claimedTwice(b->lhs) && !claimedTwice(b->rhs))
   {
@@ -19619,6 +19639,24 @@ auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* lef
                                 (object->isConst || object->isVolatile ? "a " + types.toString(object, &impl.symbols) : lvalue ? "an lvalue" : "an rvalue") +
                                 " ([expr.mptr.oper] 5, 6)");
       }
+    }
+    // (until 2026-12-29 `data->*member` of a void* read the member there, silently)
+    const Ty* cls = pointer->args.empty() ? nullptr : types.unqualified(pointer->args[0]);
+    const Ty* of = types.unqualified(object ? object : types.stripRef(left));
+    auto holdsMember = [&]
+    {
+      if (!object || of->kind != TyKind::Class)
+        return of->kind == TyKind::Lambda;
+      const bool known = cls->kind == TyKind::Class && impl.classDefinition(cls) && impl.classDefinition(of);
+      return of == cls || !known || impl.isBaseClass(cls, of) || hasUnknownBase(of);
+    };
+    if (member && cls && told(cls) && told(of) && !holdsMember())
+    {
+      reportCheck(b->token, std::string("the left operand of ") + (dot ? ".*" : "->*") + " is a " +
+                              types.toString(types.stripRef(left), &symbols) + ": it takes " +
+                              (dot ? "an object of " : "a pointer to an object of ") + types.toString(cls, &symbols) +
+                              " or of a class derived from it ([expr.mptr.oper] " + (dot ? "2)" : "3)"));
+      return unknown(Why::Operator);
     }
     if (!member || member->kind == TyKind::Function || !object || !object->isKnown())
       return types.lref(member);
@@ -20165,6 +20203,17 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     return t;
   if (!s || !s->isKnown())
     return op == P::Bang ? types.boolType() : types.unknown();
+  // (until 2026-12-29 the address of the temporary that held it, silently: `const i32* p = &count();` outlived it)
+  auto valueNamed = [&]
+  {
+    if (op != P::Amp || u->postfix || !addressOfValue(u->operand, t))
+      return false;
+    reportCheck(u->token, "the address of a value (" + types.toString(types.unqualified(s), &symbols) +
+                            "), no lvalue: & takes what a name, a reference or a pointer refers to ([expr.unary.op] 3)");
+    return true;
+  };
+  if (s->kind != TyKind::Class && valueNamed())
+    return unknown(Why::Operator);
   if (op == P::Amp && u->operand->kind == NodeKind::NameExpr)
   {
     // `&Style::field`: a pointer to a member of the class, not to the field of some object.
@@ -20220,7 +20269,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
           member = operatorIsMember;
           return r;
         }
-      return types.pointer(s);
+      return valueNamed() ? unknown(Why::Operator) : types.pointer(s);
     }
     if (types.isDependent(s))
       return types.unknown();
@@ -20348,6 +20397,29 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
         checkAssignable(u->token, op == P::PlusPlus ? "the operand of ++" : "the operand of --", u->operand, t);
       return u->postfix ? types.unqualified(s) : t;
     default: return unknown(Why::Unsupported);
+  }
+}
+
+auto GlobalScope::Impl::Walker::addressOfValue(Expr* operand, const Ty* t) -> bool
+{
+  Expr* e = unparenthesized(operand);
+  if (!e || !t || t->kind == TyKind::LRef || types.isDependent(t) || Impl::mentionsUnknown(t) || isLvalueExpression(e))
+    return false;
+  const Ty* s = types.unqualified(types.stripRef(t));
+  if (s->isBraceList() || s->kind == TyKind::Function || s->kind == TyKind::Pack || s->kind == TyKind::Void)
+    return false; // (a function's name is an lvalue)
+  switch (e->kind)
+  {
+    // (`this` names the object, design.md 23d; a literal text is an array, an lvalue)
+    case NodeKind::ThisExpr: case NodeKind::TypeidExpr: return false;
+    case NodeKind::LiteralExpr: return static_cast<LiteralExpr*>(e)->literalKind != TokenKind::String;
+    case NodeKind::MemberExpr: return !static_cast<MemberExpr*>(e)->dynamicMember;
+    case NodeKind::NameExpr:
+    {
+      Decl* d = static_cast<NameExpr*>(e)->resolved;
+      return d && (d->kind == NodeKind::EnumeratorDecl || (d->kind == NodeKind::TemplateParamDecl && s->kind != TyKind::Class));
+    }
+    default: return true;
   }
 }
 

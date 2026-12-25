@@ -1,0 +1,47 @@
+// spec: the left operand of .* is an object of the member's class or of one derived from it, that of ->* a pointer to such an object ([expr.mptr.oper] 2, 3); two pointers to members compare, and are the branches of a conditional, where their members' types are alike and one class is the other's base ([expr.type] 4, [expr.eq] 4)
+// factorio: none; until 2026-12-29 kpp built `data->*x` of a void* and `(&number)->*x`, silently: whatever stood there
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:31: error: the left operand of ->* is a void*: it takes a pointer to an object of Point or of a class derived from it ([expr.mptr.oper] 3)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:32: error: the left operand of .* is a int32: it takes an object of Point or of a class derived from it ([expr.mptr.oper] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:33: error: the left operand of .* is a Point*: it takes an object of Point or of a class derived from it ([expr.mptr.oper] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:34: error: the left operand of ->* is a Point: it takes a pointer to an object of Point or of a class derived from it ([expr.mptr.oper] 3)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:35: error: the left operand of .* is a Other: it takes an object of Point or of a class derived from it ([expr.mptr.oper] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:36: error: the left operand of .* is a Point: it takes an object of Far or of a class derived from it ([expr.mptr.oper] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:37: error: the left operand of ->* is a int32*: it takes a pointer to an object of Point or of a class derived from it ([expr.mptr.oper] 3)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:38: error: no built-in == takes int32 Point::* and float Other::*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:39: error: no built-in != takes float Other::* and int32 Point::*: C++'s != compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: member_pointer_used_on_what_holds_no_such_member_is_error.kpp:40: error: the branches of ?: (int32 Point::* and float Other::*) have no common type: two pointers to members have one where the members' types are alike and one class is the other's base ([expr.type] 4)
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+struct Far : public Point
+{
+  i32 z;
+};
+struct Other
+{
+  f32 x;
+};
+i32 members(void* data, Point point, Point* pointer, Far far, Other other, i32 number)
+{
+  i32 Point::* x = &Point::x;
+  i32 Far::* z = &Far::z;
+  f32 Other::* o = &Other::x;
+  i32 all = data->*x;
+  all += number.*x;
+  all += pointer.*x;
+  all += point->*x;
+  all += other.*x;
+  all += point.*z;
+  all += (&number)->*x;
+  all += x == o;
+  all += o != x;
+  auto chosen = number > 2 ? x : o;
+  return all + (x == z) + far.*x + far.*z + (&far)->*x + pointer->*x + (chosen != nullptr);
+}
+i32 main()
+{
+  Point point{1, 2};
+  return members(&point, point, &point, Far{}, Other{1.5f}, 5);
+}

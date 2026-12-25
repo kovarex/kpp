@@ -2649,6 +2649,8 @@
     // 0, as the import makes a constant of such a macro, for C++ reads the macro's literal where it is written: X11's
     // `#define None 0L` (`context != None`), OpenXR's XR_NULL_HANDLE, which is `0` outside C++.
     bool nullPointerConstant(Expr* e);
+    // Whether operand, of type t, is a value and names no object, so that it has no address for & to take.
+    bool addressOfValue(Expr* operand, const Ty* t);
     // Whether e is a name that a function and a variable claim, two top-level entities of one name (the program's error,
     // GlobalScope::topLevelClashes): the walk took one of them, so an operator's error on it would only follow from that
     // error (tests/clashes: `total + measure` in b.kpp, whose `int measure` is a.kpp's `int measure()` too).

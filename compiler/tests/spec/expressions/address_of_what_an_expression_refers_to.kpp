@@ -1,0 +1,39 @@
+// spec: & takes the address of any lvalue ([expr.unary.op] 3): what a call, a cast, a conditional, a comma, ++ before its operand or an assignment gives by reference, a dereferenced pointer, an element, a member, a literal text, `this`; the pointer names that object
+// factorio: none
+extern "C" i32 printf(const char* format, ...);
+struct Point
+{
+  i32 x;
+  i32 y;
+  Point* self() { return &this; }
+  i32* second() { return &this.y; }
+};
+i32 shared = 1;
+i32& named() { return shared; }
+template<i32& Given> i32* given() { return &Given; }
+template<typename T> T* reached(T& value) { return &(value); }
+i32 main()
+{
+  i32 a = 1, b = 2;
+  i32 list[3] = {1, 2, 3};
+  Point point{1, 2};
+  Point* pointer = &point;
+  const bool first = a < b;
+  *&named() += 1;
+  *&++a += 10;
+  *&(a += 1) += 10;
+  *&(b = 5) += 1;
+  *&(first ? a : b) += 100;
+  *&(a, b) += 100;
+  *&static_cast<i32&>(b) += 1000;
+  *&list[1] += 5;
+  *&*(list + 2) += 6;
+  *&pointer->x += 7;
+  *&point.y += 8;
+  *given<shared>() += 20;
+  *reached(shared) += 300;
+  printf("%d %d %d\n", a, b, shared);
+  printf("%d %d %d %d %d\n", list[0], list[1], list[2], point.x, point.y);
+  printf("%d %d %s\n", point.self() == &point, point.second() == &point.y, *&"text");
+  return 0;
+}

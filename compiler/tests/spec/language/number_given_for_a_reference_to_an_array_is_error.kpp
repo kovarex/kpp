@@ -1,0 +1,45 @@
+// spec: a reference to an array binds an array of its type and length, or braces ([dcl.init.ref] 5): no number, address, nullptr or longer array becomes one, given to a function, a member function or a constructor
+// factorio: none; until 2026-12-29 kpp built most of them, silently: `sum(5)` of a `const i32 (&)[3]` bound the 5's temporary and read past it
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:33: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:34: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:35: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (bool): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:36: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (char): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:37: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (float): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:38: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (const int32*): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:39: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (nullptr_t): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:40: error: the argument for list of sum (const int32[3]&) is bound to an object of another type (int32[2]): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:41: error: the argument for list of sumOfThree (const int32[3]&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:42: error: the argument for list of sumOfEnding (int32[3]&&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:43: error: no constructor of Taker takes (int32&) (its members would take them in order, as a struct's do beside its constructors: a class's do not, design.md 30)
+// error: number_given_for_a_reference_to_an_array_is_error.kpp:44: error: the argument for list of take (const int32[2]&) is bound to an object of another type (int32): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+using Three = i32[3];
+i32 sum(const i32 (&list)[3]) { return list[0] + list[1] + list[2]; }
+i32 sumOfThree(const Three& list) { return list[0]; }
+i32 sumOfEnding(i32 (&&list)[3]) { return list[0]; }
+class Taker
+{
+public:
+  Taker(const i32 (&list)[2]) : first(list[0]) {}
+  i32 take(const i32 (&list)[2]) const { return this.first + list[1]; }
+  i32 first;
+};
+i32 main()
+{
+  i32 number = 3;
+  const i32* pointer = &number;
+  i32 two[2] = {1, 2};
+  i32 three[3] = {1, 2, 3};
+  i32 all = sum(three) + sum({1, 2}) + sum({5});
+  all += sum(number);
+  all += sum(5);
+  all += sum(true);
+  all += sum('a');
+  all += sum(1.5f);
+  all += sum(pointer);
+  all += sum(nullptr);
+  all += sum(two);
+  all += sumOfThree(number);
+  all += sumOfEnding(number);
+  const Taker taker(number);
+  return all + taker.take(number);
+}
