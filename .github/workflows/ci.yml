@@ -383,6 +383,14 @@ jobs:
         shell: cmd
         run: python -X utf8 compiler\tsan\test.py --clang "%KPP_CLANG%" --kpp compiler\build\kpp.exe --starts 10
 
+      # (run_tests has them for msvc: only here is windows-gnu's runtime beside a kpp)
+      - name: sanitized builds for windows-gnu
+        if: matrix.toolchain == 'windows-gnu'
+        shell: cmd
+        run: |
+          python -X utf8 compiler\tests\sanitize_thread_builds.py compiler\build\kpp.exe windows-gnu "%KPP_CLANG%" || exit /b 1
+          python -X utf8 compiler\tests\profile_guided.py compiler\build\kpp.exe windows-gnu "%KPP_CLANG%"
+
       - name: spec's sanitize_thread snippets, debug
         if: matrix.toolchain == 'windows-gnu'
         shell: cmd

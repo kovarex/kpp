@@ -277,8 +277,13 @@ std::string linkFlags(const Options& options, bool wideEntry)
   }
   for (const std::string& symbol : options.keepSymbols)
     flags += " -Wl,/INCLUDE:" + symbol;
+  // (a copy as a linker option: clang's driver, asked for link.exe's arguments before the copies are made, refuses a file that is
+  // not there, as it does one whose path has a letter outside ASCII)
   for (const std::string& lib : options.libs)
-    flags += " \"" + linkedLibrary(options, lib) + "\"";
+  {
+    const std::string linked = linkedLibrary(options, lib);
+    flags += (linked != lib ? " -Xlinker \"" : " \"") + linked + "\"";
+  }
   if (options.sanitizeThread) // (as above)
     flags += " -Wl,/IGNORE:4217";
   return flags;

@@ -71,6 +71,8 @@ Add 'cppinput' (PsCheck 'tests\cppinput.ps1') -seconds 30
 Add 'lto' (PsCheck 'tests\lto.ps1') -seconds 8
 Add 'profile guided' @('python', '-I', 'tests\profile_guided.py', $kpp) -seconds 25
 Add 'profile guided windows-gnu' @('python', '-I', 'tests\profile_guided.py', $kpp, 'windows-gnu', '..\build\llvm-mingw\llvm-mingw-20250114-ucrt-x86_64\bin\clang.exe') -seconds 25 -fullOnly $true
+# --sanitize thread for Windows: the paths a build takes, what its two compiles of a module say and leave.
+Add 'sanitize thread builds' @('python', '-I', 'tests\sanitize_thread_builds.py', $kpp) -seconds 15
 Add 'sections' (PsCheck 'tests\sections.ps1') -seconds 2
 Add 'debug info' (PsCheck 'tests\debuginfo.ps1') -seconds 8
 Add 'natvis' (PsCheck 'tests\natvis.ps1') -seconds 2

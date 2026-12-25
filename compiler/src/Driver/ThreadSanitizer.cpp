@@ -133,29 +133,35 @@ std::string linkedLibrary(const Options& options, const std::string& library)
 
 std::string libraryCopiesCommand(const Options& options)
 {
-  // (a file: cmd takes no line that names every library of a large program)
-  const bool cmd = hostTarget().windows();
-  std::string tool, script = cmd ? "@echo off\r\n" : "set -e\n";
-  for (const std::string& library : options.libs)
-    if (isRenamed(options, library))
+  // Each library's arguments are a file of their own, which llvm-objcopy reads as UTF-8, and one loop runs them all: cmd takes
+  // no line that names every library of a large program, and reads a script in the console's code page.
+  std::vector<std::pair<std::string, std::string>> files; // (path, text)
+  std::string tool, numbers;
+  for (size_t i = 0; i < options.libs.size(); ++i)
+  {
+    const std::string& library = options.libs[i];
+    if (!isRenamed(options, library) || std::find(options.libs.begin(), options.libs.begin() + i, library) != options.libs.begin() + i)
+      continue;
+    if (tool.empty() && (tool = llvmTool("llvm-objcopy").string()).empty())
     {
-      if (tool.empty() && (tool = llvmTool("llvm-objcopy").string()).empty())
-      {
-        fprintf(stderr, "error: --sanitize thread for Windows links copies of the program's C libraries, made by llvm-objcopy, which is neither "
-                        "beside %s nor on PATH\n", clangPath().c_str());
-        codegenExit = 1;
-        return "";
-      }
-      // (without debug information, whose PDB the linker would look for beside the copy)
-      const bool isVisualCpp = std::filesystem::path(library).filename() == "libcpmt.lib";
-      script += "\"" + tool + "\" " + (isVisualCpp ? "--strip-debug " : "") + "\"--redefine-syms=" + options.exe + ".tsan.names\" \"" +
-                library + "\" \"" + linkedLibrary(options, library) + "\"" + (cmd ? " || exit /b 1\r\n" : "\n");
+      fprintf(stderr, "error: --sanitize thread for Windows links copies of the program's C libraries, made by llvm-objcopy, which is neither "
+                      "beside %s nor on PATH\n", clangPath().c_str());
+      codegenExit = 1;
+      return "";
     }
+    // (without debug information, whose PDB the linker would look for beside the copy)
+    const bool isVisualCpp = std::filesystem::path(library).filename() == "libcpmt.lib";
+    std::string arguments;
+    for (const std::string& argument : {"--redefine-syms=" + options.exe + ".tsan.names", library, linkedLibrary(options, library)})
+    {
+      const std::u8string text = std::filesystem::path(argument).u8string();
+      arguments.append("\"").append(text.begin(), text.end()).append("\"\n");
+    }
+    files.emplace_back(options.exe + ".tsan" + std::to_string(i) + ".rsp", (isVisualCpp ? "--strip-debug\n" : "") + arguments);
+    numbers += (numbers.empty() ? "" : " ") + std::to_string(i);
+  }
   if (tool.empty())
     return "";
-  if (cmd)
-    for (size_t at = script.find('%'); at != std::string::npos; at = script.find('%', at + 2))
-      script.insert(at, 1, '%');
   std::string names;
   auto rename = [&](std::string_view name, std::string_view wrapper)
   {
@@ -168,11 +174,11 @@ std::string libraryCopiesCommand(const Options& options)
     rename(name, name);
   for (std::string_view name : {"_aligned_free", "free", "realloc"})
     rename(name, std::string(name) + "OfC");
-  const std::string file = options.exe + (cmd ? ".tsan.cmd" : ".tsan.sh");
-  for (const auto& [path, text] : {std::pair(options.exe + ".tsan.names", &names), std::pair(file, &script)})
+  files.emplace_back(options.exe + ".tsan.names", names);
+  for (const auto& [path, text] : files)
   {
     FILE* out = host::openFile(path, "wb");
-    const bool written = out && fwrite(text->data(), 1, text->size(), out) == text->size();
+    const bool written = out && fwrite(text.data(), 1, text.size(), out) == text.size();
     if (!out || fclose(out) != 0 || !written)
     {
       fprintf(stderr, "error: cannot write %s\n", path.c_str());
@@ -180,7 +186,10 @@ std::string libraryCopiesCommand(const Options& options)
       return "";
     }
   }
-  return (cmd ? "call \"" : "sh \"") + file + "\" && ";
+  // (cmd's variable is `?`, which no path has)
+  if (hostTarget().windows())
+    return "(for %? in (" + numbers + ") do @\"" + tool + "\" \"@" + options.exe + ".tsan%?.rsp\" || exit 1) && ";
+  return "for i in " + numbers + "; do \"" + tool + "\" \"@" + options.exe + ".tsan$i.rsp\" || exit 1; done && ";
 }
 
 // Visual C++'s static C++ library, found where clang's link looks for it: it leaves that to LIB where that is set.

@@ -110,7 +110,7 @@ kpp game release --profile-use counts         # the program optimized for these 
 - In a project the two options go on the command line, D and P relative to where it is typed; a build.kpp may name a
   profile that is kept (`argument("--profile-use")`, `argument("game.profdata")`, relative to the project).
 
-tests/profile_guided.py builds a program both ways, on Windows for both toolchains, and runs it.
+tests/profile_guided.py builds a program both ways, on Windows for both toolchains and with `--sanitize thread` too, and runs it.
 
 **The compile server.** `--server` anywhere on the line makes kpp a client. The server is keyed by kpp's version,
 commit and path, the working directory and the argument list, so every distinct argument list has its own server,
@@ -296,7 +296,9 @@ not by an LLVM pass), so kpp has its own.
 - How kpp builds for it: clang's driver refuses the sanitizer for Windows, so the modules'
   compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`. The calls the pass adds in a handler or a cleanup lack the "funclet" operand
   bundle, without which LLVM cuts the code there, so a module that has any is compiled in two steps: clang instruments
-  it into IR, kpp adds the bundles (`instrumentFunclets`), and clang compiles that without the pass. A function an
+  it into IR, kpp adds the bundles (`instrumentFunclets`), and clang compiles that without the pass and without the flags of
+  `--profile-generate` or `--profile-use`, which the first step has done with. tests/sanitize_thread_builds.py checks what such
+  builds say and leave, and the paths they take. A function an
   exception leaves does not call `__tsan_func_exit`, so a `try` notes the depth of the runtime's call stack and its
   handler goes back to it (`__kpp_tsan_depth`, `__kpp_tsan_unwind_to`), and so does a call of a C function, which may
   catch the exception or `longjmp` over kpp's functions. A destructor an exception runs is before that: a report's stack
@@ -1921,7 +1923,8 @@ game's source.
   above), a job for each toolchain's runtime: what its reports say, the functions it wraps, `TSAN_OPTIONS`, and the
   spec's sanitize_thread snippets in debug and `--release`, 10 runs of each. The windows-gnu job also runs those snippets
   as the spec does in debug (`compiler\tests\spec.cmd --no-doc --filter sanitize_thread --target windows-gnu`), as the
-  spec's jobs build windows-gnu with `--release` alone. The gate leaves both out.
+  spec's jobs build windows-gnu with `--release` alone, and tests/sanitize_thread_builds.py and tests/profile_guided.py
+  with its runtime. The gate leaves all of it out, but for the two scripts with msvc's.
 - **differential:** compiler/tests/differential/run.py, in debug and `--release`, 2 shards each: the comparison
   programs and random program generators, each built by kpp and as C++ by clang++ (MSVC's target, and llvm-mingw's
   where the two C++ builds may differ), their outputs compared. A difference not in pending.txt fails, and so does a
