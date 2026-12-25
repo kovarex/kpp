@@ -408,15 +408,14 @@ auto codegen::Emitter::closureFieldsStand(const Ty* t, const ClosureInfo& laidOu
   if (!c || !c->lambda)
     return false;
   ClosureInfo now;
-  size_t errorsBefore = errors.size(), hiddenBefore = hiddenErrors;
+  const ErrorsSoFar before = errorsSoFar();
   try
   {
     closureFields(c->lambda, t, now);
   }
   catch (Unsupported&)
   {
-    errors.resize(errorsBefore); // (not this build's error: codegen in full reports it where the closure is laid out)
-    hiddenErrors = hiddenBefore;
+    takeErrorsBack(before); // (not this build's error: codegen in full reports it where the closure is laid out)
     return false;
   }
   return now.captured == laidOut.captured && now.byRef == laidOut.byRef && now.bindings == laidOut.bindings &&

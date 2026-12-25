@@ -1,0 +1,187 @@
+// spec: a program with two errors, one in an instance of a template that another instance asks for and one in another file, is built once both are corrected, also in a debug build for Windows, where what describes the library's classes to the debugger records errors and takes them back
+//--- step: a program without an error
+i32 main()
+{
+  std::println("", counted(), " ", other());
+  return 0;
+}
+// expect: 5 7
+//--- file: items.kpp
+struct Reading
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Note
+{
+  i32 value = 4;
+};
+template<typename T>
+i32 levelOf(const T& t)
+{
+  return t.level();
+}
+template<typename T>
+i32 aboveLevelOf(const T& t)
+{
+  return levelOf(t) + 1;
+}
+//--- file: user.kpp
+template<typename N>
+i32 countedFrom(N n)
+{
+  return aboveLevelOf(Reading()) + i32(n);
+}
+i32 counted() { return countedFrom(1); }
+//--- file: other.kpp
+i32 other() { return 7; }
+//--- step: an argument without the member that the inner template reads
+i32 main()
+{
+  std::println("", counted(), " ", other());
+  return 0;
+}
+// error: items.kpp:14: error: Note has no member 'level' (in T = Note)
+//--- file: items.kpp
+struct Reading
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Note
+{
+  i32 value = 4;
+};
+template<typename T>
+i32 levelOf(const T& t)
+{
+  return t.level();
+}
+template<typename T>
+i32 aboveLevelOf(const T& t)
+{
+  return levelOf(t) + 1;
+}
+//--- file: user.kpp
+template<typename N>
+i32 countedFrom(N n)
+{
+  return aboveLevelOf(Note()) + i32(n);
+}
+i32 counted() { return countedFrom(1); }
+//--- file: other.kpp
+i32 other() { return 7; }
+//--- step: that one corrected, and a name that nothing declares in another file
+i32 main()
+{
+  std::println("", counted(), " ", other());
+  return 0;
+}
+// error: other.kpp:1: error: 'missingName' is not declared
+//--- file: items.kpp
+struct Reading
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Note
+{
+  i32 value = 4;
+};
+template<typename T>
+i32 levelOf(const T& t)
+{
+  return t.level();
+}
+template<typename T>
+i32 aboveLevelOf(const T& t)
+{
+  return levelOf(t) + 1;
+}
+//--- file: user.kpp
+template<typename N>
+i32 countedFrom(N n)
+{
+  return aboveLevelOf(Reading()) + i32(n);
+}
+i32 counted() { return countedFrom(1); }
+//--- file: other.kpp
+i32 other() { return missingName; }
+//--- step: both errors
+i32 main()
+{
+  std::println("", counted(), " ", other());
+  return 0;
+}
+// error: items.kpp:14: error: Note has no member 'level' (in T = Note)
+// error: other.kpp:1: error: 'missingName' is not declared
+//--- file: items.kpp
+struct Reading
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Note
+{
+  i32 value = 4;
+};
+template<typename T>
+i32 levelOf(const T& t)
+{
+  return t.level();
+}
+template<typename T>
+i32 aboveLevelOf(const T& t)
+{
+  return levelOf(t) + 1;
+}
+//--- file: user.kpp
+template<typename N>
+i32 countedFrom(N n)
+{
+  return aboveLevelOf(Note()) + i32(n);
+}
+i32 counted() { return countedFrom(1); }
+//--- file: other.kpp
+i32 other() { return missingName; }
+//--- step: both corrected, and neither template is used
+i32 main()
+{
+  std::println("", counted(), " ", other());
+  return 0;
+}
+// expect: 7 7
+//--- file: items.kpp
+struct Reading
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Note
+{
+  i32 value = 4;
+};
+template<typename T>
+i32 levelOf(const T& t)
+{
+  return t.level();
+}
+template<typename T>
+i32 aboveLevelOf(const T& t)
+{
+  return levelOf(t) + 1;
+}
+//--- file: user.kpp
+template<typename N>
+i32 countedFrom(N n)
+{
+  return 6 + i32(n);
+}
+i32 counted() { return countedFrom(1); }
+//--- file: other.kpp
+i32 other() { return 7; }

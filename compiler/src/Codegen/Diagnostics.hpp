@@ -71,6 +71,23 @@
     [[noreturn]] void fail(Node* at, const std::string& message, bool shown = true);
     // A failure noted as fail's, after which the function is emitted on: what else it holds and names is checked too.
     void failAndGoOn(Node* at, const std::string& message, bool shown = true);
+    // The errors recorded so far with the marks that they left (error), for takeErrorsBack: it forgets those recorded since, where
+    // what failed is no part of what is being emitted (a member function's description for the debugger, a request's declaration,
+    // a constant's value tried anew). Until 2026-12-25 several of these places took the message back and left the marks: the
+    // function being emitted, or the last one before, counted as one with an error. A debug build for Windows had such a one in
+    // every program that writes with std::println (std::IoStream has its base std::Ios twice, whose one offset the description of
+    // its member functions asked for), so that a compile server wrote all code again once a mistake was corrected (spec
+    // kpp/server_program_whose_two_errors_go_one_after_the_other_is_built).
+    struct ErrorsSoFar
+    {
+      size_t errors = 0, hidden = 0, erroring = 0, erroringInstances = 0, shownInstances = 0, layoutErrors = 0;
+      bool unattributed = false;
+    };
+    ErrorsSoFar errorsSoFar() const
+    {
+      return {errors.size(), hiddenErrors, erroring.size(), erroringInstances.size(), shownInstances.size(), layoutErrors.size(), unattributedErrors};
+    }
+    void takeErrorsBack(const ErrorsSoFar& before);
     // Whether node at is an expression that holds an error the checker reported: one at a token from
     // its first to its last (its subtree's), in the file being emitted. Only an expression (a call,
     // an argument, a conversion): a failure on a declaration (a local array whose length the checker

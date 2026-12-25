@@ -137,6 +137,22 @@ auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) ->
   throw Unsupported{};
 }
 
+auto codegen::Emitter::takeErrorsBack(const ErrorsSoFar& before) -> void
+{
+  errors.resize(std::min(errors.size(), before.errors));
+  hiddenErrors = before.hidden;
+  unattributedErrors = before.unattributed;
+  // (each of these has the function being emitted once, however many of its errors there are: one made since is its first)
+  if (erroring.size() != before.erroring)
+    erroring.erase(owner);
+  if (erroringInstances.size() != before.erroringInstances)
+    erroringInstances.erase(owner);
+  if (shownInstances.size() != before.shownInstances)
+    shownInstances.erase(owner);
+  if (layoutErrors.size() != before.layoutErrors)
+    layoutErrors.erase(owner);
+}
+
 auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool shown) -> void
 {
   std::string where;

@@ -845,8 +845,8 @@ auto codegen::Emitter::preEvaluateNamed(const ConstValue& data, Node* at) -> voi
     // it recorded an error (its definition under the lock evaluates it again and reports it, as before).
     PreEvaluated pre;
     pre.captured = true;
-    size_t errorsBefore = errors.size(), hiddenBefore = hiddenErrors;
-    bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
+    const ErrorsSoFar before = errorsSoFar();
+    bool shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
     std::string failureBefore = lastFailure;
     uint32_t tempBefore = temp;
     size_t fnBefore = fn.size(), allocasBefore = allocas.size();
@@ -882,11 +882,9 @@ auto codegen::Emitter::preEvaluateNamed(const ConstValue& data, Node* at) -> voi
     lastFailure = std::move(failureBefore);
     lastFailureShown = shownBefore;
     lastFailureAsked = askedBefore;
-    if (failed || errors.size() != errorsBefore || hiddenErrors != hiddenBefore || !(pre.value || pre.evaluated))
+    if (failed || errors.size() != before.errors || hiddenErrors != before.hidden || !(pre.value || pre.evaluated))
     {
-      errors.resize(errorsBefore);
-      hiddenErrors = hiddenBefore;
-      unattributedErrors = unattributedBefore;
+      takeErrorsBack(before);
       continue;
     }
     PreEvaluated& kept = namedPre.emplace(key, std::move(pre)).first->second;

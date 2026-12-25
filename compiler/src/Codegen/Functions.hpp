@@ -104,8 +104,8 @@
     template<typename F>
     bool withoutFailing(F&& f)
     {
-      size_t errorsBefore = errors.size(), erroringBefore = erroring.size(), erroringInstancesBefore = erroringInstances.size();
-      bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
+      const ErrorsSoFar before = errorsSoFar();
+      bool shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
       std::string failureBefore = lastFailure;
       try
       {
@@ -114,12 +114,7 @@
       }
       catch (Unsupported&)
       {
-        errors.resize(errorsBefore);
-        if (erroring.size() != erroringBefore)
-          erroring.erase(owner);
-        if (erroringInstances.size() != erroringInstancesBefore)
-          erroringInstances.erase(owner);
-        unattributedErrors = unattributedBefore;
+        takeErrorsBack(before);
         lastFailure = std::move(failureBefore);
         lastFailureShown = shownBefore;
         lastFailureAsked = askedBefore;

@@ -3260,8 +3260,8 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   if (comdat.empty() || kept.empty())
     return false;
   auto lock = e.sharedLock();
-  size_t entriesBefore = sh.decls.entries.size(), errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size();
-  size_t hiddenBefore = e.hiddenErrors;
+  size_t entriesBefore = sh.decls.entries.size(), inlinedBefore = e.inlinedNow.size();
+  const Emitter::ErrorsSoFar before = e.errorsSoFar();
   std::vector<Shared::GlobalInit> wanted;
   Restore<std::vector<Shared::GlobalInit>*> wantedRestore(e.constructorsWanted);
   e.constructorsWanted = &wanted;
@@ -3297,7 +3297,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
         lines.push_back(rest.substr(0, end));
         rest.remove_prefix(end);
       }
-    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore &&
+    if (again == name && lines.size() == 2 && e.errors.size() == before.errors && e.hiddenErrors == before.hidden &&
         (wanted.empty() || (wanted.size() == 1 && wanted[0].build == Shared::GlobalBuild::ExitOnly)))
     {
       size_t definition = lines[0] == comdat ? 1 : lines[1] == comdat ? 0 : SIZE_MAX;
@@ -3314,8 +3314,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   {
   }
   sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
-  e.errors.resize(std::min(e.errors.size(), errorsBefore));
-  e.hiddenErrors = hiddenBefore;
+  e.takeErrorsBack(before);
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
   sh.globals[v] = name;
@@ -3427,7 +3426,8 @@ static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
     return false;
   Emitter::PreEvaluated pre;
   bool constant = false;
-  size_t errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size(), hiddenBefore = e.hiddenErrors;
+  size_t inlinedBefore = e.inlinedNow.size();
+  const Emitter::ErrorsSoFar before = e.errorsSoFar();
   try
   {
     const bool eachThread = g.perThread && e.needsDestruction(g.t, g.at);
@@ -3441,8 +3441,7 @@ static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
   {
     pre = Emitter::PreEvaluated{};
   }
-  e.errors.resize(std::min(e.errors.size(), errorsBefore));
-  e.hiddenErrors = hiddenBefore;
+  e.takeErrorsBack(before);
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
   if (instance)
@@ -7846,7 +7845,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       VariableDecl* source = taken->second.source;
       std::vector<std::pair<Decl*, const Ty*>> args = taken->second.args;
-      size_t errorsBefore = e.errors.size(), hiddenBefore = e.hiddenErrors, inlinedBefore = e.inlinedNow.size();
+      size_t inlinedBefore = e.inlinedNow.size();
+      const Emitter::ErrorsSoFar before = e.errorsSoFar();
       bool layoutFailed = false;
       std::string line;
       try
@@ -7860,9 +7860,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         line.clear();
       }
-      bool failed = e.errors.size() != errorsBefore || e.hiddenErrors != hiddenBefore;
-      e.errors.resize(std::min(e.errors.size(), errorsBefore));
-      e.hiddenErrors = hiddenBefore;
+      bool failed = e.errors.size() != before.errors || e.hiddenErrors != before.hidden;
+      e.takeErrorsBack(before);
       if (e.inlinedNow.size() > inlinedBefore)
         e.inlinedNow.resize(inlinedBefore);
       if (line.empty() || failed)

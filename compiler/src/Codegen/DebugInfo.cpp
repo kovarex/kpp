@@ -568,14 +568,14 @@ auto codegen::Emitter::debugMethod(const Ty* cls, ClassDecl* c, FunctionDecl* m,
 {
   // (A class whose layout or vtable fails here is no member function the debugger gets: not the
   // build's error, which only debug information asked for.)
-  size_t errorsBefore = errors.size();
+  const ErrorsSoFar before = errorsSoFar();
   try
   {
     return debugMethodText(cls, c, m, index, args, definition);
   }
   catch (Unsupported&)
   {
-    errors.resize(errorsBefore);
+    takeErrorsBack(before);
     return {};
   }
 }
