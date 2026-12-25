@@ -6331,9 +6331,12 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         given.push_back(e);
     // A pattern of more arguments than the instance has, but for a pack at its end, matches none and deduces nothing
     // ([temp.deduct.type] 9): `read(const TT<T, T>&)` takes no Box<i32>, though `TT<i32, i32>` is one where TT is Box
-    // (appliedTemplate). Nor does the instance of a template that TT does not take.
+    // (appliedTemplate). Nor does the instance of a template that TT does not take, or a class that is no template's instance,
+    // one nested in an instance neither. (Until 2026-12-25 `template<typename...> class C` took such a class with no
+    // arguments: `Arguments<Plain>` was the partial specialization `Arguments<C<Us...>>`, silently.)
     const Ty* last = pattern->args[pattern->args.size() - 1];
-    if (bool more = false; pattern->args.size() > given.size() + (isPackParam(last) || packUnderReferenceOrPointer(last) ? 1 : 0) ||
+    if (bool more = false; a->decl->templateParams.empty() ||
+                           pattern->args.size() > given.size() + (isPackParam(last) || packUnderReferenceOrPointer(last) ? 1 : 0) ||
                            !templateFits(asked, a->decl, &more) || more)
     {
       out.failed = true;
