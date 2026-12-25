@@ -193,6 +193,38 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 - The runtime exports its interface, so link.exe wrote an import library beside each program: kpp passes `/NOIMPLIB` as for ASan.
 - clang evaluates a call's arguments from the last to the first for msvc: two C tests relied on the other order.
 
+## What it costs (step 8)
+
+Windows 10, 32 hardware threads, windows-gnu, clang 19.1.7, `kpp --target windows-gnu [--release] [--sanitize thread]`.
+Medians of 7 interleaved runs under the machine's timing lock, `TSAN_OPTIONS=atexit_sleep_ms=0`; the peaks are the
+process's working set and its job object's commit. Spread of the times: under 10%.
+
+| Program | Debug: time, working set, commit | with the detector | Release | with the detector |
+|---|---|---|---|---|
+| `programs/kpplex` over `compiler/src` and `compiler/third_party` (464 files, 16 MB) | 0.127 s, 61 MB, 66 MB | 0.463 s, 201 MB, 296 MB | 0.059 s, 61 MB, 66 MB | 0.345 s, 201 MB, 296 MB |
+| `compiler/tsan/tests/single_thread.kpp` | 0.026 s, 13 MB, 14 MB | 0.116 s, 58 MB, 142 MB | 0.011 s, 12 MB, 14 MB | 0.098 s, 64 MB, 142 MB |
+| 2,560 short threads, up to 128 at once, then 1,000 more one by one | 0.118 s, 6 MB, 5 MB | 0.306 s, 39 MB, 341 MB | 0.080 s, 5 MB, 4 MB | 0.207 s, 33 MB, 355 MB |
+
+- KPP-Factorio's tests (`factorio-test --jobs 12`, 10,577 tests, debug, 2 runs each): 66 and 64 s plain, 399 and 397 s with the
+  detector; peak commit of all workers together 7.5 and 57 GB.
+- So a program takes 2.6 to 9 times its time, and a larger one 4.5 to 8 times its commit; a small one's is mostly the 88 MB every process
+  has (the empty program of step 3) and its threads' stacks and states.
+- Not compared with Linux's TSan: there is no Linux run.
+- **The game's false reports are not only the two functions of step 7**: with those suppressed, the first run failed 2 tests and
+  the second none, each with 2 reports: `SystemUtil::logRAMInfo` (COM) and `trio::TrioParse`, both reading a block where kpp
+  code had freed one. **trio's is a read of `errno`** (trio.kpp:1475), which is in a block the C library allocates for each thread, so any
+  kpp program can meet this one; clearing that block's shadow when a thread starts should end it (not tried; step 9).
+
+## Shipping it (step 8)
+
+- kpp looks for `lib\clang\19\lib\windows\libkpp_tsan-x86_64.a` or `kpp_tsan-x86_64.lib` beside itself. A library built by clang 22.1.3 links
+  and reports with Visual Studio 2022's clang 19.1.5 too.
+- Checked with the packaged zip, unpacked to a path with spaces, PATH cut to Windows' own directories and no Visual Studio, `INCLUDE`,
+  `LIB` or `ProgramFiles` variable set (`--toolchain msvc` then says that no Visual Studio is installed): a debug, a release and a project
+  build report their race with functions and lines. **Not proven: a machine that has no Visual Studio or Windows SDK files at all.**
+- `--via-cpp` is refused beside it, so CI's via-cpp run has the snippets in `via-cpp-known-failures.txt`.
+- CI's changes (the artifact `kpp` with two files, the windows-gnu spec's build of the runtime, `package`) have not run.
+
 ## kpp makes it easier than C++
 
 - Locks, condition variables and threads of the standard library go through `stdlib/platform/PlatformWindows.kpp`.
@@ -210,7 +242,7 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
 
 ## Not checked
 
-- Speed and memory of a real program against its plain build (step 3 has three small ones, step 7 the game's test time).
+- Windows 11, and any machine but this one.
 
 ## Sources
 

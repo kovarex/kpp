@@ -19,7 +19,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | 5 | [Heap](steps/05-heap.md) | 4 | done for windows-gnu on Windows 10 |
 | 6 | [Exceptions](steps/06-exceptions.md) | 4 | done for windows-gnu on Windows 10 |
 | 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | done for windows-gnu on Windows 10; not compared with a Linux run |
-| 8 | [Ship it](steps/08-ship.md) | 7 | partly done: the runtime builds for msvc and passes the same snippets (item 3); items 1, 2 and 4 to 6 are left |
+| 8 | [Ship it](steps/08-ship.md) | 7 | built with the recommended name, which kovarex has not decided (item 1, below); CI and a machine without Visual Studio have not run it |
 | 9 | [Wider coverage](steps/09-wider-coverage.md) | 8 | not started |
 
 **Milestone 1** (steps 1 to 5): `sanitize_thread_data_race_is_reported.kpp` reports its race on Windows, and
@@ -41,7 +41,15 @@ steps 2 and 3, so a dead end shows early.
 
 | Decision | Recommendation | Decided |
 |---|---|---|
-| Does a partial detector go by `--sanitize thread`? `docs/design.md` says Linux only, and that a sanitizer kpp cannot give is an error | Yes, with its limits documented; needs kovarex's agreement before step 8 | |
+| Does a partial detector go by `--sanitize thread`? A sanitizer kpp cannot give for a target is an error (`docs/design.md`), and this one sees less than Linux's | Yes, with its limits documented | **undecided, kovarex's**. Built as recommended; also among `docs/design.md`'s open questions. Another answer changes the lines listed below |
 | Vendor TSan's sources, or download them when building a release? | Vendor, as rpmalloc and TPDE are | vendored: compiler/third_party/tsan |
-| Which toolchain first? | windows-gnu, the bundled default; msvc in step 8 | |
+| Which toolchain first? | windows-gnu, the bundled default; msvc in step 8 | as recommended |
 | Do step 0 first? | Yes, if a Linux machine or WSL is at hand: it shows how many races there are to find | |
+
+What depends on the answer to the first:
+- `docs/build.md`, "Sanitizers": "for Linux and Windows x86-64 (on Windows it sees less, below)", and the list "What it does not see".
+- `docs/design.md`, "Sanitizers and debug checks": `--sanitize thread` "Linux and Windows x86-64", the sentences on Windows'
+  ThreadSanitizer, and the open question "The name of Windows' race detector".
+- The help text of `--sanitize` (`compiler/src/Driver/Options.cpp`) and the refusal's text in `compiler/src/Driver/Compile.cpp`,
+  which `sanitize_thread_without_a_runtime_is_error.kpp` has too.
+- The `kpp:` line of the `sanitize_thread_*` snippets, their `target:` line and `docs/spec-status.md`, if the name changes.

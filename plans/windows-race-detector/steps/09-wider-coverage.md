@@ -11,3 +11,5 @@ Each item stands alone. Order them by the false reports the game gives.
 4. **An annotation for kpp code:** functions that say "this happens before that", for synchronization the runtime cannot
    see. They do nothing without the sanitizer.
 5. **Prebuilt libraries and system DLLs** stay out of reach. Document it, and use suppressions.
+6. **Blocks C code gets where kpp code freed one** (findings.md, "The heap" and "What it costs"): the false report the game meets
+   most. A thread's `errno` is the case any kpp program can meet.

@@ -252,7 +252,8 @@ not by an LLVM pass), so kpp has its own.
   - What caused the work of a thread kpp code did not start (a thread pool's): the thread is known from the first kpp
     function it runs, and nothing orders it after the code that gave it the work.
   - Heap blocks C code or a DLL gets. One that lies where kpp code freed a block can be reported as a use after that
-    free when kpp code reads it (`getaddrinfo`'s results, COM's strings): suppress the kpp function that reads it.
+    free when kpp code reads it (`getaddrinfo`'s results, a COM
+    object, a thread's `errno`): suppress the kpp function that reads it.
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
     itself: accesses there are not checked, and the program's end says how many there were.
 - Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit
