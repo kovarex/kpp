@@ -5,9 +5,10 @@
 // stderr: WARNING: ThreadSanitizer: data race (pid=
 extern "C" void* CreateEventW(void* attributes, int manual, int signalled, const wchar_t* name);
 extern "C" int SetEvent(void* event);
+extern "C" int ResetEvent(void* event);
 extern "C" u32 WaitForMultipleObjects(u32 count, void* const* handles, int all, u32 milliseconds);
 
-void* never = CreateEventW(nullptr, 1, 0, nullptr);
+void* reset = CreateEventW(nullptr, 1, 0, nullptr);
 void* set = CreateEventW(nullptr, 1, 0, nullptr);
 void* before = CreateEventW(nullptr, 1, 1, nullptr);
 std::Atomic<bool> done;
@@ -16,6 +17,7 @@ i32 value = 0;
 void work()
 {
   value = 1;
+  SetEvent(reset);
   SetEvent(set);
   done.store(true, std::MemoryOrder::relaxed);
 }
@@ -26,7 +28,9 @@ int main()
   while (!done.load(std::MemoryOrder::relaxed))
     std::thisThread::yield();
   void* handles[2] = {before, set};
-  release_assert(WaitForMultipleObjects(1, &never, 0, 1) == 258);
+  // (work has set both: a wait that wrongly ordered this thread after one of them would hide the race)
+  release_assert(ResetEvent(reset) != 0);
+  release_assert(WaitForMultipleObjects(1, &reset, 0, 1) == 258);
   release_assert(WaitForMultipleObjects(2, handles, 0, 1) == 0);
   ++value;
   thread.join();

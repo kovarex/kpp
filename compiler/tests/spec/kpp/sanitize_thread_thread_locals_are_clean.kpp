@@ -1,9 +1,11 @@
-// spec: under `--sanitize thread` each thread's own copy of a thread_local variable, which the system may put where an ended thread's was, and its destructor, which runs before the thread's end that a join waits for, have no report
+// spec: under `--sanitize thread` each thread's own copy of a thread_local variable, which the system puts where an ended thread's was (here with nothing that orders the two threads), and its destructor, which runs before the thread's end that a join waits for, have no report
 // target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 0
-std::Atomic<int> started;
 int destroyed = 0;
+std::Atomic<int> finished;
+std::Atomic<u64> lastPlace;
+std::Atomic<int> reused;
 
 class Local
 {
@@ -20,9 +22,17 @@ thread_local int plain[100];
 void work()
 {
   local.use();
+}
+
+// (relaxed: nothing here orders one thread after another for the detector)
+void workDetached()
+{
   for (int& value : plain)
     ++value;
-  started.fetchAdd(1, std::MemoryOrder::relaxed);
+  u64 place = u64(&plain[0]);
+  if (lastPlace.exchange(place, std::MemoryOrder::relaxed) == place)
+    reused.fetchAdd(1, std::MemoryOrder::relaxed);
+  finished.fetchAdd(1, std::MemoryOrder::relaxed);
 }
 
 int main()
@@ -32,5 +42,13 @@ int main()
     std::Thread thread(work);
     thread.join();
   }
-  return destroyed == 20 ? 0 : 1;
+  for (int i = 0; i < 20; ++i)
+  {
+    std::Thread(workDetached).detach();
+    while (finished.load(std::MemoryOrder::relaxed) <= i)
+      std::thisThread::yield();
+    std::thisThread::sleepFor(std::Milliseconds(20)); // the system ends it and has its memory back
+  }
+  // (without a place used twice the threads above show nothing)
+  return destroyed == 20 && reused.load() > 0 ? 0 : 1;
 }
