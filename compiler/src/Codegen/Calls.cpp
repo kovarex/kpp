@@ -1347,10 +1347,11 @@ auto codegen::Emitter::checkedCallOf(const AssertStmt* a) -> Node*
   return e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e)->operand : e;
 }
 
-// (at the call itself: a conversion of one of its arguments goes by the same node)
+// (at the call itself: a conversion of one of its arguments, or of what it returns, goes by the same node. One without arguments
+// has none to show: a call as any other)
 auto codegen::Emitter::isCheckedCall(Span<Expr*> callArgs, Node* at) const -> bool
 {
-  return at == checkedCall && callArgs.begin() == static_cast<CallExpr*>(checkedCall)->args.begin();
+  return !callArgs.empty() && at == checkedCall && callArgs.begin() == static_cast<CallExpr*>(checkedCall)->args.begin();
 }
 
 auto codegen::Emitter::keepCheckedArguments(const std::vector<std::pair<const Ty*, std::string>>& list, size_t leading, Node* at) -> void

@@ -11,7 +11,7 @@
 // error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:59: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
 // error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:60: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it (in A = int32, int32)
 // error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:47: error: no constructor of Holder takes (int32, int32) (in Derived::Derived<int32, int32>(int32, int32, int32), requested by main())
-// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:52: error: codegen does not support passing a class (From) where a scalar is expected yet (in byAConversionFunction<int32, From>(int32, From), requested by main())
+// error: unmarked_conversion_of_an_element_of_a_pack_is_error.kpp:52: error: copy-initialising int32 from From by its conversion operator, which converts only when marked implicit (design.md "Explicit by default"): int32(...) takes it (in A = int32, From)
 class Strict
 {
 public:

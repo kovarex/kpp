@@ -1,0 +1,48 @@
+// spec: an operand of a class is converted by the one conversion function that a built-in operator takes, those of enumerations among them: one that gives a scoped enumeration leaves the numbers' operators to the other, one that gives an unscoped enumeration is as good as one that gives a number, and `S::S0 < o` needs an o that is or becomes an S ([over.match.oper] 3.3, [over.built] 13, 15)
+// factorio: none; until 2026-12-29 `S::S0 < o` met a requirement for every o, silently, and `both + 1` was "no operator+ between NumberAndScoped and int32"
+extern "C" i32 printf(const char* format, ...);
+
+enum class S { S0, S1 };
+enum E { E0, E1, E2 };
+struct Number { implicit operator i32() const { return 1; } };
+struct NumberAndScoped { implicit operator i32() const { return 4; } implicit operator S() const { return S::S1; } };
+struct Scoped { implicit operator S() const { return S::S1; } };
+struct TwoScoped { implicit operator S() const { return S::S1; } implicit operator S&() const { static S s = S::S1; return s; } };
+struct Unscoped { implicit operator E() const { return E1; } };
+struct UnscopedAndNumber { implicit operator E() const { return E1; } implicit operator i64() const { return 7; } };
+
+template<typename T> concept Follows = requires(T o) { S::S0 < o; };
+template<typename T> concept Precedes = requires(T o) { o < S::S1; };
+template<typename T> concept Equals = requires(T o) { S::S1 == o; };
+template<typename T> concept Adds = requires(T o) { o + 1; };
+template<typename T> concept AddsItself = requires(T o) { o + o; };
+template<typename T> concept EqualsOne = requires(T o) { o == 1; };
+template<typename T> concept EqualsItself = requires(T o) { o == o; };
+template<typename T> concept EqualsUnscoped = requires(T o) { o == E1; };
+template<typename T> concept AddsUnscoped = requires(T o) { E1 + o; };
+template<typename T> concept AddsScoped = requires(T o) { S::S1 + o; };
+template<typename T> concept Switches = requires(T o) { o ? 1 : 2; };
+
+template<typename T> void line(const char* name)
+{
+  printf("%-18s %d%d%d %d%d%d%d %d%d%d %d\n", name, i32(Follows<T>), i32(Precedes<T>), i32(Equals<T>), i32(Adds<T>), i32(AddsItself<T>), i32(EqualsOne<T>), i32(EqualsItself<T>),
+         i32(EqualsUnscoped<T>), i32(AddsUnscoped<T>), i32(AddsScoped<T>), i32(Switches<T>));
+}
+
+i32 main()
+{
+  line<i32>("i32");
+  line<S>("S");
+  line<E>("E");
+  line<Number>("Number");
+  line<NumberAndScoped>("NumberAndScoped");
+  line<Scoped>("Scoped");
+  line<TwoScoped>("TwoScoped");
+  line<Unscoped>("Unscoped");
+  line<UnscopedAndNumber>("UnscopedAndNumber");
+  const NumberAndScoped both;
+  printf("%d %d %d %d\n", both + 1, i32(both == S::S1), i32(S::S0 < both), i32(both == 4));
+  const Unscoped unscoped;
+  printf("%d %d %d\n", unscoped + 1, i32(unscoped == E1), i32(E2 < unscoped));
+  return 0;
+}

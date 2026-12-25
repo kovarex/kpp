@@ -192,6 +192,13 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
       for (Expr* a : init.args)
         if (a && holdsCheckerError(a, tokensAfter))
           return true;
+  // A condition that declares a variable (`if (Plain p = plain)`, conditionValue): the checker's error is at the variable.
+  if (at && at->kind == NodeKind::DeclStmt)
+  {
+    const Span<Decl*>& decls = static_cast<DeclStmt*>(at)->decls;
+    const uint32_t token = decls.empty() ? at->token : decls[0]->token;
+    return currentFile && global.checkerErrorWithin(currentFile, token, token, checkerChecked, checkedLambda);
+  }
   // A variable's initializer and the value of a return (`i32* p = &constant;`, failing at the variable), alike.
   if (at && (at->kind == NodeKind::VariableDecl || at->kind == NodeKind::ReturnStmt))
   {

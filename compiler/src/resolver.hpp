@@ -1730,16 +1730,16 @@ public:
   // The built-in operator `l op r` (r null: `op l`) takes when a class operand converts to several
   // scalar types (scalarConversionOf none), as C++ chooses it among the built-in candidates
   // ([over.built] 13-14, 24: every pair of promoted arithmetic types, of promoted integral ones for
-  // % & | ^ << >>): each class operand converted to the candidate's parameter by chooseConversion,
-  // the best candidate by the conversion sequences ([over.match.best], [over.ics.rank]). l, r: a
+  // % & | ^ << >>; 15: an enumeration's comparisons): each class operand converted to the
+  // candidate's parameter by chooseConversion, the best candidate by the conversion sequences
+  // ([over.match.best], [over.ics.rank]). l, r: a
   // class object as T& for an lvalue, T&& for an rvalue (chooseConversion), a scalar as it is. lc,
   // rc: the parameter types of the candidate chosen, which each operand converts to. A comparison of
   // a class with a pointer, an array or (== and !=) nullptr ranks those of pointer types instead,
   // `bool operator==(T*, T*)`, which alone take a pointer ([over.built] 16, 19): the class converted
   // by its operators to pointers, beside an `operator bool()` too. A compound assignment (`l += r`) to
   // no class: l as it is, r as the best R of `L& operator+=(L&, R)`. False when no candidate takes them,
-  // when two are equally good (ambiguousOut), and where a class converts to a pointer or an
-  // enumeration otherwise, whose candidates are not here.
+  // when two are equally good (ambiguousOut), and where a class converts by an operator template, whose candidates are not here.
   bool builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut = nullptr);
   // What the explicit instantiations of file (ExplicitInstantiationDecl) instantiate, in order: an instance of a class
   // template, or a class nested in one (`template struct Registry<i32>;`), or one static data member of it alone (member:

@@ -1,0 +1,87 @@
+// spec: an expression that converts an object to a number, an enumeration or a pointer meets a requirement exactly where code may write it: not where two conversion functions convert it alike, nor where the one there is takes no such object (a const one, an lvalue), whatever the place: a cast, an argument, an assignment, a condition, an operand ([temp.constr.atomic] 3, [over.match.conv], [over.best.ics] 10)
+// factorio: none; until 2026-12-29 each held, silently, so that a template took the wrong one of two versions
+extern "C" i32 printf(const char* format, ...);
+
+struct One
+{
+  implicit operator i32() const { return 4; }
+};
+
+struct Two
+{
+  implicit operator i32() const { return 4; }
+  implicit operator f64() const { return 2.5; }
+};
+
+struct OfLvalues
+{
+  implicit operator i32() & { return 4; }
+};
+
+struct OfRvalues
+{
+  implicit operator i32() && { return 4; }
+};
+
+struct Pointers
+{
+  implicit operator i32*() const { return nullptr; }
+  implicit operator f64*() const { return nullptr; }
+};
+
+void take(bool) {}
+void takeWide(i64) {}
+void takeReference(const i64&) {}
+template<typename P, typename T> void takeBoth(P, T) {}
+struct Taker
+{
+  void take(u8) const {}
+};
+template<typename T> T made() { return T(); }
+
+template<typename T> concept Casts = requires(T o) { static_cast<bool>(o); };
+template<typename T> concept CastsInParentheses = requires(T o) { bool(o); };
+template<typename T> concept CastsAsC = requires(T o) { (i64)o; };
+template<typename T> concept Passes = requires(T o) { take(o); };
+template<typename T> concept PassesWide = requires(T o) { takeWide(o); };
+template<typename T> concept PassesByReference = requires(T o) { takeReference(o); };
+template<typename T> concept PassesToATemplate = requires(T o) { takeBoth<u8>(o, 1); };
+template<typename T> concept PassesToAMember = requires(T o, Taker t) { t.take(o); };
+template<typename T> concept Assigns = requires(T o, bool& b) { b = o; };
+template<typename T> concept Tests = requires(T o) { o ? 1 : 2; };
+template<typename T> concept Negates = requires(T o) { !o; };
+template<typename T> concept Joins = requires(T o) { true && o; };
+template<typename T> concept Chooses = requires(T o) { true ? o : 1; };
+template<typename T> concept Adds = requires(T o) { o + 1; };
+template<typename T> concept AddsTo = requires(T o, i32& n) { n += o; };
+template<typename T> concept Compares = requires(T o) { o == 1; };
+template<typename T> concept Throws = requires(T o) { { static_cast<bool>(o) } noexcept; };
+template<typename T> concept Dereferences = requires(T o) { *o; };
+
+template<typename T> void line(const char* name)
+{
+  printf("%-10s %d%d%d %d%d%d%d%d %d%d%d%d%d %d%d%d %d%d\n", name, i32(Casts<T>), i32(CastsInParentheses<T>), i32(CastsAsC<T>), i32(Passes<T>),
+         i32(PassesWide<T>), i32(PassesByReference<T>), i32(PassesToATemplate<T>), i32(PassesToAMember<T>), i32(Assigns<T>), i32(Tests<T>),
+         i32(Negates<T>), i32(Joins<T>), i32(Chooses<T>), i32(Adds<T>), i32(AddsTo<T>), i32(Compares<T>), i32(Throws<T>),
+         i32(Dereferences<T>));
+}
+
+// A requirement in code, of an object that ends.
+template<typename T> i32 ends() { return i32(requires { static_cast<bool>(made<T>()); }) + 2 * i32(requires { take(made<T>()); }); }
+
+// What a program sees of it: the version for what converts to a bool.
+template<typename T> requires requires(const T& o) { static_cast<bool>(o); } const char* shown(const T&) { return "a bool"; }
+template<typename T> const char* shown(const T&) { return "no bool"; }
+
+i32 main()
+{
+  line<One>("One");
+  line<Two>("Two");
+  line<OfLvalues>("OfLvalues");
+  line<const OfLvalues>("const");
+  line<OfRvalues>("OfRvalues");
+  line<Pointers>("Pointers");
+  printf("%s, %s, %s\n", shown(One()), shown(Two()), shown(OfLvalues()));
+  printf("%d%d%d%d\n", ends<One>(), ends<Two>(), ends<OfLvalues>(), ends<OfRvalues>());
+  return 0;
+}

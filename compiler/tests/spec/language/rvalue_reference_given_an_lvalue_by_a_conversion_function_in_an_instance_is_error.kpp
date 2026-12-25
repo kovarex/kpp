@@ -1,0 +1,45 @@
+// spec: an argument that a conversion function of its class turns into an lvalue is not given to an rvalue reference, in a template's instance as elsewhere: to a function, a static and another member function, a constructor and a lambda ([dcl.init.ref] 5)
+// factorio: none; until 2026-12-29 an instance took it, silently, and the function changed a copy
+// error: rvalue_reference_given_an_lvalue_by_a_conversion_function_in_an_instance_is_error.kpp:25: error: Giver converts to int32, but to none that a int32&& is bound to: an rvalue reference refers to no lvalue ([dcl.init.ref] 5) (in T = Giver)
+// error: rvalue_reference_given_an_lvalue_by_a_conversion_function_in_an_instance_is_error.kpp:26: error: Giver converts to int32, but to none that a int32&& is bound to: an rvalue reference refers to no lvalue ([dcl.init.ref] 5) (in T = Giver)
+// error: rvalue_reference_given_an_lvalue_by_a_conversion_function_in_an_instance_is_error.kpp:27: error: Giver converts to int32, but to none that a int32&& is bound to: an rvalue reference refers to no lvalue ([dcl.init.ref] 5) (in T = Giver)
+// error: rvalue_reference_given_an_lvalue_by_a_conversion_function_in_an_instance_is_error.kpp:28: error: no constructor of Holder<int32> takes (Giver&, int32) (in T = Giver)
+// error: rvalue_reference_given_an_lvalue_by_a_conversion_function_in_an_instance_is_error.kpp:29: error: Giver converts to int32, but to none that a int32&& is bound to: an rvalue reference refers to no lvalue ([dcl.init.ref] 5) (in T = Giver)
+extern "C" i32 printf(const char* format, ...);
+
+struct Giver
+{
+  i32 number = 5;
+  implicit operator i32&() { return this.number; }
+};
+
+void takeMoved(i32&& value) { value += 10; }
+template<typename T> struct Holder
+{
+  static void take(T&& value) { value += 100; }
+  void takeHere(T&& value) const { value += 1000; }
+  Holder() = default;
+  Holder(T&& value, i32) { value += 10000; }
+};
+
+template<typename T> void pass(T& o) { takeMoved(o); }
+template<typename T> void passToAMember(T& o) { Holder<i32>::take(o); }
+template<typename T> void passToAnObject(T& o) { Holder<i32>().takeHere(o); }
+template<typename T> void passToAConstructor(T& o) { Holder<i32> made(o, 1); (void)made; }
+template<typename T> void passToAGeneric(T& o) { auto add = [](i32&& value) { value += 100000; }; add(o); }
+
+i32 main()
+{
+  Giver giver;
+  pass(giver);
+  printf("%d\n", giver.number);
+  passToAMember(giver);
+  printf("%d\n", giver.number);
+  passToAnObject(giver);
+  printf("%d\n", giver.number);
+  passToAConstructor(giver);
+  printf("%d\n", giver.number);
+  passToAGeneric(giver);
+  printf("%d\n", giver.number);
+  return 0;
+}

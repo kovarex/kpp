@@ -5263,7 +5263,9 @@ auto GlobalScope::Impl::constPointerOf(const ConstObject& o, bool subscript, int
   if (!own || own->kind != TyKind::Class)
     return std::nullopt;
   const Ty* only = subscript ? nullptr : scalarConversionOf(own);
-  const Ty* pointer = only && only->kind == TyKind::Pointer ? only : subscriptPointerOf(conversionObject(constGivenTypes(o).first), nullptr, !subscript);
+  const Ty* pointer = only;
+  if (!only || only->kind != TyKind::Pointer)
+    pointer = subscriptPointerOf(conversionObject(constGivenTypes(o).first), nullptr, !subscript);
   return pointer ? constScalarFrom(o, pointer, depth + 1) : std::nullopt;
 }
 

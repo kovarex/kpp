@@ -1,0 +1,59 @@
+// spec: a function whose result, parameter or default template argument converts an object to a number or a pointer, and a partial specialization that does, are taken exactly where code may write the conversion: not for an object that two conversion functions convert alike, nor for an rvalue that the one there is does not take ([temp.deduct] 8, [over.match.conv], [over.best.ics] 10)
+// factorio: none; until 2026-12-29 each was taken, silently, but for the sum and the dereference
+extern "C" i32 printf(const char* format, ...);
+
+struct One
+{
+  implicit operator i32() const { return 4; }
+};
+
+struct Two
+{
+  implicit operator i32() const { return 4; }
+  implicit operator f64() const { return 2.5; }
+};
+
+struct OfLvalues
+{
+  implicit operator i32() & { return 4; }
+};
+
+struct Pointers
+{
+  implicit operator i32*() const { return nullptr; }
+  implicit operator f64*() const { return nullptr; }
+};
+
+template<typename T> T made();
+template<typename... Ts> struct Voids { using Type = void; };
+template<typename... Ts> using Void = typename Voids<Ts...>::Type;
+void take(u8) {}
+
+// By a function's result, by a parameter with a default argument, by a template parameter's default, by a partial specialization.
+template<typename T> auto casts(T o, i32) -> decltype(static_cast<bool>(o), 1) { (void)o; return 1; }
+template<typename T> i32 casts(T, i64) { return 0; }
+template<typename T> i32 passes(T, i32, decltype(take(made<T>()))* = nullptr) { return 1; }
+template<typename T> i32 passes(T, i64) { return 0; }
+template<typename T, typename = decltype(made<T&>() + 1)> i32 adds(T&, i32) { return 1; }
+template<typename T> i32 adds(T&, i64) { return 0; }
+template<typename T, typename = void> struct Dereferences { static constexpr i32 value = 0; };
+template<typename T> struct Dereferences<T, Void<decltype(*made<T>())>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct Tests { static constexpr i32 value = 0; };
+template<typename T> struct Tests<T, Void<decltype(made<T&>() ? 1 : 2)>> { static constexpr i32 value = 1; };
+
+template<typename T> void line(const char* name)
+{
+  T o{};
+  printf("%-10s %d %d %d %d %d\n", name, casts(o, 1), passes(o, 1), adds(o, 1), Dereferences<T>::value, Tests<T>::value);
+}
+
+i32 main()
+{
+  line<i32>("i32");
+  line<i32*>("i32*");
+  line<One>("One");
+  line<Two>("Two");
+  line<OfLvalues>("OfLvalues");
+  line<Pointers>("Pointers");
+  return 0;
+}

@@ -1,0 +1,42 @@
+// spec: beside a number or an enumerator, `?:` takes of an object the one number it converts to, whatever pointers it converts to besides ([over.built] 24, [over.match.oper] 3.3), by the function that takes the object
+// factorio: none
+extern "C" i32 printf(const char* format, ...);
+struct Node
+{
+  i32 value = 0;
+};
+enum Plain { First = 3, Second = 4 };
+struct Handle
+{
+  Node* node = nullptr;
+  implicit operator Node*() & { return this.node; }
+  implicit operator bool() const& { return true; }
+};
+struct Counted
+{
+  Node* node = nullptr;
+  i32 count = 7;
+  implicit operator Node*() const { return this.node; }
+  implicit operator i32() const { return this.count; }
+};
+struct Flag
+{
+  implicit operator bool() const& { return false; }
+};
+template<typename T> i32 chosen(T& object, bool first) { return first ? object : Second; }
+template<typename T> i32 otherwise(T& object, bool first) { return first ? First : object; }
+template<typename T> i32 besideNumber(T& object, bool first) { return first ? object : 9; }
+template<typename T> void line(const char* name)
+{
+  T object;
+  const T fixed;
+  printf("%s %d %d %d %d %d %d, %d %d %d\n", name, chosen(object, true), chosen(object, false), otherwise(object, true), otherwise(object, false),
+         besideNumber(object, true), besideNumber(object, false), chosen(fixed, true), otherwise(fixed, false), besideNumber(fixed, true));
+}
+i32 main()
+{
+  line<Handle>("Handle");
+  line<Counted>("Counted");
+  line<Flag>("Flag");
+  return 0;
+}

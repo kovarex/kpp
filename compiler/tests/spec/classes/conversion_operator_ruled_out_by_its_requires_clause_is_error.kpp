@@ -5,10 +5,10 @@
 // error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:45: error: no operator+ between Number<int64> and int32
 // error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:46: error: the built-in subscript takes an integer ([expr.sub] 1), and Number<int64> converts to none
 // error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:54: error: no operator* takes Pointer<int64>
-// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:36: error: codegen does not support a conversion from Number<int64> to int32 yet (in given<int64>(), requested by main())
-// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:44: error: codegen does not support a conversion from Number<int64> to int32 yet (in cast())
-// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:49: error: codegen does not support a conversion from Flag<int64> to bool yet (in condition())
-// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:53: error: codegen does not support a conversion from Flag<int64> to bool yet (in negated())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:36: error: a class (Number<int64>) does not convert to int32: it has no implicit conversion operator to a scalar (in T = int64)
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:44: error: a class (Number<int64>) does not convert to int32: it has no conversion operator that gives one
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:49: error: a class (Flag<int64>) does not convert to bool: it has no conversion operator that gives one
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:53: error: a class (Flag<int64>) does not convert to bool: it has no conversion operator that gives one
 // error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:55: error: codegen does not support Pointer has no operator[] yet (in indexed())
 // error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:56: error: codegen does not support Function has no operator() yet (in called())
 using Fn = i32 (*)();

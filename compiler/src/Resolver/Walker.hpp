@@ -231,7 +231,8 @@
     bool queuesBodies = false;
 
     // The type of an explicit conversion of operand to t (a cast) while probing or substituting: unknown, and an error
-    // counted, when the operand is a class with no conversion operator to t (explicit ones count), t otherwise.
+    // counted, when the operand is a class with no conversion operator to t (explicit ones count), t otherwise. (A number's, an
+    // enumeration's and a pointer's: checkClassToScalar.)
     const Ty* probedCast(const Ty* t, const Ty* operand);
     // Set on the walker that types a declaration's expression under a substitution (a decltype in a
     // signature, as deduction types it again): what does not form there is a substitution failure.
@@ -475,8 +476,8 @@
     // An alignas's value: a number, or the name of a type, whose alignment is meant.
     void checkAlignment(Expr* alignment);
     // The condition of a statement, of ?: or of an assert, walked: it is made a bool as `bool b(condition)` is ([conv.general] 4),
-    // so one of an enum class is an error. One that declares a variable is that variable's, code generation's to judge.
-    void checkCondition(Node* condition);
+    // so one of an enum class is an error. One that declares a variable is that variable's. Whether it is one.
+    bool checkCondition(Node* condition);
     // The condition of a function's noexcept(...) or implicit(...) (word), walked: a constant that converts to bool ([except.spec] 2,
     // [dcl.fct.spec] 4), or an error.
     void walkDeclaredCondition(Expr* condition, const char* word);
@@ -1747,18 +1748,14 @@
     // (namePart's) and those that the call's arguments deduce, as returnTypeOfCall deduces them.
     void bindFunctionNamesOfCall(FunctionDecl* f, const Subst* classSubst, const NamePart& namePart, const Span<Expr*>& args, const Ty* fnTy);
 
-    // A class value where a scalar is wanted, an argument for a parameter that is no class or a copy-initialized
-    // variable's initializer (`takeInt(item)`, `Item* raw = item;` with a UniquePtr<Item>): C++ converts it only through
-    // a conversion operator of the class. Without any it can take the checker's error, where the code generator stopped
-    // at it as at a construct not supported yet. What the code generator takes is never one: a non-explicit conversion
-    // operator to a type that is no class, an explicit one for a bool (chooseConversion), a lambda without captures as
-    // a pointer to function. Only in code walked where it is written, not in a template's instance: there the walk's
-    // candidate need not be the code generator's callee (a CRTP base's `triggered(x)`, which the derived class's
-    // overload answers), and the code generator reports what it cannot convert, as before.
-    // ambiguousOnly: an ambiguous conversion alone is the error (the chosen function's argument, which an
-    // ambiguous conversion kept viable, C++ [over.best.ics] 10).
-    // constant: where a constant is wanted (an enumerator's value, a bound), which no code generation reads in an instance.
-    void checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly = false, const Expr* source = nullptr, bool constant = false);
+    // An object of a class, of type from as an argument has it (argumentType), where a number, an enumeration or a pointer is
+    // wanted: a value of type to, or what a reference of type to binds. One of its class's conversion functions converts it, the
+    // best as C++ ranks them (chooseConversion, design.md 24), of which the object has to be one that the function takes: a const
+    // one is given to const functions alone, `operator i32() &` takes no temporary. An error at token where none does or two do
+    // alike. direct: where an explicit function does too, one that gives the type itself: in a cast, a condition, `T x(object)`
+    // ([over.match.conv] 1.1). source: its expression. Whether it is an error: a requirement's probe and a substitution count it,
+    // and the expression does not form.
+    bool checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, const Expr* source, bool direct);
     // A construction of class t from args (a call of the class or of a type parameter, a functional cast, a cast,
     // `new T(args)`, a variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
     // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
@@ -1862,14 +1859,7 @@
     // around it picks by it. Unknown, it took an overload of another type (`std::println(take(t))` in an instance: "passing
     // int32 where a pointer is expected"). Null in a probe or a substitution, where such a call is no well-formed one.
     const Ty* singleCandidateResult(FunctionDecl* f, const Subst* subst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call);
-    // Each argument of a call of to, its one candidate, whose parameters they do not fit (pickOverload chose none), that is a
-    // class where its parameter is a scalar, checked (checkClassToScalar). Not for a function template's call.
-    void checkScalarArguments(const Called& to, const Span<Expr*>& args, bool ambiguousOnly = false);
-    void checkScalarArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, bool ambiguousOnly = false)
-    {
-      checkScalarArguments(called(f, fnTy), args, ambiguousOnly);
-    }
-    // The same call's arguments for its reference parameters (checkReferenceBindings), f named by
+    // The arguments of a call of f, its one candidate, for its reference parameters (checkReferenceBindings), f named by
     // callee if given (`sink(d)` of a class's operator()).
     void checkReferenceArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, const std::string& callee = {});
     // How many arguments a call gives against what its callee takes, callee its name in the message: params (their
@@ -1893,7 +1883,6 @@
     // or const Strict& parameter, `return 5;` and `s = 5;` are errors, where `Strict s(5)` and
     // `Strict(5)` take it. Reported where the class takes the value by no implicit conversion (another
     // constructor, a conversion operator of the value's class) and its constructor for it is explicit.
-    // Only in code walked where it is written, as checkClassToScalar.
     // And where nothing converts the value at all, no constructor a direct-initialization takes and no conversion
     // operator: "a Bar does not convert to const Foo&: ...", "an int32 does not convert to Foo: ...", where it was
     // codegen's error about something else, or for an aggregate its first member's initialization (`Foo f = 7;` was
@@ -1971,7 +1960,7 @@
     void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false, bool named = false);
     // One element, of type given, for the part target that it initializes.
     void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false, bool named = false);
-    // Each argument of a call of to for a class parameter, checked (checkExplicitCopy).
+    // Each argument of a call of to for its parameter, checked as the copy-initialization that it is (checkExplicitCopy).
     void checkExplicitArguments(const Called& to, const Span<Expr*>& args);
     void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args) { checkExplicitArguments(called(f, fnTy), args); }
     // A list given for a parameter of type to, its values converted and narrowed as those of a variable's list are.
@@ -1994,10 +1983,11 @@
     // delegated: f is a constructor that the walked one delegates to (`: Range({}, last)`), whose parameters' types a fix may
     // write as its class template does (spelledInItsTemplate).
     void checkBracedArguments(const Called& to, const Span<Expr*>& args, std::vector<const Expr*>* refused = nullptr, bool delegated = false);
-    // The lists given for function template f's parameters whose types name its own template parameters, which
-    // checkBracedArguments and checkExplicitArguments leave: under s, the call's arguments deduced and the defaults filled in
-    // (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"; `fill<i32>({1.5})`).
-    void checkBracedDeducedArguments(FunctionDecl* f, const Subst& s, const Span<Expr*>& args);
+    // The lists and the objects with a conversion function given for function template f's parameters whose types name its own
+    // template parameters, which checkBracedArguments and checkExplicitArguments leave: under s, the call's arguments deduced and
+    // the defaults filled in (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"; `fill<i32>({1.5})`;
+    // `both<bool>(object, 1)`).
+    void checkDeducedArguments(FunctionDecl* f, const Subst& s, const Span<Expr*>& args);
     // A construction's arguments of class t, as checkBracedArguments, by the constructor they choose. initialized: what
     // the member initializer constructing it names, if one does: a data member (`: list({})`), a base, or the class
     // itself when the constructor delegates.
@@ -2471,15 +2461,15 @@
     // not defined or with a base not known, and a function pointer target of no class or enumeration (an overload set's
     // address) are not decided here: true.
     bool probedScalarConversion(const Expr* value, const Ty* given, const Ty* target);
-    // Whether `!a`, `a && b`, `a || b` and `a ? b : c` take an operand of the type t as their bool ([conv.general] 4): false for a
-    // class with no conversion function to it, one that is not implicit included; true for a type not known here.
-    bool conditionTakes(const Ty* t);
 
     // C++'s built-in candidates for an operator no function defines: a class operand takes part
     // through its conversion operator to a non-class type (`area < smallBlueprintAreaSize` with a
     // Const<float>). The operand's converted type, or null when it has no such conversion; an
     // operand that is no class stays as it is.
     const Ty* builtinOperand(const Ty* t);
+    // The same of the operand e, whose object the conversion function has to take (checkClassToScalar): null, and refused, where
+    // it does not, `object + 1` of an `operator i32() &&`, or two functions convert it alike.
+    const Ty* builtinOperandOf(const Expr* e, const Ty* t, uint32_t token, bool& refused);
     // Where a class operand converts to several scalar types (builtinOperand none): the types the
     // best built-in candidate takes the operands as (GlobalScope::builtinOperands; re null for a unary
     // operator), the operands' value categories from their expressions; nulls when no candidate is

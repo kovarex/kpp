@@ -538,15 +538,18 @@ auto codegen::Emitter::conditionValue(Node* cond, Node* at) -> Value
       std::string object = newTemp();
       append(fn, "  ", object, " = load ptr, ptr ", l.addr, "\n");
       const Ty* objectTy = types.stripRef(l.ty);
-      return convert(isAggregate(objectTy) ? Value{object, objectTy, false, Value::Category::Lvalue} : load(object, objectTy, at), types.boolType(), at, false,
-                     ConversionContext::Direct);
+      Value named{object, objectTy, false, Value::Category::Lvalue};
+      if (!isAggregate(objectTy))
+        named = load(object, objectTy, at);
+      return convert(named, types.boolType(), cond, false, ConversionContext::Direct);
     }
     Value variable = load(l.addr, l.ty, at);
     if (isClass(variable.ty))
       variable.category = Value::Category::Lvalue; // (the variable: `if (Guard g = make())` calls an `operator bool() &`)
-    return convert(variable, types.boolType(), at, false, ConversionContext::Direct);
+    return convert(variable, types.boolType(), cond, false, ConversionContext::Direct);
   }
-  return convert(rvalue(static_cast<Expr*>(cond)), types.boolType(), at, false, ConversionContext::Direct);
+  auto* e = static_cast<Expr*>(cond);
+  return convert(rvalue(e), types.boolType(), e, false, ConversionContext::Direct);
 }
 
 auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void

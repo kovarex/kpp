@@ -6459,7 +6459,11 @@ the constants, the type traits and code generation ask (`GlobalScope::objectFrom
   An operand of a built-in operator is what the function gives, with no second conversion ([over.match.oper] 9), and
   the index of a subscript an integer or an unscoped enumeration. A template that takes s takes part in that choice for
   each type it can give ([over.built]): beside an `operator i32()` it gives every other number, so `s + 1` is ambiguous,
-  and beside an `operator i32*()` a `const i32*`, so `*s`, `s[0]` and `s == nullptr` are.
+  and beside an `operator i32*()` a `const i32*`, so `*s`, `s[0]` and `s == nullptr` are. Where C++ forms no such
+  conversion, the checker itself says why (`checkClassToScalar`): two functions alike, one that is not marked
+  `implicit` where nothing is written, a const object or a temporary that the function does not take, a reference that
+  binds nothing it gives. So a requirement that writes the conversion is not met, and a signature that writes it does
+  not form.
 - **A reference to a T** given s binds what a function gives as an lvalue of T (for a `T&&`, as an object that ends);
   a `const T&` or a `T&&` binds a temporary otherwise, which is made as a copy-initialization makes a T. Where s's best
   function gives an lvalue, a `T&&` binds nothing: an error ([dcl.init.ref] 5, [over.match.ref]). Direct

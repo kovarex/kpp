@@ -1,0 +1,31 @@
+// spec: a local variable or a parameter that a return statement names converts to a number, an enumeration or a pointer as the lvalue it is ([class.copy.elision] 3 in C++20: as an rvalue only where a constructor of the result's class takes it): by `operator i32() &`, never by the `&&` one beside it
+// found 2026-12-25 comparing conversions with clang and g++: the checker's first rule for them took the `&&` function, as C++23 does
+extern "C" i32 printf(const char* format, ...);
+struct LvalueOnly
+{
+  i32 v = 1;
+  implicit operator i32() & { return this.v; }
+};
+struct Both
+{
+  i32 v = 3;
+  implicit operator i32() & { return this.v; }
+  implicit operator i32() && { return this.v * 10; }
+};
+struct ConstOnly
+{
+  i32 v = 4;
+  implicit operator i32() const { return this.v; }
+};
+i32 local() { LvalueOnly o; return o; }
+i32 ofBoth() { Both o; return o; }
+i32 ofConst() { ConstOnly o; return o; }
+i32 parameter(LvalueOnly o) { return o; }
+i32 parameterOfBoth(Both o) { return o; }
+i32 kept() { static Both o; return o; }
+i32 moved() { Both o; return std::move(o); }
+i32 main()
+{
+  printf("%d %d %d %d %d %d %d\n", local(), ofBoth(), ofConst(), parameter(LvalueOnly{}), parameterOfBoth(Both{}), kept(), moved());
+  return 0;
+}

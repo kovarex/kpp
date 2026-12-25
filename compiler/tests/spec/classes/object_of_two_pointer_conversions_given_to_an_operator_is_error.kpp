@@ -1,0 +1,55 @@
+// spec: a built-in operator given an object that converts to two pointer types, neither better for it, is ambiguous ([over.match.oper] 3.3, [over.built] 7, 8, 16): *, a subscript, delete ([expr.delete] 1), !, a comparison with nullptr; so is an assignment of what converts to the class by two functions; of two that differ in const alone the one that takes the object better is called
+// factorio: none; until 2026-12-29 `!o` was an error of code generation alone, so that a requirement that writes it was met
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:33: error: the built-in * of Two is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:34: error: the built-in subscript of Two is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:35: error: the delete of a Two is ambiguous: Two converts to int32* and double*, and C++ takes the one type there is ([conv] 5): delete the one that is meant
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:36: error: the conversion of Two to bool is ambiguous: more than one of its conversion operators converts to it equally well
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:37: error: the built-in == of Two and nullptr_t is ambiguous: more than one of the built-in candidates takes the operands' conversions equally well ([over.match.oper] 3.3, [over.built])
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:38: error: the built-in * of Two is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: object_of_two_pointer_conversions_given_to_an_operator_is_error.kpp:39: error: the assignment of Holder to Named is ambiguous: the implicit copy and move assignment take it by two conversions
+struct Two
+{
+  i32 count = 0;
+  f64 size = 0;
+  implicit operator i32*() { return &this.count; }
+  implicit operator f64*() { return &this.size; }
+};
+struct Alike
+{
+  i32 count = 3;
+  implicit operator i32*() { return &this.count; }
+  implicit operator const i32*() const { return &this.count; }
+};
+struct Named
+{
+  i32 value = 0;
+};
+struct Holder
+{
+  Named held;
+  implicit operator Named() const { return this.held; }
+  implicit operator const Named&() const { return this.held; }
+};
+void dereferenced(Two& o) { *o = 1; }
+i32 element(Two& o) { return o[1]; }
+void deleted(Two& o) { delete o; }
+bool negated(Two& o) { return !o; }
+bool compared(Two& o) { return o == nullptr; }
+i32 chosen(Two& o) { return true ? *o : 1; }
+void assigned(Holder& o, Named& named) { named = o; }
+i32 alike(Alike& o, const Alike& fixed)
+{
+  *o = 1;
+  return *fixed + o[0];
+}
+i32 main()
+{
+  Two o;
+  Holder holder;
+  Named named;
+  Alike other;
+  dereferenced(o);
+  deleted(o);
+  assigned(holder, named);
+  return element(o) + negated(o) + compared(o) + chosen(o) + alike(other, other);
+}

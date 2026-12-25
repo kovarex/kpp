@@ -10,7 +10,7 @@ test_called_from_kinds.kpp:13:45: check failed: this.v != 3 (3 != 3): operator+
 test_called_from_kinds.kpp:27:63: called from here
 failed: Kinds.OperatorPlus
 test_called_from_kinds.kpp:14:29: check failed: this.v != 4 (4 != 4): conversion
-test_called_from_kinds.kpp:28:33: called from here
+test_called_from_kinds.kpp:28:37: called from here
 failed: Kinds.Conversion
 test_called_from_kinds.kpp:15:29: check failed: a != 5 (5 != 5): call operator
 test_called_from_kinds.kpp:29:35: called from here

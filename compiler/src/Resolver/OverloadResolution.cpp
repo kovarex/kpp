@@ -1649,7 +1649,9 @@ auto GlobalScope::Impl::contextualTypes(const Ty* from, ConversionKind kind) -> 
     if (c.isTemplate() || !c.result || isExplicit(c))
       continue;
     const Ty* given = types.unqualified(types.stripRef(c.result));
-    const bool taken = kind == ConversionKind::ToPointer ? given->kind == TyKind::Pointer
+    // (a pointer to delete: to no function, [expr.delete] 1)
+    const bool pointer = given->kind == TyKind::Pointer && given->inner && given->inner->kind != TyKind::Function;
+    const bool taken = kind == ConversionKind::ToPointer ? pointer
                                                          : given->kind == TyKind::Enum || given->kind == TyKind::Int || given->kind == TyKind::Char ||
                                                              given->kind == TyKind::Bool;
     if (taken && std::find(found.begin(), found.end(), given) == found.end())
@@ -3113,7 +3115,8 @@ auto GlobalScope::Impl::subscriptPointerOf(const Ty* object, bool* ambiguousOut,
       continue;
     }
     const Ty* r = c.result && !types.isDependent(c.result) ? types.unqualified(types.stripRef(c.result)) : nullptr;
-    if (r && r->kind == TyKind::Pointer && r->inner && r->inner->isKnown() && r->inner->kind != TyKind::Function && r->inner->kind != TyKind::Void &&
+    const Ty* to = r && r->kind == TyKind::Pointer && r->inner && r->inner->isKnown() ? r->inner : nullptr;
+    if (to && (dereferenced || to->kind != TyKind::Function) && to->kind != TyKind::Void &&
         std::find(results.begin(), results.end(), r) == results.end())
       results.push_back(r);
   }
@@ -3191,6 +3194,10 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
 {
   if (ambiguousOut)
     *ambiguousOut = false;
+  // (the two branches of `?:`: the candidates of a comparison, but for the unscoped enumerations', [over.built] 24, 25)
+  const bool conditional = op == P::Question;
+  if (conditional)
+    op = P::EqEq;
   bool integralOnly = false;
   // An assignment's left operand is taken as it is, by `L& operator+=(L&, R)` for each promoted type R, a pointer's by
   // `T*& operator+=(T*&, std::ptrdiff_t)` ([over.built] 19, 21, 22), and converted by no conversion function ([over.match.oper] 4).
@@ -3240,6 +3247,18 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
   const bool additive = r && (op == P::Plus || op == P::Minus);
   const bool takesPointers = additive || op == P::Plus || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
                              op == P::EqEq || op == P::NotEq || op == P::Spaceship;
+  // An enumeration's own candidates are its comparisons, `bool operator==(E, E)` ([over.built] 15); an unscoped one is promoted
+  // besides.
+  const bool equality = op == P::EqEq || op == P::NotEq;
+  const bool comparison = equality || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
+                          op == P::Spaceship;
+  std::vector<const Ty*> enumerations;
+  auto scoped = [](const Ty* t) { return t->decl && static_cast<EnumDecl*>(t->decl)->isClass; };
+  auto addEnumeration = [&](const Ty* t) {
+    const bool own = conditional ? scoped(t) : comparison;
+    if (own && std::find(enumerations.begin(), enumerations.end(), t) == enumerations.end())
+      enumerations.push_back(t);
+  };
   auto addPointer = [&](const Ty* t) {
     const Ty* pointee = t && t->inner ? types.unqualified(t->inner) : nullptr;
     if (pointee && !(additive && (pointee->kind == TyKind::Function || pointee->kind == TyKind::Void)) &&
@@ -3254,7 +3273,8 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       return false;
     if (t->kind == TyKind::Class)
     {
-      // (A class converting to an enumeration: candidates not taken here.)
+      // (A class converting to a nullptr_t or a pointer to a member where one is compared or added to: candidates not taken
+      // here.)
       for (const ConversionFunction& c : conversionsFound(t))
       {
         if (c.isTemplate())
@@ -3271,6 +3291,17 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
           if (takesPointers && !isExplicit(c))
             addPointer(res);
         }
+        else if (res->kind == TyKind::Enum)
+        {
+          // (a scoped one converts to none of the promoted arithmetic types)
+          if (!isExplicit(c))
+            addEnumeration(res);
+        }
+        else if (res->kind == TyKind::Nullptr || res->kind == TyKind::MemberPointer)
+        {
+          if (takesPointers)
+            return false; // (nor these)
+        }
         else if (!(res->isArithmetic() && res->kind != TyKind::Vector) && res->kind != TyKind::Class)
           return false; // (a class result converts the operand to no scalar)
       }
@@ -3280,7 +3311,9 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       addPointer(types.decay(t));
     else if ((op == P::PlusAssign || op == P::MinusAssign) && i == 0 && t->kind == TyKind::Pointer)
       ;
-    else if (!(t->isArithmetic() && t->kind != TyKind::Vector) && !(t->kind == TyKind::Enum && !(t->decl && static_cast<EnumDecl*>(t->decl)->isClass)))
+    else if (t->kind == TyKind::Enum && (comparison || !scoped(t)))
+      addEnumeration(t);
+    else if (!(t->isArithmetic() && t->kind != TyKind::Vector))
       return false;
   }
   if (!anyClass)
@@ -3384,6 +3417,8 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     }
   for (Candidate& c : viable)
     c.ofPointers = additive;
+  for (const Ty* e : enumerations)
+    consider(e, e);
   if (assignment)
   {
     const Ty* left = types.unqualified(types.stripRef(l));
