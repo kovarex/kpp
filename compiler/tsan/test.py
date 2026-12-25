@@ -174,6 +174,10 @@ def main():
     os.environ.pop('TSAN_OPTIONS', None)
     run('layout and reset', [compile('shadow_test.cpp', [*build.FLAGS, '-Wno-unused-command-line-argument'])], 0,
         'layout and reset are right\n')
+    mapping = compile('mapping.cpp', [*build.FLAGS, '-Wno-unused-command-line-argument'])
+    run('regions while other threads map memory', [mapping], 0, 'wrong regions: 0\n')
+    run('a block there is no memory for', [mapping, 'full'], 66,
+        ('', ['ERROR: ThreadSanitizer failed to allocate 0x4001000 (67112960) bytes of LargeMmapAllocator']))
     run('a reset', [compile('reset.c', INSTRUMENT)], 0,
         'before: 1 1\nafter: 0 0\nagain: 1 1\nclocks ran out: 2\nsum: 7999998000000\n')
     run('an address outside the layout', [compile('outside.c', INSTRUMENT)], 0,

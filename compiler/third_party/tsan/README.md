@@ -35,7 +35,11 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
     the loader's lock, and names are UTF-8 (`ToUtf8`; sanitizer_dbghelp.h has DbgHelp's functions for UTF-16).
   - lib/sanitizer_common/sanitizer_flag_parser.cpp: the colon after a drive's letter does not end an option's value.
   - lib/sanitizer_common/sanitizer_suppressions.cpp: a suppressions file with Windows' line ends may have empty lines.
-  - lib/sanitizer_common/sanitizer_win.cpp: `internal_start_thread` and `internal_join_thread` were empty.
+  - lib/sanitizer_common/sanitizer_win.cpp: `internal_start_thread` and `internal_join_thread` were empty. An aligned
+    region is committed inside a larger reservation, which stays, not freed and mapped again: another thread could take the
+    address in between.
+  - lib/sanitizer_common/sanitizer_common.cpp: memory that cannot be mapped or unmapped ends the program after the message,
+    without the list of modules: that needs the internal allocator's lock, which the caller may hold.
 
 To update: unpack the new archive's lib/ and LICENSE.TXT here, make the changes above that it lacks, run build.py until
 it compiles (its lists of files) and an instrumented program links, then delete the files that no `.d` file in build.py's

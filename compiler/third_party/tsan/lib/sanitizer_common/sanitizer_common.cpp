@@ -55,6 +55,11 @@ void NORETURN ReportMmapFailureAndDie(uptr size, const char *mem_type,
         "%s 0x%zx (%zd) bytes of %s (error code: %d)\n",
         SanitizerToolName, mmap_type, size, size, mem_type, err);
   }
+#if SANITIZER_WINDOWS
+  // kpp: the caller may hold the internal allocator's lock, which the process
+  // map and a failed check's stack take on Windows.
+  Die();
+#endif
 #if !SANITIZER_GO
   DumpProcessMap();
 #endif
@@ -75,6 +80,9 @@ void NORETURN ReportMunmapFailureAndDie(void *addr, uptr size, error_t err,
       "ERROR: %s failed to deallocate 0x%zx (%zd) bytes at address %p (error "
       "code: %d)\n",
       SanitizerToolName, size, size, addr, err);
+#if SANITIZER_WINDOWS
+  Die();  // kpp: as above.
+#endif
 #if !SANITIZER_GO
   DumpProcessMap();
 #endif

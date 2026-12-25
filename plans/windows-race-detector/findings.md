@@ -241,7 +241,8 @@ process's working set and its job object's commit. Spread of the times: under 10
   `LIB` or `ProgramFiles` variable set (`--toolchain msvc` then says that no Visual Studio is installed): a debug, a release and a project
   build report their race with functions and lines. **Not proven: a machine that has no Visual Studio or Windows SDK files at all.**
 - `--via-cpp` is refused beside it, so CI's via-cpp run has the snippets in `via-cpp-known-failures.txt`.
-- CI's changes (the artifact `kpp` with two files, the windows-gnu spec's build of the runtime, `package`) have not run.
+- CI's changes (the artifact `kpp` with two files, the windows-gnu spec's build of the runtime, `package`, the job `tsan_runtime`)
+  have not run.
 
 ## Wider coverage (step 9)
 
@@ -265,6 +266,12 @@ process's working set and its job object's commit. Spread of the times: under 10
 - **KPP-Factorio's 10,577 tests need no suppression any more**: 0 failed and no report, built by Visual Studio's
   toolchain with an empty suppressions file, and by windows-gnu with the suppressions the game has, the C libraries renamed in
   both (12 workers, 6.8 minutes). The link takes 2 s, the copies of five libraries included.
+- **LLVM's internal allocator could stop a program for ever** (one of 61,603 runs of `windows_library_thread_locals_end`; stacks
+  and dump read). For a region of 1 MB aligned to 1 MB it freed a larger reservation and mapped the aligned part, 10 tries at most;
+  other threads could take the address each time. The message about that lists the modules, which needs the allocator's lock,
+  and the failing thread held it. Now the region is committed inside its reservation, and the message ends the program.
+  `compiler/tsan/tests/mapping.cpp` makes both happen: 16 threads that take every free address, and a job object's memory limit.
+- A check of LLVM's that fails under that lock can still hang: its stack needs the allocator too (by reading).
 - Not tried: the game itself with its window and sound, whose SDL threads call kpp code.
 
 ## kpp makes it easier than C++

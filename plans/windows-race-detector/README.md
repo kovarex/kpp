@@ -21,6 +21,7 @@ layer. It is a subset of Linux's TSan: it covers kpp's code, not what C librarie
 | 7 | [Reports and the test runner](steps/07-reports.md) | 5, 6 | done for windows-gnu on Windows 10; not compared with a Linux run |
 | 8 | [Ship it](steps/08-ship.md) | 7 | built with the recommended name, which kovarex has not decided (item 1, below); CI and a machine without Visual Studio have not run it |
 | 9 | [Wider coverage](steps/09-wider-coverage.md) | 8 | items 2 to 6 done; item 1: the game's tests run with no report, its `build.kpp` still has to allow Windows |
+| | Review of steps 1 to 9 | 9 | its 43 findings are fixed or documented |
 
 **Milestone 1** (steps 1 to 5): `sanitize_thread_data_race_is_reported.kpp` reports its race on Windows, and
 `sanitize_thread_synchronized_is_clean.kpp` has no report. Decide there whether to go on. The largest risks are in
