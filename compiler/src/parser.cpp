@@ -9994,6 +9994,13 @@ namespace
     Expr* parseExpression()
     {
       GreaterAllowed greater(noGreater); // (in brackets or a statement, never a template argument's own level)
+      return parseCommaExpression();
+    }
+    // The same at the level it stands at: a conditional's middle operand, which has no brackets of its own, so in a template argument a
+    // `>` in it ends the list, as in C++. `a < b ? a > 2 : b > (2)` is a comparison for that reason: read with the first `>` as an
+    // operator, `b >` would end a list, `a<b ? a > 2 : b>(2)`, a call (spec language/greater_than_in_a_conditional_after_a_less_than).
+    Expr* parseCommaExpression()
+    {
       DepthGuard guard(*this);
       if (depth > 400)
       {
@@ -10269,7 +10276,7 @@ namespace
       advance();
       ConditionalExpr* c = node<ConditionalExpr>(opTok);
       c->cond = lhs;
-      c->then = parseExpression();
+      c->then = parseCommaExpression();
       expect(P::Colon, "expected ':' in conditional");
       c->else_ = parseConditionalExpression();
       return c;
@@ -10323,7 +10330,7 @@ namespace
           advance();
           ConditionalExpr* c = node<ConditionalExpr>(opTok);
           c->cond = lhs;
-          c->then = parseExpression();
+          c->then = parseCommaExpression();
           expect(P::Colon, "expected ':' in conditional");
           c->else_ = parseAssignmentImpl(true, allowBrace);
           return c;

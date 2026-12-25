@@ -1,0 +1,20 @@
+// spec: a conditional after a `<` whose operands compare with `>` is a conditional, whatever follows the last one: `a < b ? a > 2 : b > (2)` compares, it is no template-id `a<b ? a > 2 : b>` called with 2; as a condition, an argument and with an index
+i32 taken(bool value) { return value ? 1 : 0; }
+bool first(i32 a, i32 b) { return a < b ? a > 2 : b > (2); }
+i32 second(i32 a, i32 b) { return a < b ? a > 2 ? 1 : 2 : b > (2) ? 3 : 4; }
+bool third(i32 a, i32 b) { return a < b ? a > 2 : b > -a; }
+i32 fourth(i32 a, i32 b) { return taken(a < b ? a > 2 : b > (2)); }
+bool fifth(i32 a, i32 b)
+{
+  const i32 table[] = {5, 1, 7, 0, 2, 9, 4, 3};
+  return a < b ? table[a] > 2 : b > (table[b]);
+}
+i32 main()
+{
+  i32 all = 0;
+  for (i32 a = 0; a < 8; ++a)
+    for (i32 b = 0; b < 8; ++b)
+      all = (all * 3 + taken(first(a, b)) + second(a, b) * 2 + taken(third(a, b)) * 5 + fourth(a, b) * 7 + taken(fifth(a, b)) * 11) % 100003;
+  std::println("", all);
+  return 0;
+}
