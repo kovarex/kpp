@@ -1,0 +1,52 @@
+// spec: a `static_assert` in the body of a `for constexpr` over the members of a class with bases is asked for each member, in a function that no template is too, and a call there of a function that is not declared is an error for each
+// factorio: none; until 2026-12-25 no such `static_assert` was asked, silently
+// error: static_assert_in_a_for_constexpr_over_a_class_with_bases_is_error.kpp:22: error: static assertion failed: sizeof(m.type) < 8 (8 < 8) (in m = member second)
+// error: static_assert_in_a_for_constexpr_over_a_class_with_bases_is_error.kpp:34: error: static assertion failed: "a small member" (8 < 8) (in T = Derived, m = member second
+// error: static_assert_in_a_for_constexpr_over_a_class_with_bases_is_error.kpp:45: error: 'weigh' is not declared (in T = Derived, m = member first)
+// error: static_assert_in_a_for_constexpr_over_a_class_with_bases_is_error.kpp:45: error: 'weigh' is not declared (in T = Derived, m = member second)
+struct Base
+{
+  i8 first = 1;
+};
+
+struct Derived : Base
+{
+  i64 second = 2;
+};
+
+i32 plain()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Derived))
+  {
+    static_assert(sizeof(m.type) < 8);
+    out += i32(sizeof(m.type));
+  }
+  return out;
+}
+
+template<typename T>
+i32 inATemplate()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    static_assert(sizeof(m.type) < 8, "a small member");
+    out += i32(sizeof(m.type));
+  }
+  return out;
+}
+
+template<typename T>
+i32 undeclared()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+    out += weigh(m.type());
+  return out;
+}
+
+i32 main()
+{
+  return plain() + inATemplate<Derived>() + undeclared<Derived>();
+}

@@ -1,0 +1,40 @@
+// spec: a generic lambda in a function template returns what its body gives for the template's arguments, whatever of them the result is made of: a value of the template's parameter, a class that the lambda declares, a container of either
+// factorio: none; until 2026-12-25 such a lambda's call was `void` while its template was checked as written, which refused the template: "void is not std::Text"
+template<typename T>
+std::String filled()
+{
+  auto text = [](auto value) { T first = T(1); return std::toString(first, value); };
+  auto declared = [](auto value)
+  {
+    struct Local
+    {
+      T first = T(1);
+    };
+    Local local;
+    return std::toString(local.first, value);
+  };
+  auto held = [](auto value)
+  {
+    struct Local
+    {
+      T first = T(1);
+    };
+    std::Vector<Local> all;
+    all.push_back(Local());
+    return all.back().first + value;
+  };
+  auto sized = [](auto value)
+  {
+    std::Vector<T> all;
+    all.push_back(T(4));
+    return std::toString(sizeof(T), " ", all.back(), value);
+  };
+  return std::toString(text(i8(3)), " | ", declared(i8(3)), " | ", held(i8(3)), " | ", sized(i8(3)));
+}
+
+i32 main()
+{
+  std::println(filled<i8>());
+  std::println(filled<i64>());
+  return 0;
+}

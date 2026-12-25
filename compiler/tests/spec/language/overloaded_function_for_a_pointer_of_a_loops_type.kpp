@@ -1,0 +1,135 @@
+// spec: an overloaded function's name given to a pointer whose type a `for constexpr`'s variable gives, `i32 (*pointer)(m.type) = kind;`, is each element's overload, in a template's instance too, where the pointer is initialized, assigned, a parameter, a data member, a cast's type or a pointer to a member function
+// factorio: none; until 2026-12-25 refused in a template's instance, before its elements were asked: `` `kind` names several functions …, and nothing here gives the type that chooses one of them ``; the lambda and the plain code of the last line worked
+i32 kind(i8) { return 1; }
+i32 kind(i64) { return 4; }
+i32 kind(i16) { return 2; }
+
+struct Kinds
+{
+  i8 a = 0;
+  i64 b = 0;
+  i16 c = 0;
+};
+
+template<typename T>
+struct Holder
+{
+  i32 (*function)(T) = nullptr;
+};
+
+template<typename T>
+i32 call(i32 (*function)(T)) { return function(T(1)); }
+
+struct Reader
+{
+  i32 read(i8) const { return 1; }
+  i32 read(i64) const { return 4; }
+  i32 read(i16) const { return 2; }
+};
+
+template<typename... Ts>
+i32 ofTypes()
+{
+  i32 result = 0;
+  for constexpr (typename Q : types<Ts...>)
+  {
+    i32 (*pointer)(Q) = kind;
+    result = result * 10 + pointer(Q(1));
+  }
+  return result;
+}
+
+template<typename T>
+i32 ofMembers()
+{
+  i32 result = 0;
+  for constexpr (auto m : members(T))
+  {
+    i32 (*pointer)(m.type) = nullptr;
+    pointer = &kind;
+    result = result * 10 + pointer(m.type(1));
+  }
+  return result;
+}
+
+template<typename... Ts>
+i32 castsOf()
+{
+  i32 result = 0;
+  for constexpr (typename Q : types<Ts...>)
+    result = result * 10 + static_cast<i32 (*)(Q)>(&kind)(Q(1));
+  return result;
+}
+
+template<typename... Ts>
+i32 argumentsOf()
+{
+  i32 result = 0;
+  for constexpr (typename Q : types<Ts...>)
+    result = result * 10 + call<Q>(kind);
+  return result;
+}
+
+template<typename... Ts>
+i32 heldBy()
+{
+  i32 result = 0;
+  for constexpr (typename Q : types<Ts...>)
+  {
+    Holder<Q> holder{&kind};
+    result = result * 10 + holder.function(Q(1));
+  }
+  return result;
+}
+
+template<typename... Ts>
+i32 methodsOf()
+{
+  i32 result = 0;
+  for constexpr (typename Q : types<Ts...>)
+  {
+    i32 (Reader::*pointer)(Q) const = &Reader::read;
+    result = result * 10 + (Reader().*pointer)(Q(1));
+  }
+  return result;
+}
+
+i32 inAGenericLambda()
+{
+  auto of = [](auto value)
+  {
+    i32 (*pointer)(decltype(value)) = kind;
+    return pointer(value);
+  };
+  return of(i8(1)) * 100 + of(i64(1)) * 10 + of(i16(1));
+}
+
+template<typename T>
+i32 inAGenericLambdaOfATemplate(T first)
+{
+  auto of = [first](auto value)
+  {
+    i32 (*pointer)(decltype(value)) = kind;
+    i32 (*other)(T) = kind;
+    return pointer(value) * 10 + other(first);
+  };
+  return of(i8(1)) * 100 + of(i64(1));
+}
+
+i32 inPlainCode()
+{
+  i32 result = 0;
+  for constexpr (auto m : members(Kinds))
+  {
+    i32 (*pointer)(m.type) = kind;
+    result = result * 10 + pointer(m.type(1));
+  }
+  return result;
+}
+
+i32 main()
+{
+  std::println(ofTypes<i8, i64, i16>(), " ", ofMembers<Kinds>(), " ", castsOf<i8, i64, i16>(), " ", argumentsOf<i8, i64, i16>());
+  std::println(heldBy<i8, i64, i16>(), " ", methodsOf<i8, i64, i16>());
+  std::println(inAGenericLambda(), " ", inAGenericLambdaOfATemplate(i16(1)), " ", inPlainCode());
+}

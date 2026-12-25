@@ -1,0 +1,139 @@
+// spec: [class.local] 1, [expr.prim.lambda] 1: a class or an enumeration that a lambda's body declares is what its name means there, wherever the lambda is written: a capture's initializer, a new-expression, an array's bound, a template argument, a case's value, a member's default, a default argument, a base clause, a function's type, a global's initializer
+// factorio: none; until 2026-12-24 the program's class of the name in 47 of 148 generated places, silently (each printed 100 for 9), and where it has none "Local is only declared (no definition in the program)"
+struct Local { i32 v = 100; };
+enum class Kind : i64 { First = 100 };
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32 N> i32 pick() { return N; }
+
+struct Pair
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32* given(i32 n)
+{
+  return new i32(n);
+}
+
+i32 released(i32* p)
+{
+  i32 n = *p;
+  delete p;
+  return n;
+}
+
+i32 captured()
+{
+  auto g = [v = [] { struct Local { i32 v = 9; }; return Local().v; }()] { return v; };
+  return g();
+}
+
+i32 capturedInside()
+{
+  auto g = [] { return [v = [] { struct Local { i32 v = 9; }; return Local().v; }()] { return v; }(); };
+  return g();
+}
+
+i32 newValue() { return released(new i32([] { struct Local { i32 v = 9; }; return Local().v; }())); }
+
+i32 newMember()
+{
+  Pair* p = new Pair{[] { struct Local { i32 v = 9; }; return Local().v; }(), 1};
+  i32 n = p->x;
+  delete p;
+  return n;
+}
+
+i32 arrayBound()
+{
+  char bytes[([] { struct Local { i32 v = 9; }; return Local().v; }())];
+  return i32(sizeof(bytes));
+}
+
+i32 templateArgument() { return Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>::value; }
+i32 functionTemplateArgument() { return pick<([] { struct Local { i32 v = 9; }; return Local().v; }())>(); }
+
+i32 caseValue()
+{
+  switch (9)
+  {
+    case [] { struct Local { i32 v = 9; }; return Local().v; }(): return 9;
+    default: return 100;
+  }
+}
+
+i32 enumerator()
+{
+  enum Numbers { First = [] { struct Local { i32 v = 9; }; return Local().v; }() };
+  return i32(First);
+}
+
+i32 localAlias()
+{
+  using X = Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>;
+  return X::value;
+}
+
+i32 localClass()
+{
+  struct X : Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>
+  {
+    i32 more = [] { struct Local { i32 v = 9; }; return Local().v; }();
+  };
+  return X::value * 10 + X().more;
+}
+
+i32 defaultOfALambda()
+{
+  auto g = [](i32 v = [] { struct Local { i32 v = 9; }; return Local().v; }()) { return v; };
+  return g();
+}
+
+i32 condition()
+{
+  if (i32 v = [] { struct Local { i32 v = 9; }; return Local().v; }())
+    return v;
+  return 100;
+}
+
+i32 enumeration()
+{
+  auto g = [v = [] { enum class Kind : u8 { First = 9 }; return i32(Kind::First) * 10 + i32(sizeof(Kind)); }()] { return v; };
+  return g();
+}
+
+i32* global = new i32([] { struct Local { i32 v = 9; }; return Local().v; }());
+i32 globalCapture = [v = [] { struct Local { i32 v = 9; }; return Local().v; }()] { return v; }();
+char globalArray[([] { struct Local { i32 v = 9; }; return Local().v; }())];
+enum class Named : i32 { First = [] { struct Local { i32 v = 9; }; return Local().v; }() };
+using Alias = Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>;
+static_assert([] { struct Local { i32 v = 9; }; return Local().v; }() == 9);
+
+struct Members : Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>
+{
+  i32* fresh = new i32([] { struct Local { i32 v = 9; }; return Local().v; }());
+  i32 held = [v = [] { struct Local { i32 v = 9; }; return Local().v; }()] { return v; }();
+  char bytes[([] { struct Local { i32 v = 9; }; return Local().v; }())] = {};
+  enum { Last = [] { struct Local { i32 v = 9; }; return Local().v; }() };
+  using X = Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>;
+};
+
+i32 byDefault(i32* n = new i32([] { struct Local { i32 v = 9; }; return Local().v; }())) { return released(n); }
+Num<([] { struct Local { i32 v = 9; }; return Local().v; }())> result() { return {}; }
+i32 parameter(const Num<([] { struct Local { i32 v = 9; }; return Local().v; }())>& n) { return n.value; }
+void quiet() noexcept([] { struct Local { i32 v = 9; }; return Local().v; }() == 9) {}
+
+i32 main()
+{
+  std::println(captured(), " ", capturedInside(), " ", newValue(), " ", newMember());
+  std::println(arrayBound(), " ", templateArgument(), " ", functionTemplateArgument(), " ", caseValue());
+  std::println(enumerator(), " ", localAlias(), " ", localClass(), " ", defaultOfALambda(), " ", condition(), " ", enumeration());
+  std::println(*global, " ", globalCapture, " ", sizeof(globalArray), " ", i32(Named::First), " ", Alias::value);
+  Members m;
+  std::println(Members::value, " ", *m.fresh, " ", m.held, " ", sizeof(m.bytes), " ", i32(Members::Last), " ", Members::X::value);
+  std::println(byDefault(), " ", result().value, " ", parameter(Num<9>()), " ", noexcept(quiet()));
+  delete global;
+  delete m.fresh;
+}

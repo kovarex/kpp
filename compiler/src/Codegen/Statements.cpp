@@ -42,8 +42,9 @@ auto codegen::Emitter::nestedNamesOf(Node* body) -> const NestedNames&
     forEachNode(n, [&](Node* m)
     {
       nested.insert(m);
-      if (m->kind == NodeKind::NameExpr && static_cast<NameExpr*>(m)->resolved)
-        found.named.insert(static_cast<NameExpr*>(m)->resolved);
+      Decl* d = m->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(m)->resolved : nullptr;
+      if (d && d->kind == NodeKind::VariableDecl && isStaticLocal(static_cast<VariableDecl*>(d)))
+        found.named.insert(global.sharedLocalOf(static_cast<VariableDecl*>(d)));
     });
   });
   forEachNode(body, [&](Node* n)
@@ -120,6 +121,7 @@ auto codegen::Emitter::addSharedStatic(const std::string& name, const std::strin
 
 auto codegen::Emitter::staticLocalElsewhere(VariableDecl* v, Node* at) -> std::string
 {
+  v = global.sharedLocalOf(v);
   std::string name, text;
   if (FunctionDecl* plain = plainWriter(v))
   {
@@ -189,8 +191,9 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   bool isRef = t->isReference();
   if (isRef && !v->init)
     unsupported(v, "a reference without an initializer");
-  bool shared = nestedNamesOf(bodyNow).named.count(v) != 0;
-  FunctionDecl* plain = shared ? plainWriter(v) : nullptr;
+  VariableDecl* one = global.sharedLocalOf(v);
+  bool shared = nestedNamesOf(bodyNow).named.count(one) != 0;
+  FunctionDecl* plain = shared ? plainWriter(one) : nullptr;
   std::string name = staticLocalName(plain ? functionName(plain, {}, nullptr) : currentFunctionName, v);
   // Constant initialization (C++'s [basic.start.static]): one whose initializer folds, as a global's
   // does (globalForOnce), const or not, has its value from the program's start, with no guard and
@@ -212,7 +215,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
                     alignSuffix(t, variableAlignment(v, t, typingContext(), v), v) + "\n");
       {
         auto lock = sharedLock();
-        globals[v] = name;
+        globals[one] = name;
       }
       locals[v] = {name, t, false};
       if (!destroyed)
@@ -226,7 +229,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
       addOwnedEntry(name + " = internal constant ptr " + *target + "\n");
       {
         auto lock = sharedLock();
-        globals[v] = name;
+        globals[one] = name;
       }
       locals[v] = {name, t, true};
       return;
@@ -249,7 +252,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   addOwnedEntry(guard + storage + "i8 0\n");
   {
     auto lock = sharedLock();
-    globals[v] = name;
+    globals[one] = name;
   }
   locals[v] = {name, t, isRef};
   locals[v].threadLocal = (v->flags & DF_ThreadLocal) != 0;

@@ -1,0 +1,84 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): the constants of a function template's instances, each of its own value, that a lambda in it reads without capturing them, edited, and another one written before them
+// factorio: none; until 2026-12-25 a constant that depends on a template's parameter was refused where a lambda read it so, in a build from scratch too
+// steps: any
+//--- step: the program
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 sized()
+{
+  constexpr Point at{i32(sizeof(T)), 5};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(sized<i8>(), " ", sized<i64>());
+  return 0;
+}
+// expect: 15 85
+//--- step: the constant edited
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 sized()
+{
+  constexpr Point at{i32(sizeof(T)), 7};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(sized<i8>(), " ", sized<i64>());
+  return 0;
+}
+// expect: 17 87
+//--- step: another constant before it
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 sized()
+{
+  constexpr i32 seven = 7;
+  constexpr Point at{i32(sizeof(T)), seven};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(sized<i8>(), " ", sized<i64>());
+  return 0;
+}
+// expect: 17 87
+//--- step: the first program again
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 sized()
+{
+  constexpr Point at{i32(sizeof(T)), 5};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(sized<i8>(), " ", sized<i64>());
+  return 0;
+}
+// expect: 15 85

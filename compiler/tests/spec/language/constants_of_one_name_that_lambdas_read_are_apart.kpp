@@ -1,0 +1,93 @@
+// spec: a constant of a function that code outside it reads, a lambda that does not capture it or a member function of a class of the function, is that function's and that block's: two functions, two blocks of one, a lambda in a function, the elements of a `for constexpr`, the instances of a generic lambda and a global variable of its name each have their own
+// factorio: none; until 2026-12-25 refused where the program had two of one name ("LLVM's back end rejected module 6: redefinition of comdat '$at'")
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Item
+{
+  i8 a = 3;
+  i64 b = 5;
+};
+
+i32 start() { return i32(std::toString(7).size()) + 8; }
+i32 weigh(const Point& p) { return p.x * 10 + p.y; }
+template<typename T> constexpr i32 sizeOf(const T&) { return i32(sizeof(T)); }
+
+Point at{start(), 7};
+
+i32 first()
+{
+  constexpr Point at{1, 2};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 second()
+{
+  constexpr Point at{3, 4};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 blocks(bool later)
+{
+  if (later)
+  {
+    constexpr Point at{5, 6};
+    return [] { return at.x * 10 + at.y; }();
+  }
+  constexpr Point at{7, 8};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 inLambda()
+{
+  constexpr Point at{1, 1};
+  auto own = [] { constexpr Point at{2, 1}; return [](auto by) { return (at.x * 10 + at.y) * i32(by); }(i16(1)); };
+  return own() * 100 + [] { return at.x * 10 + at.y; }();
+}
+
+i32 inClass()
+{
+  constexpr Point at{3, 1};
+  struct Local { i32 get() const { return at.x * 10 + at.y; } };
+  return Local().get();
+}
+
+i32 otherClass()
+{
+  const Point at{4, 1};
+  struct Local { i32 get() const { return at.x * 10 + at.y; } };
+  return Local().get();
+}
+
+template<typename... Ts>
+void inFold(Ts... values)
+{
+  ([]
+  {
+    const auto at = std::RemoveReference<decltype(values)>(-2);
+    struct Local { i32 get() const { auto copy = at; return sizeOf(copy) * 100 + i32(copy); } };
+    std::print(Local().get(), " ");
+  }(), ...);
+}
+
+auto digits = [] { constexpr Point at{5, 1}; return [] { return at.x * 10 + at.y; }(); };
+i32 made = [] { constexpr Point at{6, 1}; return [] { return at.x * 10 + at.y; }(); }();
+
+i32 main()
+{
+  std::println(first(), " ", second(), " ", blocks(true), " ", blocks(false));
+  std::println(inLambda(), " ", inClass(), " ", otherClass(), " ", digits(), " ", made);
+  for constexpr (auto m : members(Item))
+  {
+    constexpr Point at{sizeOf(m.type(1)), 2};
+    std::print([] { return at.x * 10 + at.y; }(), " ");
+  }
+  auto generic = [](auto t) { constexpr Point at{sizeOf(decltype(t)(1)), 3}; return [] { return at.x * 10 + at.y; }(); };
+  std::println(generic(i8(3)), " ", generic(i64(5)));
+  inFold(i8(3), i64(5));
+  std::println(weigh(at));
+  return 0;
+}

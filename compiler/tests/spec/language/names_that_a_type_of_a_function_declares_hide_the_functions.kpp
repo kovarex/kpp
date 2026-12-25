@@ -1,0 +1,105 @@
+// spec: what a class or an enumeration declared in a function declares hides what the function declares ([basic.lookup.unqual] 7): a member type or alias of the class, a parameter of a member template or of a nested template, an earlier enumerator in the values of its own enumeration; in a plain function, a function template and a lambda, in the class's members, their code and the values
+// factorio: none; until 2026-12-24 the function's name hid a member template's parameter, silently: `using T = i64; struct Local { template<typename T> i32 size() const { return i32(sizeof(T)); } };` gave 8 for every T; the rest is a guard
+i32 types()
+{
+  using Size = i64;
+  struct Cell
+  {
+    i64 v[4] = {};
+  };
+  struct Grid
+  {
+    using Size = i8;
+    struct Cell
+    {
+      i8 a = 1;
+      i8 b = 2;
+    };
+    Size one = 1;
+    Cell cells[3];
+    i32 size() const { return i32(sizeof(Size)) * 10 + i32(sizeof(Cell)); }
+    Cell last() const { return this.cells[2]; }
+  };
+  Grid grid;
+  const Size size = 3;
+  return i32(sizeof(grid)) * 10000 + grid.size() * 100 + i32(grid.last().b) * 10 + i32(sizeof(size));
+}
+
+i32 parameters()
+{
+  using T = i64;
+  struct Local
+  {
+    template<typename T>
+    i32 size() const { return i32(sizeof(T)); }
+
+    template<typename T>
+    i32 of(T value) const { return i32(sizeof(T)) * 10 + i32(value); }
+
+    template<typename T>
+    struct Inner
+    {
+      T v = T(5);
+      i32 size() const { return i32(sizeof(T)); }
+    };
+
+    T functions = 1;
+  };
+  Local local;
+  Local::Inner<i16> inner;
+  return local.size<i8>() + local.size<i16>() * 10 + local.of(i8(4)) * 1000 + inner.size() * 100000 +
+         i32(sizeof(inner)) * 1000000 + i32(sizeof(local.functions)) * 10000000;
+}
+
+i32 enumerators()
+{
+  const i32 A = 5;
+  const i32 First = 50;
+  enum class Kind : u8 { A = 1, B = A + 1, C = B * 10 + A };
+  struct Local
+  {
+    enum class Inner : u8 { First = 2, Second = First + 1 };
+  };
+  return i32(Kind::B) * 10000 + i32(Kind::C) * 100 + i32(Local::Inner::Second) * 10 + A + First * 0;
+}
+
+template<typename X>
+i32 instance()
+{
+  using Size = i64;
+  const i32 A = 5;
+  struct Local
+  {
+    struct Size
+    {
+      X a = X(1);
+      X b = X(2);
+    };
+    Size one;
+    enum class Kind : u8 { A = 1, B = A + 1 };
+  };
+  const Size size = 3;
+  return i32(sizeof(Local)) * 1000 + i32(Local().one.b) * 100 + i32(Local::Kind::B) * 10 + i32(sizeof(size)) + A * 0;
+}
+
+i32 main()
+{
+  std::println(types(), " ", parameters(), " ", enumerators(), " ", instance<i8>(), " ", instance<i32>());
+  auto lambda = [](auto x)
+  {
+    using T = i64;
+    const i32 A = 5;
+    struct Local
+    {
+      using T = i8;
+      T v = 1;
+
+      template<typename X>
+      i32 size() const { return i32(sizeof(X)); }
+    };
+    enum class Kind : u8 { A = 1, B = A + 1 };
+    const T value = 2;
+    return i32(sizeof(Local)) * 1000 + Local().size<decltype(x)>() * 100 + i32(Kind::B) * 10 + i32(sizeof(value)) + A * 0;
+  };
+  std::println(lambda(i8(1)), " ", lambda(1.5));
+}

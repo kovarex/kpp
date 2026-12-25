@@ -1,0 +1,87 @@
+// spec: a class that an edited or an added function (built from scratch) declares has member templates whose parameters are constants, of the program's enumeration and of the function's own, as a build from scratch has them
+// factorio: none; until 2026-12-24 a use of such a member template was refused
+// steps: any
+//--- step: no class yet
+enum class Mode : u8 { Slow, Fast };
+
+i32 main()
+{
+  std::println(run());
+}
+// expect: 1
+//--- file: other.kpp
+i32 run() { return 1; }
+//--- step: a body edited to declare one
+enum class Mode : u8 { Slow, Fast };
+
+i32 main()
+{
+  std::println(run());
+}
+// expect: 22
+//--- file: other.kpp
+i32 run()
+{
+  enum class Kind : u8 { A, B };
+  struct Local
+  {
+    template<Mode M, Kind K> static i32 number() { return i32(M) + i32(K) + 20; }
+  };
+  return Local::number<Mode::Fast, Kind::B>();
+}
+//--- step: a function added that declares one
+enum class Mode : u8 { Slow, Fast };
+
+i32 main()
+{
+  std::println(run(), " ", more());
+}
+// expect: 22 32
+//--- file: other.kpp
+i32 run()
+{
+  enum class Kind : u8 { A, B };
+  struct Local
+  {
+    template<Mode M, Kind K> static i32 number() { return i32(M) + i32(K) + 20; }
+  };
+  return Local::number<Mode::Fast, Kind::B>();
+}
+
+i32 more()
+{
+  enum class Kind : u8 { A, B };
+  struct Local
+  {
+    template<Mode M, Kind K> static i32 number() { return i32(M) + i32(K) + 30; }
+  };
+  return Local::number<Mode::Fast, Kind::B>();
+}
+//--- step: the first one's body edited
+enum class Mode : u8 { Slow, Fast };
+
+i32 main()
+{
+  std::println(run(), " ", more());
+}
+// expect: 42 32
+//--- file: other.kpp
+i32 run()
+{
+  enum class Kind : u8 { A, B };
+  struct Local
+  {
+    template<Mode M, Kind K> static i32 number() { return i32(M) + i32(K) + 40; }
+  };
+  return Local::number<Mode::Fast, Kind::B>();
+}
+
+i32 more()
+{
+  enum class Kind : u8 { A, B };
+  struct Local
+  {
+    template<Mode M, Kind K> static i32 number() { return i32(M) + i32(K) + 30; }
+  };
+  return Local::number<Mode::Fast, Kind::B>();
+}

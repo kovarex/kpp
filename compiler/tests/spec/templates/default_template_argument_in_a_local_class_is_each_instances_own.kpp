@@ -1,0 +1,21 @@
+// spec: [temp.param] 12, [temp.inst]: a default template argument of a member alias, variable, function or class template of a function template's own class names what the instance around it declares
+// factorio: none; until 2026-12-24 `template<typename U = Cell> using Same = U;` there took the Cell of another instance, silently (sizes 2 2 1 1 for 1 1 1 1)
+template<typename T>
+i32 defaults()
+{
+  struct Cell { T t = T(); };
+  struct Local
+  {
+    template<typename U = Cell> using Same = U;
+    template<typename U = Cell> static constexpr i32 size = i32(sizeof(U));
+    template<typename U = Cell> static i32 get() { return i32(sizeof(U)); }
+    template<typename U = Cell> struct In { U u = U(); };
+  };
+  constexpr i32 size = Local::size<>;
+  return i32(sizeof(Local::Same<>)) * 1000 + size * 100 + Local::get<>() * 10 + i32(sizeof(Local::In<>));
+}
+
+i32 main()
+{
+  std::println(defaults<i8>(), " ", defaults<i64>(), " ", defaults<i16>());
+}

@@ -14,9 +14,9 @@
     // constant (a constant of it is constant data, which every function reads alike).
     [[noreturn]] void refuseOutsideItsFunction(Decl* d, Node* at, bool notConstant = false);
 
-    // What the bodies nested in a body name (its lambdas', its local classes' member functions':
-    // code that other emissions than the body's may write), and the variables declared in the body
-    // itself, outside those.
+    // The static locals that the bodies nested in a body name (its lambdas', its local classes' member
+    // functions': code that other emissions than the body's may write), each as the one variable it is
+    // (GlobalScope::sharedLocalOf), and the variables declared in the body itself, outside those.
     struct NestedNames
     {
       std::unordered_set<const Decl*> named;

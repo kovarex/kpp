@@ -1,0 +1,140 @@
+// spec: [expr.sizeof] 1: in a lambda, with an `auto` parameter too, whose body has a `for constexpr`, and in one that the loop's body has, `sizeof` of a call of a member function of a class that the loop's body declares is that of the function's result for the element
+// factorio: none; until 2026-12-25 `'m' is not declared`, `codegen does not support this sizeof yet`
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+i32 inLambda()
+{
+  auto sizes = []
+  {
+    i32 out = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type get(m.type value) const { return value; }
+
+        m.type own = m.type(1);
+      };
+      out = out * 100 + i32(sizeof(Local().get(m.type(2)))) * 10 + i32(sizeof(Local().own));
+    }
+    return out;
+  };
+  return sizes();
+}
+
+i32 inGeneric()
+{
+  auto sizes = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local { m.type get(m.type value) const { return value; } };
+      out = out * 10 + i32(sizeof(Local().get(m.type(2))));
+    }
+    return out;
+  };
+  return sizes(7);
+}
+
+i32 inALambdaOfTheBody()
+{
+  auto sizes = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local { m.type get(m.type value) const { return value; } };
+      auto size = [] { return i32(sizeof(Local().get(m.type(2)))); };
+      out = out * 10 + size();
+    }
+    return out;
+  };
+  return sizes(7);
+}
+
+// (one that declares a class too, beside the body's)
+i32 inAGenericLambdaOfTheBody()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Named))
+  {
+    struct Local
+    {
+      m.type get() const { return this.value; }
+
+      m.type value = m.type(1);
+    };
+    auto size = [](auto count)
+    {
+      struct Pair
+      {
+        Local local;
+        decltype(count) rest;
+      };
+      return i32(sizeof(Pair)) * 10 + i32(sizeof(Local().get()));
+    };
+    out = out * 1000 + size(i8(1));
+  }
+  return out;
+}
+
+template<typename T, typename U>
+i32 inATemplates()
+{
+  auto sizes = []
+  {
+    i32 out = 0;
+    for constexpr (auto m : members(T))
+    {
+      struct Local
+      {
+        U get(m.type value) const { return U(value); }
+        m.type back(U value) const { return m.type(value); }
+      };
+      out = out * 100 + i32(sizeof(Local().get(m.type(2)))) * 10 + i32(sizeof(Local().back(U(2))));
+    }
+    return out;
+  };
+  return sizes();
+}
+
+struct Holder
+{
+  i32 sizes = []
+  {
+    i32 out = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local { m.type get(m.type value) const { return value; } };
+      out = out * 10 + i32(sizeof(Local().get(m.type(2))));
+    }
+    return out;
+  }();
+};
+
+template<typename T>
+struct HolderOf
+{
+  i32 sizes = []
+  {
+    i32 out = 0;
+    for constexpr (auto m : members(T))
+    {
+      struct Local { m.type get(m.type value) const { return value; } };
+      out = out * 10 + i32(sizeof(Local().get(m.type(2))));
+    }
+    return out;
+  }();
+};
+
+i32 main()
+{
+  std::println(inLambda(), " ", inGeneric(), " ", inATemplates<Named, i32>(), " ", Holder().sizes, " ", HolderOf<Named>().sizes);
+  std::println(inALambdaOfTheBody(), " ", inAGenericLambdaOfTheBody());
+}

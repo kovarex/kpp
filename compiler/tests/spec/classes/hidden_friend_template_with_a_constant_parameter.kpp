@@ -1,0 +1,21 @@
+// spec: [temp.param] 4, [temp.friend] 4: the constant parameter of a friend function template defined in a class has the type that its name finds there, an enumeration of the class or of the program
+// factorio: none; until 2026-12-24 a call of such a friend was refused ("a call that did not resolve yet")
+enum class Mode : u8 { Slow, Fast };
+
+class Shut
+{
+public:
+  enum class Part : u8 { Left, Right };
+
+  template<Mode M> friend i32 peek(const Shut& s) { return s.hidden * 10 + i32(M); }
+  template<Part P, i32 N> friend i32 part(const Shut& s) { return s.hidden * 100 + i32(P) * 10 + N; }
+
+private:
+  i32 hidden = 7;
+};
+
+i32 main()
+{
+  Shut s;
+  std::println(peek<Mode::Fast>(s), " ", part<Shut::Part::Right, 5>(s));
+}

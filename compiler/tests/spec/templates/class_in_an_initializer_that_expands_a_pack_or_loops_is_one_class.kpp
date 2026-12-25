@@ -1,0 +1,101 @@
+// spec: [class.local] 1, [expr.dynamic.cast] 8: a class that a lambda in an initializer declares is one type also where the lambda expands a parameter pack of the template around it or has a `for constexpr`: in a data member's initializer, a static member's and a default argument
+// factorio: none; until 2026-12-24 its code generation had a class of its own there, silently: `Holder<i32, i8>().v` below gave 198 for 219 and `Loops<Point>().v` 99099 for 108109 (the dynamic_cast to Local in a generic lambda was null)
+class Base
+{
+public:
+  virtual i32 id() const { return 1; }
+};
+
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+template<typename... Ts>
+struct Holder
+{
+  i32 v = []
+  {
+    class Local : public Base
+    {
+    public:
+      virtual i32 id() const override { return 2; }
+      i32 t = 7;
+    };
+    auto of = [](const Base* base, auto by)
+    {
+      const auto* local = dynamic_cast<const Local*>(base);
+      return local ? local->t + i32(by) : -1;
+    };
+    auto same = [](auto x) { return std::isSame<decltype(x), Local>; };
+    Local local;
+    return (0 + ... + (of(&local, sizeof(Ts)) + i32(same(local)) * 100));
+  }();
+
+  static i32 s = []
+  {
+    struct Local { i32 t = 5; };
+    auto same = [](auto x) { return std::isSame<decltype(x), Local>; };
+    auto size = [](const Local* local, auto by) { return i32(sizeof(*local)) + local->t + i32(by); };
+    Local local;
+    i32 r = 0;
+    ((r = r * 100 + (same(local) ? size(&local, i32(sizeof(Ts))) : -1)), ...);
+    return r;
+  }();
+
+  i32 given(i32 a = []
+  {
+    struct Local { i32 t = 5; };
+    auto same = [](auto x) { return std::isSame<decltype(x), Local>; };
+    Local local;
+    return (0 + ... + (same(local) ? i32(sizeof(Ts)) * 10 : 1));
+  }()) const
+  {
+    return a;
+  }
+};
+
+template<typename T>
+struct Loops
+{
+  i32 v = []
+  {
+    class Local : public Base
+    {
+    public:
+      virtual i32 id() const override { return 2; }
+      i32 t = 7;
+    };
+    auto of = [](const Base* base, auto by)
+    {
+      const auto* local = dynamic_cast<const Local*>(base);
+      return local ? local->t + i32(by) : -1;
+    };
+    auto same = [](auto x) { return std::isSame<decltype(x), Local>; };
+    Local local;
+    T t;
+    i32 r = 0;
+    for constexpr (auto m : members(T))
+      r = r * 1000 + of(&local, t.[m]) + i32(same(local)) * 100;
+    return r;
+  }();
+
+  static i32 s = []
+  {
+    struct Local { i32 t = 5; };
+    auto same = [](auto x) { return std::isSame<decltype(x), Local>; };
+    Local local;
+    T t;
+    i32 r = 0;
+    for constexpr (auto m : members(T))
+      r = r * 10 + (same(local) ? t.[m] : 9);
+    return r;
+  }();
+};
+
+i32 main()
+{
+  std::println(Holder<i32, i8>().v, " ", Holder<i32, i8>::s, " ", Holder<i32, i8>().given());
+  std::println(Loops<Point>().v, " ", Loops<Point>::s);
+}

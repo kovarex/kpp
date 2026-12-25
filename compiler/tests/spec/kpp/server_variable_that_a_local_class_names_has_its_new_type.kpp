@@ -1,0 +1,111 @@
+// spec: a constant above a function, which the compiler computes before it checks the function, measures the function's class by the type that an edit in another file of a compile server's program gives the variable that the class names
+// factorio: none; a guard: a variable's type found in the constant's copy of the function is handed to the function's own variable, whose class is one for both
+// steps: any
+//--- step: first
+constexpr i32 SIZE = size();
+i32 size()
+{
+  auto x = other();
+  struct Local
+  {
+    decltype(x) held;
+  };
+  return i32(sizeof(Local));
+}
+
+i32 inLoop()
+{
+  i32 out = 0;
+  for (auto x : all())
+  {
+    struct Local
+    {
+      decltype(x) held;
+    };
+    out = out * 10 + i32(sizeof(Local)) + i32(x);
+  }
+  return out;
+}
+
+constexpr i32 LOOPED = inLoop();
+
+i32 main()
+{
+  std::println(SIZE, " ", size(), " ", LOOPED, " ", inLoop());
+}
+// expect: 1 1 23 23
+//--- file: other.kpp
+auto other() { return i8(1); }
+auto all() { return std::Array<i8, 2>{i8(1), i8(2)}; }
+//--- step: wider
+constexpr i32 SIZE = size();
+i32 size()
+{
+  auto x = other();
+  struct Local
+  {
+    decltype(x) held;
+  };
+  return i32(sizeof(Local));
+}
+
+i32 inLoop()
+{
+  i32 out = 0;
+  for (auto x : all())
+  {
+    struct Local
+    {
+      decltype(x) held;
+    };
+    out = out * 10 + i32(sizeof(Local)) + i32(x);
+  }
+  return out;
+}
+
+constexpr i32 LOOPED = inLoop();
+
+i32 main()
+{
+  std::println(SIZE, " ", size(), " ", LOOPED, " ", inLoop());
+}
+// expect: 8 8 100 100
+//--- file: other.kpp
+auto other() { return i64(1); }
+auto all() { return std::Array<i64, 2>{i64(1), i64(2)}; }
+//--- step: back
+constexpr i32 SIZE = size();
+i32 size()
+{
+  auto x = other();
+  struct Local
+  {
+    decltype(x) held;
+  };
+  return i32(sizeof(Local));
+}
+
+i32 inLoop()
+{
+  i32 out = 0;
+  for (auto x : all())
+  {
+    struct Local
+    {
+      decltype(x) held;
+    };
+    out = out * 10 + i32(sizeof(Local)) + i32(x);
+  }
+  return out;
+}
+
+constexpr i32 LOOPED = inLoop();
+
+i32 main()
+{
+  std::println(SIZE, " ", size(), " ", LOOPED, " ", inLoop());
+}
+// expect: 2 2 34 34
+//--- file: other.kpp
+auto other() { return i16(1); }
+auto all() { return std::Array<i16, 2>{i16(1), i16(2)}; }

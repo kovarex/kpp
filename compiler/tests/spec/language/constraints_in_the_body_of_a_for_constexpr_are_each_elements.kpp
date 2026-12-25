@@ -1,0 +1,110 @@
+// spec: [temp.constr.decl] 1: a constraint of what the body of a `for constexpr` declares, a requires clause of a class's function or of a lambda, a template parameter's concept, that names the loop's variable is asked for each element: `requires (sizeof(T) == 8)` in a class of a loop over `types<i8, i64, i16>`
+// factorio: none; until 2026-12-25 an error, `the requires clause of kind cannot be evaluated for` and `the constraint on U of same cannot be evaluated for U = int16`
+template<typename T, typename U> concept SameSize = sizeof(T) == sizeof(U);
+
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+i32 overTypes()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64, i16>)
+  {
+    struct Local
+    {
+      i32 kind() const requires (sizeof(T) == 8) { return 8; }
+      i32 kind() const requires (sizeof(T) == 1) { return 1; }
+      i32 kind() const { return 2; }
+
+      template<SameSize<T> U> i32 same(U) const { return i32(sizeof(U)); }
+      i32 same(...) const { return 0; }
+    };
+    out = ((out * 10 + Local().kind()) * 10 + Local().same(i64(1))) * 10 + Local().same(i16(1));
+  }
+  return out;
+}
+
+template<typename T>
+i32 overMembers()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      i32 kind() const requires (sizeof(m.type) == 8) { return 8; }
+      i32 kind() const requires (sizeof(m.type) == 1) { return 1; }
+      i32 kind() const { return 2; }
+
+      template<typename U> requires SameSize<m.type, U> i32 same(U) const { return i32(sizeof(U)); }
+      i32 same(...) const { return 0; }
+    };
+    out = ((out * 10 + Local().kind()) * 10 + Local().same(i64(1))) * 10 + Local().same(i16(1));
+  }
+  return out;
+}
+
+i32 nested()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64>)
+    for constexpr (typename U : types<i8, i64, i16>)
+    {
+      struct Local
+      {
+        i32 order() const requires (sizeof(T) == sizeof(U)) { return 1; }
+        i32 order() const requires (sizeof(T) < sizeof(U)) { return 2; }
+        i32 order() const { return 3; }
+      };
+      out = out * 10 + Local().order();
+    }
+  return out;
+}
+
+i32 withAGenericLambda()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64>)
+  {
+    auto order = [](auto value)
+    {
+      struct Local
+      {
+        i32 get() const requires (sizeof(T) == sizeof(decltype(value))) { return 1; }
+        i32 get() const requires (sizeof(T) < sizeof(decltype(value))) { return 2; }
+        i32 get() const { return 3; }
+      };
+      return Local().get();
+    };
+    out = ((out * 10 + order(i8(1))) * 10 + order(i64(1))) * 10 + order(i16(1));
+  }
+  return out;
+}
+
+// (a lambda's own)
+i32 ofLambdas()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i64, i8, i16>)
+  {
+    auto wide = [](T value) requires (sizeof(T) > 1) { return i32(sizeof(value)); };
+    auto size = [&](auto value)
+    {
+      if constexpr (requires { wide(value); })
+        return wide(value);
+      else
+        return 0;
+    };
+    out = out * 10 + size(T(1));
+  }
+  return out;
+}
+
+i32 main()
+{
+  std::println(overTypes(), " ", overMembers<Named>(), " ", nested(), " ", withAGenericLambda(), " ", ofLambdas());
+}

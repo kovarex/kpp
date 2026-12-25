@@ -1,0 +1,49 @@
+// spec: a cast written as a call of a library trait's type, `std::RemoveReference<decltype(item.[m])>(item.[m])`, is to the type that the trait gives for the element of the `for constexpr` it stands in
+// factorio: none; until 2026-12-25 it was to the type of the element before, or of the last one, without a word: over an i8 and an i64 `auto value = std::RemoveReference<decltype(item.[m])>(item.[m]);` had the sizes 8 and 1
+struct Item
+{
+  i8 low = 3;
+  i64 high = 5;
+  i16 middle = 7;
+};
+
+i32 variable(const Item& item)
+{
+  i32 result = 0;
+  for constexpr (auto m : members(Item))
+  {
+    auto value = std::RemoveReference<decltype(item.[m])>(item.[m]);
+    result = result * 100 + i32(sizeof(value));
+  }
+  return result;
+}
+
+i32 operand(const Item& item)
+{
+  i32 result = 0;
+  for constexpr (auto m : members(Item))
+    result = result * 100 + i32(sizeof(std::RemoveReference<decltype(item.[m])>(item.[m])));
+  return result;
+}
+
+i32 captured(const Item& item)
+{
+  i32 result = 0;
+  for constexpr (auto m : members(Item))
+    result = result * 100 + [value = std::RemoveReference<decltype(item.[m])>(item.[m])] { return i32(sizeof(value)); }();
+  return result;
+}
+
+template<typename... Ts>
+i32 folded(Ts... values)
+{
+  i32 result = 0;
+  ((result = result * 100 + i32(sizeof(std::RemoveReference<decltype(values)>(values)))), ...);
+  return result;
+}
+
+i32 main()
+{
+  std::println(variable(Item()), " ", operand(Item()), " ", captured(Item()), " ", folded(i8(3), i64(5), i16(7)));
+  return 0;
+}

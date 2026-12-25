@@ -44,7 +44,6 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
     w.file = dw->file;
     w.scope = dw->scope;
     w.thisType = dw->thisType;
-    w.walkingQueued = true;
     w.walkDecl(dw->f);
     std::lock_guard lock(deferredStatsMutex);
     deferredStats.push_back({dw->into, std::move(local)});

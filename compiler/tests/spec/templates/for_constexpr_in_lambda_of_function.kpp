@@ -1,4 +1,4 @@
-// spec: a `for constexpr` in a lambda written in a function, a template's instance or a plain one: the loop's body is typed once per element in the lambda as in the function itself; an instantiation is emitted from a private copy, whose lambda the loop retypes (the instantiation's own copy, which other threads read, was retyped in place: retypedPerElement looked at statements, not into lambdas), a plain function's own nodes are retyped in place as before
+// spec: a `for constexpr` in a lambda written in a function, a template's instance or a plain one: the loop's body is typed once per element in the lambda as in the function itself; either is emitted from a private copy, whose lambda the loop retypes (its own nodes, which other threads read, were retyped in place: an instance's while retypedPerElement looked at statements, not into lambdas, a plain function's until 2026-12-24)
 struct A { int v; };
 struct B { int v; };
 inline void show(int x) { std::println(x); }

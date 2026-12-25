@@ -1,0 +1,53 @@
+// spec: [temp.param] 4, [temp.arg.nontype] 1: a constant parameter of a member template of a function template's own class, or of a lambda in it, has the type that the instance around it gives: the function template's parameter, a member of a class made of it, an enumeration that the instance declares
+// factorio: none; until 2026-12-24 a call of such a member template was refused ("a call that did not resolve yet")
+template<typename T> struct Box { using Size = T; enum class Mode : u8 { A, B }; };
+
+template<typename E>
+i32 constants()
+{
+  struct Local
+  {
+    template<E N> static i32 number() { return i32(N) + i32(sizeof(N)) * 100; }
+    template<Box<E>::Size N> static i32 size() { return i32(N) + i32(sizeof(N)) * 100; }
+    template<typename Box<E>::Mode M> static i32 mode() { return i32(M) + 1; }
+    template<E N> struct In { E e = N; };
+    template<E N> static constexpr i32 twice = i32(N) * 2;
+  };
+  auto lambda = []<E N>() { return i32(N) + i32(sizeof(N)) * 100; };
+  constexpr i32 twice = Local::twice<9>;
+  std::println(Local::number<5>(), " ", Local::size<E(6)>(), " ", lambda.operator()<7>(), " ", Local::mode<Box<E>::Mode::B>());
+  return i32(sizeof(Local::In<8>().e)) * 1000 + i32(Local::In<8>().e) * 100 + twice;
+}
+
+template<typename T>
+struct Outer
+{
+  template<typename U>
+  static i32 run()
+  {
+    enum class Kind : u8 { A, B, C };
+    struct Local
+    {
+      template<Kind K>
+      struct Inner
+      {
+        template<Kind L, U N> i32 sum() const { return i32(this.t) + i32(L) * 10 + i32(N) * 100 + i32(sizeof(N)) * 1000; }
+
+        T t = T(K);
+      };
+      template<Kind K> using Same = Inner<K>;
+      template<Kind K> static constexpr i32 value = i32(K) + 1;
+      template<Kind K> Local(Inner<K> inner) : n(i32(inner.t)) {}
+      i32 n = 0;
+    };
+    constexpr i32 third = Local::value<Kind::C>;
+    return Local::Same<Kind::B>().sum<Kind::C, 3>() * 100 + third * 10 + Local(Local::Inner<Kind::C>()).n;
+  }
+};
+
+i32 main()
+{
+  std::println(constants<i8>());
+  std::println(constants<i32>());
+  std::println(Outer<i32>::run<i16>(), " ", Outer<i8>::run<i64>());
+}

@@ -1014,11 +1014,9 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         // Try to derive the type from the resolved declaration.
         if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
         {
-          NamedType tmp{};
-          tmp.kind = NodeKind::NamedType;
-          tmp.name = n->name;
+          NamedType named = typeNamedBy(n);
           TemplateArgs none;
-          t = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none);
+          t = global.typeOfAstIn(&named, typingContext(), currentArgs ? *currentArgs : none);
           if (t) t = types.unqualified(types.stripRef(t));
           if (!t || !t->isKnown())
             t = d->kind == NodeKind::EnumDecl ? types.enumType(d) : types.classType(static_cast<ClassDecl*>(d), {});

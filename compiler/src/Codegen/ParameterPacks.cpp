@@ -243,14 +243,6 @@ auto codegen::Emitter::parameterPacksNamedIn(Node* pattern) -> std::vector<Decl*
   return out;
 }
 
-auto codegen::Emitter::isParameterPack(Decl* d) -> bool
-{
-  if (d && d->kind == NodeKind::VariableDecl) // (a lambda's init-capture's, `[...w = v]`)
-    if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
-      return isPackExpansion(static_cast<UnaryExpr*>(init));
-  return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
-}
-
 auto codegen::Emitter::collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth) -> void
 {
   if (!t || depth > 16)

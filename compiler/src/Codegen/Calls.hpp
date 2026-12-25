@@ -67,6 +67,10 @@
     std::string unknownArgument(const Ty* t, int depth = 0);
 
     std::string useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at = nullptr);
+    // The class of f, a static member function that a use names without an object (`Local::next()`, `&Local::next`), where a copy of
+    // the code of a function or a lambda declares that class: args become the copy's, with f's own that they hold, as a call through
+    // an object has them. Null for any other function.
+    const Ty* classOfCode(FunctionDecl* f, TemplateArgs& args);
     // Whether useFunction is asked for the function a call names (callFunction), not for its address: on Windows a setjmp
     // of one parameter is called with its caller's frame, which no call through its address would pass (takesCallersFrame).
     bool callingDirectly = false;

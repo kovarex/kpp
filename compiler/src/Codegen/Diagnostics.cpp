@@ -213,7 +213,7 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
 auto codegen::Emitter::lambdaHoldsCheckerError(const Ty* t) -> bool
 {
   auto* c = t && t->decl && t->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(t->decl) : nullptr;
-  LambdaExpr* l = c ? c->lambda : nullptr;
+  LambdaExpr* l = lambdaOf(t);
   if (!l || !c->file)
     return false;
   uint32_t first = l->token, last = l->token;

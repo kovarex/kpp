@@ -5831,6 +5831,34 @@ auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::Lam
   return own && own->isKnown() && !types.isDependent(own) && !containsAuto(own) ? types.stripRef(own) : nullptr;
 }
 
+auto GlobalScope::Impl::initializedPack(const VariableDecl* v, const Ty* initializer) -> const Ty*
+{
+  const Ty* pack = initializer ? types.unqualified(types.stripRef(initializer)) : nullptr;
+  if (!pack || pack->kind != TyKind::Pack)
+    return nullptr;
+  const bool byRef = v->type && v->type->kind == NodeKind::LRefType;
+  std::vector<const Ty*> elements;
+  for (const Ty* element : pack->args)
+    elements.push_back(byRef ? types.stripRef(element) : types.decay(element));
+  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+}
+
+auto GlobalScope::Impl::capturedPack(Decl* d, const GlobalScope::LambdaNames& names, const LambdaExpr* l) -> const Ty*
+{
+  const Ty* pack = nullptr;
+  if (d->kind == NodeKind::VariableDecl)
+  {
+    auto* v = static_cast<VariableDecl*>(d);
+    auto noted = names.held.find(d);
+    pack = noted != names.held.end() ? noted->second : initializedPack(v, v->init->ty);
+    if (!pack)
+      pack = initializedPack(v, declaredTypeOf(d, nullptr, 0));
+  }
+  else if (const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr)
+    pack = declaredTypeOf(d, s, 0);
+  return pack && pack->kind == TyKind::Pack && !types.isDependent(pack) ? pack : nullptr;
+}
+
 auto GlobalScope::Impl::capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy) -> const Ty*
 {
   if (std::optional<CapturedAs> noted = notedCapture(lambdaTy, object, name); noted && noted->type)
@@ -5925,13 +5953,12 @@ auto GlobalScope::Impl::slotsOfClosure(const Ty* lambdaTy) -> std::optional<std:
       known = false;
       return;
     }
-    if (!init && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
+    if (!init && isParameterPack(d))
     {
-      // A parameter pack of the function around: a slot per element (typeInInstanceOf).
-      const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr;
-      const Ty* pack = s ? declaredTypeOf(d, s, 0) : nullptr;
+      // A parameter pack of the function around, or one that a lambda around holds by an initializer (`[...w = v]`): a slot per element.
+      const Ty* pack = capturedPack(d, names, l);
       const Ty* closure = types.unqualified(lambdaTy);
-      if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack) || (element && (closure->count == 0 || closure->count > pack->args.size())))
+      if (!pack || (element && (closure->count == 0 || closure->count > pack->args.size())))
       {
         known = false;
         return;
@@ -5968,18 +5995,11 @@ auto GlobalScope::Impl::slotsOfClosure(const Ty* lambdaTy) -> std::optional<std:
       if (cap.isPack)
       {
         // `[...w = v * 2]`: a slot per element of the pack the pattern expands to.
-        auto recorded = names.held.find(cap.decl);
-        const Ty* pack = recorded != names.held.end() ? recorded->second : cap.init->ty ? types.unqualified(cap.init->ty) : nullptr;
-        if (!pack || pack->kind != TyKind::Pack)
-          pack = declaredTypeOf(cap.decl, nullptr, 0);
-        if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
+        const Ty* pack = capturedPack(cap.decl, names, l);
+        if (!pack)
           return std::nullopt;
         for (const Ty* element : pack->args)
-        {
-          const Ty* e = types.stripRef(element);
-          out.push_back({cap.byRef ? nullptr : e->kind == TyKind::Array ? types.pointer(e->inner) : types.unqualified(e),
-                         static_cast<UnaryExpr*>(cap.init)->operand, cap.byRef});
-        }
+          out.push_back({cap.byRef ? nullptr : types.decay(element), static_cast<UnaryExpr*>(cap.init)->operand, cap.byRef});
         continue;
       }
       variable(cap.decl, cap.init, cap.byRef);
@@ -6015,13 +6035,12 @@ auto GlobalScope::Impl::slotsOfClosure(const Ty* lambdaTy) -> std::optional<std:
       if (std::find(variablesTaken.begin(), variablesTaken.end(), d) != variablesTaken.end())
         continue;
       variablesTaken.push_back(d);
-      // (in an expansion's pattern a pack named outside an expansion of the lambda's own is the closure's element, captureList)
-      if (types.unqualified(lambdaTy)->count > 0 && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-        if (PackNames names = packNamesIn(l, d); names.alone > 0)
+      // (in an expansion's pattern a pack named nowhere in an expansion of the lambda's own is the closure's element, captureList)
+      if (types.unqualified(lambdaTy)->count > 0 && isParameterPack(d))
+        if (PackNames written = packNamesIn(l, d); written.alone > 0 && written.all == written.alone)
         {
           variable(d, nullptr, l->defaultCapture == 2, true);
-          if (names.all == names.alone)
-            continue;
+          continue;
         }
       variable(d, nullptr, l->defaultCapture == 2);
     }

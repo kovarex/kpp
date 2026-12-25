@@ -100,7 +100,7 @@ inline std::string numberInFile(const Decl* d)
   if (number == UINT32_MAX)
     return std::to_string(d->token);
   uint32_t tag = d->file ? (d->file->lambdaTag ? d->file->lambdaTag : d->file->index) : 0;
-  if ((number & NumberInFunction) || d->kind == NodeKind::VariableDecl) // (a static local's: VariableDecl::number)
+  if ((number & NumberInFunction) || d->kind == NodeKind::VariableDecl) // (a local's: VariableDecl::number)
   {
     number &= ~NumberInFunction;
     for (const Decl* p = d->parent; p; p = p->parent)

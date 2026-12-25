@@ -1,0 +1,79 @@
+// spec: an enumeration that the body of a `for constexpr` declares with the element's type, `enum class Kind : m.type`, is each element's own, its values, its names and its size, in a lambda with an `auto` parameter and in one that initializes a member or a variable template too (docs/design.md 8.2)
+// factorio: none; until 2026-12-25 one enumeration for all elements, silently: `2131313` for `2138323` in the generic lambda, `Kind(1)122false Kind(8)1216false Some124true` in the constructor's initializer; `'std::UnderlyingType' is not declared (in T = Kinds)` in a data member's
+struct Kinds
+{
+  i8 small = 1;
+  i64 large = 2;
+  u16 middle = 3;
+};
+
+template<typename T>
+struct Holder
+{
+  i32 sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(T))
+    {
+      enum class Kind : m.type { Zero, One, Two };
+      sizes = sizes * 100 + i32(sizeof(Kind)) * 10 + i32(Kind::Two);
+    }
+    return sizes;
+  }();
+};
+
+template<typename T>
+struct Built
+{
+  Built() : text([]
+  {
+    std::String out;
+    for constexpr (auto m : members(T))
+    {
+      enum class Kind : m.type
+      {
+        { None, Some = sizeof(m.type) }
+
+        i32 twice() const { return i32(this) * 2; }
+      };
+      out << Kind::Some << i32(sizeof(Kind)) << i32(Kind::count) << Kind::Some.twice();
+      out << (Kind::fromStr("Some") == Kind::Some) << " ";
+    }
+    return out;
+  }()) {}
+
+  std::String text;
+};
+
+template<typename T>
+const i32 VARIABLE = []
+{
+  i32 sizes = 0;
+  for constexpr (typename Q : types<T, i8, u32>)
+  {
+    enum class Kind : Q { Zero, One };
+    sizes = sizes * 100 + i32(sizeof(Kind)) * 10 + i32(Kind(Q(1)) == Kind::One);
+  }
+  return sizes;
+}();
+
+template<typename T>
+i32 function()
+{
+  auto run = [](auto start)
+  {
+    i32 sizes = i32(sizeof(start));
+    for constexpr (auto m : members(T))
+    {
+      enum class Kind : m.type { Zero, One, Two };
+      sizes = sizes * 100 + i32(sizeof(Kind)) * 10 + i32(Kind::count);
+    }
+    return sizes;
+  };
+  return run(i16(1));
+}
+
+i32 main()
+{
+  std::println(Holder<Kinds>().sizes, " ", Built<Kinds>().text, VARIABLE<i64>, " ", VARIABLE<i16>, " ", function<Kinds>());
+}

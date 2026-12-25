@@ -27,23 +27,24 @@ auto codegen::Emitter::retypedPerElement(FunctionDecl* f) -> bool
     for (Decl* tp : p->templateParams)
       if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->isPack)
         return true;
-  if (!f->body || (f->body->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(f->body)->noForConstexpr))
+  if (!f->body || (f->body->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(f->body)->noForConstexpr && f->ctorInits.empty()))
     return false;
-  // In a lambda's body too for an instantiation's copy, which other threads read (a lambda's `for
-  // constexpr` retypes the function it is written in); a plain function's own nodes are retyped in
-  // place there, as they were (its private copy's walks, with no arguments, gave the lambda's
-  // variable the type of the last element's walk: templates/for_constexpr_in_lambda_of_function).
+  // (in a lambda's body too, whose `for constexpr` retypes the function it is written in, and in a constructor's initializers)
   auto [it, added] = forConstexprIn.try_emplace(f->body, false); // (by body: a compile server's edit grafts a new one)
   if (added)
-    it->second = containsForConstexpr(f->body, (f->attributes & ATTR_InstanceCopy) != 0);
+  {
+    it->second = containsForConstexpr(f->body);
+    for (const FunctionDecl::CtorInit& init : f->ctorInits)
+      it->second = it->second || std::any_of(init.args.begin(), init.args.end(), [](Expr* a) { return containsForConstexpr(a); });
+  }
   return it->second;
 }
 
-auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth) -> bool
+auto codegen::Emitter::containsForConstexpr(Node* n, int depth) -> bool
 {
   if (!n || depth > 256)
     return false;
-  auto in = [&](Node* c) { return containsForConstexpr(c, intoLambdas, depth + 1); };
+  auto in = [&](Node* c) { return containsForConstexpr(c, depth + 1); };
   auto any = [&](Span<Expr*> es)
   {
     for (Expr* e : es)
@@ -101,8 +102,6 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
     // is whatever holds a lambda.
     case NodeKind::LambdaExpr:
     {
-      if (!intoLambdas)
-        return false;
       auto* l = static_cast<LambdaExpr*>(n);
       for (const LambdaCapture& c : l->captures)
         if (in(c.init))
@@ -937,11 +936,6 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     currentReturn = types.pointer(types.voidType());
   sretAddr.clear();
   currentFunctionName = nameOverride.empty() ? functionName(original, args, classTy) : nameOverride;
-  if (f != checked)
-  {
-    std::lock_guard lock(sh.privateCopiesMutex);
-    sh.privateCopies[currentFunctionName] = f;
-  }
   // (a debugger's name where its spelling is another: the queue's for a definition out of its class, else made as functionName
   // makes the name)
   if (sh.debugInfo && debuggerSpellingDiffers(currentFunctionName))

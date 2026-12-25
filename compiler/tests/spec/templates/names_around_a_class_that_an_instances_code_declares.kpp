@@ -1,0 +1,147 @@
+// spec: [basic.scope.block] 1, [class.local] 1, [temp.inst] 2: in an instance of a template, the code of a class declared in a function sees what is declared around the class: a lambda's parameter or capture, a structured binding, the variable of an if, a loop, a switch or a handler, an enumerator
+// factorio: none; a guard: until 2026-12-24 a global of the same name, silently (8 for 1, 100 for 3), in instances alone: the same function that is no template was right
+f64 cell = 100;
+constexpr i32 COUNT = 100;
+
+template<typename T>
+struct Two
+{
+  T first = T();
+  T second = T();
+};
+
+template<i32 N> struct Bytes { char data[N]; };
+
+template<typename T>
+i32 parameterOfALambda(T n)
+{
+  return [&](T cell) { struct Local { i32 size() const { return i32(sizeof(cell)); } }; (void)cell; return Local().size(); }(n);
+}
+
+template<typename T>
+i32 autoParameterOfALambda(T n)
+{
+  return [&](auto cell)
+  {
+    struct Local { i32 size() const { return i32(sizeof(cell)); } };
+    (void)cell;
+    return Local().size();
+  }(n);
+}
+
+template<typename T>
+i32 capture(T n)
+{
+  return [cell = n] { struct Local { i32 size = i32(sizeof(cell)); }; (void)cell; return Local().size; }();
+}
+
+template<typename T>
+i32 binding(T n)
+{
+  auto [cell, other] = Two<T>{n, n};
+  struct Local { i32 size(i32 n = i32(sizeof(cell))) const { return n; } };
+  (void)cell;
+  (void)other;
+  return Local().size();
+}
+
+template<typename T>
+i32 variableOfAnIf(T n)
+{
+  if (T cell = n)
+  {
+    struct Local { i32 size() const { return [] { return i32(sizeof(cell)); }(); } };
+    return Local().size();
+  }
+  else
+  {
+    struct Local { i32 size() const { return i32(sizeof(cell)); } };
+    return Local().size() * 10;
+  }
+}
+
+template<typename T>
+i32 variableOfAWhile(T n)
+{
+  while (T cell = n)
+  {
+    struct Local { i32 size() const { return i32(sizeof(cell)); } };
+    return Local().size();
+  }
+  return 0;
+}
+
+template<typename T>
+i32 variableOfARangeFor(T n)
+{
+  for (T cell : {n})
+  {
+    struct Local { i32 size() const { return i32(sizeof(cell)); } };
+    (void)cell;
+    return Local().size();
+  }
+  return 0;
+}
+
+template<typename T>
+i32 variableOfASwitch(T n)
+{
+  switch (T cell = n)
+  {
+    case 1:
+      struct Local { i32 size() const { return i32(sizeof(cell)); } };
+      return Local().size();
+    default: return 0;
+  }
+}
+
+template<typename T>
+i32 variableOfAHandler(T n)
+{
+  try
+  {
+    throw n;
+  }
+  catch (T cell)
+  {
+    struct Local { i32 size() const { return i32(sizeof(cell)); } };
+    (void)cell;
+    return Local().size();
+  }
+}
+
+template<typename T>
+i32 enumerator()
+{
+  enum { COUNT = sizeof(T) + 2 };
+  struct Local
+  {
+    i32 held = COUNT;
+    char bytes[COUNT] = {};
+
+    i32 get(i32 n = COUNT) const { return n; }
+  };
+  struct Holds { Bytes<COUNT> bytes; };
+  enum class Kind { First = COUNT };
+  Local l;
+  return i32(sizeof(l.bytes)) * 10000 + l.held * 1000 + l.get() * 100 + i32(sizeof(Holds)) * 10 + i32(Kind::First);
+}
+
+template<typename T>
+i32 enumeratorInALambda()
+{
+  return []
+  {
+    enum Sizes : u8 { COUNT = sizeof(T) + 2 };
+    struct Local { char bytes[COUNT]; };
+    return i32(sizeof(Local));
+  }();
+}
+
+i32 main()
+{
+  std::println(parameterOfALambda(i8(1)), " ", autoParameterOfALambda(i8(1)), " ", capture(i8(1)), " ", binding(i8(1)));
+  std::println(variableOfAnIf(i8(1)), " ", variableOfAnIf(i8(0)), " ", variableOfAWhile(i8(1)), " ", variableOfARangeFor(i8(1)));
+  std::println(variableOfASwitch(i8(1)), " ", variableOfAHandler(i8(1)), " ", parameterOfALambda(i16(1)), " ", capture(2));
+  std::println(enumerator<i8>(), " ", enumerator<i16>(), " ", enumeratorInALambda<i8>(), " ", enumeratorInALambda<i32>());
+}

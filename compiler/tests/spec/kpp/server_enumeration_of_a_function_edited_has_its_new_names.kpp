@@ -1,0 +1,283 @@
+// spec: a value renamed, added or moved in an enumeration that a function, a lambda or a template's instance declares has its new name in a compile server's next build
+// factorio: none; until 2026-12-25 each kept the names of the server's first build
+// steps: incremental in debug builds
+//--- step: a function, lambdas and instances, each with an enumeration
+i32 main()
+{
+  std::println(plain(), " ", inALambda(), " ", inAGenericLambda(), " ", ofATemplate<i8>(), " ", Reader<i8>().read(), " ",
+               numbered());
+}
+// expect: B B B B1 B1 false
+//--- file: other.kpp
+std::String plain()
+{
+  enum class Kind { A, B };
+  return std::toString(Kind::B);
+}
+
+std::String inALambda()
+{
+  auto name = []
+  {
+    enum class Kind { A, B };
+    return std::String(Kind::B.str());
+  };
+  return name();
+}
+
+std::String inAGenericLambda()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { A, B };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}
+
+template<typename T>
+std::String ofATemplate()
+{
+  enum class Kind { A, B };
+  return std::toString(Kind::B, sizeof(T));
+}
+
+template<typename T>
+struct Reader
+{
+  std::String read() const
+  {
+    enum class Kind { A, B };
+    return std::toString(Kind(1), sizeof(T));
+  }
+};
+
+bool numbered()
+{
+  enum class Kind { A, B };
+  return Kind(2).isValid();
+}
+//--- step: a value of each has another name
+i32 main()
+{
+  std::println(plain(), " ", inALambda(), " ", inAGenericLambda(), " ", ofATemplate<i8>(), " ", Reader<i8>().read(), " ",
+               numbered());
+}
+// expect: Blue Blue Blue Blue1 Blue1 false
+//--- file: other.kpp
+std::String plain()
+{
+  enum class Kind { A, Blue };
+  return std::toString(Kind::Blue);
+}
+
+std::String inALambda()
+{
+  auto name = []
+  {
+    enum class Kind { A, Blue };
+    return std::String(Kind::Blue.str());
+  };
+  return name();
+}
+
+std::String inAGenericLambda()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { A, Blue };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}
+
+template<typename T>
+std::String ofATemplate()
+{
+  enum class Kind { A, Blue };
+  return std::toString(Kind::Blue, sizeof(T));
+}
+
+template<typename T>
+struct Reader
+{
+  std::String read() const
+  {
+    enum class Kind { A, Blue };
+    return std::toString(Kind(1), sizeof(T));
+  }
+};
+
+bool numbered()
+{
+  enum class Kind { A, Blue };
+  return Kind(2).isValid();
+}
+//--- step: one more before them
+i32 main()
+{
+  std::println(plain(), " ", inALambda(), " ", inAGenericLambda(), " ", ofATemplate<i8>(), " ", Reader<i8>().read(), " ",
+               numbered());
+}
+// expect: A A A A1 A1 true
+//--- file: other.kpp
+std::String plain()
+{
+  enum class Kind { Red, A, Blue };
+  return std::toString(Kind::A);
+}
+
+std::String inALambda()
+{
+  auto name = []
+  {
+    enum class Kind { Red, A, Blue };
+    return std::String(Kind::A.str());
+  };
+  return name();
+}
+
+std::String inAGenericLambda()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { Red, A, Blue };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}
+
+template<typename T>
+std::String ofATemplate()
+{
+  enum class Kind { Red, A, Blue };
+  return std::toString(Kind::A, sizeof(T));
+}
+
+template<typename T>
+struct Reader
+{
+  std::String read() const
+  {
+    enum class Kind { Red, A, Blue };
+    return std::toString(Kind(1), sizeof(T));
+  }
+};
+
+bool numbered()
+{
+  enum class Kind { Red, A, Blue };
+  return Kind(2).isValid();
+}
+//--- step: the values in another order
+i32 main()
+{
+  std::println(plain(), " ", inALambda(), " ", inAGenericLambda(), " ", ofATemplate<i8>(), " ", Reader<i8>().read(), " ",
+               numbered());
+}
+// expect: A A A A1 A1 true
+//--- file: other.kpp
+std::String plain()
+{
+  enum class Kind { Blue, Red, A };
+  return std::toString(Kind::A);
+}
+
+std::String inALambda()
+{
+  auto name = []
+  {
+    enum class Kind { Blue, Red, A };
+    return std::String(Kind::A.str());
+  };
+  return name();
+}
+
+std::String inAGenericLambda()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { Blue, Red, A };
+    return std::toString(Kind(value));
+  };
+  return name(2);
+}
+
+template<typename T>
+std::String ofATemplate()
+{
+  enum class Kind { Blue, Red, A };
+  return std::toString(Kind::A, sizeof(T));
+}
+
+template<typename T>
+struct Reader
+{
+  std::String read() const
+  {
+    enum class Kind { Blue, Red, A };
+    return std::toString(Kind(2), sizeof(T));
+  }
+};
+
+bool numbered()
+{
+  enum class Kind { Blue, Red, A };
+  return Kind(2).isValid();
+}
+//--- step: one value
+i32 main()
+{
+  std::println(plain(), " ", inALambda(), " ", inAGenericLambda(), " ", ofATemplate<i8>(), " ", Reader<i8>().read(), " ",
+               numbered());
+}
+// expect: A A A A1 A1 false
+//--- file: other.kpp
+std::String plain()
+{
+  enum class Kind { A };
+  return std::toString(Kind::A);
+}
+
+std::String inALambda()
+{
+  auto name = []
+  {
+    enum class Kind { A };
+    return std::String(Kind::A.str());
+  };
+  return name();
+}
+
+std::String inAGenericLambda()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { A };
+    return std::toString(Kind(value));
+  };
+  return name(0);
+}
+
+template<typename T>
+std::String ofATemplate()
+{
+  enum class Kind { A };
+  return std::toString(Kind::A, sizeof(T));
+}
+
+template<typename T>
+struct Reader
+{
+  std::String read() const
+  {
+    enum class Kind { A };
+    return std::toString(Kind(0), sizeof(T));
+  }
+};
+
+bool numbered()
+{
+  enum class Kind { A };
+  return Kind(2).isValid();
+}

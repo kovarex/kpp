@@ -1,0 +1,162 @@
+// spec: a class that the body of a `for constexpr` over a parameter pack declares, in a lambda that initializes a data member, a member in a constructor's initializers, a parameter or a variable template, and one in a loop in an enumerator's value, in a template argument's default, in a lambda that a function returns or in one that initializes a member of a function's class, is each element's own
+// factorio: none; until 2026-12-24 a right program was refused, with `out, a local of returned, is used outside its function` or `the layout of Local: the member v has an unknown type yet`
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+template<typename... Ts>
+struct Member
+{
+  i32 sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (typename T : types<Ts...>)
+    {
+      struct Local
+      {
+        T v;
+      };
+      sizes = sizes * 10 + i32(sizeof(Local));
+    }
+    return sizes;
+  }();
+};
+
+template<typename... Ts>
+struct Initialized
+{
+  Initialized(i32 value) : sum([&]
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<Ts...>)
+    {
+      struct Local
+      {
+        T v;
+      };
+      sum = sum * 100 + i64(sizeof(Local)) * 10 + i64(Local(T(value)).v);
+    }
+    return sum;
+  }()) {}
+
+  static i32 byDefault(i32 sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (typename T : types<Ts...>)
+    {
+      struct Local
+      {
+        T v;
+        i8 tag;
+      };
+      sizes = sizes * 100 + i32(sizeof(Local));
+    }
+    return sizes;
+  }())
+  {
+    return sizes;
+  }
+
+  i64 sum;
+};
+
+template<typename... Ts>
+const i32 VARIABLE = []
+{
+  i32 sizes = 0;
+  for constexpr (typename T : types<Ts...>)
+  {
+    struct Local
+    {
+      T v;
+    };
+    sizes = sizes * 10 + i32(sizeof(Local));
+  }
+  return sizes;
+}();
+
+enum class Constant
+{
+  Sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type v;
+      };
+      sizes = sizes * 10 + i32(sizeof(Local));
+    }
+    return sizes;
+  }()
+};
+
+template<typename T, i32 Sizes = ([]
+{
+  i32 sizes = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      m.type v;
+    };
+    sizes = sizes * 10 + i32(sizeof(Local));
+  }
+  return sizes;
+}())>
+struct Sized
+{
+  static constexpr i32 value = Sizes;
+};
+
+auto returned()
+{
+  return [](const Named& named)
+  {
+    i64 out = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type v;
+      };
+      out = out * 100 + i64(sizeof(Local)) * 10 + i64(Local(named.[m]).v);
+    }
+    return out;
+  };
+}
+
+template<typename T>
+i32 inALocalClass()
+{
+  struct Outer
+  {
+    i32 sizes = []
+    {
+      i32 sizes = 0;
+      for constexpr (auto m : members(T))
+      {
+        struct Local
+        {
+          m.type v;
+        };
+        sizes = sizes * 10 + i32(sizeof(Local));
+      }
+      return sizes;
+    }();
+  };
+  return Outer().sizes;
+}
+
+i32 main()
+{
+  std::print(Member<i8, i64>().sizes, " ", Member<i16>().sizes, " ");
+  std::println(Initialized<i8, i64>(5).sum, " ", Initialized<i64, i8, i16>::byDefault());
+  std::println(VARIABLE<i32, i8>, " ", i32(Constant::Sizes), " ", Sized<Named>::value);
+  std::println(returned()(Named()), " ", inALocalClass<Named>());
+  return 0;
+}

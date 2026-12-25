@@ -115,8 +115,11 @@ auto codegen::Emitter::bodyStatements(Stmt* body) -> std::vector<Stmt*>
 auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::function<void(size_t)>& body) -> void
 {
   auto* var = static_cast<TemplateParamDecl*>(f->var);
-  // (what its list names is looked up from the function it is written in; in a lambda written outside any, from the lambda)
-  Decl* const around = retyped.outsideFunction || !currentFunction ? typingContext() : currentFunction;
+  if (!f->listed)
+    unsupported(f, "a for constexpr whose elements the checker could not list");
+  // (what its list names is looked up from the code it is written in, a generic lambda's instance too: until 2026-12-24 from the
+  // function around it, where the type of a member of the lambda's own class was not known)
+  Decl* const around = typingContext();
   TemplateArgs none;
   TemplateArgs original = currentArgs ? *currentArgs : none;
   std::vector<const Ty*> elements;
@@ -176,10 +179,8 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
     const Ty* e = nullptr;
     if (subject->kind == NodeKind::NameExpr)
     {
-      NamedType tmp{};
-      tmp.kind = NodeKind::NamedType;
-      tmp.name = static_cast<NameExpr*>(subject)->name;
-      e = global.typeOfAstIn(&tmp, around, original);
+      NamedType named = typeNamedBy(static_cast<NameExpr*>(subject));
+      e = global.typeOfAstIn(&named, around, original);
     }
     e = e ? types.unqualified(types.stripRef(e)) : nullptr;
     if (!e || e->kind != TyKind::Enum)
@@ -200,10 +201,10 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
       cls = locals.at(static_cast<NameExpr*>(subject)->resolved).ty; // (`u[]`'s switch, design.md 8.5: the type of the u it binds)
     else if (subject->kind == NodeKind::NameExpr)
     {
-      NamedType tmp{};
-      tmp.kind = NodeKind::NamedType;
-      tmp.name = static_cast<NameExpr*>(subject)->name;
-      cls = global.typeOfAstIn(&tmp, around, original);
+      // (Until 2026-12-24 by its name alone, outside the function: `members(Item)` of an Item that the function declares were
+      // those of the program's Item, and where it has none the loop had no elements, silently.)
+      NamedType named = typeNamedBy(static_cast<NameExpr*>(subject));
+      cls = global.typeOfAstIn(&named, around, original);
     }
     cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
     if (!isClass(cls))

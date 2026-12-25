@@ -1,0 +1,62 @@
+// spec: a variable that a lambda captures with an initializer, in the pattern of a fold or of an expansion or in the body of a `for constexpr`, has the type that its initializer has for that element, for the code of a generic lambda too
+// factorio: none; until 2026-12-25 `([value = values](auto by) { return i32(sizeof(value)); }(1) + ...)` measured the last of the pack's elements for each: 16 for an i8 and an i64, without a word
+struct Item
+{
+  i8 low = 3;
+  i64 high = 5;
+};
+
+i32 digits(std::InitializerList<i32> all)
+{
+  i32 result = 0;
+  for (i32 one : all)
+    result = result * 100 + one;
+  return result;
+}
+
+template<typename F> i32 calledWith(const F& function) { return function(i8(2)); }
+
+template<typename... Ts>
+void inFolds(Ts... values)
+{
+  std::println("folds ", ([value = values](auto by) { return i32(value * by) + i32(sizeof(value)); }(Ts(2)) + ...), " ",
+               ([value = values] { return i32(value * 2) + i32(sizeof(value)); }() + ...), " ",
+               ([value = values](auto) { return i32(sizeof(decltype(value))); }(1) + ...), " ",
+               ([value = values](auto by) { auto copy = value; return i32(copy * by) + i32(sizeof(copy)); }(Ts(2)) + ...), " ",
+               (calledWith([value = values](auto by) { return i32(value * by) + i32(sizeof(value)); }) + ...));
+}
+
+template<typename... Ts>
+void inLists(Ts... values)
+{
+  std::println("lists ", digits({[value = values](auto) { return i32(sizeof(value)); }(1)...}), " ",
+               digits({[value = values]<typename T>(T) { return i32(sizeof(value) * 10 + sizeof(T)); }(Ts(2))...}), " ",
+               digits({[value = values] { return [](auto held) { return i32(sizeof(held)); }(value); }()...}), " ",
+               digits({[value = values] { return [&](auto) { return i32(sizeof(value)); }(1); }()...}), " ",
+               digits({[value = values](auto) { struct Local { decltype(value) held; }; return i32(sizeof(Local)); }(1)...}));
+}
+
+void inLoops(const Item& item)
+{
+  i32 generic = 0;
+  i32 plain = 0;
+  i32 nested = 0;
+  i32 given = 0;
+  for constexpr (auto m : members(Item))
+  {
+    generic = generic * 100 + [value = item.[m]](auto) { return i32(sizeof(value)); }(1);
+    plain = plain * 100 + [value = item.[m]] { return i32(sizeof(value)); }();
+    nested = nested * 100 + [value = item.[m]] { return [&](auto) { return i32(sizeof(value)); }(1); }();
+    given = given * 100 + calledWith([value = item.[m]](auto by) { return i32(value * by) + i32(sizeof(value)); });
+  }
+  std::println("loops ", generic, " ", plain, " ", nested, " ", given);
+}
+
+i32 main()
+{
+  inFolds(i8(3), i64(5));
+  inLists(i8(3), i64(5));
+  inLists(i64(5), i8(3), i16(1));
+  inLoops(Item());
+  return 0;
+}

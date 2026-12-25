@@ -1,0 +1,77 @@
+// spec: an overloaded function's name given to a pointer whose type a `for constexpr`'s variable or a generic lambda's parameter gives, where none of the functions is of that type, or where nothing gives one, is an error for that element or call
+// factorio: none; a guard: these were errors before the test above was repaired too, with a second one in a template (none of them is a `int32(<unknown>)`)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:24: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and none of them is a int32(double) ([over.over]) (in T = Kinds, m = member b)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:35: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and none of them is a int32(double) ([over.over]) (in m = member b)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:47: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &kind;` or `static_cast<R (*)(A)>(&kind)` (in T = Kinds, m = member a)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:47: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &kind;` or `static_cast<R (*)(A)>(&kind)` (in T = Kinds, m = member b)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:57: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and none of them is a int32(double) ([over.over]) (in __auto_0 = double)
+// error: overloaded_function_for_a_pointer_of_a_loops_type_is_error.kpp:68: error: `kind` names several functions (int32(int64) at line 10 and int32(int8) at line 9), and none of them is a int32(double) ([over.over]) (in T = double)
+i32 kind(i8) { return 1; }
+i32 kind(i64) { return 4; }
+
+struct Kinds
+{
+  i8 a = 0;
+  f64 b = 0;
+};
+
+template<typename T>
+i32 inATemplate()
+{
+  i32 result = 0;
+  for constexpr (auto m : members(T))
+  {
+    i32 (*pointer)(m.type) = kind;
+    result = result * 10 + pointer(m.type(1));
+  }
+  return result;
+}
+
+i32 inPlainCode()
+{
+  i32 result = 0;
+  for constexpr (auto m : members(Kinds))
+  {
+    i32 (*pointer)(m.type) = kind;
+    result = result * 10 + pointer(m.type(1));
+  }
+  return result;
+}
+
+template<typename T>
+i32 withNoType()
+{
+  i32 result = 0;
+  for constexpr (auto m : members(T))
+  {
+    auto pointer = kind;
+    result = result * 10 + pointer(m.type(1));
+  }
+  return result;
+}
+
+i32 inAGenericLambda()
+{
+  auto of = [](auto value)
+  {
+    i32 (*pointer)(decltype(value)) = kind;
+    return pointer(value);
+  };
+  return of(2.5);
+}
+
+template<typename T>
+i32 inAGenericLambdaOfATemplate(T first)
+{
+  auto of = [first](auto value)
+  {
+    i32 (*other)(T) = kind;
+    return i32(value) + other(first);
+  };
+  return of(i8(1));
+}
+
+i32 main()
+{
+  std::println(inATemplate<Kinds>(), inPlainCode(), withNoType<Kinds>(), inAGenericLambda(), inAGenericLambdaOfATemplate(2.5));
+}

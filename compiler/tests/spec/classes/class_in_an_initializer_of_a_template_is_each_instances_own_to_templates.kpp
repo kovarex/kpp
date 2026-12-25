@@ -1,0 +1,80 @@
+// spec: a class that a lambda in an initializer of a template declares, a static member's in the class or out of it, a data member's, a variable template's, is another class in each instance, to the templates that take it too: a container of it, a function template for it and the static variables there are each instance's own
+// factorio: none; until 2026-12-25 the classes of all the instances had one name in the program, so that `sizeOf<Row>()` of `Table<i8>` and of `Table<i64>` was one function, `std::Vector<Row>` one class, with the size of whichever was written first, silently
+template<typename T> i32 sizeOf() { return i32(sizeof(T)); }
+
+template<typename T> struct Counted
+{
+  static inline i32 number = 0;
+
+  static i32 next()
+  {
+    static i32 total = 0;
+    total += i32(sizeof(T));
+    This::number += 1;
+    return total * 10 + This::number;
+  }
+};
+
+template<typename T> struct Table
+{
+  static inline std::String inClass = []
+  {
+    struct Row
+    {
+      T value = T(5);
+    };
+    std::Vector<Row> rows;
+    rows.resize(3);
+    rows[1].value = T(6);
+    return std::toString(rows[0].value, rows[1].value, rows[2].value, " ", sizeOf<Row>(), " ", Counted<Row>::next(), " ",
+                         Counted<Row>::next());
+  }();
+  static std::String outOfClass;
+  std::String member = []
+  {
+    struct Row
+    {
+      T value = T(5);
+    };
+    std::Vector<Row> rows;
+    rows.resize(3);
+    rows[1].value = T(6);
+    return std::toString(rows[0].value, rows[1].value, rows[2].value, " ", sizeOf<Row>(), " ", Counted<Row>::next(), " ",
+                         Counted<Row>::next());
+  }();
+};
+
+template<typename T> std::String Table<T>::outOfClass = []
+{
+  struct Row
+  {
+    T value = T(5);
+  };
+  std::Vector<Row> rows;
+  rows.resize(3);
+  rows[1].value = T(6);
+  return std::toString(rows[0].value, rows[1].value, rows[2].value, " ", sizeOf<Row>(), " ", Counted<Row>::next(), " ",
+                       Counted<Row>::next());
+}();
+
+template<typename T> std::String ROWS = []
+{
+  struct Row
+  {
+    T value = T(5);
+  };
+  std::Vector<Row> rows;
+  rows.resize(3);
+  rows[1].value = T(6);
+  return std::toString(rows[0].value, rows[1].value, rows[2].value, " ", sizeOf<Row>(), " ", Counted<Row>::next(), " ",
+                       Counted<Row>::next());
+}();
+
+i32 main()
+{
+  std::println(Table<i8>::inClass, " | ", Table<i64>::inClass, " | ", Table<i16>::inClass);
+  std::println(Table<i8>::outOfClass, " | ", Table<i64>::outOfClass, " | ", Table<i16>::outOfClass);
+  std::println(Table<i8>().member, " | ", Table<i64>().member, " | ", Table<i16>().member);
+  std::println(ROWS<i8>, " | ", ROWS<i64>, " | ", ROWS<i16>);
+  return 0;
+}

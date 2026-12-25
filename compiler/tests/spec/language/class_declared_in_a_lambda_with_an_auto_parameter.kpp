@@ -1,0 +1,88 @@
+// spec: [class.local] 1, [expr.prim.lambda.closure] 5: a class or an enumeration that the body of a lambda with an `auto` parameter declares is each call operator's own, of its arguments' types, and hides the program's of that name
+// factorio: none; a guard: until 2026-12-24 the program's class or enumeration of the name, silently (100 for 9), and where it has none "Local is only declared (no definition in the program)"
+struct Local { i32 v = 100; };
+enum class Kind : u8 { A, B, C };
+
+i32 plain(i32 n)
+{
+  auto g = [](auto x) { struct Local { i32 v = 9; }; return Local().v + i32(x); };
+  return g(n);
+}
+
+i32 withMembers(i32 n)
+{
+  auto g = [](auto x)
+  {
+    struct Local
+    {
+      i32 v = 9;
+
+      i32 get() const { return this.v + Local().v; }
+    };
+    Local l;
+    return l.get() + i32(x);
+  };
+  return g(n);
+}
+
+i32 ofTheParameter(i32 n)
+{
+  auto g = [](auto x)
+  {
+    struct Local
+    {
+      decltype(x) v = 9;
+
+      i32 size() const { return i32(sizeof(this.v)) + i32(sizeof(x)); }
+    };
+    return i32(sizeof(Local)) * 100 + Local().size();
+  };
+  return g(u8(n)) * 10000 + g(i64(n));
+}
+
+i32 enumeration(i32 n)
+{
+  auto g = [](auto x) { enum class Kind : u8 { A = 7, B, C }; return i32(Kind::B) + i32(x); };
+  return g(n);
+}
+
+i32 enumerators(i32 n)
+{
+  auto g = [](auto x) { enum { FIRST = 7, SECOND = sizeof(x) }; return i32(FIRST) * 10 + i32(SECOND); };
+  return g(n) * 100 + g(i16(n));
+}
+
+i32 inside(i32 n)
+{
+  auto g = [](auto x)
+  {
+    return [](auto y) { struct Local { decltype(y) v = 9; decltype(x) w = 1; }; return i32(sizeof(Local)); }(i8(x));
+  };
+  return g(n) * 100 + g(i64(n));
+}
+
+template<typename T>
+i32 inATemplate(T n)
+{
+  auto g = []<typename U>(U x)
+  {
+    struct Local { T v = T(9); U w = U(1); };
+    Local l;
+    return i32(l.v) + i32(l.w) + i32(sizeof(l)) + i32(x);
+  };
+  return g(n) * 100 + g(i8(n));
+}
+
+struct Members
+{
+  i32 v = [](auto x) { struct Local { decltype(x) v = 9; }; return i32(Local().v) + i32(sizeof(Local)); }(i16(0));
+};
+
+constexpr i32 CONSTANT = [](auto x) { struct Local { decltype(x) v = 9; }; return i32(Local().v) + i32(sizeof(Local)); }(i64(0));
+
+i32 main()
+{
+  std::println(plain(1), " ", withMembers(1), " ", ofTheParameter(1));
+  std::println(enumeration(1), " ", enumerators(1), " ", inside(1));
+  std::println(inATemplate(1), " ", inATemplate(i64(1)), " ", Members().v, " ", CONSTANT);
+}

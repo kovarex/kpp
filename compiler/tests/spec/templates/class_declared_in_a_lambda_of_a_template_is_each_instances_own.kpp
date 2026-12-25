@@ -1,0 +1,64 @@
+// spec: [class.local] 1, [temp.inst] 2, [temp.param] 12: a class that a lambda's body declares in a template's signature, base clause, member, default argument, alias or constraint is the instance's own, of its arguments
+// factorio: none; until 2026-12-24 a function's parameter was of the program's class of that name (Num<100> for Num<9>), and the other places were refused, "a constant the compiler could not evaluate", "the requires clause of only cannot be evaluated"
+struct Local { i32 v = 100; };
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T>
+struct Based : Num<([] { struct Local { T v; T w; }; return i32(sizeof(Local)); }())>
+{
+  char bytes[([] { struct Local { T v; }; return i32(sizeof(Local)); }())] = {};
+  T held = [v = [] { struct Local { T v = T(sizeof(T)); }; return Local().v; }()] { return v; }();
+  static T shared = [v = [] { struct Local { T v = T(sizeof(T) * 2); }; return Local().v; }()] { return v; }();
+  using X = Num<([] { struct Local { T v[3]; }; return i32(sizeof(Local)); }())>;
+  static_assert([] { struct Local { T v; }; return sizeof(Local); }() == sizeof(T));
+
+  Num<([] { struct Local { T v[5]; }; return i32(sizeof(Local)); }())> result() { return {}; }
+  i32 parameter(const Num<([] { struct Local { T v[2]; }; return i32(sizeof(Local)); }())>& n) { return n.value; }
+  void quiet() noexcept([] { struct Local { T v; }; return sizeof(Local); }() == 2) {}
+  i32 only() requires ([] { struct Local { T v; }; return sizeof(Local); }() == 2) { return 2; }
+  i32 only() { return 0; }
+};
+
+template<typename T> using Alias = Num<([] { struct Local { T v[7]; }; return i32(sizeof(Local)); }())>;
+template<typename T> Num<([] { struct Local { T v; }; return i32(sizeof(Local)); }())> result(T) { return {}; }
+template<typename T> auto trailing(T) -> Num<([] { struct Local { T v[4]; }; return i32(sizeof(Local)); }())> { return {}; }
+template<typename T>
+i32 parameter(const Num<([] { struct Local { T v[2]; }; return i32(sizeof(Local)); }())>& n, T) { return n.value; }
+template<typename T> void quiet(T) noexcept([] { struct Local { T v; }; return sizeof(Local); }() == 2) {}
+template<typename T> requires ([] { struct Local { T v; }; return sizeof(Local) == 2; }()) i32 chosen(T) { return 2; }
+template<typename T> i32 chosen(T) { return 0; }
+template<typename T, i32 N = ([] { struct Local { T v[3]; }; return i32(sizeof(Local)); }())> i32 byDefault(T) { return N; }
+template<typename T, i32 N = ([] { struct Local { T v[3]; }; return i32(sizeof(Local)); }())>
+struct Sized { static constexpr i32 value = N; };
+template<typename T> concept Short = ([] { struct Local { T v; }; return sizeof(Local); }()) == 2;
+template<typename T> T variable = T(Num<([] { struct Local { T v[6]; }; return i32(sizeof(Local)); }())>::value);
+
+template<typename T>
+class Built
+{
+public:
+  Built() : first(new T([] { struct Local { T v = T(sizeof(T)); }; return Local().v; }())) {}
+  ~Built() { delete this.first; }
+
+  T* first = nullptr;
+};
+
+template<typename T>
+void show(T value)
+{
+  Based<T> b;
+  std::println(Based<T>::value, " ", sizeof(b.bytes), " ", b.held, " ", Based<T>::shared, " ", Based<T>::X::value);
+  std::println(b.result().value, " ", b.parameter(Num<i32(sizeof(T) * 2)>()), " ", noexcept(b.quiet()), " ", b.only());
+  std::println(Alias<T>::value, " ", result(value).value, " ", trailing(value).value);
+  std::println(parameter(Num<i32(sizeof(T) * 2)>(), value));
+  std::println(noexcept(quiet(value)), " ", chosen(value), " ", byDefault(value), " ", Sized<T>::value);
+  std::println(Short<T>, " ", variable<T>);
+  std::println(*Built<T>().first);
+}
+
+i32 main()
+{
+  show(i16(1));
+  show(i64(1));
+}

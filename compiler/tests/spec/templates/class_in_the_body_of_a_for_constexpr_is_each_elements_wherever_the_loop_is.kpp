@@ -1,0 +1,160 @@
+// spec: a class that the body of a `for constexpr` declares is each element's own wherever the loop is written, in a lambda that initializes a data member, a static one, a base, a member in a constructor's initializers, a global variable, a variable template or a parameter too, and in a lambda with an `auto` parameter
+// factorio: none; until 2026-12-24 every element had one element's class in all of these, silently: this printed `444 22 first8=1,4 second8=2,4 third8=3,4`, `444 11 444 11 444 111` and `20202 80808`
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  f32 third = 3.5f;
+};
+
+struct Pair
+{
+  i16 left = 4;
+  i8 right = 5;
+};
+
+struct Member
+{
+  Member() = default;
+  Member(i32 sizes) : sizes(sizes) {}
+
+  i32 sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type v;
+      };
+      sizes = sizes * 10 + i32(sizeof(Local));
+    }
+    return sizes;
+  }();
+};
+
+struct Based : public Member
+{
+  Based() : Member([]
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(Pair))
+    {
+      struct Local
+      {
+        m.type v;
+      };
+      sizes = sizes * 10 + i32(sizeof(Local));
+    }
+    return sizes;
+  }()) {}
+};
+
+struct Initialized
+{
+  Initialized() : text([]
+  {
+    std::String out;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type v = 0;
+        i32 tag = 4;
+      };
+      Local local;
+      local.v = Named().[m];
+      out << m.name << i32(sizeof(Local)) << "=" << local.v << "," << local.tag << " ";
+    }
+    return out;
+  }()) {}
+
+  std::String text;
+};
+
+template<typename T>
+struct Static
+{
+  static constexpr i32 sizes = []
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(T))
+    {
+      struct Local
+      {
+        m.type v;
+      };
+      sizes = sizes * 10 + i32(sizeof(Local));
+    }
+    return sizes;
+  }();
+};
+
+i32 global = []
+{
+  i32 sizes = 0;
+  for constexpr (auto m : members(Named))
+  {
+    struct Local
+    {
+      m.type v;
+    };
+    sizes = sizes * 10 + i32(sizeof(Local));
+  }
+  return sizes;
+}();
+
+template<typename T>
+const i32 VARIABLE = []
+{
+  i32 sizes = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      m.type v;
+    };
+    sizes = sizes * 10 + i32(sizeof(Local));
+  }
+  return sizes;
+}();
+
+i32 byDefault(i32 sizes = []
+{
+  i32 sizes = 0;
+  for constexpr (auto m : members(Named))
+  {
+    struct Local
+    {
+      m.type v;
+    };
+    sizes = sizes * 10 + i32(sizeof(Local));
+  }
+  return sizes;
+}())
+{
+  return sizes;
+}
+
+i32 main()
+{
+  auto generic = [](auto value)
+  {
+    i32 sizes = 0;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        m.type first;
+        decltype(value) second;
+      };
+      sizes = sizes * 100 + i32(sizeof(Local));
+    }
+    return sizes;
+  };
+  std::println(Member().sizes, " ", Based().sizes, " ", Initialized().text);
+  std::print(Static<Named>::sizes, " ", Static<Pair>::sizes, " ", VARIABLE<Named>, " ", VARIABLE<Pair>, " ");
+  std::println(global, " ", byDefault());
+  std::println(generic(i8(5)), " ", generic(i32(6)));
+  return 0;
+}

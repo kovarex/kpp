@@ -1,0 +1,187 @@
+// spec: functions' enumerations of one name keep their values' names, and their own functions, through edits that rename a value, add one more in a block before one, move a function and add one, as a build from scratch has them
+// factorio: none; until 2026-12-25 they shared the names of the program's enumeration, silently, in a build from scratch too: `Null Null Null` for `Null B D`
+// steps: any
+//--- step: two functions with an enumeration of the name
+enum class Kind { Zero, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second());
+}
+// expect: Null B D
+//--- file: other.kpp
+std::String first()
+{
+  enum class Kind { A, B };
+  return std::toString(Kind::B);
+}
+
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+//--- step: a name of the first edited
+enum class Kind { Zero, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second());
+}
+// expect: Null Blue D
+//--- file: other.kpp
+std::String first()
+{
+  enum class Kind { A, Blue };
+  return std::toString(Kind::Blue);
+}
+
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+//--- step: one more in a block before it
+enum class Kind { Zero, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second());
+}
+// expect: Null NBlue D
+//--- file: other.kpp
+std::String first()
+{
+  std::String out;
+  {
+    enum class Kind { M, N };
+    out << Kind::N;
+  }
+  enum class Kind { A, Blue };
+  out << Kind::Blue;
+  return out;
+}
+
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+//--- step: the second moved before it, a third in a lambda
+enum class Kind { Zero, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second(), " ", third());
+}
+// expect: Null NBlue D Many
+//--- file: other.kpp
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+
+std::String first()
+{
+  std::String out;
+  {
+    enum class Kind { M, N };
+    out << Kind::N;
+  }
+  enum class Kind { A, Blue };
+  out << Kind::Blue;
+  return out;
+}
+
+std::String third()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { Some, Many };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}
+//--- step: a function of its own
+enum class Kind { Zero, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second(), " ", third());
+}
+// expect: Null NBlue2 D Many
+//--- file: other.kpp
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+
+std::String first()
+{
+  std::String out;
+  {
+    enum class Kind { M, N };
+    out << Kind::N;
+  }
+  enum class Kind
+  {
+    { A, Blue }
+
+    i32 next() const { return i32(this) + 1; }
+  };
+  out << Kind::Blue << Kind::Blue.next();
+  return out;
+}
+
+std::String third()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { Some, Many };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}
+//--- step: the program's edited
+enum class Kind { Zero, Nil, Null };
+
+i32 main()
+{
+  std::println(Kind::Null, " ", first(), " ", second(), " ", third());
+}
+// expect: Null NBlue2 D Many
+//--- file: other.kpp
+std::String second()
+{
+  enum class Kind { C, D };
+  return std::toString(Kind::D);
+}
+
+std::String first()
+{
+  std::String out;
+  {
+    enum class Kind { M, N };
+    out << Kind::N;
+  }
+  enum class Kind
+  {
+    { A, Blue }
+
+    i32 next() const { return i32(this) + 1; }
+  };
+  out << Kind::Blue << Kind::Blue.next();
+  return out;
+}
+
+std::String third()
+{
+  auto name = [](auto value)
+  {
+    enum class Kind { Some, Many };
+    return std::toString(Kind(value));
+  };
+  return name(1);
+}

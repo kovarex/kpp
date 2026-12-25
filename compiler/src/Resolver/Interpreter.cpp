@@ -2050,9 +2050,8 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const Lo
           return d;
       return nullptr;
     }
-    case NodeKind::LambdaExpr: return nullptr; // (a closure of each element, which constExpand does not make)
-    // Any other expression, by the names in it: `noexcept(Ts())`, `requires(Ts x) { x.f(); }`. Until 2026-12-22 none, so a fold
-    // over one was no constant.
+    // Any other expression, by the names in it: `noexcept(Ts())`, `requires(Ts x) { x.f(); }`, `[] { return i32(sizeof(Ts)); }`.
+    // Until 2026-12-22 none (in a lambda until 2026-12-25), so a fold over one was no constant.
     default:
     {
       Decl* pack = nullptr;
@@ -2576,7 +2575,6 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
       constNamesIn(static_cast<ConditionalExpr*>(n)->then, out, depth + 1);
       constNamesIn(static_cast<ConditionalExpr*>(n)->else_, out, depth + 1);
       return;
-    case NodeKind::LambdaExpr: return; // (as packNamedIn)
     default:
       forEachPatternName(n, [&](Node* name) {
         if (name->kind == NodeKind::NameExpr)
@@ -2713,6 +2711,8 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     for (const auto& [item, pack] : capturedItems)
       runLocals.items[item].type = pack->args[k];
     pattern = retype ? constPatternFor(written, ctx, runLocals, elementPacks, uint32_t(k)) : written;
+    if (!pattern)
+      return std::nullopt;
     Subst one = ctx.subst ? *ctx.subst : Subst{};
     for (const auto& [pack, bound] : packs->types)
       for (Subst::Pair& q : one.pairs)
@@ -2831,15 +2831,14 @@ auto GlobalScope::Impl::constCallerArgumentStays(const Decl* param, const Functi
 
 auto GlobalScope::Impl::constChoosesPerElement(Expr* pattern, bool operators) -> bool
 {
-  bool chooses = false, lambda = false;
+  bool chooses = false;
   forEachNode(pattern, [&](Node* n)
   {
-    lambda = lambda || n->kind == NodeKind::LambdaExpr;
     chooses = chooses || n->kind == NodeKind::CallExpr || n->kind == NodeKind::FunctionalCastExpr || n->kind == NodeKind::BraceInitExpr ||
-              n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::NoexceptExpr ||
+              n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::NoexceptExpr || n->kind == NodeKind::LambdaExpr ||
               (operators && (n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr));
   });
-  return chooses && !lambda;
+  return chooses;
 }
 
 auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k) -> Expr*
@@ -2860,7 +2859,11 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
     object = self->readOnly ? types.qualified(self->type, true, self->type->isVolatile) : self->type;
   Expr* typed = nullptr;
   const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object);
-  return t && t->isKnown() && typed ? typed : pattern;
+  if (t && t->isKnown() && typed)
+    return typed;
+  bool lambda = false; // (whose nodes hold the last element's types: no constant, never that one's value)
+  forEachNode(pattern, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
+  return lambda ? nullptr : pattern;
 }
 
 auto GlobalScope::Impl::constOrderTells(Span<Expr*> args) -> bool
@@ -3465,7 +3468,17 @@ auto GlobalScope::Impl::constCallerLocation(CallerExpr* e) -> std::optional<Cons
 auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr*
 {
   if (!ctx.subst || ctx.subst->empty())
-    return e;
+  {
+    // What a lambda's body names is what a walk finds there. One that no walk has met yet, in a function template's default
+    // argument (`template<i32 N = [] { i8 small = 9; return i32(sizeof(small)); }()> i32 f()`), is typed first.
+    auto unmet = [](Expr* x) {
+      while (x && x->kind == NodeKind::ParenExpr)
+        x = static_cast<ParenExpr*>(x)->inner;
+      return x && x->kind == NodeKind::LambdaExpr && !x->ty;
+    };
+    auto* c = e->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(e) : nullptr;
+    return c && (unmet(c->callee) || std::any_of(c->args.begin(), c->args.end(), unmet)) ? constTyped(e, ctx) : e;
+  }
   // What the walk without the arguments could not type depends on them too, without naming a parameter: `Own()` of a class's
   // `using Own = T;`, `Table::first` of its static members.
   auto untold = [&](Expr* x) { return x && (!x->ty || !x->ty->isKnown() || types.isDependent(x->ty)); };
@@ -3730,14 +3743,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (d && (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::EnumDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
               (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType)))
     {
-      NamedType named{};
-      named.kind = NodeKind::NamedType;
-      named.token = callee->token;
-      named.name = callee->name;
       // (an alias local to the function, `using C = typename Same<M>::Type;`, as the walk found it:
       // convertType reads its type under the context's arguments, where a lookup finds no local alias)
-      if (d->kind == NodeKind::UsingAliasDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl)
-        named.resolved = d;
+      NamedType named = typeNamedBy(callee);
       to = types.unqualified(convertType(&named, ctx, depth + 1));
     }
     if (to && c->args.empty() && enumWithConstructors(to))
@@ -3771,10 +3779,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     // `BoundingBox(a, b)`, `V(x, y)` with V a type parameter (a CRTP base's derived class): the
     // object the constructor the arguments choose makes. An alias template's with its arguments too,
     // `std::MakeIndexSequence<3>()`, `Pairs<i32>(3, 4)` (until 2026-12-02 no constant).
-    NamedType named{};
-    named.kind = NodeKind::NamedType;
-    named.token = callee->token;
-    named.name = callee->name;
+    NamedType named = typeNamedBy(callee);
     const Ty* t = convertType(&named, ctx, depth + 1);
     t = t ? types.unqualified(t) : nullptr;
     // `Pair(1, "one")`: a class template named without its arguments, the ones the walk deduced
@@ -5337,42 +5342,6 @@ auto GlobalScope::Impl::constResultType(FunctionDecl* f, const Subst& subst) -> 
   return returned && returned->isKnown() && !containsAuto(returned) && !types.isDependent(returned) ? returned : nullptr;
 }
 
-auto GlobalScope::Impl::constPlainCopy(const FunctionDecl* f, const FunctionDecl* ran) -> const PlainCopy*
-{
-  return ran != f && f->returnType && astMentionsAuto(f->returnType) ? plainCopyOf(ran) : nullptr;
-}
-
-auto GlobalScope::Impl::constOfOriginals(const ConstValue& v, const PlainCopy& plain,
-                                         std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>>& made) -> ConstValue
-{
-  ConstValue out = v;
-  out.type = types.withDeclarations(v.type, plain.originals);
-  if (v.parts)
-  {
-    std::shared_ptr<const std::vector<ConstValue>>& parts = made[v.parts.get()];
-    if (!parts)
-    {
-      std::vector<ConstValue> each;
-      each.reserve(v.parts->size());
-      for (const ConstValue& part : *v.parts)
-        each.push_back(constOfOriginals(part, plain, made));
-      parts = std::make_shared<const std::vector<ConstValue>>(std::move(each));
-    }
-    out.parts = parts;
-  }
-  if (v.target)
-  {
-    ConstTarget target = *v.target;
-    if (auto it = plain.originals.find(target.decl); it != plain.originals.end())
-      target.decl = it->second;
-    target.owner = types.withDeclarations(target.owner, plain.originals);
-    for (auto& [param, arg] : target.args)
-      arg = types.withDeclarations(arg, plain.originals);
-    out.target = std::make_shared<const ConstTarget>(std::move(target));
-  }
-  return out;
-}
-
 auto GlobalScope::Impl::constCallOperator(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth,
                                           const ConstPlace* selfPlace, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories,
                                           ConstOperand* result) -> std::optional<ConstValue>
@@ -5422,10 +5391,7 @@ auto GlobalScope::Impl::constBinaryChain(BinaryExpr* e, const TypeContext& ctx, 
     Decl* d = name->resolved ? name->resolved : lookupQualified(name->name, ctx, depth + 1).decl;
     if (d && (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::EnumDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
     {
-      NamedType named{};
-      named.kind = NodeKind::NamedType;
-      named.token = name->token;
-      named.name = name->name;
+      NamedType named = typeNamedBy(name);
       castTo = convertType(&named, ctx, depth + 1);
     }
   }
@@ -6780,6 +6746,14 @@ auto GlobalScope::Impl::constKeepWritten(const Ty* t, const ConstValue& made, co
   return ConstValue::object(made.type, std::move(kept));
 }
 
+auto GlobalScope::Impl::constFieldNames(const ConstClassLayout& layout, VariableDecl* f) -> LocalStack
+{
+  LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
+  for (Decl* p : effectiveParams(layout.decl))
+    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  return params;
+}
+
 auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t i, bool zero, int depth) -> std::optional<ConstValue>
 {
   const bool keeps = constTakeKeeps();
@@ -6790,9 +6764,7 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   // in Entry. Until 2026-12-23 it kept the value it had after an edit of Kind in another file, SILENT: spec
   // kpp/server_object_made_by_its_members_default_initializers_follows_what_they_read)
   readInitializer(f);
-  LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
-  for (Decl* p : effectiveParams(layout.decl))
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  LocalStack params = constFieldNames(layout, f);
   TypeContext fctx{layout.decl->ownScope ? layout.decl->ownScope : lexicalScopeOf(f), &params, layout.subst.empty() ? nullptr : &layout.subst,
                    f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   // In a run, what the initializer makes are objects of the run, which a reference member refers to: until 2026-12-23
@@ -6819,9 +6791,7 @@ auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1, target); });
   readInitializer(f); // (as constFieldDefault)
-  LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
-  for (Decl* p : effectiveParams(layout.decl))
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  LocalStack params = constFieldNames(layout, f);
   std::vector<ConstBinding> env;
   ConstBinding alias{constThisSymbol, ConstValue::unset(self.type)};
   alias.type = self.type;
@@ -10623,11 +10593,8 @@ auto GlobalScope::Impl::noteClosureMaker(const LambdaExpr* l, const Ty* closure)
   const Decl* writer = l->closure ? l->closure->parent : nullptr;
   if (!writer || writer->kind != NodeKind::FunctionDecl)
     return;
-  const uint64_t mark = static_cast<const FunctionDecl*>(writer)->instanceMark;
   const ConstRunOf* run = constRunOf;
-  // (the run of the instance's copy the closure is written in, or of the one a private copy of the code generator's was made
-  // of, which the closures it kept are written in since, rehomeKeptClosure: the same place under the same arguments)
-  while (run && run->body != writer && !(run->body->token == writer->token && run->body->file == writer->file && run->body->instanceMark == mark))
+  while (run && run->body != writer) // (the run of the instance's copy that the closure is written in)
     run = run->outer;
   if (!run || !run->arguments || run->arguments->empty() || (run->called->flags & DF_Consteval))
     return;
@@ -10668,7 +10635,7 @@ auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> Lambd
   if (!t || !f || f->kind != NodeKind::FunctionDecl || !static_cast<FunctionDecl*>(f)->body)
     return nullptr;
   LambdaExpr* typed = nullptr;
-  forEachNode(static_cast<FunctionDecl*>(f)->body, [&](Node* n) {
+  forEachNode(constInstanceBody(static_cast<FunctionDecl*>(f), nullptr)->body, [&](Node* n) {
     auto* e = n->kind == NodeKind::LambdaExpr && n != l ? static_cast<LambdaExpr*>(n) : nullptr;
     if (!typed && e && e->closure == l->closure && e->ty && types.unqualified(e->ty) == t)
       typed = e;
@@ -10708,7 +10675,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   const Ty* instanceTy = nullptr;
   Subst instance;
   // (where the lambda is written, its names and its file's private ones, whoever calls it; none of the caller's locals)
-  LocalStack instanceParams = l->closure ? namesAround(l->closure) : localsOf(ctx).withoutLocals();
+  LocalStack instanceParams = l->closure ? namesAround(l->closure, l) : localsOf(ctx).withoutLocals();
   if (!l->templateParams.empty())
   {
     // (Its own parameters the closure type's lambda's, as codegen keys the instance: lambdaOf.)
@@ -11266,8 +11233,6 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   }
   if (!value)
     return none("it returns no value");
-  if (const PlainCopy* plain = constPlainCopy(f, def)) // (as in constRunCall)
-    value = constOfOriginals(*value, *plain);
   return returned->isReference() ? *value : constConverted(*value, returned);
 }
 
@@ -15597,21 +15562,15 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     return isObjectType(object) ? object : written;
   });
   const Ty* returns = signature.returns;
-  if (!typed)
-    signature.plain = constPlainCopy(written, def);
   if (keepTypes)
     if (last = knownBody(); last && last->body == def) // (asked again: what ran since may have taken its place)
     {
       signature.of = f;
       last->signature = signature;
     }
-  // (The body returns an object of the class that the copy which runs declares, and the call is of the function's own: constexpr auto
-  // made(i32 first) { struct Local { i32 n; }; return Local{first}; } Until 2026-12-25 one did not convert to the other, so
-  // `made(5).n` was no constant, spec language/constant_made_by_an_auto_function_s_local_class.)
-  const PlainCopy* const plain = signature.plain;
-  fctx.returnType = plain ? types.withDeclarations(returns, plain->copies) : returns;
+  fctx.returnType = returns;
   fctx.returnPlace = returnPlace; // (a reference result asked for as a place: constCallPlace)
-  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, fctx.returnType, fctx, depth);
+  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, returns, fctx, depth);
   bool isVoid = (returns && types.unqualified(returns)->kind == TyKind::Void) || (f->flags & DF_Destructor);
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = def; // (`caller` defaults of the calls in it: constCallerLocation)
@@ -15626,8 +15585,6 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     return ConstValue::integer(0, types.voidType()); // a helper run for what it checks (asserts)
   if (flow != ConstFlow::Returned || !result)
     return std::nullopt;
-  if (plain)
-    result = constOfOriginals(*result, *plain);
   return returns ? constConvertTo(result, returns, depth + 1) : result;
 }
 
@@ -16745,6 +16702,8 @@ auto GlobalScope::Impl::hasNestedLabel(Stmt* s, int depth) -> bool
     case NodeKind::ForStmt: return hasNestedLabel(static_cast<ForStmt*>(s)->body, depth + 1);
     case NodeKind::WhileStmt: return hasNestedLabel(static_cast<WhileStmt*>(s)->body, depth + 1);
     case NodeKind::DoStmt: return hasNestedLabel(static_cast<DoStmt*>(s)->body, depth + 1);
+    // (`for constexpr (i32 v : {0, 1, 2}) case v: r = v;`: until 2026-12-25 no label, and the switch took none of them, silently)
+    case NodeKind::ForConstexprStmt: return hasNestedLabel(static_cast<ForConstexprStmt*>(s)->body, depth + 1);
     default: return false; // a nested switch has labels of its own
   }
 }
@@ -17012,10 +16971,7 @@ auto GlobalScope::Impl::reflectionListType(Node* list, const TypeContext& ctx, c
   if (!listed)
     return false;
   which = *listed;
-  NamedType named{};
-  named.kind = NodeKind::NamedType;
-  named.token = c->args[0]->token;
-  named.name = static_cast<NameExpr*>(c->args[0])->name;
+  NamedType named = typeNamedBy(static_cast<NameExpr*>(c->args[0]));
   cls = convertType(&named, ctx, depth + 1);
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
   return cls && cls->kind == (which == ReflectionList::Enumerators ? TyKind::Enum : TyKind::Class) && !types.isDependent(cls) && !mentionsUnknown(cls);

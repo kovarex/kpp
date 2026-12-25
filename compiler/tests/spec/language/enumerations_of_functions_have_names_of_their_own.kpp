@@ -1,0 +1,46 @@
+// spec: an enumeration that a function declares prints the names of its own enumerators (docs/design.md 14), also where the program, another function or another instance of a function template declares one of the same name
+// factorio: none; until 2026-12-24 a function's `enum class Kind` shared the function that gives its names with every other Kind of the program: a value of one function printed the name of another's, or `Kind(2)`, silently
+
+enum class Kind { Zero, Null };
+
+std::String first()
+{
+  enum class Kind { A, B };
+  Kind k = Kind::B;
+  return std::toString(k, " ", k.str());
+}
+
+std::String second()
+{
+  enum class Kind { C, D, E };
+  Kind k = Kind::E;
+  return std::toString(k, " ", k.str());
+}
+
+template<typename T>
+std::String third()
+{
+  enum class Kind { F, G = sizeof(T), H };
+  Kind k = Kind::H;
+  return std::toString(k, " ", k.str(), " ", i32(k));
+}
+
+struct Belt
+{
+  std::String name() const
+  {
+    struct Local
+    {
+      enum class Kind { I, J };
+      Kind kind = Kind::J;
+    };
+    Local local;
+    return std::toString(local.kind, " ", local.kind.str());
+  }
+};
+
+i32 main()
+{
+  std::println(first(), ", ", second(), ", ", third<i8>(), ", ", third<i64>(), ", ", Kind::Null, " ", Kind::Null.str());
+  std::println(Belt().name());
+}

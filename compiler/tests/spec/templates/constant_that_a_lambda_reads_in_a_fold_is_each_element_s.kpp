@@ -1,0 +1,45 @@
+// spec: a constant that a lambda in the pattern of a fold or of an expansion declares, read by a lambda in it that does not capture it, is each element's own, whether its value or its type depends on the element
+// factorio: none; until 2026-12-25 the lambda read the first element's for each, SILENT (`101 101` for `101 801`)
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T> constexpr i32 sizeOf(const T&) { return i32(sizeof(T)); }
+
+template<typename... Ts>
+void folded(Ts... values)
+{
+  ([]
+  {
+    constexpr Point at{sizeOf(std::RemoveReference<decltype(values)>(1)), 1};
+    std::print(" ", [] { return at.x * 100 + at.y; }());
+  }(), ...);
+  ([]
+  {
+    constexpr auto one = std::RemoveReference<decltype(values)>(-1);
+    std::print(" ", [] { auto copy = one; return sizeOf(copy) * 100 + i32(copy); }());
+  }(), ...);
+}
+
+template<typename... Ts>
+void expanded(Ts... values)
+{
+  for (i32 v : std::Array<i32, sizeof...(Ts)>{[]
+  {
+    constexpr Point there{sizeOf(std::RemoveReference<decltype(values)>(1)), 3};
+    return [] { return there.x * 100 + there.y; }();
+  }()...})
+    std::print(" ", v);
+}
+
+i32 main()
+{
+  std::print("folded");
+  folded(i8(3), i64(5));
+  std::print("\nexpanded");
+  expanded(i8(3), i64(5), i16(7));
+  std::println();
+  return 0;
+}

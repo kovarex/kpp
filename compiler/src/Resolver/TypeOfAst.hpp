@@ -90,13 +90,16 @@
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself
   // (locals.code) and the file it is written in (locals.writtenIn). definition: d's, for the code of that one, which a
-  // member's defined out of its class has in d's scope and in a file of its own.
+  // member's defined out of its class has in d's scope and in a file of its own. locals: d's own names, to which those are
+  // added that the functions around d declare before it. Until 2026-12-24 they were not: a constant that called a static member
+  // function of a function's class took `sizeof(Local::Cell)` there of the program's class Local, silently.
   TypeContext contextOf(Decl* d, LocalStack& locals, const Subst* subst, const Decl* definition = nullptr)
   {
     const ParsedFile* file = (definition ? definition : d)->file;
     locals.writtenIn = file;
     locals.code = d;
     locals.codeKnown = true;
+    putEnclosingLocals(d, locals);
     return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   }
 
@@ -588,6 +591,12 @@
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
   // GlobalScope::capturedType, GlobalScope::capturedBindingType.
   const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy);
+  // The elements' types of the parameter pack d that lambda l holds: a function's, or one of an init-capture (`[...w = v]`), l's own or
+  // a lambda's around it. Null where they are not known.
+  const Ty* capturedPack(Decl* d, const GlobalScope::LambdaNames& names, const LambdaExpr* l);
+  // The types that v's elements have, a pack of an init-capture, where its initializer's expansion is of the type given: an `auto`'s
+  // of each, or of what each refers to. Null where that is no pack.
+  const Ty* initializedPack(const VariableDecl* v, const Ty* initializer);
   const Ty* capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy);
   // GlobalScope::closureValueParts.
   std::optional<std::vector<GlobalScope::ClosurePart>> closureValueParts(const Ty* lambdaTy);

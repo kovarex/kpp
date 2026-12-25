@@ -1,0 +1,44 @@
+// spec: in the pattern of a fold or of an expansion, a lambda's captured variable may have the name of the pack that initializes it, `[value = std::move(value)]`: the initializer names the pack's element, the lambda's code the variable
+// factorio: none; until 2026-12-25 the initializer's name was taken for the variable: "codegen does not support a fold expression that expands no parameter pack yet"
+i32 digits(std::InitializerList<i32> all)
+{
+  i32 result = 0;
+  for (i32 one : all)
+    result = result * 100 + one;
+  return result;
+}
+
+template<typename... Ts> i32 total(Ts... values) { return (i32(values) + ...); }
+
+template<typename... Ts>
+void called(Ts... value)
+{
+  std::println(([value = value] { return i32(value); }() + ...), " ",
+               ([value = value](auto by) { return i32(value * by) + i32(sizeof(value)); }(Ts(2)) + ...), " ",
+               digits({[value = value + 1] { return i32(value); }()...}), " ",
+               digits({[value = std::move(value)]() mutable { ++value; return i32(value) * 10 + i32(sizeof(value)); }()...}), " ",
+               digits({[&, own = value] { return i32(own) * 10 + total(value...); }()...}), " ",
+               digits({[=, own = value] { return i32(own) + total(value...) + i32(sizeof(value)); }()...}));
+}
+
+template<typename... Ts>
+constexpr i32 doubled(Ts... value)
+{
+  return ([value = value](auto by) { return i32(value * by) + i32(sizeof(value)); }(Ts(2)) + ...);
+}
+constexpr i32 DOUBLED = doubled(i8(3), i64(5));
+static_assert(DOUBLED == 25);
+
+template<typename... Ts>
+i32 texts(Ts... text)
+{
+  return digits({[text = std::move(text)] { return i32(text.size()); }()...}) + i32((text.size() + ...));
+}
+
+i32 main()
+{
+  called(i8(3), i64(5));
+  called(i16(1));
+  std::println(DOUBLED, " ", texts(std::String("a text that is longer than what fits in place"), std::String("three")));
+  return 0;
+}

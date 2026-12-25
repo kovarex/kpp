@@ -1,0 +1,71 @@
+// spec: [dcl.spec.general], [expr.prim.lambda] 1: a variable has the type that it is declared with, or that its own initializer gives its `auto`, whatever a lambda in the initializer declares: a static member with a deduced type of a class in the lambda's body is that class's
+// factorio: none; until 2026-12-24 the variable's uses after it had the member's type, silently: v below read 5 for 1099511627781, `take(v)` called the i8's; an object, an array and a std::Function there were refused, "codegen does not support a member access on a non-class object yet"
+struct Wide
+{
+  i64 v = 0;
+};
+
+struct Pair
+{
+  i8 a = 0;
+  i8 b = 0;
+};
+
+i64 big() { return i64(1) << 40; }
+
+std::String take(i64 v) { return std::toString("i64 ", v); }
+std::String take(i32 v) { return std::toString("i32 ", v); }
+std::String take(i8 v) { return std::toString("i8 ", v); }
+
+std::String declared()
+{
+  i64 a = big() + [] { struct Local { static constexpr auto k = i8(5); }; return Local::k; }();
+  const i64 b(big() + [] { struct Local { static constexpr auto k = i8(6); }; return Local::k; }());
+  i64 c{big() + [] { struct Local { static constexpr auto k = Pair(7, 1); }; return Local::k.a; }()};
+  const i64& d = big() + [] { struct Local { static constexpr auto k = i8(8); }; return Local::k; }();
+  static i64 e = big() + [] { struct Local { static constexpr auto k = i8(9); }; return Local::k; }();
+  constexpr i64 f = (i64(1) << 40) + [] { struct Local { static constexpr auto k = i8(10); }; return Local::k; }();
+  auto g = big() + [] { struct Local { static constexpr auto k = i8(11); }; return Local::k; }();
+  return std::toString(take(a), ", ", take(b), ", ", take(c), ", ", take(d), ", ", take(e), ", ", take(f), ", ", take(g));
+}
+
+std::String objects()
+{
+  Wide wide(big() + [] { struct Local { static constexpr auto k = i8(5); }; return Local::k; }());
+  Wide copy = Wide(big() + [] { struct Local { static constexpr auto k = i8(6); }; return Local::k; }());
+  i64 all[2] = {big() + [] { struct Local { static constexpr auto k = i8(7); }; return Local::k; }(), 1};
+  auto held = [x = big() + [] { struct Local { static constexpr auto k = i8(8); }; return Local::k; }()] { return x; };
+  std::Function<i64()> called = []
+  {
+    return big() + [] { struct Local { static constexpr auto k = i8(9); }; return Local::k; }();
+  };
+  return std::toString(take(wide.v), ", ", take(copy.v), ", ", take(all[0]), ", ", take(held()), ", ", take(called()));
+}
+
+template<typename T>
+std::String conditions()
+{
+  std::String s;
+  if (T a = T(big() + [] { struct Local { static constexpr auto k = i8(5); }; return Local::k; }()); a > 0)
+    s << take(a) << ", ";
+  if (T b = T(big() + [] { struct Local { static constexpr auto k = i8(6); }; return Local::k; }()))
+    s << take(b) << ", ";
+  for (T c = T(big() + [] { struct Local { static constexpr auto k = i8(7); }; return Local::k; }()); s.size() < 45; ++c)
+    s << take(c) << ", ";
+  char bound[usize([] { struct Local { static constexpr auto k = i8(8); }; return Local::k; }())] = {};
+  s << i32(sizeof(bound)) + bound[0];
+  return s;
+}
+
+i32 main()
+{
+  std::println(declared());
+  std::println(objects());
+  std::println(conditions<i64>());
+  auto inLambda = [](auto one)
+  {
+    i64 v = big() + one + [] { struct Local { static constexpr auto k = i8(5); }; return Local::k; }();
+    return take(v);
+  };
+  std::println(inLambda(i16(1)));
+}

@@ -22,10 +22,9 @@ struct LocalStack
     // A parameter pack's: its elements are the copies that a lambda holds which is not mutable, const in its body (Walker::pushCopy).
     bool constCopies = false;
   };
-  // A class declared in a function body (Walker's walk of its members): the items below floor
-  // are the locals of the functions around it, which a name in a member function finds only
-  // after the class's scope, its members and bases ([basic.lookup.unqual]; lookupUnqualified).
-  // The innermost class last.
+  // A class or an enumeration declared in a function body (enter): the items below floor are the
+  // locals of the functions around it, which a name in it finds only after its scope, its members
+  // and bases ([basic.lookup.unqual]; lookupUnqualified). The innermost one last.
   struct ClassFrame
   {
     size_t floor;
@@ -79,6 +78,25 @@ struct LocalStack
 
   size_t mark() const { return items.size(); }
   void pop(size_t mark) { items.resize(mark); }
+  // What around holds is declared around the code whose names these are: found after them.
+  void putAround(LocalStack&& around)
+  {
+    const size_t below = around.items.size();
+    around.items.insert(around.items.end(), this->items.begin(), this->items.end());
+    for (const ClassFrame& frame : this->classFrames)
+      around.classFrames.push_back({frame.floor + below, frame.classScope});
+    for (Pattern& pattern : this->patterns)
+      pattern.around += below;
+    this->items = std::move(around.items);
+    this->classFrames = std::move(around.classFrames);
+  }
+  // The code is in c from here on, which a function's body declares. (A lambda's closure is no scope of its own: its body sees
+  // the function's locals first, Walker::walkDecl.)
+  void enter(const Decl* c)
+  {
+    if (c->ownScope && (c->kind == NodeKind::EnumDecl || (c->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(c)->isClosure)))
+      classFrames.push_back({mark(), c->ownScope});
+  }
   void push(uint32_t symbol, Decl* decl, uint32_t token = UINT32_MAX)
   {
     if (symbol != UINT32_MAX)
@@ -142,6 +160,9 @@ struct LocalStack
   // variable, alias or enumeration whose type or value it is. Null: in no declaration, or not known here (codeKnown).
   const Decl* code = nullptr;
   bool codeKnown = true;
+  // The declaration around which a function declares the locals that stand below the others here (Impl::namesAround,
+  // putEnclosingLocals): they are there once. Null: none were put there.
+  const Decl* around = nullptr;
   // The class whose friend declaration declares a function of another class, `friend i32 Reader::read(const Shut& s);`: a name of
   // its parameters or its result that neither the function's class nor what is around that one has is looked up here
   // ([basic.lookup.unqual] 10). Null: the code is of no such declaration.

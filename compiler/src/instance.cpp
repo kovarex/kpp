@@ -1,4 +1,5 @@
 #include "instance.hpp"
+#include "Ast/AstWalk.hpp"
 #include <cstring>
 #include <vector>
 
@@ -95,7 +96,12 @@ Type* InstanceCopier::type(const Type* t)
       return c;
     }
     case NodeKind::BuiltinType: return raw(static_cast<const BuiltinType*>(t));
-    case NodeKind::AutoType: return raw(static_cast<const AutoType*>(t));
+    case NodeKind::AutoType:
+    {
+      auto* c = raw(static_cast<const AutoType*>(t));
+      c->constraint = static_cast<NamedType*>(type(c->constraint)); // (`SameSize<Cell> auto x`: the instance's own Cell)
+      return c;
+    }
     case NodeKind::PointerType:
     {
       auto* c = raw(static_cast<const PointerType*>(t));
@@ -191,6 +197,16 @@ Decl* InstanceCopier::decl(const Decl* d)
       // had a copy of its own, so an instance's `T& r(h.held)` was a cast to T&, a temporary made by T's copy constructor,
       // and r was bound to it, silently (RapidJSON's `InputStream& s(copy.s);` read a copy of its stream).
       bool direct = c->init && c->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(c->init)->type == c->type;
+      if (c->parent && c->parent->kind == NodeKind::FunctionDecl)
+      {
+        const bool constant = isConstantLocal(c);
+        declaresConstants = declaresConstants || constant;
+        if (keepClosures && (constant || (c->flags & (DF_Static | DF_ThreadLocal))))
+          sharedLocals.emplace_back(c, const_cast<VariableDecl*>(static_cast<const VariableDecl*>(d)));
+      }
+      if (keepClosures && !d->cachedType.load(std::memory_order_acquire))
+        untyped.emplace(c, const_cast<VariableDecl*>(static_cast<const VariableDecl*>(d)));
+      c->templateParams = declList(c->templateParams); // (a member template's of a class that the body declares)
       c->type = type(c->type);
       c->name = name(c->name);
       c->init = expr(c->init);
@@ -228,12 +244,15 @@ Decl* InstanceCopier::decl(const Decl* d)
     }
     case NodeKind::ClassDecl:
     {
+      if (keepClosures)
+        return decls[const_cast<Decl*>(d)] = const_cast<Decl*>(d);
       // A class written inside the body (a local class, a lambda's closure): a class of this
       // instantiation, with members of its own.
       auto* c = raw(static_cast<const ClassDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
       ownTypesMade = true;
+      declaresTypes = declaresTypes || !c->isClosure;
       c->templateParams = declList(c->templateParams);
       c->name = name(c->name);
       c->bases = span(c->bases, [&](ClassDecl::Base& b) { b.type = type(b.type); });
@@ -243,16 +262,19 @@ Decl* InstanceCopier::decl(const Decl* d)
       // instance's Level in every instance, SILENT: spec templates/typed_union_in_a_template_s_body_has_each_instance_s_alternatives)
       c->alternatives = declList(c->alternatives);
       c->alignment = expr(c->alignment);
+      c->requiresClause = expr(c->requiresClause);
       c->inlineLimit = expr(c->inlineLimit);
       copy = c;
       break;
     }
     case NodeKind::EnumDecl:
     {
+      if (keepClosures)
+        return decls[const_cast<Decl*>(d)] = const_cast<Decl*>(d);
       auto* c = raw(static_cast<const EnumDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
-      ownTypesMade = true;
+      ownTypesMade = declaresTypes = true;
       c->name = name(c->name);
       c->underlying = type(c->underlying);
       c->enumerators = declList(c->enumerators);
@@ -300,6 +322,7 @@ Decl* InstanceCopier::decl(const Decl* d)
     {
       auto* c = raw(static_cast<const UsingAliasDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
+      c->templateParams = declList(c->templateParams);
       c->type = type(c->type);
       copy = c;
       break;
@@ -327,6 +350,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       auto* c = raw(static_cast<const StaticAssertDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->cond = expr(c->cond);
+      c->message = expr(c->message);
       copy = c;
       break;
     }
@@ -335,6 +359,18 @@ Decl* InstanceCopier::decl(const Decl* d)
       auto* c = raw(static_cast<const FriendDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->type = type(c->type);
+      copy = c;
+      break;
+    }
+    case NodeKind::DeductionGuideDecl: // (of a class template that is a member of a class of the body)
+    {
+      auto* c = raw(static_cast<const DeductionGuideDecl*>(d));
+      decls[const_cast<Decl*>(d)] = c;
+      c->templateParams = declList(c->templateParams);
+      c->name = name(c->name);
+      c->params = declList(c->params);
+      c->target = type(c->target);
+      c->requiresClause = expr(c->requiresClause);
       copy = c;
       break;
     }
@@ -438,13 +474,19 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       // its variable, which they name, are those of the nodes copied, each body typed for its own element only (a function
       // emitted again in a compile server's session lays out no second class for each).
       if (!keepClosures)
+      {
         c->var = decl(c->var);
+        declaresTypes = true; // (the variable names them, `m.type`, and constants, as a template's parameter does)
+      }
       c->list = node(c->list);
       ++elementBodyDepth;
       c->body = stmt(c->body);
       --elementBodyDepth;
       if (!keepClosures)
+      {
         c->elementBodies = Span<Stmt*>{};
+        c->listed = false;
+      }
       return c;
     }
     case NodeKind::WhileStmt:
@@ -700,24 +742,35 @@ Expr* InstanceCopier::expr(const Expr* e)
       // keeps the closures keeps a generic lambda's template parameters too (the parameters'
       // types name them), so that its lambda type is the original's.
       auto* c = raw(static_cast<const LambdaExpr*>(e));
+      holdsLambda = true;
+      const LambdaExpr::ElementCopy* elements = c->elementCopies;
+      if (elements && !keepClosures) // (a copy of the lambda as it is written, not as the walk left it for an expansion's last element)
+        c->takeCode(*elements->lambda);
+      c->elementCopies = nullptr;
       if (!keepClosures)
         c->templateParams = declList(c->templateParams);
-      c->noexceptCondition = expr(c->noexceptCondition);
-      c->params = declList(c->params);
-      c->requiresClause = expr(c->requiresClause); // (one after the parameters names them)
-      c->returnType = type(c->returnType);
-      c->captures = span(c->captures, [&](LambdaCapture& cap)
+      if (elements && keepClosures)
       {
-        Expr* init = cap.init;
-        Decl* var = cap.decl;
-        cap.decl = decl(var);
-        // The parser gives an init-capture's variable the capture's own expression: one node, one copy.
-        if (var && var->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(var)->init == init)
-          cap.init = static_cast<VariableDecl*>(cap.decl)->init;
-        else
-          cap.init = expr(init);
-      });
-      c->body = stmt(c->body);
+        // (each element's code copied, whose types are that element's: the lambda has one's now)
+        const Stmt* const now = c->body;
+        LambdaExpr::ElementCopy* last = nullptr;
+        for (; elements; elements = elements->next)
+        {
+          auto* own = arena.make<LambdaExpr::ElementCopy>();
+          own->mark = elements->mark;
+          own->lambda = raw(elements->lambda);
+          lambdaCode(*own->lambda);
+          if (elements->lambda->body == now)
+            c->takeCode(*own->lambda);
+          if (last)
+            last->next = own;
+          else
+            c->elementCopies = own;
+          last = own;
+        }
+      }
+      else
+        lambdaCode(*c);
       if (!keepClosures)
       {
         c->closure = decl(c->closure);
@@ -729,13 +782,16 @@ Expr* InstanceCopier::expr(const Expr* e)
         if (c->ownFunction)
         {
           auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
+          own->attributes &= ~ATTR_InstanceCopy; // (of a copy that has its arguments: this one gets its own, indexCopy)
           decls[c->ownFunction] = own;
+          own->lambda = c;
           own->params = c->params;
           own->body = c->body;
           c->ownFunction = own;
         }
       }
-      copyBodyFunction(c);
+      if (c->ownFunction)
+        outsideLambdas.push_back(c);
       out = c;
       break;
     }
@@ -818,53 +874,6 @@ void InstanceCopier::fix(Decl*& d) const
       d = it->second;
 }
 
-// A closure a copy keeps (keepClosures) is the copied nodes' own, and fixReferences makes the copy's function (or class) its
-// parent, the declaration it is written in, which code generation reads as the function whose nodes it types again for the
-// lambda (a `for constexpr`, a pack expansion in its body) and the function that writes its call operator. A copy made of
-// those nodes before this one did the same, so the parent is that copy's declaration, which fix does not know: the parent
-// is the original of it, the declaration copied now at its place (its kind and token), and fix makes it this copy's. Until
-// 2026-12-12 it stayed the copy before: a function emitted again with the body it had (by a compile server's next build, for
-// its moved lines or a callee inlined in it that changed) typed the earlier copy's nodes for each alternative of a `u[]` in a
-// lambda (an initializer's, a condition's), and the lambda's code took one alternative's types for every case, silently:
-// `int id = i[].id;` of an i holding its second alternative asserted that it held the first (seed 23 of the edit fuzzer).
-void InstanceCopier::rehomeKeptClosure(Decl* closure)
-{
-  Decl* p = closure->parent;
-  if (!p || decls.count(p) || (p->kind != NodeKind::FunctionDecl && p->kind != NodeKind::ClassDecl))
-    return;
-  auto key = [](const Decl* d) { return (uint64_t(d->kind) << 32) | d->token; };
-  if (!copiedAtMade)
-  {
-    copiedAtMade = true;
-    for (const auto& copied : decls)
-    {
-      Decl* original = copied.first;
-      if (original->kind != NodeKind::FunctionDecl && original->kind != NodeKind::ClassDecl)
-        continue;
-      auto [it, added] = copiedAt.emplace(key(original), original);
-      if (!added && it->second != original)
-        it->second = nullptr; // (two at one place: neither is told)
-    }
-  }
-  auto it = copiedAt.find(key(p));
-  if (it != copiedAt.end() && it->second && it->second->file == p->file)
-    closure->parent = it->second;
-}
-
-// The function that the classes and enumerations of the body of c, a lambda copied whole, are declared in
-// (LambdaExpr::bodyFunction): the copy's own, which those copied name as their parent then (fixReferences).
-void InstanceCopier::copyBodyFunction(LambdaExpr* c)
-{
-  if (!c->bodyFunction)
-    return;
-  auto* own = raw(static_cast<const FunctionDecl*>(c->bodyFunction));
-  decls[c->bodyFunction] = own;
-  own->templateParams = c->templateParams;
-  own->params = c->params;
-  own->body = c->body;
-  c->bodyFunction = own;
-}
-
 LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
 {
   for (const LambdaCapture& cap : l->captures)
@@ -873,19 +882,44 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   if (l->closure)
     decls[l->closure] = l->closure;
   auto* c = raw(l);
-  c->noexceptCondition = expr(c->noexceptCondition);
-  c->params = declList(c->params);
-  c->requiresClause = expr(c->requiresClause);
-  c->returnType = type(c->returnType);
-  c->body = stmt(c->body);
-  copyBodyFunction(c);
-  if (c->bodyFunction)
-  {
-    c->bodyFunction->attributes |= ATTR_InstanceCopy;
-    instanceBody = c->bodyFunction;
-  }
+  operatorCode(*c);
   fixReferences(c);
   return c;
+}
+
+LambdaExpr* InstanceCopier::elementLambda(const LambdaExpr* l)
+{
+  if (l->closure)
+    decls[l->closure] = l->closure;
+  auto* c = raw(l);
+  lambdaCode(*c);
+  fixReferences(c);
+  return c;
+}
+
+void InstanceCopier::operatorCode(LambdaExpr& l)
+{
+  l.noexceptCondition = expr(l.noexceptCondition);
+  l.params = declList(l.params);
+  l.requiresClause = expr(l.requiresClause); // (one after the parameters names them)
+  l.returnType = type(l.returnType);
+  l.body = stmt(l.body);
+}
+
+void InstanceCopier::lambdaCode(LambdaExpr& l)
+{
+  operatorCode(l);
+  l.captures = span(l.captures, [&](LambdaCapture& cap)
+  {
+    Expr* init = cap.init;
+    Decl* var = cap.decl;
+    cap.decl = decl(var);
+    // The parser gives an init-capture's variable the capture's own expression: one node, one copy.
+    if (var && var->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(var)->init == init)
+      cap.init = static_cast<VariableDecl*>(cap.decl)->init;
+    else
+      cap.init = expr(init);
+  });
 }
 
 FunctionDecl* InstanceCopier::function(const FunctionDecl* f)
@@ -893,7 +927,7 @@ FunctionDecl* InstanceCopier::function(const FunctionDecl* f)
   root = f;
   auto* copy = static_cast<FunctionDecl*>(decl(f));
   if (keepTypes && ownTypesMade)
-    return nullptr; // (fixReferences would point the closures kept, the nodes', at a copy no one uses)
+    return nullptr;
   if (!keepTypes)
     copy->cachedType.store(nullptr, std::memory_order_relaxed);
   copy->parent = f->parent;
@@ -945,21 +979,15 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::DecltypeType: push(static_cast<DecltypeType*>(n)->expr); break;
       case NodeKind::MemberPointerType: push(static_cast<MemberPointerType*>(n)->classType); push(static_cast<MemberPointerType*>(n)->pointee); break;
       case NodeKind::PackType: push(static_cast<PackType*>(n)->pattern); break;
+      case NodeKind::AutoType: push(static_cast<AutoType*>(n)->constraint); break;
       case NodeKind::ParamDecl: case NodeKind::VariableDecl: case NodeKind::TemplateParamDecl: case NodeKind::ClassDecl: case NodeKind::EnumDecl:
       case NodeKind::EnumeratorDecl: case NodeKind::FunctionDecl: case NodeKind::UsingAliasDecl: case NodeKind::StaticAssertDecl: case NodeKind::FriendDecl:
-      case NodeKind::UsingNameDecl: case NodeKind::UsingDirectiveDecl:
+      case NodeKind::UsingNameDecl: case NodeKind::UsingDirectiveDecl: case NodeKind::DeductionGuideDecl:
       {
         // (A using-declaration's class or function too: until 2026-12-23 it was the template's own, so that `using Base::Base;` of
         // a class in a function's instance named the class Base as the template's body declares it.)
         auto* d = static_cast<Decl*>(n);
-        // What the body of a generic lambda's instance declares is declared in that instance's function, where it has one, as
-        // the body's classes are: what a variable's type names is looked up in this copy of the body, not in the lambda as
-        // written, whose class of the name is another. (Not a closure, which stays the function's around: lambdaInstance.)
-        if (instanceBody && d->parent == instanceBody->parent && d->token > instanceBody->token &&
-            !(d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isClosure))
-          d->parent = instanceBody;
-        else
-          fix(d->parent);
+        fix(d->parent);
         for (Decl* tp : d->templateParams)
           push(tp);
         switch (n->kind)
@@ -982,6 +1010,7 @@ void InstanceCopier::fixReferences(Node* root)
             push(static_cast<TemplateParamDecl*>(n)->defaultArg);
             for (Decl* p : static_cast<TemplateParamDecl*>(n)->innerParams)
               push(p);
+            fix(static_cast<TemplateParamDecl*>(n)->of);
             break;
           case NodeKind::ClassDecl:
           {
@@ -991,11 +1020,10 @@ void InstanceCopier::fixReferences(Node* root)
             for (Decl* m : c->members)
               push(m);
             push(c->alignment);
+            push(c->requiresClause);
             push(c->inlineLimit);
             fix(c->tagEnum);
             fix(c->tagField);
-            for (Decl*& a : c->alternatives)
-              fix(a);
             break;
           }
           case NodeKind::EnumDecl:
@@ -1028,7 +1056,17 @@ void InstanceCopier::fixReferences(Node* root)
           }
           case NodeKind::UsingAliasDecl: push(static_cast<UsingAliasDecl*>(n)->type); break;
           case NodeKind::UsingNameDecl: pushName(static_cast<UsingNameDecl*>(n)->name); break;
-          case NodeKind::StaticAssertDecl: push(static_cast<StaticAssertDecl*>(n)->cond); break;
+          case NodeKind::StaticAssertDecl: push(static_cast<StaticAssertDecl*>(n)->cond); push(static_cast<StaticAssertDecl*>(n)->message); break;
+          case NodeKind::DeductionGuideDecl:
+          {
+            auto* g = static_cast<DeductionGuideDecl*>(n);
+            pushName(g->name);
+            for (Decl* p : g->params)
+              push(p);
+            push(g->target);
+            push(g->requiresClause);
+            break;
+          }
           case NodeKind::FriendDecl: push(static_cast<FriendDecl*>(n)->type); fix(static_cast<FriendDecl*>(n)->decl); break;
           default: break;
         }
@@ -1041,7 +1079,8 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::ExprStmt: push(static_cast<ExprStmt*>(n)->expr); break;
       case NodeKind::DeclStmt:
         for (Decl* d : static_cast<DeclStmt*>(n)->decls)
-          push(d);
+          if (!keepClosures || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)) // (else the nodes' own)
+            push(d);
         break;
       case NodeKind::IfStmt:
       {
@@ -1132,6 +1171,7 @@ void InstanceCopier::fixReferences(Node* root)
           push(p);
         push(l->returnType);
         push(l->requiresClause);
+        push(l->noexceptCondition);
         for (LambdaCapture& cap : l->captures)
         {
           push(cap.init);
@@ -1139,13 +1179,27 @@ void InstanceCopier::fixReferences(Node* root)
           fix(cap.variable);
         }
         push(l->body);
-        if (keepClosures && l->closure)
-          rehomeKeptClosure(l->closure);
+        for (const LambdaExpr::ElementCopy* each = l->elementCopies; each; each = each->next)
+          if (each->lambda->body != l->body) // (l has one's)
+          {
+            for (Decl* p : each->lambda->params)
+              push(p);
+            push(each->lambda->returnType);
+            push(each->lambda->noexceptCondition);
+            push(each->lambda->requiresClause);
+            for (LambdaCapture& cap : each->lambda->captures)
+            {
+              push(cap.init);
+              push(cap.decl);
+              fix(cap.variable);
+            }
+            push(each->lambda->body);
+          }
+        if (keepClosures)
+          break;
         push(l->closure);
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
-        if (l->bodyFunction)
-          fix(l->bodyFunction->parent); // (as its)
         break;
       }
       case NodeKind::BraceInitExpr:

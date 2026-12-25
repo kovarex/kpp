@@ -1,0 +1,57 @@
+// spec: a variable template may hold a lambda: each instance has a lambda of its own, whose parameters, body, captures and classes are made for the instance's arguments; one that is a class template's member is called through the class's instance (`Box<i8>::both<i64>(1, 2)`)
+// factorio: none; until 2026-12-25 `template<typename T> constexpr auto same = [](T a, T b) { return a == b; };` could not be used ("a closure initialised from another lambda's closure"), and a call through a class template's instance was typed without that class's arguments
+template<typename T>
+constexpr auto same = [](T a, T b) { return a == b; };
+
+template<typename T>
+auto counted = [count = T(0)]() mutable
+{
+  count = T(count + 1);
+  return i32(count) * 10 + i32(sizeof(count));
+};
+
+template<typename T, i32 N>
+inline auto times = [](T value)
+{
+  struct Row { T held[N]; };
+  return i32(value) * N + i32(sizeof(Row)) * 1000;
+};
+
+template<typename T, typename U>
+struct Sizes
+{
+  i32 operator()(i32 value) const { return value * 100 + i32(sizeof(T)) * 10 + i32(sizeof(U)); }
+};
+
+template<typename T>
+struct Box
+{
+  template<typename U>
+  static constexpr auto both = [](T first, U second) { return i32(sizeof(first)) * 10 + i32(sizeof(second)); };
+  template<typename U>
+  static constexpr Sizes<T, U> sizes = {};
+
+  static i32 ofAnother(i32 value) { return Box<i64>::sizes<i8>(value); }
+  i32 ofItsOwn(i32 value) const { return This::sizes<i16>(value); }
+};
+
+template<typename F>
+i32 applied(F f)
+{
+  return f();
+}
+
+constexpr bool EQUAL = same<i32>(3, 3);
+
+i32 main()
+{
+  std::println(same<i8>(1, 1), " ", same<i64>(1, 2), " ", EQUAL);
+  counted<i8>();
+  std::println(counted<i8>(), " ", counted<i64>(), " ", counted<i8>());
+  std::println(applied(counted<i16>), " ", applied(counted<i16>)); // (a copy of it each time)
+  std::println(times<i8, 3>(5), " ", times<i64, 2>(5));
+  std::println(Box<i8>::both<i64>(1, 2), " ", Box<i64>::both<i8>(1, 2));
+  std::println(Box<i8>::ofAnother(1), " ", Box<i8>().ofItsOwn(1), " ", Box<i32>().ofItsOwn(3));
+  std::println(std::isSame<decltype(same<i8>), decltype(same<i64>)>);
+  return 0;
+}

@@ -794,43 +794,26 @@ namespace
       unitAutoBase = autoCount;
       unitAutos = 0;
     }
-    // A generic lambda whose body is parsed, that body's '{', and what the body's declarations belong to (currentParent there);
-    // around: the generic lambda in whose body, of the same function, it is written.
-    struct GenericBody
+    // A local's number in the function at file or class level (VariableDecl::number): a static one's among the static ones, any
+    // other's among those of its name, so that another local written before a constant leaves the constant's name in the program.
+    void numberLocal(VariableDecl* v, Scope scope)
     {
-      LambdaExpr* lambda;
-      Decl* in;
-      uint32_t body;
-      const GenericBody* around;
-    };
-    // What the classes and enumerations of the body of g's lambda are declared in (LambdaExpr::bodyFunction), made for the first.
-    Decl* bodyFunctionOf(const GenericBody& g)
-    {
-      LambdaExpr* l = g.lambda;
-      if (!l->bodyFunction)
+      if (scope != Scope::Local)
+        return;
+      if (v->flags & (DF_Static | DF_ThreadLocal))
       {
-        auto* f = declIn<FunctionDecl>(g.body, g.around ? bodyFunctionOf(*g.around) : g.in);
-        --out.declCount; // (no declaration written)
-        f->name = static_cast<ClassDecl*>(l->closure)->name;
-        f->templateParams = l->templateParams; // (theirs is the closure: setTemplateParams)
-        f->params = l->params;
-        l->bodyFunction = f;
+        v->number = numberedLocals++;
+        return;
       }
-      return l->bodyFunction;
+      const uint32_t name = v->name.empty() ? UINT32_MAX : v->name.last().symbol;
+      v->number = uint32_t(std::count(numberedNames.begin(), numberedNames.end(), name));
+      numberedNames.push_back(name);
     }
     template<typename T>
     T* decl(uint32_t token)
     {
-      if constexpr (std::is_same_v<T, ClassDecl> || std::is_same_v<T, EnumDecl>)
-        if (genericBody && genericBody->in == currentParent)
-          return declIn<T>(token, bodyFunctionOf(*genericBody));
-      return declIn<T>(token, currentParent);
-    }
-    template<typename T>
-    T* declIn(uint32_t token, Decl* parent)
-    {
       T* d = node<T>(token);
-      d->parent = parent;
+      d->parent = currentParent;
       d->access = currentAccess;
       if (currentAccess == Access::Private)
       {
@@ -840,8 +823,23 @@ namespace
       d->file = &out;
       if (externC)
         d->flags |= DF_ExternC;
+      if constexpr (std::is_same_v<T, ClassDecl> || std::is_same_v<T, EnumDecl>)
+        if (currentParent && currentParent->kind == NodeKind::FunctionDecl)
+          static_cast<FunctionDecl*>(currentParent)->declaresTypes = true;
+      if constexpr (std::is_same_v<T, ClassDecl>)
+        ++classes;
       ++out.declCount;
       return d;
+    }
+    // A generic lambda and a `for constexpr` are patterns: code is what each instance or each element has a copy of, and its
+    // classes, as they are written, depend on what the pattern leaves unbound (ClassDecl::patterns).
+    static void notePattern(Node* code)
+    {
+      forEachNode(code, [](Node* n)
+      {
+        if (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)
+          ++static_cast<ClassDecl*>(n)->patterns;
+      });
     }
     template<typename T>
     static constexpr NodeKind nodeKindOf();
@@ -3425,8 +3423,11 @@ namespace
       }
       size_t mark = scratch.size();
       uint32_t start = pos;
-      if (numberedLocals && scope != Scope::Local && !insideFunction())
+      if ((numberedLocals || !numberedNames.empty()) && scope != Scope::Local && !insideFunction())
+      {
         numberedLocals = 0; // (each function at file or class level numbers its own)
+        numberedNames.clear();
+      }
       pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
       if (pendingPackAt != UINT32_MAX)
         errorAt(std::exchange(pendingPackAt, UINT32_MAX), "[[packed(N)]] lays out a class: write it after `struct`, `class` or `union`");
@@ -4159,6 +4160,7 @@ namespace
             runPart.symbol = symbols.intern("Run");
             run->name.parts = makeSpanOf(std::vector<NamePart>{runPart});
             run->body = parseBlock();
+            run->declaresTypes = true; // (it may: the body's declarations are the class's, not its)
             pushDecl(run);
             c->members = makeSpan<Decl*>(mark);
             checkWhenClash(c);
@@ -4180,6 +4182,7 @@ namespace
           part.symbol = symbols.intern("TestBody_" + std::string(symbols.name(toks[pos - 2].id)));
           f->name.parts = makeSpanOf(std::vector<NamePart>{part});
           f->body = parseBlock();
+          f->declaresTypes = true; // (as Run above)
           pushDecl(f);
           return;
         }
@@ -4352,8 +4355,7 @@ namespace
           v->attributes |= ATTR_MaybeUnused; // (unnamed: nothing uses it by name, Walker::checkUnusedNames)
         }
         v->flags |= flags | d.flags;
-        if (scope == Scope::Local && (v->flags & (DF_Static | DF_ThreadLocal)))
-          v->number = numberedLocals++;
+        numberLocal(v, scope);
         v->bitfield = d.bitfield;
         // `constexpr T x = ...;` in a class without static: ill-formed in C++, an error here. Until
         // 2026-11-23 kpp took it for a data member, silently, and two of the class's own type made each
@@ -4378,9 +4380,11 @@ namespace
         v->requiresClause = templ.requiresClause;
         adoptRequiresParams(v->requiresClause, v);
         // A variable template's initializer belongs to it, as a concept's does: the parameters of
-        // a requires-expression in it (`requires (T& t) { t.begin(); }`) name its parameters.
+        // a requires-expression in it (`requires (T& t) { t.begin(); }`) name its parameters. And so does that of a static
+        // member defined outside its class (`i32 Belt::length = [] {...}();`): what a lambda in it declares is in the class
+        // (GlobalScope::Impl::classAroundInitializer).
         Decl* savedParent = currentParent;
-        if (templ.present && !templ.params.empty())
+        if ((templ.present && !templ.params.empty()) || (scope != Scope::Local && v->name.parts.size() > 1))
           currentParent = v;
         parseInitializer(v);
         currentParent = savedParent;
@@ -5414,9 +5418,7 @@ namespace
         else
         {
           bool outer = inDefaultArgument;
-          Restore<ParamDecl*> defaultOfRestore(defaultArgumentOf);
           inDefaultArgument = true; // (`caller.line()` in it: the call site's line)
-          defaultArgumentOf = p;
           p->defaultValue = parseAssignment();
           inDefaultArgument = outer;
         }
@@ -5469,18 +5471,8 @@ namespace
         split = split || (defaulted && !param->defaultValue && !param->isPack) || (param->defaultValue && d.name.parts.size() > 1);
         defaulted = defaulted || param->defaultValue;
       }
-      // And so do the functions of the lambdas in their default arguments (LambdaExpr::ownFunction): the classes such a
-      // lambda's body declares see those template parameters, and an instance's copy of the function has its own copies of
-      // them, its arguments theirs (`struct Box { T a; };` in `template <typename T> usize f(std::Function<usize()> g = [] {
-      // ... })`, or in a default argument of a class template's member function).
-      if (!defaultArgumentFunctions.empty())
-        std::erase_if(defaultArgumentFunctions, [&](const std::pair<ParamDecl*, FunctionDecl*>& entry)
-        {
-          if (std::find(d.params.begin(), d.params.end(), entry.first) == d.params.end())
-            return false;
-          entry.second->parent = f;
-          return true;
-        });
+      // And so do the functions of the lambdas in its signature, a default argument's among them.
+      adoptLambdaFunctions(start, f);
       if (split)
         out.splitDefaults.push_back(f);
       f->flags |= flags | d.flags;
@@ -6136,7 +6128,43 @@ namespace
       return type;
     }
 
+    // The functions of the lambdas written outside any function since the token start (LambdaExpr::ownFunction), beside the
+    // declarations of currentParent: use is given each, and they are no one's but its.
+    template<typename Use>
+    void takeLambdaFunctions(uint32_t start, const Use& use)
+    {
+      size_t first = lambdaFunctions.size();
+      while (first > 0 && lambdaFunctions[first - 1]->token >= start)
+        if (FunctionDecl* own = lambdaFunctions[--first]; own->parent == currentParent)
+          use(own);
+      lambdaFunctions.resize(first);
+    }
+
+    // Those since start belong to d, the declaration that they are written in, which has a node once its signature is read: a class
+    // that such a lambda's body declares sees d's template parameters (`struct Box { T a; };` in `template<typename T> usize
+    // f(std::Function<usize()> g = [] { ... })`, in an alias's type, a noexcept condition), and an instance's copy of d has its own
+    // copies of them, its arguments theirs.
+    void adoptLambdaFunctions(uint32_t start, Decl* d)
+    {
+      takeLambdaFunctions(start, [&](FunctionDecl* own)
+      {
+        if (d->kind == NodeKind::ClassDecl)
+          own->templateParams = d->templateParams; // (in its base clause: none of its members is seen there)
+        else
+          own->parent = d;
+      });
+    }
+
     void parseTemplate(Scope scope, uint32_t flags = 0, bool specializationMacro = false)
+    {
+      const uint32_t start = pos;
+      const size_t mark = scratch.size();
+      parseTemplated(scope, flags, specializationMacro);
+      if (Decl* d = lastPushedDecl(mark))
+        adoptLambdaFunctions(start, d);
+    }
+
+    void parseTemplated(Scope scope, uint32_t flags, bool specializationMacro)
     {
       uint32_t start = pos;
       advance();
@@ -6174,9 +6202,20 @@ namespace
               break;
             continue;
           }
+          const uint32_t parameterAt = pos;
           Decl* p = parseTemplateParam();
           if (!p)
             break;
+          // A lambda in its default argument sees the parameters before it (`template<typename T, i32 N = [] { struct Box { T a; };
+          // return i32(sizeof(Box)); }()>`), which are known where N is not yet.
+          if (!lambdaFunctions.empty() && lambdaFunctions.back()->token >= parameterAt)
+          {
+            std::vector<Decl*> before;
+            for (size_t i = mark; i < scratch.size(); ++i)
+              before.push_back(static_cast<Decl*>(scratch[i]));
+            const Span<Decl*> known = makeSpanOf(before);
+            takeLambdaFunctions(parameterAt, [&](FunctionDecl* own) { own->templateParams = known; });
+          }
           scratch.push_back(p);
           if (p->kind == NodeKind::TemplateParamDecl)
             if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->valueType && tp->name != UINT32_MAX)
@@ -6220,7 +6259,7 @@ namespace
         // Nested template header (member template of a class template).
         size_t mark = scratch.size();
         nestedTemplateHeader = true;
-        parseTemplate(scope, flags);
+        parseTemplated(scope, flags, false);
         // Attach the outer parameters to the produced declaration.
         if (Decl* d = lastPushedDecl(mark))
         {
@@ -8369,6 +8408,7 @@ namespace
           v->name = d.name;
           takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
+          numberLocal(v, scope);
           parseInitializer(v);
           pushDecl(v);
           if (!accept(P::Comma))
@@ -8664,6 +8704,7 @@ namespace
           v->name = d.name;
           takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
+          numberLocal(v, scope);
           parseInitializer(v);
           pushDecl(v);
           if (!accept(P::Comma))
@@ -9853,6 +9894,7 @@ namespace
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.push_back(v->name);
       declareLocal(v);
+      const uint32_t classesBefore = classes;
       s->body = parseStatement();
       if (s->body && (s->body->kind == NodeKind::CaseStmt || s->body->kind == NodeKind::DefaultStmt))
       {
@@ -9866,6 +9908,8 @@ namespace
         block->stmts = makeSpanOf(stmts);
         s->body = block;
       }
+      if (classes != classesBefore)
+        notePattern(s->body);
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.pop_back();
       return s;
@@ -11782,7 +11826,12 @@ namespace
       // level, the function's tag and its number in it (beginNumbering), else its file's tag and its
       // number among its file's others; the same in every run, wherever the sources are and whatever
       // files come before it (ParsedFile::lambdaTag).
-      ClassDecl* closure = declIn<ClassDecl>(start, currentParent); // (in a generic lambda's body too: LambdaExpr::bodyFunction)
+      FunctionDecl* around = currentParent && currentParent->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(currentParent) : nullptr;
+      const bool typesAround = around && around->declaresTypes;
+      ClassDecl* closure = decl<ClassDecl>(start);
+      const uint32_t classesBefore = --classes; // (nor is a closure one that is written)
+      if (around)
+        around->declaresTypes = typesAround; // (no name finds a closure: the index has none to give a scope)
       closure->keyword = Kw::struct_;
       NamePart part;
       char tag[16];
@@ -11917,28 +11966,28 @@ namespace
         if (c.init)
           declareLocal(c.symbol, false);
       // Written outside any function (a global's or a static member's initializer, a data member's default, a default
-      // argument): its body's declarations and its init-captures belong to a function of their own, which stands for its
-      // call operator ([expr.prim.lambda.closure] 4), as those of a lambda written in a function belong to that function:
-      // its locals are what a lambda inside captures, its local aliases, classes and constants what a name in it finds.
-      // Until 2026-12-01 they belonged to the declaration around it (its namespace or class), so a local that a lambda
-      // inside captured was a global of its own to the code generator (`[&]` read its initializer's value: 15 where C++
-      // prints 25), and a local constant, alias or class named in the body the program's of that name (`using Cell = i8;`
-      // sized as a global Cell of i64).
+      // argument, a base clause), or in one of these of a function's local class or enumeration: its body's declarations and
+      // its init-captures belong to a function of their own, which stands for its call operator ([expr.prim.lambda.closure] 4),
+      // as those of a lambda written in a function belong to that function: its locals are what a lambda inside captures, its
+      // local aliases, classes and constants what a name in it finds. Until 2026-12-01 they belonged to the declaration around
+      // it (its namespace or class), so a local that a lambda inside captured was a global of its own to the code generator
+      // (`[&]` read its initializer's value: 15 where C++ prints 25), and a local constant, alias or class named in the body
+      // the program's of that name (`using Cell = i8;` sized as a global Cell of i64).
       Decl* aroundBody = currentParent;
       FunctionDecl* own = nullptr;
-      if (!insideFunction())
+      if (!around)
       {
         own = decl<FunctionDecl>(start);
         --out.declCount; // (no declaration written)
         own->name = closure->name;
+        own->lambda = l;
         own->params = l->params;
         for (const LambdaCapture& c : l->captures)
           if (c.decl)
             c.decl->parent = own;
         l->ownFunction = own;
         currentParent = own;
-        if (defaultArgumentOf)
-          defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
+        lambdaFunctions.push_back(own); // (its parent: what is around the declaration it is in, for now)
       }
       // (its `__func__` is its call operator's name, functionNameText, but a local class's member's in it is its own)
       const Decl* aroundLambda = lambdaBodyOf;
@@ -11947,17 +11996,7 @@ namespace
       lambdaInLambda = aroundLambda == currentParent;
       lambdaBodyOf = currentParent;
       lambdaNow = l;
-      const GenericBody* aroundGeneric = genericBody;
-      const GenericBody generic{l, currentParent, bodyAt, aroundGeneric && aroundGeneric->in == currentParent ? aroundGeneric : nullptr};
-      if (!l->templateParams.empty())
-        genericBody = &generic;
       l->body = parseBlock();
-      genericBody = aroundGeneric;
-      if (l->bodyFunction)
-      {
-        static_cast<FunctionDecl*>(l->bodyFunction)->body = l->body;
-        l->bodyFunction->endToken = pos;
-      }
       lambdaBodyOf = aroundLambda;
       lambdaNow = aroundLambdaNow;
       lambdaInLambda = aroundLambdaInLambda;
@@ -11965,6 +12004,19 @@ namespace
       {
         own->body = l->body;
         currentParent = aroundBody;
+        // (one in a function's local class is reached from the function, whose body declares the class)
+        if (own->declaresTypes && !insideFunction())
+          out.typedLambdas.push_back(l);
+      }
+      if (!l->templateParams.empty() && classes != classesBefore)
+      {
+        // (what InstanceCopier::lambdaInstance copies)
+        for (Decl* p : l->params)
+          notePattern(p);
+        notePattern(l->noexceptCondition);
+        notePattern(l->requiresClause);
+        notePattern(l->returnType);
+        notePattern(l->body);
       }
       noteRole(bodyAt, FormatLambdaBody);
       return l;
@@ -12108,11 +12160,11 @@ namespace
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwFile, kwLibrary, kwPackage, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     uint32_t forConstexprs = 0; // The `for constexpr` loops made so far (BlockStmt::noForConstexpr).
+    uint32_t classes = 0;       // The classes made so far, but closures (notePattern).
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
-    ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
-    // The functions of the lambdas outside any function in default arguments (LambdaExpr::ownFunction), each with its
-    // parameter, until finishFunction makes that parameter's function their parent.
-    std::vector<std::pair<ParamDecl*, FunctionDecl*>> defaultArgumentFunctions;
+    // The functions of the lambdas outside any function (LambdaExpr::ownFunction) made so far, until the declaration that they are
+    // written in is made (adoptLambdaFunctions).
+    std::vector<FunctionDecl*> lambdaFunctions;
     std::unordered_set<uint32_t> testBodies; // The '{' of the bodies spliceAround wrote around (a test's).
     ParsedFile::TestSuite* currentSuite = nullptr; // The suite being parsed (design.md 8.7).
     // In a suite's block, in roles mode too, and the parent of its own declarations there (not a namespace's in it):
@@ -12140,11 +12192,11 @@ namespace
     // That lambda (`__PRETTY_FUNCTION__` there is its call operator's, NameofExpr::lambda), and whether it is in the body of
     // another lambda of the same function.
     const LambdaExpr* lambdaNow = nullptr;
-    const GenericBody* genericBody = nullptr; // The generic lambda whose body is parsed now (the innermost).
     bool lambdaInLambda = false;
     uint32_t unitLambdas = 0, unitTypes = 0;   // Its lambdas and its numbered classes and enumerations so far.
     std::unordered_set<uint32_t> numberingTags; // The tags this file's functions have (FunctionDecl::numberingTag).
     uint32_t numberedLocals = 0;     // Static locals and `_` locals numbered so far in the function at file or class level parsed now.
+    std::vector<uint32_t> numberedNames; // The names of its other locals so far (numberLocal).
     // Type parameters invented for `auto` parameters so far in this file outside the bodies of functions at file or class level
     // (`__auto_3`). One in such a body (a generic lambda's) is numbered in its function, from the file's count where the body
     // begins (unitAutoBase, unitAutos): a name no template around it has, and one that a generic lambda added to another

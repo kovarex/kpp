@@ -773,10 +773,10 @@ switch (type)
 ```
 The loop variable is a template parameter of the body (a type, or a constant usable as a template argument and an
 array bound), and the body is typed and generated once per element, as a pack expansion is. `case` labels in the
-body make one case per element (the label and the statement it labels are the body). A static_assert or constexpr
-variable in the body is checked once per element, in a function that is no template as in an instance; an `if
-constexpr` whose condition is no constant is an error, never a test at run time, and says why, as a static assertion
-does: what the evaluation met.
+body make one case per element (the label and the statement it labels are the body). A static_assert, a constexpr
+variable or a constraint of what the body declares (`i32 size() const requires (sizeof(T) == 8)` in a class) is checked
+once per element, in a function that is no template as in an instance; an `if constexpr` whose condition is no constant
+is an error, never a test at run time, and says why, as a static assertion does: what the evaluation met.
 
 As in C++26's expansion statements ([stmt.expand]): `break` in the body leaves the statement and `continue` goes on to
 the next element, each destroying the element's objects; a list of constants for an `auto` variable (`for constexpr
@@ -4776,13 +4776,31 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
   capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {
   use<Ts>(args); }(), ...)`), which is that element's, a default capture holding it. `[&args...]` holds every element,
-  and `[&args]` outside an expansion is an error, the pack not expanded. What such a lambda declares (a variable, an
-  alias, a constant, an array) is its own element's, also in an expansion or a fold in its body, which takes the same
-  pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each element's copy with every one
-  of `args`. An `if constexpr` in it takes the element's branch. The type checker names the closure of element i by the
+  and `[&args]` outside an expansion is an error, the pack not expanded. What such a lambda declares (a variable, a
+  static one too, an alias, a constant, an array) is its own element's, also in an expansion or a fold in its body, which
+  takes the same pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each element's copy
+  with every one of `args`, and the closure holds every element, each once. A capture's initializer names what is around
+  the lambda, as everywhere ([expr.prim.lambda.capture] 6): `[value = std::move(value)]` takes the element of a pack of
+  that name. A pack that a lambda captures (`[...held = args]`) is to the lambdas in it what a function's is. An `if
+  constexpr` in a lambda of a pattern takes the element's branch. The type checker names the closure of element i by the
   instance's arguments and i (in an expansion inside another one, by the element of each), the same in the instance's
   walk and in the code generator's for that element, so that the closure built is the one a call deduced. Not built yet,
-  an error: such an expansion in a constant expression.
+  an error: in a constant expression, a lambda of a pattern that expands a pack of the code around it.
+- **What a function's code declares** (a class, an enumeration, an alias, a constant) is what its name means there, also
+  where the program has one of that name: in an expression, a type, a base clause, `members(T)` and the other
+  reflections, a template's argument, the type of a template's constant parameter (`template<Kind K>` in such a class or
+  of a lambda), and for a constant. The body of a lambda is such code wherever an expression holds the lambda: in a
+  function's body or its signature, the initializer of a variable or a data member, a default argument, a requires
+  clause, a template's argument, the default of its parameter, a base clause, an alias's type, the operand of
+  `noexcept`, `alignas`, `sizeof` or `decltype`, an array's bound, an enumerator's value. In a template it is each
+  instance's own, with every part of it (the default arguments and the requires clauses of its member templates, the
+  alternatives of a typed union), in a lambda with template parameters (`auto` ones too) each instance's of its call
+  operator, in the pattern of an expansion or a fold and in the body of a `for constexpr` each element's. The members of
+  such a class, the enumerators of such an enumeration and the parameters of a template in the class hide what the
+  function declares ([basic.lookup.unqual] 7, 10). A constant that a lambda reads without capturing it, or that a member
+  function of such a class reads, is the one that the name means there, however many functions, blocks, instances and
+  elements have one of that name. Not built yet, an error: an `enum class` or `flags` declared in a lambda inside a
+  template's arguments.
 - **nullptr is the null pointer; the literal 0 is no pointer.** An integer 0 of kpp's own sources that would become a
   pointer or member pointer without a cast is an error at the 0 itself: "the literal 0 is no pointer: write nullptr"
   (an initializer, a member initializer, a brace list's element, an assignment, a comparison either way round, an

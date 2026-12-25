@@ -1,0 +1,94 @@
+// spec: the alternatives of a typed union that a function template's, a class template's or a generic lambda's code declares are each instance's own: `{Move, Local}` holds the class Local that this instance declares, for its creator, its size, its copies, a switch over its tag, `alternatives(Action)` and a constant
+// factorio: none; until 2026-12-24 a `for constexpr` over `alternatives(Action)` of such a union was refused, "alternatives(U) where U is not a typed union yet"; the rest is a guard: every instance but the first had the first one's alternatives, silently
+struct Local
+{
+  i32 v = 100;
+};
+
+template<typename T>
+void runs(T value)
+{
+  struct Local
+  {
+    T v = T(7);
+  };
+  enum class Kind : T { A = 1, B = 2 };
+  union enum class Action : u8 { { {Stop, void}, {Move, Local}, {Kinds, Kind}, {At, Local*}, {Say, T} } };
+  Action a = Action::Move();
+  std::print(sizeof(Action), " ", sizeof(a[Action::Tag::Move]), " ", i64(a[Action::Tag::Move].v), " ");
+  a = Action::Move(Local{value});
+  Action b = a;
+  Action c = Action::At(&b[Action::Tag::Move]);
+  b[Action::Tag::Move].v = T(9);
+  std::print(i64(a[Action::Tag::Move].v), " ", i64(c[Action::Tag::At]->v), " ", sizeof(*c[Action::Tag::At]), " ");
+  a = Action::Say(value);
+  std::print(i64(a[Action::Tag::Say]), " ", a == b, " ", Action::Kinds(Kind::B) == Action::Kinds(Kind::B), " ");
+  for (const Action& each : {a, b, c, Action::Stop(), Action::Kinds()})
+    switch (each.tag())
+    {
+      case Action::Tag::Stop:
+        std::print("stop ");
+      case Action::Tag::Move:
+        std::print("move ", sizeof(each[Action::Tag::Move]), " ");
+      case Action::Tag::Kinds:
+        std::print("kinds ", sizeof(each[Action::Tag::Kinds]), " ");
+      case Action::Tag::At:
+        std::print("at ");
+      case Action::Tag::Say:
+        std::print("say ", sizeof(each[Action::Tag::Say]), " ");
+    }
+  std::println();
+  for constexpr (auto x : alternatives(Action))
+    if constexpr (!std::isVoid<x.type>)
+      std::print(x.name, " ", sizeof(x.type), " ");
+  std::println();
+}
+
+template<typename T>
+constexpr i64 constant(T value)
+{
+  struct Local
+  {
+    T first = T();
+    T second = T();
+  };
+  union enum class Pick : u8 { { {None, void}, {Both, Local} } };
+  Pick pick = Pick::Both(Local{value, T(1)});
+  return i64(pick[Pick::Tag::Both].first) * 1000 + i64(sizeof(pick[Pick::Tag::Both])) * 10 + i64(pick[Pick::Tag::Both].second);
+}
+
+template<typename T>
+struct Box
+{
+  i64 size() const
+  {
+    struct Local
+    {
+      T cells[3] = {};
+    };
+    union enum class Held : u8 { { {None, void}, {Cells, Local} } };
+    Held held = Held::Cells();
+    return i64(sizeof(held[Held::Tag::Cells])) * 100 + i64(sizeof(Held));
+  }
+};
+
+i32 main()
+{
+  runs(i8(3));
+  runs(i64(3000000000));
+  runs(i16(300));
+  static_assert(constant(i8(5)) == 5021 && constant(i64(6)) == 6161 && constant(i16(7)) == 7041);
+  std::println(constant(i8(5)), " ", constant(i64(6)), " ", constant(i16(7)));
+  std::println(Box<i8>().size(), " ", Box<i64>().size(), " ", Box<i16>().size());
+  auto sizes = [](auto value)
+  {
+    struct Local
+    {
+      decltype(value) v[2] = {};
+    };
+    union enum class Held : u8 { { {None, void}, {One, Local} } };
+    Held held = Held::One(Local{{value, value}});
+    return i64(sizeof(held[Held::Tag::One])) * 100 + i64(held[Held::Tag::One].v[1]);
+  };
+  std::println(sizes(i8(1)), " ", sizes(i64(2)), " ", sizes(i16(3)));
+}

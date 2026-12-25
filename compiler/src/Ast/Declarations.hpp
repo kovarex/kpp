@@ -159,6 +159,11 @@ struct ClassDecl : Decl
   // the member (FreeBSD's mcontext_t without its mc_fpstate was 288 bytes, not 800).
   const char* importError = nullptr;
   uint32_t importErrorAt = UINT32_MAX;
+  // How many patterns it is written in whose copies are not made yet: the generic lambdas in whose parameters, types or body it
+  // stands, and the bodies of `for constexpr` (the parser's notePattern). A copy for an instance of the lambda, or for an element of
+  // the loop, has one fewer (InstanceCopier::leavePattern). Above 0 it depends on what the pattern leaves unbound, as a class that a
+  // template's body declares (TypeTable's declaredInTemplateBody). (In the padding after importErrorAt.)
+  uint32_t patterns = 0;
   LambdaExpr* lambda = nullptr;   // The lambda, for closures.
   // A class template declared in a class template (`Heap<V, Tag>::IteratorBase<Value>`): the
   // parameters its instances are made with, the enclosing template's then its own (set by the
@@ -287,6 +292,13 @@ struct FunctionDecl : Decl
   uint8_t outerSpecializations = 0;
   bool ofMemberTemplate = false;
   RefQualifier refQualifier = RefQualifier::None;
+  // Whether a class or an enumeration is declared in its body, a constructor initializer or a default argument, in a lambda
+  // there too (the parser's decl): the index looks in those alone for what it gives a scope (Impl::indexFunctionLocalTypes).
+  bool declaresTypes = false;
+  // Stands for a copy of a lambda's call operator (LambdaExpr::instanceFunction): written in what its parent is.
+  bool lambdaInstance = false;
+  // The lambda whose call operator it stands for (LambdaExpr::ownFunction, instanceFunction). Null for a function that is written.
+  LambdaExpr* lambda = nullptr;
 };
 // Defaulted where it is declared (`Flow() = default;` in its class): not user-provided, so trivial where the implicit one
 // would be, its exception specification the implicit one's. One that a definition after it defaults is user-provided
@@ -307,8 +319,9 @@ struct VariableDecl : Decl
   bool voidAlternative = false;
   // GCC's weak attribute, as FunctionDecl::weak.
   bool weak = false;
-  // A static local: its number in the function at file or class level it is written in, which its storage's name
-  // carries (Emitter::staticLocalName), not its place. UINT32_MAX: none.
+  // A static local's number in the function at file or class level it is written in, or another local's among those of its name there,
+  // which its storage's name carries, not its place (Emitter::staticLocalName; Emitter::localName, for a constant that code outside
+  // its function reads). UINT32_MAX: none.
   uint32_t number = UINT32_MAX;
   Expr* bitfield = nullptr;
   Span<Expr*> structuredBindings; // NameExpr* for `auto [a, b] = ...`
@@ -317,7 +330,7 @@ struct VariableDecl : Decl
   // specialization matches only where it holds, and a use of the primary must satisfy it.
   Expr* requiresClause = nullptr;
 };
-// A class's, an enumeration's or a static local's number (ClassDecl::number, EnumDecl::number,
+// A class's, an enumeration's or a local variable's number (ClassDecl::number, EnumDecl::number,
 // VariableDecl::number); UINT32_MAX for any other declaration. A class's or an enumeration's numbered in the body of a
 // function at file or class level has NumberInFunction set: its number is in that function (FunctionDecl::numberingTag).
 constexpr uint32_t NumberInFunction = 0x80000000u;

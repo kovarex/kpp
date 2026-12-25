@@ -1,0 +1,86 @@
+// spec: a class, an enumeration or a static variable that the body of a `for constexpr` over the members of a class with bases declares is each member's own, a base's members' too, as over the members of a class without (docs/design.md 8.2)
+// factorio: none; until 2026-12-25 one class and one enumeration for all members, silently (sizes 1 1 1 for 1 8 2), and a static variable was a definition twice for LLVM
+struct Base
+{
+  i8 first = 1;
+};
+
+struct Middle : Base
+{
+  i64 second = 2;
+};
+
+struct Derived : Middle
+{
+  i16 third = 3;
+};
+
+i32 classes()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Derived))
+  {
+    struct Local
+    {
+      m.type twice() const { return m.type(this.value * 2); }
+
+      m.type value = Derived().[m];
+    };
+    out = out * 100 + i32(sizeof(Local)) * 10 + i32(Local().twice());
+  }
+  return out;
+}
+
+i32 enumerations()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Derived))
+  {
+    enum class Size : u8 { Bytes = sizeof(m.type), Past };
+    out = out * 10 + i32(Size::Past);
+  }
+  return out;
+}
+
+i32 statics()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Derived))
+  {
+    static i32 count = i32(sizeof(m.type));
+    out = out * 10 + ++count;
+  }
+  return out;
+}
+
+template<typename T>
+i32 inATemplate()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local { m.type value; };
+    out = out * 10 + i32(sizeof(Local));
+  }
+  return out;
+}
+
+i32 inALambda()
+{
+  auto sizes = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (auto m : members(Derived))
+    {
+      struct Local { m.type value; };
+      out = out * 10 + i32(sizeof(Local));
+    }
+    return out;
+  };
+  return sizes(7);
+}
+
+i32 main()
+{
+  std::println(classes(), " ", enumerations(), " ", statics(), " ", statics(), " ", inATemplate<Derived>(), " ", inALambda());
+}

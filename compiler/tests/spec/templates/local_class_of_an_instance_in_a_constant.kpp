@@ -1,0 +1,80 @@
+// spec: [class.local] 1, [expr.const] 2, [temp.inst] 2: an object of a class that a function template declares is a constant in each instance: the initializers of its members, its static constants and default arguments have the instance's arguments, and name the function's constants
+// factorio: none; until 2026-12-24 an error, "the constexpr variable v is no constant: the compiler cannot evaluate `sizeof(T)`"
+template<typename T>
+i32 initializers(T)
+{
+  struct Local
+  {
+    T held = T(9);
+    i32 size = i32(sizeof(T));
+
+    constexpr i32 get(i32 more = i32(sizeof(T))) const { return this.size * 10 + more; }
+  };
+  constexpr Local l;
+  constexpr i32 v = i32(Local().held) * 100 + Local().get();
+  static_assert(l.size == i32(sizeof(T)) && l.get() == i32(sizeof(T)) * 11);
+  return v;
+}
+
+template<typename T>
+i32 staticConstants(T)
+{
+  struct Local
+  {
+    static constexpr i32 SIZE = i32(sizeof(T));
+    static constexpr T NEXT = T(This::SIZE + 1);
+  };
+  constexpr i32 v = Local::SIZE * 10 + i32(Local::NEXT);
+  char bytes[Local::SIZE] = {};
+  return v * 10 + i32(sizeof(bytes));
+}
+
+template<typename T>
+i32 constantAround(T)
+{
+  constexpr T STEP = T(3);
+  enum { COUNT = sizeof(T) };
+  struct Local
+  {
+    i32 step = i32(STEP);
+    i32 count = COUNT;
+  };
+  constexpr i32 v = Local().step * 10 + Local().count;
+  return v;
+}
+
+template<typename T>
+i32 madeByALambda(T)
+{
+  struct Local { i32 size = i32(sizeof(T)); };
+  constexpr auto make = [] { return Local(); };
+  constexpr i32 v = make().size * 10 + [] { struct Inner { T held = T(7); }; return i32(Inner().held); }();
+  if constexpr (Local().size == 1)
+    return v * 10 + 1;
+  return v * 10;
+}
+
+template<typename T>
+struct Holder
+{
+  template<typename U>
+  static i32 both(U)
+  {
+    struct Local
+    {
+      i32 outer = i32(sizeof(T));
+      i32 inner = i32(sizeof(U));
+    };
+    constexpr i32 v = Local().outer * 10 + Local().inner;
+    return v;
+  }
+};
+
+i32 main()
+{
+  std::println(initializers(i8(1)), " ", initializers(i64(1)));
+  std::println(staticConstants(i8(1)), " ", staticConstants(i64(1)));
+  std::println(constantAround(i8(1)), " ", constantAround(i64(1)));
+  std::println(madeByALambda(i8(1)), " ", madeByALambda(i64(1)));
+  std::println(Holder<i8>::both(i16(1)), " ", Holder<i32>::both(i64(1)));
+}

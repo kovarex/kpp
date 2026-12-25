@@ -2367,8 +2367,11 @@ auto codegen::Emitter::globalAddress(VariableDecl* v, Node* at, const Ty* classT
     // A local of another function: only a constant of it, whose constant data every function reads
     // alike (globalForOnce refuses one built at startup); a variable lives in its function's frame.
     if (isAutomaticLocal(v))
+    {
+      v = global.sharedLocalOf(v);
       if (const Ty* t = global.typeOfDecl(v); !t || t->isReference() || !types.stripRef(t)->isConst || (v->flags & DF_Volatile))
         refuseOutsideItsFunction(v, at);
+    }
     classTy = staticMemberClass(v, at, at, classTy);
     g = globalFor(v, at, classTy);
   }

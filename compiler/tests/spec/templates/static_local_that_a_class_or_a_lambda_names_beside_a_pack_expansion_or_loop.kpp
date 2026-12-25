@@ -1,0 +1,108 @@
+// spec: [stmt.dcl] 3, [class.local] 1, [expr.prim.lambda] 1: a static variable of a function, or of a lambda, is one object, by whichever code of it is named: the function's own, a member function of a class that it declares, a generic lambda written in it, also where the function or the lambda expands a parameter pack or has a `for constexpr`
+// factorio: none; until 2026-12-24 a generic lambda that names one beside a `for constexpr` over a template's parameter was refused ("codegen does not support the static local count of a template's instance or of a lambda, named before its function is emitted yet"), and so was a class of a generic lambda with functions
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+template<typename... Ts>
+i32 packs(Ts... xs)
+{
+  static i32 count = 10;
+  struct Local { i32 next() const { return ++count; } };
+  auto add = [](auto by) { count += by; };
+  ((count += i32(xs)), ...);
+  add(1);
+  return Local().next() * 100 + Local().next();
+}
+
+template<typename T>
+i32 loops(T t)
+{
+  static i32 count = 10;
+  struct Local { i32 next() const { return ++count; } };
+  auto add = [](auto by) { count += by; };
+  for constexpr (auto m : members(T))
+    count += t.[m];
+  add(1);
+  return Local().next() * 100 + Local().next();
+}
+
+i32 plain()
+{
+  static i32 count = 10;
+  struct Local { i32 next() const { return ++count; } };
+  auto add = [](auto by) { count += by; };
+  for constexpr (auto m : members(Point))
+    count += Point().[m];
+  add(1);
+  return Local().next() * 100 + Local().next();
+}
+
+i32 inLambda()
+{
+  static i32 count = 10;
+  struct Local { i32 next() const { return ++count; } };
+  auto add = [&](auto by)
+  {
+    for constexpr (auto m : members(Point))
+      count += Point().[m];
+    count += by;
+  };
+  add(1);
+  return Local().next() * 100 + Local().next();
+}
+
+template<typename... Ts>
+i32 ofLambdas(Ts... xs)
+{
+  auto generic = [&](auto by)
+  {
+    static i32 count = 10;
+    struct Local { i32 step(i32 n) const { return count += n; } };
+    ((count += i32(xs)), ...);
+    return Local().step(i32(by));
+  };
+  auto written = [&](i32 by)
+  {
+    static i32 count = 20;
+    struct Local { i32 step(i32 n) const { return count += n; } };
+    for constexpr (auto m : members(Point))
+      count += Point().[m];
+    return Local().step(by);
+  };
+  return generic(1) * 10000 + generic(i64(2)) * 100 + written(1);
+}
+
+template<typename T>
+struct Holder
+{
+  i32 sum = [](auto t)
+  {
+    static i32 count = 10;
+    struct Local { i32 step(i32 n) const { return count += n; } };
+    for constexpr (auto m : members(T))
+      count += t.[m];
+    return Local().step(1);
+  }(T());
+};
+
+i32 defaulted(i32 v = []
+{
+  static i32 count = 10;
+  struct Local { i32 step(i32 n) const { return count += n; } };
+  for constexpr (auto m : members(Point))
+    count += Point().[m];
+  return Local().step(1);
+}())
+{
+  return v;
+}
+
+i32 main()
+{
+  for (i32 i = 0; i < 2; ++i)
+    std::println(packs(1, i64(2)), " ", loops(Point()), " ", plain(), " ", inLambda(), " ", ofLambdas(1, i64(2)), " ",
+                 Holder<Point>().sum, " ", defaulted());
+}

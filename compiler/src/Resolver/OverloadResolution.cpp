@@ -3724,6 +3724,21 @@ auto GlobalScope::Impl::constraintLocals(Decl* d, bool parameters) -> LocalStack
   return own;
 }
 
+auto GlobalScope::Impl::unboundAround(FunctionDecl* f, const Subst& s) -> bool
+{
+  if (!maybeClosureCall(f) && !declaredInFunction(f))
+    return false;
+  const Subst bound = withInstanceSubst(f, &s);
+  const LocalStack names = constraintLocals(f, false);
+  return std::any_of(names.items.begin(), names.items.end(), [&](const auto& named)
+  {
+    if (!named.decl || named.decl->kind != NodeKind::TemplateParamDecl)
+      return false;
+    const Ty* t = bound.find(named.decl);
+    return !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t);
+  });
+}
+
 auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local, bool* failed) -> std::optional<bool>
 {
   if (!e || depth > 16)
@@ -4431,6 +4446,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   for (Type* t : r->typeRequirements)
   {
     Type* copy = copier.typeAlone(t);
+    indexCopy(copier, copy, probe.scope, &s);
     uint32_t errorsBefore = probe.probeErrors;
     probe.walkType(copy); // (its names resolved, for their access)
     const Ty* ty = probe.typeOf(copy);
@@ -4447,6 +4463,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   for (size_t i = 0; i < r->requirements.size(); ++i)
   {
     Expr* copy = copier.expression(r->requirements[i]);
+    indexCopy(copier, copy, probe.scope, &s);
     uint32_t errorsBefore = probe.probeErrors; // (an error C++ makes ill-formed: the requirement not met)
     const Ty* ty = probe.walkExpr(copy);
     if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy))
@@ -4587,6 +4604,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     nesting.baseLevel = cachedLevels;
   InstanceCopier copier(instanceArena());
   Expr* copy = copier.expression(e);
+  indexCopy(copier, copy, ctx.scope, ctx.subst); // (the classes its lambdas declare)
   ResolveStats scratch;
   Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
   probe.file = f ? f->file : nullptr;
@@ -4633,7 +4651,11 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
   // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
   // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
+  std::vector<std::pair<uint32_t, Decl*>> named;
+  std::vector<const Node*> own; // (what a lambda in e declares, whose copy has its own: the first `v` of `[](auto v) { return v; }(v)`)
   forEachNode(e, [&](Node* n) {
+    if (n->kind == NodeKind::ParamDecl || n->kind == NodeKind::VariableDecl)
+      own.push_back(n);
     const bool operand = n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->sizeofOperand; // (`sizeof(proj)`, read as a type)
     if (n->kind != NodeKind::NameExpr && !operand)
       return;
@@ -4642,12 +4664,16 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     if (!r || name.parts.size() != 1 || name.typeQualifier)
       return;
     bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
-    if (r->kind != NodeKind::ParamDecl && !local)
-      return;
-    if (Decl* held = probe.locals.find(name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
-      return;
-    probe.locals.push(name.parts[0].symbol, r);
+    if (r->kind == NodeKind::ParamDecl || local)
+      named.push_back({name.parts[0].symbol, r});
   });
+  for (const auto& [symbol, d] : named)
+  {
+    if (std::find(own.begin(), own.end(), d) != own.end())
+      continue;
+    if (Decl* held = probe.locals.find(symbol); !held || (held != d && (held->token != d->token || held->file != d->file)))
+      probe.locals.push(symbol, d);
+  }
   const Ty* t = probe.walkExpr(copy);
   --nesting.depth;
   if (typed)
@@ -4994,7 +5020,7 @@ auto GlobalScope::Impl::constraintsHoldFor(FunctionDecl* f, const Subst& deduced
     if (v)
       continue;
     const Ty* t = deduced.find(p);
-    if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+    if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || unboundAround(f, deduced))
       continue;
     std::string name = constrainedName(f);
     std::string param(symbols.name(p->name));
@@ -5378,6 +5404,8 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return true;
     }
+  if (unboundAround(f, deduced))
+    return true;
   LocalStack own = constraintLocals(f, true);
   std::string undeclared = undeclaredNameIn(f->requiresClause, f, own);
   std::string name = constrainedName(f);

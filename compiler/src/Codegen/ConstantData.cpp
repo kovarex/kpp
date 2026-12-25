@@ -929,7 +929,9 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   TemplateArgs classArgs;
   if (classTy)
     classArgs = global.definitionArgs(variableDefinition(v, classTy), global.classArgsOf(classTy));
-  ArgsScope argsScope(*this, classTy ? &classArgs : nullptr);
+  else if (isAutomaticLocal(v))
+    classArgs = global.argumentsAround(v); // (a constant of a function's instance: that instance's)
+  ArgsScope argsScope(*this, classTy || !classArgs.pairs.empty() ? &classArgs : nullptr);
   Restore<const Ty*> classRestore(currentClassTy);
   currentClassTy = classTy;
   struct SharedScope
@@ -940,7 +942,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
     bool& flag;
     bool saved;
   } sharedScope(emittingShared);
-  const Ty* t = classTy ? global.typeOfDeclIn(v, classArgs) : global.typeOfDecl(v);
+  const Ty* t = classTy ? global.typeOfDeclIn(v, classArgs) : withCurrentArgs(global.typeOfDecl(v));
   if (!t || !t->isKnown() || t->isReference() || v->builtin)
     return;
   VariableDecl* def = variableDefinition(v, classTy);
@@ -1329,6 +1331,8 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     classArgs = global.definitionArgs(variableDefinition(v, classTy), global.classArgsOf(classTy));
     instanceName = "@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"";
   }
+  else if (isAutomaticLocal(v))
+    classArgs = global.argumentsAround(v); // (a constant of a function's instance, read by a lambda or a local class: that instance's)
   {
     // (the maps other emitters' definitions add to meanwhile, each under its own claim)
     auto lock = sharedLock();
@@ -1349,7 +1353,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   InstanceNesting nesting(classTy != nullptr);
   // The global's initializer under its own arguments and class, not those of the function that
   // happened to use it first.
-  ArgsScope argsScope(*this, classTy ? &classArgs : nullptr);
+  ArgsScope argsScope(*this, classTy || !classArgs.pairs.empty() ? &classArgs : nullptr);
   Restore<const Ty*> classRestore(currentClassTy);
   currentClassTy = classTy;
   struct SharedScope
@@ -1360,7 +1364,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     bool& flag;
     bool saved;
   } sharedScope(emittingShared); // a global's initializer belongs to every module
-  const Ty* t = classTy ? global.typeOfDeclIn(v, classArgs) : global.typeOfDecl(v);
+  const Ty* t = classTy ? global.typeOfDeclIn(v, classArgs) : withCurrentArgs(global.typeOfDecl(v));
   if (!t || !t->isKnown())
     unsupported(at, "a global of unknown type");
   // (`const auto NOTHING = ((void)0);`: no `@"NOTHING" = external global void`, which clang rejects.)

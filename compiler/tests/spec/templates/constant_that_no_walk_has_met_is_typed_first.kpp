@@ -1,0 +1,37 @@
+// spec: [temp.param] 12, [temp.arg.nontype] 2, [expr.sizeof] 1: the constant of a default template argument, of a function's type or of a requires clause is its value also where its operands' types and a lambda's locals have to be found first: `sizeof(1 + 1)`, `[] { i8 small = 9; return i32(sizeof(small)); }()`
+// factorio: none; until 2026-12-24 an error of a right program, "a template parameter's default argument or type does not form", in a function template, and wherever the use stands before the declaration
+i32 main()
+{
+  std::println(bySize(), " ", bySizeOfACall(), " ", byLambda(), " ", byInnerLambda(), " ", Members().byLambda());
+  std::println(result().value, " ", trailing().value, " ", parameter(Num<4>()), " ", constrained(i8(1)), " ", constrained(1));
+  std::println(Sized<>::value, " ", VARIABLE<>, " ", Alias<>::value, " ", CONSTANT, " ", sizeof(numbers) / sizeof(i32), " ",
+               i32(First));
+}
+
+i32 pick(i64) { return 1; }
+i8 pick(i8) { return 2; }
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<i32 N = i32(sizeof(1 + 1))> i32 bySize() { return N; }
+template<i32 N = i32(sizeof(pick(i8(1))))> i32 bySizeOfACall() { return N; }
+template<i32 N = ([] { i8 small = 9; return i32(small) * 10 + i32(sizeof(small)); }())> i32 byLambda() { return N; }
+template<i32 N = ([] { i32 n = 9; auto next = [&](auto x) { return n + i32(sizeof(x)); }; return next(i64(1)); }())>
+i32 byInnerLambda() { return N; }
+
+struct Members
+{
+  template<i32 N = ([] { i8 small = 9; return i32(small) * 10 + i32(sizeof(small + 1)); }())> i32 byLambda() { return N; }
+};
+
+Num<i32(sizeof(1 + 1))> result() { return {}; }
+auto trailing() -> Num<([] { i8 small = 9; return i32(sizeof(small)); }())> { return {}; }
+i32 parameter(const Num<i32(sizeof(1 + 1))>& n) { return n.value; }
+template<typename T> requires (sizeof(1 + 1) == 4 * sizeof(T)) i32 constrained(T) { return 1; }
+template<typename T> i32 constrained(T) { return 0; }
+template<i32 N = i32(sizeof(1 + 1))> struct Sized { static constexpr i32 value = N; };
+template<i32 N = i32(sizeof(1 + 1))> constexpr i32 VARIABLE = N;
+template<i32 N = i32(sizeof(1 + 1))> using Alias = Num<N>;
+constexpr i32 CONSTANT = i32(sizeof(1 + 1));
+i32 numbers[sizeof(1 + 1)];
+enum Kind { First = i32(sizeof(1 + 1)) };

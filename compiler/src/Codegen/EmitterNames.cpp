@@ -32,8 +32,37 @@ auto codegen::Emitter::declaredInFunction(const Decl* d) -> bool
   return false;
 }
 
+auto codegen::Emitter::localName(const VariableDecl* v) -> std::string
+{
+  // The function at file or class level, and the number of the constant there, tell it from any other of its name; the marks of what
+  // is around it, as in a local class's name, from its copies in another instance and for another element. Until 2026-12-25 it had its
+  // name alone: `constexpr Point at{1, 2};` and `constexpr Point at{3, 4};` of two functions, each read by a lambda that does not
+  // capture it, were refused as two definitions of one name, and in a fold's lambda the first element's was read for each, SILENT
+  // (specs language/constants_of_one_name_that_lambdas_read_are_apart, templates/constant_that_a_lambda_reads_in_a_fold_is_each_element_s).
+  std::string marks;
+  const Decl* function = nullptr;
+  for (const Decl* d = v; d; d = d->parent)
+  {
+    if (d->elementMark)
+      append(marks, "#e", std::to_string(d->elementMark));
+    if (d->kind != NodeKind::FunctionDecl)
+      continue;
+    function = d;
+    if (const uint64_t instance = static_cast<const FunctionDecl*>(d)->instanceMark)
+    {
+      char text[24];
+      snprintf(text, sizeof text, "#%llx", (unsigned long long)instance);
+      marks += text;
+    }
+  }
+  return qualifiedName(const_cast<Decl*>(function)) + "::" + (v->name.empty() ? std::string("[bindings]") : sym(v->name.last().symbol)) + marks + "@" +
+         numberInFile(v);
+}
+
 auto codegen::Emitter::symbolName(Decl* d) -> std::string
 {
+  if (d->kind == NodeKind::VariableDecl && isAutomaticLocal(d))
+    return localName(static_cast<VariableDecl*>(d));
   // Until 2026-12-23 its path alone: str(), isValid() and `values` of the enumerations named Mode that two functions declare were
   // one function and one array for both, the first one's, silently: `Mode::Fast.str()` was "On" or "?" (specs
   // kpp/local_enumerations_of_one_name_are_apart, kpp/local_classes_static_members_of_one_name_are_apart).

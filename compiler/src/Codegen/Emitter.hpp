@@ -120,7 +120,12 @@ namespace codegen
     // lambda returned by value lives in memory like every closure; returned as an LLVM value, its
     // address and its bytes were confused: `ret %closure %o3`).
     static bool returnsInMemory(const Ty* t) { return isAggregate(t); }
-    static LambdaExpr* lambdaOf(const Ty* t) { return isLambda(t) && t->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(t->decl)->lambda : nullptr; }
+    static LambdaExpr* lambdaOf(const Ty* t)
+    {
+      LambdaExpr* l = isLambda(t) && t->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(t->decl)->lambda : nullptr;
+      return l ? l->ofElement(t->value) : nullptr;
+    }
+
     static bool isGenericLambda(const Ty* t) { LambdaExpr* l = lambdaOf(t); return l && !l->templateParams.empty(); }
 
     Emitter(GlobalScope& global, const SymbolTable& symbols, Shared& sh) : global(global), types(global.types()), symbols(symbols), sh(sh) {}

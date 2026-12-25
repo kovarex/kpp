@@ -1,0 +1,116 @@
+// spec: a `for constexpr` in a lambda written in a function whose result type is deduced: the loop's body is that of each element, whether the function is called above its definition or below it, by its own name, as a member, or through a lambda that it returns
+// factorio: none; until 2026-12-24 the last element's for every element, silently: `total()` below gave 33 for 13, `Meter::digits` 33 for 13 (the same function with the result type i32 written gave 13)
+struct Point
+{
+  i32 x = 1;
+  i32 y = 3;
+};
+
+enum class Kind : u8 { Belt, Pump, Lamp };
+
+i32 above() { return total() * 100 + total(); }
+
+auto total()
+{
+  Point point;
+  auto sum = [&]
+  {
+    i32 r = 0;
+    for constexpr (auto m : members(Point))
+      r = r * 10 + point.[m];
+    return r;
+  };
+  return sum();
+}
+
+decltype(auto) names()
+{
+  auto list = []
+  {
+    std::String s;
+    for constexpr (auto e : enumerators(Kind))
+      s << e.name << "=" << i32(u8(e.value)) << " ";
+    return s;
+  };
+  return list();
+}
+
+auto sizes()
+{
+  auto outer = [](auto by)
+  {
+    auto inner = [&]
+    {
+      i32 r = 0;
+      for constexpr (typename E : types<i8, i64, i16>)
+        r = r * 10 + i32(sizeof(E)) * by;
+      return r;
+    };
+    return inner();
+  };
+  return outer(1);
+}
+
+auto perElement()
+{
+  Point point;
+  i32 r = 0;
+  auto add = [&]
+  {
+    for constexpr (auto m : members(Point))
+    {
+      auto times = [&](auto by) { return point.[m] * by; };
+      r = r * 100 + times(1) * 10 + times(i64(2));
+    }
+  };
+  add();
+  return r;
+}
+
+auto made()
+{
+  return [](Point point)
+  {
+    i32 r = 0;
+    for constexpr (auto m : members(Point))
+      r = r * 10 + point.[m];
+    return r;
+  };
+}
+
+class Meter
+{
+public:
+  auto digits() const
+  {
+    auto sum = [&]
+    {
+      i32 r = 0;
+      for constexpr (auto m : members(Point))
+        r = r * 10 + this.point.[m];
+      return r;
+    };
+    return sum();
+  }
+
+  static auto letters()
+  {
+    auto first = []
+    {
+      std::String s;
+      for constexpr (auto m : members(Point))
+        s << m.name;
+      return s;
+    };
+    return first();
+  }
+
+private:
+  Point point;
+};
+
+i32 main()
+{
+  std::println(above(), " ", total(), " ", names(), sizes(), " ", perElement(), " ", made()(Point()));
+  std::println(Meter().digits(), " ", Meter::letters());
+}

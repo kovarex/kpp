@@ -1,0 +1,69 @@
+// spec: [basic.lookup.argdep] 4, [temp.dep.candidate] 1: a friend function or operator that its class's body alone declares is found by a call in the body of a `for constexpr` and in that of a generic lambda of a function template, where the argument has the element's type or the lambda's parameter's, for each of them
+// factorio: none; until 2026-12-25 `'weigh' is not declared (in T = Cargo)`, and the same of `operator%(x, 3)`
+struct Metal
+{
+  friend i32 weigh(const Metal& metal, i32 count) { return metal.grams + count; }
+  friend i32 operator%(const Metal& metal, i32 count) { return metal.grams * count; }
+
+  i32 grams = 1;
+};
+
+struct Water
+{
+  friend i32 weigh(const Water& water, i32 count) { return water.grams * count; }
+  friend i32 operator%(const Water& water, i32 count) { return water.grams + count; }
+
+  i32 grams = 2;
+};
+
+struct Cargo
+{
+  Metal first;
+  Water second;
+};
+
+template<typename T>
+i32 looped()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+    out = out * 100 + weigh(m.type(), 5);
+  return out;
+}
+
+template<typename T>
+i32 generic(T count)
+{
+  auto weighed = [&](auto x) { return weigh(x, i32(count)) * 10 + operator%(x, 3); };
+  return weighed(Metal()) * 1000 + weighed(Water());
+}
+
+// (of a class that the loop's body declares, which no other place can name)
+template<typename T>
+i32 ofItsOwn()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      friend i32 sum(const Local& a, i32 b) { return i32(a.value) + b * i32(sizeof(a.value)); }
+
+      m.type value = m.type(3);
+    };
+    out = out * 100 + sum(Local(), 2);
+  }
+  return out;
+}
+
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+i32 main()
+{
+  std::println(looped<Cargo>(), " ", generic(7), " ", ofItsOwn<Named>());
+}

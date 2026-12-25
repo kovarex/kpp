@@ -44,7 +44,7 @@
     int instantiatedBaseDepth = 0;    // memberOfInstantiatedBases nesting
     Expr* const* walkedArgs = nullptr; // see WalkedArgs
     std::vector<const Ty*> walkedArgTypes;
-    const Ty* deducedLocal = nullptr;  // the `auto` type walkDecl just deduced, for walkLocalDecl
+    const Ty* deducedLocal = nullptr;  // the type that walkDecl just deduced for a variable, an `auto` one's, for walkLocalDecl
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
     const Expr* unmade = nullptr;       // the call that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
@@ -221,7 +221,9 @@
       bool dependentCall;
     };
     std::vector<UndeclaredSeen>* undeclaredSink = nullptr;
-    bool walkingQueued = false; // a queued walk (Impl::DeclWalk): its own declaration is walked here, not queued again
+    // A file's walk (GlobalScope::resolveFile): a template's functions are walked as tasks of their own (Impl::DeclWalk), whose
+    // counts go into this walk's `stats` once all are done. No other walk queues any: its `stats` ends with it.
+    bool queuesBodies = false;
 
     // The type of an explicit conversion of operand to t (a cast) while probing or substituting: unknown, and an error
     // counted, when the operand is a class with no conversion operator to t (explicit ones count), t otherwise.
@@ -246,9 +248,9 @@
 
     // The elements of a for constexpr list under the current substitution: the types of
     // `types<A, B>`, the constants of `{1, 2}`, the descriptors of `alternatives(U)` and of
-    // `members(T)` (a class without bases). False when one cannot be told yet.
+    // `members(T)`. False when one cannot be told yet.
     bool forConstexprElements(ForConstexprStmt* f, std::vector<const Ty*>& out);
-    bool reflectionElements(Node* list, bool withBases, std::vector<const Ty*>& out, bool& dependent);
+    bool reflectionElements(Node* list, std::vector<const Ty*>& out, bool& dependent);
     const Ty* reflectedType(Expr* subject);
     const Ty* typeOfReflectionIndex(IndexExpr* i);
     const Ty* typeOfReflectionSize(MemberExpr* m);
@@ -265,6 +267,8 @@
     // Pushes over that local the copy a lambda holds of it, as the lambda's body sees it ([expr.prim.lambda.closure] 12): of the
     // variable's own type, const unless isMutable; a parameter pack's elements alike. False: its type is not told here.
     bool pushCopy(size_t i, bool isMutable);
+    // The type of pack, one that a lambda around holds by an initializer (`[...held = args]`), as its own declaration's walk has it.
+    const Ty* ownPackType(const Decl* pack) const;
     // How the code here gives that local to a lambda that captures it by copy (Impl::capturedAs), where that is to be noted.
     std::optional<CapturedAs> capturedAt(size_t i, const LambdaExpr* l);
     // The packs that a pattern names of those that the lambdas around it hold by an initializer (`[...held = args]`), each with
@@ -510,6 +514,10 @@
     // whose class names the function in the error (null for a function's call).
     // The name of a function called in such a message: `take`, `operator()`.
     std::string calledText(const NamePart& name) const;
+    // Whether such a call, of candidates and of object's class where object is given, is for the copies of this code to judge (an
+    // instance's walk of the body of a `for constexpr` or of a generic lambda as written): the object's type depends on what they
+    // bind, or a candidate is a member of a class that the code declares, whose signature may name it.
+    bool judgedInCopies(const std::vector<FunctionDecl*>& candidates, const Ty* object) const;
     void reportDeductionConflict(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const NamePart& name,
                                  const Ty* objectTy, uint32_t token);
     // A call no candidate takes, a function template among them, each for a reason Impl::candidateRejection knows: a
@@ -817,6 +825,8 @@
     std::string classDeductionTie(const Ty* t, const std::vector<const Ty*>& argTypes, const std::string& tied);
     // (enclosing: the arguments of the class instance a qualifier names, for its member variable template)
     const Ty* typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing = nullptr);
+    // The result type of a lambda of that body, whose walk gave its returned values no type: void where it returns none.
+    const Ty* resultWithoutType(Stmt* body);
 
     // The type of a template parameter named as a value or a type: what activeSubst binds it to,
     // a constant parameter's value as its type, and in the pattern of one element's expansion
@@ -1252,6 +1262,12 @@
                            t->kind == TyKind::Pack && elementIndex < t->args.size();
       return element ? t->args[elementIndex] : t;
     }
+    // The arguments that a lambda walked here is an instance's closure for, and the mark that tells its type from the template's
+    // other instances' and from the pattern's other elements' (0 outside a template's instance).
+    const Subst* closureArguments() const;
+    int64_t closureMark(const LambdaExpr* l) const;
+    // The mark of the innermost lambda being walked, 0 in none: one of the same mark in it is in no expansion's pattern of its own.
+    int64_t elementMark = 0;
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
     void walkExpansionPattern(Node* pattern);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
@@ -1363,7 +1379,8 @@
     // no call argument to deduce it from. A pack expansion in the list (`load<V, Z, Args...>`)
     // gives one argument per element of the pack, none for an empty one. Returns how many
     // arguments the list names: an expansion still dependent counts as none, since it may name
-    // none. owner: the function the parameters are of, whose classes' arguments s binds.
+    // none. owner: the function the parameters are of, whose classes' arguments s binds; null for a lambda's, where s binds
+    // those of the instance that the lambda is written in.
     // A value argument its parameter's type cannot hold (`f<256>()` of `template<u8 N>`) is an error, its message
     // checkValueArgumentsFit's; where narrowing is given, it is returned there instead (pickOverload: no candidate).
     struct Narrowing
@@ -2068,9 +2085,15 @@
     // A class template instance's own declarations (Impl::checkInstanceUsingDeclarations, once per instance, outside any
     // walk): their errors are the instance's, reported as found (reportInInstance).
     bool instanceDeclarations = false;
-    // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
-    // types its call operator for each call, stays that walk's (Impl::checkInitializer's of an initializer holding a lambda).
-    bool closuresKept = false;
+    // A walk of a copy that keeps the closures, the classes and the enumerations of the nodes copied (InstanceCopier::keepClosures),
+    // as code generation's walk of its own copy for one element does: what a class declares in turn is walked where it is written;
+    // and, in the check of an initializer (initializerOf), in a copy of each (checkKeptType), whose errors are the check's. The
+    // environment of a generic lambda, in which its call operator is typed for each call, stays that of the walk of the nodes
+    // copied, where there was one: a private copy is typed again in place.
+    bool localTypesKept = false;
+    // Where such a copy is typed before the nodes copied are (a function that a constant above it calls): their variables, by the
+    // copy's, which take the types that this walk finds (typeVariable).
+    const InstanceCopier::Variables* untypedVariables = nullptr;
     // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
     // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
     LambdaExpr* lambdaCopy = nullptr;
@@ -2710,6 +2733,10 @@
 
     void walkWhenCondition(Decl* d);
     void walkLocalDecl(Decl* d);
+    void checkKeptType(Decl* d);
+    void noteUnderlying(EnumDecl* e);
+    void typeVariable(VariableDecl* v, const Ty* t);
+    const Ty* writtenWithoutArguments(Type* written);
 
     void walkStmt(Stmt* s);
     void walkStmtUnchecked(Stmt* s);
@@ -2778,8 +2805,9 @@
     tellEnvironment(env);
     OwnBudget budget;
     OrdinaryLayout ordinary; // (whoever asks first: subCheck)
-    LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
-    indexLambdaInstance(l, env.scope, full);
+    InstanceCopier copier(instanceArena());
+    LambdaExpr* l = copier.lambdaInstance(original);
+    indexLambdaCopy(l, original, copier, env.scope, full);
     inst->lambda = l;
     ++instBodies;
     inst->counted |= 1;
@@ -2799,6 +2827,11 @@
     sub.constCopyCaptures = env.constCopies;
     size_t ownLocals = sub.locals.mark();
     sub.pushTemplateParams(l->templateParams);
+    // (Called in the walk of a function template as written, `[](auto) { struct Local { T c; }; ... }(1)`, its classes depend on what is
+    // unbound there: until 2026-12-25 `std::Vector<Local>` was an instance of T's own, whose `requires (isTriviallyDestructible<T>)`
+    // "cannot be evaluated for T = Local".)
+    if (!sub.inGenericTemplate())
+      copier.leavePattern();
     std::vector<const Ty*> params;
     for (Decl* p : l->params)
     {
@@ -2825,9 +2858,9 @@
       sub.checkInstanceAccess(code, l, l->params, cls && cls->kind == NodeKind::ClassDecl ? substitute(selfType(cls), full) : nullptr);
     }
     if (!result)
-      result = deduced ? types.decay(deduced) : types.voidType();
+      result = deduced ? types.decay(deduced) : sub.resultWithoutType(l->body);
     else if (containsAuto(result))
-      result = deduced ? deducedShape(result, deduced) : types.voidType(); // `-> decltype(auto)`, `-> auto&`, as the walk of a lambda that is not generic has it
+      result = deduced ? deducedShape(result, deduced) : sub.resultWithoutType(l->body); // `-> decltype(auto)`, `-> auto&`, as the walk of a lambda that is not generic has it
     local.instExprsTyped += local.exprsTyped;
     local.instExprsDependent += local.exprsDependent;
     local.instExprsUnknown += local.exprsUnknown;
@@ -2860,6 +2893,7 @@
     sub.thisType = env.thisType;
     sub.activeSubst = l->templateParams.empty() && full.pairs.empty() ? nullptr : &full;
     sub.instantiationDepth = env.depth + 1;
+    sub.localTypesKept = true; // (l is a private copy)
     if (element)
     {
       sub.retypingElements = true;
@@ -2981,7 +3015,6 @@
       const FunctionDecl* of = nullptr; // the declaration whose result's type returns is; none: the types are not known
       const Ty* returns = nullptr;
       const Ty* params[mostParams] = {};
-      const PlainCopy* plain = nullptr; // (constPlainCopy)
       Nesting needed;
     };
     uint64_t generation = 0;
@@ -3148,8 +3181,8 @@
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);
-  // w, made for it, types init, a copy of v's initializer, in that instance.
-  void walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init);
+  // w, made for it, types init, a copy of v's initializer that copier made (null: typed before), in that instance.
+  void walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init, const InstanceCopier* copier);
 
   // The default argument that a constant evaluation reads for p, a parameter of f as the call names f, where the definition's copy that
   // runs holds none of its own (it is written on a declaration apart from the body, or by another declaration of f: inheritedDefault),
@@ -3211,6 +3244,7 @@
       around = withInstanceSubst(key, &s);
     const Subst* active = around.empty() ? s.empty() ? nullptr : &s : &around;
     Expr* copy = copier.expression(e);
+    noteSharedLocals(copier);
     record->init = copy;
     ResolveStats scratch;
     Walker w(*this, scratch, LocalStack(key), *file->tokens, file->text);
@@ -3218,6 +3252,8 @@
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     pushEnclosingLocals(key, w.locals); // (a data member's of a class a function's body declares, an enumerator's there)
+    w.localTypesKept = copier.keepClosures;
+    w.untypedVariables = &copier.untyped;
     if (key->kind == NodeKind::EnumeratorDecl)
     {
       pushEnumeratorsBefore(static_cast<const EnumDecl*>(key->parent), key, w.locals);
@@ -3228,7 +3264,7 @@
       w.activeSubst = active;
     if (Decl* cls = enclosingClassDecl(w.scope))
       w.thisType = thisTypeOf(active ? substitute(selfType(cls), *active) : selfType(cls));
-    indexLambdaBodies(copy, scope, active ? active : &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
+    indexCopy(copier, copy, scope, active ? active : &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     const auto* parameter = key->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(key) : nullptr;
     if (parameter)
     {

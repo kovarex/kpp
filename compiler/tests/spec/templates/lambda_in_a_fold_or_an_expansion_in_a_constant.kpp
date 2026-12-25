@@ -1,0 +1,86 @@
+// spec: a lambda in the pattern of a fold or of an expansion is each element's own, in a constant as in the program: its parameters, what it captures, what its body names of the pack and the class that it declares are that element's
+// factorio: none; until 2026-12-25 one element's lambda stood for all of them in a constant: `constexpr i32 SIZES = sizes<i8, i64>();` was 16 where the program's call gave 9, without a word
+constexpr i32 joined(i32 first, i32 second)
+{
+  return first * 100 + second;
+}
+
+template<typename... Ts>
+constexpr i32 sizes()
+{
+  return ([](auto value) { return i32(sizeof(value)); }(Ts()) + ...);
+}
+
+template<typename... Ts>
+constexpr i32 sizesInOrder()
+{
+  i32 result = 0;
+  ((result = result * 100 + []<typename T>(T) { return i32(sizeof(T)); }(Ts())), ...);
+  return result;
+}
+
+template<typename... Ts>
+constexpr i32 pairSizes()
+{
+  i32 result = 0;
+  ((result = result * 100 + []<typename T>(T value)
+             {
+               struct Pair { T first; T second; };
+               Pair pair{value, T(value + 1)};
+               return i32(sizeof(pair)) + i32(pair.second);
+             }(Ts(3))),
+   ...);
+  return result;
+}
+
+template<typename... Ts>
+constexpr i32 captured(Ts... values)
+{
+  return ([value = values](auto factor) { return i32(value * factor) + i32(sizeof(value)); }(Ts(2)) + ...);
+}
+
+template<typename... Ts>
+constexpr i32 listed()
+{
+  i32 all[] = {[]<typename T>(T)
+               {
+                 struct Pair { T first; T second; };
+                 return i32(sizeof(Pair));
+               }(Ts())...};
+  return joined(all[0], all[1]) + i32(sizeof(all)) * 10000;
+}
+
+template<typename... Ts>
+constexpr i32 passed()
+{
+  return joined([](auto value) { return i32(sizeof(value)) * 3; }(Ts())...);
+}
+
+template<typename... Ts>
+i32 withoutParameters()
+{
+  i32 all[] = {[]
+               {
+                 using T = Ts;
+                 return i32(sizeof(T));
+               }()...};
+  return joined(all[0], all[1]) + i32(sizeof(all)) * 10000;
+}
+
+constexpr i32 SIZES = sizes<i8, i64>();
+constexpr i32 SIZES_IN_ORDER = sizesInOrder<i8, i64, i16>();
+constexpr i32 PAIR_SIZES = pairSizes<i8, i64>();
+constexpr i32 CAPTURED = captured(i8(3), i64(5));
+constexpr i32 LISTED = listed<i8, i64>();
+constexpr i32 PASSED = passed<i8, i64>();
+
+static_assert(sizes<i64, i8>() == 9 && sizes<i8, i8, i16>() == 4);
+
+i32 main()
+{
+  std::println(SIZES, " ", SIZES_IN_ORDER, " ", PAIR_SIZES, " ", CAPTURED, " ", LISTED, " ", PASSED);
+  std::println(sizes<i8, i64>(), " ", sizesInOrder<i8, i64, i16>(), " ", pairSizes<i8, i64>(), " ", captured(i8(3), i64(5)), " ",
+               listed<i8, i64>(), " ", passed<i8, i64>());
+  std::println(withoutParameters<i8, i64>(), " ", withoutParameters<i64, i16>());
+  return 0;
+}

@@ -261,8 +261,32 @@ auto codegen::Emitter::callersFrame() -> std::string
   return r;
 }
 
+// Until 2026-12-25 `Local::next()` was the function without arguments and `Local().next()` the one with them: two functions, each with
+// static locals of its own, silently, and for the class of one element of a pack "codegen does not support this sizeof" (spec
+// templates/static_function_of_a_class_that_a_template_s_code_declares_is_one).
+auto codegen::Emitter::classOfCode(FunctionDecl* f, TemplateArgs& args) -> const Ty*
+{
+  if (!(f->flags & DF_Static) || (f->flags & DF_Friend))
+    return nullptr;
+  Decl* owner = global.owningClass(f);
+  if (!owner || owner->kind != NodeKind::ClassDecl || !instanceParamsOf(owner).empty() || !declaredInFunction(owner))
+    return nullptr;
+  const Ty* t = types.classType(owner, {});
+  TemplateArgs all = global.classArgsOf(t);
+  if (all.empty())
+    return nullptr; // (of a function that is no instance: one name either way)
+  for (const auto& p : args.pairs)
+    if (std::find(f->templateParams.begin(), f->templateParams.end(), p.first) != f->templateParams.end())
+      all.pairs.push_back(p);
+  args = std::move(all);
+  return t;
+}
+
 auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at) -> std::string
 {
+  if (!classTy && (f->flags & DF_Static))
+    if (TemplateArgs own = args; const Ty* declaring = classOfCode(f, own))
+      return useFunction(f, own, declaring, at);
   // A method of an enumeration of a class template is the instance's (`S<long long>::Dir::str`): its
   // type, with the arguments, is the class type a call passes.
   if (f->parent && f->parent->kind == NodeKind::EnumDecl && !enumInstance(classTy))
@@ -1258,8 +1282,9 @@ auto codegen::Emitter::inlinedConstructor(FunctionDecl* f, const TemplateArgs& a
 // the frame the callee's body opens, its "called from" line.
 auto codegen::Emitter::noteTestCall(FunctionDecl* f, const TemplateArgs& args, Node* at) -> void
 {
-  Decl* writtenIn = lambdaContext ? lambdaContext->parent : nullptr;
-  const FunctionDecl* caller = writtenIn && writtenIn->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(writtenIn) : currentFunction;
+  const FunctionDecl* caller = functionWrittenIn();
+  if (!caller)
+    caller = currentFunction; // (in a lambda that no function holds)
   if (!caller || !caller->testCode)
     return;
   Decl* definition = global.definitionOf(f, args); // (the frame is the body's, which may be out of the class)
@@ -1383,6 +1408,9 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
 auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& thisArg, const std::string& sret, Span<Expr*> callArgs, Node* at,
                                     const std::string& indirect, const std::vector<std::string>& leading, std::vector<std::string>* emitted) -> Value
 {
+  if (!classTy && (f->flags & DF_Static))
+    if (TemplateArgs own = args; const Ty* declaring = classOfCode(f, own))
+      return callFunction(f, own, declaring, thisArg, sret, callArgs, at, indirect, leading, emitted);
   // A closure's call operator (the resolver's closureCallOperator) is called as its lambda
   // (memberCall: `o(41)` through a class derived from closures); any other call of it (`o.operator()(41)`)
   // is not followed yet, never a call of a function of its name.

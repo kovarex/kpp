@@ -1,0 +1,25 @@
+// spec: [temp.inst], [temp.constr.decl] 1: the requires clause of a member variable template of a function template's own class, and the concept of its template parameter and of a lambda's `auto` parameter, are each instance's own
+// factorio: none; a guard: until 2026-12-24 a requires clause of a local class's variable template that names a class of the function was refused ("the constraints of size cannot be evaluated")
+template<typename T, typename U> concept SameSize = sizeof(T) == sizeof(U);
+
+template<typename T>
+i32 constrained()
+{
+  struct Cell { T t = T(); };
+  struct Local
+  {
+    template<typename U> requires (sizeof(Cell) == sizeof(U)) static constexpr i32 size = i32(sizeof(U));
+    template<SameSize<Cell> U> static constexpr i32 same = i32(sizeof(U));
+    template<typename U> requires (sizeof(Cell) == 1) static constexpr i32 only = 1;
+  };
+  constexpr i32 size = Local::size<T>;
+  constexpr i32 same = Local::same<T>;
+  constexpr bool only = requires { Local::only<T>; };
+  auto lambda = [](SameSize<Cell> auto x) { return i32(sizeof(x)); };
+  return size * 1000 + same * 100 + i32(only) * 10 + lambda(T(1));
+}
+
+i32 main()
+{
+  std::println(constrained<i8>(), " ", constrained<i64>(), " ", constrained<i16>());
+}

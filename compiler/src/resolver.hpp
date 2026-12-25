@@ -18,6 +18,7 @@
 #include <vector>
 
 struct Scope;
+class InstanceCopier;
 
 // Template parameter -> argument type, for queries about one instantiation.
 struct TemplateArgs
@@ -1336,6 +1337,13 @@ public:
   // typed by a walk of its own: InstanceCopier::keepTypes). Not kept.
   // KPP_CHECK_PRIVATE_COPY: each copy that kept the types is compared with one typed by its own walk.
   FunctionDecl* privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
+  // The one variable that a static local or a local constant is, whichever copy of its function v is declared in: v itself, or the
+  // one that it was copied from in a copy that keeps the function's classes and closures (a private copy; that of a function that
+  // is no template, typed for its `auto` result), by which the functions of those classes name it. Thread-safe.
+  VariableDecl* sharedLocalOf(VariableDecl* v);
+  // The arguments of the instance whose copy of a function's, or of a lambda's, code declares d (of the element's, for a copy that a
+  // fold, an expansion or a `for constexpr` has for each): none outside such a copy. Thread-safe.
+  TemplateArgs argumentsAround(const Decl* d);
   // The call operator of a generic lambda (one with template parameters, written or invented for
   // its `auto` parameters) for one set of its own arguments: its parameters and body copied and
   // typed in the environment the lambda was written in, once, and kept (body gets the copy; its
@@ -1351,6 +1359,10 @@ public:
   // `for constexpr` in it (retypeLambdaFor), while other threads read the instance's own copy. Not
   // kept. Null when the lambda's environment is not known. withBody: false for its parameters alone (their default arguments).
   LambdaExpr* privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody = true);
+  // What stands for l, a lambda of a copy that code generation has for itself, where the names in its code are looked up: written
+  // where context is or in it (l's closure, or LambdaExpr::instanceFunction), with l's own body, whose `for constexpr` has the
+  // body of the element that is emitted.
+  FunctionDecl* contextOfCopy(LambdaExpr* l, Decl* context);
   // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it, or
   // one whose closure no code makes (Emitter::emitUnmadeCallOperator): args gets the arguments of the template's instance, or of the
   // generic lambda's around it, that made the closure's type (one in an expansion's pattern: the packs bound to its element),
@@ -1637,15 +1649,16 @@ private:
   // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
   // Impl::aliasNamesMutex).
   void makeAliasNames();
-  // Types `nodes` (f itself, or an instantiation's copy of f's nodes) for one instantiation of f;
+  // Types `nodes` (f itself, or an instantiation's copy of f's nodes, which copier made) for one instantiation of f;
   // returns what the body's returns deduced (an `auto` function's return type), or null.
   // retypingElements: a type pack bound to one element (retypeFor), whose static_asserts are not
   // checked again; keepBranches: retypeFor's packElement; checked: the errors that only the checker finds are kept with the
   // instance too, said where code generation emits it (copyUsed).
-  const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements = false,
-                            bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
+  const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, const InstanceCopier* copier,
+                            bool retypingElements = false, bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
   // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
-  void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements = false, bool keepBranches = false);
+  // copier: what made the copy; null for one that is typed again.
+  void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches = false);
   // The free function named symbol that context's code finds for these argument types (findFreeOperator, findFreeFunction;
   // Impl::freeCandidates and the hidden friends).
   FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context, uint32_t at = UINT32_MAX);

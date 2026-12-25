@@ -15,8 +15,6 @@
     std::vector<Decl*> templatePacksOf(Decl* param);
     // The function parameter packs, and init-captures', that an init-capture pack's pattern names outside an expansion in it.
     std::vector<Decl*> parameterPacksNamedIn(Node* pattern);
-    // d is a function's parameter pack, or a lambda's init-capture pack.
-    bool isParameterPack(Decl* d);
 
     static void collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth);
 
@@ -338,6 +336,15 @@
       for (auto& [d, t] : original.pairs)
         if (d == pack)
           bound = t;
+      // A parameter pack that the pattern names and the code here does not hold whole, a lambda that captured one element of it: what
+      // it holds is no element of this expansion. (Until 2026-12-25 it was taken for each, SILENT.)
+      std::vector<std::pair<Decl*, Local>> elsewhere;
+      for (Decl* p : parameterPacksNamedIn(pattern))
+        if (auto l = locals.find(p); l != locals.end())
+        {
+          elsewhere.push_back({p, std::move(l->second)});
+          locals.erase(l);
+        }
       std::vector<Stmt*> path = elementPath();
       uint64_t wholeBefore = wholeRetypes;
       for (size_t n = 0; bound && n < bound->args.size(); ++n)
@@ -355,6 +362,8 @@
         elementTyping = {&elementArgs, true, &path};
         body(i);
       }
+      for (auto& [p, l] : elsewhere)
+        locals[p] = std::move(l);
       if (wholeRetypes != wholeBefore)
         path.clear(); // (as forEachPackElement's)
       retypeForElement(original, false, &path);

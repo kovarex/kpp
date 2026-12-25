@@ -750,13 +750,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   }
   bool lost = false;
   std::unordered_set<Node*> done;
-  std::vector<ClassDecl*> closures; // (those remapped: their parents follow, below)
   auto remap = [&](Node* n)
   {
     if (skip.count(n) || !done.insert(n).second)
       return;
-    if (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->lambda)
-      closures.push_back(static_cast<ClassDecl*>(n));
     remapNodeTokens(n, [&](uint32_t t)
     {
       if (t < map.size() && map[t] != UINT32_MAX)
@@ -803,15 +800,6 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       forEachNode(copies[c].first, remap);
       forEachNode(copies[c].first, remapHidden);
     }
-  // A kept closure's parent is the declaration its lambda is written in, and once its function is emitted from a private copy
-  // (privateInstance, whose copy keeps the closures: InstanceCopier::keepClosures), that copy's, which no walk of the file
-  // reaches. Its tokens move with the file's too: the next copy finds the declaration it copies at the place of the parent
-  // (InstanceCopier::rehomeKeptClosure). Until 2026-12-13 they stayed, so after an edit above the function the next copy did
-  // not find it, the closure kept the copy before as its parent, and a `for constexpr` over a pack's types in the lambda took
-  // one element's types for every element, silently: `show(E{7})` printed "A7" for an int (the edit fuzzer, seed 47).
-  for (size_t i = 0; i < closures.size(); ++i)
-    if (Decl* p = closures[i]->parent; p && p->file == &file && !done.count(p))
-      forEachNode(p, remap);
   // The checker's errors and warnings in the file move with its tokens: one a unit not walked or checked again reported (an
   // instance kept with its warning) says where it is now; one in a replaced body is marked lost, and its unit, done again,
   // reports it anew (one left after the rewalk makes the build one from scratch, GlobalScope::checkerPlaceLost). Until
@@ -922,6 +910,27 @@ static void dropTypeOf(Build& kept, Node* n)
     kept.droppedClasses.push_back(kept.global->types().classType(d, {}));
 }
 
+// Makes n, a node of a new parse, the kept file's: a declaration, the function of a lambda (which no walk comes to: LambdaExpr::
+// ownFunction) and what is read by its file's tokens, a literal's spelling and a decltype's expression. What is declared in
+// parsedIn, a function, a class, an enumeration or a namespace of the new parse (null: the file), is declared in keptIn.
+static void takeNode(Node* n, ParsedFile& file, const Decl* parsedIn, Decl* keptIn)
+{
+  auto take = [&](Decl* d)
+  {
+    d->file = &file;
+    if (d->parent == parsedIn)
+      d->parent = keptIn;
+  };
+  if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
+    take(static_cast<Decl*>(n));
+  else if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+    take(static_cast<LambdaExpr*>(n)->ownFunction);
+  else if (n->kind == NodeKind::LiteralExpr)
+    static_cast<LiteralExpr*>(n)->file = &file;
+  else if (n->kind == NodeKind::DecltypeType)
+    static_cast<DecltypeType*>(n)->file = &file;
+}
+
 // Gives kept function keptF the definition of newF, the same function in the file's new parse (its tokens keptF's file's once the
 // graft is done): the definition's declarations (locals, lambdas' closures) are the kept file's now, and their parent the kept
 // function where it was the new parse's. A class or enumeration the new definition declares gets its scope
@@ -931,34 +940,19 @@ static void dropTypeOf(Build& kept, Node* n)
 static void graftDefinition(Build& kept, ParsedFile& file, FunctionDecl* keptF, FunctionDecl* newF)
 {
   forEachDefinitionNode(keptF, [&](Node* n) { dropTypeOf(kept, n); });
-  bool declaresTypes = false;
-  forEachDefinitionNode(newF, [&](Node* n) { declaresTypes = declaresTypes || declaresLocalType(n); });
   keptF->body = newF->body;
   keptF->ctorInits = newF->ctorInits;
   keptF->endToken = newF->endToken;
+  keptF->declaresTypes = newF->declaresTypes;
   keptF->numberingTag = newF->numberingTag; // (the tag its lambdas and types are named by: of its tokens before its `{`)
   std::vector<LambdaExpr*> templateLambdas; // (`[]<u32 N>`: told once their parameters are the kept function's)
   forEachDefinitionNode(keptF, [&](Node* n)
   {
-    auto ofKept = [&](Decl* d)
-    {
-      d->file = &file;
-      if (d->parent == newF)
-        d->parent = keptF;
-    };
-    if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
-      ofKept(static_cast<Decl*>(n));
-    else if (n->kind == NodeKind::LiteralExpr)
-      static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
-    else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
-    {
+    takeNode(n, file, newF, keptF);
+    if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
       templateLambdas.push_back(static_cast<LambdaExpr*>(n));
-      if (Decl* own = static_cast<LambdaExpr*>(n)->bodyFunction)
-        ofKept(own);
-    }
   });
-  if (declaresTypes)
-    kept.global->indexGraftedBody(keptF);
+  kept.global->indexGraftedBody(keptF);
   if (!templateLambdas.empty())
     kept.global->classifyLambdaTemplateParams(templateLambdas);
 }
@@ -1031,13 +1025,7 @@ static void graftInitializer(Build& kept, ParsedFile& file, VariableDecl* keptV,
   keptV->endToken = newV->endToken;
   if (keptV->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(keptV->init)->type == newV->type)
     static_cast<FunctionalCastExpr*>(keptV->init)->type = keptV->type; // (`T x(args)`: the cast shares the declaration's type)
-  forEachInitializerNode(keptV, [&](Node* n)
-  {
-    if (n->kind == NodeKind::LiteralExpr)
-      static_cast<LiteralExpr*>(n)->file = &file;
-    else if (n->kind == NodeKind::DecltypeType)
-      static_cast<DecltypeType*>(n)->file = &file;
-  });
+  forEachInitializerNode(keptV, [&](Node* n) { takeNode(n, file, newV, keptV); });
 }
 
 // What an edit put in, the new parse's tokens from first to last, may hold a cast that only the resolver tells from a subtraction, `(HANDLE)
@@ -2577,55 +2565,38 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   std::unordered_map<Decl*, std::vector<Decl*>> into;
   std::vector<FunctionDecl*> added;
   std::vector<VariableDecl*> addedMembers;
-  auto ownNodes = [&](Node* root)
+  // (with it what its initializer declares there: a lambda's closure, its function)
+  auto addTo = [&](Decl* container, Decl* d)
   {
-    forEachNode(root, [&](Node* n)
-    {
-      if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
-        static_cast<Decl*>(n)->file = &file;
-      else if (n->kind == NodeKind::LiteralExpr)
-        static_cast<LiteralExpr*>(n)->file = &file;
-      else if (n->kind == NodeKind::LambdaExpr) // (and the functions its body's declarations are in, which no walk of the tree meets)
-        for (Decl* own : {static_cast<LambdaExpr*>(n)->ownFunction, static_cast<LambdaExpr*>(n)->bodyFunction})
-          if (own)
-            own->file = &file;
-    });
+    const Decl* parsedIn = d->parent;
+    forEachNode(d, [&](Node* n) { takeNode(n, file, parsedIn, container); });
+    into[container].push_back(d);
   };
   for (auto& [f, container] : c.added)
   {
-    ownNodes(f);
-    f->parent = container;
-    into[container].push_back(f);
+    addTo(container, f);
     added.push_back(f);
   }
   for (auto& [v, container] : c.addedMembers)
   {
-    ownNodes(v);
-    v->parent = container;
-    into[container].push_back(v);
+    addTo(container, v);
     addedMembers.push_back(v);
   }
   for (auto& [v, container] : c.addedVariables)
   {
-    ownNodes(v);
-    v->parent = container;
-    into[container].push_back(v);
+    addTo(container, v);
     addedMembers.push_back(v); // (indexMembers puts it in its namespace's scope)
   }
   std::vector<ClassDecl*> addedClasses;
   for (auto& [cls, container] : c.addedClasses)
   {
-    ownNodes(cls);
-    cls->parent = container;
-    into[container].push_back(cls);
+    addTo(container, cls);
     addedClasses.push_back(cls);
   }
   std::vector<Decl*> addedAside;
   for (auto& [d, container] : c.addedAside)
   {
-    ownNodes(d);
-    d->parent = container;
-    into[container].push_back(d);
+    addTo(container, d);
     addedAside.push_back(d);
   }
   // An edited enumeration's enumerators: the ones it keeps, then the new parse's after them.
@@ -2635,8 +2606,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     std::vector<Decl*> enumerators(e->enumerators.begin(), e->enumerators.begin() + edit.kept);
     for (EnumeratorDecl* en : edit.added)
     {
-      ownNodes(en);
-      en->parent = e;
+      const Decl* parsedIn = en->parent;
+      forEachNode(en, [&](Node* n) { takeNode(n, file, parsedIn, e); });
       enumerators.push_back(en);
     }
     e->enumerators.count = uint32_t(enumerators.size());
@@ -3184,6 +3155,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         taken.push_back(m);
         if (m->kind == NodeKind::FunctionDecl)
           kept.removedFunctions.push_back(static_cast<FunctionDecl*>(m));
+        else if (m->kind == NodeKind::VariableDecl)
+          lambdasGo(kept, static_cast<VariableDecl*>(m));
       }
       // (and so do the types that its functions' bodies declare. Until 2026-12-24 they stayed: an enumeration in a member function given
       // other enumerators by the edit that gave its class a base, or taken out with the class and put back so, kept its functions, and

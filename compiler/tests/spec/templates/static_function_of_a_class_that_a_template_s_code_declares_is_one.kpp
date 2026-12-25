@@ -1,0 +1,100 @@
+// spec: a static member function of a class that the code of a function template, of a lambda or of a loop's body declares is one function, with one of each of its static variables, whether the class names it (`Local::next()`), an object or its address
+// factorio: none; until 2026-12-25 `Local::next()` and `Local().next()` in a function template were two functions with a `total` each, silently
+struct Two
+{
+  i8 small = 0;
+  i64 large = 0;
+};
+
+i32 called(i32 (*function)()) { return function(); }
+template<i32 (*FUNCTION)()> i32 byAddress() { return FUNCTION(); }
+template<typename T> i32 ofClass() { return T::next(); }
+
+template<typename Q> void ofTemplate()
+{
+  struct Local
+  {
+    static i32 next()
+    {
+      static i32 total = 0;
+      total += i32(sizeof(Q));
+      return total;
+    }
+
+    static i32 inside() { return This::next(); }
+    static i32 given(i32 value = This::next()) { return value; }
+    i32 own() const { return this.next(); }
+  };
+  Local local;
+  std::println(Local::next(), " ", local.next(), " ", Local::inside(), " ", Local::given(), " ", local.own(), " ",
+               called(&Local::next), " ", called(Local::next), " ", byAddress<&Local::next>(), " ", ofClass<Local>(), " ",
+               decltype(local)::next());
+}
+
+template<typename Q> void inherited()
+{
+  struct Base
+  {
+    static i32 next()
+    {
+      static i32 total = 0;
+      total += i32(sizeof(Q));
+      return total;
+    }
+  };
+  struct Local : Base
+  {
+    static i32 inside() { return super::next(); }
+  };
+  std::println(Local::next(), " ", Local().next(), " ", Local::inside(), " ", Base::next(), " ", Base().next(), " ",
+               called(&Local::next), " ", called(Local::next), " ", called(&Base::next));
+}
+
+template<typename Q> void ofLambda()
+{
+  auto counted = [](auto step)
+  {
+    struct Local
+    {
+      static i32 next()
+      {
+        static i32 total = 0;
+        total += i32(sizeof(Q) * 10 + sizeof(step));
+        return total;
+      }
+    };
+    i32 (*function)() = &Local::next;
+    return Local::next() * 10000 + Local().next() * 100 + function();
+  };
+  std::println(counted(i8(0)), " ", counted(i16(0)));
+}
+
+void ofLoop()
+{
+  for constexpr (auto m : members(Two))
+  {
+    struct Local
+    {
+      static i32 next()
+      {
+        static i32 total = 0;
+        total += i32(sizeof(m.type));
+        return total;
+      }
+    };
+    i32 (*function)() = &Local::next;
+    std::println(m.name, " ", Local::next(), " ", Local().next(), " ", function());
+  }
+}
+
+i32 main()
+{
+  ofTemplate<i8>();
+  ofTemplate<i64>();
+  inherited<i8>();
+  inherited<i16>();
+  ofLambda<i8>();
+  ofLambda<i16>();
+  ofLoop();
+  return 0;
+}

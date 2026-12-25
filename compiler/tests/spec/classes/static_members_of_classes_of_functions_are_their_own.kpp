@@ -1,0 +1,77 @@
+// spec: a static data member of a class that a function, a lambda or an instance of a function template declares is one variable of that class alone, beside another function's and the program's class of the same name (docs/design.md 7, "**What a function's code declares**")
+// factorio: none; until 2026-12-24 two such classes of one name were a definition twice ("redefinition of comdat '$Local::total'")
+
+struct Local { static i32 total = 5; static i32 next() { return ++This::total; } };
+
+i32 first()
+{
+  struct Local { static i32 total = 100; static i32 next() { return ++This::total; } };
+  return Local::next() + Local::total;
+}
+
+template<typename T>
+i32 second()
+{
+  struct Local
+  {
+    static i32 next() { return ++This::total; }
+
+    static i32 total = i32(sizeof(T));
+    static constexpr i32 bytes[2] = {i32(sizeof(T)), 3};
+  };
+  const i32* p = Local::bytes;
+  return Local::next() * 10 + p[0];
+}
+
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+};
+
+struct Belt
+{
+  static i32 lift()
+  {
+    struct Local
+    {
+      static i32 total = 1000;
+      static thread_local i32 own = 7;
+      static const std::String name = "belt";
+    };
+    return ++Local::total + ++Local::own + i32(Local::name.size());
+  }
+};
+
+i32 main()
+{
+  i32 a = Local::next();
+  i32 b = first();
+  i32 c = second<i8>();
+  i32 d = second<i64>();
+  i32 e = second<i8>();
+  i32 f = Belt::lift();
+  auto inLambda = [](auto x) { struct Local { static i32 total = i32(sizeof(x)); }; return ++Local::total; };
+  i32 g = inLambda(i8(1));
+  i32 h = inLambda(i64(1));
+  auto inLoop = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (auto m : members(Named))
+    {
+      struct Local
+      {
+        Local() { This::total += i32(sizeof(m.type)); }
+
+        static i32 total = 1;
+      };
+      Local one, two;
+      (void)one;
+      (void)two;
+      out = out * 100 + Local::total;
+    }
+    return out;
+  };
+  i32 i = inLoop(0);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", Local::total);
+}

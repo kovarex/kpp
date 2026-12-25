@@ -1,0 +1,110 @@
+// spec: [temp.variadic] 5, [class.local] 1: a class or an enumeration that a lambda in the pattern of a fold or of an expansion declares is each element's own, of that element's type
+// factorio: none; until 2026-12-24 the program's class of the name, silently: 444 for 148; where the program has none, an error: "Local is only declared (no definition in the program)"
+struct Local { i32 v = 100; };
+
+i32 joined(std::InitializerList<i32> list)
+{
+  i32 n = 0;
+  for (i32 v : list)
+    n = n * 100 + v;
+  return n;
+}
+
+template<typename... Ts>
+i32 sizes(Ts... args)
+{
+  i32 n = 0;
+  ([&]
+  {
+    struct Local { Ts v; };
+    n = n * 10 + i32(sizeof(Local));
+    (void)args;
+  }(), ...);
+  return n;
+}
+
+template<typename... Ts>
+i32 withMembers(Ts... args)
+{
+  i32 n = 0;
+  ([&]
+  {
+    struct Local
+    {
+      Ts v = Ts(3);
+
+      i32 get() const { return i32(sizeof(this.v)) * 10 + i32(this.v); }
+    };
+    Local l;
+    l.v = Ts(l.v + args);
+    n = n * 100 + l.get();
+  }(), ...);
+  return n;
+}
+
+template<typename... Ts>
+i32 listed(Ts... args)
+{
+  return joined({[args] { struct Local { Ts v; }; Local l{args}; return i32(l.v) * 10 + i32(sizeof(l)); }()...});
+}
+
+template<typename... Ts>
+i32 generic(Ts... args)
+{
+  i32 n = 0;
+  ([&](auto x)
+  {
+    struct Local { Ts v; decltype(x) w; };
+    n = n * 100 + i32(sizeof(Local));
+    (void)args;
+  }(i16(1)), ...);
+  return n;
+}
+
+template<typename... Ts>
+i32 enumerations(Ts... args)
+{
+  i32 n = 0;
+  ([&]
+  {
+    enum class Kind : Ts { First = sizeof(Ts), Second };
+    n = n * 100 + i32(Kind::Second) * 10 + i32(sizeof(Kind));
+    (void)args;
+  }(), ...);
+  return n;
+}
+
+template<typename... Ts>
+i32 nested(Ts... args)
+{
+  i32 n = 0;
+  ([&]
+  {
+    auto inner = [&] { struct Local { Ts v[2]; }; return i32(sizeof(Local)); };
+    n = n * 100 + inner();
+    (void)args;
+  }(), ...);
+  return n;
+}
+
+template<typename... Ts>
+i32 reflected(Ts... args)
+{
+  i32 n = 0;
+  ([&]
+  {
+    struct Local { Ts v; i8 w = 2; };
+    Local l{args};
+    for constexpr (auto m : members(Local))
+      n = n * 100 + i32(l.[m]) * 10 + i32(sizeof(m.type));
+  }(), ...);
+  return n;
+}
+
+i32 main()
+{
+  std::println(sizes(i8(1), 2, i64(3)), " ", sizes(i64(1), i8(2)));
+  std::println(withMembers(i8(1), 2, i64(3)), " ", listed(i8(1), 2, i64(3)));
+  std::println(generic(i8(1), 2, i64(3)), " ", enumerations(i8(1), 2, i64(3)), " ", nested(i8(1), 2, i64(3)));
+  std::println(reflected(i8(1), 3), " ", reflected(i64(5), i16(6)));
+}

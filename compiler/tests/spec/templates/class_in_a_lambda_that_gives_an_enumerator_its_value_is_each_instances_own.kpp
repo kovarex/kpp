@@ -1,0 +1,90 @@
+// spec: [class.local] 1, [dcl.enum] 5, [temp.inst] 2: a class or an enumeration declared in a lambda that gives an enumerator its value is the function's own, an instance's of a template; it names the enumerators before it, and other enumerators, constants and members name its enumerator
+// factorio: none; until 2026-12-24 "Local is only declared (no definition in the program): it has no member 'value'", and an enumeration there ended the compiler
+i32 inPlainCode()
+{
+  [[maybe_unused]] const i32 First = 50;
+  {
+    enum
+    {
+      First = 1,
+      Second = [] { struct Local { static constexpr i32 value = First; }; return Local::value; }(),
+      Third = []
+      {
+        struct Local
+        {
+          i32 value = First + Second;
+          i32 get() const { return this.value * 10 + First; }
+        };
+        return Local().get();
+      }()
+    };
+    return First * 10000 + Second * 1000 + Third;
+  }
+}
+
+template<typename T>
+i32 inTemplate()
+{
+  [[maybe_unused]] const i32 First = 50;
+  {
+    enum
+    {
+      First = 1,
+      Second = [] { struct Local { static constexpr i32 value = First + i32(sizeof(T)); }; return Local::value; }(),
+      Third = []
+      {
+        struct Local
+        {
+          T value = T(First + Second);
+          i32 get() const { return i32(this.value) * 10 + First; }
+        };
+        return Local().get();
+      }(),
+      Fourth = [] { enum { value = sizeof(T) + 1 }; return i32(value); }()
+    };
+    return Fourth * 100000 + First * 10000 + Second * 1000 + Third;
+  }
+}
+
+i32 ofAnEnumClass()
+{
+  const i32 First = 50;
+  enum class Kind
+  {
+    First = 1,
+    Second = [] { struct Local { static constexpr i32 value = i32(First) + 1; }; return Local::value; }()
+  };
+  return First * 100 + i32(Kind::First) * 10 + i32(Kind::Second);
+}
+
+// The enumerator is named where nothing but its value is known: by the next one, a constant, a class's members.
+template<typename T>
+i32 named()
+{
+  enum
+  {
+    Size = [] { struct Local { static constexpr i32 value = i32(sizeof(T)); }; return Local::value; }(),
+    Next,
+    Twice = Size * 2,
+    InLambda = [] { return Size + 1; }(),
+    InClass = [] { struct Local { static constexpr i32 value = Size + 3; }; return Local::value; }()
+  };
+  struct Around
+  {
+    i32 member = Size + 4;
+    static constexpr i32 constant = Size + 5;
+    i32 numbers[Size + 1] = {};
+  };
+  constexpr i32 member = Around().member;
+  std::print(i32(Size), " ", i32(Next), " ", i32(Twice), " ", i32(InLambda), " ", i32(InClass), " ");
+  std::print(member, " ", Around::constant, " ", sizeof(Around().numbers) / 4, "|");
+  return Size;
+}
+
+i32 main()
+{
+  std::println(inPlainCode(), " ", inTemplate<i8>(), " ", inTemplate<i32>(), " ", ofAnEnumClass());
+  const i32 sizes = named<i8>() * 10 + named<i64>();
+  std::println(sizes);
+  return 0;
+}

@@ -426,6 +426,10 @@
   // what a function around it declares (a member function's of a class of the function, a lambda's call operator's, as the walk
   // of the lambda had them: LambdaEnv) and, parameters, d's own (pushFunctionParams: a requires clause's).
   LocalStack constraintLocals(Decl* d, bool parameters);
+  // Whether a template parameter in sight around f, of what a function's or a lambda's code declares, has no value in s nor in
+  // the instance that f is of: that of a generic lambda or the variable of a `for constexpr` in the code as written. A
+  // constraint of f that cannot be told there is asked again in each instance's or element's copy.
+  bool unboundAround(FunctionDecl* f, const Subst& s);
   // The names in sight where d is declared, its template's own parameters not among them: a lambda's call operator's are those
   // around the lambda (LambdaEnv), another declaration's namesAround's.
   LocalStack namesOutside(Decl* d);

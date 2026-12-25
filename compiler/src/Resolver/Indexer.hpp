@@ -79,12 +79,18 @@
   // around the lambda, whose statements do not reach into it.
   void collectLambdaBodyAliases(Decl* context, uint32_t at, LocalStack& out);
 
+  // The lambda in root whose body token `at` is in, the outermost one; null for none. root is what a statement holds itself (a
+  // condition, a case's value, a declaration with its type, its bounds and its bases), or a constructor's initializer: a lambda
+  // may stand wherever it holds an expression. Not one in the body of a function that root declares, nor one whose declarations
+  // belong to a function of its own (LambdaExpr::ownFunction): the parents of what is declared there lead to that function.
+  static LambdaExpr* lambdaAround(Node* root, uint32_t at);
+  // The one in f's constructor initializers.
+  static LambdaExpr* initializerLambda(const FunctionDecl* f, uint32_t at);
+
   // Those visible at token `at` in the body of a lambda in f's constructor initializers (`Built() : value([] { struct Box
   // {...}; Box box; ... }()) {}`): the declarations before it there, which the body of f does not hold. Nothing for an `at`
   // anywhere else (false). variables: the lambda's own too, its parameters among them.
   bool collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0, bool variables = false);
-  // That lambda; null for none.
-  static LambdaExpr* initializerLambda(FunctionDecl* f, uint32_t at);
 
   // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters, all
   // of them where variables are asked for, else those that hide something (pushNamesOf).
@@ -99,21 +105,24 @@
   // item that lookups try (LocalStack::usingDirective), as the walk has it: until 2026-12-02 code generation typed
   // `Vst::Ptr<i32, true>::made` after it without it, an instance's static member as one object shared by every instance,
   // silently (spec language/using_directive_in_a_body_names_a_class_template_qualifier).
-  // variables: the variables a block or a statement's head declares before `at` too (pushEnclosingLocals). Without them, those
-  // that hide what a block around them declares: `enum { Count = 9 }; if (large) { constexpr i32 Count = 7; ... }` has the
-  // constant there. (Until 2026-12-24 a head's were not among them: `if (constexpr i32 Count = 7) { struct Own { i32 get() const {
-  // return Count; } }; ... }` read the program's Count, silently.)
+  // variables: the variables declared before `at` too, by a block, a condition, a loop, a handler or a lambda
+  // (pushEnclosingLocals). Without them, those that hide what a block around them declares: `enum { Count = 9 }; if (large) {
+  // constexpr i32 Count = 7; ... }` has the constant there. (Until 2026-12-24 a head's were not among them: `if (constexpr i32
+  // Count = 7) { struct Own { i32 get() const { return Count; } }; ... }` read the program's Count, silently.)
   void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0, bool variables = false);
   // The locals that a walk of d on its own sees, d a declaration in a function's body (a member of a class or an enumeration
   // declared there, at any depth: a member function's body, a data member's default initializer, an enumerator's value), as
   // the walk of that body saw them: each function around d, outermost first, with its parameters and what its body declares
   // before d (its variables, aliases, classes, enumerations, using-declarations and -directives), then a frame of each class
   // declared there around d, and of d itself when it is one (LocalStack::ClassFrame: the class's members come before those
-  // locals). Nothing for a declaration outside every function's body. Until 2026-12-14 such a walk saw none of them (the evaluator's copy of a local class's
+  // locals), but for its base clause, which its members are not in the scope of (inside false). Nothing for a declaration
+  // outside every function's body. Until 2026-12-14 such a walk saw none of them (the evaluator's copy of a local class's
   // member function, of its data member's initializer or of a local enumerator's value, an instance's copy of a member function
   // of a function template's local class), and a name of the function's local enumeration, class or constant was the program's
   // of that name where there was one, silently.
-  void pushEnclosingLocals(const Decl* d, LocalStack& out);
+  // An enumeration's scope, too, comes before them for the code of its member functions; a value of one of its enumerators sees
+  // the enumerators before it (pushEnumeratorsBefore).
+  void pushEnclosingLocals(const Decl* d, LocalStack& out, bool inside = true, const LambdaExpr* of = nullptr);
   // The enumerators of e before `until`, on out: in a function's body each hides a local of its name around e from its own
   // definition on ([basic.scope.pdecl] 3). Until 2026-12-23 the local was found first: with `constexpr i32 first = 70;` in the
   // block around, `enum { first = 1, second = first + 1 };` made second 71, silently (spec
@@ -123,7 +132,11 @@
   // (lexicalScopeOf): d's file and, in a class that a function's body declares, the template parameters around d and the
   // function's locals (pushEnclosingLocals). Until 2026-12-23 an alias had its file alone: `Own::stride` in an enumerator of a
   // function template's `struct Inner { typedef Dest Own; ... };` was no constant, Dest being the function's parameter.
-  LocalStack namesAround(Decl* d);
+  // of: the lambda whose closure d is, where it is one of several of that closure (an element's copy: LambdaExpr::elementCopies).
+  LocalStack namesAround(Decl* d, const LambdaExpr* of = nullptr);
+  // The function's locals around what names holds, d's own code's (contextOf): what a constant evaluates and no walk hands its
+  // locals to. Nothing where they are there (namesAround).
+  void putEnclosingLocals(const Decl* d, LocalStack& names);
   // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
   // or typedef, a local class or enumeration, the enumerators of a plain enumeration and of a `using enum`, the declaration a
   // using-declaration names (but a function's), a using-directive. Nothing for any other declaration: a variable is a local of
@@ -141,62 +154,39 @@
   // around it, a member function of a class declared there too), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);
 
-  void indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward = nullptr);
+  // The classes and enumerations declared in root, a part of the function f's body (or all of it, one of its constructor
+  // initializers or default arguments), at any depth: in a block, in a lambda wherever an expression, a type or a template
+  // argument holds one, in a member function or a member's initializer of a class declared there. scope: f's own. f null: root is
+  // a copy of an expression or a type, and scope the one that it is walked in. made: takes the scopes that they get.
+  void indexLocalTypes(Node* root, Scope* scope, FunctionDecl* f, std::vector<Scope*>* made = nullptr);
   // f->elementBodies: a copy of a `for constexpr` body for each of its elements, if it declares what each element has its
   // own of; its local classes and enums given scopes of their own under scope, and the arguments around the loop (around)
   // with the variable bound to their element, as the classes of an instance's body have that instance's.
   void copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function);
 
-  // Calls body with each lambda in expression n, not looking into the lambdas themselves (local
-  // types in a lambda's body are indexed with the body: GraphicsInterfaceDX11::logDeviceInfo's
-  // createDriverDescription declares an unnamed union).
-  template<typename F>
-  static void forEachLambda(Node* n, F&& body, int depth = 0)
-  {
-    if (!n || depth > 64)
-      return;
-    auto each = [&](Span<Expr*> list)
-    {
-      for (Expr* e : list)
-        forEachLambda(e, body, depth + 1);
-    };
-    switch (n->kind)
-    {
-      case NodeKind::LambdaExpr: body(static_cast<LambdaExpr*>(n)); break;
-      case NodeKind::CallExpr: forEachLambda(static_cast<CallExpr*>(n)->callee, body, depth + 1); each(static_cast<CallExpr*>(n)->args); break;
-      case NodeKind::MemberExpr: forEachLambda(static_cast<MemberExpr*>(n)->base, body, depth + 1); break;
-      case NodeKind::IndexExpr: forEachLambda(static_cast<IndexExpr*>(n)->base, body, depth + 1); each(static_cast<IndexExpr*>(n)->args); break;
-      case NodeKind::UnaryExpr: forEachLambda(static_cast<UnaryExpr*>(n)->operand, body, depth + 1); break;
-      case NodeKind::BinaryExpr:
-        forEachLambda(static_cast<BinaryExpr*>(n)->lhs, body, depth + 1);
-        forEachLambda(static_cast<BinaryExpr*>(n)->rhs, body, depth + 1);
-        break;
-      case NodeKind::ConditionalExpr:
-        forEachLambda(static_cast<ConditionalExpr*>(n)->cond, body, depth + 1);
-        forEachLambda(static_cast<ConditionalExpr*>(n)->then, body, depth + 1);
-        forEachLambda(static_cast<ConditionalExpr*>(n)->else_, body, depth + 1);
-        break;
-      case NodeKind::CastExpr: forEachLambda(static_cast<CastExpr*>(n)->operand, body, depth + 1); break;
-      case NodeKind::NamedCastExpr: forEachLambda(static_cast<NamedCastExpr*>(n)->operand, body, depth + 1); break;
-      case NodeKind::FunctionalCastExpr: each(static_cast<FunctionalCastExpr*>(n)->args); break;
-      case NodeKind::BraceInitExpr: each(static_cast<BraceInitExpr*>(n)->args); break;
-      case NodeKind::ParenExpr: forEachLambda(static_cast<ParenExpr*>(n)->inner, body, depth + 1); break;
-      case NodeKind::ThrowExpr: forEachLambda(static_cast<ThrowExpr*>(n)->operand, body, depth + 1); break;
-      default: break;
-    }
-  }
-
   // The scope of a class or enum defined in a function body, its members indexed in it.
   Scope* indexLocalType(Decl* d, Scope* scope);
-  // The local classes and enumerations of the lambdas written outside any function in e (LambdaExpr::ownFunction). e an
-  // instantiation's copy (of a class template's member default, a variable template's initializer) under instance: their
-  // functions are that instantiation's own (ATTR_InstanceCopy), whose arguments their classes have (instanceSubstOf).
-  void indexLambdaBodies(Expr* e, Scope* scope, const Subst* instance = nullptr);
-  // f's local classes and enumerations: its body's (indexLocalTypes), its constructor initializers' lambdas', which are
-  // f's too, and those of the lambdas in its default arguments, each its own function's.
+  // The same of copy, an expression or a type that copier copied, for a walk in scope: what the bodies of its lambdas declare is
+  // the copy's own. instance: the arguments it is a copy for (a class template's member default, a variable template's
+  // initializer, a requirement), null for none: the functions of its lambdas written outside any function (LambdaExpr::
+  // ownFunction) are that instantiation's (ATTR_InstanceCopy), whose arguments their classes have (instanceSubstOf). Before the
+  // walk: a class with no scope is a mere declaration to it, and its definition the program's class of the name. f: copy itself,
+  // where it is one of a function, for one instantiation of it: what its signature and its body declare.
+  void indexCopy(const InstanceCopier& copier, Node* copy, Scope* scope, const Subst* instance, FunctionDecl* f = nullptr);
+  // What the index does for l, a copy of the lambda copied, for one instance of a generic lambda's call operator or to be typed
+  // again (GlobalScope::privateLambdaInstance), whose code declares a class, an enumeration or a constant that a lambda in it may
+  // read: a function of its own stands for the call operator (LambdaExpr::instanceFunction), as an instance's copy does for a
+  // function template's. What the copy declares belongs to it: its classes are the instance's, of its arguments (instanceSubstOf)
+  // and with its mark in their names, and those that names in it find. A copy that declares none stays the declaration's that the
+  // lambda is written in. Until 2026-12-24 such a class had no scope: `[](auto x) { struct Local { i32 v = 9; }; return Local().v; }`
+  // read the program's Local, silently.
+  // mark: the copy's in its classes' names, where instance is not all that tells it from the lambda's other copies (0: it is).
+  void indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied, const InstanceCopier& copier, Scope* scope, const Subst& instance, uint32_t mark = 0);
+  // l, a lambda in the pattern of an expansion or a fold, about to be walked in scope for the element whose closure type has the
+  // mark, element binding the packs to it: where it is generic or holds a generic lambda, or its code declares a class or an
+  // enumeration, l gets its copy for that element, made the first time, and the answer is that copy; null for any other lambda.
+  LambdaExpr* takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope);
+  // f's local classes and enumerations: its body's, its constructor initializers' and its default arguments', whose lambdas'
+  // functions are declared in f (indexLocalTypes).
   void indexFunctionLocalTypes(FunctionDecl* f, Scope* scope);
-  // The local classes and enumerations of l, a copy of a generic lambda for one instance of its call operator (LambdaExpr::
-  // bodyFunction): that instance's own, told apart by its arguments' mark, which they see (instanceSubstOf). scope: the one
-  // the lambda is written in.
-  void indexLambdaInstance(LambdaExpr* l, Scope* scope, const Subst& args);
 

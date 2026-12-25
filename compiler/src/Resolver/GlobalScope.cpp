@@ -154,7 +154,7 @@ void GlobalScope::indexFile(ParsedFile& file)
     std::lock_guard lock(impl->deferredMutex);
     impl->castFiles.push_back(&file);
   }
-  if (!file.templateLambdas.empty())
+  if (!file.templateLambdas.empty() || !file.typedLambdas.empty())
   {
     std::lock_guard lock(impl->deferredMutex);
     impl->lambdaFiles.push_back(&file);
@@ -594,6 +594,12 @@ void GlobalScope::finishIndex()
       ownerlessVariables.emplace_back(v, context);
   }
   impl->deferredVariables.clear();
+  // What the lambdas written outside functions declare, once each class is known that a static member's definition outside it
+  // names (`i32 Belt::length = [] { struct Part { Size size; }; return sizeof(Part); }();`: Belt's Size).
+  std::stable_sort(impl->lambdaFiles.begin(), impl->lambdaFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
+  for (ParsedFile* file : impl->lambdaFiles)
+    for (LambdaExpr* l : file->typedLambdas)
+      impl->indexOwnFunction(l);
   impl->resolveAudienceLists();
   impl->reportSpecializationsOfNothing();
   std::unordered_set<Scope*> seen;
@@ -718,11 +724,11 @@ void GlobalScope::finishIndex()
       impl->castFromBinary(*file, b, where);
   impl->castFiles.clear();
   // `[]<u32 N>`: a lambda's constant parameter of a named type, as a function template's (classifyLambdaTemplateParams).
-  std::stable_sort(impl->lambdaFiles.begin(), impl->lambdaFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->lambdaFiles)
     for (LambdaExpr* l : file->templateLambdas)
       impl->classifyLambdaTemplateParams(l);
   impl->lambdaFiles.clear();
+  impl->classifyLocalTemplates();
   impl->namedAs = {}; // (what a compile server's build adds is told by its lookup)
   // A later declaration of an extern "C" function with its parameter types is that function, with
   // C linkage; an overload (`float sqrtf2(float)` beside C's `double sqrtf2(double)`) is not.
@@ -1922,6 +1928,7 @@ void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens
 {
   Impl::Walker walker(*impl, stats, LocalStack(&file), tokens, text);
   walker.file = &file;
+  walker.queuesBodies = true;
   if (file.libraryNamespace && file.libraryNamespace->ownScope)
     walker.scope = file.libraryNamespace->ownScope; // a scoped library's top level (design.md 16)
   if (impl->structRuleErrors)
@@ -3306,7 +3313,7 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
   typename Impl::DeclContext dc;
   impl->declContextFor(context, dc, inContext ? e->token : UINT32_MAX);
   if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
-    dc.scope = context->ownScope;
+    impl->enterOwnScope(context, dc);
   if (context && context->kind == NodeKind::EnumDecl)
     dc.params.enumeratorValuesOf = context->ownScope; // (the code generator's: e is an enumerator's value, typeAmongItsOwn)
   Subst s = toSubst(args);
@@ -3452,7 +3459,7 @@ auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& 
   // A type written inside a class (`super` in `using super::super;`, the base initializer of an
   // inherited constructor): its members and the injected names of its bases are in scope.
   if (inClass && context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
-    dc.scope = context->ownScope;
+    impl->enterOwnScope(context, dc);
   Subst s = toSubst(args);
   if (impl->instanceSubstOf(context))
     s = impl->withInstanceSubst(context, &s); // `ElemProvider<ElemType>` based on by a class of an instance's body
@@ -3711,8 +3718,9 @@ static void walkForElement(Walker& w, const TemplateArgs& args)
   w.elementClosure = elementClosures;
 }
 
-const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements,
-                                       bool keepBranches, const std::vector<Stmt*>* path, bool checked)
+const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType,
+                                       const InstanceCopier* copier, bool retypingElements, bool keepBranches, const std::vector<Stmt*>* path,
+                                       bool checked)
 {
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
@@ -3722,6 +3730,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
   w.file = checked ? f->file : nullptr;
   w.retypingElements = retypingElements;
+  w.localTypesKept = retypingElements || (copier && copier->keepClosures);
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
   walkForElement(w, args);
@@ -3748,8 +3757,8 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     w.thisType = impl.thisTypeOf(objectType);
   else if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
-  if (nodes != f)
-    impl.indexFunctionLocalTypes(nodes, w.scope); // the copy's local classes and enums: scopes of their own members
+  if (copier)
+    impl.indexCopy(*copier, nodes, w.scope, &subst, nodes); // the copy's local classes and enums: scopes of their own members
   w.returnFrames.push_back(nullptr);
   w.walkDecl(nodes);
   const Ty* deduced = w.returnFrames.back();
@@ -3761,7 +3770,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
 
 void GlobalScope::retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType, bool packElement, const std::vector<Stmt*>* path)
 {
-  typeFunctionFor(f, f, args, objectType, true, packElement, path);
+  typeFunctionFor(f, f, args, objectType, nullptr, true, packElement, path);
 }
 
 FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
@@ -3797,7 +3806,7 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   record->body = copy;
   // (an instance that no walk asked for, as no call names it: a conversion function, a destructor, an operator that a defaulted
   // one calls. Its errors are said as those of the others, where code generation emits it.)
-  record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, false, false, nullptr, true);
+  record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, &copier, false, false, nullptr, true);
   markBuilt(record->state);
   return record;
 }
@@ -3885,6 +3894,39 @@ static std::string privateCopyDifference(const std::vector<InstanceCopier::Block
   return first;
 }
 
+void GlobalScope::Impl::noteSharedLocals(const InstanceCopier& copier)
+{
+  if (copier.sharedLocals.empty())
+    return;
+  std::lock_guard lock(sharedLocalsMutex);
+  for (const auto& [copy, copied] : copier.sharedLocals)
+  {
+    auto earlier = sharedLocals.find(copied); // (a copy of a copy)
+    sharedLocals.insert_or_assign(copy, earlier == sharedLocals.end() ? copied : earlier->second);
+  }
+}
+
+VariableDecl* GlobalScope::sharedLocalOf(VariableDecl* v)
+{
+  std::lock_guard lock(impl->sharedLocalsMutex);
+  auto it = impl->sharedLocals.find(v);
+  return it == impl->sharedLocals.end() ? v : it->second;
+}
+
+TemplateArgs GlobalScope::argumentsAround(const Decl* d)
+{
+  TemplateArgs args;
+  const Subst* own = nullptr;
+  for (; d && !own; d = d->parent)
+    if (d->elementMark && d->kind == NodeKind::VariableDecl)
+      own = impl->recordedArguments(d);
+    else if (d->kind == NodeKind::FunctionDecl)
+      own = impl->argumentsOfCopy(static_cast<const FunctionDecl*>(d));
+  if (own)
+    args.pairs = Impl::argumentsOf(*own);
+  return args;
+}
+
 FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
 {
   if (!f->file || !f->file->tokens)
@@ -3897,16 +3939,16 @@ FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& 
   static const bool check = std::getenv("KPP_CHECK_PRIVATE_COPY") != nullptr;
   std::vector<InstanceCopier::Block> keptBlocks;
   InstanceCopier copier(impl->instanceArena());
-  copier.keepClosures = true; // its lambdas are the instantiation's types
+  copier.keepClosures = true; // its lambdas and its classes are the instantiation's types
   copier.keepTypes = true;
   if (check)
     copier.blocks = &keptBlocks;
   FunctionDecl* copy = copier.function(shared);
   if (copy)
   {
+    impl->noteSharedLocals(copier);
     copy->instanceMark = shared->instanceMark;
-    // What a walk of the copy records before it types it: its arguments, which the classes in it see (Impl::instanceSubstOf),
-    // the closures kept among them, which fixReferences made the copy's.
+    // What a walk of the copy records before it types it: its arguments (Impl::instanceSubstOf).
     if (Subst s = impl->bodySubst(f, toSubst(args)); !s.pairs.empty())
       impl->recordInstanceSubst(copy, s);
     if (!check)
@@ -3918,8 +3960,9 @@ FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& 
   if (check)
     typing.blocks = &typedBlocks;
   FunctionDecl* typed = typing.function(shared);
+  impl->noteSharedLocals(typing);
   typed->instanceMark = shared->instanceMark;
-  typeFunctionFor(f, typed, args, objectType);
+  typeFunctionFor(f, typed, args, objectType, &typing);
   if (!copy)
     return typed;
   static std::atomic<size_t> checked{0}, differing{0};
@@ -4099,11 +4142,11 @@ void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const S
     w.thisType = thisTypeOf(substitute(selfType(cls), subst));
 }
 
-void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init)
+void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init, const InstanceCopier* copier)
 {
   setUpInitializerWalk(w, v, subst);
-  if (!w.retypingElements)
-    indexLambdaBodies(init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
+  if (copier)
+    indexCopy(*copier, init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(init);
   // (of a name of several functions the one of the declared type, as in a class that is no template: until 2026-12-24 the first of the
   // name, so that `Fn f = &Pool::of;` of a class template called a function of another type, silently)
@@ -4116,7 +4159,7 @@ void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& subst,
   record->init = copier.expression(v->init);
   ResolveStats scratch;
   Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-  walkInitializerCopy(w, v, subst, record->init);
+  walkInitializerCopy(w, v, subst, record->init, &copier);
   markBuilt(record->state);
 }
 
@@ -4138,14 +4181,14 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& subst, Ex
     InstanceCopier copier(instanceArena());
     copier.keepClosures = closuresKept;
     Expr* copy = copier.expression(source);
+    noteSharedLocals(copier);
     ResolveStats scratch;
     Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
     setUpInitializerWalk(w, v, subst);
-    if (closuresKept)
-      indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
+    indexCopy(copier, copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
     w.file = v->file;
     w.initializerOf = checked;
-    w.closuresKept = closuresKept;
+    w.localTypesKept = closuresKept;
     const Ty* initTy = w.walkExpr(copy);
     const Ty* declared = declaredTypeOf(v, &subst, 0);
     if (declared && declared->isKnown() && !containsAuto(declared) && !mentionsUnknown(declared))
@@ -4243,8 +4286,8 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   // a copy of its own, the one code generation reads typed as before. Until 2026-12-01 none was: an instance's copy was typed
   // alone, and `T held = 5;` or `static T shared = 5;` of a T that two constructors take equally well ran the first, silently.
   // One holding a lambda is checked by a copy of the typed copy that keeps its closures, as privateInstance's is, once that is
-  // typed: its closures are the classes the typed copy declares (indexLambdaBodies), which a copy of v's initializer would
-  // declare again; and its generic lambdas' environments stay the typed copy's (Walker::closuresKept). (Until 2026-12-01 none
+  // typed: its closures are the classes the typed copy declares (indexCopy), which a copy of v's initializer would
+  // declare again; and its generic lambdas' environments stay the typed copy's (Walker::localTypesKept). (Until 2026-12-01 none
   // was checked: `T held = [] { return 6; }();` ran Number(i64) silently.)
   const bool lambda = Impl::hasLambda(v->init);
   auto check = [&](Expr* source) { *checked = impl.checkInitializer(v, subst, source); };
@@ -4269,7 +4312,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   return record->init;
 }
 
-void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements, bool keepBranches)
+void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches)
 {
   if (!v->file || !v->file->tokens)
     return;
@@ -4277,32 +4320,35 @@ void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const Template
   Subst subst = toSubst(args);
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-  w.retypingElements = retypingElements;
+  w.retypingElements = !copier;
+  w.localTypesKept = !copier || copier->keepClosures;
   w.keepConstexprBranches = keepBranches;
   walkForElement(w, args);
-  impl.walkInitializerCopy(w, v, subst, init);
+  impl.walkInitializerCopy(w, v, subst, init, copier);
 }
 
 Expr* GlobalScope::privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args)
 {
   InstanceCopier copier(impl->instanceArena());
-  copier.keepClosures = true; // its lambdas are init's types
+  copier.keepClosures = true; // its lambdas and their classes are init's types
   Expr* copy = copier.expression(init);
-  typeInitializerFor(v, copy, args);
+  impl->noteSharedLocals(copier);
+  typeInitializerFor(v, copy, args, &copier);
   return copy;
 }
 
 void GlobalScope::retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement)
 {
-  typeInitializerFor(v, init, args, true, packElement);
+  typeInitializerFor(v, init, args, nullptr, packElement);
 }
 
 FunctionDecl* GlobalScope::privateDefaultArguments(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
 {
   InstanceCopier copier(impl->instanceArena());
-  copier.keepClosures = true; // its lambdas are f's types
+  copier.keepClosures = true; // its lambdas and their classes are f's types
   FunctionDecl* copy = copier.declaration(f);
-  typeFunctionFor(f, copy, args, objectType);
+  impl->noteSharedLocals(copier);
+  typeFunctionFor(f, copy, args, objectType, &copier);
   return copy;
 }
 
@@ -4395,11 +4441,36 @@ LambdaExpr* GlobalScope::privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* b
     return nullptr;
   LambdaExpr parameters = *body;
   parameters.body = nullptr;
-  parameters.bodyFunction = nullptr;
-  LambdaExpr* copy = InstanceCopier(impl->instanceArena()).lambdaInstance(withBody ? body : &parameters);
-  impl->indexLambdaInstance(copy, env.scope, toSubst(args));
+  InstanceCopier copier(impl->instanceArena());
+  copier.keepClosures = true; // its lambdas and its classes are the instance's types
+  LambdaExpr* copy = copier.lambdaInstance(withBody ? body : &parameters);
+  impl->noteSharedLocals(copier);
   impl->typeLambdaCopy(copy, env, toSubst(args), nullptr, false);
   return copy;
+}
+
+FunctionDecl* GlobalScope::contextOfCopy(LambdaExpr* l, Decl* context)
+{
+  auto* instance = context->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(context) : nullptr;
+  const bool ofItself = !instance || (instance->lambda && instance->lambda->closure == l->closure); // (else of the lambda around it)
+  auto* own = impl->instanceArena().make<FunctionDecl>();
+  own->kind = NodeKind::FunctionDecl;
+  own->token = l->token;
+  own->file = context->file;
+  own->parent = ofItself ? context->parent : context;
+  own->elementMark = l->closure->elementMark;
+  own->name = static_cast<ClassDecl*>(l->closure)->name;
+  own->templateParams = ofItself && instance ? instance->templateParams : l->templateParams;
+  own->lambda = l;
+  own->params = l->params;
+  own->body = l->body;
+  own->lambdaInstance = true;
+  if (const Subst* s = impl->instanceSubstOf(context))
+  {
+    own->attributes = ATTR_InstanceCopy;
+    impl->recordInstanceSubst(own, *s);
+  }
+  return own;
 }
 
 void GlobalScope::retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement)
@@ -5046,7 +5117,6 @@ void GlobalScope::resolveFunction(FunctionDecl* f, ResolveStats& stats)
   walker.file = file;
   walker.scope = context.scope;
   walker.thisType = context.thisType;
-  walker.walkingQueued = true; // (walked here, not queued as a task)
   walker.walkDecl(f);
 }
 
@@ -5858,6 +5928,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // (--verify-incremental: "what it wrote differs"; spec kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
   auto oldCopyTypes = [&](const Impl::InstanceRecord* r)
   {
+    if (r->keepsTypes())
+      return;
     std::vector<const Ty*> types;
     std::vector<const Decl*> gone;
     localTypesOfCopy(impl->types, r->body, r->lambda, types, gone);
@@ -6467,6 +6539,27 @@ void GlobalScope::Impl::forgetTyping(const Decl* d)
   }
 }
 
+void GlobalScope::Impl::takeOut(Node* root, const IndexedIn& indexed)
+{
+  {
+    std::lock_guard lock(takenOutMutex);
+    forEachNode(root, [&](Node* n)
+    {
+      if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
+        takenOut.insert(static_cast<const Decl*>(n));
+    });
+  }
+  if (!indexed.own.empty())
+  {
+    // (a build from scratch never computes their relations: their reads would make a later edit of a base's name a build from
+    // scratch, invalidateReaders' "a scope's relations read a changed name", and count in the dependency statistics)
+    std::lock_guard lock(relationScopesMutex);
+    std::erase_if(relationScopes, [&](const Scope* s) { return indexed.own.count(s) != 0; });
+  }
+  entries -= std::min(entries.load(), indexed.entries);
+  scopes -= std::min(scopes.load(), indexed.scopes);
+}
+
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
@@ -6479,6 +6572,9 @@ void GlobalScope::unindexMember(VariableDecl* v)
   impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
     impl->takeOutEntry(v, v->name.parts[0].symbol);
+  Impl::IndexedIn indexed; // (in a lambda in its initializer)
+  indexed.addLocalTypes(v);
+  impl->takeOut(v, indexed);
   impl->forgetUnitsOf(v); // (its initializer's walk)
   impl->forgetTyping(v); // (taken out with the alias its type names: unindexClass)
 }
@@ -6508,7 +6604,7 @@ void GlobalScope::indexAside(const std::vector<Decl*>& added)
   for (Decl* d : added)
     impl->indexDecl(d, containerScope(d->parent, impl->root));
   for (Decl* d : added)
-    impl->classifyLambdasIn(d);
+    impl->indexLambdasIn(d);
   impl->sortAdded(names, {});
   impl->forgetMergedOverloads();
 }
@@ -6532,6 +6628,9 @@ void GlobalScope::unindexEnumerator(EnumDecl* e, EnumeratorDecl* en)
         shard.map.erase(it);
     }
   }
+  Impl::IndexedIn indexed; // (in a lambda in its value)
+  indexed.addLocalTypes(en);
+  impl->takeOut(en, indexed);
   impl->forgetUnitsOf(en); // (its declared type's record)
 }
 
@@ -6545,6 +6644,7 @@ void GlobalScope::indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl
   {
     e->ownScope->add(en->name, en, nullptr); // (as indexDecl indexes an enumeration's: an enum class's stay in its scope)
     ++impl->entries;
+    impl->indexLambdasIn(en);
   }
   std::unordered_set<Scope*> seen;
   impl->sortEntries(e->ownScope, seen); // in declaration order, as finishIndex leaves them
@@ -6594,58 +6694,12 @@ void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
   impl->aliasesVersion += declaresAlias(c);
-  {
-    std::lock_guard lock(impl->takenOutMutex);
-    forEachNode(c, [&](Node* n)
-    {
-      if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
-        impl->takenOut.insert(static_cast<const Decl*>(n));
-    });
-  }
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  // What indexing it counted (the index line's scopes and entries, which a build from scratch counts without it): its name in
-  // its namespace, its scope and the entries in it, and each class or enumeration a member function's body declares, a scope
-  // of its own with the entries in it (indexLocalType: a class's own name in its scope is no counted entry).
-  auto entriesIn = [](Scope* scope)
-  {
-    size_t n = 0;
-    for (uint32_t i = 0; i < scope->shardCount; ++i)
-      for (auto& [symbol, list] : scope->shards[i].map)
-        n += list.size();
-    return n;
-  };
-  size_t scopesGone = 0, entriesGone = 0;
-  std::unordered_set<const Scope*> gone; // (its scope and its local types': out of the relations' list too)
+  // (its scope and the entries in it, those of what its members' bodies declare, and its name in its namespace)
+  Impl::IndexedIn indexed;
   if (c->ownScope)
-  {
-    ++scopesGone;
-    entriesGone += entriesIn(c->ownScope);
-    gone.insert(c->ownScope);
-  }
-  forEachNode(c, [&](Node* n)
-  {
-    if (n->kind != NodeKind::DeclStmt)
-      return;
-    for (Decl* d : static_cast<DeclStmt*>(n)->decls)
-      if ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) && d->ownScope && d->ownScope->owner == d)
-      {
-        ++scopesGone;
-        size_t in = entriesIn(d->ownScope);
-        bool selfNamed = d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty();
-        size_t enumerators = 0;
-        if (d->kind == NodeKind::EnumDecl)
-          for (Decl* en : static_cast<EnumDecl*>(d)->enumerators)
-            enumerators += en->kind == NodeKind::EnumeratorDecl;
-        entriesGone += in - std::min(in, size_t(selfNamed) + enumerators);
-        gone.insert(d->ownScope);
-      }
-  });
-  {
-    // (a build from scratch never computes their relations: their reads would make a later edit of a base's name a build from
-    // scratch, invalidateReaders' "a scope's relations read a changed name", and count in the dependency statistics)
-    std::lock_guard lock(impl->relationScopesMutex);
-    std::erase_if(impl->relationScopes, [&](const Scope* s) { return gone.count(s) != 0; });
-  }
+    indexed.add(c->ownScope, 0);
+  indexed.addLocalTypes(c);
   if (c->name.parts.size() == 1)
   {
     uint32_t symbol = c->name.parts[0].symbol;
@@ -6656,13 +6710,12 @@ void GlobalScope::unindexClass(ClassDecl* c)
     {
       size_t before = it->second.size();
       it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& e) { return e.decl == c; }), it->second.end());
-      entriesGone += before - it->second.size();
+      indexed.entries += before - it->second.size();
       if (it->second.empty())
         shard.map.erase(it);
     }
   }
-  impl->entries -= std::min(impl->entries.load(), entriesGone);
-  impl->scopes -= std::min(impl->scopes.load(), scopesGone);
+  impl->takeOut(c, indexed);
   // (the walks of the class and of its members, with what they reported and read; and what typing them read: a removed member's
   // declared type is no one's now, and one that read a name changed with it, its own class's in a pointer to it, would make the
   // edit a build from scratch, invalidateReaders' "the declared type of a data member ... read a changed function". What they
@@ -6771,7 +6824,7 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
   for (ClassDecl* c : added)
-    impl->classifyLambdasIn(c); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
+    impl->indexLambdasIn(c);
   std::vector<FunctionDecl*> attached;
   std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
   impl->attachOutOfLine(attached, ownerless);
@@ -6838,7 +6891,7 @@ void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
   for (VariableDecl* v : added)
     impl->indexDecl(v, impl->scopeToIndexIn(v));
   for (VariableDecl* v : added)
-    impl->classifyLambdasIn(v); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
+    impl->indexLambdasIn(v);
   impl->sortAdded(names, {});
   impl->forgetMergedOverloads();
 }
@@ -6878,7 +6931,7 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
   impl->attachOutOfLine(attached, ownerless);
   for (FunctionDecl* f : added)
-    impl->classifyLambdasIn(f); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
+    impl->indexLambdasIn(f);
   bool whole = ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
   for (FunctionDecl* f : attached)
@@ -6895,12 +6948,13 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
 
 void GlobalScope::indexGraftedBody(FunctionDecl* f)
 {
-  if (!f->body)
+  if (!f->body || !f->declaresTypes)
     return;
   impl->forgetKeptAnswers();
   auto outOfLine = impl->outOfLineScope.find(f);
   Scope* scope = outOfLine != impl->outOfLineScope.end() ? outOfLine->second : impl->lexicalScopeOf(f);
   impl->indexFunctionLocalTypes(f, scope);
+  impl->classifyLocalTemplates();
   std::lock_guard lock(impl->deferredMutex);
   impl->localTypesOfOutOfLine.erase(f); // (their parent is the class's scope already)
 }
@@ -7469,7 +7523,8 @@ namespace
       if (!t || !types.insert(t).second)
         return;
       if (t->kind == TyKind::Lambda && t->decl && t->decl->kind == NodeKind::ClassDecl && inFunction(t->decl->parent))
-        made(static_cast<const ClassDecl*>(t->decl)->lambda);
+        if (LambdaExpr* l = static_cast<const ClassDecl*>(t->decl)->lambda)
+          made(l->ofElement(t->value));
       held(t->inner);
       for (const Ty* a : t->args)
         held(a);
@@ -8694,7 +8749,8 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
     // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
     // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
-    localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses, gone);
+    if (!r->keepsTypes())
+      localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses, gone);
     drop.insert(r);
     impl->takeOutInstance(r);
   }

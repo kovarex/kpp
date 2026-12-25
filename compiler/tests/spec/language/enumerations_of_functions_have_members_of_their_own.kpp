@@ -1,0 +1,62 @@
+// spec: count, values, fromStr, isValid and the members of an enumeration that a function, a lambda or an instance of a function template declares are its own, beside those of another function's and the program's enumeration of the same name (docs/design.md 8.3)
+// factorio: none; until 2026-12-24 two such enumerations of one name were a definition twice ("redefinition of global '@Kind::count'")
+
+enum class Kind { Zero, Null };
+
+template<typename E>
+std::String all()
+{
+  std::String out = std::toString(E::count, ":");
+  for (E e : E::values)
+    out << " " << e;
+  out << " " << E::fromStr("B").has_value() << " " << E(1).isValid() << E(7).isValid();
+  return out;
+}
+
+std::String first()
+{
+  enum class Kind { A, B };
+  return all<Kind>();
+}
+
+std::String second()
+{
+  enum class Kind
+  {
+    { C, D, E }
+
+    bool last() const { return this == Kind::E; }
+    static i32 asked = 0;
+    static Kind make() { ++This::asked; return Kind::E; }
+  };
+  return std::toString(all<Kind>(), " ", Kind::make().last(), Kind::D.last(), " ", Kind::asked);
+}
+
+std::String third()
+{
+  enum class Kind
+  {
+    { F, G, H, I }
+
+    bool last() const { return this == Kind::I; }
+    static i32 asked = 10;
+    static Kind make() { ++This::asked; return Kind::H; }
+  };
+  return std::toString(all<Kind>(), " ", Kind::make().last(), Kind::I.last(), " ", Kind::asked);
+}
+
+template<typename... Ts>
+std::String each(Ts... xs)
+{
+  std::String out;
+  auto name = [&](auto x) { enum class Kind { K, L = i32(sizeof(x)), M }; out << " " << Kind::M << i32(Kind::M); };
+  (name(xs), ...);
+  return out;
+}
+
+i32 main()
+{
+  std::println(all<Kind>(), " | ", first(), " | ", second(), " | ", third());
+  auto inLambda = [](auto x) { enum class Kind { N, O = i32(sizeof(x)) }; return std::toString(Kind::O, i32(Kind::O)); };
+  std::println(inLambda(i8(1)), ", ", inLambda(i64(1)), ",", each(i8(1), i64(2)));
+}

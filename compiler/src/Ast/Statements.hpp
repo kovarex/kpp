@@ -37,8 +37,11 @@ struct RangeForStmt : Stmt { Decl* var; Expr* range; Stmt* body; FunctionDecl* b
 // TemplateParamDecl (a type, or a value with valueType), list a `types<...>` NamedType, a brace list of
 // constants or an expression naming a list; the body is instantiated once per element (design.md 8.2).
 // elementBodies: one copy of body per element, when it declares what each element has its own of (a local class or enum, a
-// static or thread_local variable: GlobalScope::Impl::copyElementBodies); elementMark: the copy this loop itself is in.
-struct ForConstexprStmt : Stmt { Decl* var; Node* list; Stmt* body; Span<Stmt*> elementBodies; uint32_t elementMark = 0; };
+// static or thread_local variable) or holds a lambda: GlobalScope::Impl::copyElementBodies; elementMark: the copy this loop
+// itself is in.
+// listed: the walk that checked this code knew the elements, and so walked the body for each: code generation takes no other loop,
+// whose static_asserts nothing has asked and whose body has no copies.
+struct ForConstexprStmt : Stmt { Decl* var; Node* list; Stmt* body; Span<Stmt*> elementBodies; uint32_t elementMark = 0; bool listed = false; };
 struct WhileStmt : Stmt { Node* cond; Stmt* body; };
 struct DoStmt : Stmt { Stmt* body; Expr* cond; };
 // cRules: a switch of C or C++ text (an imported C header's inline function, the C++ a conversion reads): labels side by

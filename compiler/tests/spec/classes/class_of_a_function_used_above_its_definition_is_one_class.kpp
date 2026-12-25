@@ -1,0 +1,124 @@
+// spec: [class.local] 1, [expr.dynamic.cast] 8, [class.static.data] 1: a class or an enumeration that a function declares is one type, in the function, in the generic lambdas written in it and for those who call it, also where the function's result type is deduced and a call above its definition asks for it first
+// factorio: none; until 2026-12-24 a function called above its definition had two of each, silently: `dynamic_cast<const Local*>(base)` of a Local in a generic lambda was null (casts gave -1 for 8), `std::isSame<decltype(x), Local>` false for a Local; two static members of one class were refused by LLVM ("redefinition of comdat '$Local::sum'"), and so was a constant that called such a lambda ("the constexpr variable folded is no constant")
+class Base
+{
+public:
+  virtual i32 id() const { return 1; }
+};
+
+template<typename T>
+struct Named
+{
+  T held;
+};
+
+i32 main()
+{
+  std::println(casts(), " ", casts(), " ", same(), " ", named(), " ", counted(), " ", counted(), " ", kinds(), " ", overloads());
+  constexpr i32 folded = constant();
+  std::println(folded, " ", object().get(), " ", object() == object(), " ", std::isSame<decltype(object()), decltype(object())>);
+  std::println(shared(), " ", shared());
+}
+
+auto casts()
+{
+  class Local : public Base
+  {
+  public:
+    virtual i32 id() const override { return 2; }
+    i32 v = 3;
+  };
+  auto made = [](auto by) { return Local().v + i32(by); };
+  auto is = [](const Base* base, auto) { return dynamic_cast<const Local*>(base) != nullptr; };
+  Local local;
+  return is(&local, 0) ? made(5) : -1;
+}
+
+auto same()
+{
+  struct Local { i32 v = 7; };
+  auto is = [](auto x) { return std::isSame<decltype(x), Local>; };
+  return is(Local());
+}
+
+auto named()
+{
+  struct Local { i32 v = 7; };
+  auto is = [](auto x) { return std::isSame<decltype(x), Named<Local>>; };
+  return is(Named<Local>());
+}
+
+auto counted()
+{
+  struct Local
+  {
+    Local() { ++Local::total; }
+
+    static i32 total = 0;
+  };
+  Local first;
+  (void)first;
+  auto add = [](auto by)
+  {
+    Local all[2];
+    (void)all;
+    return i32(by);
+  };
+  return add(5) * 10 + Local::total;
+}
+
+auto kinds()
+{
+  enum class Kind { One = 1, Two = 2 };
+  auto is = [](auto x)
+  {
+    if constexpr (std::isSame<decltype(x), Kind>)
+      return x == Kind::Two;
+    else
+      return false;
+  };
+  return is(Kind::Two);
+}
+
+auto overloads()
+{
+  struct Local { i32 v = 7; };
+  auto pick = [](auto x)
+  {
+    auto inner = [](const Local& local) { return local.v; };
+    return inner(x);
+  };
+  return pick(Local());
+}
+
+constexpr auto constant()
+{
+  struct Local { i32 v = 9; };
+  auto read = [](auto x) { return Local().v * 10 + (std::isSame<decltype(x), Local> ? x.v : 0); };
+  return read(Local());
+}
+
+auto object()
+{
+  struct Local
+  {
+    i32 v = 7;
+
+    i32 get() const { return this.v + 1; }
+  };
+  return Local();
+}
+
+auto shared()
+{
+  struct Local
+  {
+    i32 v = 3;
+
+    static i32 sum = 0;
+  };
+  auto add = [](auto by) { Local::sum += i32(by) * Local().v; };
+  add(5);
+  add(i64(6));
+  return Local::sum;
+}

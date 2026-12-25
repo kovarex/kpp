@@ -479,6 +479,12 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
       if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
         return cls;
     }
+    // (as is what a lambda in a static member's initializer outside the class declares, `i32 Holder::size = [] {...}();`)
+    else if (p->kind == NodeKind::VariableDecl && inside->kind != NodeKind::TemplateParamDecl)
+    {
+      if (Scope* cls = classAroundInitializer(static_cast<VariableDecl*>(p)))
+        return cls;
+    }
     else if (p->ownScope)
     {
       auto* ns = p->kind == NodeKind::NamespaceDecl ? static_cast<NamespaceDecl*>(p) : nullptr;
@@ -914,7 +920,9 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   }
   if (alias)
   {
-    LocalStack ofAlias = namesAround(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    // (one in a function's body: what the body declares before it; `super` of a class defined outside the class around it, in
+    // another file: lexicalScopeOf)
+    LocalStack ofAlias = namesAround(d);
     // (an alias template's own parameters hide the program's names: the `E` of std's `template<typename... E> using TupleCatType`
     // is no `struct E` of the program's)
     for (Decl* p : d->templateParams)
@@ -1936,10 +1944,9 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   size_t frames = 0;
   if (locals && !locals->classFrames.empty())
     for (Scope* s = context; s && !frames; s = s->parent)
-      if (s->kind == ScopeKind::Class)
-        for (size_t k = locals->classFrames.size(); k > 0 && !frames; --k)
-          if (s == locals->classFrames[k - 1].classScope)
-            frames = k;
+      for (size_t k = locals->classFrames.size(); k > 0 && !frames; --k) // (of an enumeration too: its functions name its enumerators)
+        if (s == locals->classFrames[k - 1].classScope)
+          frames = k;
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
   // The declarations of the name at the namespace s that are private to lists of functions and classes the code is of
@@ -2006,7 +2013,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       header = s;
     // Past a local class's scope: the locals of the function it is declared in (down to the
     // floor of the class around that function, if it is a member function of a local class too).
-    if (frames && passed == locals->classFrames[frames - 1].classScope)
+    while (frames && passed == locals->classFrames[frames - 1].classScope)
     {
       size_t from = locals->classFrames[--frames].floor;
       if (inLocals(from, frames ? locals->classFrames[frames - 1].floor : 0))

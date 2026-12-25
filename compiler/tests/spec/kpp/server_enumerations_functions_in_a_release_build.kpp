@@ -1,0 +1,134 @@
+// spec: in a release build of a compile server, the functions of an enumeration that an edit uses first are written, and those of a function's enumeration follow its edits
+// factorio: none; until 2026-12-25 clang refused the second build, "use of undefined value '@Direction::isValid() const'"
+// kpp: --release
+// steps: any
+//--- step: no enumeration
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: 1 1
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(n);
+}
+
+std::String second(i32 n)
+{
+  return std::toString(n);
+}
+//--- step: the first use of a function of the program's enumeration
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse 1
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  return std::toString(n);
+}
+//--- step: an enumeration of a function printed
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse B
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  enum class Kind { A, B };
+  return std::toString(Kind(n));
+}
+//--- step: its value has another name
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse Blue
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  enum class Kind { A, Blue };
+  return std::toString(Kind(n));
+}
+//--- step: and is asked for its validity too
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse Bluefalse
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  enum class Kind { A, Blue };
+  return std::toString(Kind(n), Kind(n + 1).isValid());
+}
+//--- step: one more value
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse Bluetrue
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  enum class Kind { A, Blue, C };
+  return std::toString(Kind(n), Kind(n + 1).isValid());
+}
+//--- step: none
+enum class Direction : u8 { North, East, South, West };
+
+i32 main()
+{
+  std::println(first(1), " ", second(1));
+}
+// expect: truefalse 1
+//--- file: other.kpp
+std::String first(i32 n)
+{
+  return std::toString(Direction(n).isValid(), Direction(n + 3).isValid());
+}
+
+std::String second(i32 n)
+{
+  return std::toString(n);
+}

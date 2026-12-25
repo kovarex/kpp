@@ -1,0 +1,164 @@
+// spec: a constant written above a function that it calls, which asks for the function before the function itself is checked, sees what the function declares as the program does: the names in a class or an enumeration of the function are the function's own parameters, variables and aliases, never the program's of the same names, and a variable whose type is deduced (`auto`, a class template's arguments, a range-for's variable, a lambda's result) has that type there too
+// factorio: none; a guard
+template<i32 N>
+struct Size
+{
+  static constexpr i32 VALUE = N;
+};
+
+using FromParameter = Size<ofParameter(1)>;
+using FromVariable = Size<ofVariable(1)>;
+using FromDeduced = Size<ofDeduced(1)>;
+using FromChain = Size<ofChain(1)>;
+using FromTemplate = Size<ofTemplate(1)>;
+using FromRangeFor = Size<ofRangeFor(1)>;
+using FromReference = Size<ofReference(1)>;
+using FromBinding = Size<ofBinding(1)>;
+using FromLambda = Size<ofLambda(1)>;
+using FromCapture = Size<ofCapture(1)>;
+using FromAlias = Size<ofAlias(1)>;
+using FromConstant = Size<ofConstant(1)>;
+using FromEnumeration = Size<ofEnumeration(1)>;
+using FromMethod = Size<ofMethod(1)>;
+
+i64 level = 0; // the program's, which none of these functions means
+constexpr i32 STEP = 8;
+
+template<typename T>
+struct Reading
+{
+  T value = 0;
+};
+
+struct Range
+{
+  i8 low = 0;
+  i32 high = 0;
+};
+
+constexpr i32 ofParameter(i8 level)
+{
+  struct Sample { decltype(level) value = 0; };
+  return i32(sizeof(Sample));
+}
+
+constexpr i32 ofVariable(i8 given)
+{
+  i8 level = given;
+  struct Sample { decltype(level) value = 0; };
+  return i32(sizeof(Sample)) * level;
+}
+
+constexpr i32 ofDeduced(i8 given)
+{
+  const auto level = given;
+  struct Sample { decltype(level) value = 0; };
+  return i32(sizeof(Sample)) * level;
+}
+
+constexpr i32 ofChain(i8 given)
+{
+  auto first = given;
+  auto level = first;
+  struct Sample { decltype(level) value = 0; };
+  return i32(sizeof(Sample)) * level;
+}
+
+constexpr i32 ofTemplate(i8 given)
+{
+  Reading reading{given};
+  auto level = reading.value;
+  struct Sample { decltype(level) value = 0; decltype(reading) whole; };
+  return i32(sizeof(Sample)) * level;
+}
+
+constexpr i32 ofRangeFor(i8 given)
+{
+  i8 levels[2] = {given, given};
+  i32 total = 0;
+  for (auto level : levels)
+  {
+    struct Sample { decltype(level) value = 0; };
+    enum class Row : decltype(level) { First };
+    total += i32(sizeof(Sample)) * 10 + i32(sizeof(Row)) * level;
+  }
+  return total;
+}
+
+constexpr i32 ofReference(i8 given)
+{
+  i8 levels[2] = {given, given};
+  i32 total = 0;
+  for (const auto& level : levels)
+  {
+    struct Sample { u8 bytes[sizeof(level)] = {}; };
+    struct Rows { enum class Row : std::RemoveReference<decltype(level)> { First }; };
+    total += i32(sizeof(Sample)) * 10 + i32(sizeof(Rows::Row)) * level;
+  }
+  return total;
+}
+
+constexpr i32 ofBinding(i8 given)
+{
+  Range ranges[1] = {{given, 5}};
+  for (auto [level, high] : ranges)
+  {
+    struct Sample { decltype(level) first = 0; decltype(high) second = 0; };
+    return i32(sizeof(Sample)) + level + high;
+  }
+  return 0;
+}
+
+constexpr i32 ofLambda(i8 given)
+{
+  auto read = [given] { return given; };
+  auto level = read();
+  struct Sample { decltype(level) value = 0; };
+  return i32(sizeof(Sample)) * level;
+}
+
+constexpr i32 ofCapture(i8 given)
+{
+  return [level = i8(given + 1)]
+  {
+    struct Sample { decltype(level) value = 0; };
+    return i32(sizeof(Sample)) * level;
+  }();
+}
+
+constexpr i32 ofAlias(i8 given)
+{
+  using Level = decltype(given);
+  struct Sample { Level value = 0; };
+  return i32(sizeof(Sample));
+}
+
+constexpr i32 ofConstant(i8 given)
+{
+  constexpr i32 STEP = i32(sizeof(given));
+  struct Sample { static constexpr i32 WIDTH = STEP * 3; };
+  return Sample::WIDTH;
+}
+
+constexpr i32 ofEnumeration(i8 level)
+{
+  enum class Row : decltype(level) { First, Second = sizeof(level) * 7 };
+  return i32(sizeof(Row)) * 10 + i32(Row::Second);
+}
+
+constexpr i32 ofMethod(i8 level)
+{
+  struct Sample { decltype(level) wrapped(i32 given) const { return decltype(level)(given); } };
+  return i32(Sample().wrapped(300));
+}
+
+i32 main()
+{
+  std::println(FromParameter::VALUE, " ", FromVariable::VALUE, " ", FromDeduced::VALUE, " ", FromChain::VALUE, " ", FromTemplate::VALUE);
+  std::println(ofParameter(1), " ", ofVariable(1), " ", ofDeduced(1), " ", ofChain(1), " ", ofTemplate(1));
+  std::println(FromRangeFor::VALUE, " ", FromReference::VALUE, " ", FromBinding::VALUE, " ", FromLambda::VALUE, " ", FromCapture::VALUE);
+  std::println(ofRangeFor(1), " ", ofReference(1), " ", ofBinding(1), " ", ofLambda(1), " ", ofCapture(1));
+  std::println(FromAlias::VALUE, " ", FromConstant::VALUE, " ", FromEnumeration::VALUE, " ", FromMethod::VALUE);
+  std::println(ofAlias(1), " ", ofConstant(1), " ", ofEnumeration(1), " ", ofMethod(1));
+  return level == 0 && STEP == 8 ? 0 : 1;
+}

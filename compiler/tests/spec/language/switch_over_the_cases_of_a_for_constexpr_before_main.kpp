@@ -1,0 +1,73 @@
+// spec: a `switch` whose cases a `for constexpr` makes takes the case of its value also where the compiler could compute the call itself: in a global's, a static variable's, a static or data member's initializer; `u[]` of a typed union is such a switch
+// factorio: none; until 2026-12-25 none of the loop's cases was taken there, silently: `0 99 99 70 0 11 99` and `0 5` for the first and the last line
+enum class Kind { A, B, C };
+
+i32 weight(Kind kind)
+{
+  i32 result = 0;
+  switch (i32(kind))
+  {
+    for constexpr (i32 v : {0, 1, 2})
+      case v: result = v + 5;
+  }
+  return result;
+}
+
+i32 number(i32 i)
+{
+  switch (i)
+  {
+    case 7: return 70;
+    for constexpr (i32 v : {0, 1, 2})
+      case v: return v * 10 + 1;
+    default: return 99;
+  }
+}
+
+template<typename... Ts>
+usize sizeAt(i32 i)
+{
+  switch (i)
+  {
+    for constexpr (usize k : {0, 1, 2})
+    {
+      case i32(k): return k + sizeof...(Ts);
+    }
+    default: return 0;
+  }
+}
+
+struct Move { i32 cost() const { return 5; } };
+struct Say { i32 cost() const { return 6; } };
+
+union enum class Action : u8
+{
+  { {Walk, Move}, {Talk, Say} }
+};
+
+i32 costOf(Action action)
+{
+  i32 result = 0;
+  result = action[].cost();
+  return result;
+}
+
+const i32 AT_START = weight(Kind::B);
+const i32 COST = costOf(Action::Talk(Say()));
+i32 atStart = number(2);
+
+struct Table
+{
+  static inline i32 first = number(1);
+  i32 second = number(7);
+};
+
+i32 main()
+{
+  static const i32 once = weight(Kind::C);
+  const i32 local = number(1);
+  i32 other = number(5);
+  std::println(AT_START, " ", atStart, " ", Table::first, " ", Table().second, " ", once, " ", local, " ", other);
+  std::println(weight(Kind::A), " ", number(0), " ", sizeAt<i8, i64>(2), " ", sizeAt<i8>(3));
+  std::println(COST, " ", costOf(Action::Walk(Move())));
+}

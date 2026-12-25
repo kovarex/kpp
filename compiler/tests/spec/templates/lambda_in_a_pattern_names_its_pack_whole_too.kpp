@@ -1,0 +1,104 @@
+// spec: ([temp.variadic] 5, [expr.prim.lambda.capture] 10) a lambda in the pattern of an expansion or of a fold that names its pack there, as the element that it is made for, and in an expansion of its own, whole, holds every element, each once: captured by copy or by reference, by name or by the default, of a function's pack, of one that a lambda captures (`[...v = given]`) and of a generic lambda's. `sizeof...` counts the pack there. A lambda captures whole what a lambda around it so holds
+// factorio: none; until 2026-12-25 `two([=] { return total(v...) + i32(v); }()...)` read every element as one of the type that the lambda is made for, SILENT (110069 for 460048 of an i8 and an i64), and of a pack that a lambda captures took that element for each, SILENT (300050 for 460048, by copy, by reference and by name); such a pack captured whole by a lambda outside a pattern, `[v...]` beside `v` in one, and `sizeof...(v)` beside `v` were errors
+struct Counted
+{
+  Counted(i32 n) : n(n) {}
+  Counted(const Counted& other) : n(other.n) { This::copies += 1; }
+  operator i32() const { return this.n; }
+
+  static inline i32 copies = 0;
+  i32 n = 0;
+};
+
+i32 two(i32 a, i32 b) { return a * 10000 + b; }
+
+template<typename... Ts>
+i32 total(const Ts&... values) { return ((i32(values) * i32(sizeof(values))) + ...); }
+
+template<typename... Ts>
+i32 raise(Ts&... values)
+{
+  ((values += 1), ...);
+  return total(values...);
+}
+
+template<typename... Ts>
+i32 raise(const Ts&... values) { return 5000 + total(values...); }
+
+template<typename... Fs>
+i32 called(const Fs&... functions) { return two(functions()...); }
+
+template<typename... Ts>
+void ofAFunction(Ts... v)
+{
+  std::println("copy ", two([=] { return total(v...) + i32(v); }()...), " ",
+               two([v...] { return total(v...) + i32(v); }()...), " ",
+               two([=, own = v] { return total(v...) + i32(own); }()...), " ", called([=] { return total(v...) + i32(v); }...));
+  std::println("reference ", two([&] { return total(v...) + i32(v); }()...), " ",
+               two([&v...] { return total(v...) + i32(v); }()...), " ",
+               two([&, own = v] { return total(v...) + i32(own); }()...), " ", called([&] { return total(v...) + i32(v); }...));
+  std::println("folds ", ([=] { return total(v...) * i32(v); }() + ...), " ",
+               (1 + ... + [=] { return (i32(v) + ...) * i32(sizeof(v)); }()));
+  std::println("nested ", two([=] { return [=] { return total(v...) + i32(v); }(); }()...), " ",
+               two([&] { return ([=] { return total(v...) * i32(v); }() + ...) + i32(v); }()...));
+  std::println("mutable ", two([=]() mutable { return raise(v...) * 10 + i32(v); }()...), " ",
+               two([=] { return raise(v...) + i32(v); }()...), " ", total(v...));
+}
+
+template<typename... Ts>
+void ofALambda(Ts... given)
+{
+  [...v = given]
+  {
+    std::println("copy ", two([=] { return total(v...) + i32(v); }()...), " ",
+                 two([v...] { return total(v...) + i32(v); }()...), " ",
+                 two([=, own = v] { return total(v...) + i32(own); }()...), " ", called([=] { return total(v...) + i32(v); }...));
+    std::println("reference ", two([&] { return total(v...) + i32(v); }()...), " ",
+                 two([&v...] { return total(v...) + i32(v); }()...), " ",
+                 two([&, own = v] { return total(v...) + i32(own); }()...), " ", called([&] { return total(v...) + i32(v); }...));
+    std::println("mutable ", two([=]() mutable { return raise(v...) * 10 + i32(v); }()...), " ",
+                 two([=] { return raise(v...) + i32(v); }()...), " ", total(v...));
+    std::println("whole ", [=] { return total(v...); }(), " ", [v...] { return total(v...); }(), " ",
+                 [&v...] { return total(v...); }(), " ",
+                 [=] { return two(i32(v)...); }(), " ", [=] { return two([=] { return i32(v); }()...); }());
+    std::println("one ", two([v] { return i32(v) * i32(sizeof(v)); }()...), " ",
+                 two([&v] { return i32(v) * i32(sizeof(v)); }()...));
+  }();
+  [](auto... v)
+  {
+    std::println("generic ", two([=] { return total(v...) + i32(v); }()...), " ", two([&] { return total(v...) + i32(v); }()...));
+  }(given...);
+}
+
+template<typename... Ts>
+void listed(Ts... v)
+{
+  u64 at = 0;
+  ([&]
+  {
+    std::print(i32(v));
+    if (++at < sizeof...(v))
+      std::print(", ");
+  }(), ...);
+  [...held = v]
+  {
+    ([&] { std::print("; ", i32(held), " of ", sizeof...(held)); }(), ...);
+  }();
+  std::println();
+}
+
+i32 main()
+{
+  ofAFunction(i8(3), i64(5));
+  ofALambda(i8(3), i64(5));
+  const Counted a(3);
+  const Counted b(5);
+  [](const auto&... v)
+  {
+    Counted::copies = 0;
+    const i32 sum = two([=] { return total(v...) + i32(v); }()...);
+    std::println("each once ", sum, " ", Counted::copies);
+  }(a, b);
+  listed(i8(3), i64(5), 7);
+  return 0;
+}

@@ -1,0 +1,44 @@
+// spec: [basic.lookup.unqual] 13, [class.local] 1: the initializer of a static data member defined outside its class is in the class's scope, a lambda in it and a class that the lambda's body declares included
+// factorio: none; until 2026-12-24 the class declared there took the program's Cell and Item, silently: 8 for 1, 4 for 3
+using Cell = i64;
+struct Item { i32 v = 100; };
+
+struct Grid
+{
+  using Cell = i8;
+  struct Item { char c[3]; };
+
+  static i32 plain;
+  static i32 cell;
+  static i32 item;
+  static i32 member;
+};
+
+i32 Grid::plain = [] { return i32(sizeof(Cell)); }();
+i32 Grid::cell = [] { struct Local { Cell c; }; return i32(sizeof(Local)); }();
+i32 Grid::item = [] { struct Local { Item i; }; return i32(sizeof(Local)); }();
+i32 Grid::member = []
+{
+  struct Local
+  {
+    Cell c = 2;
+
+    i32 size() const { return i32(sizeof(Cell)) * 10 + i32(this.c); }
+  };
+  return Local().size();
+}();
+
+template<typename T>
+struct Box
+{
+  using Cell = T;
+
+  static i32 cell;
+};
+
+template<typename T> i32 Box<T>::cell = [] { struct Local { Cell c[2]; }; return i32(sizeof(Local)); }();
+
+i32 main()
+{
+  std::println(Grid::plain, " ", Grid::cell, " ", Grid::item, " ", Grid::member, " ", Box<i8>::cell, " ", Box<i32>::cell);
+}

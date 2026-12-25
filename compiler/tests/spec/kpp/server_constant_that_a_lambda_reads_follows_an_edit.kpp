@@ -1,0 +1,112 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and made from the program that it kept (docs/compile-speed.md, "The compile server"): a constant of a function that a lambda in it reads without capturing it, edited, its value read from another constant that is edited, and one written before it, where another function has a constant of its name
+// factorio: none; until 2026-12-25 two functions' constants of one name that lambdas read were refused, in a build from scratch too, and an edit of one had the whole program generated again
+// steps: incremental
+//--- step: the program
+constexpr i32 BASE = 1;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 first()
+{
+  constexpr Point at{BASE, 2};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 second()
+{
+  constexpr Point at{8, 9};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 12 89
+//--- step: the constant edited
+constexpr i32 BASE = 1;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 first()
+{
+  constexpr Point at{BASE, 4};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 second()
+{
+  constexpr Point at{8, 9};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 14 89
+//--- step: the constant that it reads edited
+constexpr i32 BASE = 3;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 first()
+{
+  constexpr Point at{BASE, 4};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 second()
+{
+  constexpr Point at{8, 9};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 34 89
+//--- step: another constant before it
+constexpr i32 BASE = 3;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 first()
+{
+  constexpr Point other{5, 6};
+  constexpr Point at{BASE, 4};
+  return [] { return at.x * 10 + at.y + other.x * 10 + other.y; }();
+}
+
+i32 second()
+{
+  constexpr Point at{8, 9};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+i32 main()
+{
+  std::println(first(), " ", second());
+  return 0;
+}
+// expect: 90 89

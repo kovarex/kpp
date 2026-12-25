@@ -1,0 +1,76 @@
+// spec: [class.local] 1: a class that a function declares is one type in the function and in its lambdas, which take it as a parameter, hold an object of it or return one, at run time and in constants, the function's result type deduced or not
+// factorio: none; until 2026-12-25 a function with an `auto` result had two, silently (`alike(a, Local())` in a generic lambda took the overload for two types), and constants refused a lambda that takes, holds or returns such an object
+template<typename T> constexpr i32 alike(const T&, const T&) { return 1; }
+constexpr i32 alike(...) { return 2; }
+template<typename F, typename T> constexpr i32 applyTo(F f, T t) { return f(t); }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+auto deduced()
+{
+  struct Local { i8 v = 1; };
+  return applyTo([](auto a) { return alike(a, Local()); }, Local());
+}
+
+constexpr i32 captured()
+{
+  struct Local { i8 v = 1; };
+  Local held;
+  auto same = [held] { return alike(held, Local()); };
+  return same();
+}
+
+constexpr i32 given()
+{
+  struct Local { i8 v = 1; };
+  auto same = [](Local a) { return alike(a, Local()); };
+  return same(Local());
+}
+
+constexpr i32 returned()
+{
+  struct Local { i8 v = 1; };
+  auto make = [] { return Local(); };
+  return alike(make(), Local());
+}
+
+constexpr auto generic()
+{
+  struct Local { i8 v = 1; };
+  auto same = [](auto a) { return alike(a, Local()); };
+  return same(Local());
+}
+
+template<typename T>
+constexpr auto ofATemplate()
+{
+  struct Local { T v = 1; };
+  auto same = [](Local a, auto b) { return alike(a, b); };
+  return same(Local(), Local());
+}
+
+// (constants that are read above their declarations)
+i32 early() { return Num<LATE>::value * 10 + Num<i32(Late::First)>::value; }
+
+constexpr i32 LATE = []
+{
+  struct Local { i8 v = 1; };
+  auto same = [](Local a) { return alike(a, Local()); };
+  return same(Local());
+}();
+
+enum class Late : i32
+{
+  First = []
+  {
+    struct Local { i8 v = 1; };
+    auto same = [](Local a) { return alike(a, Local()); };
+    return same(Local());
+  }()
+};
+
+i32 main()
+{
+  std::println(deduced(), " ", captured(), " ", given(), " ", returned(), " ", generic(), " ", ofATemplate<i8>());
+  std::println(Num<captured()>::value, " ", Num<given()>::value, " ", Num<returned()>::value, " ", Num<generic()>::value, " ",
+               Num<ofATemplate<i8>()>::value, " ", early());
+}

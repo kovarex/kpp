@@ -1,0 +1,45 @@
+// spec: [temp.constr.decl] 1, [expr.prim.lambda.closure] 5: what a class that a generic lambda declares requires is asked in each instance of the lambda, of the types that this instance has: a member function template's requires clause, a typed union's creators
+// factorio: none; a guard: until 2026-12-24 a typed union in a generic lambda ended the compiler
+template<typename T> concept OneByte = sizeof(T) == 1;
+
+i32 main()
+{
+  auto held = [](auto value)
+  {
+    struct Local { decltype(value) v = {}; };
+    union enum class Held : u8 { { {None, void}, {One, Local} } };
+    Held here = Held::One(Local{value});
+    return i32(sizeof(here[Held::Tag::One])) * 100 + i32(here[Held::Tag::One].v);
+  };
+  auto ofATemplate = []<typename T>(T value)
+  {
+    struct Local { T v = {}; };
+    union enum class Held : u8 { { {None, void}, {One, Local} } };
+    Held here = Held::One(Local{value});
+    return i32(sizeof(here[Held::Tag::One])) * 100 + i32(here[Held::Tag::One].v);
+  };
+  auto choosing = [](auto value)
+  {
+    struct Local { decltype(value) v = {}; };
+    struct Chooses
+    {
+      template<typename U> requires (sizeof(U) == sizeof(Local)) static i32 of(U) { return 1; }
+      template<typename U> requires (sizeof(U) != sizeof(Local)) static i32 of(U) { return 2; }
+    };
+    return Chooses::of(i8(1)) * 100 + Chooses::of(i16(1)) * 10 + Chooses::of(i64(1)) + 0 * i32(value);
+  };
+  auto ofAConcept = [](auto value)
+  {
+    using Value = decltype(value);
+    struct Chooses
+    {
+      template<typename U> requires (OneByte<Value>) static i32 of(U) { return 1; }
+      template<typename U> requires (!OneByte<Value>) static i32 of(U) { return 2; }
+    };
+    return Chooses::of(value);
+  };
+  std::println(held(i8(1)), " ", held(i64(2)), " ", held(i16(3)));
+  std::println(ofATemplate(i8(1)), " ", ofATemplate(i64(2)), " ", ofATemplate(i16(3)));
+  std::println(choosing(i8(1)), " ", choosing(i64(2)), " ", choosing(i16(3)));
+  std::println(ofAConcept(i8(1)), " ", ofAConcept(i64(2)), " ", ofAConcept(i16(3)));
+}

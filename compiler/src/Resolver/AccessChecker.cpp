@@ -323,11 +323,14 @@ auto GlobalScope::Impl::anotherInstance(const Ty* named, const Ty* self, const F
 
 auto GlobalScope::Impl::argumentsOfCopy(const FunctionDecl* f) -> const Subst*
 {
-  if (!(f->attributes & ATTR_InstanceCopy))
-    return nullptr;
-  InstanceSubstShard& shard = instanceSubstShard(f);
+  return f->attributes & ATTR_InstanceCopy ? recordedArguments(f) : nullptr;
+}
+
+auto GlobalScope::Impl::recordedArguments(const Decl* d) -> const Subst*
+{
+  InstanceSubstShard& shard = instanceSubstShard(d);
   std::lock_guard lock(shard.mutex);
-  auto it = shard.substs.find(f);
+  auto it = shard.substs.find(d);
   return it == shard.substs.end() ? nullptr : &it->second; // (kept once recorded)
 }
 
@@ -2234,6 +2237,10 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
           memberArgs = substOf(v, ctx, around);
           break;
         }
+    // (of a class that a function's body declares: the function's instance's)
+    const bool ofLocalClass = member && declaredInFunction(v);
+    if (ofLocalClass && !memberArgs)
+      memberArgs = instanceSubstOf(v);
     // `static const int LIMIT;` in the class, `const int Gui::LIMIT = 21;` outside; of an instance
     // with an explicit specialisation of the member, that one.
     VariableDecl* def = v->init ? v : variableDefinitionFor(v, member ? memberArgs : nullptr);
@@ -2280,12 +2287,21 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // server's edit of the initializer finds who read it).
     readInitializer(def);
     LocalStack params(v);
-    for (Decl* p : classParams)
-      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    if (ofLocalClass) // (it names what is declared around the class too)
+    {
+      DeclContext dc;
+      declContextFor(v, dc);
+      params = std::move(dc.params);
+    }
+    else
+      for (Decl* p : classParams)
+        params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     LocalStack declaredParams = params;
     TypeContext declared = contextOf(v, declaredParams, memberArgs);
     Subst ofClass; // (the record's key: the class's arguments alone)
-    if (memberArgs)
+    if (memberArgs && ofLocalClass)
+      ofClass = *memberArgs;
+    else if (memberArgs)
       for (Decl* p : classParams)
         if (const Ty* t = memberArgs->find(p))
           ofClass.pairs.push_back({p, t});
@@ -2791,8 +2807,8 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
     {
       // (Of the instance, and off Windows as wide as its enumerators: declaredUnderlying.)
       const Ty* u = declaredUnderlying(types.unqualified(t));
-      if (u && u->isKnown())
-        return constSizeOf(u, depth + 1);
+      if (u) // (one that is not known yet has no size: until 2026-12-25 an i32's, silently)
+        return u->isKnown() ? constSizeOf(u, depth + 1) : std::nullopt;
       return 4; // default: int-sized
     }
     case TyKind::Lambda:

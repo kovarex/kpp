@@ -1,0 +1,110 @@
+// spec: a class that the body of a `for constexpr` declares, and one that a lambda with an `auto` parameter declares, is an argument of the library's containers and an alternative of a typed union as any other class, in plain code, in a function template and over a pack
+// factorio: none; until 2026-12-24 `std::Vector<Local>` in plain code and the typed union were refused, `the requires clause of truncate cannot be evaluated for T = Local`, `no Hold takes (Held)`
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+i64 inPlainCode()
+{
+  i64 out = 0;
+  for constexpr (auto m : members(Named))
+  {
+    struct Local
+    {
+      m.type v = 0;
+    };
+    std::Vector<Local> locals;
+    locals.push_back(Local(Named().[m]));
+    locals.resize(3);
+    out = out * 1000 + i64(sizeof(Local)) * 100 + locals.size() * 10 + i64(locals[0].v);
+  }
+  return out;
+}
+
+template<typename... Ts>
+i64 overAPack()
+{
+  i64 out = 0;
+  for constexpr (typename T : types<Ts...>)
+  {
+    struct Local
+    {
+      T v = T(7);
+    };
+    std::HashMap<i32, Local> locals;
+    locals[4] = Local();
+    std::Optional<Local> found = locals.find(4)->second;
+    out = out * 100 + i64(sizeof(Local)) * 10 + i64(found->v);
+  }
+  return out;
+}
+
+template<typename T>
+i64 inATypedUnion(const T& named)
+{
+  i64 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Held
+    {
+      m.type v = 0;
+    };
+    union enum class Action : u8
+    {
+      { {Hold, Held}, {Say, std::String}, {Stop, void} }
+    };
+    Action action = Action::Hold(Held(named.[m]));
+    Action other = Action::Stop();
+    other = action;
+    out = out * 100 + i64(sizeof(Held)) * 10 + i64(other[Action::Tag::Hold].v);
+  }
+  return out;
+}
+
+template<typename T>
+i64 subscripted(const T& named)
+{
+  i64 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      m.type v = 0;
+    };
+    std::Vector<Local> locals(2);
+    locals[1].v = named.[m];
+    union enum class Slot : u8
+    {
+      { {Full, Local}, {Empty, void} }
+    };
+    Slot slot = Slot::Full(locals[1]);
+    out = out * 1000 + i64(sizeof(locals[0])) * 100 + i64(alignof(locals[0])) * 10 + i64(sizeof(slot[Slot::Tag::Full]));
+  }
+  return out;
+}
+
+i32 main()
+{
+  auto generic = [](auto value)
+  {
+    struct Local
+    {
+      decltype(value) v = 0;
+    };
+    std::Vector<Local> locals;
+    locals.push_back(Local(value));
+    auto get = [local = locals[0]] { return local.v; };
+    std::Vector<decltype(get)> getters;
+    getters.push_back(get);
+    return i64(sizeof(Local)) * 100 + i64(sizeof(get)) * 10 + i64(getters[0]());
+  };
+  std::println(inPlainCode());
+  std::println(overAPack<i8, i64>(), " ", overAPack<i32>());
+  std::println(inATypedUnion(Named()));
+  std::println(subscripted(Named()));
+  std::println(generic(i8(5)), " ", generic(i32(6)));
+  return 0;
+}

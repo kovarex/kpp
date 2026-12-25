@@ -984,10 +984,7 @@ namespace
         if (!natvisExpression(v, static_cast<Expr*>(sw->cond), subject))
           return false;
         auto* list = static_cast<CallExpr*>(each->list);
-        NamedType named{};
-        named.kind = NodeKind::NamedType;
-        named.token = list->args[0]->token;
-        named.name = static_cast<NameExpr*>(list->args[0])->name;
+        NamedType named = typeNamedBy(static_cast<NameExpr*>(list->args[0]));
         const Ty* enumType = v.global.typeOfAstIn(&named, v.context, v.args);
         enumType = enumType ? v.global.types().unqualified(v.global.types().stripRef(enumType)) : nullptr;
         std::vector<const Ty*> elements;

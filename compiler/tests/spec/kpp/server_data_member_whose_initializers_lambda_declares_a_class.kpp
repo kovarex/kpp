@@ -1,0 +1,124 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a data member added, edited and taken out whose initializer's lambda declares a class, with the program's class and alias of the same names beside it
+// factorio: none; until 2026-12-24 the lambda's class was the program's of that name, silently, in a build from scratch too
+// steps: incremental
+//--- step: the program
+struct Local { i32 v = 100; };
+using Cell = i64;
+
+i32 main()
+{
+  Holder h;
+  std::println(h.get(), " ", h.a, " ", sizeof(Local), " ", sizeof(Cell));
+}
+// expect: 1 1 4 8
+//--- file: holder.kpp
+class Holder
+{
+public:
+  using Cell = i8;
+
+  i32 get() const { return this.a; }
+
+  i32 a = 1;
+};
+//--- step: a data member whose initializer's lambda declares a class
+struct Local { i32 v = 100; };
+using Cell = i64;
+
+i32 main()
+{
+  Holder h;
+  std::println(h.get(), " ", h.a, " ", sizeof(Local), " ", sizeof(Cell));
+}
+// expect: 11 1 4 8
+//--- file: holder.kpp
+class Holder
+{
+public:
+  using Cell = i8;
+
+  i32 get() const { return this.a * 10 + this.size; }
+
+  i32 a = 1;
+  i32 size = []
+  {
+    struct Local { Cell cell; };
+    return i32(sizeof(Local));
+  }();
+};
+//--- step: the class in the lambda edited
+struct Local { i32 v = 100; };
+using Cell = i64;
+
+i32 main()
+{
+  Holder h;
+  std::println(h.get(), " ", h.a, " ", sizeof(Local), " ", sizeof(Cell));
+}
+// expect: 13 1 4 8
+//--- file: holder.kpp
+class Holder
+{
+public:
+  using Cell = i8;
+
+  i32 get() const { return this.a * 10 + this.size; }
+
+  i32 a = 1;
+  i32 size = []
+  {
+    struct Local { Cell cell[3]; };
+    return i32(sizeof(Local));
+  }();
+};
+//--- step: a lambda with an auto parameter, its class with a member function
+struct Local { i32 v = 100; };
+using Cell = i64;
+
+i32 main()
+{
+  Holder h;
+  std::println(h.get(), " ", h.a, " ", sizeof(Local), " ", sizeof(Cell));
+}
+// expect: 112 1 4 8
+//--- file: holder.kpp
+class Holder
+{
+public:
+  using Cell = i8;
+
+  i32 get() const { return this.a * 100 + this.size; }
+
+  i32 a = 1;
+  i32 size = [](auto n)
+  {
+    struct Local
+    {
+      Cell cell;
+      decltype(n) other;
+
+      i32 all() const { return i32(sizeof(this.cell)) * 10 + i32(sizeof(this.other)); }
+    };
+    return Local{}.all();
+  }(i16(1));
+};
+//--- step: the data member taken out
+struct Local { i32 v = 100; };
+using Cell = i64;
+
+i32 main()
+{
+  Holder h;
+  std::println(h.get(), " ", h.a, " ", sizeof(Local), " ", sizeof(Cell));
+}
+// expect: 1 1 4 8
+//--- file: holder.kpp
+class Holder
+{
+public:
+  using Cell = i8;
+
+  i32 get() const { return this.a; }
+
+  i32 a = 1;
+};

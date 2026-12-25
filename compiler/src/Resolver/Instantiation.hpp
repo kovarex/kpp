@@ -208,6 +208,9 @@
   // still name a parameter.
   const Ty* valueParamType(Span<Decl*> params, size_t at, Span<const Ty* const> args, int depth);
   const Ty* valueParamTypeIn(Span<Decl*> params, size_t at, const Subst& s, int depth);
+  // The type of the constant parameter p, the parameters that it may name in names and their arguments in s: of a template that
+  // a class of a function has, or of a lambda, as the function has it, with its own names and the instance's arguments.
+  const Ty* typeOfConstantParam(TemplateParamDecl* p, LocalStack& names, const Subst* s, int depth);
   // A value argument is a converted constant expression of its parameter's type ([temp.arg.nontype] 2), which allows no
   // narrowing conversion ([expr.const] 10): what converting value a to of narrows ("300 to uint8": an integer of has no
   // value for, a bool's other than 0 and 1, a floating value for an integral type), or nothing.
@@ -483,9 +486,20 @@
   // (at: a token of d's code whose names are asked for, so that what the functions around it, d too when it is one, declare
   // before it is in sight as well)
   void declContextFor(Decl* d, DeclContext& out, uint32_t at = UINT32_MAX);
+  // Of d, a class or an enumeration with a scope: out, the context that it is declared in (declContextFor), made the one inside
+  // it, for what it declares itself (an enumerator's value sees the function's locals first: pushEnclosingLocals).
+  static void enterOwnScope(const Decl* d, DeclContext& out)
+  {
+    out.scope = d->ownScope;
+    if (d->kind == NodeKind::ClassDecl && declaredInFunction(d))
+      out.params.enter(d);
+  }
   // The class (or the kpp enum) whose member f, defined outside it, is: what f's parameters and body are in. Null for a
   // function defined in its class and for a namespace's.
   Scope* classAroundCode(FunctionDecl* f);
+  // The class (or the kpp enum) whose static member v, defined outside it, is (`i32 Belt::length = 5;`): what its initializer is
+  // in. Null for any other variable.
+  Scope* classAroundInitializer(VariableDecl* v);
 
   // Declared type of a declaration, seen through an optional substitution (for members of
   // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in

@@ -162,6 +162,10 @@ struct ParsedFile
   // Its lambdas with a template parameter list (`[]<u32 N>(...)`): their constant parameters of a named type told
   // from type parameters by the resolver's finishIndex, as a function template's are (classifyTemplateParam).
   std::vector<LambdaExpr*> templateLambdas;
+  // Its lambdas written outside any function (LambdaExpr::ownFunction), wherever a declaration has an expression, whose bodies
+  // declare classes or enumerations: those are given their scopes once the program's names are known (GlobalScope::finishIndex),
+  // where the lambda is in a class that only the lookup of a qualifier tells (`i32 Belt::length = [] {...}();`).
+  std::vector<LambdaExpr*> typedLambdas;
   // Declarations that hold only some of a function's default arguments: a default before a parameter
   // without one, or any on an out-of-line definition (GlobalScope::mergeDefaultArguments).
   std::vector<FunctionDecl*> splitDefaults;

@@ -1,0 +1,48 @@
+// spec: a class or an enumeration that a generic lambda in a function template declares, given to the library's containers there: its properties (whether it is trivially copied, how large it is) are those of each instance of the template and of the lambda
+// factorio: none; until 2026-12-25 an error in the library, whose constraints were asked about the class as the template writes it
+template<typename T> std::String filled(i32 count)
+{
+  auto fill = [count](auto value)
+  {
+    struct Local
+    {
+      T first = T(1);
+      decltype(value) second = 2;
+    };
+    std::Vector<Local> all;
+    for (i32 i = 0; i < count; ++i)
+      all.push_back(Local{T(i), value});
+    all.erase(all.begin());
+    return std::toString(all.size(), " ", sizeof(all[0]), " ", all.back().first, " ", all.back().second);
+  };
+  return std::toString(fill(i8(3)), " | ", fill(i64(4)));
+}
+
+template<typename T> std::String mapped()
+{
+  auto map = []<typename K>(K key)
+  {
+    enum class Kind : K
+    {
+      First,
+      Second
+    };
+    struct Entry
+    {
+      T value = T();
+      Kind kind = Kind::First;
+    };
+    std::HashMap<i32, Entry> entries;
+    entries[i32(key)] = Entry{T(7), Kind::Second};
+    std::Optional<Entry> entry = entries[i32(key)];
+    return std::toString(entry->value, " ", entry->kind, " ", sizeof(Entry), " ", sizeof(Kind));
+  };
+  return std::toString(map(u8(1)), " | ", map(u32(2)));
+}
+
+i32 main()
+{
+  std::println(filled<i8>(3), " | ", filled<i32>(4));
+  std::println(mapped<i8>(), " | ", mapped<i64>());
+  return 0;
+}

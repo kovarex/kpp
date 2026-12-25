@@ -1,0 +1,89 @@
+// spec: the constructors and member functions of a class that the body of a `for constexpr` declares name the loop's variable in their parameters and results, `m.type` of a member's descriptor, itself or by an alias of the body, as its data members do: in a plain function, in a function template and in a lambda
+// factorio: none; until 2026-12-24 `'m' is not declared` for each of them but in a data member, a base clause and a function's body
+struct Named
+{
+  i8 first = 1;
+  i64 second = 2;
+  i16 third = 3;
+};
+
+class Shown
+{
+public:
+  virtual i32 shown() const { return 0; }
+};
+
+i64 constructed()
+{
+  i64 out = 0;
+  for constexpr (auto m : members(Named))
+  {
+    using Item = m.type;
+    struct Local
+    {
+      Local(m.type value) : value(value) {}
+      Local(Item value, m.type more) : value(Item(value + more)) {}
+
+      m.type get() const { return this.value; }
+      Item* where() { return &this.value; }
+
+      Item value;
+    };
+    Local local(m.type(3), Item(4));
+    *local.where() = Item(local.get() + 1);
+    out = out * 1000 + i64(sizeof(Local(1).get())) * 10 + i64(local.value);
+  }
+  return out;
+}
+
+template<typename T>
+i64 called()
+{
+  i64 out = 0;
+  for constexpr (auto m : members(T))
+  {
+    struct Local
+    {
+      static m.type twice(m.type value) { return m.type(value * 2); }
+      template<typename U> i32 sizes(U one, m.type other) const { return i32(sizeof(one)) * 10 + i32(sizeof(other)); }
+      m.type operator()(m.type value = m.type(5)) const { return value; }
+      implicit operator m.type() const { return m.type(6); }
+    };
+    m.type converted = Local();
+    out = out * 10000 + Local().sizes(Local::twice(1), m.type(1)) * 100 + i64(Local()()) * 10 + i64(converted);
+  }
+  return out;
+}
+
+i64 inALambda()
+{
+  auto run = [](auto start)
+  {
+    i64 out = start;
+    for constexpr (auto m : members(Named))
+    {
+      class Local : public Shown
+      {
+      public:
+        Local(m.type value) : value(value) {}
+        i32 shown() const override { return i32(sizeof(this.value)) * 10 + i32(this.value); }
+
+      private:
+        m.type value;
+      };
+      Local local(Named().[m]);
+      const Shown* shown = &local;
+      out = out * 100 + shown->shown();
+    }
+    return out;
+  };
+  return run(i32(7));
+}
+
+i32 main()
+{
+  std::println(constructed());
+  std::println(called<Named>());
+  std::println(inALambda());
+  return 0;
+}

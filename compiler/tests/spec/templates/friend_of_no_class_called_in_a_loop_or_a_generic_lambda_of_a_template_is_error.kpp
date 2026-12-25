@@ -1,0 +1,42 @@
+// spec: [basic.lookup.argdep] 4: where the class of the argument that a call in such a body has for one element or one parameter has no friend of the name, and the program no other function of it, the call is an error that names them
+// factorio: none; until 2026-12-25 the error was said of the body as written, for the calls that are right too, and named neither the element nor the lambda's parameter
+// error: friend_of_no_class_called_in_a_loop_or_a_generic_lambda_of_a_template_is_error.kpp:28: error: 'weigh' is not declared (in T = Cargo, m = member second)
+// error: friend_of_no_class_called_in_a_loop_or_a_generic_lambda_of_a_template_is_error.kpp:35: error: 'weigh' is not declared (in T = int32, __auto_0 = Water)
+struct Metal
+{
+  friend i32 weigh(const Metal& metal, i32 count) { return metal.grams + count; }
+
+  i32 grams = 1;
+};
+
+struct Water
+{
+  i32 grams = 2;
+};
+
+struct Cargo
+{
+  Metal first;
+  Water second;
+};
+
+template<typename T>
+i32 looped()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(T))
+    out += weigh(m.type(), 5);
+  return out;
+}
+
+template<typename T>
+i32 generic(T count)
+{
+  auto weighed = [&](auto x) { return weigh(x, i32(count)); };
+  return weighed(Metal()) + weighed(Water());
+}
+
+i32 main()
+{
+  return looped<Cargo>() + generic(7);
+}

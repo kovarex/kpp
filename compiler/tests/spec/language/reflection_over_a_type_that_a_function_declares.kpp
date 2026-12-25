@@ -1,0 +1,120 @@
+// spec: members(T), ownMembers(T), methods(T), enumerators(E) and alternatives(U) of a type that a function, a function template, a member function or a lambda declares are that type's, each instance's own, where the program has a type of the name and where it has none; also through an alias of the function
+// factorio: none; until 2026-12-24 code generation looked the name up in the program, silently: the loop went over the program's class of the name; where the program has none, an error: "members(T) where T is not a class yet"
+struct Local
+{
+  i32 program = 1;
+  i32 other = 2;
+  i32 thePrograms() const { return this.program; }
+};
+
+enum class Kind : u8 { Program, Other, Third };
+
+void plain()
+{
+  struct Base
+  {
+    u8 zero = 0;
+  };
+  struct Local : Base
+  {
+    i32 first = 3;
+    f64 second = 2.5;
+    i32 sum() const { return this.first; }
+  };
+  struct Alone
+  {
+    i32 only = 6;
+  };
+  enum class Kind : u8 { A = 4, B };
+  using Same = Local;
+  Local local;
+  for constexpr (auto m : members(Local))
+    std::print(m.name, "=", local.[m], " ");
+  for constexpr (auto m : ownMembers(Local))
+    std::print(m.name, " ");
+  for constexpr (auto m : methods(Local))
+    std::print(m.name, "() ");
+  for constexpr (auto m : members(Same))
+    std::print(m.name, " ");
+  for constexpr (auto m : members(Local))
+    std::print(sizeof(m.type), " ");
+  for constexpr (auto m : members(Alone))
+    std::print(m.name, "=", Alone().[m], " ");
+  for constexpr (auto e : enumerators(Kind))
+    std::print(e.name, "=", i32(e.value), " ");
+  std::println();
+}
+
+template<typename T>
+void instance()
+{
+  struct Local
+  {
+    T value = T(7);
+    T pair[2] = {};
+  };
+  enum class Kind : T { X = 1, Y = 2 };
+  union enum class Action : u8 { { {Stop, void}, {Move, Local}, {Say, T} } };
+  Local local;
+  i64 size = 0;
+  for constexpr (auto m : members(Local))
+  {
+    size += i64(sizeof(m.type));
+    std::print(m.name, " ");
+  }
+  std::print(size, " ");
+  for constexpr (auto e : enumerators(Kind))
+    std::print(e.name, " ", sizeof(e.value), " ");
+  for constexpr (auto a : alternatives(Action))
+    if constexpr (std::isVoid<a.type>)
+      std::print(a.name, " ");
+    else
+      std::print(a.name, " ", sizeof(a.type), " ");
+  std::println(i64(local.value));
+}
+
+struct Machine
+{
+  void run() const
+  {
+    struct Local
+    {
+      i32 inMethod = 5;
+    };
+    for constexpr (auto m : members(Local))
+      std::print(m.name, "=", Local().[m], " ");
+  }
+};
+
+i32 main()
+{
+  plain();
+  instance<i8>();
+  instance<i64>();
+  Machine().run();
+  auto lambda = []
+  {
+    struct Local
+    {
+      i32 inLambda = 8;
+    };
+    enum class Kind : u8 { Lambda = 9 };
+    for constexpr (auto m : members(Local))
+      std::print(m.name, "=", Local().[m], " ");
+    for constexpr (auto e : enumerators(Kind))
+      std::print(e.name, "=", i32(e.value), " ");
+  };
+  lambda();
+  auto generic = [](auto x)
+  {
+    struct Local
+    {
+      decltype(x) inGeneric = 10;
+    };
+    for constexpr (auto m : members(Local))
+      std::print(m.name, "=", Local().[m], " ", sizeof(m.type), " ");
+  };
+  generic(i16(1));
+  generic(i64(1));
+  std::println();
+}

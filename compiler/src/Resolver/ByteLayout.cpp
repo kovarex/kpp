@@ -153,8 +153,8 @@ auto GlobalScope::Impl::fieldBytes(const Ty* t, int depth) -> std::optional<Fiel
     case TyKind::Enum:
     {
       const Ty* u = declaredUnderlying(t);
-      if (u && u->isKnown())
-        return fieldBytes(u, depth + 1);
+      if (u) // (one that is not known yet has no size: until 2026-12-25 an i32's, silently)
+        return u->isKnown() ? fieldBytes(u, depth + 1) : std::nullopt;
       f.size = 4;
       break;
     }
@@ -336,9 +336,12 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   // resolves them: `u16 storeIndex : This::STORE_INDEX_BITS;` (Unreal's FMapHandle, FNameEntryHeader) asked for before the
   // walk had resolved the width found no `This` around the class (until 2026-12-21 no layout: every class holding one had no
   // constant offset, "narrows uint64, which is no constant" in UHT's tables).
-  TypeContext memberCtx = ctx;
+  DeclContext inside = dc;
   if (c->ownScope)
-    memberCtx.scope = c->ownScope;
+    enterOwnScope(c, inside);
+  TypeContext memberCtx = ctx;
+  memberCtx.scope = inside.scope;
+  memberCtx.locals = &inside.params;
   // The class's own declarations (its members' types, alignas, `when` conditions, bit widths) are evaluated afresh, at
   // depth 0, as the code generator evaluates them: the layouts around this one are no nesting of theirs, and convertType
   // stops at 40 levels (Unreal's `alignas(ElementType)` of an inline allocator's storage, a dozen layouts deep in a

@@ -1,0 +1,42 @@
+// spec: a static member function of a class that the lambda of one element of a pack declares, or a static member function template of a class that a function template declares, is called by its class's name: `Local::next()`, `Local::next<i8>()`
+// factorio: none; until 2026-12-25 an error, "codegen does not support this sizeof yet (in Local::next())", where `Local().next()` was none
+template<typename Q> void ofTemplateFunction()
+{
+  struct Local
+  {
+    template<typename U> static i32 next()
+    {
+      static i32 total = 0;
+      total += i32(sizeof(Q) * 10 + sizeof(U));
+      return total;
+    }
+  };
+  std::println(Local::next<i8>(), " ", Local().next<i8>(), " ", Local::next<i16>(), " ", Local().next<i16>());
+}
+
+template<typename... Qs> i64 ofElements()
+{
+  i64 all = 0;
+  ((all = all * 10000 + []<typename Q>(Q)
+    {
+      struct Local
+      {
+        static i32 next()
+        {
+          static i32 total = 0;
+          total += i32(sizeof(Q));
+          return total;
+        }
+      };
+      return Local::next() * 100 + Local().next();
+    }(Qs())), ...);
+  return all;
+}
+
+i32 main()
+{
+  ofTemplateFunction<i8>();
+  ofTemplateFunction<i32>();
+  std::println(ofElements<i8, i64>());
+  return 0;
+}

@@ -16,8 +16,7 @@ public:
   // The function with its own parts copied: parameters, body, constructor initializers, the
   // requires clause and conditions. What it refers to outside itself (its class, the names it
   // calls, its template parameters) stays shared. The copy's parent is the original's. Null for a
-  // copy that keeps the types where the nodes hold what their walk made of its own (keepTypes): it is
-  // given up before its references are fixed, which would point the closures kept at it.
+  // copy that keeps the types where the nodes hold what their walk made of its own (keepTypes).
   FunctionDecl* function(const FunctionDecl* f);
   // The same without its body and constructor initializers: its default arguments, to be typed again on their own.
   FunctionDecl* declaration(const FunctionDecl* f)
@@ -44,6 +43,14 @@ public:
     return copy;
   }
 
+  // A class or an enumeration that a function's or a lambda's body declares, with what it declares.
+  Decl* localType(const Decl* d)
+  {
+    Decl* copy = decl(d);
+    fixReferences(copy);
+    return copy;
+  }
+
   // One type on its own (a requires-expression's type requirement, probed on its copy).
   Type* typeAlone(const Type* t)
   {
@@ -56,6 +63,9 @@ public:
   // operator. The captures and the closure stay the lambda's own, so that the copy's body names
   // the variables the closure was laid out with.
   LambdaExpr* lambdaInstance(const LambdaExpr* l);
+  // A lambda in the pattern of an expansion or a fold for one of its elements: its parameters, return type and body, and its
+  // captures, whose variables have that element's types. The closure stays, whose types tell the elements apart.
+  LambdaExpr* elementLambda(const LambdaExpr* l);
 
   // The copy of a declaration copied so far (a parameter, a local), or the original when it was not
   // part of the copy.
@@ -65,25 +75,41 @@ public:
     return it == decls.end() ? d : it->second;
   }
 
-  // The classes and enumerations that the copied part declares: each copy's original.
-  std::unordered_map<const Decl*, Decl*> originalTypes() const
+  // What was copied is a pattern (a generic lambda, the body of a `for constexpr`), and the copy is that of one of its instances or
+  // elements, which leaves nothing of it unbound: its classes depend on that pattern no more (ClassDecl::patterns).
+  void leavePattern() const
   {
-    std::unordered_map<const Decl*, Decl*> originals;
-    for (const auto& [original, copy] : decls)
-      if (original->kind == NodeKind::ClassDecl || original->kind == NodeKind::EnumDecl)
-        originals.emplace(copy, original);
-    return originals;
+    forEachCopied([](Decl* d)
+    {
+      if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->patterns > 0)
+        --static_cast<ClassDecl*>(d)->patterns;
+    });
   }
-  // Each copied declaration's original.
-  std::unordered_map<const Decl*, Decl*> originalDecls() const
+
+  // Each declaration copied, by its copy.
+  template<typename Use>
+  void forEachCopied(const Use& use) const
   {
-    std::unordered_map<const Decl*, Decl*> originals;
     for (const auto& [original, copy] : decls)
-      originals.emplace(copy, original);
-    return originals;
+      if (copy != original)
+        use(copy);
   }
 
   size_t nodesCopied() const { return nodes; }
+  // The copies made of lambdas written outside any function (LambdaExpr::ownFunction), and whether what was copied declares a class,
+  // an enumeration or a `for constexpr`'s variable (in a function's or a lambda's body): what the index has to do for a copy
+  // (GlobalScope::Impl::indexCopy, indexLambdaCopy).
+  std::vector<LambdaExpr*> outsideLambdas;
+  bool declaresTypes = false;
+  // Whether it declares a local constant and holds a lambda, which may read it by its name in the program (Emitter::localName).
+  bool declaresConstants = false, holdsLambda = false;
+  // With keepClosures: each static local and each constant copied, by its copy. It is one variable, which code outside its function
+  // (a member function of a class kept, a lambda) names by its first declaration (GlobalScope::sharedLocalOf).
+  std::vector<std::pair<VariableDecl*, VariableDecl*>> sharedLocals;
+  // With keepClosures: each variable copied that has no type yet, by its copy. It is the one that the classes kept name
+  // (Walker::typeVariable).
+  using Variables = std::unordered_map<const VariableDecl*, VariableDecl*>;
+  Variables untyped;
 private:
   template<typename T>
   T* raw(const T* n);
@@ -99,23 +125,25 @@ private:
   Span<Expr*> exprs(Span<Expr*> s);
   Span<Decl*> declList(Span<Decl*> s);
   void fix(Decl*& d) const;
+  // What l, whose fields are those of the lambda it is made of, has of its own: its call operator's code; its captures too.
+  void operatorCode(LambdaExpr& l);
+  void lambdaCode(LambdaExpr& l);
   void fixReferences(Node* n);
-  void rehomeKeptClosure(Decl* closure);
-  void copyBodyFunction(LambdaExpr* c);
-  Decl* instanceBody = nullptr; // The function of the body of the generic lambda's instance copied (lambdaInstance), where it has one.
 public:
-  // The copy's lambdas keep the closures (and generic lambdas their template parameters) of the
-  // nodes copied: a private copy of an instantiation made for re-typing it in place, or the copy
-  // of a function that is no template typed for its `auto` return; its lambdas are the same types
-  // as the nodes copied.
+  // The copy keeps the types that the code declares, which are those of the nodes copied: its lambdas' closures (and generic
+  // lambdas' template parameters), its classes and enumerations, those in its lambdas' bodies too. A private copy of an
+  // instantiation, made for re-typing it in place; that of a function that is no template, typed before the walk of its file
+  // reaches it (for its `auto` return, or for a constant that calls it); that of a typed copy of an initializer, for its check.
+  // Each belongs to what it is written in as before, and other threads may read it: nothing here writes to it, and the copy's
+  // walk leaves what a class or an enumeration declares to the one that types it where it is written (Walker::localTypesKept).
   bool keepClosures = false;
   // The copy keeps what the walk that typed the nodes copied wrote into them (each expression's type and a declaration's,
   // the calls' template arguments and the instance whose function a call chose, the operators and range functions chosen,
   // `if constexpr` and `when` decided), so that it is typed without a walk of its own: a private copy of an instantiation's
   // typed body (GlobalScope::privateInstance). Not the type of a declaration in a `for constexpr` body, which each element's
-  // walk gives it. It cannot where the nodes hold what that walk made of its own: a local class or enum (the copy's is a
-  // type of its own), a tuple-like binding's hidden variables, a call's arguments arranged by type (DefaultArgumentExpr,
-  // PackElementExpr), which only the copy's own walk makes again (function gives such a copy up).
+  // walk gives it. It cannot where the nodes hold what that walk made of its own: a tuple-like binding's hidden variables, a
+  // call's arguments arranged by type (DefaultArgumentExpr, PackElementExpr), which only the copy's own walk makes again
+  // (function gives such a copy up).
   bool keepTypes = false;
   // Every block the copy allocated, in order (node: a node, else a span's elements; inElementBody: in a `for constexpr`
   // body), for KPP_CHECK_PRIVATE_COPY: two copies of the same nodes allocate theirs in the same order.
@@ -132,10 +160,6 @@ private:
   int elementBodyDepth = 0; // copying a `for constexpr` body
   Arena& arena;
   std::unordered_map<Decl*, Decl*> decls; // declaration inside the copied part -> its copy
-  // The functions and classes copied, by their kind and token, for rehomeKeptClosure (made when it is first needed; null
-  // where two share a key).
-  std::unordered_map<uint64_t, Decl*> copiedAt;
-  bool copiedAtMade = false;
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs
   const Decl* root = nullptr;             // the function being copied
   const Decl* bodiless = nullptr;         // it too, where its body is left out (declaration)

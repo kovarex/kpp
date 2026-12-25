@@ -414,15 +414,14 @@
   bool constNamesPack(Expr* e, const TypeContext& ctx);
   // Whether a pattern chooses a function by its arguments' types (a call, a functional cast, a brace list; an operator, where
   // an element is of a class or an enumeration: operators) or holds what a walk decided of them (a requires-expression, the
-  // noexcept operator), which its node holds for one element alone: constExpand types it
-  // for each (constPatternFor). Not one with a lambda, whose copy would be a closure type of its own.
+  // noexcept operator, a lambda's body), which its node holds for one element alone: constExpand types it for each (constPatternFor).
   static bool constChoosesPerElement(Expr* pattern, bool operators);
   // Whether a template argument the caller has in effect (param: its parameter) stays for a call of f: only one f or
   // what encloses f declares (`alt(rest...)` from `handOn<Ts...>`: handOn's Ts is no pack of alt's body, and counted
   // as one the expansion had two lengths).
   static bool constCallerArgumentStays(const Decl* param, const FunctionDecl* f);
   // pattern typed for element k of elementPacks (ctx.subst binding them whole), with runLocals in scope, as the code
-  // generator retypes it: a copy, the template's nodes untouched. pattern itself when the copy is not typed.
+  // generator retypes it: a copy, the template's nodes untouched. pattern itself when the copy is not typed, null for one with a lambda.
   Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k);
 
   // The types of what the arguments of a call initialize, one for each argument, a pack's elements too, where the function is known
@@ -765,17 +764,6 @@
   const Ty* constResultType(FunctionDecl* f, const Subst& subst);
   // f's result type as it is written, a conversion function's (`operator i8() const`) the one its name gives; null: none.
   const Ty* constWrittenResult(FunctionDecl* f, const TypeContext& ctx, int depth);
-  // The copy that a run of f runs, where what it returns can be of a class that f's body declares (plainCopyOf): f's result is
-  // deduced. Null: none.
-  const PlainCopy* constPlainCopy(const FunctionDecl* f, const FunctionDecl* ran);
-  // A value that the copy's run made, of the function's own classes. made: the arrays made so far, each by the one it was made of (two
-  // pointers into one array point into one).
-  ConstValue constOfOriginals(const ConstValue& v, const PlainCopy& plain, std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>>& made);
-  ConstValue constOfOriginals(const ConstValue& v, const PlainCopy& plain)
-  {
-    std::unordered_map<const void*, std::shared_ptr<const std::vector<ConstValue>>> made;
-    return constOfOriginals(v, plain, made);
-  }
   // An operator function called (constCallOn), and in result what its call is: a value (`T operator+(T, T)`), or an lvalue or
   // an xvalue and where the reference it returns refers to, which is not always the left operand (`T& operator+=(T& a, T b)`);
   // no place where the run holds none.
@@ -968,6 +956,9 @@
   // A field's value where no initializer of the object's names it: its default member
   // initializer, under the class's arguments, else empty.
   std::optional<ConstValue> constFieldDefault(const ConstClassLayout& layout, size_t i, bool zero, int depth);
+  // What the initializer of f, a data member of layout's class, names without a scope: the class's template parameters, and of
+  // a class that a function's body declares what the function declares around it, its template parameters too.
+  LocalStack constFieldNames(const ConstClassLayout& layout, VariableDecl* f);
   // The same with `this` the object being made at self, whose parts made before it a default
   // member initializer reads (`int b = a + 1;`); one not made yet is unset, no constant.
   std::optional<ConstValue> constFieldDefaultOn(const ConstClassLayout& layout, size_t i, bool zero, const ConstPlace& self, int depth);
@@ -1491,9 +1482,9 @@
   // through: the function type of the pointer that c calls it by (constCallThrough), which chose a generic lambda's instance.
   std::optional<ConstValue> constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at = nullptr,
                                              std::optional<ConstPlace>* returnPlace = nullptr, const Ty* through = nullptr);
-  // For lambda l, which no walk has typed: the lambda of closure type type in a typed copy of its function that keeps its
-  // closures (InstanceCopier::keepClosures, whose copy is then the closure's parent: rehomeKeptClosure), the one that
-  // made a closure of that type. Null for none.
+  // For lambda l, which no walk has typed: the lambda of closure type type in the typed copy of its function that a constant
+  // runs, which keeps its closures (constInstanceBody, InstanceCopier::keepClosures): the one that made a closure of that type.
+  // Null for none.
   LambdaExpr* constTypedCopyOf(LambdaExpr* l, const Ty* type);
 
   // A function pointer's call (`f(v)` with f a parameter holding `&twice`, `ops[0](5)`): the

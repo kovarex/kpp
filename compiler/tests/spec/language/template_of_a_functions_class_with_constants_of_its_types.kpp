@@ -1,0 +1,29 @@
+// spec: [temp.param] 4, [basic.lookup.unqual] 1: the type of a constant parameter is looked up where the template is written, in a class that a function declares and in a lambda too: the function's own enumeration, alias or class before what the program declares by that name, and the class's own members
+// factorio: none; until 2026-12-24 an argument for such a parameter was refused, as one for a type
+template<typename T> concept Kind = sizeof(T) > 100;
+using Size = u8;
+
+i32 main()
+{
+  enum class Kind : u8 { A, B };
+  using Size = i32;
+  struct Local
+  {
+    enum class Own : u8 { C, D };
+    template<Kind K> static i32 of() { return i32(K) + 1; }
+    template<Size N> static i32 size() { return N + i32(sizeof(N)); }
+    template<Own O> static i32 own() { return i32(O) + 1; }
+    template<Size N> struct In { i32 n = N; };
+    template<Size N> static constexpr i32 twice = N * 2;
+    template<Kind K> using Wide = std::Conditional<K == Kind::B, i64, i8>;
+    template<Kind K, Own O = Own::D> i32 both() const { return i32(K) * 10 + i32(O); }
+  };
+  constexpr i32 twice = Local::twice<300>;
+  std::println(Local::of<Kind::B>(), " ", Local::size<300>(), " ", Local::own<Local::Own::D>());
+  std::println(Local::In<300>().n, " ", twice);
+  std::println(sizeof(Local::Wide<Kind::A>), " ", sizeof(Local::Wide<Kind::B>), " ", Local().both<Kind::B>());
+  auto kind = []<Kind K>() { return i32(K) + 5; };
+  auto length = []<Size N>(i32 (&a)[N]) { return N * 100 + a[0]; };
+  i32 three[3] = {1, 2, 3};
+  std::println(kind.operator()<Kind::B>(), " ", length(three));
+}

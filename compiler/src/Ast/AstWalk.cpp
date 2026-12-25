@@ -467,6 +467,20 @@ namespace
           decl(c->closure);
           expr(c->noexceptCondition);
           expr(c->requiresClause);
+          for (const LambdaExpr::ElementCopy* each = c->elementCopies; each; each = each->next)
+            if (each->lambda->body != c->body) // (c has one's)
+            {
+              decls(each->lambda->params);
+              type(each->lambda->returnType);
+              for (const LambdaCapture& cap : each->lambda->captures)
+              {
+                decl(cap.decl);
+                expr(cap.init);
+              }
+              stmt(each->lambda->body);
+              expr(each->lambda->noexceptCondition);
+              expr(each->lambda->requiresClause);
+            }
           break;
         }
         case NodeKind::BraceInitExpr:
@@ -571,13 +585,37 @@ void forEachDefinitionNode(const FunctionDecl* f, const std::function<void(Node*
   }
 }
 
+bool isConstantLocal(const VariableDecl* v)
+{
+  return v->parent && v->parent->kind == NodeKind::FunctionDecl && !(v->flags & (DF_Static | DF_ThreadLocal | DF_Extern | DF_Typedef)) &&
+         ((v->flags & DF_Constexpr) || (v->type && v->type->kind == NodeKind::ConstType));
+}
+
+bool isParameterPack(const Decl* d)
+{
+  if (d && d->kind == NodeKind::VariableDecl)
+  {
+    const Expr* init = static_cast<const VariableDecl*>(d)->init;
+    auto* u = init && init->kind == NodeKind::UnaryExpr ? static_cast<const UnaryExpr*>(init) : nullptr;
+    return u && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
+  }
+  return d && d->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(d)->isPack;
+}
+
 void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
 {
   std::unordered_set<uint32_t> own;
+  // (what initializes a lambda's captures is in no scope of the lambda's, [expr.prim.lambda.capture] 6. Until 2026-12-25 the pack in
+  // `([v = v] { return use(v); }() + ...)` was taken for the captured variable: "a fold expression that expands no parameter pack".)
+  std::unordered_set<const Node*> initializers;
   if (pattern->kind == NodeKind::LambdaExpr)
     for (const LambdaCapture& capture : static_cast<LambdaExpr*>(pattern)->captures)
       if (capture.init)
+      {
         own.insert(capture.symbol);
+        initializers.insert(capture.init);
+        forEachPatternName(capture.init, each);
+      }
   std::vector<Node*> names;
   forEachNodeExcept(pattern, [&](Node* n)
   {
@@ -585,10 +623,12 @@ void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
       own.insert(static_cast<ParamDecl*>(n)->name);
     else if (n->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(n)->name.empty())
       own.insert(static_cast<VariableDecl*>(n)->name.last().symbol);
-    else if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType)
+    else if ((n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType) && !initializers.count(n))
       names.push_back(n);
-  }, [](Node* n)
+  }, [&](Node* n)
   {
+    if (initializers.count(n))
+      return true;
     switch (n->kind)
     {
       case NodeKind::PackType: case NodeKind::FoldExpr: return true;
@@ -613,8 +653,13 @@ void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
 PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
 {
   PackNames names;
-  auto isPack = [d](Node* n) { return n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved == d; };
-  forEachPatternName(lambda, [&](Node* n) { names.alone += isPack(n); });
+  // (`sizeof(v)`: the parser reads the name as a type's)
+  auto isPack = [d](Node* n)
+  {
+    return (n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved == d) ||
+           (n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->resolved == d);
+  };
+  forEachPatternName(lambda->body, [&](Node* n) { names.alone += isPack(n); });
   forEachNodeExcept(lambda->body, [&](Node* n) { names.all += isPack(n); },
                     [](Node* n) { return n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack; });
   return names;
@@ -986,4 +1031,7 @@ void remapNodeTokens(Node* n, const std::function<uint32_t(uint32_t)>& remap)
   // edit added, kpp/server_moved_lines_keep_closing_brace_lines)
   else if (n->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(n)->endToken)
     static_cast<BlockStmt*>(n)->endToken = remap(static_cast<BlockStmt*>(n)->endToken);
+  // (the function of a lambda, which stands where the lambda does and which no walk comes to)
+  else if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+    static_cast<LambdaExpr*>(n)->ownFunction->token = n->token;
 }

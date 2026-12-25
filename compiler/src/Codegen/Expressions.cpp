@@ -711,9 +711,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             classTy = canonicalClass(currentClassTy, e);
           // `Expression::computeConstant` with Expression deriving from the class template
           // instance that declares it (ComplexExpressionWithOperation<QuickMultioctaveNoise, 2,
-          // 10>): that instance's member, with its arguments.
+          // 10>): that instance's member, with its arguments. So is one of a base that a template's code declares beside its class,
+          // whose arguments are the code's. (Until 2026-12-25 named after the class: a second function, with static locals of its
+          // own, beside the one that `Local::next()` calls.)
           if (classTy)
-            if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e); declaring && !declaring->args.empty())
+            if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e);
+                declaring && (!declaring->args.empty() || !global.classArgsOf(declaring).empty()))
               classTy = declaring;
           if (!classTy)
             unsupported(e, "taking the address of a member of an unknown instantiation");
@@ -1257,14 +1260,17 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           for (auto& [p, t] : currentArgs->pairs)
             if (p == param && t && t->kind == TyKind::Pack)
               return {std::to_string(t->args.size()), types.sizeType()}; // `sizeof...(Args)` of a template pack
-        if (param && !packLocals.count(param) && param->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(param)->isPack)
+        if (isParameterPack(param) && !packLocals.count(param))
         {
-          // A pack of the function a lambda is written in, which the lambda captures nothing of
-          // (`sizeof...(ts)` names no element): as many as the instantiation's walk typed it with.
+          // A pack of the function or of a lambda around the lambda being emitted, which captures nothing of it (`sizeof...(ts)`
+          // names no element), or the one element that it is made for in a pattern (`([&] { use(ts, sizeof...(ts)); }(), ...)`: until
+          // 2026-12-25 an error): as many as the instantiation's walk typed it with.
           const Ty* pack = param->cachedType.load(std::memory_order_acquire);
           if (!pack || pack->kind != TyKind::Pack)
             pack = global.typeOfDecl(param);
-          if (pack && pack->kind == TyKind::Pack)
+          if (!pack || pack->kind != TyKind::Pack)
+            pack = param->kind == NodeKind::ParamDecl ? declType(param) : withCurrentArgs(static_cast<VariableDecl*>(param)->init->ty);
+          if (pack = types.unqualified(pack); pack && pack->kind == TyKind::Pack)
             return {std::to_string(pack->args.size()), types.sizeType()};
         }
         if (!param || !packLocals.count(param))

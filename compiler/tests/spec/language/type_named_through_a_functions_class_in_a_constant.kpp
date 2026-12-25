@@ -1,0 +1,100 @@
+// spec: [basic.lookup.qual] 1, [class.local] 1: in a constant, the name before a `::` is what the code around it declares: `sizeof(Local::Cell)` in a lambda or a static member function that the constant calls, where a function's class, alias or enumeration has the name of one of the program's
+// factorio: none; a guard: until 2026-12-24 the program's class of that name, silently (8 for 1), in the constant alone: the same call at run time was right
+struct Local
+{
+  using Cell = i64;
+  struct Inner { char bytes[100]; };
+
+  static constexpr i32 NUMBER = 77;
+  i64 value = 0;
+};
+
+struct Wide { using Cell = i64; };
+struct Small { using Cell = i8; };
+
+constexpr i32 ofTheFunction()
+{
+  struct Local { using Cell = i8; };
+  return i32(sizeof(Local::Cell));
+}
+
+constexpr i32 ofAnAlias()
+{
+  using Wide = Small;
+  return i32(sizeof(Wide::Cell));
+}
+
+constexpr i32 ofAnAliasInABlock()
+{
+  if (sizeof(Wide::Cell) == 8)
+  {
+    using Wide = Small;
+    return i32(sizeof(Wide::Cell));
+  }
+  return 0;
+}
+
+constexpr i32 ofAnAliasInALambda() { return [] { using Wide = Small; return i32(sizeof(Wide::Cell)); }(); }
+
+constexpr i32 ofAnAliasAroundALambda()
+{
+  using Wide = Small;
+  return [] { return i32(sizeof(Wide::Cell)); }();
+}
+
+constexpr i32 inAMemberFunction()
+{
+  using Wide = Small;
+  struct Local { using Cell = i8; };
+  struct User
+  {
+    constexpr i32 local() const { return i32(sizeof(Local::Cell)); }
+    constexpr i32 wide() const { return i32(sizeof(Wide::Cell)); }
+  };
+  return User().local() * 10 + User().wide();
+}
+
+template<typename T>
+constexpr i32 ofAnInstance()
+{
+  struct Local { using Cell = T; };
+  struct User { static constexpr i32 size() { return i32(sizeof(Local::Cell)); } };
+  constexpr i32 there = User::size();
+  return there * 10 + [] { return i32(sizeof(Local::Cell)); }();
+}
+
+i32 main()
+{
+  struct Local
+  {
+    using Cell = i8;
+    struct Inner { char bytes[9]; };
+
+    static constexpr i32 NUMBER = 7;
+    i8 value = 0;
+  };
+  struct User
+  {
+    static constexpr i32 cell() { return i32(sizeof(Local::Cell)); }
+    static constexpr i32 inner() { return i32(sizeof(Local::Inner)); }
+    static constexpr i32 cast() { return i32(Local::Cell(300)); }
+  };
+  constexpr auto cell = [] { return i32(sizeof(Local::Cell)); };
+  constexpr auto inner = [] { return i32(sizeof(Local::Inner)); };
+  constexpr auto object = [] { Local::Inner here; return i32(sizeof(here)); };
+  constexpr auto cast = [] { return i32(Local::Cell(300)); };
+  constexpr auto value = [] { return i32(sizeof(Local::value)); };
+  constexpr auto number = [] { return Local::NUMBER + 0; };
+  constexpr i32 a = cell(), b = inner(), c = object(), d = cast(), e = value(), f = number();
+  constexpr i32 g = User::cell(), h = User::inner(), i = User::cast();
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " | ", g, " ", h, " ", i);
+  std::println(cell(), " ", inner(), " ", object(), " ", cast(), " ", value(), " ", number(), " | ",
+               User::cell(), " ", User::inner(), " ", User::cast());
+  constexpr i32 j = ofTheFunction(), k = ofAnAlias(), l = ofAnAliasInABlock();
+  constexpr i32 m = ofAnAliasInALambda(), n = ofAnAliasAroundALambda(), o = inAMemberFunction();
+  constexpr i32 p = ofAnInstance<i8>(), q = ofAnInstance<i32>();
+  std::println(j, " ", k, " ", l, " | ", m, " ", n, " ", o, " | ", p, " ", q);
+  std::println(ofTheFunction(), " ", ofAnAlias(), " ", ofAnAliasInABlock(), " | ",
+               ofAnAliasInALambda(), " ", ofAnAliasAroundALambda(), " ", inAMemberFunction(), " | ",
+               ofAnInstance<i8>(), " ", ofAnInstance<i32>());
+}

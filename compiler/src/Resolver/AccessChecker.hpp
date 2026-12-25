@@ -77,6 +77,9 @@
   bool anotherInstance(const Ty* named, const Ty* self, const FunctionDecl* fn);
   // The arguments that f, an instance's copy, was made with: null for any other function.
   const Subst* argumentsOfCopy(const FunctionDecl* f);
+  // Those recorded for d (recordInstanceSubst): a function's copy, or a class, an enumeration or a constant that the copy of a `for
+  // constexpr` body for one element declares (copyElementBodies). Null for none.
+  const Subst* recordedArguments(const Decl* d);
   // The arguments that ownerType, an instance of class owner, gives its template's parameters: none where it is no instance of it.
   Subst friendSubst(Decl* owner, const Ty* ownerType);
   // The name of friend declaration m as its lookup takes it: a suite's helper is named through `Suite` and the suite's name (design.md

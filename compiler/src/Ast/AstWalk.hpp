@@ -25,6 +25,12 @@ void forEachDefinitionNode(const FunctionDecl* f, const std::function<void(Node*
 // body, a try's); false, path as it was, when target is not among them (in a lambda).
 bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth = 0);
 
+// Whether d is a parameter pack: a function's, or one that a lambda's capture holds by an initializer (`[...w = v]`).
+bool isParameterPack(const Decl* d);
+
+// Whether v is a local variable that its declaration makes const: its value may be a constant, which code outside its function reads.
+bool isConstantLocal(const VariableDecl* v);
+
 // The names (NameExpr, NamedType) that a lambda, a requires-expression or any other expression or type has as the pattern it
 // is, or as a part of the one it is written in (`([&] { use<Ts>(args); }(), ...)`, `(requires(Ts x) { x.f(); } && ...)`,
 // `(typeid(Ts), ...)`): of a lambda those of its parameters, initializers and body, but for what the pattern declares itself

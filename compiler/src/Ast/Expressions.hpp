@@ -1,11 +1,22 @@
 #pragma once
 // The syntax tree's expression nodes (Ast.hpp includes it, after Node.hpp).
-#include "Node.hpp"
+#include "Types.hpp"
 
 // --- Expressions ---
 
 struct Expr : Node { const Ty* ty = nullptr; }; // ty: filled by the type checker.
 struct NameExpr : Expr { QualifiedName name; Decl* resolved = nullptr; };
+// The type that n names, a type's name written where an expression may be (`Item()`, `members(Item)`): where n stands and what
+// a walk found there, by which a class that a function declares is found from a context without the function's locals.
+inline NamedType typeNamedBy(const NameExpr* n)
+{
+  NamedType named{};
+  named.kind = NodeKind::NamedType;
+  named.token = n->token;
+  named.name = n->name;
+  named.resolved = n->resolved;
+  return named;
+}
 // keyword for true/false/nullptr; file: the one it was parsed from, whose tokens spell it (an
 // expression may be evaluated in another file's context: a default argument, a template's)
 struct LiteralExpr : Expr { TokenKind literalKind; Kw keyword; ParsedFile* file = nullptr; };
@@ -164,16 +175,49 @@ struct LambdaExpr : Expr
   bool isNoexcept = false;    // `noexcept`, `noexcept(cond)`: its call operator's (FunctionDecl::noexceptCondition)
   Expr* noexceptCondition = nullptr;
   Expr* requiresClause = nullptr; // its call operator's constraint, the clause after the template parameters and the one after the parameters
-  // One written outside any function (a global's or a static member's initializer, a data member's default, a default
-  // argument): the function its body's declarations and its init-captures belong to (a FunctionDecl the parser makes,
-  // standing for its call operator: its name the closure's, its parameters and body the lambda's, in no scope), as those
-  // of a lambda written in a function belong to that function. Null for any other.
+  // One that no function is around but for a class's of its own (a global's or a static member's initializer, a data member's
+  // default, a base clause, an array's bound, a default argument): the function its body's declarations and its init-captures
+  // belong to (a FunctionDecl the parser makes, standing for its call operator: its name the closure's, its parameters and body
+  // the lambda's, in no scope), as those of a lambda written in a function belong to that function. Null for any other.
   Decl* ownFunction = nullptr;
-  // A generic one whose body, or a generic lambda in it, declares a class or an enumeration: the function they are declared in,
-  // which stands for the call operator (a FunctionDecl the parser makes in the function around: its name the closure's, its
-  // template parameters, parameters and body the lambda's, in no scope). Each instance's copy has its own, so that its
-  // classes are types of its own, which see its arguments (InstanceCopier::lambdaInstance, Impl::indexLambdaInstance). Null for any other.
-  Decl* bodyFunction = nullptr;
+  // A copy of a generic lambda for one instance of its call operator whose code declares a class or an enumeration, and each lambda
+  // written in such a copy: the function that stands for that instance (GlobalScope::Impl::indexLambdaCopy), which what the copy
+  // declares belongs to, so that its names find the copy's classes. Null for any other.
+  Decl* instanceFunction = nullptr;
+  // One in the pattern of a pack expansion or of a fold whose code declares a class or an enumeration, or that is generic or holds
+  // a generic lambda, whose call operator's instances are typed and emitted apart from the pattern: a copy for each element, by the
+  // mark that tells its closure type from the others' (Walker::closureMark, Ty::value), the first (of mark 0) the lambda as it is
+  // written, which the others are made of. The walk of the pattern for an element gives this one that copy's parameters, return
+  // type, body and captures (GlobalScope::Impl::takeElementCopy): what it declares is the element's own, as its closure is. Null for
+  // any other. (Read by the threads that type or emit what is given such a closure while the walk adds the copies of later elements.)
+  struct ElementCopy
+  {
+    int64_t mark = 0;
+    LambdaExpr* lambda = nullptr;
+    std::atomic<ElementCopy*> next{nullptr};
+  };
+  ElementCopy* elementCopies = nullptr;
+
+  // The lambda that a closure type of the mark is of: the copy of that element where each has its own, else this one.
+  LambdaExpr* ofElement(int64_t mark)
+  {
+    for (const ElementCopy* each = elementCopies; each; each = each->next.load(std::memory_order_acquire))
+      if (each->mark == mark)
+        return each->lambda;
+    return this;
+  }
+
+  // The parameters, return type, conditions, body and captures of a copy of this lambda, and what they belong to.
+  void takeCode(const LambdaExpr& copy)
+  {
+    params = copy.params;
+    captures = copy.captures;
+    body = copy.body;
+    returnType = copy.returnType;
+    noexceptCondition = copy.noexceptCondition;
+    requiresClause = copy.requiresClause;
+    instanceFunction = copy.instanceFunction;
+  }
 };
 // designators: the member named per argument (`.x = 1`), UINT32_MAX for none; empty when no argument has one.
 // indexes: in the C the converter reads, the element's index per argument (C's `[N] = value`), null for none; empty when

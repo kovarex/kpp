@@ -4708,41 +4708,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return true;
     return false;
   };
-  // A function emitted from a private copy (Emitter::emitFunction: re-typed per element of a `for constexpr` or a pack expansion)
-  // whose body declares a class or an enumeration was typed by a walk of its own, which made those types the copy's: emitted
-  // again, the function is copied anew, and the new copy's types are new ones. The old copy's go as a replaced body's do (their
-  // names and layouts, what was made of them), else they keep their IR names and the new ones are named beside them (the
-  // name a build from scratch gives, with `.2` after it). Until 2026-12-13 main, with a `for constexpr` and a local struct,
-  // emitted again as it read a struct whose member an edit made an i64, named its local struct so (--verify-incremental: "what
-  // it wrote differs"; spec kpp/server_local_struct_of_a_function_emitted_from_a_private_copy_keeps_its_name).
-  // An owner the passes below add is asked for before the dropped types go.
-  auto declaresTypes = [](const FunctionDecl* copy)
-  {
-    bool found = false;
-    forEachDefinitionNode(copy, [&](Node* n)
-    {
-      found = found || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
-    });
-    return found;
-  };
   bool oldCopies = false;
-  for (const std::string& name : owners.names)
-    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end())
-    {
-      if (declaresTypes(copy->second))
-      {
-        goneBodies.insert(copy->second);
-        oldCopies = true;
-      }
-      sh.privateCopies.erase(copy);
-    }
   // The local classes of an overload whose place another one takes (takenOver), or of its last emission, which failed, go too:
   // whatever named it asks for the other one now, and one emitted anew after a later edit is a new copy, whose classes are new.
   if (!takenOver.empty())
   {
     auto typesOf = [&](const Instantiation& i)
     {
-      if (const FunctionDecl* body = e.global.madeInstanceBody({i.f, i.args, i.classTy}); body && declaresTypes(body))
+      if (const FunctionDecl* body = e.global.madeInstanceBody({i.f, i.args, i.classTy}); body && body->declaresTypes)
       {
         goneBodies.insert(body);
         oldCopies = true;
@@ -6082,16 +6055,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
   // made again is named by kept code is asked once the modules are assembled (below).
   std::vector<std::string> goneHelpers;
-  // (an owner the passes above added whose private copy declares types: the passes, which drop what was made of an old copy's
-  // types, ran before it was an owner: codegen in full)
-  for (const std::string& name : owners.names)
-    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end() && declaresTypes(copy->second))
-    {
-      out.declined = "the function " + name + ", emitted again from a private copy that declares types of its own";
-      return out;
-    }
-  for (const std::string& name : owners.names)
-    sh.privateCopies.erase(name);
   std::unordered_set<const Ty*> droppedTypes;
   // The layouts that go with them (goneKeys, below), those of the changed layouts' among them (droppedKeys): not laid out again
   // where a changed layout's are, nor their tables made again. One that held a changed layout (a local class of an instance
@@ -6470,11 +6433,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const auto& [name, object] : sh.variableObjects)
       if (std::any_of(object.named.begin(), object.named.end(), [&](const Ty* t) { return gone(t); }) && !builtAtStartup(name))
         goneGlobals.push_back(name);
-    // (and a static member of a class that a replaced body declares: `struct Sizes { static constexpr i32 all[] = {1, 2}; };`)
+    // (and a static member of a class that a replaced body declares: `struct Sizes { static constexpr i32 all[] = {1, 2}; };`, and
+    // a constant that it declares and a lambda in it reads without capturing it, Emitter::localName: until 2026-12-25 one edited had
+    // the whole program generated again, and one that a line was added above kept its line for a debugger)
     std::vector<const Decl*> goneMembers;
     for (const auto& [decl, name] : sh.globals)
-      if (decl->parent && decl->parent->kind == NodeKind::ClassDecl && goneDecl(decl) && !builtAtStartup(name) &&
-          !keptGlobal(sh, name).definition.empty())
+      if (decl->parent && (decl->parent->kind == NodeKind::ClassDecl || Emitter::isAutomaticLocal(decl)) && goneDecl(decl) &&
+          !builtAtStartup(name) && !keptGlobal(sh, name).definition.empty())
       {
         goneMembers.push_back(decl);
         goneGlobals.push_back(name);
@@ -8890,9 +8855,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         e.debugGlobal(name, def, t); // (one whose line changed is noted: Shared::debugGlobalsRemade, below)
     };
     auto moved = [&](const VariableDecl* def) { return def && movedFiles.count(def->file) != 0; };
+    // (a function's constant is where the declaration stands that its data was made from last: one of an instance's old copy, which has
+    // its name, is at the line it had)
+    auto replacedByAnother = [&](const Decl* d, const std::string& name)
+    {
+      const auto constant = Emitter::isAutomaticLocal(d) ? sh.constantGlobals.find(name) : sh.constantGlobals.end();
+      return constant != sh.constantGlobals.end() && constant->second.v != d;
+    };
     for (auto* entry : entriesWhere(sh.globals, [&](auto& global)
          {
-           return global.first->kind == NodeKind::VariableDecl && moved(e.variableDefinition(static_cast<VariableDecl*>(global.first)));
+           return global.first->kind == NodeKind::VariableDecl && moved(e.variableDefinition(static_cast<VariableDecl*>(global.first))) &&
+                  !replacedByAnother(global.first, global.second);
          }))
       lineAgain(entry->second, e.variableDefinition(static_cast<VariableDecl*>(entry->first)), e.global.typeOfDecl(entry->first));
     for (auto& [name, member] : sh.instanceGlobalMembers)

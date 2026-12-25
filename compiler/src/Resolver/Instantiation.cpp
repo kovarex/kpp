@@ -186,6 +186,7 @@ auto GlobalScope::Impl::typeAmongItsOwn(Decl* d, const TypeContext& ctx, const S
   LocalStack own(e);
   own.enumeratorValuesOf = e->ownScope;
   TypeContext at = enumeratorsContext(e, own);
+  pushEnumeratorsBefore(e, written, own);
   at.subst = named;
   const Decl* code = ctx.locals->code;
   const bool later = code && code->kind == NodeKind::EnumeratorDecl && code->parent == e && written->token >= code->token;
@@ -727,6 +728,10 @@ auto GlobalScope::Impl::sizeofOperandType(Decl* d, const NamedType* named, const
                                 subst == ctx.subst || subst == substOf(d, ctx) ? nullptr : subst);
   if (const Ty* among = typeAmongItsOwn(d, ctx, subst, depth))
     return among;
+  // (a pack that a lambda holds by an initializer, `[...w = v]`: in a pattern the element that the locals bind it to)
+  if (d->kind == NodeKind::VariableDecl && isParameterPack(d))
+    if (const Ty* element = ctx.locals ? ctx.locals->deducedTypeOf(d) : nullptr)
+      return element;
   const Ty* t = declaredTypeOf(d, subst, depth);
   if (t && containsAuto(t))
   {
@@ -823,8 +828,7 @@ auto GlobalScope::Impl::valueParamType(Span<Decl*> params, size_t at, Span<const
     own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
     s.pairs.push_back({params[k], args[k]});
   }
-  TypeContext vctx = contextOf(p, own, s.pairs.empty() ? nullptr : &s);
-  return types.unqualified(convertType(p->valueType, vctx, depth + 1));
+  return types.unqualified(typeOfConstantParam(p, own, s.pairs.empty() ? nullptr : &s, depth));
 }
 
 auto GlobalScope::Impl::valueParamTypeIn(Span<Decl*> params, size_t at, const Subst& s, int depth) -> const Ty*
@@ -833,8 +837,15 @@ auto GlobalScope::Impl::valueParamTypeIn(Span<Decl*> params, size_t at, const Su
   LocalStack own(p); // (the parameters before it, as normalizeValueArgs has them)
   for (size_t k = 0; k < at; ++k)
     own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
-  TypeContext vctx = contextOf(p, own, &s);
-  return types.unqualified(convertType(p->valueType, vctx, depth + 1));
+  return types.unqualified(typeOfConstantParam(p, own, &s, depth));
+}
+
+auto GlobalScope::Impl::typeOfConstantParam(TemplateParamDecl* p, LocalStack& names, const Subst* s, int depth) -> const Ty*
+{
+  const bool inFunction = declaredInFunction(p);
+  const Subst withInstance = inFunction ? withInstanceSubst(p, s) : Subst{};
+  const TypeContext context = contextOf(p, names, inFunction ? &withInstance : s);
+  return convertType(p->valueType, context, depth + 1);
 }
 
 auto GlobalScope::Impl::valueNarrowing(const Ty* a, const Ty* of) -> std::string
@@ -1299,6 +1310,12 @@ auto GlobalScope::Impl::constantParamType(Decl* param, const Subst* earlier, con
     for (const Subst::Pair& q : earlier->pairs)
       if (q.param && q.param->kind == NodeKind::TemplateParamDecl)
         own.push(static_cast<TemplateParamDecl*>(q.param)->name, q.param);
+  if (declaredInFunction(p))
+  {
+    if (names)
+      own = *names;
+    return typeOfConstantParam(p, own, earlier, depth);
+  }
   TypeContext pctx{lexicalScopeOf(param), names ? names : &own, earlier, param->file ? param->file->tokens : nullptr,
                    param->file ? param->file->text : std::string_view()};
   return convertType(p->valueType, pctx, depth + 1);
@@ -4338,6 +4355,22 @@ auto GlobalScope::Impl::classAroundCode(FunctionDecl* f) -> Scope*
   return cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum) ? cls : nullptr; // (a kpp enum's method: the enum's)
 }
 
+auto GlobalScope::Impl::classAroundInitializer(VariableDecl* v) -> Scope*
+{
+  if (v->name.parts.size() < 2 || (v->parent && v->parent->kind == NodeKind::FunctionDecl))
+    return nullptr;
+  // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
+  if (auto it = specializationMembers.find(v); it != specializationMembers.end())
+    return it->second;
+  QualifiedName qualifier = v->name;
+  qualifier.parts.count -= 1;
+  LocalStack params(v);
+  for (Decl* tp : v->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  Scope* cls = lookupQualified(qualifier, lexicalScopeOf(v), &params, 0).scope;
+  return cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum) ? cls : nullptr;
+}
+
 auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -> void
 {
   out.scope = lexicalScopeOf(d);
@@ -4346,26 +4379,16 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
   // below tells. So does what codegen and the interpreter look up again in it (a local's type, `sizeof(Box)`, an instance's
   // argument in a static member's initializer).
   out.params = LocalStack(d);
-  if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->name.parts.size() > 1 &&
-      !(d->parent && d->parent->kind == NodeKind::FunctionDecl))
-  {
-    // `const PositionFunction Belt::functions[2][2] = {...}` outside its class: the class scope,
-    // as C++ has it for what follows the name (the initializer's `AlignTo::Begin`).
-    auto* v = static_cast<VariableDecl*>(d);
-    QualifiedName qualifier = v->name;
-    qualifier.parts.count -= 1;
-    LocalStack params(v);
-    for (Decl* tp : v->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    Lookup l = lookupQualified(qualifier, out.scope, &params, 0);
-    if (auto it = specializationMembers.find(d); it != specializationMembers.end())
-      out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
-    else if (l.scope && l.scope->kind == ScopeKind::Class)
-      out.scope = l.scope;
-  }
+  // `const PositionFunction Belt::functions[2][2] = {...}` outside its class: the class scope,
+  // as C++ has it for what follows the name (the initializer's `AlignTo::Begin`).
+  if (d->kind == NodeKind::VariableDecl)
+    if (Scope* cls = classAroundInitializer(static_cast<VariableDecl*>(d)))
+      out.scope = cls;
   for (Decl* p = d; p; p = p->parent)
     if (p != d && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && p->ownScope)
       break; // a member of a class (one declared in a function body included): that class's scope
+    else if (p->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(p)->lambdaInstance)
+      continue; // (a generic lambda's instance: the function it is written in)
     else if (p->kind == NodeKind::FunctionDecl)
     {
       // `int Box::f(const Terminal t) const` outside its class: the class scope, as C++ has it,
@@ -4381,47 +4404,54 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
   std::vector<Decl*> chain;
   for (Decl* p = d; p; p = p->parent)
     chain.push_back(p);
-  for (size_t i = chain.size(); i-- > 0;)
-    for (Decl* tp : chain[i]->templateParams)
-      out.params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   // In a class of one element's copy of a `for constexpr` body: the loops' variables, which no scope has.
+  const Subst* loops = nullptr;
   if (std::any_of(chain.begin(), chain.end(), [](Decl* p) { return p->elementMark && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl); }))
-    if (const Subst* element = instanceSubstOf(d))
-      for (const Subst::Pair& p : element->pairs)
-        if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
-          out.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  // Inside function bodies (a member of a class declared in one, `RailWithDirection
-  // railWithDirection;` with `using RailWithDirection = ...;` before the class): the aliases,
-  // classes and enums the bodies declare before it, outermost first.
+    loops = instanceSubstOf(d);
   uint32_t element = elementMarkAround(d);
-  // (Or in a lambda of a constructor's initializers, whose declarations are the constructor's.)
-  // What a class of a body declares, d's own when d is one, comes before what the function around it does (as in
-  // pushEnclosingLocals). Until 2026-12-23 after it, silently: in `using Item = f64; struct Kept { using Item = i8; Item item; };`
-  // of a function the member was an f64.
+  // Outermost first: the template parameters of each declaration, and inside function bodies (a member of a class declared in
+  // one, `RailWithDirection railWithDirection;` with `using RailWithDirection = ...;` before the class) the aliases, classes
+  // and enums that the body declares before d, which the parameters of a template of such a class and the members of a class
+  // hide, d's own when d is one (as in pushEnclosingLocals). Until 2026-12-24 the body's came first: `using T = i64; struct
+  // Local { template<typename T> struct Inner { T v; }; };` had 8 bytes for each T, and with `struct Item { i64 v; };` in the
+  // body `struct Local { struct Item { i8 v; }; Item item; };` that Item, silently.
   bool inBody = false;
   for (size_t i = chain.size(); i-- > 0;)
-    if (chain[i]->kind == NodeKind::FunctionDecl && (i > 0 || at != UINT32_MAX))
+  {
+    for (Decl* tp : chain[i]->templateParams)
+      out.params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    if (chain[i]->kind != NodeKind::FunctionDecl)
     {
-      auto* f = static_cast<FunctionDecl*>(chain[i]);
-      const bool given = at != UINT32_MAX && (i == 0 || at > d->token) && (!f->endToken || at < f->endToken);
-      // (around a generic lambda's: up to its body, whose declarations are those of the lambda's copy, LambdaExpr::bodyFunction)
-      const uint32_t place = i > 0 && chain[i - 1]->kind == NodeKind::FunctionDecl ? chain[i - 1]->token : given ? at : d->token;
-      for (Decl* p : inBody ? f->params : Span<Decl*>{}) // (`i32 get(i32 Count)` of a class beside `enum { Count = 9 };`)
-        if (p && p->token < place)
-          pushNamesOf(p, out.params, false);
-      inBody = inBody || i > 0;
-      if (f->body && f->body->token < place)
-        collectVisibleLocalAliases(f->body, place, out.params, 0, element);
-      else
-        collectInitializerLambdaAliases(f, place, out.params, element);
+      if (inBody && (chain[i]->kind != NodeKind::EnumDecl || (i > 0 && chain[i - 1]->kind == NodeKind::FunctionDecl)))
+        out.params.enter(chain[i]);
+      continue;
     }
-    // (a lambda's template parameters, which its parameters' types name, hide what the function around it declares: until
-    // 2026-12-24 `using U = i64; auto f = []<typename U>(U x) { ... };` took an i64)
-    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(chain[i])->isClosure)
-      for (Decl* tp : chain[i]->templateParams)
-        out.params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && chain[i]->ownScope)
-      out.params.classFrames.push_back({out.params.mark(), chain[i]->ownScope});
+    if (i == 0 && at == UINT32_MAX)
+      break;
+    auto* f = static_cast<FunctionDecl*>(chain[i]);
+    const bool given = at != UINT32_MAX && (i == 0 || at > d->token) && (!f->endToken || at < f->endToken);
+    // (around a generic lambda's instance, up to the lambda: its body's declarations are the copy's, LambdaExpr::instanceFunction)
+    const uint32_t place = i > 0 && chain[i - 1]->kind == NodeKind::FunctionDecl ? chain[i - 1]->token : given ? at : d->token;
+    if (loops)
+      for (const Subst::Pair& p : loops->pairs)
+        if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
+          out.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+    loops = nullptr;
+    // (Its variables too. Until 2026-12-25 only those that hid a type or a constant declared around them: `struct Local { decltype(t) v; };`,
+    // measured by a constant above the function, before its walk, had the type of the program's t.)
+    if (f->lambda)
+      for (const LambdaCapture& capture : f->lambda->captures)
+        if (capture.decl)
+          pushNamesOf(capture.decl, out.params, true);
+    for (Decl* p : f->params)
+      if (p && p->token < place)
+        pushNamesOf(p, out.params, true);
+    inBody = inBody || i > 0;
+    if (f->body && f->body->token < place)
+      collectVisibleLocalAliases(f->body, place, out.params, 0, element, true);
+    else // (Or in a lambda of a constructor's initializers, whose declarations are the constructor's.)
+      collectInitializerLambdaAliases(f, place, out.params, element, true);
+  }
 }
 
 auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*/) -> const Ty*
@@ -4948,18 +4978,28 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // use above can call it. (Without it the use saw an unknown type until its file's walk
       // reached the declaration, by the walks' order.) So a class's static member too, a class template's from the copy for its
       // instance's arguments, whose closures are the ones that the instance's member holds (instanceInitializer): until 2026-12-24
-      // it had the closure type of a copy made for the question alone, "a closure initialised from another lambda's closure".
+      // it had the closure type of a copy made for the question alone, "a closure initialised from another lambda's closure". And a
+      // variable template's, for its own arguments (until 2026-12-25 the same error, or "a variable template whose type the checker
+      // could not tell").
       const bool staticMember = v->parent && v->parent->kind == NodeKind::ClassDecl && (v->flags & DF_Static);
       const bool ofNamespace = !v->parent || v->parent->kind == NodeKind::NamespaceDecl;
-      if (containsAuto(t) && v->init && v->templateParams.empty() && (ofNamespace || staticMember) && hasLambda(v->init))
+      if (containsAuto(t) && v->init && (ofNamespace || staticMember) && hasLambda(v->init))
       {
-        Span<Decl*> classParams = staticMember ? effectiveParams(v->parent) : Span<Decl*>{};
-        Subst ofClass; // (the class's arguments alone, the record's key)
-        for (Decl* p : classParams)
+        // (the class's parameters, or a variable template's own and then its classes', the innermost's first, as constVariableInstance has
+        // them: their arguments alone are the record's key)
+        std::vector<Decl*> params(v->templateParams.begin(), v->templateParams.end());
+        if (staticMember && params.empty())
+          for (Decl* p : effectiveParams(v->parent))
+            params.push_back(p);
+        else if (staticMember)
+          for (const Decl* cls = v->parent; cls && cls->kind == NodeKind::ClassDecl; cls = cls->parent)
+            params.insert(params.end(), cls->templateParams.begin(), cls->templateParams.end());
+        Subst own;
+        for (Decl* p : params)
           if (const Ty* a = subst ? subst->find(p) : nullptr)
-            ofClass.pairs.push_back({p, a});
-        if (ofClass.pairs.size() == classParams.size() && (!ofClass.empty() || !v->init->ty || !v->init->ty->isKnown()))
-          if (Expr* walked = constInitializerOf(v, ofClass.empty() ? nullptr : &ofClass);
+            own.pairs.push_back({p, a});
+        if (own.pairs.size() == params.size() && (!own.empty() || !v->init->ty || !v->init->ty->isKnown()))
+          if (Expr* walked = constInitializerOf(v, own.empty() ? nullptr : &own);
               walked && walked != v->init && walked->ty && walked->ty->isKnown() && !types.isDependent(walked->ty))
             if (const Ty* deduced = deduceVariable(v, t, walked->ty, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
               return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
@@ -4977,8 +5017,10 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // arguments asked for, whose own walk types it for its parameters: until 2026-12-24 `sizeof(GIVEN<i64>)` of `template<typename T>
       // constexpr auto GIVEN = T(8);` was no constant once that walk had come.)
       const bool forArguments = subst && !subst->empty() && v->init && v->init->ty && types.isDependent(v->init->ty);
-      if (containsAuto(t) && v->init && (!v->init->ty || !v->init->ty->isKnown() || forArguments) && v->init->kind != NodeKind::BraceInitExpr &&
-          (!subst || subst->empty() || !v->parent || v->parent->kind == NodeKind::NamespaceDecl) && !(v->parent && v->parent->kind == NodeKind::FunctionDecl) && !hasLambda(v->init))
+      // (A function's variable that its walk has not reached yet too: a class declared after it whose member is a `decltype(v)`.)
+      const bool ofFunction = v->parent && v->parent->kind == NodeKind::FunctionDecl;
+      if (containsAuto(t) && v->init && (!v->init->ty || (!ofFunction && !v->init->ty->isKnown()) || (!ofFunction && forArguments)) && v->init->kind != NodeKind::BraceInitExpr &&
+          (!subst || subst->empty() || !v->parent || v->parent->kind == NodeKind::NamespaceDecl) && !hasLambda(v->init))
       {
         // `const auto CONTEXT_FULL = (CONTEXT_CONTROL | ...);` naming `const auto` globals the
         // walk has not reached yet: theirs from their initializers now, in any order (no lambda
@@ -5401,21 +5443,35 @@ auto GlobalScope::Impl::hasLambda(Node* n, int depth) -> bool
         return true;
     return false;
   };
+  auto anywhereIn = [](Node* part) // (a type's bound, a template's argument, what a sizeof has)
+  {
+    bool lambda = false;
+    forEachNode(part, [&](Node* x) { lambda = lambda || x->kind == NodeKind::LambdaExpr; });
+    return lambda;
+  };
+  auto withArguments = [](const QualifiedName& name)
+  {
+    return std::any_of(name.parts.begin(), name.parts.end(), [](const NamePart& part) { return part.hasTemplateArgs; });
+  };
   switch (n->kind)
   {
     case NodeKind::LambdaExpr: return true;
-    case NodeKind::NameExpr: case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::SizeofExpr: return false;
+    case NodeKind::LiteralExpr: case NodeKind::ThisExpr: return false;
+    case NodeKind::NameExpr: return withArguments(static_cast<NameExpr*>(n)->name) && anywhereIn(n);
+    case NodeKind::SizeofExpr: return anywhereIn(n);
     case NodeKind::CallExpr: return hasLambda(static_cast<CallExpr*>(n)->callee, depth + 1) || any(static_cast<CallExpr*>(n)->args);
-    case NodeKind::MemberExpr: return hasLambda(static_cast<MemberExpr*>(n)->base, depth + 1);
+    case NodeKind::MemberExpr:
+      return withArguments(static_cast<MemberExpr*>(n)->member) ? anywhereIn(n) : hasLambda(static_cast<MemberExpr*>(n)->base, depth + 1);
     case NodeKind::IndexExpr: return hasLambda(static_cast<IndexExpr*>(n)->base, depth + 1) || any(static_cast<IndexExpr*>(n)->args);
     case NodeKind::UnaryExpr: return hasLambda(static_cast<UnaryExpr*>(n)->operand, depth + 1);
     case NodeKind::BinaryExpr: return hasLambda(static_cast<BinaryExpr*>(n)->lhs, depth + 1) || hasLambda(static_cast<BinaryExpr*>(n)->rhs, depth + 1);
     case NodeKind::ConditionalExpr:
       return hasLambda(static_cast<ConditionalExpr*>(n)->cond, depth + 1) || hasLambda(static_cast<ConditionalExpr*>(n)->then, depth + 1) ||
              hasLambda(static_cast<ConditionalExpr*>(n)->else_, depth + 1);
-    case NodeKind::CastExpr: return hasLambda(static_cast<CastExpr*>(n)->operand, depth + 1);
-    case NodeKind::NamedCastExpr: return hasLambda(static_cast<NamedCastExpr*>(n)->operand, depth + 1);
-    case NodeKind::FunctionalCastExpr: return any(static_cast<FunctionalCastExpr*>(n)->args);
+    case NodeKind::CastExpr: return anywhereIn(static_cast<CastExpr*>(n)->type) || hasLambda(static_cast<CastExpr*>(n)->operand, depth + 1);
+    case NodeKind::NamedCastExpr:
+      return anywhereIn(static_cast<NamedCastExpr*>(n)->type) || hasLambda(static_cast<NamedCastExpr*>(n)->operand, depth + 1);
+    case NodeKind::FunctionalCastExpr: return anywhereIn(static_cast<FunctionalCastExpr*>(n)->type) || any(static_cast<FunctionalCastExpr*>(n)->args);
     case NodeKind::BraceInitExpr: return any(static_cast<BraceInitExpr*>(n)->args);
     case NodeKind::ParenExpr: return hasLambda(static_cast<ParenExpr*>(n)->inner, depth + 1);
     default: return true;
@@ -6377,7 +6433,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         // `const T (&array)[N]` given an int[5]: N = 5, a constant of N's declared type.
         auto* p = static_cast<TemplateParamDecl*>(pattern->decl);
         LocalStack ofParameter(p);
-        const Ty* of = p->valueType ? types.unqualified(convertType(p->valueType, contextOf(p, ofParameter, nullptr), depth + 1))
+        const Ty* of = p->valueType ? types.unqualified(typeOfConstantParam(p, ofParameter, nullptr, depth))
                                     : types.sizeType();
         out.pairs.push_back({pattern->decl, types.valueType(of && of->isKnown() ? of : types.sizeType(), int64_t(a->count))});
       }

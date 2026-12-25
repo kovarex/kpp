@@ -481,23 +481,6 @@ auto codegen::Emitter::literalDefinition(const std::string& name, const std::str
   return "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr unnamed_addr constant " + contents + ", comdat\n";
 }
 
-// Whether t names a class or an enumeration that a copy of a body declares and whose name does not tell it from the program's own: the copy
-// of a plain function's body that the evaluator runs, and that of a constant's lambda (an instance's has its mark: FunctionDecl::instanceMark).
-static bool namesPlainCopy(const Ty* t)
-{
-  if (!t)
-    return false;
-  if ((t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl && t->decl->inCopy)
-  {
-    const Decl* p = t->decl->parent;
-    while (p && !(p->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(p)->instanceMark))
-      p = p->parent;
-    if (!p)
-      return true;
-  }
-  return namesPlainCopy(t->inner) || std::any_of(t->args.begin(), t->args.end(), [](const Ty* a) { return namesPlainCopy(a); });
-}
-
 auto codegen::Emitter::irTypeName(const char* prefix, const Ty* t) -> std::string
 {
   std::string printed = irString(t);
@@ -507,11 +490,6 @@ auto codegen::Emitter::irTypeName(const char* prefix, const Ty* t) -> std::strin
   char hex[17];
   snprintf(hex, sizeof hex, "%016llx", (unsigned long long)h);
   std::string base = std::string(prefix) + hex;
-  // The struct that a constexpr function's body declares is two types where the evaluator has run the function, which runs a copy of the body
-  // (constInstanceBody). Until 2026-12-24 the one that a thread laid out first had the name, and the other `.2`: the IR of a build, and the
-  // symbols of such a struct's vtables, were now the one and now the other.
-  if (namesPlainCopy(t))
-    base += ".copy";
   std::string name = base;
   std::lock_guard lock(sh.irTypeNamesMutex); // (the names alone: no layout is read here)
   for (int n = 2;; ++n)
@@ -894,9 +872,9 @@ auto codegen::Emitter::functionWrittenIn() const -> FunctionDecl*
   if (!lambdaBody)
     return currentFunction;
   Decl* d = lambdaBody->ownFunction ? lambdaBody->ownFunction->parent : lambdaBody->closure ? lambdaBody->closure->parent : nullptr;
-  // (one in the body of a lambda written outside any function is in that lambda's own, which has the closure's name, one nobody writes)
-  auto ofLambda = [&](const FunctionDecl* f) { return !f->name.empty() && sym(f->name.last().symbol).starts_with("__lambda_"); };
-  while (d && (d->kind != NodeKind::FunctionDecl || ofLambda(static_cast<const FunctionDecl*>(d))))
+  // (one in the body of a lambda written outside any function, or in the copy of a generic one for an instance, is in the function
+  // that stands for that lambda, which nobody writes)
+  while (d && (d->kind != NodeKind::FunctionDecl || static_cast<const FunctionDecl*>(d)->lambda))
     d = d->parent;
   return static_cast<FunctionDecl*>(d);
 }

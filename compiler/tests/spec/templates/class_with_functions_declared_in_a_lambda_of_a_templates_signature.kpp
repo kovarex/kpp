@@ -1,0 +1,47 @@
+// spec: [expr.prim.lambda] 1, [temp.over.link] 5: a lambda in a function template's parameter or result type may declare a class or an enumeration with functions of its own; docs/design.md "What a function's code declares"
+// factorio: none; until 2026-12-24 refused, "'l' is not declared", "'Local::A' is not declared" and "`This` names the class the code is in, and this code is in none"
+struct Local { i32 v = 100; };
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+Num<([] { struct Local { i32 v = 9; i32 get() const { return Local().v; } }; Local l; return l.get(); }())> result()
+{
+  return {};
+}
+
+template<typename T>
+i32 parameter(const Num<([] { struct Local { i32 v = 8; i32 get() const { return Local().v; } }; return Local().get(); }())>& n)
+{
+  return n.value * 10 + i32(sizeof(T));
+}
+
+template<typename T>
+struct Holder
+{
+  Num<([] { struct Local { i32 v = 7; i32 get() const { return this.v; } }; Local l; return l.get(); }())> member() { return {}; }
+
+  template<typename U>
+  i32 taken(const Num<([] { class Local { public: Local(i32 v) : v(v) {} i32 get() const { return this.v; } private: i32 v = 0; };
+                            return Local(6).get(); }())>& n)
+  {
+    return n.value * 10 + i32(sizeof(U));
+  }
+};
+
+template<typename T>
+Num<([](auto x) { enum class Local { { A = 5 } i32 up() const { return i32(this) * 2; } }; return Local::A.up() + x; }(1))> of()
+{
+  return {};
+}
+
+i32 main()
+{
+  Holder<i8> holder;
+  std::println(result<i32>().value, " ", parameter<i64>(Num<8>{}), " ", holder.member().value, " ", holder.taken<i16>(Num<6>{}));
+  std::println(of<i32>().value);
+}

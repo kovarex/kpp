@@ -48,7 +48,7 @@
   std::vector<std::pair<FunctionDecl*, Scope*>> memberObjectCandidates; // `T C::five(a, m);` likewise
   std::vector<std::pair<FunctionDecl*, Scope*>> objectCandidates; // `T five(a, m);`: an object when a and m are variables (finishIndex).
   std::vector<ParsedFile*> castFiles; // files with `(name) op x` candidates (ParsedFile::castCandidates), for finishIndex
-  std::vector<ParsedFile*> lambdaFiles; // files with lambdas' template parameter lists (ParsedFile::templateLambdas), for finishIndex
+  std::vector<ParsedFile*> lambdaFiles; // files with ParsedFile::templateLambdas or typedLambdas, for finishIndex
   std::vector<ParsedFile*> splitDefaultFiles; // files with ParsedFile::splitDefaults, for finishIndex
   std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
   std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
@@ -90,6 +90,9 @@
     // MallocLinkTable, `(pointer_to_handler)&scalable_malloc`, code generation's "the type used as a value".)
     if (where && where->ownScope && (where->kind == NodeKind::NamespaceDecl || where->kind == NodeKind::ClassDecl))
       scope = where->ownScope;
+    if (where && where->kind == NodeKind::VariableDecl)
+      if (Scope* cls = classAroundInitializer(static_cast<VariableDecl*>(where)))
+        scope = cls; // `i32 A::length = (IndexType) -1;`
     if (where && where->kind == NodeKind::FunctionDecl)
     {
       auto* f = static_cast<FunctionDecl*>(where);
@@ -586,6 +589,9 @@
     Span<Decl*> siblings;
   };
   std::vector<OpenParam> openParams;
+  // The scopes of the classes that functions declare with templates among their members (indexFunctionLocalTypes), until those
+  // templates' parameters are told (classifyLocalTemplates).
+  std::vector<Scope*> localTemplateScopes;
 
   void noteOpenParams(Span<Decl*> params, Scope* scope)
   {
@@ -634,12 +640,12 @@
       templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
     for (Decl* p : scope->headerParams)
       templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-    // A class's constructors and conversion functions are no names of its scope (they are reached
+    // A class's constructors, conversion functions and friends are no names of its scope (they are reached
     // through the class): their template parameters are classified here, or `template<Size N>
     // View(T (&a)[N])` kept N a constrained type parameter and the bound of its array no bound.
     if (scope->kind == ScopeKind::Class && scope->owner && scope->owner->kind == NodeKind::ClassDecl)
       for (Decl* m : static_cast<ClassDecl*>(scope->owner)->members)
-        if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Conversion)))
+        if ((m->flags & DF_Friend) || (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Conversion))))
           collect(m);
     for (uint32_t i = 0; i < scope->shardCount; ++i)
       for (auto& [sym, entries] : scope->shards[i].map)
@@ -668,6 +674,20 @@
   {
     std::erase_if(openParams, [&](const OpenParam& o) { return classifyTemplateParam(o.param, o.scope, o.siblings, {}, true); });
     std::stable_sort(openParams.begin(), openParams.end(), [](const OpenParam& a, const OpenParam& b) { return declaredBefore(a.param, b.param); });
+    for (const OpenParam& o : openParams)
+      classifyTemplateParam(o.param, o.scope, o.siblings);
+    openParams.clear();
+  }
+
+  // The same for the member templates of the classes that functions declare, each looked up, for what the function declares hides
+  // the program's names: `enum class Kind { A, B }; struct Local { template<Kind K> static i32 get(); };`. Once the program's
+  // own templates are told, whose instances these lookups may make.
+  void classifyLocalTemplates()
+  {
+    std::sort(localTemplateScopes.begin(), localTemplateScopes.end(), [](const Scope* a, const Scope* b) { return declaredBefore(a->owner, b->owner); });
+    for (Scope* s : localTemplateScopes)
+      collectTemplateParamNames(s);
+    localTemplateScopes.clear();
     for (const OpenParam& o : openParams)
       classifyTemplateParam(o.param, o.scope, o.siblings);
     openParams.clear();
@@ -731,14 +751,20 @@
       p->isType = false;
       return true;
     }
-    if (const std::optional<bool> constant = constantByName(name))
+    const bool inFunction = declaredInFunction(p);
+    if (const std::optional<bool> constant = inFunction ? std::nullopt : constantByName(name))
     {
       p->isType = !*constant;
       return true;
     }
     if (byNameAlone)
       return false;
-    const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
+    LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
+    if (inFunction)
+    {
+      pushEnclosingTemplateParams(p->parent, ofParameter);
+      pushEnclosingLocals(p, ofParameter);
+    }
     Decl* d = throughUsing(lookupQualified(name, scope, &ofParameter, 0).decl, 0);
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
@@ -767,7 +793,7 @@
   // constrained by u32, so a value given it kept its own type, an int, unconverted (`N - 5 > 0` false for N 4, sizeof(N) 4
   // for a usize N), silently. A whole index tells those its files' parses list (ParsedFile::templateLambdas); a compile
   // server's build, those of a body it grafts (GlobalScope::classifyLambdaTemplateParams) and of the functions, classes
-  // and members it adds (classifyLambdasIn).
+  // and members it adds (indexLambdasIn).
   void classifyLambdaTemplateParams(LambdaExpr* l)
   {
     for (Decl* p : l->templateParams)
@@ -780,13 +806,29 @@
     }
   }
 
-  void classifyLambdasIn(Node* root)
+  // The lambdas of a declaration that a compile server's build adds to the index, as finishIndex has a parsed file's: what the
+  // body of one written outside any function declares (ParsedFile::typedLambdas) gets its scopes, and the template parameters
+  // of each are told, with those of the member templates of the classes that the declaration's functions declare.
+  void indexLambdasIn(Node* root)
   {
     forEachNode(root, [&](Node* n)
     {
-      if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
-        classifyLambdaTemplateParams(static_cast<LambdaExpr*>(n));
+      if (n->kind != NodeKind::LambdaExpr)
+        return;
+      auto* l = static_cast<LambdaExpr*>(n);
+      indexOwnFunction(l);
+      if (!l->templateParams.empty())
+        classifyLambdaTemplateParams(l);
     });
+    classifyLocalTemplates();
+  }
+
+  // The classes and enumerations that l declares, written outside any function: in the scope that its body's names are looked up
+  // from.
+  void indexOwnFunction(LambdaExpr* l)
+  {
+    if (auto* own = static_cast<FunctionDecl*>(l->ownFunction); own && own->declaresTypes)
+      indexFunctionLocalTypes(own, lexicalScopeOf(own));
   }
 
   // The class `class ScaleTag` declares where nothing named ScaleTag is visible: one per namespace
@@ -952,6 +994,9 @@
     };
     // Notes in recheck where it was asked for, by the files' tokens now.
     void noteAskedAt(const ParsedFile* requestFile, uint32_t requestToken, const ParsedFile* rootFile, uint32_t rootToken);
+    // Whether the copy keeps the types that the function's code declares (Walker::runFunctionInstance): that of a function that is no
+    // template, typed for its result. They are the function's, and stay when its copy is taken out or made again.
+    bool keepsTypes() const { return this->recheck && this->recheck->task && this->recheck->task->full.pairs.empty(); }
 
     std::atomic<int> state{0}; // 1 being built (by owner), 2 built
     std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
@@ -1198,48 +1243,20 @@
 
   // A copy of f's own nodes for one instantiation, its local classes and enums given scopes of
   // their own under scope (the copy is typed next). An out-of-line definition takes `static` and
-  // `virtual` from its declaration first, so that the copy has them. originals: the original of each such class and enum.
-  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepClosures = false,
-                             std::unordered_map<const Decl*, Decl*>* originals = nullptr)
+  // `virtual` from its declaration first, so that the copy has them. keepTypes: f is no template's, and the types that its code
+  // declares are the copy's too (InstanceCopier::keepClosures); untyped takes f's variables (InstanceCopier::untyped).
+  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepTypes = false, InstanceCopier::Variables* untyped = nullptr)
   {
     declarationOfDefinition(f);
     InstanceCopier copier(instanceArena());
-    copier.keepClosures = keepClosures;
+    copier.keepClosures = keepTypes;
     FunctionDecl* copy = copier.function(f);
-    if (originals)
-    {
-      *originals = copier.originalTypes();
-      if (!originals->empty())
-        notePlainCopy(copy, copier.originalDecls(), *originals);
-    }
+    noteSharedLocals(copier);
     copy->instanceMark = instanceMarkOf(subst);
-    indexFunctionLocalTypes(copy, scope);
+    indexCopy(copier, copy, scope, &subst, copy);
+    if (untyped)
+      *untyped = std::move(copier.untyped);
     return copy;
-  }
-
-  // The copy of a function that is no template, whose body declares classes or enumerations: the one that its `auto` result is deduced
-  // by and that a constant evaluation runs. What the copy makes is of the classes that it declares, while the program's types name the
-  // function's own (InstanceRecord::deducedReturn): each declaration's original, and the copies of the classes and enumerations.
-  struct PlainCopy
-  {
-    std::unordered_map<const Decl*, Decl*> originals, copies;
-  };
-  std::shared_mutex plainCopiesMutex;
-  std::unordered_map<const FunctionDecl*, PlainCopy> plainCopies;
-  void notePlainCopy(const FunctionDecl* copy, std::unordered_map<const Decl*, Decl*> originals, const std::unordered_map<const Decl*, Decl*>& ownTypes)
-  {
-    PlainCopy plain{std::move(originals), {}};
-    for (const auto& [of, original] : ownTypes)
-      plain.copies.emplace(original, const_cast<Decl*>(of));
-    std::unique_lock lock(plainCopiesMutex);
-    plainCopies.insert_or_assign(copy, std::move(plain));
-  }
-  // null: none, or one whose body declares no class.
-  const PlainCopy* plainCopyOf(const FunctionDecl* copy)
-  {
-    std::shared_lock lock(plainCopiesMutex);
-    auto it = plainCopies.find(copy);
-    return it == plainCopies.end() ? nullptr : &it->second;
   }
 
   // An instantiation's mark: a hash of its arguments as printed (with their classes' full paths), in
@@ -1868,6 +1885,47 @@
   // them, but those of the copies and the instances (madeAsWritten, below).
   std::shared_mutex writtenTypesMutex;
   std::unordered_set<const void*> writtenTypes;
+  // What indexing counted (the index line's scopes and entries, which a build from scratch counts without it) of a declaration
+  // that a compile server's edit takes out.
+  struct IndexedIn
+  {
+    void add(Scope* scope, size_t uncounted)
+    {
+      ++this->scopes;
+      size_t in = 0;
+      for (uint32_t i = 0; i < scope->shardCount; ++i)
+        for (auto& [symbol, list] : scope->shards[i].map)
+          in += list.size();
+      this->entries += in - std::min(in, uncounted);
+      this->own.insert(scope);
+    }
+
+    // Each class or enumeration that a function's or a lambda's body in root declares: a scope of its own with the entries in it
+    // (indexLocalType: a class's own name in its scope is no counted entry, nor is an enumerator).
+    void addLocalTypes(Node* root)
+    {
+      forEachNode(root, [&](Node* n)
+      {
+        if (n->kind != NodeKind::DeclStmt)
+          return;
+        for (Decl* d : static_cast<DeclStmt*>(n)->decls)
+          if ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) && d->ownScope && d->ownScope->owner == d)
+          {
+            size_t uncounted = d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty();
+            if (d->kind == NodeKind::EnumDecl)
+              for (Decl* en : static_cast<EnumDecl*>(d)->enumerators)
+                uncounted += en->kind == NodeKind::EnumeratorDecl;
+            this->add(d->ownScope, uncounted);
+          }
+      });
+    }
+
+    size_t scopes = 0;
+    size_t entries = 0;
+    std::unordered_set<const Scope*> own; // (the scopes: out of the relations' list too)
+  };
+  // Notes those of root, a declaration taken out, and takes what indexing counted of it, indexed, out of the count.
+  void takeOut(Node* root, const IndexedIn& indexed);
   bool wasTakenOut(const Decl* d)
   {
     std::lock_guard lock(takenOutMutex);
@@ -1880,7 +1938,7 @@
   // enclosing function at the point the lambda appears: its locals, scope, this, instantiation.
   struct LambdaEnv
   {
-    LambdaExpr* lambda = nullptr;
+    LambdaExpr* lambda = nullptr; // for one element of an expansion's pattern that has its own copy (takeElementCopy): that copy
     // The enclosing locals, template parameters included, and the frames of the classes a function's body declares around the
     // lambda (a member function's of one): a name in the body finds the class's members before the function's locals below a
     // frame, as the walk of the lambda has it. And whose code it is (LocalStack::writtenIn, code). Over them what its
@@ -1936,6 +1994,10 @@
   // Each unit's record of what it read, on the machine's threads: the walks' and the declared types', the instances', the class
   // instances' and the scopes' relations.
   void eachRecord(const std::function<void(Dependencies&)>& fn);
+  // The static locals of copies that keep the types of the nodes copied, each with the variable it is (GlobalScope::sharedLocalOf).
+  std::mutex sharedLocalsMutex;
+  std::unordered_map<const VariableDecl*, VariableDecl*> sharedLocals;
+  void noteSharedLocals(const InstanceCopier& copier);
   // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
   // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
   // template's own.
@@ -2011,7 +2073,8 @@
   {
     if (!t || t->kind != TyKind::Lambda || !t->decl || t->decl->kind != NodeKind::ClassDecl)
       return nullptr;
-    return static_cast<ClassDecl*>(t->decl)->lambda;
+    LambdaExpr* l = static_cast<ClassDecl*>(t->decl)->lambda;
+    return l ? l->ofElement(t->value) : nullptr;
   }
 
   // A symbol's spelling for the KPP_DEBUG_CALLS trace; operators and unnamed parameters have none.

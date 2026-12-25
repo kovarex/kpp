@@ -204,6 +204,9 @@
     // t's call operator, that of l, as a definition of its own: what it inlines, the positions it holds and the layouts it uses are its.
     void emitCallOperatorAlone(LambdaExpr* l, const Ty* t, const std::string& name, const TemplateArgs* args);
 
+    // The lambda of closure type t, written in the function that f is a copy of, or in f itself: the one that f's code has for it.
+    static LambdaExpr* lambdaIn(const FunctionDecl* f, const Ty* t);
+
     // The call operator of a (non-generic) lambda written in the function being emitted, as the function's making of its
     // closure emits it (makeClosure): a constant's lambda used as a pointer to function where no code makes the closure (a
     // static constexpr local's of a function template's instance). False when it is written elsewhere.

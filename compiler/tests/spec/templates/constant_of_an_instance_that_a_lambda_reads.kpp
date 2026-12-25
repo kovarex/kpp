@@ -1,0 +1,65 @@
+// spec: a constant that depends on the template parameters of the function around it, or of its class, is read by a lambda that does not capture it, and by a member function of a class of the function, in each instance with that instance's value
+// factorio: none; until 2026-12-25 refused ("its value is no constant")
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 inLambda()
+{
+  constexpr Point at{i32(sizeof(T)), 1};
+  return [] { return at.x * 10 + at.y; }();
+}
+
+template<typename T>
+i32 ofItsType()
+{
+  constexpr T one = T(1);
+  return [] { auto copy = one; return i32(sizeof(copy)) * 10 + i32(copy); }();
+}
+
+template<typename T, i32 N>
+i32 inClass()
+{
+  constexpr Point at{i32(sizeof(T)), N};
+  struct Local { i32 get() const { return at.x * 10 + at.y; } };
+  return Local().get();
+}
+
+template<typename T>
+struct Box
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+
+  i32 inMember() const
+  {
+    constexpr Point at{This::SIZE, 4};
+    return [] { return at.x * 10 + at.y; }();
+  }
+
+  template<typename U>
+  i32 inTemplate() const
+  {
+    const Point at{This::SIZE, i32(sizeof(U))};
+    return [] { return at.x * 10 + at.y; }();
+  }
+};
+
+template<typename... Ts>
+i32 folded()
+{
+  i32 r = 0;
+  ((r = r * 100 + [] { constexpr Point at{i32(sizeof(Ts)), 5}; return [] { return at.x * 10 + at.y; }(); }()), ...);
+  return r;
+}
+
+i32 main()
+{
+  std::println(inLambda<i8>(), " ", inLambda<i64>(), " ", inClass<i8, 2>(), " ", inClass<i8, 3>(), " ", inClass<i16, 2>());
+  std::println(Box<i8>().inMember(), " ", Box<i64>().inMember());
+  std::println(Box<i8>().inTemplate<i16>(), " ", Box<i64>().inTemplate<i8>());
+  std::println(ofItsType<i8>(), " ", ofItsType<i64>(), " ", folded<i8, i64, i16>());
+  return 0;
+}

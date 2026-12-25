@@ -1,0 +1,48 @@
+// spec: [over.match.viable] 3: a function, a function template or a lambda that the body of a `for constexpr` declares, called where its constraint does not hold for an element, is an error that names the element
+// factorio: none; a guard beside constraints_in_the_body_of_a_for_constexpr_are_each_elements: until 2026-12-25 `the requires clause of size cannot be evaluated for` was said beside each of them
+// error: unmet_constraint_in_the_body_of_a_for_constexpr_is_error.kpp:18: error: no overload of Local::size takes () (in T = int64)
+// error: unmet_constraint_in_the_body_of_a_for_constexpr_is_error.kpp:29: error: no Local::size takes (int16): with U = int16, its constraints are not satisfied
+// error: unmet_constraint_in_the_body_of_a_for_constexpr_is_error.kpp:40: error: no size takes (int64): its constraints are not satisfied
+template<typename T> concept Small = sizeof(T) < 8;
+
+i32 ofAClass()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64, i16>)
+  {
+    struct Local
+    {
+      i32 size() const requires Small<T> { return i32(sizeof(T)); }
+      i32 size(i32 more) const { return i32(sizeof(T)) + more; }
+    };
+    out = out * 10 + Local().size();
+  }
+  return out;
+}
+
+i32 ofATemplate()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64, i16>)
+  {
+    struct Local { template<typename U> requires (sizeof(U) == sizeof(T)) i32 size(U) const { return i32(sizeof(U)); } };
+    out = out * 10 + Local().size(i16(1));
+  }
+  return out;
+}
+
+i32 ofALambda()
+{
+  i32 out = 0;
+  for constexpr (typename T : types<i8, i64, i16>)
+  {
+    auto size = [](T value) requires (sizeof(T) < 8) { return i32(sizeof(value)); };
+    out = out * 10 + size(T(1));
+  }
+  return out;
+}
+
+i32 main()
+{
+  return ofAClass() + ofATemplate() + ofALambda();
+}

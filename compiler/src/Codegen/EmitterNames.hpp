@@ -34,16 +34,27 @@
     // object (design.md 8.3), and that member: `this` in it is an error. Null otherwise.
     Node* initializerAloneAt = nullptr;
     Decl* initializerAloneOf = nullptr;
-    // The closure of the lambda whose body is being emitted, or null: names written in the body
-    // are typed from it (the lambda's template parameters, the aliases its body declares), not
-    // from the function that happens to emit it (a generic lambda's is the one calling it).
+    // The closure of the lambda whose body is being emitted, the function that stands for the generic lambda's instance that it
+    // is or is in (contextOfLambda), or null: names written in the body are typed from it (the lambda's template parameters, the
+    // aliases and classes its body declares), not from the function that happens to emit it (a generic lambda's is the one
+    // calling it).
     Decl* lambdaContext = nullptr;
+    Decl* contextOfLambda(LambdaExpr* l)
+    {
+      Decl* instance = l->instanceFunction;
+      if (!instance)
+        return l->closure;
+      // (one in a loop's body there: the function that stands for the instance is of none of the loop's elements)
+      return instance->elementMark == l->closure->elementMark ? instance : global.contextOfCopy(l, instance);
+    }
     Decl* typingContext() const { return initializerOf ? initializerOf : lambdaContext ? lambdaContext : static_cast<Decl*>(currentFunction); }
 
     // A variable's or an enumeration's name in the IR: its path with a specialisation's arguments (withSpecialisationArgs), or, for an
     // enumeration that a function declares and for a member of such a one or of a local class, that type as types print it, its
     // function and its number in it: two functions' `enum class Mode` are two enumerations.
     std::string symbolName(Decl* d);
+    // The name of a function's constant that code outside the function reads (globalAddress): `first::at@6c1f0e2a_0`.
+    std::string localName(const VariableDecl* v);
 
     // A class declared in a function body, or a member of one: the main pass does not reach its
     // member functions (they are emitted when used), and its name alone is not unique.

@@ -1,0 +1,140 @@
+// spec: a `for constexpr` in a lambda, or in a function whose result type is deduced: what its body writes with the element, `kind(m.type(1))`, `size<m.type>()`, `Element element`, `i8 bytes[v]`, is each element's, as in any other function (docs/design.md 8.2)
+// factorio: none; until 2026-12-25 the last element's for every element, silently: `222 222 222 142`, `8 8 8 8 8 8` and `i16 303 i16 305 i16 306`; the last line is a guard
+struct Kinds
+{
+  i8 small = 3;
+  i64 large = 5;
+  i16 middle = 6;
+};
+
+struct Pair
+{
+  i8 left = 1;
+  i64 right = 2;
+};
+
+i32 kind(i8) { return 1; }
+i32 kind(i64) { return 4; }
+i32 kind(i16) { return 2; }
+
+template<typename T> i32 size() { return i32(sizeof(T)); }
+
+struct Made
+{
+  Made(i8 value) : text(std::toString("i8 ", value)) {}
+  Made(i64 value) : text(std::toString("i64 ", value)) {}
+  Made(i16 value) : text(std::toString("i16 ", value)) {}
+
+  std::String text;
+};
+
+// (each prints 142 for the overloads and 182 for the sizes)
+i32 inALambda()
+{
+  auto digits = []
+  {
+    i32 out = 0;
+    for constexpr (auto m : members(Kinds))
+      out = out * 10 + kind(m.type(1));
+    return out;
+  };
+  return digits();
+}
+
+auto deduced()
+{
+  i32 out = 0;
+  for constexpr (auto m : members(Kinds))
+    out = out * 10 + size<m.type>();
+  return out;
+}
+
+i32 inAGenericLambda()
+{
+  auto digits = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (auto m : members(Kinds))
+    {
+      using Element = m.type;
+      Element element = 1;
+      auto same = [](Element value) { return kind(value); };
+      out = out * 10 + same(element);
+    }
+    return out;
+  };
+  return digits(i16(0));
+}
+
+auto nested()
+{
+  return []
+  {
+    std::String out;
+    auto append = [&]
+    {
+      for constexpr (auto m : members(Pair))
+        for constexpr (auto n : members(Kinds))
+          out << kind(m.type(1)) * kind(n.type(1)) << " ";
+    };
+    append();
+    return out;
+  }();
+}
+
+// (a loop whose body gives the lambda's result type)
+i32 returning()
+{
+  i32 out = 0;
+  for (i32 wanted = 0; wanted < 3; ++wanted)
+  {
+    auto find = [&]
+    {
+      i32 at = 0;
+      for constexpr (auto m : members(Kinds))
+        if (at++ == wanted)
+          return kind(m.type(1));
+      return 9;
+    };
+    out = out * 10 + find();
+  }
+  return out;
+}
+
+// (the element's constant in the types that the body declares)
+i32 bounds()
+{
+  auto digits = [](auto start)
+  {
+    i32 out = start;
+    for constexpr (i32 v : {1, 4, 2})
+    {
+      i8 bytes[v] = {};
+      std::Array<i8, v + 1> more;
+      out = out * 100 + i32(sizeof(bytes)) * 10 + i32(more.size());
+    }
+    return out;
+  };
+  return digits(0);
+}
+
+template<typename T>
+struct Holder
+{
+  std::String text = []
+  {
+    std::String out;
+    T object;
+    for constexpr (auto m : members(T))
+      out << Made(m.type(object.[m] + 300)).text << " ";
+    return out;
+  }();
+};
+
+i32 main()
+{
+  std::println(inALambda(), " ", deduced(), " ", inAGenericLambda(), " ", returning());
+  std::println(nested());
+  std::println(Holder<Kinds>().text);
+  std::println(bounds());
+}
